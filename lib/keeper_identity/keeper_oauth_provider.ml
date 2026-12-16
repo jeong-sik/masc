@@ -49,13 +49,17 @@ type client_setup = {
   limits : string list;
 }
 
-type token_endpoint_auth_method = Public_client | Client_secret_post
+type token_endpoint_auth_method =
+  | Public_client
+  | Client_secret_post
+  | Client_secret_basic
 
 type oauth = {
   client_name : string option;
   alternative_client_names : string list;
   token_endpoint_auth_method : token_endpoint_auth_method;
   scopes : string list;
+  allow_missing_callback_iss : bool;
 }
 
 type t = {
@@ -218,11 +222,27 @@ let registration_scopes = function
     then Ok tokens
     else Error (Wrong_type { field = "oauth.scope"; expected = "space-separated OAuth scope tokens" })
 
+let optional_bool_field pairs key =
+  match List.assoc_opt key pairs with
+  | None -> Ok false
+  | Some (Otoml.TomlBoolean b) -> Ok b
+  | Some
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+      | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+      | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
+    Error (Wrong_type { field = key; expected = "a boolean" })
+
 (* The name belongs in the RFC 7591 registration body, never in the
    authorization URL. The server advertises only the choices declared by
    the operator, so a login cannot supply arbitrary registration metadata. *)
 let registration_keys =
-  [ "client_name"; "alternative_client_names"; "token_endpoint_auth_method"; "scope" ]
+  [ "client_name"
+  ; "alternative_client_names"
+  ; "token_endpoint_auth_method"
+  ; "scope"
+  ; "allow_missing_callback_iss"
+  ]
 
 let registration_fields pairs =
   let* top = optional_string_field pairs "client_name" in
@@ -246,11 +266,19 @@ let registration_fields pairs =
     match method_ with
     | None | Some "none" -> Ok Public_client
     | Some "client_secret_post" -> Ok Client_secret_post
+    | Some "client_secret_basic" -> Ok Client_secret_basic
     | Some _ ->
-      Error (Wrong_type { field = "oauth.token_endpoint_auth_method"; expected = "none or client_secret_post" })
+      Error
+        (Wrong_type
+           { field = "oauth.token_endpoint_auth_method"
+           ; expected = "none, client_secret_post or client_secret_basic"
+           })
   in
   let* scope = in_oauth (optional_string_field fields "scope") in
   let* scopes = registration_scopes scope in
+  let* allow_missing_callback_iss =
+    in_oauth (optional_bool_field fields "allow_missing_callback_iss")
+  in
   let* name =
     match top, nested with
     | Some _, Some _ ->
@@ -265,7 +293,14 @@ let registration_fields pairs =
   then Error (Wrong_type { field = "oauth.client_name"; expected = "free of control characters" })
   else if List.length names <> List.length (List.sort_uniq String.compare names)
   then Error (Wrong_type { field = "oauth.alternative_client_names"; expected = "distinct names" })
-  else Ok { client_name = name; alternative_client_names = alternatives; token_endpoint_auth_method; scopes }
+  else
+    Ok
+      { client_name = name
+      ; alternative_client_names = alternatives
+      ; token_endpoint_auth_method
+      ; scopes
+      ; allow_missing_callback_iss
+      }
 
 let registration_names (provider : t) =
   Option.to_list provider.oauth.client_name @ provider.oauth.alternative_client_names

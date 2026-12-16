@@ -560,8 +560,15 @@ let start ?request_authority ?registration_client_name ?transports ?registration
       match registration_client_name with
       | Some _ -> Ok (None, None)
       | None ->
-        let* app = Store.app_for_login ~identity_dir:(identity_dir ~base_path) ~provider ~account in
-        Ok (app, metadata_client_id ~redirect_uri)
+        let id_dir = identity_dir ~base_path in
+        let* app = Store.app_for_login ~identity_dir:id_dir ~provider ~account in
+        let cimd =
+          match metadata_client_id ~redirect_uri with
+          | Some cid when Store.cimd_rejected ~identity_dir:id_dir ~provider ~client_id:cid ->
+            None
+          | other -> other
+        in
+        Ok (app, cimd)
     in
     let* started =
       Result.map_error
@@ -811,7 +818,7 @@ let write_finished_credential ~base_path ~(provider : Provider.t)
          ~scope:Keeper_secret_projection.Keeper_secret
          ~container_path:places.Provider.refresh_file ~value)
   | Keeper_oauth_pending.Client ->
-    Store.save_binding ~path:binding_path
+    Store.save_binding ~issuer:finished.Session.issuer ~path:binding_path
       (Store.binding_of_login_client finished.Session.client)
   | Keeper_oauth_pending.Access_token ->
     set_env ~name:places.Provider.token_env ~value:finished.Session.access_token
@@ -1154,6 +1161,10 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
   then
     invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name
       ~account:finished.Session.account;
+  (match finished.Session.client with
+   | Store.Metadata_document _ ->
+     ignore (Store.clear_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider)
+   | Store.Operator_app _ | Store.Registered _ -> ());
   (* The credentials are on disk by now, so this can fail without undoing
      the attachment. Its outcome is carried rather than logged: the operator
      is looking at a page right now. *)
@@ -1183,7 +1194,16 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
     }
 ;;
 
-let finish ~clock ~(config : Workspace.config) ~state ~code ~now =
+let record_cimd_rejection ~base_path ~provider_id ~client_id ~now =
+  match provider_of_id provider_id with
+  | Ok provider ->
+    Result.is_ok
+      (Store.mark_cimd_rejected ~identity_dir:(identity_dir ~base_path)
+         ~provider ~client_id ~now)
+  | Error _ -> false
+;;
+
+let finish ?iss ?token_post ~clock ~(config : Workspace.config) ~state ~code ~now () =
   let pending = pending_for_base_path config.Workspace.base_path in
   let finish_result result =
     let settlement = Keeper_oauth_pending.finish pending ~state
@@ -1199,15 +1219,26 @@ let finish ~clock ~(config : Workspace.config) ~state ~code ~now =
          | Error _ -> result
          | Ok _ -> Error "this login was superseded by disconnect or a newer attempt; it is no longer admitted")
   in
-  match Session.finish
-      ~post:
-        (Keeper_oauth_flow.http_post
-           ~user_agent:(oauth_user_agent ())
-           ~clock
-           ~timeout_sec:(rest_timeout_sec ())
-           ())
-      ~pending ~state ~code ~now () with
-  | Error error -> Error (Session.finish_error_to_string error)
+  let post =
+    match token_post with
+    | Some post -> post
+    | None ->
+      Keeper_oauth_flow.http_post
+        ~user_agent:(oauth_user_agent ())
+        ~clock
+        ~timeout_sec:(rest_timeout_sec ())
+        ()
+  in
+  match Session.finish ~post ?iss ~pending ~state ~code ~now () with
+  | Error (Session.Cimd_rejected { provider_id; client_id; error } as cimd_error) ->
+    let recorded =
+      record_cimd_rejection ~base_path:config.Workspace.base_path ~provider_id
+        ~client_id ~now
+    in
+    if recorded then Error (Session.finish_error_to_string cimd_error)
+    else Error (Session.finish_error_to_string (Session.Exchange_failed error))
+  | Error ((Session.Unknown_state | Session.Exchange_failed _) as error) ->
+    Error (Session.finish_error_to_string error)
   | Ok finished ->
       (match publish_finished ~clock ~config ~state ~finished ~now with
        | result -> finish_result result
@@ -1243,11 +1274,34 @@ let attempt_status_json ~base_path ~now ~keeper ~provider_id ~account ~attempt_i
     | Some Superseded -> ["kind", `String "superseded"] in
   `Assoc fields
 
-let reject_callback ~base_path ~state ~now =
+let reject_callback ?provider_error ?iss ~base_path ~state ~now () =
   let pending = pending_for_base_path base_path in
   match Keeper_oauth_pending.take pending ~now ~state with
-  | None -> ()
-  | Some _ -> ignore (Keeper_oauth_pending.finish pending ~state (Error ()))
+  | None -> false
+  | Some in_flight ->
+    ignore (Keeper_oauth_pending.finish pending ~state (Error ()));
+    let is_invalid_client =
+      match provider_error with
+      | Some code -> String.equal (String.trim code) "invalid_client"
+      | None -> false
+    in
+    let has_dcr_fallback =
+      Option.is_some in_flight.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.registration_url
+    in
+    let iss_ok =
+      Result.is_ok
+        (Keeper_oauth_flow.verify_callback_iss
+           ~discovered:in_flight.Keeper_oauth_pending.discovered
+           ~allow_missing_iss:in_flight.Keeper_oauth_pending.allow_missing_callback_iss
+           iss)
+    in
+    (match in_flight.Keeper_oauth_pending.client with
+     | Store.Metadata_document { client_id }
+       when is_invalid_client && has_dcr_fallback && iss_ok ->
+       record_cimd_rejection ~base_path
+         ~provider_id:in_flight.Keeper_oauth_pending.pending.Keeper_oauth_flow.provider_id
+         ~client_id ~now
+     | Store.Metadata_document _ | Store.Operator_app _ | Store.Registered _ -> false)
 
 (* Detaching one Keeper from one provider. Three separate acts, reported
    separately because they can disagree: the local token is deleted, the
@@ -1292,6 +1346,10 @@ let unnamed_client_reason : Store.redeem_error -> string = function
     Printf.sprintf "the login used app %s and the app on file is now %s" bound current
   | Store.Registration_lapsed { client_id } ->
     Printf.sprintf "the login's client %s has an expired secret" client_id
+  | Store.Issuer_changed { bound; current } ->
+    Printf.sprintf
+      "the login's authorization server (%s) no longer matches discovery (%s)"
+      bound current
 ;;
 
 let disconnect_receipt_path ~base_path ~keeper_name ~provider_id ~account =
@@ -1323,6 +1381,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
   in
   if String.equal provider.Provider.id google_drive_provider_id
   then invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name ~account;
+  ignore (Store.clear_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider);
   let refresh_token = detached.Keeper_identity_tools.refresh_token in
   let tools_removed = detached.Keeper_identity_tools.tools_removed in
   let had_refresh_token =
@@ -1370,16 +1429,27 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
               | Ok None -> Error Store.Not_bound
               | Error problem -> Error (Store.Binding_unreadable problem)
               | Ok (Some binding) ->
-                Store.redeeming_client ~identity_dir:(identity_dir ~base_path)
-                  ~provider ~binding ~now
+                Store.redeeming_client_for_issuer ~identity_dir:(identity_dir ~base_path)
+                  ~provider
+                  ~stored:
+                    { Store.binding
+                    ; issuer = detached.Keeper_identity_tools.client_issuer
+                    }
+                  ~expected_issuer:discovered.Keeper_oauth_discovery.issuer
+                  ~now
             in
             (match client with
              | Error reason -> Revoke_not_sent (unnamed_client_reason reason)
              | Ok (client_id, client_secret) ->
+               let auth_method =
+                 Keeper_oauth_flow.select_token_auth_method
+                   ~preferred:provider.Provider.oauth.token_endpoint_auth_method
+                   ~discovered ~client_secret ()
+               in
                (match
                   Keeper_oauth_flow.revoke
                     ~post:transports.Keeper_identity_tools.token_post
-                    ?client_secret ~url ~client_id
+                    ?client_secret ~auth_method ~url ~client_id
                     ~token:(Option.value refresh_token ~default:"")
                     ~token_type_hint:"refresh_token" ()
                 with

@@ -43,6 +43,11 @@ type binding =
   | Bound_to_metadata_document of { client_id : string }
   | Bound_to_registered of Registered.t
 
+type stored_binding = {
+  binding : binding;
+  issuer : string option;
+}
+
 let binding_of_login_client = function
   | Operator_app filed ->
     Bound_to_app { client_id = filed.app.App.client_id; app_account = filed.account }
@@ -221,19 +226,31 @@ let kind_app = "operator_app"
 let kind_metadata_document = "client_id_metadata_document"
 let kind_registered = "registered"
 
+let normalized_issuer = function
+  | Some value ->
+    let trimmed = String.trim value in
+    if String.equal trimmed "" then None else Some trimmed
+  | None -> None
+;;
+
 (* A record of the default account's app has no [app_account]; any other
    account's names it. One spelling each, so the reader refuses an explicit
    "default". *)
-let binding_to_json = function
+let binding_to_json ?issuer binding =
+  let issuer_member =
+    optional_member "issuer" (Option.map (fun value -> `String value) (normalized_issuer issuer))
+  in
+  match binding with
   | Bound_to_app { client_id; app_account } ->
     `Assoc
       ([ "kind", `String kind_app; "client_id", `String client_id ]
        @
-       if Keeper_oauth_account.is_default app_account
-       then []
-       else [ "app_account", `String (Keeper_oauth_account.to_string app_account) ])
+       (if Keeper_oauth_account.is_default app_account
+        then []
+        else [ "app_account", `String (Keeper_oauth_account.to_string app_account) ])
+       @ issuer_member)
   | Bound_to_metadata_document { client_id } ->
-    `Assoc [ "kind", `String kind_metadata_document; "client_id", `String client_id ]
+    `Assoc ([ "kind", `String kind_metadata_document; "client_id", `String client_id ] @ issuer_member)
   | Bound_to_registered registered ->
     `Assoc
       ([ "kind", `String kind_registered
@@ -243,19 +260,21 @@ let binding_to_json = function
            (Option.map (fun secret -> `String secret) registered.Registered.client_secret)
        @ optional_member "secret_expires_at"
            (Option.map (fun seconds -> `Float seconds)
-              registered.Registered.secret_expires_at))
+              registered.Registered.secret_expires_at)
+       @ issuer_member)
 ;;
 
-let load_binding ~path =
+let load_binding_record ~path =
   let* fields =
     read_json
-      ~allowed:[ "kind"; "client_id"; "client_secret"; "secret_expires_at"; "app_account" ]
+      ~allowed:[ "kind"; "client_id"; "client_secret"; "secret_expires_at"; "app_account"; "issuer" ]
       path
   in
   match fields with
   | None -> Ok None
   | Some fields ->
     let* client_id = required_string ~path fields "client_id" in
+    let* issuer = optional_string ~path fields "issuer" in
     (match List.assoc_opt "kind" fields with
      | Some (`String kind) when String.equal kind kind_app ->
        let* app_account =
@@ -271,22 +290,40 @@ let load_binding ~path =
             | Ok account -> Ok account)
          | Some _ -> Error (Printf.sprintf "%s: app_account must be a string" path)
        in
-       Ok (Some (Bound_to_app { client_id; app_account }))
+       Ok (Some { binding = Bound_to_app { client_id; app_account }; issuer })
      | Some (`String kind) when String.equal kind kind_metadata_document ->
-       if List.length fields <> 2
-       then Error (Printf.sprintf "%s: a public metadata client only stores its kind and id" path)
-       else Ok (Some (Bound_to_metadata_document { client_id }))
+       let only_metadata_fields =
+         List.for_all
+           (fun (key, _) ->
+             String.equal key "kind" || String.equal key "client_id" || String.equal key "issuer")
+           fields
+       in
+       if not only_metadata_fields
+       then
+         Error
+           (Printf.sprintf "%s: a public metadata client only stores its kind, id and optional issuer"
+              path)
+       else Ok (Some { binding = Bound_to_metadata_document { client_id }; issuer })
      | Some (`String kind) when String.equal kind kind_registered ->
        let* client_secret = optional_string ~path fields "client_secret" in
        let* secret_expires_at = optional_float ~path fields "secret_expires_at" in
-       Ok (Some (Bound_to_registered { Registered.client_id; client_secret; secret_expires_at }))
+       Ok
+         (Some
+            { binding =
+                Bound_to_registered { Registered.client_id; client_secret; secret_expires_at }
+            ; issuer
+            })
      | Some _ | None ->
        Error
          (Printf.sprintf "%s: kind must be %S, %S or %S" path kind_app kind_metadata_document kind_registered))
 ;;
 
-let save_binding ~path binding =
-  write_whole path (Yojson.Safe.to_string (binding_to_json binding))
+let load_binding ~path =
+  Result.map (Option.map (fun stored -> stored.binding)) (load_binding_record ~path)
+;;
+
+let save_binding ?issuer ~path binding =
+  write_whole path (Yojson.Safe.to_string (binding_to_json ?issuer binding))
 ;;
 
 let delete_binding ~path =
@@ -294,6 +331,41 @@ let delete_binding ~path =
     (try Sys.remove path with
      | Sys_error _ when not (Sys.file_exists path) -> ());
     Ok ())
+;;
+
+(* ── per-provider CIMD rejection tracking ────────────────────────────── *)
+
+let cimd_rejected_path ~identity_dir ~(provider : Keeper_oauth_provider.t) =
+  Filename.concat
+    (Filename.concat identity_dir "cimd-rejected")
+    (provider.Keeper_oauth_provider.id ^ ".json")
+;;
+
+let cimd_rejected ~identity_dir ~provider ~client_id =
+  let wanted = String.trim client_id in
+  if String.equal wanted "" then false
+  else
+    let path = cimd_rejected_path ~identity_dir ~provider in
+    match read_json ~allowed:[ "client_id"; "rejected_at" ] path with
+    | Ok (Some fields) ->
+      (match required_string ~path fields "client_id" with
+       | Ok stored_id -> String.equal stored_id wanted
+       | Error _ -> false)
+    | Ok None | Error _ -> false
+;;
+
+let mark_cimd_rejected ~identity_dir ~provider ~client_id ~now =
+  let trimmed = String.trim client_id in
+  if String.equal trimmed "" then Ok ()
+  else
+    let path = cimd_rejected_path ~identity_dir ~provider in
+    write_whole path
+      (Yojson.Safe.to_string
+         (`Assoc [ "client_id", `String trimmed; "rejected_at", `Float now ]))
+;;
+
+let clear_cimd_rejected ~identity_dir ~provider =
+  delete_binding ~path:(cimd_rejected_path ~identity_dir ~provider)
 ;;
 
 let secret_expired (registered : Registered.t) ~now =
@@ -314,6 +386,7 @@ type redeem_error =
   | App_gone of { client_id : string }
   | App_replaced of { bound : string; current : string }
   | Registration_lapsed of { client_id : string }
+  | Issuer_changed of { bound : string; current : string }
 
 let redeem_error_to_string = function
   | Not_bound ->
@@ -339,6 +412,12 @@ let redeem_error_to_string = function
       "the client %s this keeper's login registered has an expired secret; \
        attach it to the provider again"
       client_id
+  | Issuer_changed { bound; current } ->
+    Printf.sprintf
+      "this keeper logged in with authorization server %s, but discovery now \
+       names %s; refusing to present stored credentials to a different issuer \
+       — attach the provider again"
+      bound current
 ;;
 
 let redeeming_client ~identity_dir ~provider ~binding ~now =
@@ -358,4 +437,13 @@ let redeeming_client ~identity_dir ~provider ~binding ~now =
      | Ok (Some app) when String.equal app.App.client_id bound ->
        Ok (app.App.client_id, app.App.client_secret)
      | Ok (Some app) -> Error (App_replaced { bound; current = app.App.client_id }))
+;;
+
+let redeeming_client_for_issuer ~identity_dir ~provider ~stored ~expected_issuer ~now =
+  match stored.issuer with
+  | Some bound
+    when not (Keeper_oauth_discovery.issuers_equal ~expected:bound ~actual:expected_issuer) ->
+    Error (Issuer_changed { bound; current = expected_issuer })
+  | Some _ | None ->
+    redeeming_client ~identity_dir ~provider ~binding:stored.binding ~now
 ;;

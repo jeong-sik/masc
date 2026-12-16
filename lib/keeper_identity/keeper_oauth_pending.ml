@@ -5,6 +5,8 @@ type in_flight = {
   pending : Keeper_oauth_flow.pending;
   discovered : Keeper_oauth_discovery.t;
   client : Keeper_oauth_client_store.login_client;
+  token_auth_method : Keeper_oauth_provider.token_endpoint_auth_method;
+  allow_missing_callback_iss : bool;
 }
 
 type completion = Tools_discovered of int | Credentials_published_discovery_failed

@@ -109,5 +109,6 @@ val register :
   (registered, error) result
 (** Ask for a client id.
 
-    PKCE applies in both modes. A [client_secret_post] registration must
-    issue a secret. A public registration can also return one. *)
+    PKCE applies in both modes. A [client_secret_post] or
+    [client_secret_basic] registration must issue a secret. A public
+    registration can also return one. *)

@@ -98,8 +98,46 @@ let respond_page ?status ?completion reqd ~title ~heading ~detail =
   Http.Response.html ?status ~headers body reqd
 ;;
 
+let query_params_of_request (request : Httpun.Request.t) =
+  let target = request.Httpun.Request.target in
+  match String.index_opt target '?' with
+  | None -> []
+  | Some qpos ->
+    let after_q = qpos + 1 in
+    let end_pos =
+      match String.index_from_opt target after_q '#' with
+      | Some hpos -> hpos
+      | None -> String.length target
+    in
+    if after_q >= end_pos then []
+    else
+      let decode s =
+        Uri.pct_decode
+          (if String.contains s '+' then String.map (function '+' -> ' ' | c -> c) s else s)
+      in
+      String.sub target after_q (end_pos - after_q)
+      |> String.split_on_char '&'
+      |> List.filter_map (fun part ->
+           if String.equal part "" then None
+           else
+             match String.index_opt part '=' with
+             | Some eq ->
+               Some
+                 ( decode (String.sub part 0 eq)
+                 , decode (String.sub part (eq + 1) (String.length part - eq - 1)) )
+             | None -> Some (decode part, ""))
+;;
+
+let single_param params name =
+  match List.filter_map (fun (k, v) -> if String.equal k name then Some v else None) params with
+  | [] -> Ok None
+  | [ value ] -> Ok (Some value)
+  | _ :: _ :: _ -> Error name
+;;
+
 let handle_callback ~clock request reqd =
-  let query name = Server_utils.query_param request name in
+  let params = query_params_of_request request in
+  let single name = single_param params name in
   match Server_auth.current_server_state () with
   | None ->
     respond_page ~status:`Service_unavailable reqd ~title:"masc"
@@ -107,25 +145,48 @@ let handle_callback ~clock request reqd =
       ~detail:"Start the login again once it is up."
   | Some state ->
     let config = Mcp_server.workspace_config state in
-    (match query "error", query "code", query "state" with
+    (match single "error", single "code", single "state", single "iss" with
+     (* RFC 6749 §3.1 & RFC 9207 §2 forbid duplicate OAuth callback parameters. *)
+     | Error _, _, _, _
+     | _, Error _, _, _
+     | _, _, Error _, _
+     | _, _, _, Error _ ->
+       respond_page ~status:`Bad_request reqd ~title:"masc"
+         ~heading:"This callback is malformed"
+         ~detail:
+           "The callback carried duplicate OAuth query parameters (RFC 6749 §3.1 / RFC 9207 §2). \
+            Start the login again."
      (* The provider says the operator declined, or it refused the request.
         Its own words, because ours would be a guess at what happened on a
         screen we never saw. *)
-     | Some provider_error, _, state_value ->
-       Option.iter (fun state_value ->
-         Server_keeper_oauth.reject_callback ~base_path:config.Workspace.base_path
-           ~state:state_value ~now:(Time_compat.now ())) state_value;
+     | Ok (Some provider_error), Ok _, Ok state_value, Ok iss ->
+       let cimd_fell_back =
+         match state_value with
+         | Some state_value ->
+           Server_keeper_oauth.reject_callback ~provider_error ?iss
+             ~base_path:config.Workspace.base_path
+             ~state:state_value ~now:(Time_compat.now ()) ()
+         | None -> false
+       in
+       let base_detail =
+         match single "error_description" with
+         | Ok (Some description) -> description
+         | Ok None | Error _ -> provider_error
+       in
+       let detail =
+         if cimd_fell_back then
+           base_detail
+           ^ " — This provider rejected MASC's public client metadata document; start the login again to automatically fall back to dynamic client registration."
+         else base_detail
+       in
        respond_page ~status:`Bad_request reqd ~title:"masc"
          ~heading:"The provider did not grant this"
-         ~detail:
-           (match query "error_description" with
-            | Some description -> description
-            | None -> provider_error)
-     | None, Some code, Some state_value
+         ~detail
+     | Ok None, Ok (Some code), Ok (Some state_value), Ok iss
        when String.trim code <> "" && String.trim state_value <> "" ->
        (match
-          Server_keeper_oauth.finish ~clock ~config ~state:state_value ~code
-            ~now:(Unix.gettimeofday ())
+          Server_keeper_oauth.finish ?iss ~clock ~config
+            ~state:state_value ~code ~now:(Unix.gettimeofday ()) ()
         with
         | Ok attached ->
           let auto_close =
@@ -177,7 +238,7 @@ let handle_callback ~clock request reqd =
         | Error message ->
           respond_page ~status:`Bad_request reqd ~title:"masc"
             ~heading:"That login could not be finished" ~detail:message)
-     | None, _, _ ->
+     | Ok None, Ok _, Ok _, Ok _ ->
        respond_page ~status:`Bad_request reqd ~title:"masc"
          ~heading:"This is not a callback"
          ~detail:"A provider sends a code and the state it was given; this request carries neither.")

@@ -301,6 +301,7 @@ let save ~publication catalog =
 type local_detachment = {
   refresh_token : string option;
   client : (Keeper_oauth_client_store.binding option, string) result;
+  client_issuer : string option;
   tools_removed : bool;
 }
 
@@ -328,12 +329,19 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account =
       let binding_path =
         client_binding_path ~base_path ~keeper_name ~provider_id:provider.id ~account
       in
-      let client = Keeper_oauth_client_store.load_binding ~path:binding_path in
+      let client, client_issuer =
+        match Keeper_oauth_client_store.load_binding_record ~path:binding_path with
+        | Ok (Some stored) ->
+          Ok (Some stored.Keeper_oauth_client_store.binding),
+          stored.Keeper_oauth_client_store.issuer
+        | Ok None -> Ok None, None
+        | Error problem -> Error problem, None
+      in
       let* () = Keeper_oauth_client_store.delete_binding ~path:binding_path in
       let* tools_removed =
         forget_catalog_file ~base_path ~keeper_name ~provider_id:provider.id ~account
       in
-      Ok {refresh_token; client; tools_removed})
+      Ok { refresh_token; client; client_issuer; tools_removed })
 ;;
 
 let account_of attachment = (Keeper_oauth_pending.attachment_scope attachment).account
@@ -1300,33 +1308,40 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
          | Keeper_oauth_discovery.Not_published _
          | Keeper_oauth_discovery.Rejected _
          | Keeper_oauth_discovery.Malformed _
+         | Keeper_oauth_discovery.Issuer_mismatch _
          | Keeper_oauth_discovery.No_authorization_server _ ) as err) ->
       Error (Renew_permanent (Keeper_oauth_discovery.error_to_string err))
   in
   (* The client this Keeper's login used. The refresh token was issued to that
-     client and no other; presenting a different one is refused. *)
+     client and authorization server and no other; presenting it to a different
+     issuer or client is refused (SEP-2352). *)
   let* client_id, client_secret =
     let redeem_error error =
       Renew_permanent (Keeper_oauth_client_store.redeem_error_to_string error)
     in
     match
-      Keeper_oauth_client_store.load_binding
+      Keeper_oauth_client_store.load_binding_record
         ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id
                  ~account:(account_of attachment))
     with
     | Error problem ->
       Error (redeem_error (Keeper_oauth_client_store.Binding_unreadable problem))
     | Ok None -> Error (redeem_error Keeper_oauth_client_store.Not_bound)
-    | Ok (Some binding) ->
+    | Ok (Some stored) ->
       Result.map_error redeem_error
-        (Keeper_oauth_client_store.redeeming_client ~identity_dir:(identity_dir ~base_path)
-           ~provider ~binding ~now)
+        (Keeper_oauth_client_store.redeeming_client_for_issuer
+           ~identity_dir:(identity_dir ~base_path)
+           ~provider ~stored
+           ~expected_issuer:discovered.Keeper_oauth_discovery.issuer
+           ~now)
   in
   let* () = if current () then Ok () else Error (Renew_permanent superseded_operation) in
   let* tokens =
     match
       Keeper_oauth_flow.refresh ~post:token_post ~discovered ~client_id
-        ?client_secret ~refresh_token ~now ()
+        ?client_secret
+        ~auth_method:provider.Provider.oauth.token_endpoint_auth_method
+        ~refresh_token ~now ()
     with
     | Ok tokens -> Ok tokens
     | Error (Keeper_oauth_flow.Transport _ as err) ->
@@ -1339,7 +1354,9 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     | Error
         (( Keeper_oauth_flow.Provider_rejected _
          | Keeper_oauth_flow.Malformed_response _
-         | Keeper_oauth_flow.State_mismatch ) as err) ->
+         | Keeper_oauth_flow.State_mismatch
+         | Keeper_oauth_flow.Issuer_mismatch _
+         | Keeper_oauth_flow.Missing_issuer _ ) as err) ->
       Error (Renew_permanent (Keeper_oauth_flow.exchange_error_to_string err))
   in
   match Keeper_oauth_pending.publish_renewal attachment ~write:(fun () ->

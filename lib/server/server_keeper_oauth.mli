@@ -222,16 +222,21 @@ val redirect_uri_for :
       [127.0.0.1] only. *)
 
 val finish :
+  ?iss:string ->
+  ?token_post:Keeper_oauth_flow.post ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   config:Workspace.config ->
   state:string ->
   code:string ->
   now:float ->
+  unit ->
   (attached, string) result
 (** Redeem the code the browser carried and write the result into the
     Keeper's own secret scope: the access token and its expiry as env
     entries, the refresh token as a file entry, each at the name the
-    declaration gives.
+    declaration gives. When the provider rejects MASC's public CIMD document
+    with [invalid_client], the rejection is recorded so the next login falls
+    back to dynamic client registration automatically.
 
     Returns what an operator needs to read on the page they land on. Not the
     tokens: the browser that arrives here belongs to whoever followed the
@@ -246,8 +251,19 @@ val attempt_status_json :
     [now]. Its expiry is not announced: a reader that waits
     for it reads again once [expires_in] has passed. *)
 
-val reject_callback : base_path:string -> state:string -> now:float -> unit
-(** Only a still-awaiting consent is rejected. Replay cannot fail an admitted callback. *)
+val reject_callback :
+  ?provider_error:string ->
+  ?iss:string ->
+  base_path:string ->
+  state:string ->
+  now:float ->
+  unit ->
+  bool
+(** Only a still-awaiting consent is rejected. Replay cannot fail an admitted
+    callback. Returns [true] when [provider_error] was ["invalid_client"] for
+    a CIMD login whose provider also offers dynamic client registration, [iss]
+    passed RFC 9207 verification, and the per-provider CIMD rejection marker
+    was persisted. *)
 
 type revocation =
   | Revoke_not_published

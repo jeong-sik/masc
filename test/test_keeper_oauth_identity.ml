@@ -62,6 +62,8 @@ let test_a_declaration_may_name_the_registered_client () =
   let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
   check (Alcotest.list str) "Figma direct login identifies this installation"
     [ "MASC" ] (Provider.registration_names named);
+  check Alcotest.bool "Figma allows missing RFC 9207 callback iss" true
+    named.Provider.oauth.allow_missing_callback_iss;
   check (Alcotest.option str) "public server URL" (Some "https://mcp.figma.com/mcp")
     (Provider.public_mcp_url named);
   List.iter
@@ -89,12 +91,23 @@ let test_a_declaration_may_name_the_registered_client () =
       check (Alcotest.list str) "registration name is trimmed once"
         [ "Office Tools" ] (Provider.registration_names provider))
     [ {|oauth.client_name = " Office Tools "|}; {|client_name = "Office Tools"|} ];
+  let basic_provider =
+    from_keys
+      {|oauth.token_endpoint_auth_method = "client_secret_basic"
+oauth.allow_missing_callback_iss = true|}
+  in
+  check Alcotest.bool "client_secret_basic parses" true
+    (basic_provider.Provider.oauth.token_endpoint_auth_method
+     = Provider.Client_secret_basic);
+  check Alcotest.bool "allow_missing_callback_iss parses" true
+    basic_provider.Provider.oauth.allow_missing_callback_iss;
   List.iter
     (fun keys -> expect_rejected ~why:keys (keys ^ "\n" ^ atlassian_toml))
     [ {|oauth.client_name = "  "|}
     ; {|oauth.client_name = 42|}
     ; {|oauth.scope = "read  write"|}
     ; {|oauth.token_endpoint_auth_method = "unknown"|}
+    ; {|oauth.allow_missing_callback_iss = "true"|}
     ; {|oauth.client_name = "one\ntwo"|}
     ; {|oauth.alternative_client_names = ["MASC Work"]|}
     ; {|oauth = {client_name="A", alternative_client_names=[" A "]}|}
@@ -524,6 +537,47 @@ let test_authorize_url_with_existing_query_uses_ampersand () =
   check str "preserved existing query param" "auto" (param query "auth_level");
   check str "response type" "code" (param query "response_type")
 
+let test_authorize_url_merges_query_dedups_resource_and_preserves_fragment () =
+  let provider = load_or_fail atlassian_toml in
+  let discovered =
+    { (discovered_atlassian ()) with
+      Keeper_oauth_discovery.authorize_url =
+        "https://mcp.ramp.com/oauth/authorize?tenant=acme&prompt=old&resource=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp#step%202"
+    }
+  in
+  let pending =
+    Keeper_oauth_flow.begin_authorization ~account:Keeper_oauth_account.default ~provider ~discovered
+      ~client_id:"client-abc" ~scopes:[] ~redirect_uri ~keeper:"oauth-fixture"
+  in
+  let url = pending.Keeper_oauth_flow.authorize_url in
+  let parsed = Uri.of_string url in
+  let hash_idx =
+    match String.index_opt url '#' with
+    | Some idx -> idx
+    | None -> Alcotest.failf "missing fragment in %s" url
+  in
+  let query_idx =
+    match String.index_opt url '?' with
+    | Some idx -> idx
+    | None -> Alcotest.failf "missing query in %s" url
+  in
+  check Alcotest.bool "query precedes fragment" true (query_idx < hash_idx);
+  check (Alcotest.option str) "fragment is preserved and decoded" (Some "step 2")
+    (Uri.fragment parsed);
+  check (Alcotest.option str) "existing non-conflicting param preserved" (Some "acme")
+    (Uri.get_query_param parsed "tenant");
+  let values_for key =
+    List.filter_map
+      (fun (k, vs) -> if String.equal k key then Some vs else None)
+      (Uri.query parsed)
+    |> List.concat
+  in
+  check (Alcotest.list str) "prompt overridden without duplicate" [ "consent" ]
+    (values_for "prompt");
+  check (Alcotest.list str) "identical resource deduplicated"
+    [ "https://mcp.atlassian.com/v2/mcp" ]
+    (values_for "resource")
+
 (* masc's own prompt asks for consent, not for an account, so a Google login
    could land on the account the browser holds and a second Google account
    could not be picked. A prompt in a declaration replaces the one masc
@@ -833,6 +887,260 @@ let test_renewal_window_opens_before_expiry () =
     "already expired" true
     (Keeper_oauth_flow.needs_renewal ~provider ~expires_at:900.0 ~now:1000.0)
 
+let test_client_secret_basic_registration_and_token_auth () =
+  let module Registration = Keeper_oauth_registration in
+  let module Provider = Keeper_oauth_provider in
+  let module Flow = Keeper_oauth_flow in
+  let basic_provider =
+    load_or_fail
+      ({|oauth.token_endpoint_auth_method = "client_secret_basic"|} ^ "\n" ^ atlassian_toml)
+  in
+  (* Registration with Client_secret_basic advertises "client_secret_basic" and requires a secret. *)
+  let reg_seen = ref None in
+  let reg_post body ~url:_ ~headers:_ ~body:payload =
+    reg_seen := Some payload;
+    Ok (201, body)
+  in
+  (match
+     Registration.register ~post:(reg_post {|{"client_id":"only-id"}|})
+       ~oauth:basic_provider.Provider.oauth ~application_type:Native
+       ~registration_url:"https://auth.example.com/register"
+       ~client_name:"MASC" ~redirect_uri ()
+   with
+   | Error (Registration.Malformed _) -> ()
+   | Error other -> Alcotest.fail (Registration.error_to_string other)
+   | Ok _ -> Alcotest.fail "client_secret_basic accepted registration without a secret");
+  (match !reg_seen with
+   | Some payload ->
+     let json = Yojson.Safe.from_string payload in
+     check str "advertised auth method" "client_secret_basic"
+       (Yojson.Safe.Util.(member "token_endpoint_auth_method" json |> to_string))
+   | None -> Alcotest.fail "registration never posted");
+  (* Flow.complete / refresh / revoke send RFC 6749 §2.3.1 Basic header and omit credentials from body. *)
+  let client_id = "id:with/colon" in
+  let client_secret = "sec ret+1" in
+  let expected_auth = "Basic aWQlM0F3aXRoJTJGY29sb246c2VjK3JldCUyQjE=" in
+  let discovered_basic_only =
+    { (discovered_atlassian ()) with
+      Keeper_oauth_discovery.token_endpoint_auth_methods_supported = [ "client_secret_basic" ]
+    }
+  in
+  check Alcotest.bool "auto-negotiates client_secret_basic when server omits post" true
+    (Flow.select_token_auth_method ~discovered:discovered_basic_only
+       ~client_secret:(Some client_secret) ()
+     = Provider.Client_secret_basic);
+  let pending = begin_for basic_provider in
+  let post, seen = recording_post ok_answer in
+  (match
+     Flow.complete ~post ~discovered:discovered_basic_only ~client_id ~client_secret
+       ~pending ~code:"c1" ~state:pending.Flow.state ~now:100.0 ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Flow.exchange_error_to_string err));
+  (match !seen with
+   | None -> Alcotest.fail "complete sent nothing"
+   | Some (_, headers, body) ->
+     check (Alcotest.option str) "Authorization Basic header" (Some expected_auth)
+       (List.assoc_opt "Authorization" headers);
+     let form = query_of ("?" ^ body) in
+     check Alcotest.bool "client_id omitted from form body" false
+       (List.mem_assoc "client_id" form);
+     check Alcotest.bool "client_secret omitted from form body" false
+       (List.mem_assoc "client_secret" form));
+  let rpost, rseen = recording_post (Ok (200, "{}")) in
+  (match
+     Flow.revoke ~post:rpost ~client_secret ~auth_method:Provider.Client_secret_basic
+       ~url:"https://auth.example.com/revoke" ~client_id ~token:"rt-1"
+       ~token_type_hint:"refresh_token" ()
+   with
+   | Ok () -> ()
+   | Error err -> Alcotest.fail (Flow.revoke_error_to_string err));
+  (match !rseen with
+   | None -> Alcotest.fail "revoke sent nothing"
+   | Some (_, headers, body) ->
+     check (Alcotest.option str) "revoke Authorization Basic header" (Some expected_auth)
+       (List.assoc_opt "Authorization" headers);
+     let form = query_of ("?" ^ body) in
+     check Alcotest.bool "revoke omits client_id from form body" false
+       (List.mem_assoc "client_id" form);
+     check Alcotest.bool "revoke omits client_secret from form body" false
+       (List.mem_assoc "client_secret" form));
+  (* Flow.refresh honors explicit Client_secret_basic even when server advertises both methods. *)
+  let discovered_both =
+    { (discovered_atlassian ()) with
+      Keeper_oauth_discovery.token_endpoint_auth_methods_supported =
+        [ "client_secret_basic"; "client_secret_post" ]
+    }
+  in
+  let rf_post, rf_seen = recording_post ok_answer in
+  (match
+     Flow.refresh ~post:rf_post ~client_secret ~auth_method:Provider.Client_secret_basic
+       ~discovered:discovered_both ~client_id ~refresh_token:"rt-1" ~now:200.0 ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Flow.exchange_error_to_string err));
+  match !rf_seen with
+  | None -> Alcotest.fail "refresh sent nothing"
+  | Some (_, headers, body) ->
+    check (Alcotest.option str) "refresh Authorization Basic header" (Some expected_auth)
+      (List.assoc_opt "Authorization" headers);
+    let form = query_of ("?" ^ body) in
+    check Alcotest.bool "refresh omits client_id from form body" false
+      (List.mem_assoc "client_id" form);
+    check Alcotest.bool "refresh omits client_secret from form body" false
+      (List.mem_assoc "client_secret" form)
+
+let test_token_error_parsing_sanitization_and_guidance () =
+  let module Flow = Keeper_oauth_flow in
+  let ic =
+    Flow.parse_token_error_body
+      {|{"error":"invalid_client","error_description":"Unknown\u001b[31m client"}|}
+  in
+  check Alcotest.bool "invalid_client parsed" true
+    (ic.Flow.oauth_error = Some Flow.Invalid_client);
+  check (Alcotest.option str) "ESC stripped from error_description"
+    (Some "Unknown[31m client") ic.Flow.description;
+  check Alcotest.bool "is_invalid_client true" true
+    (Flow.is_invalid_client
+       (Flow.Provider_rejected { status = 400; body = {|{"error":"invalid_client"}|} }));
+  check Alcotest.bool "is_invalid_client false for invalid_grant" false
+    (Flow.is_invalid_client
+       (Flow.Provider_rejected { status = 400; body = {|{"error":"invalid_grant"}|} }));
+  let rendered_ic =
+    Flow.exchange_error_to_string
+      (Flow.Provider_rejected
+         { status = 401
+         ; body = {|{"error":"invalid_client","error_description":"bad credentials"}|}
+         })
+  in
+  check Alcotest.bool "invalid_client mentions error and guidance" true
+    (Str.string_match (Str.regexp ".*invalid_client.*bad credentials.*") rendered_ic 0);
+  let waf_html =
+    "<html><head><style>body{color:red}</style><script>alert('noise')</script></head>\
+     <body><h1>Access\x07 \u{202E}Denied</h1><p>Blocked by WAF</p><div class=\"cut"
+  in
+  let rendered_waf =
+    Flow.exchange_error_to_string (Flow.Provider_rejected { status = 403; body = waf_html })
+  in
+  check Alcotest.bool "HTML tags stripped" false (String.contains rendered_waf '<');
+  check Alcotest.bool "control byte stripped" false (String.contains rendered_waf '\x07');
+  check Alcotest.bool "style body omitted" false
+    (Str.string_match (Str.regexp ".*color:red.*") rendered_waf 0);
+  check Alcotest.bool "script body omitted" false
+    (Str.string_match (Str.regexp ".*alert.*") rendered_waf 0);
+  check Alcotest.bool "visible error message kept" true
+    (Str.string_match (Str.regexp ".*Blocked by WAF.*") rendered_waf 0);
+  check Alcotest.bool "WAF guidance included for non-JSON 403" true
+    (Str.string_match (Str.regexp ".*WAF.*") rendered_waf 0);
+  let oversized = String.make 400 'a' ^ "\xff" in
+  let parsed_big = Flow.parse_token_error_body oversized in
+  check Alcotest.bool "oversized body truncated with ellipsis" true
+    (String.ends_with ~suffix:"..." parsed_big.Flow.raw_summary
+     && String.length parsed_big.Flow.raw_summary <= 243)
+
+let test_rfc9207_callback_iss_verification () =
+  let module Flow = Keeper_oauth_flow in
+  let provider = load_or_fail atlassian_toml in
+  let pending = begin_for provider in
+  let discovered_with_iss =
+    { (discovered_atlassian ()) with Keeper_oauth_discovery.iss_parameter_supported = true }
+  in
+  let discovered_without_iss =
+    { (discovered_atlassian ()) with Keeper_oauth_discovery.iss_parameter_supported = false }
+  in
+  (* Mismatched iss is rejected BEFORE posting to the token endpoint. *)
+  let post, seen = recording_post ok_answer in
+  (match
+     Flow.complete ~post ~discovered:discovered_with_iss ~client_id:"c1" ~pending
+       ~code:"code" ~state:pending.Flow.state ~iss:"https://evil.example.com" ~now:10.0 ()
+   with
+   | Error (Flow.Issuer_mismatch { expected; actual }) ->
+     check str "expected issuer" discovered_with_iss.Keeper_oauth_discovery.issuer expected;
+     check str "actual issuer" "https://evil.example.com" actual;
+     check Alcotest.bool "nothing posted on iss mismatch" true (!seen = None)
+   | Error other -> Alcotest.fail (Flow.exchange_error_to_string other)
+   | Ok _ -> Alcotest.fail "accepted mismatched RFC 9207 iss");
+  (* RFC 9207 §2.4: present empty/blank iss MUST be rejected as Issuer_mismatch, even when
+     allow_missing_iss = true or iss_parameter_supported = false. *)
+  List.iter
+    (fun (label, discovered, allow_missing_iss, blank_iss) ->
+      let p, s = recording_post ok_answer in
+      match
+        Flow.complete ~post:p ~discovered ~client_id:"c1" ~pending ~code:"code"
+          ~state:pending.Flow.state ~iss:blank_iss ~allow_missing_iss ~now:10.0 ()
+      with
+      | Error (Flow.Issuer_mismatch _) ->
+        check Alcotest.bool (label ^ ": nothing posted") true (!s = None)
+      | Error other -> Alcotest.failf "%s: wrong error %s" label (Flow.exchange_error_to_string other)
+      | Ok _ -> Alcotest.failf "%s: blank iss was accepted" label)
+    [ "empty with allow_missing_iss", discovered_with_iss, true, ""
+    ; "blank with allow_missing_iss", discovered_with_iss, true, "   "
+    ; "empty without iss_parameter_supported", discovered_without_iss, false, ""
+    ; "blank without iss_parameter_supported", discovered_without_iss, false, "  "
+    ];
+  (* Missing iss when advertised is rejected when allow_missing_iss = false. *)
+  let post2, seen2 = recording_post ok_answer in
+  (match
+     Flow.complete ~post:post2 ~discovered:discovered_with_iss ~client_id:"c1" ~pending
+       ~code:"code" ~state:pending.Flow.state ~allow_missing_iss:false ~now:10.0 ()
+   with
+   | Error (Flow.Missing_issuer expected) ->
+     check str "names missing issuer" discovered_with_iss.Keeper_oauth_discovery.issuer expected;
+     check Alcotest.bool "nothing posted on missing iss" true (!seen2 = None)
+   | Error other -> Alcotest.fail (Flow.exchange_error_to_string other)
+   | Ok _ -> Alcotest.fail "accepted missing iss when server advertised RFC 9207");
+  (* allow_missing_iss = true accepts omitted iss, but STILL rejects a mismatched iss. *)
+  let post3, _ = recording_post ok_answer in
+  (match
+     Flow.complete ~post:post3 ~discovered:discovered_with_iss ~client_id:"c1" ~pending
+       ~code:"code" ~state:pending.Flow.state ~allow_missing_iss:true ~now:10.0 ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Flow.exchange_error_to_string err));
+  let post4, seen4 = recording_post ok_answer in
+  (match
+     Flow.complete ~post:post4 ~discovered:discovered_with_iss ~client_id:"c1" ~pending
+       ~code:"code" ~state:pending.Flow.state ~iss:"https://wrong.example.com"
+       ~allow_missing_iss:true ~now:10.0 ()
+   with
+   | Error (Flow.Issuer_mismatch _) ->
+     check Alcotest.bool "present mismatch still rejected even when allow_missing_iss=true" true
+       (!seen4 = None)
+   | Error other -> Alcotest.fail (Flow.exchange_error_to_string other)
+   | Ok _ -> Alcotest.fail "allow_missing_iss bypassed mismatched iss");
+  (* Entra {tenantid} template matches concrete tenant GUID iss, and rejects non-default port,
+     encoded traversal, and meta-tenants. *)
+  let entra_discovered =
+    { discovered_with_iss with
+      Keeper_oauth_discovery.issuer = "https://login.microsoftonline.com/{tenantid}/v2.0"
+    }
+  in
+  let post5, _ = recording_post ok_answer in
+  (match
+     Flow.complete ~post:post5 ~discovered:entra_discovered ~client_id:"c1" ~pending
+       ~code:"code" ~state:pending.Flow.state
+       ~iss:"https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+       ~now:10.0 ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Flow.exchange_error_to_string err));
+  List.iter
+    (fun bad_entra ->
+      let p, _ = recording_post ok_answer in
+      match
+        Flow.complete ~post:p ~discovered:entra_discovered ~client_id:"c1" ~pending
+          ~code:"code" ~state:pending.Flow.state ~iss:bad_entra ~now:10.0 ()
+      with
+      | Error (Flow.Issuer_mismatch _) -> ()
+      | Error other -> Alcotest.fail (Flow.exchange_error_to_string other)
+      | Ok _ -> Alcotest.failf "accepted bad Entra tenant iss: %s" bad_entra)
+    [ "https://login.microsoftonline.com:8443/11111111-2222-3333-4444-555555555555/v2.0"
+    ; "https://login.microsoftonline.com/foo%2Fbar/v2.0"
+    ; "https://login.microsoftonline.com/common/v2.0"
+    ; "https://login.microsoftonline.com/organizations/v2.0"
+    ; "https://login.microsoftonline.com/consumers/v2.0"
+    ]
+
 (* ── the exchanges waiting for a browser ─────────────────────────────── *)
 
 let in_flight_for ?(keeper="oauth-fixture") provider : Keeper_oauth_pending.in_flight =
@@ -844,6 +1152,8 @@ let in_flight_for ?(keeper="oauth-fixture") provider : Keeper_oauth_pending.in_f
         ; client_secret = None
         ; secret_expires_at = None
         }
+  ; token_auth_method = Keeper_oauth_provider.Public_client
+  ; allow_missing_callback_iss = false
   }
 
 let admit_scope table provider =
@@ -1797,6 +2107,230 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
   | Error err ->
     Alcotest.failf "discovery should have succeeded via root fallback: %s"
       (Keeper_oauth_discovery.error_to_string err)
+
+let test_discovery_oidc_path_insert_and_append_fallback () =
+  let prm =
+    {|{"resource":"https://mcp.example.com/mcp","authorization_servers":["https://idp.example.com/tenant1"]}|}
+  in
+  let oidc_doc =
+    {|{"issuer":"https://idp.example.com/tenant1","authorization_endpoint":"https://idp.example.com/tenant1/authorize","token_endpoint":"https://idp.example.com/tenant1/token","code_challenge_methods_supported":["S256"]}|}
+  in
+  (* 1. OIDC path-insert fallback: /.well-known/openid-configuration/tenant1 *)
+  let asked_insert = ref [] in
+  let get_insert ~url =
+    asked_insert := url :: !asked_insert;
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, prm)
+    else if String.equal url "https://idp.example.com/.well-known/openid-configuration/tenant1"
+    then Ok (200, oidc_doc)
+    else Ok (404, "not found")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_insert ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Ok d ->
+     check str "discovered via OIDC path-insert" "https://idp.example.com/tenant1"
+       d.Keeper_oauth_discovery.issuer;
+     check Alcotest.bool "tried RFC 8414 first" true
+       (List.mem "https://idp.example.com/.well-known/oauth-authorization-server/tenant1"
+          !asked_insert)
+   | Error err -> Alcotest.fail (Keeper_oauth_discovery.error_to_string err));
+  (* 2. OIDC 1.0 path-append fallback: /tenant1/.well-known/openid-configuration *)
+  let get_append ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, prm)
+    else if String.equal url "https://idp.example.com/tenant1/.well-known/openid-configuration"
+    then Ok (200, oidc_doc)
+    else Ok (404, "not found")
+  in
+  match
+    Keeper_oauth_discovery.discover ~get:get_append ~ask:no_header
+      ~mcp_url:"https://mcp.example.com/mcp" ()
+  with
+  | Ok d ->
+    check str "discovered via OIDC 1.0 path-append" "https://idp.example.com/tenant1"
+      d.Keeper_oauth_discovery.issuer
+  | Error err -> Alcotest.fail (Keeper_oauth_discovery.error_to_string err)
+
+let test_discovery_validates_issuer_and_special_rules () =
+  let prm_for auth_server =
+    Printf.sprintf
+      {|{"resource":"https://mcp.example.com/mcp","authorization_servers":[%S]}|}
+      auth_server
+  in
+  let asm_for issuer =
+    Printf.sprintf
+      {|{"issuer":%S,"authorization_endpoint":"https://idp.example.com/auth","token_endpoint":"https://idp.example.com/token","code_challenge_methods_supported":["S256"]}|}
+      issuer
+  in
+  (* 1. Wrong issuer fails RFC 8414 §3.3 check. *)
+  let get_mismatch ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, prm_for "https://idp.example.com")
+    else Ok (200, asm_for "https://other.example.com")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_mismatch ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Error (Keeper_oauth_discovery.Issuer_mismatch { expected; actual; _ }) ->
+     check str "expected" "https://idp.example.com" expected;
+     check str "actual" "https://other.example.com" actual
+   | Error other -> Alcotest.fail (Keeper_oauth_discovery.error_to_string other)
+   | Ok _ -> Alcotest.fail "accepted mismatched AS issuer");
+  (* 2. Direct path-scoped origin-issued metadata (Strava rule) succeeds on direct URL... *)
+  let get_direct_origin ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, prm_for "https://api.example.com/mcp")
+    else if String.equal url "https://api.example.com/.well-known/oauth-authorization-server/mcp"
+    then Ok (200, asm_for "https://api.example.com")
+    else Ok (404, "not found")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_direct_origin ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Ok d -> check str "uses AS declared origin issuer" "https://api.example.com" d.issuer
+   | Error err -> Alcotest.fail (Keeper_oauth_discovery.error_to_string err));
+  (* ...but the SAME origin-only issuer is rejected when fetched from the root fallback URL! *)
+  let get_root_origin ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, prm_for "https://api.example.com/mcp")
+    else if String.equal url "https://api.example.com/.well-known/oauth-authorization-server"
+    then Ok (200, asm_for "https://api.example.com")
+    else Ok (404, "not found")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_root_origin ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Error (Keeper_oauth_discovery.Issuer_mismatch _) -> ()
+   | Error other -> Alcotest.fail (Keeper_oauth_discovery.error_to_string other)
+   | Ok _ -> Alcotest.fail "accepted root-fallback origin issuer for path-scoped authorization server");
+  (* ...and path traversal / double-slash bypasses on direct-path origin_issued are rejected. *)
+  List.iter
+    (fun bad_server ->
+      let get_bad ~url =
+        if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+        then Ok (200, prm_for bad_server)
+        else Ok (200, asm_for "https://api.example.com")
+      in
+      match
+        Keeper_oauth_discovery.discover ~get:get_bad ~ask:no_header
+          ~mcp_url:"https://mcp.example.com/mcp" ()
+      with
+      | Error (Keeper_oauth_discovery.Issuer_mismatch _) -> ()
+      | Error other -> Alcotest.fail (Keeper_oauth_discovery.error_to_string other)
+      | Ok _ -> Alcotest.failf "origin_issued bypass accepted for %s" bad_server)
+    [ "https://api.example.com//"
+    ; "https://api.example.com/."
+    ; "https://api.example.com/%2e%2e"
+    ; "https://api.example.com/a/%2f.."
+    ];
+  (* Missing issuer on a root fallback document is rejected with Malformed. *)
+  let get_root_no_issuer ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, prm_for "https://api.example.com/tenantA")
+    else if String.equal url "https://api.example.com/.well-known/oauth-authorization-server"
+    then
+      Ok
+        ( 200
+        , {|{"authorization_endpoint":"https://api.example.com/auth","token_endpoint":"https://api.example.com/token","code_challenge_methods_supported":["S256"]}|}
+        )
+    else Ok (404, "not found")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_root_no_issuer ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Error (Keeper_oauth_discovery.Malformed _) -> ()
+   | Error other -> Alcotest.fail (Keeper_oauth_discovery.error_to_string other)
+   | Ok _ -> Alcotest.fail "accepted issuer-less root fallback metadata");
+  (* 3. Entra {tenantid} template issuer matches /common/v2.0 and /consumers/v2.0. *)
+  List.iter
+    (fun endpoint ->
+      let get_entra ~url =
+        if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+        then Ok (200, prm_for endpoint)
+        else if String.equal url (endpoint ^ "/.well-known/openid-configuration")
+        then Ok (200, asm_for "https://login.microsoftonline.com/{tenantid}/v2.0")
+        else Ok (404, "not found")
+      in
+      match
+        Keeper_oauth_discovery.discover ~get:get_entra ~ask:no_header
+          ~mcp_url:"https://mcp.example.com/mcp" ()
+      with
+      | Ok d ->
+        check str "preserves Entra template issuer"
+          "https://login.microsoftonline.com/{tenantid}/v2.0" d.issuer
+      | Error err -> Alcotest.fail (Keeper_oauth_discovery.error_to_string err))
+    [ "https://login.microsoftonline.com/common/v2.0"
+    ; "https://login.microsoftonline.com/consumers/v2.0"
+    ]
+
+let test_discovery_preserves_non_404_fallback_error_and_asm_scopes () =
+  (* 1. A 403 on a fallback candidate is preserved instead of masked by the primary 404. *)
+  let get_403 ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, {|{"resource":"https://mcp.example.com/mcp","authorization_servers":["https://as.example.com"]}|})
+    else if String.equal url "https://as.example.com/.well-known/oauth-authorization-server"
+    then Ok (404, "not found")
+    else if String.equal url "https://as.example.com/.well-known/openid-configuration"
+    then Ok (403, "waf blocked")
+    else Ok (404, "not found")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_403 ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Error (Keeper_oauth_discovery.Rejected { status; url }) ->
+     check Alcotest.int "keeps 403 status instead of primary 404" 403 status;
+     check str "names the 403 URL" "https://as.example.com/.well-known/openid-configuration" url
+   | Error other -> Alcotest.fail (Keeper_oauth_discovery.error_to_string other)
+   | Ok _ -> Alcotest.fail "succeeded despite 403");
+  (* 1b. A transient Transport error on a later fallback takes precedence over an earlier fallback 403. *)
+  let get_403_then_timeout ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, {|{"resource":"https://mcp.example.com/mcp","authorization_servers":["https://as.example.com/tenant"]}|})
+    else if String.equal url "https://as.example.com/.well-known/oauth-authorization-server/tenant"
+    then Ok (404, "not found")
+    else if String.equal url "https://as.example.com/.well-known/openid-configuration/tenant"
+    then Ok (403, "waf blocked")
+    else if String.equal url "https://as.example.com/tenant/.well-known/openid-configuration"
+    then Error "read timeout"
+    else Ok (404, "not found")
+  in
+  (match
+     Keeper_oauth_discovery.discover ~get:get_403_then_timeout ~ask:no_header
+       ~mcp_url:"https://mcp.example.com/mcp" ()
+   with
+   | Error (Keeper_oauth_discovery.Transport { detail; _ }) ->
+     check str "preserves transient timeout over earlier fallback 403" "read timeout" detail
+   | Error other -> Alcotest.fail (Keeper_oauth_discovery.error_to_string other)
+   | Ok _ -> Alcotest.fail "succeeded despite timeout");
+  (* 2. ASM scopes_supported fallback + auth methods + RFC 9207 iss_parameter_supported. *)
+  let get_asm_fields ~url =
+    if String.equal url "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    then Ok (200, {|{"resource":"https://mcp.example.com/mcp","authorization_servers":["https://as.example.com"]}|})
+    else
+      Ok
+        ( 200
+        , {|{"issuer":"https://as.example.com","authorization_endpoint":"https://as.example.com/auth","token_endpoint":"https://as.example.com/token","code_challenge_methods_supported":["S256"],"scopes_supported":["asm:read","asm:write"],"token_endpoint_auth_methods_supported":["client_secret_basic"],"authorization_response_iss_parameter_supported":true}|}
+        )
+  in
+  match
+    Keeper_oauth_discovery.discover ~get:get_asm_fields ~ask:no_header
+      ~mcp_url:"https://mcp.example.com/mcp" ()
+  with
+  | Ok d ->
+    check (Alcotest.list str) "falls back to ASM scopes_supported"
+      [ "asm:read"; "asm:write" ] d.Keeper_oauth_discovery.scopes_supported;
+    check (Alcotest.list str) "exposes token_endpoint_auth_methods_supported"
+      [ "client_secret_basic" ] d.Keeper_oauth_discovery.token_endpoint_auth_methods_supported;
+    check Alcotest.bool "exposes iss_parameter_supported" true
+      d.Keeper_oauth_discovery.iss_parameter_supported
+  | Error err -> Alcotest.fail (Keeper_oauth_discovery.error_to_string err)
 
 let test_origin_unreachable_short_circuits_before_same_origin_get () =
   let get_calls = ref 0 in
@@ -2758,6 +3292,133 @@ let test_a_binding_comes_back_as_written () =
     ; Store.Bound_to_registered (registered "public-per-login")
     ]
 
+let test_binding_issuer_roundtrip_and_fail_closed_redemption () =
+  let identity_dir = temp_dir () in
+  let provider = load_or_fail atlassian_toml in
+  let path = Filename.concat identity_dir "binding-issuer.json" in
+  let binding =
+    Store.Bound_to_registered (registered ~secret:"s3cret" "issuer-bound-client")
+  in
+  (match Store.save_binding ~path ~issuer:"https://auth.example.com" binding with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "saving issuer-bound binding failed: %s" message);
+  check Alcotest.bool "load_binding remains backwards-compatible" true
+    (Store.load_binding ~path = Ok (Some binding));
+  let record =
+    match Store.load_binding_record ~path with
+    | Ok (Some r) -> r
+    | Ok None -> Alcotest.fail "missing saved binding record"
+    | Error message -> Alcotest.failf "load_binding_record failed: %s" message
+  in
+  check (Alcotest.option str) "saved issuer round-trips"
+    (Some "https://auth.example.com") record.Store.issuer;
+  (match
+     Store.redeeming_client_for_issuer ~identity_dir ~provider ~stored:record
+       ~expected_issuer:"https://auth.example.com/" ~now:100.
+   with
+   | Ok (cid, secret) ->
+     check str "matching issuer (trailing slash normalized) redeems" "issuer-bound-client" cid;
+     check (Alcotest.option str) "secret preserved" (Some "s3cret") secret
+   | Error err -> Alcotest.fail (Store.redeem_error_to_string err));
+  (match
+     Store.redeeming_client_for_issuer ~identity_dir ~provider ~stored:record
+       ~expected_issuer:"https://attacker.example.com" ~now:100.
+   with
+   | Error (Store.Issuer_changed { bound; current }) ->
+     check str "reports bound issuer" "https://auth.example.com" bound;
+     check str "reports current issuer" "https://attacker.example.com" current
+   | Error other -> Alcotest.failf "wrong error: %s" (Store.redeem_error_to_string other)
+   | Ok _ -> Alcotest.fail "redeemed client credentials against a different issuer");
+  (* Entra {tenantid} template binding MUST NOT expand to an arbitrary single-tenant issuer on refresh. *)
+  (match
+     Store.redeeming_client_for_issuer ~identity_dir ~provider
+       ~stored:{ Store.binding; issuer = Some "https://login.microsoftonline.com/{tenantid}/v2.0" }
+       ~expected_issuer:"https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+       ~now:100.
+   with
+   | Error (Store.Issuer_changed _) -> ()
+   | Error other -> Alcotest.failf "wrong error: %s" (Store.redeem_error_to_string other)
+   | Ok _ -> Alcotest.fail "Entra template binding expanded to a single tenant on refresh");
+  (* Legacy bindings without an issuer field keep working cleanly. *)
+  (match
+     Store.redeeming_client_for_issuer ~identity_dir ~provider
+       ~stored:{ Store.binding; issuer = None }
+       ~expected_issuer:"https://auth.example.com" ~now:100.
+   with
+   | Ok (cid, _) -> check str "legacy binding without issuer still redeems" "issuer-bound-client" cid
+   | Error err -> Alcotest.fail (Store.redeem_error_to_string err))
+
+let test_cimd_rejection_store_and_session_classification () =
+  let identity_dir = temp_dir () in
+  let provider = load_or_fail atlassian_toml in
+  let url_v1 = "https://masc.example.com/oauth/masc-client.json" in
+  let url_v2 = "https://masc.example.com/oauth/masc-client-v2.json" in
+  check Alcotest.bool "not rejected initially" false
+    (Store.cimd_rejected ~identity_dir ~provider ~client_id:url_v1);
+  (match Store.mark_cimd_rejected ~identity_dir ~provider ~client_id:url_v1 ~now:100. with
+   | Ok () -> ()
+   | Error msg -> Alcotest.failf "mark_cimd_rejected failed: %s" msg);
+  check Alcotest.bool "same CIMD URL is marked rejected" true
+    (Store.cimd_rejected ~identity_dir ~provider ~client_id:url_v1);
+  check Alcotest.bool "different CIMD URL is not masked" false
+    (Store.cimd_rejected ~identity_dir ~provider ~client_id:url_v2);
+  (match Store.clear_cimd_rejected ~identity_dir ~provider with
+   | Ok () -> ()
+   | Error msg -> Alcotest.failf "clear_cimd_rejected failed: %s" msg);
+  check Alcotest.bool "cleared after disconnect" false
+    (Store.cimd_rejected ~identity_dir ~provider ~client_id:url_v1);
+  (* Session.finish maps CIMD invalid_client to Cimd_rejected, not Exchange_failed. *)
+  let pending = Keeper_oauth_pending.create ~base_path:"cimd-reject-session" () in
+  let started =
+    match
+      start_login ~metadata_client_id:url_v1 ~discover:(stub_discover ())
+        ~register:never_register provider pending
+    with
+    | Ok s -> s
+    | Error err -> Alcotest.fail (Keeper_oauth_session.start_error_to_string err)
+  in
+  let reject_post ~url:_ ~headers:_ ~body:_ =
+    Ok (400, {|{"error":"invalid_client","error_description":"metadata URL not allowed"}|})
+  in
+  (match
+     Keeper_oauth_session.finish ~post:reject_post ~pending ~state:started.state
+       ~code:"c1" ~now:1.0 ()
+   with
+   | Error (Keeper_oauth_session.Cimd_rejected { provider_id; client_id; error }) ->
+     check str "provider id" "atlassian" provider_id;
+     check str "rejected client id" url_v1 client_id;
+     check Alcotest.bool "underlying error is invalid_client" true
+       (Keeper_oauth_flow.is_invalid_client error)
+   | Error other ->
+     Alcotest.failf "expected Cimd_rejected, got: %s"
+       (Keeper_oauth_session.finish_error_to_string other)
+   | Ok _ -> Alcotest.fail "invalid_client succeeded");
+  (* Non-CIMD invalid_client stays Exchange_failed. *)
+  let dcr_started =
+    let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
+      Ok
+        { Keeper_oauth_registration.client_id = "dcr-1"
+        ; client_secret = None
+        ; secret_expires_at = None
+        ; issued_at = 0.
+        }
+    in
+    match start_login ~discover:(stub_discover ()) ~register provider pending with
+    | Ok s -> s
+    | Error err -> Alcotest.fail (Keeper_oauth_session.start_error_to_string err)
+  in
+  match
+    Keeper_oauth_session.finish ~post:reject_post ~pending ~state:dcr_started.state
+      ~code:"c2" ~now:2.0 ()
+  with
+  | Error (Keeper_oauth_session.Exchange_failed err) ->
+    check Alcotest.bool "DCR invalid_client stays Exchange_failed" true
+      (Keeper_oauth_flow.is_invalid_client err)
+  | Error other ->
+    Alcotest.failf "expected Exchange_failed, got: %s"
+      (Keeper_oauth_session.finish_error_to_string other)
+  | Ok _ -> Alcotest.fail "invalid_client succeeded"
+
 let test_a_binding_that_says_something_else_is_refused () =
   (* Each of these, read leniently, would become a different client: a
      public one where a secret was meant, or a kind nobody wrote. *)
@@ -2776,6 +3437,8 @@ let test_a_binding_that_says_something_else_is_refused () =
     ; {|{"kind":"operator_app","client_id":"x","app_account":"Work"}|}
     ; {|{"kind":"operator_app","client_id":"x","app_account":7}|}
     ; {|{"kind":"operator_app","client_id":"x","app_account":"default"}|}
+    ; {|{"kind":"registered","client_id":"x","issuer":7}|}
+    ; {|{"kind":"registered","client_id":"x","issuer":"  "}|}
     ]
 
 (* The record of the default account's app has no app_account. *)
@@ -3066,6 +3729,8 @@ let () =
             test_two_exchanges_do_not_share_a_verifier;
           Alcotest.test_case "existing query parameters preserve separator"
             `Quick test_authorize_url_with_existing_query_uses_ampersand;
+          Alcotest.test_case "merges query params, deduplicates resource, preserves fragment"
+            `Quick test_authorize_url_merges_query_dedups_resource_and_preserves_fragment;
           Alcotest.test_case "Google logins ask which account" `Quick
             test_google_logins_ask_which_account;
         ] );
@@ -3090,6 +3755,12 @@ let () =
             test_refresh_asks_for_a_refresh_grant;
           Alcotest.test_case "the renewal window opens before expiry" `Quick
             test_renewal_window_opens_before_expiry;
+          Alcotest.test_case "client_secret_basic registration, Basic header, and auto-negotiation"
+            `Quick test_client_secret_basic_registration_and_token_auth;
+          Alcotest.test_case "token error parsing, HTML/control sanitization, and guidance"
+            `Quick test_token_error_parsing_sanitization_and_guidance;
+          Alcotest.test_case "RFC 9207 callback iss verification and allow_missing_iss"
+            `Quick test_rfc9207_callback_iss_verification;
         ] );
       ( "discovery",
         [ Alcotest.test_case "reads both hops from the recorded answers" `Quick
@@ -3132,6 +3803,12 @@ let () =
             test_a_malformed_header_names_nothing;
           Alcotest.test_case "falls back to root when path-scoped endpoint is 404"
             `Quick test_discovery_falls_back_to_root_when_path_scoped_404;
+          Alcotest.test_case "falls back to OIDC path-insert and OIDC 1.0 path-append metadata"
+            `Quick test_discovery_oidc_path_insert_and_append_fallback;
+          Alcotest.test_case "validates RFC 8414 issuer with direct-path origin and Entra rules"
+            `Quick test_discovery_validates_issuer_and_special_rules;
+          Alcotest.test_case "preserves non-404 fallback errors and reads ASM scopes/auth/iss"
+            `Quick test_discovery_preserves_non_404_fallback_error_and_asm_scopes;
           Alcotest.test_case "origin connect failure short-circuits before same-origin get"
             `Quick test_origin_unreachable_short_circuits_before_same_origin_get;
           Alcotest.test_case "ask failure classifier separates origin and exchange errors"
@@ -3168,6 +3845,8 @@ let () =
             test_client_identification_order;
           Alcotest.test_case "CIMD login and renewal use the original public URL" `Quick
             test_cimd_grant_keeps_its_original_client;
+          Alcotest.test_case "CIMD rejection store and session Cimd_rejected classification" `Quick
+            test_cimd_rejection_store_and_session_classification;
           Alcotest.test_case "uses the operator's app rather than registering"
             `Quick test_start_uses_a_configured_client_rather_than_registering;
           Alcotest.test_case "registers when no app is on file" `Quick
@@ -3208,6 +3887,8 @@ let () =
             test_an_unreadable_app_is_not_no_app;
           Alcotest.test_case "a binding comes back as written" `Quick
             test_a_binding_comes_back_as_written;
+          Alcotest.test_case "issuer-bound bindings fail closed on issuer change" `Quick
+            test_binding_issuer_roundtrip_and_fail_closed_redemption;
           Alcotest.test_case "a binding that says something else is refused" `Quick
             test_a_binding_that_says_something_else_is_refused;
           Alcotest.test_case "renewal redeems with the login's own client" `Quick

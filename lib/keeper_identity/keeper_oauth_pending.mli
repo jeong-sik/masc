@@ -29,6 +29,10 @@ type in_flight = {
           callback: the redemption has to name the client the code was
           issued to, and a registered client exists nowhere else until the
           callback records it. *)
+  token_auth_method : Keeper_oauth_provider.token_endpoint_auth_method;
+      (** Declared token endpoint authentication preference captured at start. *)
+  allow_missing_callback_iss : bool;
+      (** Declared RFC 9207 callback compatibility flag captured at start. *)
 }
 
 type t

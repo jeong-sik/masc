@@ -1355,9 +1355,9 @@ let attachment ~base_path =
 
 (* What a completed login leaves beside the Keeper's tokens: the client the
    code was redeemed with. *)
-let bind_registered_client ~base_path ~provider ~client_id =
+let bind_registered_client ?issuer ~base_path ~provider ~client_id () =
   match
-    Keeper_oauth_client_store.save_binding
+    Keeper_oauth_client_store.save_binding ?issuer
       ~path:
         (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"attaching-fixture"
            ~provider_id:provider.Provider.id)
@@ -1396,6 +1396,8 @@ let test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login () =
       ; registration_url = None
       ; revocation_endpoint = None
       ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
       ; supports_public_cimd = false
       ; supports_pkce_s256 = true
       }
@@ -1412,6 +1414,55 @@ let test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login () =
       message
   | Error (Identity_tools.Renew_transient message) ->
     Alcotest.failf "a missing record was read as transient: %s" message
+
+let test_renewal_refuses_when_discovered_issuer_changes () =
+  let base_path = temp_base () in
+  let provider = provider () in
+  store_expiry ~base_path ~provider ~at:100.0;
+  (match
+     Projection.set_file_entry ~base_path ~keeper_name:"attaching-fixture"
+       ~scope:Projection.Keeper_secret
+       ~container_path:provider.Provider.refresh_token_file
+       ~value:"the-refresh-token"
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "could not store a refresh token: %s" message);
+  bind_registered_client ~issuer:"https://auth.example.com" ~base_path ~provider
+    ~client_id:"bound-client" ();
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    Alcotest.fail "a refresh was sent after the authorization server issuer changed"
+  in
+  let discover ~mcp_url:_ =
+    Ok
+      { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
+      ; issuer = "https://different-auth.example.com"
+      ; authorize_url = "https://different-auth.example.com/authorize"
+      ; token_url = "https://different-auth.example.com/oauth/token"
+      ; registration_url = None
+      ; revocation_endpoint = None
+      ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
+      ; supports_public_cimd = false
+      ; supports_pkce_s256 = true
+      }
+  in
+  match
+    Identity_tools.renew_if_needed ~attachment:(attachment ~base_path) ~token_post ~discover
+      ~base_path ~keeper_name:"attaching-fixture" ~provider ~now:0.0
+      ~access_token:"about-to-expire" ()
+  with
+  | Ok _ -> Alcotest.fail "renewed against a different authorization server issuer"
+  | Error (Identity_tools.Renew_permanent message) ->
+    check str "the refusal names the issuer change"
+      (Keeper_oauth_client_store.redeem_error_to_string
+         (Keeper_oauth_client_store.Issuer_changed
+            { bound = "https://auth.example.com"
+            ; current = "https://different-auth.example.com"
+            }))
+      message
+  | Error (Identity_tools.Renew_transient message) ->
+    Alcotest.failf "an issuer change was read as transient: %s" message
 
 let test_a_fresh_token_is_left_alone () =
   let base_path = temp_base () in
@@ -1466,7 +1517,7 @@ let test_an_expiring_token_is_exchanged_and_stored () =
    with
   | Ok () -> ()
   | Error message -> Alcotest.failf "could not store an app: %s" message);
-  bind_registered_client ~base_path ~provider ~client_id:"client-abc";
+  bind_registered_client ~base_path ~provider ~client_id:"client-abc" ();
   let sent = ref [] in
   let token_post ~url:_ ~headers:_ ~body =
     sent := body :: !sent;
@@ -1485,6 +1536,8 @@ let test_an_expiring_token_is_exchanged_and_stored () =
         registration_url = None;
         revocation_endpoint = None;
         scopes_supported = [];
+        token_endpoint_auth_methods_supported = [];
+        iss_parameter_supported = false;
         supports_public_cimd = false;
         supports_pkce_s256 = true;
       }
@@ -1541,7 +1594,7 @@ let test_concurrent_eio_renewals_coalesce_to_single_flight () =
    with
    | Ok () -> ()
    | Error message -> Alcotest.failf "could not store a refresh token: %s" message);
-  bind_registered_client ~base_path ~provider ~client_id:"client-singleflight";
+  bind_registered_client ~base_path ~provider ~client_id:"client-singleflight" ();
   let shared_attachment = attachment ~base_path in
   let discover ~mcp_url:_ =
     Ok
@@ -1552,6 +1605,8 @@ let test_concurrent_eio_renewals_coalesce_to_single_flight () =
       ; registration_url = None
       ; revocation_endpoint = None
       ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
       ; supports_public_cimd = false
       ; supports_pkce_s256 = true
       }
@@ -1680,7 +1735,7 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
    with
   | Ok () -> ()
   | Error message -> Alcotest.failf "could not store a refresh token: %s" message);
-  bind_registered_client ~base_path ~provider ~client_id:"client-abc";
+  bind_registered_client ~base_path ~provider ~client_id:"client-abc" ();
   (* The endpoint accepts only the refreshed token; the stale one is a 401. *)
   let mcp_post ~url:_ ~headers ~body =
     let authorized =
@@ -1727,6 +1782,8 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
         registration_url = None;
         revocation_endpoint = None;
         scopes_supported = [];
+        token_endpoint_auth_methods_supported = [];
+        iss_parameter_supported = false;
         supports_public_cimd = false;
         supports_pkce_s256 = true;
       }
@@ -1946,12 +2003,13 @@ let test_renewal_cannot_restore_detached_credentials () =
     ~name:provider.access_token_env ~value:"fixture-access" |> require;
   Projection.set_file_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
     ~container_path:provider.refresh_token_file ~value:"fixture-refresh" |> require;
-  bind_registered_client ~base_path ~provider ~client_id:"fixture-client";
+  bind_registered_client ~base_path ~provider ~client_id:"fixture-client" ();
   let discover ~mcp_url:_ = Ok {
     Keeper_oauth_discovery.resource="https://mcp.example.com";
     issuer="https://auth.example.com";authorize_url="https://auth.example.com/authorize";
     token_url="https://auth.example.com/token";registration_url=None;revocation_endpoint=None;
-    scopes_supported=[];supports_public_cimd=false;supports_pkce_s256=true} in
+    scopes_supported=[];token_endpoint_auth_methods_supported=[];iss_parameter_supported=false;
+    supports_public_cimd=false;supports_pkce_s256=true} in
   let token_post ~url:_ ~headers:_ ~body:_ =
     ignore (Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider |> require);
     Ok (200, {|{"access_token":"late-access","refresh_token":"late-refresh","expires_in":3600}|}) in
@@ -2342,6 +2400,8 @@ let () =
             test_renewal_cannot_restore_detached_credentials;
           Alcotest.test_case "no record of the login's client asks for a new login" `Quick
             test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login;
+          Alcotest.test_case "renewal fails closed when discovered issuer changes" `Quick
+            test_renewal_refuses_when_discovered_issuer_changes;
           Alcotest.test_case "post-send 401 does not repeat" `Quick
             test_post_send_401_does_not_refresh_and_repeat;
         ] );

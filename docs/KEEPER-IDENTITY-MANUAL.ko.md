@@ -95,7 +95,11 @@ client_title = "MASC"
 클라이언트를 허용하며 이번 콜백이 문서에 있을 때 CIMD를 사용합니다.
 이때는 새 등록 요청과 클라이언트 비밀값이 필요 없습니다. 사용자 동의에는
 PKCE S256을 사용합니다. 동의 시간은 서버 탐색과 필요한 등록을 마친 뒤부터
-계산합니다. 토큰 갱신과 폐기에는 로그인 당시의 식별자를 사용합니다.
+계산합니다. 토큰 갱신과 폐기에는 로그인 당시의 식별자와 바인딩된 인증 서버
+`issuer`를 함께 검증합니다(`issuer`가 바뀌면 자격 증명을 보내지 않고 중단).
+서비스가 콜백이나 토큰 교환에서 공개 CIMD 문서를 `invalid_client`로 거절하면
+`.masc/identity/cimd-rejected/<서비스>.json`에 기록하고 다음 로그인부터
+자동으로 동적 등록(DCR)으로 전환합니다(연결 해제 시 초기화).
 인증 서버가 거절하면 해당 시도는 끝납니다.
 
 ## Figma와 원격 MCP 클라이언트
@@ -729,8 +733,11 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `could not register a client ... invalid_client_metadata` | 인증 서버가 등록 메타데이터(`client_name`, `scope`, `token_endpoint_auth_method`)를 거절함 | 제공자 TOML과 `runtime.toml`의 `keeper_oauth.registration_name`을 확인하거나 사전 등록 앱을 저장하세요 |
 | `could not register a client ... (HTTP 429 / 5xx)` | 등록 엔드포인트가 요청을 제한했거나 일시적인 서버 오류를 반환함 | 잠시 후 다시 시도하거나 사전 등록 앱을 저장하세요 |
 | `publishes no S256` | 이 서버는 PKCE 를 안 씀 | 붙일 수 없음 |
-| `could not find out where authorization lives` | 서비스가 안내 문서를 안 냄 | 주소가 맞는지 확인 |
-| `the provider refused the exchange` | 서비스가 거절함 | 뒤에 붙은 서비스 쪽 이유를 읽기 |
+| `could not find out where authorization lives` | 서비스가 RFC 8414 또는 OIDC 디스커버리 문서를 제공하지 않거나 `issuer` 검증(RFC 8414 §3.3)에 실패함 | 주소와 인증 서버 메타데이터 엔드포인트를 확인하세요 |
+| `the provider refused the exchange` | 토큰 엔드포인트가 교환/갱신을 거절함(`invalid_client`, `invalid_grant`, `invalid_scope`, HTTP 403 WAF 차단 등) | 메시지 뒤에 붙은 오류 코드·설명·조치 안내를 확인하세요 |
+| `the callback named issuer ... / omitted the iss parameter` | RFC 9207 콜백 `iss` 값이 디스커버리된 인증 서버와 다르거나 누락됨 | 다시 로그인하세요. 서버가 `authorization_response_iss_parameter_supported = true`를 광고하면서 `iss`를 생략하는 경우에만 선언 TOML에 `oauth.allow_missing_callback_iss = true`를 설정하세요 |
+| `provider rejected MASC's public client metadata document` | 서비스가 CIMD 문서에 `invalid_client`를 반환함 | 로그인을 다시 시작하면 자동으로 동적 클라이언트 등록(DCR)으로 전환됩니다 |
+| `this keeper logged in with authorization server ...` | 로그인 당시 저장된 인증 서버 `issuer`와 현재 디스커버리된 `issuer`가 다름 | 연결을 해제하고 다시 연결하세요 (다른 인증 서버로 자격 증명을 보내지 않음) |
 | `returned no refresh token` | 실패가 아니라 경고. 서비스는 붙었지만 토큰이 만료되고 갱신할 수 없음 | 만료되면 다시 붙이기 |
 | `callback echoed a state this exchange did not send` | 승인 창을 너무 오래 두었거나 서버가 재시작됨 | 다시 누르기 |
 
@@ -741,7 +748,8 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | access token / 만료 시각 | 그 Keeper 시크릿의 환경 항목 (선언이 이름을 정함) |
 | refresh token | 그 Keeper 시크릿의 파일 항목 |
 | 직접 만든 앱 (id / secret / 권한) | `.masc/identity/apps/<client_group>.json` — masc 전체 공용 |
-| 로그인이 쓴 클라이언트 | `.masc/identity/clients/<keeper>/<서비스>.json` — 갱신과 떼어내기는 이 클라이언트를 씁니다. refresh token 은 발급받은 클라이언트에만 묶이기 때문입니다 |
+| 로그인이 쓴 클라이언트 | `.masc/identity/clients/<keeper>/<서비스>.json` — 클라이언트와 바인딩된 인증 서버 `issuer`를 함께 기록하며, 갱신·폐기 전에 `issuer` 일치를 검증합니다 |
+| CIMD 폴백 기록 | `.masc/identity/cimd-rejected/<서비스>.json` — 현재 CIMD URL이 `invalid_client`로 거절되었음을 기록해 다음 로그인에서 자동으로 DCR로 전환합니다 (연결 해제 시 초기화) |
 | 도구 목록 | `.masc/identity/catalogs/<keeper>/<서비스>.json` |
 | 떼어내기 영수증 | `.masc/identity/disconnects/<keeper>/<서비스>.json` |
 | 다른 계정의 것 | 위와 같되 `<서비스>.json` 앞에 `<계정>/` 이 붙습니다. 환경 항목 이름 끝에 `__<계정 대문자>`, refresh token 파일 끝에 `.<계정>` 이 붙습니다 |
@@ -764,7 +772,8 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `oauth.client_name` | 동적 등록 때 표시할 이름입니다. 생략하면 runtime.toml의 `keeper_oauth.registration_name`을 씁니다. 최상위 `client_name`과 둘 중 하나만 적습니다. |
 | `oauth.alternative_client_names` | 이번 로그인에 고를 수 있는 다른 이름의 목록입니다. 기본 이름을 함께 지정하세요. |
 | `oauth.scope` | 동적 등록과 동의에 쓸 권한을 공백으로 구분해 적습니다. 생략하면 동의 시 서비스가 공개한 권한을 요청합니다. 저장한 앱은 그 앱의 권한을 씁니다. |
-| `oauth.token_endpoint_auth_method` | 기본값은 `none`입니다. `client_secret_post`로 설정하면 등록 서버가 발급한 Secret을 토큰 교환과 갱신에 씁니다. TOML에는 비밀값을 적지 마세요. |
+| `oauth.token_endpoint_auth_method` | 기본값은 `none`입니다. `client_secret_post` 또는 `client_secret_basic`(RFC 6749 §2.3.1 HTTP Basic)으로 설정하면 등록 서버가 발급한 Secret을 토큰 교환·갱신·폐기에 씁니다. 저장된 앱에 Secret이 있고 서버가 `client_secret_basic`만 광고하면 자동으로 Basic 인증을 선택합니다. TOML에는 비밀값을 적지 마세요. |
+| `oauth.allow_missing_callback_iss` | 기본값은 `false`입니다. 서버가 메타데이터에 `authorization_response_iss_parameter_supported = true`(RFC 9207)를 광고하지만 실제 콜백에서 `iss`를 생략하는 경우에만 `true`로 설정합니다. `iss`가 존재하는데 값이 다른 경우는 항상 거절합니다. |
 | `callback` | `"loopback"`은 로컬 RFC 8252 콜백, `"https"`는 HTTPS 전용, `"https_or_loopback"`은 HTTPS 우선으로 로컬 `127.0.0.1` 또는 `localhost`의 HTTP도 허용합니다. 생략하면 접속한 서버의 주소를 따릅니다. |
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
 | `client_setup = "group"` | 같은 `client_group`의 공용 안내를 `config/identity-client-setup/<client_group>.toml`에서 불러옵니다. 파일 최상위에 `url`, `limits`, `[[steps]]`를 적으세요. |

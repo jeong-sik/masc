@@ -12,6 +12,13 @@
 
 open Alcotest
 
+(* Code reached from these cases reads the adopted workspace. The suite adopts
+   its own temp one before any case runs, so nothing resolves to a real
+   workspace. *)
+let () =
+  Masc_test_deps.adopt_workspace
+    (Filename.concat (Filename.get_temp_dir_name ()) "masc-test-heartbeat-integ")
+
 module R = Masc.Keeper_registry
 module Workspace = Masc.Workspace
 module Keeper_types_profile = Masc.Keeper_types_profile

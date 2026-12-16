@@ -88,11 +88,15 @@ let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
     ]
     @ (if check_fork then
          [ "python3 -c " ^ shell_quote
-             ("import sys; args=sys.argv[1:]; "
+             (* Native_none leaves schema lookup only. No dynamic or
+                declared tools may be discoverable by that lookup. *)
+             ("import json, sys; args=sys.argv[1:]; "
               ^ "assert any(a.startswith('--session-id=') for a in args); "
               ^ "assert not any(a.startswith('--resume') for a in args); "
               ^ "assert '--no-session-persistence' in args and '--strict-mcp-config' in args; "
-              ^ "assert args[args.index('--tools')+1] == 'ToolSearch', 'unexpected fork tool set'")
+              ^ "assert args[args.index('--tools')+1] == 'ToolSearch', 'unexpected fork tool set'; "
+              ^ "assert '--allowedTools' not in args and '--setting-sources=' in args; "
+              ^ "assert json.loads(args[args.index('--mcp-config')+1]) == {'mcpServers':{}}")
            ^ " \"$@\"" ]
        else [])
     @ [ "session=''"

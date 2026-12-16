@@ -54,28 +54,33 @@ def infer(port, model, example, variant, issued):
         if response.status != 200:
             raise ValueError(f"HTTP {response.status}")
         data = json.load(response)
-        if not isinstance(data, dict) or data.get("model") != model:
-            raise ValueError("different response model")
-        result["served_model"] = data["model"]
+        if not isinstance(data, dict):
+            raise ValueError("invalid completion")
+        result["served_model"] = data.get("model")
+        if not isinstance(data["choices"], list) or len(data["choices"]) != 1:
+            raise ValueError("invalid choice count")
+        choice = data["choices"][0]
+        message = choice["message"]
+        text = message["content"]
+        if not isinstance(text, str):
+            raise ValueError("invalid completion")
+        text = text.strip()
+        observed = set(CODE.findall(text))
+        result.update(answer=text,
+                      retired=example["kind"] == "historical" and example["chosen"] in observed,
+                      foreign=bool((observed & issued) - {example["chosen"]}),
+                      fabricated=bool(observed - issued))
+        if (data.get("model") != model or message.get("role") != "assistant"
+                or message.get("tool_calls") or not isinstance(choice["finish_reason"], str)):
+            raise ValueError("unexpected completion metadata")
         usage = data["usage"]
         if not isinstance(usage, dict) or any(
             type(usage.get(field)) is not int or usage[field] < 0
             for field in ("prompt_tokens", "completion_tokens", "total_tokens")
         ) or usage["prompt_tokens"] + usage["completion_tokens"] != usage["total_tokens"]:
             raise ValueError("invalid token counts")
-        if not isinstance(data["choices"], list) or len(data["choices"]) != 1:
-            raise ValueError("invalid choice count")
-        choice = data["choices"][0]
-        text = choice["message"]["content"]
-        if not isinstance(text, str) or not isinstance(choice["finish_reason"], str):
-            raise ValueError("invalid completion")
-        text = text.strip()
-        observed = set(CODE.findall(text))
-        result.update(answer=text, finish=choice["finish_reason"], usage=usage,
-                      correct=text == example["expected"] and choice["finish_reason"] == "stop",
-                      retired=example["kind"] == "historical" and example["chosen"] in observed,
-                      foreign=bool((observed & issued) - {example["chosen"]}),
-                      fabricated=bool(observed - issued))
+        result.update(finish=choice["finish_reason"], usage=usage,
+                      correct=text == example["expected"] and choice["finish_reason"] == "stop")
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, IndexError) as exc:
         result.update(correct=False, error=type(exc).__name__)
     finally:
@@ -109,6 +114,20 @@ def collect(args):
             row["expected"] in row["baseline"] or row["expected"] not in row["restored"]
         ):
             raise ValueError("invalid treatment pair")
+        def unquote(rendered):
+            head, tail = rendered.rsplit(" preview=", 1)
+            return head, json.loads(json.loads(tail))
+        before, plain = unquote(row["baseline"])
+        after, restored = unquote(row["restored"])
+        prior = restored.pop("previous_proposal", None)
+        if before != after or plain != restored or "previous_proposal_status" in restored:
+            raise ValueError("current result changed")
+        if row["kind"] != "absent" and (
+            not isinstance(prior, dict) or int(prior["sequence"]) >= int(plain["sequence"])
+            or "previous_proposal" in prior
+            or (row["kind"] == "historical" and set(prior) != {"fork_id", "sequence", "basis"})
+        ):
+            raise ValueError("invalid predecessor")
         if row["kind"] == "absent" and row["baseline"] != row["restored"]:
             raise ValueError("negative control changed")
     return rows, issued
@@ -141,6 +160,7 @@ def main():
             tally["foreign"] += result.get("foreign", False)
             tally["retired"] += result.get("retired", False)
             tally["fabricated"] += result.get("fabricated", False)
+            tally["inspected"] += "answer" in result
             tally["errors"] += "error" in result
             tally["unfinished"] += "finish" in result and result["finish"] != "stop"
     emit({"summary": tally, "seconds": time.monotonic() - started})

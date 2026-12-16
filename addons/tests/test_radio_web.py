@@ -572,6 +572,24 @@ class InstallerAndCliTests(unittest.TestCase):
             "script_id": "copy", "revision": 2, "delivery_id": "outgoing",
         })
 
+    def test_inventory_request_reissue_keeps_the_observed_channel_and_delivery(self):
+        server = Mock()
+        receipt = {"delivery_id": "e" * 64, "retained_at": 11}
+        curation = {"curator": "desk", "deadline": 30, "retained_request": receipt}
+        server.invoke.return_value = {
+            "now": 12, "station": {"timezone": "Asia/Seoul"},
+            "channel": {"id": "night", "music_reserve": {"curation": curation}},
+        }
+        request = self._run_ctl(server, "editorial", "--channel", "night")["channel"]["reserve_request"]
+        self.assertEqual(request, {**receipt, "curator": "desk", "deadline": 30})
+        curation.pop("retained_request")
+        curation["offer"] = {"note": "private"}
+        self.assertEqual(self._run_ctl(server, "editorial", "--channel", "night")["channel"], {"id": "night"})
+        self._run_ctl(server, "redispatch-reserve", "--channel", "night", "--delivery-id", request["delivery_id"])
+        server.invoke.assert_called_with("radio_configure", {
+            "action": "redispatch_reserve", "channel_id": "night", "delivery_id": receipt["delivery_id"],
+        })
+
     def test_editorial_reads_keep_channels_and_private_work_separate(self):
         server = Mock()
         overview = {

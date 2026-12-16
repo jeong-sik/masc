@@ -223,6 +223,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     editorial = sub.add_parser("editorial", help="Read a channel's rotation forecast and current news leads")
     editorial.add_argument("--channel", required=True)
+    retry = sub.add_parser("redispatch-reserve", help="Replace a retained music request after a curator failure")
+    retry.add_argument("--channel", required=True)
+    retry.add_argument("--delivery-id", required=True, help="Current channel.reserve_request.delivery_id from editorial")
     calendar = sub.add_parser(
         "calendar", help="Read one page of the month's station recordings",
         description="Recordings with no playable date appear in the list but do not count toward inventory.",
@@ -442,6 +445,17 @@ def main():
                 "channel": {k: current[k] for k in ("id", "enabled", "active_host", "station_calendar", "news")
                             if k in current},
             }
+            curation = current.get("music_reserve", {}).get("curation", {})
+            if request := curation.get("retained_request"):
+                out["channel"]["reserve_request"] = {
+                    "curator": curation["curator"], "deadline": curation["deadline"],
+                    "delivery_id": request["delivery_id"], "retained_at": request["retained_at"],
+                }
+        elif args.cmd == "redispatch-reserve":
+            out = client.invoke("radio_configure", {
+                "action": "redispatch_reserve", "channel_id": _slug(args.channel, "channel"),
+                "delivery_id": args.delivery_id,
+            })
         elif args.cmd == "news-headlines":
             channel = _slug(args.channel, "channel")
             out = client.invoke("radio_newsroom", {"action": "headlines", "channel": channel})

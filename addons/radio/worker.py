@@ -124,6 +124,8 @@ QUEUE_REVISION = {
     "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
 }
 OPERATOR_ONLY_TOOLS = {"radio_studio", "radio_configure", "radio_voices", "radio_human_reply", "radio_agent_submit"}
+CONFIGURE_ACTIONS = ("status", "reload", "open_channel", "close_channel", "set_schedule", "clear_schedule",
+                     "redispatch_reserve")
 
 VOICE_ROUTE = closed({"model": STR, "voice": STR}, ("model",))
 VOICE_PLAN = {"type": "array", "items": VOICE_ROUTE, "minItems": 1}
@@ -783,14 +785,17 @@ TOOL_SPECS = {
     "radio_configure": (
         "Operator-only tool: inspect status, reload external station.toml/spots.json/spotify.toml, "
         "open/close pop-up channels, or set/clear per-channel multi-slot timetables. "
+        "Use redispatch_reserve with channel_id and the current retained_request.delivery_id only "
+        "after confirming that the curator could not act on that request. "
         "When inserting or reordering slots, keep each existing index and assign an unused index to new slots. "
         "Omitted indices default to list position and can reset a show's private brief and research assignment.",
         closed({
             "action": {
                 "type": "string",
-                "enum": ["status", "reload", "open_channel", "close_channel", "set_schedule", "clear_schedule"],
+                "enum": list(CONFIGURE_ACTIONS),
             },
             "channel_id": STR,
+            "delivery_id": {**STR, "maxLength": 64},
             "name": {**STR, "maxLength": 80},
             "frequency": {**STR, "maxLength": 24},
             "description": {**STR, "maxLength": 180},
@@ -2401,11 +2406,11 @@ class RadioWorker:
         raise Refusal("invalid_action", f"Unsupported newsroom action: {action}")
 
     async def _handle_configure(self, args: dict, mark_effect) -> dict:
-        action = require_enum(
-            args["action"],
-            "action",
-            {"status", "reload", "open_channel", "close_channel", "set_schedule", "clear_schedule"},
-        )
+        action = require_enum(args["action"], "action", CONFIGURE_ACTIONS)
+        if action == "redispatch_reserve":
+            return reserve_desk.redispatch_reserve(self.air, args, mark_effect)
+        if "delivery_id" in args:
+            raise Refusal("invalid_fields", "Only redispatch_reserve accepts delivery_id")
         if action == "status":
             st = self.config.station
             now = float(self.air.clock())

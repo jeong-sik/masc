@@ -685,6 +685,9 @@ export function WikiTab(props: WorkspaceViewProps) {
     } else if (obs.kind === 'failed') {
       if (obs.error.kind === 'decode') setWikiIndex(null)
       setLoadError(obs.error.message)
+    } else if (obs.kind === 'absent' || obs.kind === 'unreported') {
+      setWikiIndex(null)
+      setLoadError(obs.reason ?? NO_ALL_PAGES_MESSAGE)
     }
   }, [props.entityId])
 

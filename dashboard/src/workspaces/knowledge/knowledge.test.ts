@@ -937,6 +937,40 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('로그 불러오는 중…')
   })
 
+  it('shows an index absence as a Lint error instead of loading forever', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'wiki index unavailable' }, 404)) as typeof fetch
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    selectWikiView(container, 'lint')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index unavailable')
+    })
+    expect(container.textContent).not.toContain('Lint 보고서 불러오는 중…')
+  })
+
+  it('retires a successful Lint report when its refresh is absent', async () => {
+    let indexAttempts = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        indexAttempts += 1
+        return indexAttempts === 1 ? gqlWikiIndex([]) : jsonResponse({ error: 'wiki index removed' }, 404)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    selectWikiView(container, 'lint')
+    await flushUi()
+    expect(container.textContent).toContain('Lint 경고가 없습니다')
+    ;[...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('다시 검사'))!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index removed')
+    })
+    expect(container.textContent).not.toContain('Lint 경고가 없습니다')
+    expect(container.textContent).not.toContain('Lint 보고서 불러오는 중…')
+  })
+
   const duplicateTitleCandidates = [
     { pageA: 'study-ai', titleA: '스터디 — AI 트랙 진도표', pageB: 'study-ml', titleB: '스터디 — ML 트랙 진도표', reason: 'near_duplicate_title' },
     { pageA: 'study-ai', titleA: '스터디 — AI 트랙 진도표', pageB: 'study-rocq', titleB: '스터디 — Rocq 트랙 진도표', reason: 'near_duplicate_title' },

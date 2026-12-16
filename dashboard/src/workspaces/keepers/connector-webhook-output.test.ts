@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
 import type { WebhookReceiptSource } from './external-activity'
 
-const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload })
+const slack = (payload: unknown) => ({ protocol: 'slack_v1', payload, githubEvent: null })
 
 function show(payload: unknown, source: WebhookReceiptSource = { kind: 'sender', deliveryId: 'sample' }) {
   return render(html`<${WebhookOutput} evidence=${{ ...slack(payload), outputId: 'slack', source, bodySha256: 'a'.repeat(64) }}
@@ -38,7 +38,7 @@ describe('verified webhook receipt presentations', () => {
     expect(view.getByText('studio · T1')).toBeTruthy()
     expect(view.getByText('Ada · U1')).toBeTruthy()
     expect(JSON.parse(original.querySelector('pre')!.textContent!)).toEqual(payload)
-    expect(webhookResult({ protocol: 'bearer_v1', payload })).toBeNull()
+    expect(webhookResult({ protocol: 'bearer_v1', payload, githubEvent: null })).toBeNull()
   })
 
   it('records selected values without inventing a team or a clickable button', () => {
@@ -96,5 +96,88 @@ describe('verified webhook receipt presentations', () => {
     const view = show(data)
     expect(view.container.querySelector('details.connector-original')).toBeNull()
     expect(view.container.querySelector('pre')?.textContent).toBe(formatted.preview)
+  })
+
+  // The body of a GitHub delivery does not name its event. Only the event the
+  // sender put in X-GitHub-Event chooses the card.
+  it('shows a GitHub pull request by the event its sender named', () => {
+    const payload = {
+      action: 'opened', number: 7, repository: { full_name: 'octo/repo' },
+      pull_request: { number: 7, title: 'Keep the header row', state: 'open', draft: false,
+        html_url: 'https://github.com/octo/repo/pull/7', user: { login: 'ada' },
+        head: { ref: 'feat/header' }, base: { ref: 'main' } },
+    }
+    const github = (githubEvent: string | null) => webhookResult({ protocol: 'github_v1', payload, githubEvent })
+    const card = github('pull_request')
+    expect(card?.operation).toBe('PR · opened')
+    expect(card?.kind === 'list' && card.items[0]?.title).toBe('#7 · Keep the header row')
+    expect(card?.kind === 'list' && card.items[0]?.href).toBe('https://github.com/octo/repo/pull/7')
+    expect(github(null)).toBeNull()
+    expect(webhookResult({ protocol: 'hmac_sha256_v1', payload, githubEvent: 'pull_request' })).toBeNull()
+    const { repository: _repository, ...unnamed } = payload
+    expect(webhookResult({ protocol: 'github_v1', payload: unnamed, githubEvent: 'pull_request' })).toBeNull()
+  })
+
+  // A comment is the news: it carries its own author and its full text, and
+  // its thread is a header without the thread's description.
+  it('shows who commented and what they said under the thread', () => {
+    const card = webhookResult({ protocol: 'github_v1', githubEvent: 'issue_comment', payload: {
+      action: 'created', repository: { full_name: 'octo/repo' },
+      issue: { number: 9, title: 'Header row', state: 'open', body: 'The thread description',
+        html_url: 'https://github.com/octo/repo/issues/9', user: { login: 'ada' } },
+      comment: { body: 'Line one\n\nLine two', user: { login: 'bob' }, created_at: '2026-12-16T00:00:00Z',
+        html_url: 'https://github.com/octo/repo/issues/9#issuecomment-5',
+        url: 'https://api.github.com/repos/octo/repo/issues/comments/5' },
+    } })
+    const [thread, comment] = card?.kind === 'list' ? card.items : []
+    expect(card?.operation).toBe('댓글 · created')
+    expect(thread?.title).toBe('#9 · Header row')
+    expect(thread?.bodyText).toBeUndefined()
+    expect(comment?.title).toBe('@bob')
+    expect(comment?.bodyText).toBe('Line one\n\nLine two')
+    expect(comment?.href).toBe('https://github.com/octo/repo/issues/9#issuecomment-5')
+  })
+
+  it('links a PR conversation comment even when its parent has an issue API URL', () => {
+    const api = 'https://api.github.com/repos/octo/repo'
+    const pull = 'https://github.com/octo/repo/pull/9'
+    const href = (html_url: string) => {
+      const card = webhookResult({ protocol: 'github_v1', githubEvent: 'issue_comment', payload: {
+        action: 'created', repository: { full_name: 'octo/repo' },
+        issue: { number: 9, title: 'Header row', url: api + '/issues/9', html_url: pull,
+          pull_request: { url: api + '/pulls/9', html_url: pull } },
+        comment: { body: 'Ready', url: api + '/issues/comments/5', issue_url: api + '/issues/9', html_url },
+      } })
+      return card?.kind === 'list' && card.items[1]?.href
+    }
+    expect(href(pull + '#issuecomment-5')).toBe(pull + '#issuecomment-5')
+    expect(href('https://github.com/octo/repo/pull/8#issuecomment-5')).toBeNull()
+    expect(href('https://github.com/octo/other/pull/9#issuecomment-5')).toBeNull()
+    expect(href(pull + '#issuecomment-6')).toBeNull()
+  })
+
+  it('shows a review with its state and its reviewer', () => {
+    const card = webhookResult({ protocol: 'github_v1', githubEvent: 'pull_request_review', payload: {
+      action: 'submitted', repository: { full_name: 'octo/repo' },
+      pull_request: { number: 7, title: 'Keep the header row', state: 'open',
+        html_url: 'https://github.com/octo/repo/pull/7', user: { login: 'ada' } },
+      review: { state: 'approved', body: null, user: { login: 'bob' },
+        html_url: 'https://github.com/octo/repo/pull/7#pullrequestreview-3' },
+    } })
+    const [, review] = card?.kind === 'list' ? card.items : []
+    expect(review?.title).toBe('@bob')
+    expect(review?.metadata?.status).toBe('APPROVED')
+  })
+
+  it('keeps a release link only inside the repository the delivery names', () => {
+    const release = (html_url: string) => webhookResult({ protocol: 'github_v1', githubEvent: 'release', payload: {
+      action: 'published', repository: { full_name: 'octo/repo' },
+      release: { tag_name: 'v1.2.0', name: 'v1.2.0', html_url, author: { login: 'ada' } },
+    } })
+    const own = release('https://github.com/octo/repo/releases/tag/v1.2.0')
+    expect(own?.operation).toBe('릴리스 · published')
+    expect(own?.kind === 'list' && own.items[0]?.href).toBe('https://github.com/octo/repo/releases/tag/v1.2.0')
+    const other = release('https://github.com/elsewhere/repo/releases/tag/v1.2.0')
+    expect(other?.kind === 'list' && other.items[0]?.href).toBeNull()
   })
 })

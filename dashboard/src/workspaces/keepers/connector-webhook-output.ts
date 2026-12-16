@@ -4,6 +4,7 @@ import { Copy } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { isCloudEventProtocol, WEBHOOK_PROTOCOL_INFO, type WebhookProtocol } from '../runtime/webhook-protocols'
 import { cloudEventResult } from './connector-cloudevents'
+import { githubWebhookResult } from './connector-github-webhook'
 import { DeliveryHistory } from './connector-webhook-delivery'
 import { formatDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
@@ -58,7 +59,7 @@ export function formatPayloadPreview(payload: unknown) {
   return { preview, full, value }
 }
 
-type Delivery = Pick<WebhookReceiptEvidence, 'protocol' | 'payload' | 'delivery' | 'attempts'>
+type Delivery = Pick<WebhookReceiptEvidence, 'protocol' | 'payload' | 'delivery' | 'attempts' | 'githubEvent'>
 
 function identity(name: unknown, id: unknown) {
   const label = asString(name)
@@ -145,10 +146,12 @@ export function webhookResult(evidence: Delivery): ConnectorResult | null {
   return presentation(evidence, maskedPayload(evidence.payload))
 }
 
-function presentation({ protocol, delivery }: Delivery, value: unknown) {
+function presentation({ protocol, delivery, githubEvent }: Delivery, value: unknown) {
   const data = asRecord(value)
-  if (data && isCloudEventProtocol(protocol)) return cloudEventResult(data, delivery)
-  return protocol === 'slack_v1' && data ? slackReceipt(data) : null
+  if (!data) return null
+  if (isCloudEventProtocol(protocol)) return cloudEventResult(data, delivery)
+  if (protocol === 'github_v1') return githubEvent ? githubWebhookResult(githubEvent, data) : null
+  return protocol === 'slack_v1' ? slackReceipt(data) : null
 }
 
 function deliveryName(source: WebhookReceiptSource) {

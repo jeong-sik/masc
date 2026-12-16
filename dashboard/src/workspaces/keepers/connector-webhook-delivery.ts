@@ -16,9 +16,10 @@ export function DeliverySummary({ delivery, byOccurrence, showSource }: {
   readonly byOccurrence?: boolean
   readonly showSource?: boolean
 }) {
-  const { count, firstAt, lastAt, cloudEvent: event } = delivery
-  if (!event && count === 1) return null
+  const { count, firstAt, lastAt, cloudEvent: event, githubEvent } = delivery
+  if (!event && !githubEvent && count === 1) return null
   return html`<div className="wh-delivery">
+    ${githubEvent && html`<strong><bdi>${githubEvent}</bdi></strong>`}
     ${event && html`<strong><bdi>${event.type ?? 'CloudEvents'}</bdi></strong>
       ${showSource && event.source && html`<bdi>${event.source}</bdi>`}
       ${event.occurredAt == null

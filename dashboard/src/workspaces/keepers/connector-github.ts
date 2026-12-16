@@ -27,7 +27,7 @@ function githubNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
-function githubItem(row: Row, field: 'issue' | 'pull_request', args: Row | null, wrapper: Row = {},
+export function githubItem(row: Row, field: 'issue' | 'pull_request', args: Row | null, wrapper: Row = {},
   collection?: Row | null): ConnectorItem | null {
   const kind = asRecord(row.pull_request) ? 'pull_request' : field
   const displayTitle = asString(row.display_title) ?? asString(wrapper.display_title)
@@ -122,7 +122,7 @@ const labels: Template['decode'] = (_, row) => list(row?.labels, label => {
   return title ? { title, kind: 'reference', href: null, metadata: {}, excerpt: asString(label.description) } : null
 })
 
-function commitItem(row: Row, args: Row | null): ConnectorItem | null {
+export function commitItem(row: Row, args: Row | null): ConnectorItem | null {
   const sha = asString(row.sha)
   const message = asString(row.message)
   if (!sha || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(sha) || !message) return null

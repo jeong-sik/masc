@@ -222,7 +222,7 @@ describe('scoped delivery summaries and details', () => {
   it('renders explicit Markdown, patch and opaque bytes without executing an extension or fetching a schema', () => {
     const base = { ...raw.payload, dataschema: 'https://offsite.example/schema' }
     const item = (payload: unknown) => {
-      const result = webhookResult({ payload, protocol: 'cloudevents_v1' })
+      const result = webhookResult({ payload, protocol: 'cloudevents_v1', githubEvent: null })
       return result?.kind === 'list' ? result.items[0] : undefined
     }
     const data = '## Notes\n\n**done**\n\n<img src="https://offsite.example/pixel">'

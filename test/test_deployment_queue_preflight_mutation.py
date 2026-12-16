@@ -149,9 +149,14 @@ def run(normal, mutant, evidence_path, source_path, mutant_source_path):
                     require_queue_refusal(result, case_name)
                     print(f"NORMAL: {case_name} rejected by queue decoder", flush=True)
                 else:
-                    # A compiler failure, crash or another store refusal is
-                    # not evidence that this omission was caught.
-                    assert result.returncode == 0, f"{case_name}: mutant did not admit corrupt queue"
+                    # The independent reaction-ledger scan also reads the
+                    # queue when binding schedule receipts. It can reject
+                    # this fixture even when the queue scan is omitted.
+                    if result.returncode != 0:
+                        assert result.returncode == 124 and (
+                            "keeper reaction ledger scan_failed=fixture:" in result.stdout
+                            and "store scan failed: keeper reaction ledger" in result.stderr
+                        ), f"{case_name}: mutant failed outside the expected ledger scan"
                     assert "keeper event queue " not in result.stdout
                     try:
                         require_queue_refusal(result, case_name)

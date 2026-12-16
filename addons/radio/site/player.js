@@ -2464,7 +2464,10 @@
     let turn = !instrumental && (fromStart || checkLead)
       ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
     continuousVoice = turn;
-    const currentTurn = () => mySeq === seq && tuned && (!turn || turn === continuousVoice);
+    // Once the decode deadline has passed we are only waiting for proof
+    // of the following voice. The old decode cannot start or reset its timer.
+    const currentTurn = () => mySeq === seq && tuned
+      && (!turn || (turn === continuousVoice && !turn.next?.held));
     async function decode(source, pending, sealed) {
       const cacheKey = `${activeSegId}:${source}`;
       const cached = getCachedVoiceBuffer(cacheKey);
@@ -2488,7 +2491,8 @@
     try {
       decoded = await decode(url, prepared, national ? null : buffered);
     } catch (err) {
-      if (!national || !currentTurn() || awaitingFirstSnapshot || clock.position() >= clock.end) throw err;
+      if (!currentTurn()) return;
+      if (!national || awaitingFirstSnapshot || clock.position() >= clock.end) throw err;
       if (!national.restore()) throw err;
       // Keep the national download alive when the next poll sees its restored URL.
       activeDeckKey = `voice:${national.url}`;

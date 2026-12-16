@@ -1702,6 +1702,36 @@ test("a short reply that is ending stays buffered until both voices have finishe
   }
 });
 
+test("a late question decode cannot rearm the deadline for an unconfirmed reply", async () => {
+  let signal;
+  const r = timedReceiver({ fetch: async (url, opts) => {
+    if (url.includes("reply")) signal = opts.signal;
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+  } });
+  r.radio.sync(station(10, null));
+  r.radio.sync(station(14, voice(5, 4)));
+  await flush();
+  const decode = r.decodes.shift();
+  r.advance(1);
+  const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2, ends_at: 17,
+                              is_panel: true, audio_url: "/voice/voice_reply002.mp3" }, "intro");
+  assert.equal(r.radio.sync(reply), "deferred");
+  await flush();
+  r.advance(2);
+  assert.equal(r.radio.sync({ ...station(17, null, "intro"), ending_voice_id: "reply" }), "deferred");
+  r.advance(10.1);
+  r.fire(12100);
+  const deadline = [...r.timers.keys()].find(fn => r.timers.get(fn) === 12000);
+  assert.ok(deadline);
+  decode(speech(5));
+  await flush();
+  assert.equal(r.starts.length, 0);
+  assert.ok(r.timers.has(deadline));
+  r.fire(12000);
+  assert.ok(signal.aborted);
+  r.radio.stop();
+});
+
 test("a failed attempt preserves the opening and a resumed decoder renews the tail timer", async () => {
   let requests = 0;
   const timers = new Map();

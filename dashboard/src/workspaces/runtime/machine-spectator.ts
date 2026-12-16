@@ -153,15 +153,26 @@ type KeyDown = Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'me
 // is: KeyY is y, and Y with Shift. A shifted digit depends on the layout and
 // is left alone.
 function keyAtPosition(event: KeyDown): string | null {
+  // Enter, Space and the arrows have a code named like their key; Space's key is ' '.
+  const named = namedKeys[event.code === 'Space' ? ' ' : event.code]
+  if (named !== undefined) return named
   const letter = /^Key([A-Z])$/.exec(event.code)?.[1]
   if (letter !== undefined) return event.shiftKey ? letter : letter.toLowerCase()
   const digit = /^Digit([0-9])$/.exec(event.code)?.[1]
   return digit !== undefined && !event.shiftKey ? digit : null
 }
 
+// The 2-set hands one Hangul compatibility jamo (ㄱ U+3131 .. ㆎ U+318E) per
+// key. A key outside that and outside ASCII is a layout's own character
+// (AZERTY's 「é」 on the 2 key, a dead key) and has no US key to stand for.
+const hangulJamo = /^[\u3131-\u318e]$/
+
 export function machineKey(event: KeyDown): string | null {
   if (event.ctrlKey || event.metaKey || event.altKey) return null
-  return namedKeys[event.key] ?? (/^[!-~]$/.test(event.key) ? event.key : keyAtPosition(event))
+  const named = namedKeys[event.key]
+  if (named !== undefined) return named
+  if (/^[!-~]$/.test(event.key)) return event.key
+  return event.key === 'Process' || hangulJamo.test(event.key) ? keyAtPosition(event) : null
 }
 
 export function MachineSpectator({ source, epoch }: { source: MachineStreamSource; epoch: number }) {
@@ -190,22 +201,30 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const clipTurn = useRef(0)
   const clipRead = useRef<AbortController | null>(null)
   const clipMark = useRef<string | null>(null)
-  // Inputs made and not yet answered, oldest first; the first one is on its
-  // way while [sendingInput] names it.
+  // Inputs made and not yet sent, oldest first. The one on its way is out of
+  // the list; [sendingInput] names it.
   const waiting = useRef<Input[]>([])
   const sendingInput = useRef<string | null>(null)
+  const [waitingCount, setWaitingCount] = useState(0)
   const nextInLine = () => waiting.current.map(input => input.sent).join(' ')
-  const reportInput = (line: string) => setInputStatus(waiting.current.length === 0
-    ? line
-    : line + ' · 다음 차례: ' + nextInLine())
+  const reportInput = (line: string) => {
+    setWaitingCount(waiting.current.length)
+    setInputStatus(waiting.current.length === 0 ? line : line + ' · 다음 차례: ' + nextInLine())
+  }
   // The inputs behind one that did not go through are not sent: they were
   // made for the screen that input was meant to leave. They are named.
   const dropWaiting = (line: string) => {
     const behind = nextInLine()
     for (const input of waiting.current) input.settle()
     waiting.current = []
+    setWaitingCount(0)
     setInputStatus(behind === '' ? line : line + ' · 보내지 않음: ' + behind)
   }
+  // A key pressed while the screen seemed stuck is one the person may not
+  // want once the screen moves; this takes back every key not yet sent.
+  const clearWaiting = () => dropWaiting(sendingInput.current === null
+    ? '기다리던 입력을 지웠습니다.'
+    : sendingInput.current + ' 보내는 중…')
 
   // Inputs go out one at a time, in the order they were made. A machine call
   // runs until the guest waits for its next key, so a key sent before the
@@ -214,6 +233,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // in that order, and no button is locked while a call runs.
   const drain = async () => {
     if (sendingInput.current !== null) return
+    // What the last input of this run came to, kept on the line when a
+    // later one stops the run.
+    let outcome = ''
     for (let input = waiting.current.shift(); input !== undefined; input = waiting.current.shift()) {
       if (!mounted.current || !isEpochCurrent(epoch)) {
         for (const left of [input, ...waiting.current]) left.settle()
@@ -222,7 +244,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!input.ready()) {
         waiting.current.unshift(input)
-        dropWaiting('화면이 끊겨 입력을 멈췄습니다.')
+        dropWaiting((outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.')
         return
       }
       sendingInput.current = input.sent
@@ -238,8 +260,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         input.settle()
       }
       if (!mounted.current || !isEpochCurrent(epoch)) continue
-      if (failure === null) reportInput(input.sent + ' 전달됨')
-      else dropWaiting(input.sent + ' 실패: ' + failure)
+      if (failure === null) {
+        outcome = input.sent + ' 전달됨'
+        reportInput(outcome)
+      } else dropWaiting(input.sent + ' 실패: ' + failure)
     }
   }
   // Resolves once this input was answered or dropped.
@@ -265,7 +289,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // in flight answers any other GET of the same path, so a read asked for
   // meanwhile starts when it ends. A frame cleared since drops the answer.
   const readSeat = async (): Promise<void> => {
-    if (source.id !== 'dos') return
+    if (source.id !== 'dos' || !mounted.current) return
     if (seatReading.current) {
       seatAgain.current = true
       return
@@ -615,6 +639,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         `}
       `}
       <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${inputStatus}</div>
+      ${waitingCount > 0 && html`
+        <div><button type="button" className="btn-ghost" onClick=${clearWaiting}>기다리는 입력 지우기</button></div>
+      `}
       ${shownFeed && html`
         <section aria-label=${source.label + ' 최근 기록'} style=${{ display: 'grid', gap: 'var(--sp-1)' }}>
           <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>최근 기록</div>

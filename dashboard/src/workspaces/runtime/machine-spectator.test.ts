@@ -464,6 +464,7 @@ it('sends keys made while an input is pending after it, in order, without lockin
   expect(pressed()).toEqual([['1']])
   expect((view.getByRole('button', { name: 'Enter' }) as HTMLButtonElement).disabled).toBe(false)
   await waitFor(() => expect(view.container.textContent).toContain('1 보내는 중… · 다음 차례: return y'))
+  expect(pressed()).toEqual([['1']])
 
   answer(Response.json({ ok: true }))
   await waitFor(() => expect(view.container.textContent).toContain('y 전달됨'))
@@ -491,6 +492,28 @@ it('does not send the keys behind one the machine refused, and names them', asyn
   fireEvent.click(view.getByRole('button', { name: '2' }))
   await waitFor(() => expect(view.container.textContent).toContain('2 전달됨'))
   expect(pressed()).toEqual([['1'], ['2']])
+})
+
+it('takes back the keys still waiting when asked, and sends the next one made', async () => {
+  let answer!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+  ])
+
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  fireEvent.keyDown(canvas, { key: 'y' })
+  fireEvent.click(await view.findByRole('button', { name: '기다리는 입력 지우기' }))
+  expect(view.container.textContent).toContain('return 보내는 중… · 보내지 않음: return y')
+  expect(view.queryByRole('button', { name: '기다리는 입력 지우기' })).toBeNull()
+
+  answer(Response.json({ ok: true }))
+  await waitFor(() => expect(view.container.textContent).toContain('return 전달됨'))
+  expect(pressed()).toEqual([['return']])
+  fireEvent.click(view.getByRole('button', { name: '3' }))
+  await waitFor(() => expect(view.container.textContent).toContain('3 전달됨'))
+  expect(pressed()).toEqual([['return'], ['3']])
 })
 
 it('offers the digit and y/n keys a menu prompt asks for', async () => {
@@ -522,6 +545,13 @@ it('names a key an input method composed by where it sits on a US keyboard', () 
   expect(machineKey({ ...plain, key: 'Process', code: 'Digit1', shiftKey: true })).toBeNull()
   expect(machineKey({ ...plain, key: 'ㅛ', code: 'KeyY', ctrlKey: true })).toBeNull()
   expect(machineKey({ ...plain, key: 'Process', code: 'NumpadEnter' })).toBeNull()
+  expect(machineKey({ ...plain, key: 'Process', code: 'Enter' })).toBe('return')
+  expect(machineKey({ ...plain, key: 'Process', code: 'Space' })).toBe('space')
+  expect(machineKey({ ...plain, key: 'Process', code: 'ArrowUp' })).toBe('up')
+  // A layout's own character or a dead key stands for no US key.
+  expect(machineKey({ ...plain, key: 'é', code: 'Digit2' })).toBeNull()
+  expect(machineKey({ ...plain, key: 'Dead', code: 'Digit6' })).toBeNull()
+  expect(machineKey({ ...plain, key: 'ą', code: 'KeyA' })).toBeNull()
 })
 
 it('names the DOS controller holder and lists the newest actions under the screen', async () => {

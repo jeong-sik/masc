@@ -27,10 +27,11 @@ Return one JSON object:
 - `dc`: how hard that check is, from 5 to 30.
 - `prompt`: one question that each character now answers with what they set
   out to do.
-- `effects`: what this scene cost or gave each seat, as lost hit points
-  (`hp_delta`, 0 to -10) and an item gained (`item`). At most one entry per
-  seat. A failed check costs something; a successful one may. On the opening
-  this is empty.
+- `effects`: what this scene cost or gave each seat. Name `hp_delta` (0 to
+  -10) when it lost hit points and `item` when it gained one; a seat that
+  only gained an item names no `hp_delta`. At most one entry per seat. A
+  failed check costs something; a successful one may. On the opening this is
+  empty.
 - `ended`: true only when the story has reached its end. Then this scene is
   the last one.
 

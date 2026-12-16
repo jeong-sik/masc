@@ -31,7 +31,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["seat", "hp_delta"],
+        "required": ["seat"],
         "properties": {
           "seat": {
             "type": "string",
@@ -41,7 +41,7 @@
             "type": "integer",
             "minimum": -10,
             "maximum": 0,
-            "description": "Hit points the seat lost in this scene."
+            "description": "Hit points the seat lost in this scene. Leave it out when the seat lost none."
           },
           "item": {
             "type": "string",

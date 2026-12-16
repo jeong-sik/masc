@@ -76,7 +76,7 @@ the product.
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
-| `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` | 11 |
+| `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` | 12 |
 | `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 135 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` and `librarian_machine.ml` | 105 |
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 101 |

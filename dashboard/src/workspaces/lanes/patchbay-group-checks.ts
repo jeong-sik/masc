@@ -7,6 +7,8 @@
  * A running run says when it started and, once someone asked it to stop, who asked. A run asked to stop runs
  * until its box stops it, so the card keeps showing it as running.
  * An ended run says how it ended. Only 통과, 실패 and 멈춤 are verdicts; every other ending reads 판정 아님.
+ * A failure after the first also says what its steps are beside the last failure: fewer, not fewer, or not
+ * compared because the server could not read the runs before it.
  * The server announces the patchbay when a run starts, is asked to stop or ends, and the rack rereads, so the
  * card follows the runs without a timer of its own.
  */
@@ -20,6 +22,7 @@ import {
   type PatchbayCheckRun,
   type PatchbayCheckRunCanceller,
   type PatchbayCheckRunEnding,
+  type PatchbayCheckRunProgress,
   type PatchbayCheckRuns,
   type PatchbayGroupCheck,
 } from './patchbay-model'
@@ -47,15 +50,44 @@ export const GROUP_CHECKS_TEXT = {
 
 type Tone = 'ok' | 'info' | 'warn' | 'err' | 'muted'
 
+function progressText(progress: PatchbayCheckRunProgress): string | null {
+  switch (progress) {
+    case 'FIRST':
+      return null
+    case 'SHRUNK':
+      return '앞 실패보다 줄어듦'
+    case 'NOT_SHRINKING':
+      return '앞 실패보다 줄지 않음'
+    case 'UNREAD':
+      return '진척 모름'
+  }
+}
+
+function failureText(
+  verdict: string,
+  failedSteps: readonly string[],
+  progress: PatchbayCheckRunProgress | null,
+): string {
+  return [
+    verdict,
+    failedSteps.length === 0 ? null : failedSteps.join(', '),
+    progress === null ? null : progressText(progress),
+  ].filter((part) => part !== null).join(' · ')
+}
+
 /** What an ending says on the card, and in which tone. Verdicts are the first three. */
-export function checkRunEndingText(ending: PatchbayCheckRunEnding, failedSteps: readonly string[]): readonly [string, Tone] {
+export function checkRunEndingText(
+  ending: PatchbayCheckRunEnding,
+  failedSteps: readonly string[],
+  progress: PatchbayCheckRunProgress | null,
+): readonly [string, Tone] {
   switch (ending) {
     case 'PASSED':
       return ['통과', 'ok']
     case 'FAILED':
-      return [failedSteps.length === 0 ? '실패' : `실패 · ${failedSteps.join(', ')}`, 'err']
+      return [failureText('실패', failedSteps, progress), 'err']
     case 'STOPPED':
-      return ['멈춤', 'err']
+      return [failureText('멈춤', failedSteps, progress), 'err']
     case 'NO_VERDICT':
       return ['판정 아님 · 마지막 줄이 판정이 아님', 'warn']
     case 'TIMED_OUT':
@@ -93,7 +125,7 @@ export function checkRunStatusText(run: PatchbayCheckRun, nowSec: number): reado
     case 'running':
       return runningText(status.stopRequestedBy, formatRelativeTimeKo(run.startedAt, nowSec) ?? '')
     case 'ended':
-      return checkRunEndingText(status.ending, status.failedSteps)
+      return checkRunEndingText(status.ending, status.failedSteps, status.progress)
   }
 }
 

@@ -309,6 +309,27 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         ("a branch the Switch does not declare", jack (FC.Mod_utility (slug "route")) (FC.Out_switch_branch "cold"), Silent);
         ("a branch of a Switch no cable triggers", jack (FC.Mod_utility (slug "idle-route")) (FC.Out_switch_branch "hot"), Silent);
       ]
+  (* A check's end is heard at its group and at the Keeper that ran it. *)
+  | FC.Out_check_passed ->
+      [
+        observer "group check_passed" (FC.Mod_group (slug "g")) FC.Out_check_passed;
+        observer "keeper check_passed" (FC.Mod_keeper "k") FC.Out_check_passed;
+      ]
+  | FC.Out_check_failed ->
+      [
+        observer "group check_failed" (FC.Mod_group (slug "g")) FC.Out_check_failed;
+        observer "keeper check_failed" (FC.Mod_keeper "k") FC.Out_check_failed;
+      ]
+  | FC.Out_check_stopped ->
+      [
+        observer "group check_stopped" (FC.Mod_group (slug "g")) FC.Out_check_stopped;
+        observer "keeper check_stopped" (FC.Mod_keeper "k") FC.Out_check_stopped;
+      ]
+  | FC.Out_check_invalid ->
+      [
+        observer "group check_invalid" (FC.Mod_group (slug "g")) FC.Out_check_invalid;
+        observer "keeper check_invalid" (FC.Mod_keeper "k") FC.Out_check_invalid;
+      ]
   (* No patch declares a walk and nothing runs one yet, so no walk end rings. *)
   | FC.Out_walk_answered ->
       [ ("an answer of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_answered, Silent) ]
@@ -361,6 +382,10 @@ type kind =
   | K_walk_answered
   | K_walk_blocked
   | K_walk_failed
+  | K_check_passed
+  | K_check_failed
+  | K_check_stopped
+  | K_check_invalid
 [@@deriving enumerate]
 
 let kind_of_port : FC.out_port -> kind = function
@@ -403,6 +428,10 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_walk_answered -> K_walk_answered
   | FC.Out_walk_blocked -> K_walk_blocked
   | FC.Out_walk_failed -> K_walk_failed
+  | FC.Out_check_passed -> K_check_passed
+  | FC.Out_check_failed -> K_check_failed
+  | FC.Out_check_stopped -> K_check_stopped
+  | FC.Out_check_invalid -> K_check_invalid
 
 let sample_of_kind : kind -> FC.out_port = function
   | K_all -> FC.Out_all
@@ -444,6 +473,10 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_walk_answered -> FC.Out_walk_answered
   | K_walk_blocked -> FC.Out_walk_blocked
   | K_walk_failed -> FC.Out_walk_failed
+  | K_check_passed -> FC.Out_check_passed
+  | K_check_failed -> FC.Out_check_failed
+  | K_check_stopped -> FC.Out_check_stopped
+  | K_check_invalid -> FC.Out_check_invalid
 
 let ports = List.map sample_of_kind all_of_kind
 

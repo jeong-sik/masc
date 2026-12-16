@@ -154,6 +154,16 @@ let named_check (group : Group.t) name =
          (Slug.slug_to_string group.id) name known)
 ;;
 
+(* The Task must be there: the event of the run's end points at it, and reads
+   its Goals by it. A Task in the archive is there too. *)
+let existing_task ~config task_id =
+  match Workspace.read_task_inspection_r config ~task_id with
+  | Ok (Workspace.Inspected_task _) -> Ok task_id
+  | Ok (Workspace.Task_unobserved | Workspace.Task_deletion_recorded _) ->
+    refuse (Printf.sprintf "Unknown_task: there is no Task %S" task_id)
+  | Error detail -> unavailable ("check_task_unread: " ^ detail)
+;;
+
 (* Why a file was not read. [Not_readable] is about the file itself: it is
    absent, not a regular file, or outside what the Keeper owns, and asking
    again gives the same answer. [Unreachable] is about the way to it: the
@@ -229,8 +239,8 @@ let view (run : Record.run) =
   let (registration : Record.registration) = run.registration in
   let common =
     [ "run_id", `String run.run_id
-    ; "check", `String registration.check
-    ; "group", `String registration.group
+    ; "check", `String (Slug.slug_to_string registration.check)
+    ; "group", `String (Slug.slug_to_string registration.group)
     ; "task", `String registration.task
     ; "artifacts", `List (List.map (fun path -> `String path) registration.artifacts)
     ; "deliverable_sha256", `String registration.deliverable_sha256
@@ -268,6 +278,7 @@ let start service ~sw ~config ~keeper ~continuation_channel args =
   let* (_ : Service.runnable) =
     refused (Service.runnable definition |> Result.map_error Service.unset_to_string)
   in
+  let* task = existing_task ~config arguments.task in
   let* files =
     match read_files ~config ~keeper paths with
     | Ok files -> Ok files
@@ -286,9 +297,9 @@ let start service ~sw ~config ~keeper ~continuation_channel args =
   in
   let request : Service.request =
     { keeper
-    ; group = Slug.slug_to_string group.id
+    ; group = group.id
     ; definition
-    ; task = arguments.task
+    ; task
     ; artifacts = paths
     ; deliverable
     ; channel

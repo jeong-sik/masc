@@ -83,6 +83,10 @@ type out_port_kind =
   | Out_walk_answered
   | Out_walk_blocked
   | Out_walk_failed
+  | Out_check_passed
+  | Out_check_failed
+  | Out_check_stopped
+  | Out_check_invalid
 [@@deriving enumerate]
 
 val out_port_kind_name : out_port_kind -> string

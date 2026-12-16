@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7f541b3d976e1f5e2e3510c67702232b>>
+ * @generated SignedSource<<d7ed4276ce1306458c0b99ececddf2d5>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,7 @@
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type PatchbayCheckRunCanceller = "KEEPER" | "OPERATOR" | "%future added value";
 export type PatchbayCheckRunEnding = "BOX_FAILED" | "CANCELLED_BY_KEEPER" | "CANCELLED_BY_OPERATOR" | "COMMAND_UNREACHED" | "FAILED" | "INTERRUPTED" | "NO_VERDICT" | "PASSED" | "RUN_RAISED" | "STOPPED" | "TIMED_OUT" | "%future added value";
+export type PatchbayCheckRunProgress = "FIRST" | "NOT_SHRINKING" | "SHRUNK" | "UNREAD" | "%future added value";
 export type PatchbayMemberStatus = "BUSY" | "IDLE" | "STOPPED" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayGroup_group$data = {
@@ -28,6 +29,7 @@ export type PatchbayRelayGroup_group$data = {
         readonly endedAt: number;
         readonly ending: PatchbayCheckRunEnding;
         readonly failedSteps: ReadonlyArray<string>;
+        readonly progress: PatchbayCheckRunProgress | null | undefined;
         readonly sentence: string;
       } | {
         readonly __typename: "PatchbayCheckRunRunning";
@@ -83,6 +85,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayGroup_group"
 };
 
-(node as any).hash = "547d7d264385b3bf998bdb054f06bb7c";
+(node as any).hash = "1576216cfa39a0c7249cae37fad021f3";
 
 export default node;

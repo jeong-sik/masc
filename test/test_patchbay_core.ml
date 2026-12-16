@@ -3367,6 +3367,25 @@ let test_heard_at_address_sets_and_wake_deduplication () =
          refs = [];
          actor = Some "alice";
        });
+  (* A group check's end is heard at the group that defines the check and at
+     the Keeper that ran it, and not at the group that Keeper is in now. *)
+  let check_end actor : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "check-end:run-1";
+      source = FC.Mod_group (must_id "pages");
+      subject_key = "t-1";
+      fact = Check_ended { check = must_id "page"; ending = Passed };
+      refs = [];
+      actor;
+    }
+  in
+  Alcotest.(check (list string))
+    "a check alice ran for the pages group"
+    [ "group:pages"; "keeper:alice" ]
+    (heard_strings (check_end (Some "alice")));
+  Alcotest.(check (list string))
+    "a check end that names no Keeper" [ "group:pages" ]
+    (heard_strings (check_end None));
   (* 3. domain:tasks Task_submitted (grouped vs ungrouped) vs other transitions *)
   let submit_alice =
     Patchbay_producer.envelope
@@ -3952,6 +3971,23 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Walk_ended (Walk_blocked Patch_walk_laws.Secret);
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
     ]
+  @
+  let named step rest = Failure_progress_laws.Items (step, rest) in
+  let fewer = named "render" [] and more = named "schema" [ "render" ] in
+  let check = Result.get_ok (Patchbay_first_class.validate_slug "page") in
+  List.map
+    (fun (ending : Keeper_check_ending.Event.t) ->
+      Check_ended { check; ending })
+    [
+      Passed;
+      Failed { steps = more; progress = First };
+      Failed { steps = fewer; progress = Shrunk };
+      Failed { steps = fewer; progress = Unread };
+      Stopped_by_check;
+      Not_shrinking { previous = fewer; current = more };
+      No_verdict;
+      Timed_out { limit_sec = 10 };
+    ]
 
 (* A new fact constructor stops this match from compiling. Give it the next
    rank, a sample in [fact_samples], and count it in [fact_constructor_count]. *)
@@ -3977,8 +4013,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Fusion_settled -> 18
   | Patchbay_signal.Fusion_degraded -> 19
   | Patchbay_signal.Walk_ended _ -> 20
+  | Patchbay_signal.Check_ended _ -> 21
 
-let fact_constructor_count = 21
+let fact_constructor_count = 22
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))

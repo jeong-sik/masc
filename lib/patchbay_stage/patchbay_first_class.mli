@@ -112,6 +112,21 @@ type out_port =
   | Out_walk_answered
   | Out_walk_blocked
   | Out_walk_failed
+  | Out_check_passed
+      (** A group check run ended (RFC
+          a-production-template-brings-qualified-desks-and-typed-checks D3).
+          Rings at the group that defines the check and at the Keeper that
+          started the run. *)
+  | Out_check_failed
+      (** It failed, and fixing the work may mend it: no failure that counts
+          came before it, its steps shrank since the last one, or they could
+          not be compared. *)
+  | Out_check_stopped
+      (** Fixing the work again will not mend it: the command said so, or the
+          steps it fails at did not shrink. *)
+  | Out_check_invalid
+      (** There is no verdict: the command ended without one, or ran past its
+          limit. *)
 
 val out_port_to_string : out_port -> string
 val equal_out_port : out_port -> out_port -> bool
@@ -129,6 +144,10 @@ type payload_ref_kind =
       (** A walk's stored answer: [id] is the walk receipt's id
           ([Patch_walk_key.receipt_id]) and [revision_digest] the digest of
           the answer file. *)
+  | Check_ref
+      (** A group check run that ended: [id] is the run's id in the record of
+          check runs and [revision_digest] the digest of what was run and how
+          it ended ([Keeper_check_run_record.ending_digest]). *)
 
 val all_payload_ref_kinds : payload_ref_kind list
 val payload_ref_kind_to_string : payload_ref_kind -> string

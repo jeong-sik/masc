@@ -57,12 +57,26 @@ type fusion_ending =
           the panel or the judge failed, or a restart cut the run. Rings
           [out.degraded]. *)
 
+(** A run of a group's check that ended with a verdict, without one, or past
+    its time limit. *)
+type check_finish = {
+  run_id : string;
+  group : Patchbay_first_class.slug;  (** The group that defines the check. *)
+  check : Patchbay_first_class.slug;  (** The definition's name in it. *)
+  keeper_name : string;  (** The Keeper that started the run. *)
+  task_id : string;  (** The Task the run checked work for. *)
+  ending : Keeper_check_ending.t;
+  revision_digest : string;
+      (** Of the run and how it ended ([Keeper_check_run_record.ending_digest]). *)
+}
+
 (** Each constructor fixes the module an event comes from and the fact it
     carries. [event_id] is the observer's: a process counter for a Task move,
     a verdict, a tool call, a closed turn or a Board move, and a digest of the
     commit or the request for an add-on or a Fusion run, so a signal sent
     again keeps its id, and the ledger row's id for a Goal. An approval's
-    moment has no [event_id] field: {!envelope} makes it. *)
+    moment and a check run's end have no [event_id] field: {!envelope} makes
+    it. *)
 type t =
   | Task_moved of {
       event_id : string;
@@ -218,6 +232,17 @@ type t =
           pointer, the receipt's id at the digest of the stored answer; a
           block or a failure carries its code and no pointer. It names nobody
           who made it. Only {!Patchbay_engine.step_walk_end} routes it. *)
+  | Check_finished of {
+      finish : check_finish;
+      goals : task_goals;
+          (** The Goals the Task is linked to when the end is routed. *)
+    }
+      (** From [group:<group>], heard at the Keeper that started the run too,
+          whichever group that Keeper is in now. The Task is the subject and
+          the Keeper the actor. It carries a [task] pointer, a [check] pointer
+          at the run and one [goal] pointer per Goal of [goals], all with the
+          finish's digest. The event's id is made of the run's id, so it is the
+          same each time the record sends it. *)
 
 val envelope : t -> Patchbay_signal.trigger_envelope
 
@@ -242,8 +267,9 @@ val board_pointer_post_id : string -> string
     ({!Board_moved}). *)
 
 val goal_links : t -> Patchbay_signal.goal_links
-(** [Goal_links_unread] for a Task move or a verdict whose [goals] is
-    [Goals_unread], and for an approval's moment whose Task's are. Every other
+(** [Goal_links_unread] for a Task move, a verdict or a check run's end whose
+    [goals] is [Goals_unread], and for an approval's moment whose Task's are.
+    Every other
     event read all it carries. The engine takes it beside the envelope
     ({!Patchbay_engine.step_trigger}). *)
 

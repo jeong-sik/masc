@@ -82,7 +82,7 @@ let page_check ~harness_sha256 argv =
 
 (* [keeper-d] is a Docker Keeper in group [pages], whose check [page] runs
    [argv]; its files are on the host. [keeper-a], the fixture's remote
-   Keeper, is in no group. *)
+   Keeper, is in no group. The backlog holds one Task, whose id comes last. *)
 let setup argv =
   let base_path, _box_root, ssh_bin = fixture () in
   let harness_sha256 =
@@ -111,6 +111,14 @@ let setup argv =
    | Ok () -> ()
    | Error error -> fail error);
   let config = Workspace.default_config base_path in
+  let (_ : string) = Workspace.init config ~agent_name:None in
+  let task =
+    match
+      Workspace.add_task_with_result config ~title:"the page" ~priority:2 ~description:""
+    with
+    | Ok created -> created.Workspace.task_id
+    | Error error -> fail (Workspace.add_task_error_to_string error)
+  in
   let root =
     match Verification_producer.resolve ~config ~producer:"keeper-d" with
     | Ok (Verification_producer.Host (host, _)) -> Workspace_verification_store.bound_host_root host
@@ -127,8 +135,11 @@ let setup argv =
     Record.replay
       (Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename)
   in
-  let service = Service.create ~ssh_bin ~base_path ~record ~on_change:ignore () in
-  config, service
+  let publish_end ~happened_at:(_ : float) (_ : Patchbay_producer.check_finish) = Ok () in
+  let service =
+    Service.create ~ssh_bin ~base_path ~record ~on_change:ignore ~publish_end ()
+  in
+  config, service, task
 ;;
 
 let call service ~sw ~config ~keeper name args =
@@ -158,10 +169,10 @@ let refused what ~prefix (execution : Keeper_tool_execution.t) =
     failf "%s: expected a refusal, got %s" what execution.raw_output
 ;;
 
-let start_args ?(check = "page") artifacts =
+let start_args ?(check = "page") ~task artifacts =
   `Assoc
     [ "check", `String check
-    ; "task", `String "task-1"
+    ; "task", `String task
     ; "artifacts", `List (List.map (fun reference -> `String reference) artifacts)
     ]
 ;;
@@ -194,20 +205,23 @@ let test_a_member_checks_its_files () =
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
-  let config, service = setup check_argv in
+  let config, service, task = setup check_argv in
   let started =
-    answer (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start" (start_args artifacts))
+    answer
+      (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+         (start_args ~task artifacts))
   in
   check string "a started run is running" "running" (string_member "state" started);
   let run_id = string_member "run_id" started in
   let run, completion = until_ended env service run_id in
   (match completion.outcome with
-   | Record.Judged { verdict = Record.Passed; _ } -> ()
-   | Record.Judged { verdict = Record.Failed _ | Record.Stopped _; _ }
+   | Record.Judged { verdict = Passed; _ } -> ()
+   | Record.Judged { verdict = Failed _ | Stopped _; _ }
    | Record.Not_judged _ | Record.Timed_out | Record.Box_failed _ | Record.Command_unreached _
    | Record.Cancelled _ | Record.Interrupted | Record.Run_raised _ ->
      failf "the box did not get the files whole: %s"
        (Yojson.Safe.to_string (Record.outcome_to_yojson completion.outcome)));
+  check string "the run keeps its Task" task run.registration.task;
   check (list string) "the run keeps the paths, sorted"
     (List.sort String.compare (List.map fst files))
     run.registration.artifacts;
@@ -238,11 +252,12 @@ let test_a_running_run_is_its_starters () =
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
-  let config, service = setup [ "sh"; "-c"; "exec sleep 10" ] in
+  let config, service, task = setup [ "sh"; "-c"; "exec sleep 10" ] in
   let run_id =
     string_member "run_id"
       (answer
-         (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start" (start_args artifacts)))
+         (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+            (start_args ~task artifacts)))
   in
   let by keeper name = call service ~sw ~config ~keeper name (`Assoc [ "run_id", `String run_id ]) in
   check string "the starter reads it running" "running"
@@ -267,18 +282,21 @@ let test_a_start_is_refused_before_anything_runs () =
   @@ fun _env ->
   Eio.Switch.run
   @@ fun sw ->
-  let config, service = setup check_argv in
+  let config, service, task = setup check_argv in
   refused "a Keeper in no group" ~prefix:"check_not_a_member"
-    (call service ~sw ~config ~keeper:"keeper-a" "keeper_check_start" (start_args artifacts));
+    (call service ~sw ~config ~keeper:"keeper-a" "keeper_check_start" (start_args ~task artifacts));
   refused "a check the group does not define" ~prefix:"Unknown_check: group pages has no check \"spelling\"; its checks are page"
     (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
-       (start_args ~check:"spelling" artifacts));
+       (start_args ~check:"spelling" ~task artifacts));
+  refused "a Task that is not there" ~prefix:"Unknown_task: there is no Task \"task-999\""
+    (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+       (start_args ~task:"task-999" artifacts));
   refused "a path without artifact:" ~prefix:"is not artifact:<path"
     (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
-       (start_args [ "site/index.html" ]));
+       (start_args ~task [ "site/index.html" ]));
   let gone =
     call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
-      (start_args [ "artifact:site/gone.html" ])
+      (start_args ~task [ "artifact:site/gone.html" ])
   in
   refused "a file that is not there" ~prefix:"check_file_unread: artifact:site/gone.html" gone;
   (* Asking again names the same absent file, so it is the Keeper's to fix,
@@ -289,7 +307,7 @@ let test_a_start_is_refused_before_anything_runs () =
      | Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred () -> false);
   refused "a path named twice" ~prefix:"artifact:site/a.css is named twice"
     (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
-       (start_args [ "artifact:site/a.css"; "artifact:site/a.css" ]));
+       (start_args ~task [ "artifact:site/a.css"; "artifact:site/a.css" ]));
   check int "nothing ran" 0 (List.length (Record.runs (Service.record service)))
 ;;
 

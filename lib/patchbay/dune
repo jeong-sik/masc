@@ -9,6 +9,7 @@
  (preprocess
   (pps ppx_enumerate ppx_deriving_yojson))
  (modules
+  keeper_check_ending
   keeper_group_check
   keeper_group_config
   patchbay_signal
@@ -43,6 +44,8 @@
   ; Goal ids in filters and gates follow the rule the Goal store uses.
   ; The rule has its own library so this one stays below the Goal library.
   masc.goal_id_rule
+  ; A check's end carries its progress, which these laws define.
+  masc.failure_progress_laws
   ; A check names its harness by the rule the blob store uses.
   masc.string_util
   unix

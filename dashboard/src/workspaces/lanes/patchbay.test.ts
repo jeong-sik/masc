@@ -372,6 +372,26 @@ describe('patchbay-model', () => {
       .toEqual({ ok: false, reason: 'output_only_target' })
   })
 
+  it('lets a cable start at each ending of a check, from a group or a Keeper', () => {
+    for (const port of ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']) {
+      for (const from of ['group:web-desk', 'keeper:page-maker']) {
+        expect(canConnectJacks(`${from}.out.${port}`, 'keeper:lead.in.inbox', utils), `${from} ${port}`).toEqual({ ok: true })
+      }
+      // The event names its run, its Task and the Task's Goals.
+      for (const filter of ['has_ref:check', 'has_ref:task', 'goal:goal-1']) {
+        expect(canConnectJacks(`group:web-desk.out.${port}`, 'keeper:lead.in.inbox', utils, [], filter), `${port} ${filter}`)
+          .toEqual({ ok: true })
+      }
+      expect(canConnectJacks(`group:web-desk.out.${port}`, 'keeper:lead.in.inbox', utils, [], 'has_ref:verification'))
+        .toEqual({ ok: false, reason: 'incompatible_payload_ref' })
+      expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:lead.in.inbox', utils))
+        .toEqual({ ok: false, reason: 'invalid_from_jack' })
+    }
+    // Only a check's end names a run.
+    expect(canConnectJacks('group:web-desk.out.task_submitted', 'keeper:lead.in.inbox', utils, [], 'has_ref:check'))
+      .toEqual({ ok: false, reason: 'incompatible_payload_ref' })
+  })
+
   it('validates slugs strictly', () => {
     expect(validatePatchSlug('build-review-1')).toBe(true)
     expect(validatePatchSlug('')).toBe(false)
@@ -5371,6 +5391,30 @@ describe('PatchbayRack DOM integration', () => {
     expect(tips.filter((tip) => tip.includes('keeper:'))).toEqual([])
   })
 
+  it('lists the endings of a check on a group that has one and on its members, and on no other card', async () => {
+    const snap = blankRackSnapshot()
+    const check = { name: 'page', runner: 'web-checker', harnessSha256: 'a'.repeat(64), timeoutSec: 600, argv: ['sh', 'check.sh'], steps: ['render'] }
+    await mountRack({
+      ...snap,
+      groups: snap.groups.map((group) => (group.id === 'builders' ? { ...group, checks: [check] } : group)),
+    })
+    for (const button of [...container.querySelectorAll<HTMLButtonElement>('[data-testid^="pb-expand-"]')]) {
+      await act(async () => {
+        fireEvent.click(button)
+      })
+    }
+    for (const port of ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']) {
+      for (const module of ['group:builders', 'keeper:b-1', 'keeper:b-2']) {
+        expect(jackEl(`${module}.out.${port}`), `${module} ${port}`).not.toBeNull()
+      }
+      for (const module of ['group:reviewers', 'keeper:r-1']) {
+        expect(jackEl(`${module}.out.${port}`), `${module} ${port}`).toBeNull()
+      }
+    }
+    expect(jackEl('group:reviewers.out.task_submitted')).not.toBeNull()
+    expect(jackEl('keeper:r-1.out.turn_closed')).not.toBeNull()
+  })
+
   it('gives every jack on the rack its own spoken name, so two group cards never share one', async () => {
     await mountRack(makeFixtureSnapshot())
     await startEditing(container)
@@ -7122,6 +7166,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                           endedAt: 1700000150,
                           ending: 'FAILED',
                           failedSteps: ['render'],
+                          progress: 'SHRUNK',
                           sentence: 'The check page failed at render.',
                         },
                       },
@@ -7373,6 +7418,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           endedAt: 1700000150,
           ending: 'FAILED',
           failedSteps: ['render'],
+          progress: 'SHRUNK',
           sentence: 'The check page failed at render.',
         }],
       ]])

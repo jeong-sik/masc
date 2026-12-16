@@ -3,5 +3,5 @@
 (test
  (name test_patchbay_producer)
  (modules test_patchbay_producer)
- (libraries alcotest masc.patch_walk_laws masc.patch_walk_store masc.patchbay
-  masc.patchbay_stage))
+ (libraries alcotest masc.failure_progress_laws masc.patch_walk_laws
+  masc.patch_walk_store masc.patchbay masc.patchbay_stage))

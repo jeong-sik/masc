@@ -235,7 +235,8 @@ Definition group_origin source fact referenced known possible :=
   match H.heard_decide source fact referenced with
   | H.HS_Source_and_groups | H.HS_Source_and_keeper_groups =>
       C.hearing known (fun _ => possible)
-  | H.HS_Source_only | H.HS_Source_and_board_wildcard | H.HS_Source_and_goal_wildcard =>
+  | H.HS_Source_only | H.HS_Source_and_board_wildcard | H.HS_Source_and_goal_wildcard
+  | H.HS_Source_and_keeper =>
       C.Silent
   end.
 

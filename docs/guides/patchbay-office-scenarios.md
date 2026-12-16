@@ -1,7 +1,7 @@
-# 패치베이 사무 시나리오: 민원 처리, 결재 문서, 월말 결산
+# 패치베이 사무 시나리오: 민원 처리, 결재 문서, 월말 결산, 안내 페이지
 
 사무실에서 실제로 하는 일을 패치로 옮겼을 때 흐름이 읽히는지, 어디서 막히는지 확인한 기록이다.
-패치 세 개는 `test/fixtures/patchbay_scenarios/` 에 있고, 서버 시험 둘이 매번 읽는다. 하나는 서버 파서로 읽고, 하나는 엔진에 올려 걸어 본다.
+패치 네 개는 `test/fixtures/patchbay_scenarios/` 에 있고, 서버 시험 둘이 매번 읽는다. 하나는 서버 파서로 읽고, 하나는 엔진에 올려 걸어 본다.
 사용법은 [patchbay-walkthrough.md](patchbay-walkthrough.md), 예제 일곱 개는 `docs/examples/patches/` 에 있다.
 
 ## 1. 이 서버에서 잭과 케이블이 뜻하는 것
@@ -12,6 +12,7 @@
 |---|---|---|
 | `group:G.out.task_submitted` | G 의 Keeper 가 일을 제출해 검증을 요청했다. task 를 만든 것이 아니다. | `patchbay_task_input.ml` `move` |
 | `group:G.out.verdict_approved` `verdict_rejected` | G 의 Keeper 가 제출한 task 에 판정 권한이 판정을 냈다. 판정을 낸 쪽이 아니라 제출한 쪽의 그룹에서 울린다. | `workspace_task_lifecycle_laws.ml` `vd_producer = assignee` |
+| `group:G.out.check_passed` `check_failed` `check_stopped` `check_invalid` | G 의 검사 하나가 끝났다. 통과, 고치면 나아질 실패, 더 고쳐도 소용없는 멈춤, 판정이 아닌 끝(마지막 줄이 판정이 아니거나 한도를 넘김)이다. 검사를 시작한 Keeper 의 `keeper:K.out.check_*` 도 같이 울린다. 끊은 실행과 검사 상자가 실패한 실행은 울리지 않는다. | `keeper_check_run_record.ml` `ending`, `patchbay_producer.ml` `Check_finished` |
 | `…in.dispatch_one` | 구성원 한 명에게 바로 전한다. 쉬는 구성원이 먼저고, 없으면 바쁜 구성원, 그것도 없으면 멈춘 구성원이다. 같은 무리 안에서는 사건 id 로 한 명을 정한다. 그 사건을 이미 받은 구성원이 있으면 그 구성원에게 간다. 그룹은 사건을 쌓아 두지 않는다. | `patchbay_engine.ml` `chosen_member` |
 | `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |
 | `wake = "now"` `"at_tick"` `"carry"` | 세 값 모두 그 Keeper 의 큐에 한 줄을 넣는다. 즉시 깨운다. 다음 틱 경계에 깨운다. 깨우지 않고 다음 자율 턴이 읽게 둔다. | `patchbay_runtime.ml` `deliver_to_keeper` |
@@ -24,9 +25,11 @@
 
 반려는 패치 없이도 masc 가 작업을 낸 Keeper 의 큐에 이유와 함께 넣고 깨운다. 사람 운영자의 반려는 바로, 시스템 LLM 판정 권한의 반려는 다음 틱에 깨운다(`completion_authority_wakeup.ml`, `keeper_heartbeat_laws.ml` 의 `stimulus_wake_policy_of`). 승인도 그 Keeper 의 큐에 들어가지만 `carry` 라서 깨우지 않고 다음 턴에 같이 읽힌다. 그래서 승인 뒤에 다음 그룹을 깨우려면 `verdict_approved` 케이블이 필요하고, 반려에는 케이블이 필요 없다. 반려 케이블로 같은 담당자를 `route_owner` 에 꽂으면 그 Keeper 가 한 번 더 깨어난다.
 
+검사의 판정은 위의 판정과 다르다. 그룹 파일의 `[check.<이름>]` 이 정한 명령이 검사 상자에서 돌고, 그 명령의 마지막 줄이 판정이다. Task 는 그대로 진행 중이다. 검사가 끝나면 시작한 Keeper 는 케이블 없이도 masc 가 깨운다. 그래서 검사 케이블은 시작한 Keeper 말고 다른 Keeper 나 그룹에게 알릴 때만 쓴다.
+
 ## 2. 흐름은 같고 내용물만 다르다
 
-세 시나리오는 같은 두 동작으로 짜인다. 바뀌는 것은 그룹 이름과 그 그룹에 앉힐 Keeper 뿐이다.
+앞의 세 시나리오는 같은 두 동작으로 짜인다. 바뀌는 것은 그룹 이름과 그 그룹에 앉힐 Keeper 뿐이다. 안내 페이지는 제출 대신 검사의 끝으로 다음 그룹에 넘긴다(3.4).
 
 | 동작 | 케이블 | 민원 처리 | 결재 문서 | 월말 결산 |
 |---|---|---|---|---|
@@ -79,6 +82,20 @@ flowchart LR
 
 수집 세 곳의 제출은 각각 `at_tick` 으로 대사 그룹을 깨운다. 엔진은 제출마다 깨움 하나를 낸다. 한 틱에 한 번으로 합쳐 깨우는지는 서버의 깨움 처리 쪽이라 확인하지 못했다(6절). 셋이 모두 왔는지는 보지 않는다.
 
+### 3.4 안내 페이지 (`04-notice-page-check.toml`)
+
+```mermaid
+flowchart LR
+  writers["notice-writers"] -->|검사 통과| proof["proofreaders"]
+  writers -->|검사 멈춤| leads["desk-leads"]
+  writers -->|검사 판정 없음| leads
+  proof -->|판정 승인| pub["publishers"]
+```
+
+작성자는 페이지를 만들고 자기 그룹의 검사를 돌린다. 통과하면 교정자가 읽고, 교정 task 가 승인되면 게시자가 올린다.
+고치면 나아질 실패에는 케이블이 없다. masc 가 작성자를 깨우니 작성자가 고쳐서 다시 돌린다.
+실패한 단계가 앞 실패보다 줄지 않으면 masc 가 그 실행을 멈춤으로 적고, 책상 책임자가 깨어난다. 검사가 판정을 내지 못한 때도 책임자에게 간다. 그래서 줄지 않는 실패는 날 때마다 책임자가 안다. masc 는 작성자가 다시 돌리는 것을 막지 않는다.
+
 ## 4. 시험이 확인하는 것
 
 `test/test_patchbay_example_patches.ml` 이 `docs/examples/patches/` 와 이 디렉터리에 같은 네 검사를 건다.
@@ -105,15 +122,17 @@ flowchart LR
 
 ### 4.1 엔진으로 걸어 보는 시험
 
-`test/test_patchbay_scenarios_walk.ml` 은 시나리오를 엔진(`Patchbay_engine.step_trigger`)에 올린다. 그룹마다 쉬는 구성원과 바쁜 구성원 명단을 주고, 생산자가 올리는 봉투(`Task_moved`, `Verdict_given`)를 차례로 넣어서 어느 Keeper 가 어느 케이블로 어떤 깨움 방식으로 깨어나는지 읽는다.
+`test/test_patchbay_scenarios_walk.ml` 은 시나리오를 엔진(`Patchbay_engine.step_trigger`)에 올린다. 그룹마다 쉬는 구성원과 바쁜 구성원 명단을 주고, 생산자가 올리는 봉투(`Task_moved`, `Verdict_given`, `Check_finished`)를 차례로 넣어서 어느 Keeper 가 어느 케이블로 어떤 깨움 방식으로 깨어나는지 읽는다.
 
-- 시나리오마다 한 번 걸어서 모든 케이블이 어딘가에서 울리는지 본다. 한 번도 안 울리는 케이블이 있으면 실패한다. 세 시나리오 모두.
+- 시나리오마다 한 번 걸어서 모든 케이블이 어딘가에서 울리는지 본다. 한 번도 안 울리는 케이블이 있으면 실패한다. 네 시나리오 모두.
 - 재무 한 곳의 제출만으로 결재권자 그룹이 깨어난다(결재). 수집 한 곳의 제출만으로 대사 그룹이 깨어난다(결산). 둘이나 셋이 모두 올 때까지 기다리지 않는다.
 - 반려는 패치 안에서 아무도 깨우지 않는다(민원).
 - 명단에 없는 Keeper 가 한 제출이나 판정은 아무도 깨우지 않는다(민원).
 - 두 그룹에 모두 속한 Keeper 는 자기가 넘긴 일로 깨어난다. `exclude_actor` 가 꺼져 있을 때다(민원).
+- 고치면 나아질 실패는 세 번을 이어서 나도 아무도 깨우지 않는다. 줄지 않은 실패, 검사가 스스로 멈춘 끝, 판정이 아닌 출력, 한도를 넘긴 실행은 책상 책임자를 깨운다(안내 페이지).
+- 다른 그룹의 검사가 끝나면 같은 Keeper 가 돌렸어도 아무도 깨우지 않는다(안내 페이지).
 
-괄호가 없는 항목은 세 시나리오에서 확인했다. 괄호에 시나리오를 적은 항목은 그 시나리오에서만 확인했다. 세 시나리오의 케이블 모양이 같아서 나머지 둘도 같을 것으로 읽히지만, 시험은 보지 않았다.
+괄호가 없는 항목은 네 시나리오에서 확인했다. 괄호에 시나리오를 적은 항목은 그 시나리오에서만 확인했다. 앞의 세 시나리오는 케이블 모양이 같아서 나머지 둘도 같을 것으로 읽히지만, 시험은 보지 않았다.
 
 이 시험이 보지 못하는 것:
 
@@ -121,6 +140,7 @@ flowchart LR
 - `owner_of_subject` 가 늘 `None` 을 돌려준다. `route_owner` 로 가는 케이블은 원 담당자를 찾지 않고 쉬는 구성원 하나를 고른다. 반려를 원 작성자에게 돌려주는 동작은 이 시험의 범위 밖이다.
 - 깨움의 순서와 어느 사건으로 깨웠는지는 비교하지 않는다. Keeper, 케이블, 깨움 방식과 개수만 본다.
 - 깨움을 틱마다 합치는 일과 깨어난 Keeper 가 하는 일은 엔진 밖이다(6절).
+- 실패가 줄었는지는 봉투에 이미 적혀 있다. 기록에서 그것을 세는 일과, 줄지 않은 실패가 책임자의 큐에 닿는 것은 `test/test_keeper_check_run.ml` 이 본다.
 - 같은 사건이 두 번 오는 경우는 걷지 않는다. 엔진은 두 번 다 전한다. Keeper 로 바로 가는 케이블은 받는 Keeper 의 큐가 사건 id 로 한 번만 받는다(`test/test_patchbay_runtime.ml`). `dispatch_one` 은 그 사건을 이미 받은 구성원(`took_event`)이 있으면 상태가 바뀌었어도 그 구성원을 먼저 고른다(`chosen_member`, `test/test_patchbay_runtime.ml` `test_an_event_routed_again_reaches_the_member_that_took_it`). 그 구성원의 큐가 두 번째를 받지 않는다. 다만 그 구성원의 큐나 턴 기록을 읽지 못해 받았는지 알 수 없을 때에만 다른 구성원이 한 번 더 받을 수 있다.
 
 이 시험도 실패하는지 확인하려고 픽스처를 일부러 깨 봤다. dune 없이 ocamlfind 로 컴파일한 시험이고, 2026-12-11 에 지금 픽스처로 다시 쟀다.
@@ -140,7 +160,7 @@ flowchart LR
 
 ### 5.1 시작점
 
-세 시나리오는 모두 그룹의 `task_submitted` 에서 시작한다. 현실의 시작점은 다르다.
+앞의 세 시나리오는 그룹의 `task_submitted` 에서, 안내 페이지는 작성자의 검사가 끝날 때 시작한다. 현실의 시작점은 다르다.
 민원은 메신저로 들어오고, 결산은 달이 바뀔 때 시작하고, 결재 문서는 문서가 올라올 때 시작한다.
 메신저와 문서 올림은 서버에서 잭을 울리는 사건이 없다. 정해 둔 때는 예약 회차로 울릴 수 있다.
 
@@ -150,8 +170,8 @@ flowchart LR
 |---|---|
 | `domain:tasks.out.task_submitted`, `task_done` | `tool:<이름>.out.called` |
 | `domain:verifier.out.verdict_approved` | `connector:slack.out.message_received`, `connector:discord.out.mention_received` (문법에 없는 잭) |
-| `keeper:<이름>.out.turn_closed` | `domain:artifacts.out.artifact_published`, `domain:candle.out.payout_recorded` (문법에 없는 잭) |
-| `group:<id>.out.task_submitted`, `verdict_*`, `all_idle` | `schedule:<id>.out.completed` (문법에 없는 포트) |
+| `keeper:<이름>.out.turn_closed`, `check_*` | `domain:artifacts.out.artifact_published`, `domain:candle.out.payout_recorded` (문법에 없는 잭) |
+| `group:<id>.out.task_submitted`, `verdict_*`, `check_*`, `all_idle` | `schedule:<id>.out.completed` (문법에 없는 포트) |
 | `tool:<이름>.out.succeeded`, `failed` | |
 | `domain:goals.out.completed`, `goal:<id>.out.completed` | |
 | `schedule:<id>.out.tick` | |

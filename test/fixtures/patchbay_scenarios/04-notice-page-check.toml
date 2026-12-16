@@ -1,0 +1,39 @@
+[patch]
+name = "안내 페이지 · 작성에서 게시까지"
+description = "The writers' own check says where the page goes next: a pass wakes the proofreaders, a failure that no longer shrinks or an output that is no verdict wakes the desk leads, and the publishers post the page only when the verdict on the proofreaders' task is approved"
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "data-prism"
+
+[[cables]]
+id = "c-checked"
+from = "group:notice-writers.out.check_passed"
+to = "group:proofreaders.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-stopped"
+from = "group:notice-writers.out.check_stopped"
+to = "group:desk-leads.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-no-verdict"
+from = "group:notice-writers.out.check_invalid"
+to = "group:desk-leads.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-publish"
+from = "group:proofreaders.out.verdict_approved"
+to = "group:publishers.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

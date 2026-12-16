@@ -18,6 +18,45 @@ let slug raw =
 
 let pointer kind id : FC.payload_ref = { kind; id; revision_digest = "rev-1" }
 
+(* Every way a check run ends that rings a jack: the end as its event
+   carries it, and the jack. The event has no reason in it. *)
+let check_endings :
+    (Keeper_check_ending.t * Keeper_check_ending.Event.t * FC.out_port) list =
+  let steps = Failure_progress_laws.Items ("render", []) in
+  [
+    (Judged Passed, Passed, FC.Out_check_passed);
+    ( Judged (Failed { steps; progress = First }),
+      Failed { steps; progress = First },
+      FC.Out_check_failed );
+    ( Judged (Failed { steps; progress = Shrunk }),
+      Failed { steps; progress = Shrunk },
+      FC.Out_check_failed );
+    ( Judged (Failed { steps; progress = Unread }),
+      Failed { steps; progress = Unread },
+      FC.Out_check_failed );
+    ( Judged (Stopped (By_check "key in page")),
+      Stopped_by_check,
+      FC.Out_check_stopped );
+    ( Judged (Stopped (Not_shrinking { previous = steps; current = steps })),
+      Not_shrinking { previous = steps; current = steps },
+      FC.Out_check_stopped );
+    (Not_judged "the last line is not JSON", No_verdict, FC.Out_check_invalid);
+    ( Timed_out { limit_sec = 10 },
+      Timed_out { limit_sec = 10 },
+      FC.Out_check_invalid );
+  ]
+
+let check_finish ending : P.check_finish =
+  {
+    run_id = "run-1";
+    group = slug "g";
+    check = slug "page";
+    keeper_name = "k";
+    task_id = "task-1";
+    ending;
+    revision_digest = "rev-1";
+  }
+
 (* One producer of every constructor and every case, with the names the
    modules below use. *)
 let producers : P.t list =
@@ -139,6 +178,11 @@ let producers : P.t list =
             evidence_digest = "digest-1";
           })
       P.[ Settled; Degraded ]
+  @ List.map
+      (fun (ending, (_ : Keeper_check_ending.Event.t), (_ : FC.out_port)) ->
+        P.Check_finished
+          { finish = check_finish ending; goals = P.Goals_linked [ "g1" ] })
+      check_endings
 
 let modules =
   [
@@ -194,6 +238,10 @@ let ports =
       Out_tool_called;
       Out_tool_succeeded;
       Out_tool_failed;
+      Out_check_passed;
+      Out_check_failed;
+      Out_check_stopped;
+      Out_check_invalid;
     ]
 
 (* Every jack the grammar lets a cable start from, keyed by its cable id. *)
@@ -345,6 +393,15 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
       ( "produced domain:board out.all",
         { FC.owner = FC.Mod_board FC.All_boards; port = FC.Out_all },
         true );
+      ( "produced check_passed at a group",
+        { FC.owner = FC.Mod_group (slug "g"); port = FC.Out_check_passed },
+        true );
+      ( "produced check_invalid at a Keeper",
+        { FC.owner = FC.Mod_keeper "k"; port = FC.Out_check_invalid },
+        true );
+      ( "invalid check_failed on tasks",
+        { FC.owner = FC.Mod_tasks; port = FC.Out_check_failed },
+        false );
       ( "invalid turn_closed on tasks",
         { FC.owner = FC.Mod_tasks; port = FC.Out_turn_closed },
         false );
@@ -808,6 +865,54 @@ let test_a_walks_end_is_the_event_of_its_receipt () =
         [] );
     ]
 
+(* A check run's end is the event of its run. Its group is where it comes
+   from, the Keeper that started it the actor, and its Task the subject. It
+   points at the Task, the run and each Goal of the Task. It rings the jack
+   of how the run ended, at the group and at the Keeper, and [out.all] of
+   both. *)
+let test_a_check_end_is_the_event_of_its_run () =
+  let ended ?(goals = P.Goals_linked [ "g1"; "g2" ]) ending =
+    P.Check_finished { finish = check_finish ending; goals }
+  in
+  List.iter
+    (fun ((ending : Keeper_check_ending.t), carried, port) ->
+      let expected : S.trigger_envelope =
+        {
+          event_id = "check-end:run-1";
+          source = FC.Mod_group (slug "g");
+          subject_key = "task-1";
+          fact = S.Check_ended { check = slug "page"; ending = carried };
+          refs =
+            [
+              pointer FC.Task_ref "task-1";
+              pointer FC.Check_ref "run-1";
+              pointer FC.Goal_ref "g1";
+              pointer FC.Goal_ref "g2";
+            ];
+          actor = Some "k";
+        }
+      in
+      let text = Keeper_check_ending.text ending in
+      Alcotest.(check bool) text true (P.envelope (ended ending) = expected);
+      Alcotest.(check (list string))
+        (text ^ ": the jacks it rings")
+        (List.concat_map
+           (fun owner ->
+             List.map
+               (fun port -> FC.out_jack_to_string { FC.owner; port })
+               [ FC.Out_all; port ])
+           [ FC.Mod_group (slug "g"); FC.Mod_keeper "k" ]
+        |> List.sort String.compare)
+        (rung_by (ended ending)
+        |> List.map (fun ((_ : string), jack) -> FC.out_jack_to_string jack)
+        |> List.sort String.compare))
+    check_endings;
+  let links goals = P.goal_links (ended ~goals (Judged Passed)) in
+  Alcotest.(check bool) "its Task's Goals were read" true
+    (links (P.Goals_linked []) = S.Goal_links_read);
+  Alcotest.(check bool) "its Task's Goals were not read" true
+    (links P.Goals_unread = S.Goal_links_unread)
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -834,6 +939,8 @@ let () =
             test_schedule_occurrence_is_the_causal_source;
           Alcotest.test_case "a walk's end is the event of its receipt" `Quick
             test_a_walks_end_is_the_event_of_its_receipt;
+          Alcotest.test_case "a check's end is the event of its run" `Quick
+            test_a_check_end_is_the_event_of_its_run;
         ] );
       ( "approvals",
         [

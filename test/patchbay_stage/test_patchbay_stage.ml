@@ -716,7 +716,7 @@ let test_payload_ref_kinds_and_cable_validation () =
   Alcotest.(check (list string)) "declared payload ref kinds"
     [
       "task"; "goal"; "verification"; "addon_output"; "board_post";
-      "fusion_run"; "schedule_occurrence"; "walk_result";
+      "fusion_run"; "schedule_occurrence"; "walk_result"; "check";
     ]
     (List.map FC.payload_ref_kind_to_string FC.all_payload_ref_kinds);
   List.iter
@@ -781,6 +781,10 @@ let test_payload_ref_kinds_and_cable_validation () =
       (FC.Out_walk_answered, [ "walk_result" ]);
       (FC.Out_walk_blocked, []);
       (FC.Out_walk_failed, []);
+      (FC.Out_check_passed, [ "check"; "task"; "goal" ]);
+      (FC.Out_check_failed, [ "check"; "task"; "goal" ]);
+      (FC.Out_check_stopped, [ "check"; "task"; "goal" ]);
+      (FC.Out_check_invalid, [ "check"; "task"; "goal" ]);
     ];
   List.iter (fun raw ->
     match FC.parse_out_jack raw with

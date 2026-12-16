@@ -114,12 +114,13 @@ type pending_board_event_kind =
           ended ({!Keeper_event_queue.Check_run_finished}, whose [wake] is
           [Now] and whose [outcome] is absent). The row is the one sentence
           about the Work: which Task or Goal, what changed, who did it, and
-          [outcome] when the event is a deliberation's end: what it
-          concluded. It is rendered without the row's id, so the Keeper
-          reads no patchbay structure. [wake] is the cable's wake, read back
-          from the queued row's urgency: [Now] and [At_tick] rows are
-          reactive input, a [Carry] row is served at a due periodic boundary
-          or by a turn that runs for another reason. *)
+          [outcome] when the event is an end that came with words: what a
+          deliberation concluded, or the reason a check ended with. It is
+          rendered without the row's id, so the Keeper reads no patchbay
+          structure. [wake] is the cable's wake, read back from the queued
+          row's urgency: [Now] and [At_tick] rows are reactive input, a
+          [Carry] row is served at a due periodic boundary or by a turn that
+          runs for another reason. *)
 
 val delegate_reply_preview_max_len : int
 (** The byte ceiling the delegate-completed row's [preview] is cut at. The

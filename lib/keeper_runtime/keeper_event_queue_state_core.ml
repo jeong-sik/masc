@@ -1013,9 +1013,9 @@ let source_terminal_receipt_of_stimulus source =
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
-  (* A patchbay event carries a sentence and, for a deliberation's end, its
-     outcome, and no terminal payload an operator could acknowledge in the
-     Keeper's place. *)
+  (* A patchbay event carries a sentence and, for the end of a deliberation
+     or of a check, the words it ended with, and no terminal payload an
+     operator could acknowledge in the Keeper's place. *)
   | Keeper_event_queue.Patchbay_event _ ->
     Error "source event does not carry a typed terminal receipt"
 ;;

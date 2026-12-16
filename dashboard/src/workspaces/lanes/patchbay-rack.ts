@@ -253,6 +253,9 @@ const KEEPER_DEFAULT_OUT_PORTS: readonly string[] = [
   'approval_rejected',
 ]
 
+/** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
+const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']
+
 const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, 'custom'>; readonly label: string }[] = [
   { kind: 'any', label: '모든 신호' },
   { kind: 'verdict_approved', label: '승인 판정만' },
@@ -4344,7 +4347,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       })),
     ]
 
-    const allOut: BayPort[] = mergeUnique(GROUP_DEFAULT_OUT_PORTS, wiredOutPortsFor(key, cables)).map((port) => {
+    const offeredOut = group.checks.length > 0 ? [...GROUP_DEFAULT_OUT_PORTS, ...CHECK_OUT_PORTS] : GROUP_DEFAULT_OUT_PORTS
+    const allOut: BayPort[] = mergeUnique(offeredOut, wiredOutPortsFor(key, cables)).map((port) => {
       const jack = `${key}.out.${port}`
       return {
         jack,
@@ -4614,10 +4618,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const jack = `keeper:${k.name}.in.inbox`
       return { jack, label: k.name, tone: 'orange', wired: wiredJacks.has(jack), dir: 'in' }
     })
+    const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
     const allOut: BayPort[] = []
     for (const k of shelfKeepers) {
       const key = `keeper:${k.name}`
-      for (const port of mergeUnique(KEEPER_DEFAULT_OUT_PORTS, wiredOutPortsFor(key, cables))) {
+      const offeredOut = startsChecks.has(k.name) ? [...KEEPER_DEFAULT_OUT_PORTS, ...CHECK_OUT_PORTS] : KEEPER_DEFAULT_OUT_PORTS
+      for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
         const jack = `${key}.out.${port}`
         allOut.push({
           jack,

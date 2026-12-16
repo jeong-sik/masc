@@ -5,7 +5,8 @@
 
    The office scenarios under fixtures/patchbay_scenarios are patches written
    for work that people do in an office: a complaint, a document that needs
-   approvals, a month-end close. They go through the same checks, plus one more:
+   approvals, a month-end close, a notice page. They go through the same checks,
+   plus one more:
    from the group where the work starts, the cables reach the group where it
    ends. *)
 
@@ -135,6 +136,7 @@ let scenarios =
     , "group:drafters"
     , "group:records-office" )
   ; ("03-month-end-close.toml", "group:finance-office", "group:reporters")
+  ; ("04-notice-page-check.toml", "group:notice-writers", "group:publishers")
   ]
 
 let test_every_scenario_has_its_start_and_end_named () =

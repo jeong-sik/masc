@@ -395,6 +395,15 @@ let cable_exists (cables : BL.cable_edge list) (from_j : FC.out_jack)
       && FC.equal_in_port c.BL.to_jack.FC.port to_j.FC.port)
     cables
 
+let check_out_options : intake_option list =
+  let opt p label = { key = FC.out_port_to_string p; label } in
+  [
+    opt FC.Out_check_passed "검사 통과 (check_passed)";
+    opt FC.Out_check_failed "검사 실패 (check_failed)";
+    opt FC.Out_check_stopped "검사 멈춤 (check_stopped)";
+    opt FC.Out_check_invalid "검사 판정 없음 (check_invalid)";
+  ]
+
 let group_out_options : intake_option list =
   let opt p label = { key = FC.out_port_to_string p; label } in
   [
@@ -408,6 +417,7 @@ let group_out_options : intake_option list =
     opt FC.Out_approval_rejected "도구 승인 거절 (approval_rejected)";
     opt FC.Out_group_all_idle "전원 대기 (all_idle)";
   ]
+  @ check_out_options
 
 (* The parser and layout still accept a saved wire from a tool's call port.
    Nothing produces that event: a tool run is heard at its result. *)
@@ -436,6 +446,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_approval_approved "도구 승인 허용 (approval_approved)";
           opt FC.Out_approval_rejected "도구 승인 거절 (approval_rejected)";
         ]
+        @ check_out_options
   | FC.Mod_group _ -> group_out_options
   | FC.Mod_goal _ ->
       [

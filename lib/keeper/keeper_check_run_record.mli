@@ -13,8 +13,8 @@
 
 type registration =
   { keeper : string  (** The Keeper that called the check. *)
-  ; group : string
-  ; check : string  (** The definition's name in the group. *)
+  ; group : Patchbay_first_class.slug
+  ; check : Patchbay_first_class.slug  (** The definition's name in the group. *)
   ; definition_sha256 : string
       (** The digest of the definition's five fields; two names for the same
           five fields share it. *)
@@ -36,41 +36,9 @@ type canceller =
   | By_keeper
   | By_operator
 
-(** What a failure's steps are beside its chain's earlier failures
-    ({!Keeper_check_chain}). *)
-type progress =
-  | First  (** No failure since the chain last passed counts before it. *)
-  | Shrunk
-      (** Its steps are a proper subset of those of the last failure that
-          counts. *)
-  | Unread
-      (** The record did not read when the run ended, so its steps were
-          compared with nothing. The failure does not count. *)
-
-type stop =
-  | By_check of string
-      (** The command said so: a failure fixing will not mend. The reason is
-          not blank. *)
-  | Not_shrinking of
-      { previous : Keeper_check_verdict.failed_steps
-      ; current : Keeper_check_verdict.failed_steps
-      }
-      (** The command failed at [current], and masc compared that with the last
-          failure that counts, [previous]: it is no proper subset. *)
-
-(** The command's verdict with its place in the chain. It is worked out once,
-    when the run ends, and never again. *)
-type verdict =
-  | Passed
-  | Failed of
-      { steps : Keeper_check_verdict.failed_steps
-      ; progress : progress
-      }
-  | Stopped of stop
-
 type outcome =
   | Judged of
-      { verdict : verdict
+      { verdict : Keeper_check_ending.verdict
       ; status : Unix.process_status
       }  (** The command ended and its last line was a verdict. *)
   | Not_judged of
@@ -106,12 +74,20 @@ type notice =
   | Owed
   | Queued  (** The wake reached the Keeper's event queue. *)
 
+(** Whether the event of the run's end ({!ending}) was routed through the
+    patches. An end that rings no jack has no event, and this says nothing of
+    it. *)
+type signal =
+  | Unrouted
+  | Routed
+
 type completion =
   { ended_at : float
       (** For {!Interrupted}, when the next server read the record. *)
   ; outcome : outcome
   ; cleanup : cleanup
   ; notice : notice
+  ; signal : signal
   }
 
 type status =
@@ -130,6 +106,17 @@ val outcome_to_yojson : outcome -> Yojson.Safe.t
 
 val cleanup_to_yojson : cleanup -> Yojson.Safe.t
 (** What became of the folder, as the record writes it. *)
+
+val ending : registration -> outcome -> Keeper_check_ending.t option
+(** The end a patchbay event is made from. The event itself leaves out the
+    reason ({!Keeper_check_ending.event}); {!Keeper_check_ending.words} gives
+    that to the Keepers it reaches. [None] for an end that rings no jack: the
+    box or masc failed, the run was cancelled, or the server stopped. *)
+
+val ending_digest : run_id:string -> registration -> completion -> string
+(** The SHA-256 of the run and of how and when it ended, as the event's
+    pointers name it. Telling the Keeper, routing the event or removing the
+    folder does not change it. *)
 
 type t
 
@@ -154,7 +141,8 @@ val unreadable_rows : t -> int
 val cut_replay_log : execute:bool -> string -> Run_registry_core.cut_report
 (** Drop the rows no decoder reads, with the server stopped
     ({!Run_registry_core.Make.cut_replay_log}). A run whose completion is
-    dropped is written as {!Interrupted}, {!Awaiting_sweep}, {!Owed}. *)
+    dropped is written as {!Interrupted}, {!Awaiting_sweep}, {!Owed},
+    {!Unrouted}. *)
 
 val register :
   t ->

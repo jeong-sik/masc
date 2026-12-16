@@ -6,4 +6,5 @@
  (modules test_patchbay_scenarios_walk)
  (deps
   (source_tree fixtures/patchbay_scenarios))
- (libraries alcotest masc.patchbay masc.patchbay_stage))
+ (libraries alcotest masc.failure_progress_laws masc.patchbay
+  masc.patchbay_stage))

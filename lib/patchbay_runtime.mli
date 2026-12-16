@@ -202,13 +202,16 @@ val deliver_to_keeper :
 
     The row carries the event id and the one sentence the Keeper reads: which
     Task or Goal, what happened to it and who did it. It carries no cable,
-    jack, patch or digest. [outcome] is what a deliberation concluded when
-    the event is its end, as {!Patchbay_fusion_host} read it to publish the
-    end: the answer and the decision, or the cause it ended without one
-    ({!Fusion_evidence_store.read_delivery_text}). The row keeps it apart
-    from the sentence ({!Keeper_event_queue.patchbay_event}). The stored
-    evidence also holds the prompts and every panel answer; none of that is
-    in the row, and no Keeper tool reads a cable's run by its id.
+    jack, patch or digest. [outcome] goes with two kinds of end. For a
+    deliberation's it is what the deliberation concluded, as
+    {!Patchbay_fusion_host} read it to publish the end: the answer and the
+    decision, or the cause it ended without one
+    ({!Fusion_evidence_store.read_delivery_text}). For a group check's it is
+    the reason the check ended with ({!Keeper_check_ending.words}). The row
+    keeps it apart from the sentence ({!Keeper_event_queue.patchbay_event}).
+    A deliberation's stored evidence also holds the prompts and every panel
+    answer; none of that is in the row, and no Keeper tool reads a cable's
+    run by its id.
     [wake] is recorded as the row's urgency:
     [Wake_steer] and [Wake_now] are [Immediate], [Wake_at_tick] is [Normal],
     [Wake_carry] is [Low]. A [Wake_steer] row of a named add-on output also
@@ -328,6 +331,24 @@ val offer_webhook_sources : config:Workspace.config -> unit
     the passage record and the delivery leaves the store so other receivers'
     deliveries are not held behind it. *)
 
+val publish_check_end :
+  config:Workspace.config ->
+  happened_at:float ->
+  Patchbay_producer.check_finish ->
+  (unit, string) result
+(** Routes the end of a group check run, as
+    [group:<group>.out.check_passed], [.check_failed], [.check_stopped] or
+    [.check_invalid]. The run's record is the source: it keeps the run owing
+    the signal until this answers [Ok], under the rule {!offer_webhook_sources}
+    gives, and hands it over again at a maintenance tick or the next start.
+    The event points at the Goals its Task is linked to when it is routed, as
+    the primary link registry has them: while that does not read, a cable
+    that asks for a Goal keeps the run owing the signal. A cable into a
+    group's [route_owner] jack goes to the Task's performer at that time.
+
+    A reason the end has ({!Keeper_check_ending.words}) is not in the event. A
+    Keeper a cable tells of the end reads it in its row's [pe_outcome]. *)
+
 val recover_sources : config:Workspace.config -> unit
 (** Routes the Task facts and the webhook deliveries that are still in their
     stores: the ones a stopped server left, when the server starts, and the
@@ -354,8 +375,8 @@ val recover_sources : config:Workspace.config -> unit
 
     The event points at the Goals the Task was linked to when the fact
     committed. A row written while the link registry could not be read is
-    read again when it is routed
-    ({!Workspace_goal_index.read_task_goal_map_r}): when the registry still
+    read again when it is routed, from the primary registry alone
+    ({!Workspace_goal_index.task_goals_authoritative_r}): when that still
     cannot be read, the event carries no Goal pointer, and each cable it
     rings whose filter asks for one delivers nothing and adds a not-delivered
     line to the passage record. *)

@@ -4399,6 +4399,7 @@
   check_box_fixture
   masc.failure_progress_laws
   masc.patchbay
+  masc.patchbay_stage
   masc.string_util
   eio_main))
 
@@ -5803,6 +5804,7 @@
   alcotest
   yojson
   otoml
+  masc.failure_progress_laws
   masc.patchbay
   masc.patchbay_stage
   masc.patch_walk_laws
@@ -5834,6 +5836,7 @@
  (modules test_patchbay_runtime)
  (libraries
   masc_test_deps
+  masc.failure_progress_laws
   masc.fusion_core
   masc.patch_walk_laws
   masc.patchbay

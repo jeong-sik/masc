@@ -27,6 +27,16 @@ type fusion_ending =
   | Settled
   | Degraded
 
+type check_finish = {
+  run_id : string;
+  group : FC.slug;
+  check : FC.slug;
+  keeper_name : string;
+  task_id : string;
+  ending : Keeper_check_ending.t;
+  revision_digest : string;
+}
+
 type t =
   | Task_moved of {
       event_id : string;
@@ -114,6 +124,10 @@ type t =
       subject_key : string;
       result : Patch_walk_receipt_record.walk_result;
     }
+  | Check_finished of {
+      finish : check_finish;
+      goals : task_goals;
+    }
 
 (* The facts each constructor emits: the module an event comes from and the
    fact it carries. [envelope] and [produces] both read these, and a cable's
@@ -192,6 +206,14 @@ let fusion_voice ~preset ending =
     | Degraded -> S.Fusion_degraded
   in
   (FC.Mod_fusion preset, fact)
+
+let check_voice ~group ~check ending =
+  ( FC.Mod_group group,
+    S.Check_ended { check; ending = Keeper_check_ending.event ending } )
+
+(* A run ends once, so its id alone names the event, each time its record
+   sends it. *)
+let check_event_id ~run_id = "check-end:" ^ run_id
 
 (* What the pointer of a Board event names: the post, the comment under it,
    or one voter's upvote of it. A post's id holds no [#], so what follows the
@@ -392,15 +414,35 @@ let envelope : t -> S.trigger_envelope = function
         refs;
         actor = None;
       }
+  | Check_finished
+      {
+        finish =
+          { run_id; group; check; keeper_name; task_id; ending; revision_digest };
+        goals;
+      } ->
+      let source, fact = check_voice ~group ~check ending in
+      {
+        event_id = check_event_id ~run_id;
+        source;
+        subject_key = task_id;
+        fact;
+        refs =
+          pointer FC.Task_ref ~id:task_id ~revision_digest
+          :: pointer FC.Check_ref ~id:run_id ~revision_digest
+          :: goal_pointers goals ~revision_digest;
+        actor = Some keeper_name;
+      }
 
 let goal_links : t -> S.goal_links = function
   | Task_moved { goals = Goals_unread; _ }
   | Verdict_given { goals = Goals_unread; _ }
-  | Approval_moved { task = Some ((_ : string), Goals_unread); _ } ->
+  | Approval_moved { task = Some ((_ : string), Goals_unread); _ }
+  | Check_finished { goals = Goals_unread; _ } ->
       S.Goal_links_unread
   | Task_moved { goals = Goals_linked _; _ }
   | Verdict_given { goals = Goals_linked _; _ }
   | Approval_moved { task = None | Some ((_ : string), Goals_linked _); _ }
+  | Check_finished { goals = Goals_linked _; _ }
   | Tool_settled _ | Keeper_turn_closed _
   | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
   | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Schedule_due _
@@ -463,6 +505,16 @@ let board_moves =
 
 let fusion_endings = [ Settled; Degraded ]
 
+(* One end for each jack a check rings. *)
+let check_endings : Keeper_check_ending.t list =
+  let steps = Failure_progress_laws.Items ("witness-step", []) in
+  [
+    Judged Passed;
+    Judged (Failed { steps; progress = First });
+    Judged (Stopped (By_check "witness-reason"));
+    Not_judged "witness-reason";
+  ]
+
 let addon_port_id : FC.out_port -> string option = function
   | FC.Out_addon_output id | FC.Out_addon_action_completed id -> Some id
   | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
@@ -480,7 +532,8 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
   | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
-  | FC.Out_walk_failed ->
+  | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
+  | FC.Out_check_stopped | FC.Out_check_invalid ->
       None
 
 (* Witness envelopes spanning every constructor, instantiated with [jack]'s own
@@ -534,6 +587,25 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
     | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
         []
+  in
+  let check_finishes group =
+    List.map
+      (fun ending ->
+        Check_finished
+          {
+            finish =
+              {
+                run_id = "w-check";
+                group;
+                check = group;
+                keeper_name;
+                task_id = "task-1";
+                ending;
+                revision_digest = "rev-1";
+              };
+            goals = Goals_linked [];
+          })
+      check_endings
   in
   let witnesses =
     List.map
@@ -633,7 +705,13 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
         board_moves
     @ (match owner with
       | FC.Mod_group group_id ->
-          [ Group_all_idle { event_id = "w-group-idle"; group_id } ]
+          Group_all_idle { event_id = "w-group-idle"; group_id }
+          :: check_finishes group_id
+      (* A Keeper hears the checks it started, whichever group's they are. *)
+      | FC.Mod_keeper _ -> (
+          match FC.validate_slug "witness-group" with
+          | Ok group -> check_finishes group
+          | Error (_ : string) -> [])
       | FC.Mod_fusion preset ->
           List.map
             (fun ending ->
@@ -658,7 +736,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
          would make [produces], and so the patch screen, offer a walk's end
          as a jack that can ring before one can. *)
       | FC.Mod_walk _ -> []
-      | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+      | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
       | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
           [])
   in
@@ -694,7 +772,8 @@ let has_runtime_source ?utilities (jack : FC.out_jack) =
   | FC.Out_board_comment_published | FC.Out_board_upvoted
   | FC.Out_schedule_tick | FC.Out_addon_output _
   | FC.Out_addon_action_completed _ | FC.Out_tool_called
-  | FC.Out_tool_succeeded | FC.Out_tool_failed ->
+  | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_check_passed
+  | FC.Out_check_failed | FC.Out_check_stopped | FC.Out_check_invalid ->
       produces jack
   (* As [witness_producers_for] says for a walk: no walk runs yet. *)
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed -> false

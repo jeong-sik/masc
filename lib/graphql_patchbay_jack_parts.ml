@@ -106,6 +106,10 @@ type out_port_kind =
   | Out_walk_answered
   | Out_walk_blocked
   | Out_walk_failed
+  | Out_check_passed
+  | Out_check_failed
+  | Out_check_stopped
+  | Out_check_invalid
 [@@deriving enumerate]
 
 let out_port_kind_name = function
@@ -148,6 +152,10 @@ let out_port_kind_name = function
   | Out_walk_answered -> "WALK_ANSWERED"
   | Out_walk_blocked -> "WALK_BLOCKED"
   | Out_walk_failed -> "WALK_FAILED"
+  | Out_check_passed -> "CHECK_PASSED"
+  | Out_check_failed -> "CHECK_FAILED"
+  | Out_check_stopped -> "CHECK_STOPPED"
+  | Out_check_invalid -> "CHECK_INVALID"
 
 let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_all -> Out_all
@@ -189,6 +197,10 @@ let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_walk_answered -> Out_walk_answered
   | FC.Out_walk_blocked -> Out_walk_blocked
   | FC.Out_walk_failed -> Out_walk_failed
+  | FC.Out_check_passed -> Out_check_passed
+  | FC.Out_check_failed -> Out_check_failed
+  | FC.Out_check_stopped -> Out_check_stopped
+  | FC.Out_check_invalid -> Out_check_invalid
 
 let out_port_argument : FC.out_port -> string option = function
   | FC.Out_addon_output output_id -> Some output_id
@@ -209,7 +221,9 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called
   | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
-  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
+  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed
+  | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
+  | FC.Out_check_invalid ->
       None
 
 type in_port_kind =

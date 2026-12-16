@@ -3322,7 +3322,9 @@ status: reference
   검사 이름, Task, `artifact:<경로>` 목록을 주면 masc 가 그 파일들을 `deliverable.tar` 로
   묶어 정의의 `runner` 가 이름 붙인 검사 상자(SSH endpoint)에서 돌린다. Keeper 의 샌드박스
   프로필과 상관없다. `keeper_check_status`·`keeper_check_cancel` 은 시작한 Keeper 만 부른다.
-  실행이 끝나면 시작한 Keeper 가 `Check_run_finished` 로 깨어난다. 정의의 `harness_sha256` 은
+  실행이 끝나면 시작한 Keeper 가 `Check_run_finished` 로 깨어난다. 통과·실패·멈춤은 그룹과 그
+  Keeper 의 잭 `out.check_passed`·`out.check_failed`·`out.check_stopped` 를, 판정이 아닌 출력과
+  한도를 넘긴 실행은 `out.check_invalid` 를 울린다. 정의의 `harness_sha256` 은
   운영자가 GraphQL `uploadCheckHarness` 로 올린 하네스 묶음이다. 묶음은 운영자 설정 폴더의
   `check-harnesses/<sha256>.tar` 에 있다. 운영자는 `cancelCheckRun` 으로 어느 실행이든 끊는다.
   `PatchbayGroup.checkRuns` 는 그룹의 돌고 있는 실행과 검사마다 마지막으로 끝난 실행을 준다.

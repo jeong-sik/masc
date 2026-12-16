@@ -263,6 +263,13 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("ending", `String "failed");
           ("failure", `String (Patch_walk_names.failure_name failure));
         ]
+  | Patchbay_signal.Check_ended { check; ending } ->
+      `Assoc
+        [
+          ("kind", `String "check_ended");
+          ("check", `String (Patchbay_first_class.slug_to_string check));
+          ("ending", Keeper_check_ending.Event.to_yojson ending);
+        ]
 
 let trigger_fact_of_yojson ~ctx j =
   let only_kind fields value =
@@ -400,6 +407,18 @@ let trigger_fact_of_yojson ~ctx j =
           Patchbay_signal.Walk_ended (Patchbay_signal.Walk_failed failure)
       | other ->
           Error (Printf.sprintf "%s.ending: unknown walk ending '%s'" ctx other))
+  | "check_ended" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "check"; "ending" ] fields
+      in
+      let within field = Result.map_error (Printf.sprintf "%s.%s: %s" ctx field) in
+      let* raw = require_string ~ctx fields "check" in
+      let* check = within "check" (Patchbay_first_class.validate_slug raw) in
+      let* ending_json = require_field ~ctx fields "ending" in
+      let+ ending =
+        within "ending" (Keeper_check_ending.Event.of_yojson ending_json)
+      in
+      Patchbay_signal.Check_ended { check; ending }
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

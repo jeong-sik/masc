@@ -8393,7 +8393,10 @@ let test_check_harness_and_cancel_mutations () =
   (* The server installs the service once per process; this test is the
      only one here that does. *)
   let service =
-    match Masc.Keeper_check_run_service.boot ~base_path ~on_change:ignore with
+    match
+      Masc.Keeper_check_run_service.boot ~base_path ~on_change:ignore
+        ~publish_end:(fun ~happened_at:(_ : float) (_ : Patchbay_producer.check_finish) -> Ok ())
+    with
     | Ok service -> service
     | Error `Already_installed -> Alcotest.fail "a check service was already installed"
   in
@@ -8406,13 +8409,18 @@ let test_check_harness_and_cancel_mutations () =
     | Error error -> Alcotest.fail error
   in
   let written = function Ok () -> () | Error error -> Alcotest.fail error in
+  let slug raw =
+    match Patchbay_first_class.validate_slug raw with
+    | Ok slug -> slug
+    | Error reason -> Alcotest.fail reason
+  in
   let register ~group started_at =
     let run_id = Masc.Keeper_check_box_run.fresh_run_id () in
     written
       (Masc.Keeper_check_run_record.register record ~run_id ~started_at
          { keeper = "keeper-a"
-         ; group
-         ; check = "page"
+         ; group = slug group
+         ; check = slug "page"
          ; definition_sha256 = String.make 64 'b'
          ; runner = "web-checker"
          ; place = { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
@@ -8437,6 +8445,7 @@ let test_check_harness_and_cancel_mutations () =
                }
          ; cleanup = Removed
          ; notice = Queued
+         ; signal = Routed
          }));
   let running = register ~group:"page-desk" 4. in
   let (_ : string) = register ~group:"other-desk" 5. in
@@ -8486,6 +8495,7 @@ let test_check_harness_and_cancel_mutations () =
                }
          ; cleanup = Removed
          ; notice = Queued
+         ; signal = Routed
          }));
   match gql_list (gql_member "runs" (check_runs ())) with
   | [ run ] ->

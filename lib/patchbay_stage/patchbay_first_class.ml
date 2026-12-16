@@ -345,6 +345,10 @@ type out_port =
   | Out_walk_answered
   | Out_walk_blocked
   | Out_walk_failed
+  | Out_check_passed
+  | Out_check_failed
+  | Out_check_stopped
+  | Out_check_invalid
 
 let out_port_to_string = function
   | Out_all -> "all"
@@ -386,6 +390,10 @@ let out_port_to_string = function
   | Out_walk_answered -> "answered"
   | Out_walk_blocked -> "blocked"
   | Out_walk_failed -> "failed"
+  | Out_check_passed -> "check_passed"
+  | Out_check_failed -> "check_failed"
+  | Out_check_stopped -> "check_stopped"
+  | Out_check_invalid -> "check_invalid"
 
 let out_port_sort_key = function
   | Out_all -> "01"
@@ -427,6 +435,10 @@ let out_port_sort_key = function
   | Out_walk_answered -> "43"
   | Out_walk_blocked -> "44"
   | Out_walk_failed -> "45"
+  | Out_check_passed -> "46"
+  | Out_check_failed -> "47"
+  | Out_check_stopped -> "48"
+  | Out_check_invalid -> "49"
 
 let compare_out_port a b =
   String.compare (out_port_sort_key a) (out_port_sort_key b)
@@ -442,6 +454,7 @@ type payload_ref_kind =
   | Fusion_run_ref
   | Schedule_occurrence_ref
   | Walk_result_ref
+  | Check_ref
 
 let all_payload_ref_kinds =
   [
@@ -455,6 +468,7 @@ let all_payload_ref_kinds =
     Fusion_run_ref;
     Schedule_occurrence_ref;
     Walk_result_ref;
+    Check_ref;
   ]
 
 let payload_ref_kind_to_string = function
@@ -466,6 +480,7 @@ let payload_ref_kind_to_string = function
   | Fusion_run_ref -> "fusion_run"
   | Schedule_occurrence_ref -> "schedule_occurrence"
   | Walk_result_ref -> "walk_result"
+  | Check_ref -> "check"
 
 let payload_ref_kind_of_string = function
   | "task" -> Some Task_ref
@@ -476,6 +491,7 @@ let payload_ref_kind_of_string = function
   | "fusion_run" -> Some Fusion_run_ref
   | "schedule_occurrence" -> Some Schedule_occurrence_ref
   | "walk_result" -> Some Walk_result_ref
+  | "check" -> Some Check_ref
   | _ -> None
 
 let payload_ref_kind_rank = function
@@ -487,6 +503,7 @@ let payload_ref_kind_rank = function
   | Fusion_run_ref -> 7
   | Schedule_occurrence_ref -> 8
   | Walk_result_ref -> 9
+  | Check_ref -> 10
 
 let compare_payload_ref_kind a b =
   Int.compare (payload_ref_kind_rank a) (payload_ref_kind_rank b)
@@ -536,6 +553,11 @@ let produced_ref_kinds = function
      a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
   | Out_walk_answered -> [ Walk_result_ref ]
   | Out_walk_blocked | Out_walk_failed -> []
+  (* Every end points at its run in the record of check runs. A deliberation
+     reads the run there. *)
+  | Out_check_passed | Out_check_failed | Out_check_stopped
+  | Out_check_invalid ->
+      [ Check_ref; Task_ref; Goal_ref ]
 
 type payload_ref = {
   kind : payload_ref_kind;
@@ -706,6 +728,10 @@ let parse_out_port_for_owner owner port_raw =
         | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
+        | "check_passed" -> Ok Out_check_passed
+        | "check_failed" -> Ok Out_check_failed
+        | "check_stopped" -> Ok Out_check_stopped
+        | "check_invalid" -> Ok Out_check_invalid
         | other ->
             Error (Printf.sprintf "keeper does not expose out.%s" other))
     | Mod_group _ -> (
@@ -720,6 +746,10 @@ let parse_out_port_for_owner owner port_raw =
         | "approval_approved" -> Ok Out_approval_approved
         | "approval_rejected" -> Ok Out_approval_rejected
         | "all_idle" -> Ok Out_group_all_idle
+        | "check_passed" -> Ok Out_check_passed
+        | "check_failed" -> Ok Out_check_failed
+        | "check_stopped" -> Ok Out_check_stopped
+        | "check_invalid" -> Ok Out_check_invalid
         | other ->
             Error (Printf.sprintf "group does not expose out.%s" other))
     | Mod_goal _ -> (
@@ -1026,7 +1056,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_submitted
         | Out_task_created
         | Out_verdict_approved
-        | Out_verdict_rejected ->
+        | Out_verdict_rejected
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             []
         | Out_task_claimed
         | Out_task_started
@@ -1070,7 +1104,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_approval_requested
         | Out_approval_approved
         | Out_approval_rejected
-        | Out_group_all_idle ->
+        | Out_group_all_idle
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             []
         | Out_task_claimed
         | Out_task_started
@@ -1143,7 +1181,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner (Printf.sprintf "goal does not expose out.%s" port_s))
     | Mod_tasks -> (
         match j.port with
@@ -1186,7 +1228,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner
               (Printf.sprintf "domain:tasks does not expose out.%s" port_s))
     | Mod_verifier -> (
@@ -1227,7 +1273,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner
               (Printf.sprintf "domain:verifier does not expose out.%s" port_s))
     | Mod_fusion _ -> (
@@ -1268,7 +1318,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner (Printf.sprintf "fusion does not expose out.%s" port_s))
     | Mod_board _ -> (
         match j.port with
@@ -1311,7 +1365,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner (Printf.sprintf "board does not expose out.%s" port_s))
     | Mod_schedule _ -> (
         match j.port with
@@ -1352,7 +1410,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner (Printf.sprintf "schedule does not expose out.%s" port_s))
     | Mod_addon _ -> (
         match j.port with
@@ -1412,7 +1474,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner (Printf.sprintf "addon does not expose out.%s" port_s))
     | Mod_tool _ -> (
         match j.port with
@@ -1451,7 +1517,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
-        | Out_walk_failed ->
+        | Out_walk_failed
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner (Printf.sprintf "tool does not expose out.%s" port_s))
     | Mod_utility uid -> (
         match utilities with
@@ -1496,7 +1566,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_tool_failed
             | Out_walk_answered
             | Out_walk_blocked
-            | Out_walk_failed ->
+            | Out_walk_failed
+            | Out_check_passed
+            | Out_check_failed
+            | Out_check_stopped
+            | Out_check_invalid ->
                 incompat j.owner
                   (Printf.sprintf "utility does not expose out.%s" port_s))
         | Some decls -> (
@@ -1542,7 +1616,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_switch_branch _
                 | Out_walk_answered
                 | Out_walk_blocked
-                | Out_walk_failed ->
+                | Out_walk_failed
+                | Out_check_passed
+                | Out_check_failed
+                | Out_check_stopped
+                | Out_check_invalid ->
                     incompat j.owner
                       (Printf.sprintf
                          "gate utility '%s' only exposes out.fire, got out.%s"
@@ -1596,7 +1674,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_utility_fire
                 | Out_walk_answered
                 | Out_walk_blocked
-                | Out_walk_failed ->
+                | Out_walk_failed
+                | Out_check_passed
+                | Out_check_failed
+                | Out_check_stopped
+                | Out_check_invalid ->
                     incompat j.owner
                       (Printf.sprintf
                          "switch utility '%s' only exposes out.branch:<name>, got out.%s"
@@ -1639,7 +1721,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_tool_succeeded
         | Out_tool_failed
         | Out_utility_fire
-        | Out_switch_branch _ ->
+        | Out_switch_branch _
+        | Out_check_passed
+        | Out_check_failed
+        | Out_check_stopped
+        | Out_check_invalid ->
             incompat j.owner
               (Printf.sprintf
                  "walk only exposes out.answered, out.blocked and out.failed, got out.%s"
@@ -1812,7 +1898,9 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
   | Out_addon_action_completed _ | Out_tool_called | Out_tool_succeeded
   | Out_tool_failed | Out_utility_fire | Out_switch_branch _
-  | Out_walk_answered | Out_walk_blocked | Out_walk_failed -> false
+  | Out_walk_answered | Out_walk_blocked | Out_walk_failed
+  | Out_check_passed | Out_check_failed | Out_check_stopped
+  | Out_check_invalid -> false
 
 let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
   if requires_keeper_inbox from_jack && not (is_keeper_inbox to_jack) then

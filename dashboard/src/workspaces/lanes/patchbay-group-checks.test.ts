@@ -5,7 +5,13 @@ import { h } from '../../lib/html'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { GROUP_CHECKS_TEXT, PatchbayGroupChecks, type PatchbayGroupChecksProps } from './patchbay-group-checks'
-import type { PatchbayCheckRun, PatchbayCheckRuns, PatchbayGroupCheck } from './patchbay-model'
+import type {
+  PatchbayCheckRun,
+  PatchbayCheckRunEnding,
+  PatchbayCheckRunProgress,
+  PatchbayCheckRuns,
+  PatchbayGroupCheck,
+} from './patchbay-model'
 import type { CancelCheckRunOutcome } from './patchbay-relay'
 
 const NOW = 1_700_000_600
@@ -37,6 +43,15 @@ function run(id: string, status: PatchbayCheckRun['status']): PatchbayCheckRun {
     timeoutSec: 600,
     status,
   }
+}
+
+function ended(
+  secondsAgo: number,
+  ending: PatchbayCheckRunEnding,
+  failedSteps: readonly string[] = [],
+  progress: PatchbayCheckRunProgress | null = null,
+): PatchbayCheckRun['status'] {
+  return { kind: 'ended', endedAt: NOW - secondsAgo, ending, failedSteps, progress, sentence: 's' }
 }
 
 describe('PatchbayGroupChecks', () => {
@@ -99,8 +114,8 @@ describe('PatchbayGroupChecks', () => {
         runs: [
           run('live', { kind: 'running', stopRequestedBy: null }),
           run('stopping', { kind: 'running', stopRequestedBy: 'KEEPER' }),
-          run('failed', { kind: 'ended', endedAt: NOW - 60, ending: 'FAILED', failedSteps: ['render'], sentence: 's' }),
-          run('cut', { kind: 'ended', endedAt: NOW - 30, ending: 'INTERRUPTED', failedSteps: [], sentence: 's' }),
+          run('failed', ended(60, 'FAILED', ['render'], 'FIRST')),
+          run('cut', ended(30, 'INTERRUPTED')),
         ],
       },
     })
@@ -113,6 +128,22 @@ describe('PatchbayGroupChecks', () => {
     expect(container.querySelector('[data-testid="pb-group-check-runs-end-unverified"]')?.textContent?.trim())
       .toBe(GROUP_CHECKS_TEXT.endUnverified)
     expect(container.querySelector('button')).toBeNull()
+  })
+
+  it('says what a failure is beside the failures before it, and why a run stopped', async () => {
+    await mount({
+      runs: listing([
+        run('shrunk', ended(60, 'FAILED', ['render'], 'SHRUNK')),
+        run('unread', ended(60, 'FAILED', ['render'], 'UNREAD')),
+        run('not-shrinking', ended(60, 'STOPPED', ['render', 'text-overlap'], 'NOT_SHRINKING')),
+        run('by-check', ended(60, 'STOPPED')),
+      ]),
+    })
+    expect(text('pb-group-check-run-shrunk')).toBe('page keeper-a · task-7 실패 · render · 앞 실패보다 줄어듦 1분 전')
+    expect(text('pb-group-check-run-unread')).toBe('page keeper-a · task-7 실패 · render · 진척 모름 1분 전')
+    expect(text('pb-group-check-run-not-shrinking'))
+      .toBe('page keeper-a · task-7 멈춤 · render, text-overlap · 앞 실패보다 줄지 않음 1분 전')
+    expect(text('pb-group-check-run-by-check')).toBe('page keeper-a · task-7 멈춤 1분 전')
   })
 
   it('lets the operator stop a running run and keeps the request on screen until the server shows it', async () => {

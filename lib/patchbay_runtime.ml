@@ -591,6 +591,17 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
             (Printf.sprintf "A walk about %s ended without an answer: it failed (%s)"
                work
                (Patch_walk_names.failure_name failure)))
+  | Patchbay_signal.Check_ended { check; ending } ->
+      let started =
+        match actor with
+        | Some keeper -> Printf.sprintf ", started by %s," keeper
+        | None -> ""
+      in
+      seen
+        (Printf.sprintf "Check %s on %s%s %s"
+           (Patchbay_first_class.slug_to_string check)
+           (named_task ~refs ~subject) started
+           (Keeper_check_ending.Event.text ending))
 
 (* What happened, in one sentence. *)
 let note_sentence = function
@@ -626,10 +637,10 @@ let keeper_wake_policy = function
    event alone, so the same event delivered to that Keeper again, by another
    cable or a later pass, names the row already there. The urgency records
    the wake. The payload is the sentence and no patchbay structure, and
-   [outcome] when the event is a deliberation's end: what it concluded, as
-   the host that published the end read it ([Patchbay_fusion_host.emit]). A
-   [steer] cable adds the add-on output it carried, which a running turn is
-   shown. *)
+   [outcome] for two kinds of end: what a deliberation concluded, as the host
+   that published the end read it ([Patchbay_fusion_host.emit]), and the
+   reason a check run ended with ([publish_check_end]). A [steer] cable adds
+   the add-on output it carried, which a running turn is shown. *)
 let keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
     (envelope : Patchbay_signal.trigger_envelope) : Keeper_event_queue.stimulus
     =
@@ -1744,12 +1755,42 @@ let goals_of_task config ~task_id : Patchbay_producer.task_goals =
         task_id reason;
       Patchbay_producer.Goals_unread
 
+(* The same Goals for an event whose row is kept until it is routed: from the
+   primary registry alone, since the row is closed for good once they are read.
+   A recovery copy may be older, and could pass a [goal:<id>] cable over or
+   ring one whose Goal was unlinked. *)
+let goals_of_kept_task config ~task_id : Patchbay_producer.task_goals =
+  match Workspace_goal_index.task_goals_authoritative_r config ~task_id with
+  | Ok goal_ids -> Patchbay_producer.Goals_linked goal_ids
+  | Error reason ->
+      Log.Keeper.warn
+        "patchbay_runtime: goal links unreadable, the event is kept for the \
+         cables that ask for one task=%s: %s"
+        task_id reason;
+      Patchbay_producer.Goals_unread
+
 (* [happened_at] is when the event happened: an earlier delivery of it is
    looked for from that day on, whenever the row is routed. *)
-let route_kept_row ~config ?now ~happened_at ?goal_links ~subject_owner
-    ~on_refusal envelope =
+let route_kept_row ~config ?now ~happened_at ?goal_links ?outcome
+    ~subject_owner ~on_refusal envelope =
   kept_pass ~on_refusal (fun () ->
-      plan ~config ?now ~happened_at ?goal_links ~subject_owner envelope)
+      plan ~config ?now ~happened_at ?goal_links ?outcome ~subject_owner
+        envelope)
+
+(* A group check run's end. Its record keeps the run owing this signal until
+   the pass answers [Ok]. The reason the end has goes beside the event, to the
+   Keepers a cable tells of it. *)
+let publish_check_end ~config ~happened_at
+    (finish : Patchbay_producer.check_finish) =
+  let fact =
+    Patchbay_producer.Check_finished
+      { finish; goals = goals_of_kept_task config ~task_id:finish.task_id }
+  in
+  route_kept_row ~config ~happened_at
+    ~goal_links:(Patchbay_producer.goal_links fact)
+    ?outcome:(Keeper_check_ending.words finish.ending)
+    ~subject_owner:Owner_in_backlog ~on_refusal:Keep_retryable
+    (Patchbay_producer.envelope fact)
 
 (* The same for a producer that keeps a cursor of its own and notes a pass
    that raised itself. *)
@@ -2022,11 +2063,8 @@ let route_task_row ~config (row : Patchbay_task_input.committed) =
     match input.goal_ids with
     | Patchbay_task_input.Known linked -> Patchbay_producer.Goals_linked linked
     | Patchbay_task_input.Awaiting_index ->
-        (* Use the same primary-only read as admission. An older
-           recovery copy cannot authorize a new delivery. *)
-        (match Workspace_goal_index.task_goals_authoritative_r config ~task_id:input.task_id with
-         | Ok ids -> Patchbay_producer.Goals_linked ids
-         | Error _ -> Patchbay_producer.Goals_unread)
+        (* The same primary-only read as admission. *)
+        goals_of_kept_task config ~task_id:input.task_id
   in
   let fact =
     Patchbay_producer.of_task_work ~event_id:input.event_id

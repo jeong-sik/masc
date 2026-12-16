@@ -141,6 +141,27 @@ let queued_events ~(config : Workspace.config) keeper_name =
 let check_rows label expected rows =
   Alcotest.(check (list (triple string string string))) label expected rows
 
+(* The same rows by event id, each with its sentence and with the words that
+   came beside it. *)
+let check_told label expected ~base_path keeper_name =
+  let told =
+    match
+      Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name
+    with
+    | Error detail -> Alcotest.fail detail
+    | Ok queue ->
+        List.filter_map
+          (fun stimulus ->
+            Option.map
+              (fun (event : Keeper_event_queue.patchbay_event) ->
+                (event.pe_event_id, (event.pe_sentence, event.pe_outcome)))
+              (Keeper_event_queue.patchbay_event stimulus))
+          (Keeper_event_queue.to_list queue)
+  in
+  Alcotest.(check (list (pair string (pair string (option string)))))
+    label expected
+    (List.sort compare told)
+
 (* Where the passage record is kept. *)
 let passage_record_dir (config : Workspace.config) =
   Filename.concat (Workspace.masc_dir config) "patchbay-passages"
@@ -662,8 +683,13 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Schedule_tick _
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ ->
+  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _ ->
       ()
+
+let slug raw =
+  match FC.validate_slug raw with
+  | Ok slug -> slug
+  | Error reason -> Alcotest.fail reason
 
 (* Every fact as a Keeper reads it, in the row the runtime queues: the Work it
    is about, what happened and who did it. A Task or Goal change says what
@@ -754,6 +780,26 @@ let test_every_fact_reads_as_work () =
          None,
          "A walk about task-1 ended without an answer: it failed (walk_error)."
          ^ look)
+      ; (S.Check_ended { check = slug "page"; ending = Passed },
+         "task-1", (FC.Check_ref, "run-1") :: task, Some "ana",
+         "Check page on Task task-1, started by ana, passed." ^ look)
+      ; (S.Check_ended
+           { check = slug "page"
+           ; ending =
+               Not_shrinking
+                 { previous = Failure_progress_laws.Items ("render", [])
+                 ; current = Failure_progress_laws.Items ("schema", [ "render" ])
+                 }
+           },
+         "task-1", (FC.Check_ref, "run-2") :: task, Some "ana",
+         "Check page on Task task-1, started by ana, stopped, because the \
+          steps it fails at did not shrink: they were render, and now they \
+          are schema, render." ^ look)
+      ; (S.Check_ended
+           { check = slug "page"; ending = Timed_out { limit_sec = 10 } },
+         "task-1", (FC.Check_ref, "run-3") :: task, Some "ana",
+         "Check page on Task task-1, started by ana, ended without a \
+          verdict: it ran past its limit of 10 seconds." ^ look)
       ]
   in
   let event_id i = Printf.sprintf "ev-%d" i in
@@ -2207,16 +2253,140 @@ let test_a_goal_filter_hears_the_moves_of_its_goals_tasks () =
   Alcotest.(check int) "the linked receiver got its submission" 2 (rows "planner");
   Alcotest.(check int) "no second delivery to the watcher" 3 (rows "watcher")
 
-(* A cable into [fusion:<preset>.in.deliberate] runs one deliberation for one
-   event. The deliberation is given the Task the event points at, its
-   evidence is stored under the request id, and the signal it publishes
-   carries one pointer to that evidence and what it concluded. The same event
-   again starts nothing, and an event that points at nothing asks for no
-   deliberation. *)
-let test_a_cable_runs_one_deliberation_for_one_event () =
-  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+(* The end of a check run rings the jack of how it ended, at the group that
+   defines the check and at the Keeper that started the run, and no other
+   ending's jack and no other group's. The record of check runs hands the end
+   over again until the pass answers [Ok]: while the Task's Goal links do not
+   read, a cable that asks for a Goal keeps the end owed, and the pass after
+   they read adds a row at that cable's receiver alone. *)
+let test_a_check_end_rings_its_group_and_its_keeper () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let goal_cable ~id ~goal ~to_ =
+    Printf.sprintf
+      "[[cables]]\nid = \"%s\"\nfrom = \"group:page-desk.out.check_failed\"\n\
+       to = \"%s\"\nwake = \"carry\"\nwhen = \"goal:%s\"\n\
+       exclude_actor = false\n"
+      id to_ goal
+  in
+  write_carry_patch ~config_root ~name:"check-ends"
+    [ carry_cable ~id:"c-failed" ~from:"group:page-desk.out.check_failed"
+        ~to_:"keeper:lead.in.inbox"
+    ; carry_cable ~id:"c-stopped" ~from:"group:page-desk.out.check_stopped"
+        ~to_:"keeper:approver.in.inbox"
+    ; carry_cable ~id:"c-invalid" ~from:"keeper:builder-a.out.check_invalid"
+        ~to_:"keeper:coordinator.in.inbox"
+    ; carry_cable ~id:"c-keeper" ~from:"keeper:builder-a.out.check_failed"
+        ~to_:"keeper:reviewer.in.inbox"
+    ; carry_cable ~id:"c-other-keeper"
+        ~from:"keeper:builder-b.out.check_failed"
+        ~to_:"keeper:watcher.in.inbox"
+    ; carry_cable ~id:"c-other-group"
+        ~from:"group:other-desk.out.check_failed"
+        ~to_:"keeper:watcher.in.inbox"
+    ; goal_cable ~id:"c-goal-1" ~goal:"goal-1" ~to_:"keeper:planner.in.inbox"
+    ; goal_cable ~id:"c-goal-2" ~goal:"goal-2" ~to_:"keeper:auditor.in.inbox"
+    ];
+  let task_id =
+    match
+      Workspace.add_task_with_result ~goal_id:"goal-1" config
+        ~title:"the page" ~priority:2 ~description:""
+    with
+    | Ok created -> created.Workspace.task_id
+    | Error err ->
+        Alcotest.failf "add_task_with_result: %s"
+          (Workspace.add_task_error_to_string err)
+  in
+  let happened_at = Time_compat.now () in
+  let publish ~run_id ending =
+    with_installed_runtime ~config (fun () ->
+        Patchbay_runtime.publish_check_end ~config ~happened_at
+          {
+            run_id;
+            group = slug "page-desk";
+            check = slug "page";
+            keeper_name = "builder-a";
+            task_id;
+            ending;
+            revision_digest = "digest-" ^ run_id;
+          })
+  in
+  let hearers =
+    [ "lead"; "approver"; "coordinator"; "reviewer"; "watcher"; "planner"
+    ; "auditor" ]
+  in
+  let heard () =
+    List.concat_map
+      (fun keeper_name ->
+        List.map
+          (fun (event_id, (_ : string), (_ : string)) ->
+            keeper_name ^ " " ^ event_id)
+          (queued_events ~config keeper_name))
+      hearers
+    |> List.sort String.compare
+  in
+  let check_heard label expected =
+    Alcotest.(check (list string)) label (List.sort String.compare expected)
+      (heard ())
+  in
+  let render = Failure_progress_laws.Items ("render", []) in
+  let failed : Keeper_check_ending.t =
+    Judged (Failed { steps = render; progress = First })
+  in
+  let primary = Workspace_goal_index.goal_task_links_path config in
+  let original = read_raw primary in
+  write_raw primary {|{"links":"damaged"}|};
+  Alcotest.(check bool) "the end stays owed while the Goal links do not read"
+    true
+    (Result.is_error (publish ~run_id:"run-1" failed));
+  let first = [ "lead check-end:run-1"; "reviewer check-end:run-1" ] in
+  check_heard "a cable that asks for no Goal has its row" first;
+  (* The recovery copy reads, and may be older than the links are. *)
+  write_raw (primary ^ Common.recovery_mirror_suffix) original;
+  write_raw primary "{";
+  Alcotest.(check bool) "a recovery copy does not say which Goals it has" true
+    (Result.is_error (publish ~run_id:"run-1" failed));
+  check_heard "and gives no Goal's cable a row" first;
+  write_raw primary original;
+  Alcotest.(check (result unit string)) "once they read, the end is routed"
+    (Ok ()) (publish ~run_id:"run-1" failed);
+  let first = "planner check-end:run-1" :: first in
+  check_heard "goal-1's cable gets its row, and no other a second one" first;
+  Alcotest.(check (result unit string)) "a failure that did not shrink" (Ok ())
+    (publish ~run_id:"run-2"
+       (Judged (Stopped (Not_shrinking { previous = render; current = render }))));
+  let second = "approver check-end:run-2" :: first in
+  check_heard "rings check_stopped alone" second;
+  Alcotest.(check (result unit string)) "a run past its limit" (Ok ())
+    (publish ~run_id:"run-3" (Timed_out { limit_sec = 10 }));
+  let third = "coordinator check-end:run-3" :: second in
+  check_heard "rings check_invalid alone" third;
+  Alcotest.(check (result unit string)) "an output that is no verdict" (Ok ())
+    (publish ~run_id:"run-4" (Not_judged "the last line is not JSON"));
+  check_heard "rings check_invalid alone too"
+    ("coordinator check-end:run-4" :: third);
+  let read ending =
+    Printf.sprintf
+      "Check page on Task %s, started by builder-a, %s. Check whether there \
+       is work for you."
+      task_id ending
+  in
+  check_told "what the lead reads"
+    [ ("check-end:run-1", (read "failed at render", None)) ]
+    ~base_path "lead";
+  check_told "a reason is told beside the sentence"
+    [ ( "check-end:run-3"
+      , ( read
+            "ended without a verdict: it ran past its limit of 10 seconds"
+        , None ) )
+    ; ( "check-end:run-4"
+      , (read "ended without a verdict", Some "the last line is not JSON") )
+    ]
+    ~base_path "coordinator"
+
+(* What deliberations are computed with here: each one answers "ship it". The
+   first value is what they were asked, newest first. *)
+let answering_ground () =
   let module Host = Masc.Patchbay_fusion_host in
-  let task_id = create_one config "Ship the importer" in
   let usage : Fusion_types.usage = { input_tokens = 1; output_tokens = 1 } in
   let synthesis : Fusion_types.judge_synthesis =
     { consensus = []
@@ -2253,6 +2423,19 @@ let test_a_cable_runs_one_deliberation_for_one_event () =
               }))
       }
   in
+  (asked, ground)
+
+(* A cable into [fusion:<preset>.in.deliberate] runs one deliberation for one
+   event. The deliberation is given the Task the event points at, its
+   evidence is stored under the request id, and the signal it publishes
+   carries one pointer to that evidence and what it concluded. The same event
+   again starts nothing, and an event that points at nothing asks for no
+   deliberation. *)
+let test_a_cable_runs_one_deliberation_for_one_event () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Host = Masc.Patchbay_fusion_host in
+  let task_id = create_one config "Ship the importer" in
+  let asked, ground = answering_ground () in
   let published = ref [] in
   let emit ~happened_at:(_ : float) ~outcome envelope =
     published := (outcome, envelope) :: !published;
@@ -2336,6 +2519,112 @@ let test_a_cable_runs_one_deliberation_for_one_event () =
   | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
       Alcotest.fail "an event that points at nothing is not delivered"
 
+(* A deliberation of a check run's end reads the run in the record of check
+   runs: the sentence the Keeper that started it was told, and the files it
+   checked. A run the record does not hold gives it nothing to judge, so none
+   is asked. *)
+let test_a_deliberation_of_a_check_end_reads_its_run () =
+  with_workspace @@ fun ~base_path ~config_root:_ ~config ->
+  let module Record = Masc.Keeper_check_run_record in
+  let module Service = Masc.Keeper_check_run_service in
+  let or_fail = function
+    | Ok value -> value
+    | Error detail -> Alcotest.fail detail
+  in
+  (* A process installs the service of check runs once. No other test here
+     does. *)
+  let record =
+    match
+      Service.boot ~base_path ~on_change:ignore
+        ~publish_end:(fun
+            ~happened_at:(_ : float) (_ : Patchbay_producer.check_finish) ->
+          Ok ())
+    with
+    | Ok service -> Service.record service
+    | Error `Already_installed ->
+        Alcotest.fail "a service of check runs was already installed"
+  in
+  let task_id = create_one config "The page" in
+  let run = Masc.Keeper_check_box_run.fresh_run_id () in
+  let run_id = Masc.Keeper_check_box_run.run_id_to_string run in
+  or_fail
+    (Record.register record ~run_id:run ~started_at:1.
+       { keeper = "builder-a"
+       ; group = slug "page-desk"
+       ; check = slug "page"
+       ; definition_sha256 = String.make 64 'b'
+       ; runner = "web-checker"
+       ; place =
+           { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
+       ; timeout_sec = 10
+       ; task = task_id
+       ; artifacts = [ "site/a.css"; "site/index.html" ]
+       ; deliverable_sha256 = String.make 64 'c'
+       ; channel =
+           or_fail (Keeper_continuation_channel.dashboard ~thread_id:"thread-1")
+       });
+  or_fail
+    (Record.complete record ~run_id (fun (_ : Record.completion option) ->
+         { ended_at = 2.
+         ; outcome =
+             Judged
+               { verdict = Stopped (By_check "key in page")
+               ; status = Unix.WEXITED 0
+               }
+         ; cleanup = Removed
+         ; notice = Queued
+         ; signal = Unrouted
+         }));
+  let asked, ground = answering_ground () in
+  let ended = ref [] in
+  let emit ~happened_at:(_ : float) ~outcome (envelope : S.trigger_envelope) =
+    ended := (envelope.fact, outcome) :: !ended;
+    Ok ()
+  in
+  let deliberate ~event_id ~check_run =
+    match
+      Masc.Patchbay_fusion_host.dispatch_deliberate ~ground ~config ~emit
+        ~headline:"The check stopped." ~patch_id:"p" ~cable_id:"c"
+        ~preset:(slug "council") ~graph:None
+        { event_id
+        ; source = FC.Mod_group (slug "page-desk")
+        ; subject_key = task_id
+        ; fact = S.Check_ended { check = slug "page"; ending = Stopped_by_check }
+        ; refs =
+            [ { FC.kind = FC.Check_ref; id = check_run; revision_digest = "rev" } ]
+        ; actor = Some "builder-a"
+        }
+    with
+    | Patchbay_passage.Delivered _ -> ()
+    | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+    | Patchbay_passage.Not_delivered _ ->
+        Alcotest.failf "no deliberation was started for %s" event_id
+  in
+  deliberate ~event_id:"ev-held" ~check_run:run_id;
+  Alcotest.(check (list string)) "it is asked about the run as it ended"
+    [ Printf.sprintf
+        "The check stopped.\n\n\
+         Check page of group page-desk on %s (run %s) stopped, for a reason \
+         that fixing the work will not mend: key in page.\n\
+         It checked: site/a.css, site/index.html"
+        task_id run_id
+    ]
+    (List.map
+       (fun (request : Patchbay_fusion_receipt.patchbay_fusion_invocation) ->
+         request.prompt)
+       !asked);
+  deliberate ~event_id:"ev-unheld" ~check_run:"a-run-no-one-started";
+  Alcotest.(check int) "a run the record does not hold is not judged" 1
+    (List.length !asked);
+  match !ended with
+  | [ (S.Fusion_degraded, reason); (S.Fusion_settled, "ship it") ] ->
+      (* The text a Keeper is told has the kind of the pointer, not its id. *)
+      Alcotest.(check string) "and the deliberation says what it could not read"
+        "Degraded: ref_resolution_failed ref_kind=check" reason
+  | ended ->
+      Alcotest.failf "%d deliberations ended, or not as expected"
+        (List.length ended)
+
 (* The Keeper a cable tells of a deliberation's end is told what the
    deliberation concluded, in a field of the row: the host that published the
    end read it ([Patchbay_fusion_host.emit]). The sentence stays one
@@ -2367,28 +2656,15 @@ let test_a_deliberation_end_tells_the_keeper_its_outcome () =
   tell ~event_id:"ev-settled" S.Fusion_settled ~outcome:"ship it";
   tell ~event_id:"ev-degraded" S.Fusion_degraded
     ~outcome:"Degraded: interrupted_unknown_outcome";
-  let rows =
-    match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "gamma" with
-    | Error detail -> Alcotest.fail detail
-    | Ok queue ->
-        List.filter_map
-          (fun stimulus ->
-            Option.map
-              (fun (event : Keeper_event_queue.patchbay_event) ->
-                (event.pe_event_id, (event.pe_sentence, event.pe_outcome)))
-              (Keeper_event_queue.patchbay_event stimulus))
-          (Keeper_event_queue.to_list queue)
-  in
   let look = " Check whether there is work for you." in
-  Alcotest.(check (list (pair string (pair string (option string)))))
-    "each row carries the outcome beside its sentence"
+  check_told "each row carries the outcome beside its sentence"
     [ ( "ev-degraded"
       , ( "A deliberation about task-42 ended without an answer." ^ look
         , Some "Degraded: interrupted_unknown_outcome" ) )
     ; ( "ev-settled"
       , ("A deliberation about task-42 settled." ^ look, Some "ship it") )
     ]
-    (List.sort compare rows)
+    ~base_path "gamma"
 
 (* Two Keepers whose turn ends wake each other. The file is written into the
    patches folder, so no save looked at it. Query.patchbay names the round on
@@ -3249,6 +3525,11 @@ let () =
             "a goal filter hears the moves of its Goal's Tasks" `Quick
             test_a_goal_filter_hears_the_moves_of_its_goals_tasks
         ] )
+    ; ( "check runs"
+      , [ Alcotest.test_case
+            "a check's end rings its group and the Keeper that ran it" `Quick
+            test_a_check_end_rings_its_group_and_its_keeper
+        ] )
     ; ( "approvals"
       , [ Alcotest.test_case "an approval's moments reach the cables" `Quick
             test_an_approvals_moments_reach_the_cables
@@ -3271,6 +3552,9 @@ let () =
     ; ( "fusion"
       , [ Alcotest.test_case "a cable runs one deliberation for one event"
             `Quick test_a_cable_runs_one_deliberation_for_one_event
+        ; Alcotest.test_case
+            "a deliberation of a check run's end reads the run" `Quick
+            test_a_deliberation_of_a_check_end_reads_its_run
         ; Alcotest.test_case
             "a deliberation's end tells the Keeper its outcome" `Quick
             test_a_deliberation_end_tells_the_keeper_its_outcome

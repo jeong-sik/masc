@@ -40,7 +40,9 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
   | FC.Out_fusion_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
-  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed ->
+  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
+  | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
+  | FC.Out_check_invalid ->
       Observer
   (* Asked as a producer's jack, which [Patchbay_producer.produces] refuses:
      no walk owner rings it yet (RFC a-patch-cable-runs-a-named-keeper-walk

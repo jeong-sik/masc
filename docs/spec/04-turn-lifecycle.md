@@ -102,7 +102,13 @@ in `.masc/keeper-check-runs.jsonl`. One run of the same Task, definition and
 paths goes at a time. A failure is compared with the last run of the same three
 that is recorded as failed and came after their last pass. Unless its failed
 steps are a proper subset of that run's, it is recorded as stopped. A run's end
-wakes the Keeper that started it with a `Check_run_finished` stimulus.
+wakes the Keeper that started it with a `Check_run_finished` stimulus. A
+verdict, an output that is no verdict and a run past its limit also ring one
+patchbay jack of the group and of that Keeper (`out.check_passed`,
+`out.check_failed`, `out.check_stopped`, `out.check_invalid`). Which cables an
+end goes through is decided from the event alone, never from the record. A
+reason the end has is not in the event: a Keeper a cable tells of the end reads
+it in its queue row's `outcome`, and a deliberation reads the run in the record.
 Submitting a Job returns its durable handle, and owned-job waits yield back to
 the lane. Completion or failure appends a typed stimulus to the origin lane.
 Polling is allowed when the external system has no callback, but polling state

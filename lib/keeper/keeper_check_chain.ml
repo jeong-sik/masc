@@ -20,7 +20,7 @@ let equal a b =
   && List.equal String.equal a.artifacts b.artifacts
 ;;
 
-let entry_of_verdict : Record.verdict -> string Laws.entry = function
+let entry_of_verdict : Keeper_check_ending.verdict -> string Laws.entry = function
   | Passed -> Laws.Cleared
   | Failed { steps; progress = First } -> Laws.entry_of steps Laws.First
   | Failed { steps; progress = Shrunk } -> Laws.entry_of steps Laws.Shrunk
@@ -59,7 +59,7 @@ let read t record =
   else Laws.Record_unread
 ;;
 
-let verdict t ~record : Keeper_check_verdict.t -> Record.verdict = function
+let verdict t ~record : Keeper_check_verdict.t -> Keeper_check_ending.verdict = function
   | Passed -> Passed
   | Stopped reason -> Stopped (By_check reason)
   | Failed steps ->

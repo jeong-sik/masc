@@ -43,6 +43,7 @@ export type PatchbayPayloadRefKind =
   | 'addon_output'
   | 'board_post'
   | 'schedule_occurrence'
+  | 'check'
 
 export type PatchbaySignalKind =
   | 'trigger'
@@ -94,6 +95,16 @@ export type PatchbayCheckRunEnding =
   | 'INTERRUPTED'
   | 'RUN_RAISED'
 
+/** A failure's steps beside the earlier failures of its chain: the runs of the same Task, definition and
+ *  paths since they last passed. */
+export type PatchbayCheckRunProgress =
+  | 'FIRST'
+  | 'SHRUNK'
+  /** The run ended STOPPED for this. */
+  | 'NOT_SHRINKING'
+  /** The check run record did not read whole, so the server compared the steps with nothing. */
+  | 'UNREAD'
+
 export type PatchbayCheckRunStatus =
   /** `stopRequestedBy` is who asked the run to stop. It keeps running until its box stops it. */
   | { readonly kind: 'running'; readonly stopRequestedBy: PatchbayCheckRunCanceller | null }
@@ -101,8 +112,10 @@ export type PatchbayCheckRunStatus =
       readonly kind: 'ended'
       readonly endedAt: number
       readonly ending: PatchbayCheckRunEnding
-      /** The steps a FAILED verdict named. Empty for every other ending. */
+      /** The steps the command failed at. Empty unless the run ended FAILED, or STOPPED because they did not shrink. */
       readonly failedSteps: readonly string[]
+      /** Null when `failedSteps` is empty. */
+      readonly progress: PatchbayCheckRunProgress | null
       /** The sentence the Keeper that started the run read when it ended. */
       readonly sentence: string
     }
@@ -427,6 +440,7 @@ export type ParsedOutPort =
   | { readonly kind: 'approval_requested' }
   | { readonly kind: 'approval_approved' }
   | { readonly kind: 'approval_rejected' }
+  | { readonly kind: 'check_passed' | 'check_failed' | 'check_stopped' | 'check_invalid' }
   | { readonly kind: 'group_all_idle' }
   | { readonly kind: 'fusion_settled' | 'fusion_degraded' }
   | { readonly kind: 'utility_fire' }
@@ -491,6 +505,7 @@ export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
   'addon_output',
   'board_post',
   'schedule_occurrence',
+  'check',
 ]
 
 export const DOMAIN_SOURCES: readonly {
@@ -550,6 +565,7 @@ export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null 
     case 'addon_output':
     case 'board_post':
     case 'schedule_occurrence':
+    case 'check':
       return raw
     default:
       return null
@@ -766,6 +782,11 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
       return { raw, owner, port: { kind: 'approval_approved' } }
     case 'approval_rejected':
       return { raw, owner, port: { kind: 'approval_rejected' } }
+    case 'check_passed':
+    case 'check_failed':
+    case 'check_stopped':
+    case 'check_invalid':
+      return { raw, owner, port: { kind: portRaw } }
     case 'all_idle':
       return owner.kind === 'group'
         ? { raw, owner, port: { kind: 'group_all_idle' } }
@@ -850,6 +871,11 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'verdict_approved':
     case 'verdict_rejected':
       return ['verification', 'task', 'goal']
+    case 'check_passed':
+    case 'check_failed':
+    case 'check_stopped':
+    case 'check_invalid':
+      return ['check', 'task', 'goal']
     case 'fusion_settled':
     case 'fusion_degraded':
       return ['fusion_run']
@@ -1725,6 +1751,8 @@ export function humanFilterLabel(filter: string): string {
       return '보드 글 포함'
     case 'has_ref:schedule_occurrence':
       return '예약 회차 참조 포함'
+    case 'has_ref:check':
+      return '검사 참조 포함'
     default:
       return filter
   }
@@ -1795,6 +1823,14 @@ export function shortPortLabel(port: string): string {
       return '도구 승인 허용'
     case 'approval_rejected':
       return '도구 승인 거절'
+    case 'check_passed':
+      return '검사 통과'
+    case 'check_failed':
+      return '검사 실패'
+    case 'check_stopped':
+      return '검사 멈춤'
+    case 'check_invalid':
+      return '검사 판정 없음'
     case 'all_idle':
       return '전원 대기'
     case 'all':

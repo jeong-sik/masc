@@ -1,6 +1,7 @@
 (** The signals a host's receipts still owe, as this server process knows
-    them: a deliberation's end ({!Patchbay_fusion_host}) or an Add-on action's
-    completion ({!Patchbay_addon_host}).
+    them: a deliberation's end ({!Patchbay_fusion_host}), an Add-on action's
+    completion ({!Patchbay_addon_host}) or a group check run's end
+    ({!Keeper_check_run_service}, whose receipt is the run's record).
 
     A signal is listed when its receipt comes to owe it. It leaves the list
     once a publish answers [Ok] (it was marked sent, or the receipt owes

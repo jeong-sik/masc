@@ -1051,6 +1051,43 @@ Theorem reject_impossible action possible :
   restrict action possible = Pass \/ restrict action possible = Shut \/
   restrict action possible = Skip.
 Proof. destruct action; simpl; intros H; try rewrite H; auto. Qed.
+
+Definition both (left right : gate) :=
+  match left, right with
+  | Gate_shuts, _ | _, Gate_shuts => Gate_shuts
+  | Gate_opens, Gate_opens => Gate_opens
+  | Gate_unread, _ | _, Gate_unread => Gate_unread
+  end.
+
+Definition invert (g : gate) :=
+  match g with
+  | Gate_opens => Gate_shuts
+  | Gate_shuts => Gate_opens
+  | Gate_unread => Gate_unread
+  end.
+
+Theorem both_shut left right :
+  both left right = Gate_shuts <-> left = Gate_shuts \/ right = Gate_shuts.
+Proof. destruct left, right; simpl; intuition discriminate. Qed.
+
+Theorem both_open left right :
+  both left right = Gate_opens <-> left = Gate_opens /\ right = Gate_opens.
+Proof. destruct left, right; simpl; intuition discriminate. Qed.
+
+Theorem invert_twice g : invert (invert g) = g.
+Proof. destruct g; reflexivity. Qed.
+
+(** The direct Keeper admission check can disprove a retry. Only a
+    definitive absence can do so when access is still uncertain. *)
+Definition direct (allowed : bool) (uncertain absent : unit -> bool) :=
+  if allowed || uncertain tt then negb (absent tt) else false.
+
+Theorem direct_iff allowed uncertain absent :
+  direct allowed uncertain absent = true <->
+  (allowed = true \/ uncertain tt = true) /\ absent tt = false.
+Proof.
+  unfold direct. destruct allowed, (uncertain tt), (absent tt); simpl; intuition discriminate.
+Qed.
 End Cable.
 
 (** A Keeper has one declaration and belongs to at most one group.
@@ -1081,6 +1118,86 @@ Proof.
   intro Refl. unfold capacity. simpl. rewrite Refl. cbn [negb length].
   destruct (Recipients.enough (S present) present 0) eqn:Count; [|reflexivity].
   apply Recipients.enough_iff in Count. lia.
+Qed.
+
+
+(** A missing group is final. If the group file failed but the Keeper
+    directory was listed, [Pending] still knows the identities that
+    name this group. Only a failed Keeper listing defeats that bound. *)
+Inductive roster :=
+| Absent | Listed | Pending (declared : list K) | Unlisted.
+
+Definition hidden (scan : roster) (unread : list K) :=
+  match scan with
+  | Absent | Unlisted => []
+  | Listed => unread
+  | Pending declared => declared ++ unread
+  end.
+
+Definition possible (scan : roster) (test : unit -> bool) :=
+  match scan with
+  | Unlisted => true
+  | Absent => false
+  | Listed | Pending _ => test tt
+  end.
+
+Definition reserve {G : Type} (equal : G -> G -> bool) (gid : G)
+    (source : option (G * K)) :=
+  match source with
+  | Some (origin, sender) => if equal origin gid then None else Some sender
+  | None => None
+  end.
+
+Definition idle (visible : bool) reserved scan unread :=
+  if visible then Cable.Gate_opens
+  else if possible scan (fun _ => capacity reserved 1 0 (hidden scan unread))
+       then Cable.Gate_unread else Cable.Gate_shuts.
+
+Theorem pending_bound declared unread reserved required :
+  possible (Pending declared)
+    (fun _ => capacity reserved required 0 (hidden (Pending declared) unread)) = true <->
+  required <= length (filter (free reserved) (declared ++ unread)).
+Proof. unfold possible, capacity, hidden. apply Recipients.enough_iff. Qed.
+
+Theorem pending_short declared unread reserved required :
+  length declared + length unread < required ->
+  possible (Pending declared)
+    (fun _ => capacity reserved required 0 (hidden (Pending declared) unread)) = false.
+Proof.
+  intro Short. destruct (possible _ _) eqn:Flag; [|reflexivity].
+  apply pending_bound in Flag.
+  assert (F : forall xs, length (filter (free reserved) xs) <= length xs).
+  { induction xs as [|x xs IH]; simpl; [lia|]. destruct (free reserved x); simpl; lia. }
+  specialize (F (declared ++ unread)). rewrite length_app in F. lia.
+Qed.
+
+Theorem idle_uncertain visible reserved scan unread :
+  idle visible reserved scan unread = Cable.Gate_unread <->
+  visible = false /\
+  (scan = Unlisted \/ exists k, In k (hidden scan unread) /\ free reserved k = true).
+Proof.
+  assert (H : forall xs,
+    capacity reserved 1 0 xs = true <-> exists k, In k xs /\ free reserved k = true).
+  { intro xs. unfold capacity. rewrite Recipients.enough_iff.
+    split.
+    - intro Count. destruct (filter (free reserved) xs) as [|k rest] eqn:E; [simpl in Count; lia|].
+      exists k. apply filter_In. rewrite E. left. reflexivity.
+    - intros [k InBoth]. apply filter_In in InBoth.
+      destruct (filter (free reserved) xs); simpl in *; [contradiction|lia]. }
+  unfold idle. destruct visible; [intuition discriminate|].
+  destruct scan; cbn [possible hidden].
+  - split; [discriminate|intros [_ [E | [k [I _]]]]; [discriminate|contradiction]].
+  - rewrite <- H; destruct (capacity _ _ _ _); intuition discriminate.
+  - rewrite <- H; destruct (capacity _ _ _ _); intuition discriminate.
+  - intuition.
+Qed.
+
+Theorem single_sender_idle {G : Type} (equal : G -> G -> bool) origin gid sender :
+  equal origin gid = false -> same sender sender = true ->
+  idle false (reserve equal gid (Some (origin,sender))) Listed [sender] = Cable.Gate_shuts.
+Proof.
+  intros Different Refl. unfold reserve. rewrite Different.
+  unfold idle, possible, hidden. rewrite (singleton_short sender 0 Refl). reflexivity.
 Qed.
 
 Inductive target :=

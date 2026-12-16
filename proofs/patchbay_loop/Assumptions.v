@@ -68,3 +68,14 @@ Print Assumptions Roles.uncertain_owner.
 Print Assumptions Roles.fallback.
 Print Assumptions Composition.Listening.double_count.
 Print Assumptions Composition.Listening.owner_wait.
+Print Assumptions Cable.both_shut.
+Print Assumptions Cable.both_open.
+Print Assumptions Cable.invert_twice.
+Print Assumptions Cable.direct_iff.
+Print Assumptions Roles.pending_bound.
+Print Assumptions Roles.pending_short.
+Print Assumptions Roles.idle_uncertain.
+Print Assumptions Roles.single_sender_idle.
+Print Assumptions Composition.Listening.idle_conflict.
+Print Assumptions Composition.Listening.idle_repair.
+Print Assumptions Composition.Listening.missing_direct.

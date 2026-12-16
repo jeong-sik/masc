@@ -319,6 +319,19 @@ let roster_error (unread : members_unread) group_id =
       | Some (_, detail) -> Some (Printf.sprintf "the group's file was not read: %s" detail)
       | None -> if List.exists same unread.groups_read then unread.keepers_dir else None
 
+(* A directory error in the groups tree hides definitions, not the
+   identities in the Keeper tree. Count only files naming this group
+   and those whose own declaration is unread. *)
+let group_scan (unread : members_unread) gid =
+  let module Roles = Patchbay_loop_laws.Roles in
+  let same = Patchbay_first_class.equal_slug gid in
+  match roster_error unread gid with
+  | None -> if List.exists same unread.groups_read then Roles.Listed else Roles.Absent
+  | Some _ when Option.is_some unread.keepers_dir -> Roles.Unlisted
+  | Some _ ->
+      Roles.Pending (List.filter_map (fun (name, id) ->
+        if same id then Some name else None) unread.memberships)
+
 let members_unread_of (unread : members_unread) group_id =
   match roster_error unread group_id with
   | Some _ as error -> error
@@ -1246,8 +1259,10 @@ let execute_effects ~config ~now ?happened_at ?outcome ~emit ~owner_of
    condition asks about is read once, the first time one asks: most patches
    hold no condition. A record that does not read leaves the condition
    unread. It is not taken for shut, and not for open. *)
-let gate_reader ~(config : Workspace.config) ~rosters ~members_unread :
-    Patchbay_signal.gate_condition -> Patchbay_engine.gate_reading =
+let gate_reader ~(config : Workspace.config) ~rosters ~members_unread
+    ~group_scan ~unread_members =
+  let module Cable = Patchbay_loop_laws.Cable in
+  let module Roles = Patchbay_loop_laws.Roles in
   let once read =
     let held = ref None in
     fun () ->
@@ -1282,7 +1297,7 @@ let gate_reader ~(config : Workspace.config) ~rosters ~members_unread :
       what detail;
     Patchbay_engine.Gate_unread
   in
-  let rec read = function
+  let rec read ~assuming = function
     | Patchbay_signal.Gate_const opens -> reading opens
     | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } -> (
         match goals () with
@@ -1306,14 +1321,14 @@ let gate_reader ~(config : Workspace.config) ~rosters ~members_unread :
             && List.exists (fun (_, status) -> status = Patchbay_engine.Member_idle)
                  roster.members)
           rosters in
-        if idle then Patchbay_engine.Gate_opens
-        else (match members_unread group_id with
-          | None -> Patchbay_engine.Gate_shuts
-          | Some detail ->
-              unread
-                ~what:(Printf.sprintf "the members of group %s are not known"
-                  (Patchbay_first_class.slug_to_string group_id))
-                detail)
+        let reserved = Roles.reserve Patchbay_first_class.equal_slug group_id assuming in
+        (match Roles.idle String.equal idle reserved (group_scan group_id) unread_members with
+         | Cable.Gate_unread ->
+             let detail = Option.value (members_unread group_id)
+                 ~default:"incomplete Keeper listing" in
+             unread ~what:(Printf.sprintf "the members of group %s are not known"
+               (Patchbay_first_class.slug_to_string group_id)) detail
+         | (Gate_opens | Gate_shuts) as result -> result)
     | Patchbay_signal.Gate_approval_clear -> (
         match approvals_clear () with
         | Ok clear -> reading clear
@@ -1321,22 +1336,15 @@ let gate_reader ~(config : Workspace.config) ~rosters ~members_unread :
     | Patchbay_signal.Gate_all conditions ->
         (* One shut condition shuts the whole, whatever the others say. With
            none shut, one unread condition leaves the whole unread. *)
-        let rec all ~unread_seen = function
-          | [] ->
-              if unread_seen then Patchbay_engine.Gate_unread
-              else Patchbay_engine.Gate_opens
-          | condition :: rest -> (
-              match read condition with
-              | Patchbay_engine.Gate_shuts -> Patchbay_engine.Gate_shuts
-              | Patchbay_engine.Gate_unread -> all ~unread_seen:true rest
-              | Patchbay_engine.Gate_opens -> all ~unread_seen rest)
+        let rec all answer = function
+          | [] -> answer
+          | condition :: rest ->
+              match Cable.both answer (read ~assuming condition) with
+              | Cable.Gate_shuts -> Cable.Gate_shuts
+              | (Gate_opens | Gate_unread) as next -> all next rest
         in
-        all ~unread_seen:false conditions
-    | Patchbay_signal.Gate_not condition -> (
-        match read condition with
-        | Patchbay_engine.Gate_opens -> Patchbay_engine.Gate_shuts
-        | Patchbay_engine.Gate_shuts -> Patchbay_engine.Gate_opens
-        | Patchbay_engine.Gate_unread -> Patchbay_engine.Gate_unread)
+        all Cable.Gate_opens conditions
+    | Patchbay_signal.Gate_not condition -> Cable.invert (read ~assuming condition)
   in
   read
 
@@ -1562,16 +1570,22 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
                  else StringMap.empty)
       in
       let members_unread = members_unread_of unread in
+      let group_scan = group_scan unread in
+      let unread_members = List.map fst unread.declarations in
       let effects =
         Patchbay_engine.step_trigger ~patches:enabled_patches ~rosters
           ~owner_of_subject
-          ~eval_gate:(gate_reader ~config ~rosters ~members_unread)
+          ~eval_gate:(gate_reader ~config ~rosters ~members_unread ~group_scan ~unread_members)
           ~operator_patch_only:(fun keeper_name ->
             operator_patch_only (owner_of keeper_name))
-          ~unread_members:(List.map fst unread.declarations)
+          ~unread_members
           ~unread_aliases:unread.aliases
           ~source_unread:(source_unread ~owner_of unread)
-          ~group_unread:(fun gid -> Option.is_some (roster_error unread gid))
+          ~group_scan
+          ~keeper_absent:(fun name ->
+            match keeper_declaration ~config name with
+            | Undeclared -> true
+            | Declared | Declaration_unread _ -> false)
           ~owner_unread:(fun name ->
             match owner_of name with
             | Runtime_account_access.Authz_uncertain -> true

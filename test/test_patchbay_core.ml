@@ -1743,7 +1743,7 @@ exclude_actor = false
   in
   let step ?(operator_authority = false) ?operator_patch_only
       ?(owner = fun ~subject_key:(_ : string) -> None) members envelope =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens)
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens)
       ~patches:[ patch ~operator_authority ]
       ~rosters:[ { Patchbay_engine.group_id = builders; members } ]
       ~owner_of_subject:owner ?operator_patch_only envelope
@@ -1910,7 +1910,7 @@ exclude_actor = true
     }
   in
   let fx_owner =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> Some "b2")
       rej_env
   in
@@ -1918,7 +1918,7 @@ exclude_actor = true
   (* Missing owner falls back to dispatch_one (picks idle b1) *)
   let rej_env2 = { rej_env with event_id = "r2"; subject_key = "task-10" } in
   let fx_fb =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> Some "outsider")
       rej_env2
   in
@@ -1935,7 +1935,7 @@ exclude_actor = true
     }
   in
   let fx_bc =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       bcast_env
   in
@@ -2141,7 +2141,7 @@ exclude_actor = false
     }
   in
   let fx1 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_busy
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_busy
       ~owner_of_subject tool_ok_env
   in
   let has_refresh fx =
@@ -2167,7 +2167,7 @@ exclude_actor = false
     }
   in
   let fx2 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
       ~owner_of_subject art_env
   in
   let extract_acts fx =
@@ -2242,7 +2242,7 @@ exclude_actor = false
           (List.length other)
   in
   let fx2_same_event =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
       ~owner_of_subject art_env
   in
   (match extract_acts fx2_same_event with
@@ -2254,7 +2254,7 @@ exclude_actor = false
         (List.length other));
   (* The same card at the same revision, published again: another event. *)
   let fx2_again =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
       ~owner_of_subject
       { art_env with event_id = "ae-2" }
   in
@@ -2279,7 +2279,7 @@ exclude_actor = false
     }
   in
   let fx_other =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
       ~owner_of_subject act_other_env
   in
   Alcotest.(check int) "other action_id ignored" 0 (List.length fx_other);
@@ -2292,7 +2292,7 @@ exclude_actor = false
     }
   in
   let fx4 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:rosters_idle
       ~owner_of_subject act_done_env
   in
   Alcotest.(check (list string))
@@ -2322,7 +2322,7 @@ exclude_actor = false
     }
   in
   let fx_noop =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ tool_target_patch ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ tool_target_patch ]
       ~rosters:[] ~owner_of_subject tool_ok_env
   in
   Alcotest.(check int) "Mod_tool target is no-op" 0 (List.length fx_noop)
@@ -2358,7 +2358,7 @@ wake = "now"
     }
   in
   let fx1 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:[]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:[]
       ~owner_of_subject env
   in
   (* Both enabled patches route the event and their Wake_keeper effects merge
@@ -2711,7 +2711,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   (* step_trigger defense-in-depth skips cyclic p1/p2 while routing healthy p3 *)
   let owner_of_subject ~subject_key:_ = None in
   let fx_cyc =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ p1; p2; p3 ] ~rosters:[]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ p1; p2; p3 ] ~rosters:[]
       ~owner_of_subject
       {
         event_id = "ev-cyc";
@@ -2725,7 +2725,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   Alcotest.(check int)
     "step_trigger excludes cyclic p1/p2" 0 (List.length fx_cyc);
   let fx_ok =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ p1; p2; p3 ] ~rosters:[]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ p1; p2; p3 ] ~rosters:[]
       ~owner_of_subject
       {
         event_id = "ev-ok";
@@ -2754,7 +2754,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     }
   in
   let fx_unflagged =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ unflagged_act ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ unflagged_act ]
       ~rosters:[] ~owner_of_subject
       {
         event_id = "ev-unflagged";
@@ -2807,7 +2807,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     }
   in
   let fx_dup =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ dup_a; dup_b; p3 ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ dup_a; dup_b; p3 ]
       ~rosters:[] ~owner_of_subject dup_env
   in
   Alcotest.(check (list string))
@@ -3048,13 +3048,13 @@ let test_first_class_modules_parse_and_route () =
   in
   (* A started Task does not fire out.task_done. *)
   let fx0 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
       ~owner_of_subject
       (task_env Patchbay_signal.Task_started)
   in
   Alcotest.(check int) "task_started fires nothing" 0 (List.length fx0);
   let fx1 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
       ~owner_of_subject
       (task_env Patchbay_signal.Task_done)
   in
@@ -3079,13 +3079,13 @@ let test_first_class_modules_parse_and_route () =
     }
   in
   let fx2 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
       ~owner_of_subject
       (goal_env Patchbay_signal.Goal_paused)
   in
   Alcotest.(check int) "paused does not fire out.verifying" 0 (List.length fx2);
   let fx3 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches ~rosters:busy
       ~owner_of_subject
       (goal_env Patchbay_signal.Goal_verifying)
   in
@@ -3121,7 +3121,7 @@ exclude_actor = false
     }
   in
   let route event =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
       ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) event
   in
   let wakes effects =
@@ -3207,7 +3207,7 @@ let test_engine_steer_takes_a_named_addon_output_to_one_keeper () =
       let patch = must_parse_patch ~id:"show" (header ^ cables) in
       match
         Patchbay_engine.step_trigger
-          ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens)
+          ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens)
           ~patches:[ patch ] ~rosters:[]
           ~owner_of_subject:(fun ~subject_key:_ -> None)
           envelope
@@ -3286,7 +3286,7 @@ exclude_actor = false
     ]
   in
   let route patch =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       ~operator_patch_only:(String.equal "pat")
@@ -3473,7 +3473,7 @@ wake = "at_tick"
 |}
   in
   let fx1 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
       submit_alice
   in
@@ -3493,7 +3493,7 @@ wake = "at_tick"
   (* The verdict is heard at group:builders (producer=alice), so both the
      group out.all cable (-> watcher) and out.verdict_approved (-> lead) ring. *)
   let fx2 =
-    Patchbay_engine.step_trigger ~eval_gate:(fun _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
+    Patchbay_engine.step_trigger ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens) ~patches:[ patch ]
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) verdict_env
   in
   Alcotest.(check (list string))

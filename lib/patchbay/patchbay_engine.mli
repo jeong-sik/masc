@@ -248,14 +248,16 @@ val step_trigger :
   patches:Patchbay_toml.patch_doc list ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
-  eval_gate:(Patchbay_signal.gate_condition -> gate_reading) ->
+  eval_gate:(assuming:(Patchbay_first_class.slug * string) option ->
+             Patchbay_signal.gate_condition -> gate_reading) ->
   ?operator_patch_only:(string -> bool) ->
   ?prior_delivery:(string -> prior_delivery) ->
   ?unread_members:string list ->
   ?unread_aliases:string list ->
   ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
   ?owner_unread:(string -> bool) ->
-  ?group_unread:(Patchbay_first_class.slug -> bool) ->
+  ?keeper_absent:(string -> bool) ->
+  ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   dispatched_effect list
@@ -273,7 +275,9 @@ val step_trigger :
 
     A cable whose filter stops the event adds no effect: the event was not
     the cable's to carry. [eval_gate] answers a condition as things stand
-    when the event is routed. A known filter rejection skips it.
+    when the event is routed. [assuming] names the group and sender
+    needed for a possible group source. It follows the event through
+    utilities but cannot authorize delivery. A known filter rejection skips it.
     When a Goal link or source membership is unknown, a shut gate still
     rules out delivery. No missing fact alone can authorize a wake.
     A known source whose [gate] it answers [Gate_shuts] delivers
@@ -325,8 +329,11 @@ val step_trigger :
     the sending group and the Keeper named by this event. If hearing a
     cable requires that Keeper in the sending group, the same missing
     declaration cannot fill a seat in another group.
-    [group_unread] distinguishes a failed group scan from a missing
-    group. [owner_unread] identifies temporary access uncertainty among
+    [group_scan] distinguishes an absent group, a listed group, a group
+    awaiting its definition with a known list of declarations naming it,
+    and a failed Keeper directory listing. [keeper_absent] rules out a
+    retry for a direct receiver only when its file is definitively absent.
+    [owner_unread] identifies temporary access uncertainty among
     restricted Keepers. When their recovery could fill a short quorum,
     the source can retry. Broadcasts preserve the known destinations.
     [route_owner] waits for the named owner's missing declaration before

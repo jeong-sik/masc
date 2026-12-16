@@ -466,7 +466,7 @@ let step producer =
     (Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
        ~rosters
        ~owner_of_subject:(fun ~subject_key:_ -> None)
-       ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+       ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
        (P.envelope producer))
 
 let woken = Alcotest.(list (pair string string))
@@ -599,7 +599,7 @@ let roster group names : Patchbay_engine.group_roster =
   {group_id = slug group; members = List.map (fun name -> name, Patchbay_engine.Member_idle) names}
 
 let route_preset ?(eval_gate = fun _ -> Patchbay_engine.Gate_opens) id rosters producer =
-  Patchbay_engine.step_trigger ~patches:[preset id] ~eval_gate
+  Patchbay_engine.step_trigger ~patches:[preset id] ~eval_gate:(fun ~assuming:_ -> eval_gate)
     ~rosters ~owner_of_subject:(fun ~subject_key:_ -> Some "maker")
     (P.envelope producer)
 

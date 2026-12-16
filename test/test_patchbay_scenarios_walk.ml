@@ -79,7 +79,7 @@ let step doc ~rosters event =
   E.step_trigger ~patches:[ doc ]
     ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> None)
-    ~eval_gate:(fun (_ : S.gate_condition) -> E.Gate_opens)
+    ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> E.Gate_opens)
     (P.envelope event)
 
 let describe = function

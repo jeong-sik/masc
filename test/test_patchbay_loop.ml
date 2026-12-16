@@ -550,7 +550,7 @@ let routed ?operator_authority ?operator_patch_only ~rosters cables moment =
     ~patches:[ read_patch ?operator_authority cables ]
     ~rosters
     ~owner_of_subject:(fun ~subject_key:(_ : string) -> None)
-    ~eval_gate:(fun (_ : S.gate_condition) -> E.Gate_opens)
+    ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> E.Gate_opens)
     (P.envelope moment)
   |> List.filter_map (function
        | E.Wake_keeper { keeper_name; cable_id; _ } ->
@@ -633,7 +633,7 @@ let test_mixed_authority_return_paths () =
     let back = read_patch ~id:"return" ~operator_authority [
       cable "keeper:bob.out.turn_closed" "group:g.in.quorum:2"] in
     E.step_trigger ~patches:[forward;back] ~rosters
-      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_opens)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
       ~operator_patch_only:(String.equal restricted) closed
   in
   (match routed_back ~operator_authority:false ~restricted:"guest" with

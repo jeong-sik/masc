@@ -26,4 +26,6 @@ Extraction "patchbay_loop_laws.ml"
   Recipients.targets Recipients.assign Recipients.allocate
   Source.combine Source.after
   Recipients.enough Cable.hearing Cable.route Cable.restrict
+  Cable.both Cable.invert Cable.direct
+  Roles.hidden Roles.reserve Roles.possible Roles.idle
   Roles.capacity Roles.owner Roles.viable.

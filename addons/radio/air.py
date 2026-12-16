@@ -76,7 +76,7 @@ from studio_desk import StudioDesk
 from song_rotation import expand, original_history, used_in_rotation
 from panel_mix import Backchannel, PanelMix
 from reading_clock import (
-    BlockBody, PreparedReading, ReadingCue, ReadingEnd, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
+    PreparedReading, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
     SongReady, block_closed, next_cue, plan_origin, song_words,
 )
 from readings import Book, Readings
@@ -3479,9 +3479,8 @@ class AirEngine:
         return True
 
     def _reading_ready(self, cue: ReadingCue) -> bool:
-        """The preface and the body it opens both have playback copies."""
-        names = {cue.piece.filename, cue.book.pieces[cue.position].filename}
-        if all(voice_stamp(self.store.audio_dir, name) is not None for name in names):
+        """Every recording of the unit has a playback copy: its prefaces and the body they open."""
+        if all(voice_stamp(self.store.audio_dir, piece.filename) is not None for piece in cue.unit):
             return True
         if not self.readings_stale:
             LOG.warning("Reading %s has no playback copy. Checking the list again.", cue.book.id)
@@ -3553,14 +3552,13 @@ class AirEngine:
         if task is not None and not task.done():
             task.cancel()
 
-    def _block(self, channel: str, key: str, *, playing: dict | None = None) -> tuple[BlockBody, ...]:
+    def _block(self, channel: str, key: str, *, playing: dict | None = None) -> tuple[ReadingPlay, ...]:
         """This block's bodies. With `playing`, as if that segment finishes in full."""
         mark = self._block_after.get(channel)
         block = self.store.reading_block(channel, key, mark[1] if mark and mark[0] == key else None)
         if playing is None:
             return block
-        return tuple(BlockBody(replace(b.play, end=ReadingEnd.FINISHED), b.seconds)
-                     if b.play.segment_id == playing["id"] else b for b in block)
+        return tuple(replace(b, end=ReadingEnd.FINISHED) if b.segment_id == playing["id"] else b for b in block)
 
     def _song_intro_fits(self, ch: ChannelConfig, st: StationConfig, at: float, slot_end: int,
                          plan: SongReady) -> bool:
@@ -3616,7 +3614,7 @@ class AirEngine:
                     return started
             # The block still counts as closed, so the next boundary reopens it without a song.
             return None
-        if last is None or not block_closed(books, self._block(ch.id, key), st.reading_block_seconds):
+        if last is None or not block_closed(books, self._block(ch.id, key)):
             return None
         if isinstance(plan, SongReady) and self._song_intro_fits(ch, st, now, slot_end, plan):
             started = self._start_song_intro(ch, st, now, key, slot_end, plan)
@@ -3699,8 +3697,8 @@ class AirEngine:
         closing = self._block_closing.get(ch.id)
         if closing is None or closing[0] != current["id"]:
             play = self.store.reading_play(current["id"])
-            closes = bool(play is not None and play.role is ReadingRole.BODY and block_closed(
-                books, self._block(ch.id, key, playing=current), st.reading_block_seconds))
+            closes = bool(play is not None and play.role is ReadingRole.BODY
+                          and block_closed(books, self._block(ch.id, key, playing=current)))
             self._block_closing[ch.id] = closing = (current["id"], closes)
         if not closing[1] or (isinstance(plan, SongReady) and plan.pick.after == current["id"]
                               and plan.pick.track_id in st.unavailable_youtube_embeds):

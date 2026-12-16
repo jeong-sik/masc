@@ -1,4 +1,6 @@
-"""Where the station resumes a reading, and when a block makes way for a song (RFC #59600 §2.1-2.3).
+"""Where the station resumes a reading, and when a chapter makes way for a song.
+
+RFC #59600 §2.2-2.3 and RFC #60115 §2.2, §2.4.
 
 The bookmark is computed from what actually aired. Nothing here touches the
 database or the clock; the air engine passes the recorded plays in.
@@ -18,6 +20,8 @@ if TYPE_CHECKING:
 class ReadingRole(StrEnum):
     INTRO = "intro"
     RESUME = "resume"
+    # A chapter's opening line: "<author>의 「<title>」, 둘째 장입니다."
+    CHAPTER = "chapter"
     BODY = "body"
 
 
@@ -44,6 +48,16 @@ def edition(book: Book) -> str:
     return hashlib.sha256("\n".join(p.sha256 for p in book.pieces).encode()).hexdigest()
 
 
+def opening_at(book: Book, position: int) -> Piece | None:
+    """The opening line of the chapter that starts at body `position`, if one does."""
+    return next((c.opening for c in book.chapters if c.start == position), None)
+
+
+def ends_chapter(book: Book, position: int) -> bool:
+    """Body `position` is the last of its chapter. A book's last piece ends its last chapter."""
+    return position == len(book.pieces) - 1 or opening_at(book, position + 1) is not None
+
+
 @dataclass(frozen=True, slots=True)
 class ReadingPlay:
     segment_id: str
@@ -62,13 +76,22 @@ class ReadingCue:
     book: Book
     list_position: int
     role: ReadingRole
-    piece: Piece
     edition: str
     # The body position this unit reads. A preface carries the position it introduces.
     position: int
-    # Airtime the cue needs from the moment it starts: a preface and its body, or a body alone.
+    # What the unit airs from this cue on, in order: its prefaces, then the body.
     # A body that no longer fits after its preface waits; the preface is said again next time.
-    unit_seconds: float
+    unit: tuple[Piece, ...]
+
+    @property
+    def piece(self) -> Piece:
+        """The recording this cue airs."""
+        return self.unit[0]
+
+    @property
+    def unit_seconds(self) -> float:
+        """Airtime the cue needs from the moment it starts."""
+        return sum(p.seconds for p in self.unit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +137,13 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
     `bodies` holds this channel's latest body plays, newest first (two are enough).
     `previous` is the reading play of the segment that aired just before, if it
     belonged to the current programme; anything else opens a new unit.
+
+    A body is introduced by what it needs after `previous` (RFC #60115 §2.2):
+    a book's first piece by the book's introduction and then its first chapter's
+    opening line, any other chapter's first piece by that chapter's opening line,
+    and a piece inside a chapter by the book's resume line. A body that follows
+    its own preface, the piece before it in its chapter, or itself cut off needs
+    no preface.
     """
     if not books:
         return None
@@ -121,38 +151,53 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
     book = books[index]
     body = book.pieces[position]
     ed = edition(book)
+    opening = opening_at(book, position)
+
+    def cue(role: ReadingRole, *prefaces: Piece) -> ReadingCue:
+        return ReadingCue(book, index, role, ed, position, (*prefaces, body))
+
     if previous is not None and (previous.book_id, previous.edition) == (book.id, ed):
-        if previous.role is ReadingRole.BODY:
-            if not opens:
-                return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
-        elif previous.end is None or previous.end in PREFACE_HEARD:
-            # The preface that just aired opened this unit.
-            return ReadingCue(book, index, ReadingRole.BODY, body, ed, position, body.seconds)
-    role, preface = (ReadingRole.INTRO, book.intro) if position == 0 else (ReadingRole.RESUME, book.resume)
-    return ReadingCue(book, index, role, preface, ed, position, preface.seconds + body.seconds)
+        heard = previous.end is None or previous.end in PREFACE_HEARD
+        match previous.role:
+            case ReadingRole.BODY:
+                if not opens:
+                    # The same piece again after a cut, or the next one.
+                    if opening is None or previous.position == position:
+                        return cue(ReadingRole.BODY)
+                    return cue(ReadingRole.CHAPTER, opening)
+            case ReadingRole.INTRO:
+                if previous.position == position and heard:
+                    return cue(ReadingRole.BODY) if opening is None else cue(ReadingRole.CHAPTER, opening)
+            case ReadingRole.CHAPTER:
+                if previous.position == position and heard:
+                    return cue(ReadingRole.BODY)
+                if previous.position == position and opening is not None:
+                    # The introduction, if any, was heard before this opening. Say the opening alone.
+                    return cue(ReadingRole.CHAPTER, opening)
+            case ReadingRole.RESUME:
+                if previous.position == position and heard:
+                    return cue(ReadingRole.BODY)
+            case _:
+                assert_never(previous.role)
+    if position == 0:
+        return cue(ReadingRole.INTRO, book.intro, *(() if opening is None else (opening,)))
+    if opening is not None:
+        return cue(ReadingRole.CHAPTER, opening)
+    return cue(ReadingRole.RESUME, book.resume)
 
 
-@dataclass(frozen=True, slots=True)
-class BlockBody:
-    """A body piece aired since the block opened, with the airtime it was given."""
-    play: ReadingPlay
-    seconds: float
+def block_closed(books: tuple[Book, ...], block: tuple[ReadingPlay, ...]) -> bool:
+    """A block ends when the last piece it read ends a chapter (RFC #60115 §2.4).
 
-
-def block_closed(books: tuple[Book, ...], block: tuple[BlockBody, ...], limit: float) -> bool:
-    """A block ends once its finished bodies reach `limit` seconds, or with a book's last piece.
-
-    `block` is oldest first. Only bodies count; a piece cut off and read again
-    counts once, when it finishes.
+    `block` holds the body plays since the block opened, oldest first. A piece
+    cut off and read again counts once, when it is read.
     """
-    read = [b for b in block if b.play.end in READ_ENDS]
+    read = [b for b in block if b.end in READ_ENDS]
     if not read:
         return False
-    if sum(b.seconds for b in read if b.play.end is ReadingEnd.FINISHED) >= limit:
-        return True
-    last = read[-1].play
+    last = read[-1]
     book = next((b for b in books if b.id == last.book_id), None)
-    return book is not None and edition(book) == last.edition and last.position == len(book.pieces) - 1
+    return book is not None and edition(book) == last.edition and ends_chapter(book, last.position)
 
 
 def song_words(artist: str, title: str) -> str:
@@ -162,7 +207,7 @@ def song_words(artist: str, title: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class SongPick:
-    """The song that closes this block. Its introduction is being recorded off air."""
+    """The song that closes this chapter. Its introduction is being recorded off air."""
     programme: str
     # The block's closing piece and its end. A piece cut off and read again chooses afresh.
     after: str

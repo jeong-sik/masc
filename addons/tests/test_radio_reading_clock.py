@@ -50,10 +50,11 @@ def piece(name: str, seconds: float = 60.0) -> Piece:
     return Piece(hashlib.sha256(name.encode()).hexdigest(), seconds, name)
 
 
-def book(book_id: str, *names: str, seconds: float = 60.0) -> Book:
+def book(book_id: str, *names: str, seconds: float = 60.0, starts: tuple[int, ...] = (0,)) -> Book:
     return Book(book_id, book_id.title(), "Author", 1900, "https://example.org", None,
                 piece(f"{book_id} intro", 5), piece(f"{book_id} resume", 4),
-                tuple(piece(n, seconds) for n in names), (Chapter(0, piece(f"{book_id} chapter", 4)),))
+                tuple(piece(n, seconds) for n in names),
+                tuple(Chapter(start, piece(f"{book_id} chapter {n}", 4)) for n, start in enumerate(starts, 1)))
 
 
 def body(b: Book, position: int, end: ReadingEnd | None, *, list_position: int = 0,
@@ -66,14 +67,23 @@ def opened(b: Book, role: ReadingRole = ReadingRole.INTRO) -> ReadingPlay:
     return ReadingPlay(f"seg-{b.id}-{role}", b.id, role, b.intro.sha256, edition(b), 0, 0, ReadingEnd.FINISHED)
 
 
+def said(b: Book, role: ReadingRole, position: int, end: ReadingEnd | None) -> ReadingPlay:
+    """A preface that aired before body `position`."""
+    return ReadingPlay(f"seg-{b.id}-{role}-{position}-{end}", b.id, role, b.intro.sha256, edition(b), position, 0, end)
+
+
 class NextCueTest(unittest.TestCase):
     def test_a_fresh_channel_opens_the_first_book_with_its_introduction(self):
         first = book("unsu", "A", "B")
         cue = cue_of((first, book("other", "X")), (), None)
         self.assertEqual((cue.book.id, cue.role, cue.piece, cue.position), ("unsu", ReadingRole.INTRO, first.intro, 0))
-        self.assertEqual(cue.unit_seconds, first.intro.seconds + first.pieces[0].seconds)
+        opening = first.chapters[0].opening
+        self.assertEqual(cue.unit, (first.intro, opening, first.pieces[0]))
+        self.assertEqual(cue.unit_seconds, first.intro.seconds + opening.seconds + first.pieces[0].seconds)
         after = cue_of((first,), (), opened(first))
-        self.assertEqual((after.role, after.piece), (ReadingRole.BODY, first.pieces[0]))
+        self.assertEqual((after.role, after.unit), (ReadingRole.CHAPTER, (opening, first.pieces[0])))
+        heard = cue_of((first,), (), opened(first, ReadingRole.CHAPTER))
+        self.assertEqual((heard.role, heard.unit), (ReadingRole.BODY, (first.pieces[0],)))
 
     def test_only_a_finished_or_skipped_piece_counts_as_read(self):
         b = book("unsu", "A", "B", "C")
@@ -147,6 +157,59 @@ class NextCueTest(unittest.TestCase):
         self.assertEqual((wrap.role, wrap.position), (ReadingRole.INTRO, 0))
 
 
+class ChapterPrefaceTest(unittest.TestCase):
+    """RFC #60115 §2.2: which prefaces open the next body."""
+
+    def setUp(self):
+        # Two chapters: A-B and C-D.
+        self.b = book("unsu", "A", "B", "C", "D", starts=(0, 2))
+        self.second = self.b.chapters[1].opening
+
+    def next(self, last_body: ReadingPlay, previous: ReadingPlay | None) -> ReadingCue:
+        return cue_of((self.b,), (last_body,), previous)
+
+    def test_a_chapter_opens_with_its_opening_line_after_the_piece_before_it(self):
+        read_b = body(self.b, 1, ReadingEnd.FINISHED)
+        cue = self.next(read_b, read_b)
+        self.assertEqual((cue.role, cue.position, cue.unit), (ReadingRole.CHAPTER, 2, (self.second, self.b.pieces[2])))
+
+    def test_a_chapter_opens_with_its_opening_line_after_anything_else_not_the_resume_line(self):
+        cue = self.next(body(self.b, 1, ReadingEnd.FINISHED), None)
+        self.assertEqual((cue.role, cue.piece), (ReadingRole.CHAPTER, self.second))
+
+    def test_a_heard_opening_line_leads_into_its_first_piece(self):
+        read_b = body(self.b, 1, ReadingEnd.FINISHED)
+        for end in (None, ReadingEnd.FINISHED, ReadingEnd.SKIPPED, ReadingEnd.FAILED):
+            with self.subTest(end=end):
+                cue = self.next(read_b, said(self.b, ReadingRole.CHAPTER, 2, end))
+                self.assertEqual((cue.role, cue.unit), (ReadingRole.BODY, (self.b.pieces[2],)))
+
+    def test_a_cut_opening_line_is_said_again_alone(self):
+        read_b = body(self.b, 1, ReadingEnd.FINISHED)
+        for end in (ReadingEnd.CUT, ReadingEnd.INTERRUPTED, ReadingEnd.WITHDRAWN):
+            with self.subTest(end=end):
+                cue = self.next(read_b, said(self.b, ReadingRole.CHAPTER, 2, end))
+                self.assertEqual((cue.role, cue.unit), (ReadingRole.CHAPTER, (self.second, self.b.pieces[2])))
+
+    def test_after_the_introduction_a_cut_first_opening_line_is_said_again_without_the_introduction(self):
+        first = self.b.chapters[0].opening
+        cue = cue_of((self.b,), (), said(self.b, ReadingRole.CHAPTER, 0, ReadingEnd.CUT))
+        self.assertEqual((cue.role, cue.unit), (ReadingRole.CHAPTER, (first, self.b.pieces[0])))
+        cut_intro = cue_of((self.b,), (), said(self.b, ReadingRole.INTRO, 0, ReadingEnd.CUT))
+        self.assertEqual((cut_intro.role, cut_intro.unit), (ReadingRole.INTRO, (self.b.intro, first, self.b.pieces[0])))
+
+    def test_a_chapters_first_piece_cut_off_is_read_again_without_a_preface(self):
+        cut_c = body(self.b, 2, ReadingEnd.CUT)
+        cue = self.next(cut_c, cut_c)
+        self.assertEqual((cue.role, cue.unit), (ReadingRole.BODY, (self.b.pieces[2],)))
+
+    def test_inside_a_chapter_a_piece_follows_the_one_before_or_the_resume_line(self):
+        read_c = body(self.b, 2, ReadingEnd.FINISHED)
+        self.assertEqual(self.next(read_c, read_c).unit, (self.b.pieces[3],))
+        resumed = self.next(read_c, None)
+        self.assertEqual((resumed.role, resumed.unit), (ReadingRole.RESUME, (self.b.resume, self.b.pieces[3])))
+
+
 class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.station = Station(self, "reading", kst(DAY, 0))
@@ -165,12 +228,19 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         rows = [{
             "id": book_id, "title": book_id.title(), "author": "Hyeon Jin-geon", "author_died": 1943,
             "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
-            "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
+            # A one-second introduction and a four-second opening line: a book opens in five seconds.
+            "intro": self.recording(f"{book_id} intro", 1), "resume": self.recording(f"{book_id} resume", 4),
             "pieces": [self.recording(text, seconds) for text, seconds in pieces],
-            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter", 4)}],
+            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter 1", 4)}],
         } for book_id, pieces in books]
         return load_readings_document({"version": 2, "books": rows}, self.station.data_dir,
                                       self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
+
+    async def first_piece(self) -> dict:
+        """Open the book at midnight: its introduction, the first chapter's opening line, then A."""
+        await self.at(kst(DAY, 0))
+        await self.next()
+        return await self.next()
 
     def use(self, readings: Readings | None):
         self.readings = readings
@@ -221,13 +291,14 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((intro["text"], intro["title"], intro["speaker_name"]),
                          ("unsu intro", "Unsu — Hyeon Jin-geon", "Night Station"))
         self.assertEqual(self.reading(intro).role, ReadingRole.INTRO)
+        opening = await self.next()
+        self.assertEqual((opening["text"], self.reading(opening).role), ("unsu chapter 1", ReadingRole.CHAPTER))
         aired = [self.text(await self.finish()) for _ in range(3)]
         self.assertEqual(aired, ["A", "B", "C"])
         self.assertEqual(self.reading(self.playing()).position, 2)
 
     async def test_an_operator_skip_passes_a_piece_and_a_pause_reads_it_again(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         await self.station.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
         self.assertEqual(self.reading(a).end, ReadingEnd.SKIPPED)
         b = present(self.playing())
@@ -240,16 +311,14 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.text(self.playing()), "B")
 
     async def test_a_restart_reads_the_cut_piece_again_even_after_its_end(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         restarted = await self.restart(a["started_at"] + 130)
         self.assertEqual(self.reading(a).end, ReadingEnd.INTERRUPTED)
         self.assertEqual(present(self.station.store.get_segment(a["id"]))["status"], SegmentStatus.SKIPPED)
         self.assertEqual(self.text(restarted), "A")
 
     async def test_a_restart_after_a_finished_piece_moves_on(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         b = await self.next()
         self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
         self.assertEqual(self.text(await self.restart(b["started_at"] + 1)), "B")
@@ -265,8 +334,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         return self.playing()
 
     async def test_a_piece_that_fails_twice_in_a_row_is_passed(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         copy = self.station.store.audio_dir / self.approved().books[0].pieces[1].filename
         audio = copy.read_bytes()
         tries = []
@@ -289,8 +357,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.station.store.recent_reading_bodies("main"), ())
 
     async def test_a_queued_item_waits_for_the_piece_boundary_then_the_book_resumes(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         (self.station.store.audio_dir / "station-news.mp3").write_bytes(b"ID3news")
         self.station.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=10, speaker="station",
                                            text="News", audio_file="station-news.mp3", now=a["started_at"] + 5,
@@ -302,8 +369,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.text(await self.finish()), "B")
 
     async def test_the_next_night_opens_with_the_resume_line(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         self.assertEqual(self.text(await self.at(kst(DAY + 1, 0))), "unsu resume")
         self.assertEqual(self.reading(a).end, ReadingEnd.FINISHED)
         self.assertEqual(self.text(await self.finish()), "B")
@@ -313,7 +379,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         intro = await self.on(boundary - 65)
         self.assertIsNone(await self.at(intro["ends_at"] + 30))
         self.assertEqual(self.text(await self.at(kst(DAY + 1, 0))), "unsu intro")
-        self.assertEqual(self.text(await self.finish()), "A")
+        self.assertEqual(self.text(await self.finish()), "unsu chapter 1")
 
     async def test_an_ad_resting_from_its_last_airing_does_not_hold_the_reading_back(self):
         self.breaks(ad_minute=30)
@@ -329,15 +395,14 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.station.air.readings_stale)
 
     async def test_a_list_that_is_gone_stops_the_piece_on_air(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         self.use(None)
         self.assertIsNone(await self.at(a["started_at"] + 10))
         self.assertEqual(self.reading(a).end, ReadingEnd.WITHDRAWN)
 
     async def test_an_hourly_ad_airs_first_and_no_unit_crosses_it(self):
         self.breaks(ad_minute=1)
-        # The introduction and A need 65 seconds; only 60 remain before 00:01.
+        # The introduction, the opening line and A need 65 seconds; only 60 remain before 00:01.
         first = await self.on(kst(DAY, 0))
         self.assertEqual(first["title"], "Station ID")
         self.assertIsNone(self.station.store.reading_play(first["id"]))
@@ -348,7 +413,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
     async def test_between_readings_the_station_airs_no_music(self):
         self.breaks()
         self.use(self.library(("unsu", [("Long", 110)])))
-        # The introduction and the piece need 115 seconds; 90 remain.
+        # The introduction, the opening line and the piece need 115 seconds; 90 remain.
         cur = await self.on(kst(DAY, 1, 58) + 30)
         self.assertEqual(cur["title"], "Station ID")
         for _ in range(5):
@@ -358,16 +423,30 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(cur["title"], "Our music")
 
     async def test_a_book_taken_off_the_list_stops_mid_piece(self):
-        await self.at(kst(DAY, 0))
-        a = await self.next()
+        a = await self.first_piece()
         self.use(self.library(("other", [("X", 60)])))
         cur = await self.at(a["started_at"] + 10)
         self.assertEqual(self.reading(a).end, ReadingEnd.WITHDRAWN)
         self.assertEqual(self.text(cur), "other intro")
 
-    async def test_receivers_buffer_the_next_piece_and_the_boundary_airs_that_id(self):
+    async def test_an_opening_line_on_air_survives_reading_the_same_list_again(self):
         await self.at(kst(DAY, 0))
-        a = await self.next()
+        opening = await self.next()
+        self.assertEqual(self.reading(opening).role, ReadingRole.CHAPTER)
+        self.use(self.library(("unsu", [("A", 60), ("B", 70), ("C", 50)])))
+        self.assertEqual(present(await self.at(opening["started_at"] + 2))["id"], opening["id"])
+        self.assertIsNone(self.reading(opening).end)
+        self.assertEqual(self.text(await self.finish()), "A")
+
+    async def test_an_opening_line_does_not_start_without_its_copy(self):
+        await self.at(kst(DAY, 0))
+        (self.station.store.audio_dir / self.approved().books[0].chapters[0].opening.filename).unlink()
+        intro = present(self.playing())
+        self.assertIsNone(await self.at(intro["ends_at"]))
+        self.assertTrue(self.station.air.readings_stale)
+
+    async def test_receivers_buffer_the_next_piece_and_the_boundary_airs_that_id(self):
+        a = await self.first_piece()
         st = self.station.config.station
         ch = st.channel("main")
         await self.at(a["ends_at"] - 10)
@@ -397,6 +476,7 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_weekly_cleanup_keeps_the_reading_library(self):
         later = kst(DAY, 0) + 9 * 24 * 3600
         names = sorted(self.approved().library)
+        self.assertIn(self.approved().books[0].chapters[0].opening.filename, names)
         for name in names:
             os.utime(self.station.store.audio_dir / name, (kst(DAY, 0), kst(DAY, 0)))
         stale = self.station.store.audio_dir / "voice_old.mp3"
@@ -487,6 +567,10 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(air.readings_stale)
         self.station.clock.now += 1
         await air.tick()
+        opening = present(self.station.store.current_segment("main"))
+        self.assertEqual(opening["text"], "unsu chapter")
+        self.station.clock.now = opening["ends_at"]
+        await air.tick()
         self.assertEqual(present(self.station.store.current_segment("main"))["text"], "unsu A")
 
     async def test_retrying_one_book_does_not_delay_withdrawal_of_another(self):
@@ -502,8 +586,10 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
             revision = await reload_readings(air, self.station.data_dir, None)
         self.assertTrue(air.readings_error)
         await air.tick()
-        self.station.clock.now = present(self.station.store.current_segment("main"))["ends_at"]
-        await air.tick()
+        # The introduction, then the opening line, then A.
+        for _ in range(2):
+            self.station.clock.now = present(self.station.store.current_segment("main"))["ends_at"]
+            await air.tick()
         body = present(self.station.store.current_segment("main"))
         self.assertEqual(body["text"], "unsu A")
         (self.station.data_dir / "readings.json").unlink()
@@ -596,7 +682,7 @@ class BootTest(unittest.IsolatedAsyncioTestCase):
             seg = store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, duration=60, speaker="station",
                                         text="A", audio_file=b.pieces[0].filename, now=1000.0)
             started = present(store.start_segment(seg["id"], 1000.0, fill=FillSource.STATION))
-            store.record_reading_play(started, ReadingCue(b, 0, ReadingRole.BODY, b.pieces[0], edition(b), 0, 60.0))
+            store.record_reading_play(started, ReadingCue(b, 0, ReadingRole.BODY, edition(b), 0, (b.pieces[0],)))
             store.close()
             args = radio_worker.build_parser().parse_args([
                 "--state-dir", str(state_dir), "--no-youtube", "--web-port", "19999", "--mode", "off",

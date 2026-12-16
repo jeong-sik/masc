@@ -1,0 +1,3 @@
+(executable
+ (name dos_settle_replay)
+ (libraries masc.dos_lane masc.machine_checkpoint ocaml-dos.dosmachine yojson))

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0ce16769b16e5388e35b46113a20ea53>>
+ * @generated SignedSource<<e9e90f970c50c00b2f0381c048c2926a>>
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,54 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
+export type PatchbayCheckRunCanceller = "KEEPER" | "OPERATOR" | "%future added value";
+export type PatchbayCheckRunEnding = "BOX_FAILED" | "CANCELLED_BY_KEEPER" | "CANCELLED_BY_OPERATOR" | "COMMAND_UNREACHED" | "FAILED" | "INTERRUPTED" | "NO_VERDICT" | "PASSED" | "RUN_RAISED" | "STOPPED" | "TIMED_OUT" | "%future added value";
 export type PatchbayMemberStatus = "BUSY" | "IDLE" | "STOPPED" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayGroup_group$data = {
+  readonly checkRuns: {
+    readonly __typename: "PatchbayCheckRunsListing";
+    readonly runs: ReadonlyArray<{
+      readonly artifacts: ReadonlyArray<string>;
+      readonly check: string;
+      readonly id: string;
+      readonly keeper: string;
+      readonly runner: string;
+      readonly startedAt: number;
+      readonly status: {
+        readonly __typename: "PatchbayCheckRunEnded";
+        readonly endedAt: number;
+        readonly ending: PatchbayCheckRunEnding;
+        readonly failedSteps: ReadonlyArray<string>;
+        readonly sentence: string;
+      } | {
+        readonly __typename: "PatchbayCheckRunRunning";
+        readonly stopRequestedBy: PatchbayCheckRunCanceller | null | undefined;
+      } | {
+        // This will never be '%other', but we need some
+        // value in case none of the concrete values match.
+        readonly __typename: "%other";
+      };
+      readonly task: string;
+      readonly timeoutSec: number;
+    }>;
+    readonly unreadableRows: number;
+  } | {
+    readonly __typename: "PatchbayCheckRunsUnavailable";
+    readonly reason: string;
+  } | {
+    // This will never be '%other', but we need some
+    // value in case none of the concrete values match.
+    readonly __typename: "%other";
+  };
+  readonly checks: ReadonlyArray<{
+    readonly argv: ReadonlyArray<string>;
+    readonly harnessSha256: string | null | undefined;
+    readonly name: string;
+    readonly runner: string | null | undefined;
+    readonly steps: ReadonlyArray<string>;
+    readonly timeoutSec: number | null | undefined;
+  }>;
   readonly description: string;
   readonly goals: ReadonlyArray<string>;
   readonly id: string;
@@ -37,6 +82,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayGroup_group"
 };
 
-(node as any).hash = "0d5b0849d32abf9dc8c0b0f88922a9a3";
+(node as any).hash = "4345b9f56c917f76c8091ffa34ecac2b";
 
 export default node;

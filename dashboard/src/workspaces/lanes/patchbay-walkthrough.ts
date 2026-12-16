@@ -251,6 +251,8 @@ export function buildWalkthroughSandboxGroups(
       members: [],
       requiredIdentities: [],
       outJacks: [],
+      checks: [],
+      checkRuns: null,
     }
   })
   return { groups, roleByGroupId, previewOnlyGroupIds }

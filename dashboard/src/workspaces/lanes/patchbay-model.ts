@@ -64,6 +64,67 @@ export interface PatchbayGroupMember {
   readonly status: PatchbayMemberStatus
 }
 
+/** A named check the group file defines (`[check.<name>]`). A field left out is one a template leaves for the
+ *  operator; a member's start of that check is refused until it is set. */
+export interface PatchbayGroupCheck {
+  readonly name: string
+  /** The checker box: a `[exec.ssh.endpoints.<name>]` name of runtime.toml. */
+  readonly runner: string | null
+  /** The harness bundle's content address in the operator config folder. */
+  readonly harnessSha256: string | null
+  readonly timeoutSec: number | null
+  readonly argv: readonly string[]
+  /** Every step name a failed verdict may name. */
+  readonly steps: readonly string[]
+}
+
+export type PatchbayCheckRunCanceller = 'KEEPER' | 'OPERATOR'
+
+/** How an ended run ended. Only PASSED, FAILED and STOPPED are verdicts. */
+export type PatchbayCheckRunEnding =
+  | 'PASSED'
+  | 'FAILED'
+  | 'STOPPED'
+  | 'NO_VERDICT'
+  | 'TIMED_OUT'
+  | 'BOX_FAILED'
+  | 'COMMAND_UNREACHED'
+  | 'CANCELLED_BY_KEEPER'
+  | 'CANCELLED_BY_OPERATOR'
+  | 'INTERRUPTED'
+  | 'RUN_RAISED'
+
+export type PatchbayCheckRunStatus =
+  /** `stopRequestedBy` is who asked the run to stop. It keeps running until its box stops it. */
+  | { readonly kind: 'running'; readonly stopRequestedBy: PatchbayCheckRunCanceller | null }
+  | {
+      readonly kind: 'ended'
+      readonly endedAt: number
+      readonly ending: PatchbayCheckRunEnding
+      /** The steps a FAILED verdict named. Empty for every other ending. */
+      readonly failedSteps: readonly string[]
+      /** The sentence the Keeper that started the run read when it ended. */
+      readonly sentence: string
+    }
+
+export interface PatchbayCheckRun {
+  readonly id: string
+  readonly check: string
+  readonly keeper: string
+  readonly task: string
+  readonly runner: string
+  readonly artifacts: readonly string[]
+  readonly startedAt: number
+  readonly timeoutSec: number
+  readonly status: PatchbayCheckRunStatus
+}
+
+/** A group's runs as the server read them: every running run and the last ended run of each check, newest
+ *  first. A server without a check service says so instead of listing no runs. */
+export type PatchbayCheckRuns =
+  | { readonly kind: 'listing'; readonly runs: readonly PatchbayCheckRun[]; readonly unreadableRows: number }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 export interface PatchbayGroup {
   readonly id: string
   readonly name: string
@@ -75,6 +136,10 @@ export interface PatchbayGroup {
   readonly members: readonly PatchbayGroupMember[]
   /** The group's 내보냄 jacks the server offers. A group the server did not send, as in a preview, offers none. */
   readonly outJacks: readonly PatchbayOutJack[]
+  /** The group file's check definitions. A group the server did not send, as in a preview, has none. */
+  readonly checks: readonly PatchbayGroupCheck[]
+  /** Null for a group the server did not send, as in a preview: no server read its runs. */
+  readonly checkRuns: PatchbayCheckRuns | null
 }
 
 export interface PatchbayRefusedFile {

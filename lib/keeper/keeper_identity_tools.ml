@@ -440,14 +440,15 @@ let credential_place_of = function
    session the endpoint opened has to keep sending from the endpoint. *)
 let connect_presented ~transports ~(provider : Provider.t) presented =
   let url = provider.Provider.mcp_url in
+  let client_name = Env_config_runtime.Mcp_client_config.client_name.read () in
   match presented with
   | Bearer access_token ->
     let post = transports.mcp_post in
-    Mcp_client.connect ~post ~url ~access_token ()
+    Mcp_client.connect ~client_name ~post ~url ~access_token ()
     |> Result.map (fun client -> client, post)
   | Endpoint endpoint ->
     let post = transports.endpoint_post endpoint in
-    Mcp_client.connect_authorized_by_transport ~post ~url ()
+    Mcp_client.connect_authorized_by_transport ~client_name ~post ~url ()
     |> Result.map (fun client -> client, post)
 ;;
 
@@ -1687,8 +1688,9 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
   let send ~deadline ~url ~headers ~body =
     if current () then post.send ~deadline ~url ~headers ~body
     else Error (Mcp_client.Unsent superseded_operation : Mcp_client.send_error) in
-  let* peer = match Mcp_client.discover_changes ~post:{post with send}
-      ~url:provider.mcp_url ~access_token:stored_token with
+  let client_name = Env_config_runtime.Mcp_client_config.client_name.read () in
+  let* peer = match Mcp_client.discover_changes ~client_name ~post:{post with send}
+      ~url:provider.mcp_url ~access_token:stored_token () with
     | _ when not (current ()) -> Error Watch_changed
     | Error (Mcp_client.Unauthorized _) -> Error Watch_login_required
     | Error (Mcp_client.Http {status = 403; _}) -> Error Watch_refused

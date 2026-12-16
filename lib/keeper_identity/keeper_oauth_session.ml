@@ -15,14 +15,86 @@ type start_error =
   | No_registration of string
   | Superseded_by_newer_start
 
-let start_error_to_string = function
+let guidance_of_refusal_reason = function
+  | Registration.Client_not_admitted ->
+    "This service restricts dynamic client registration to pre-approved or allowlisted clients. Confirm that this client name is admitted by the provider (or configure keeper_oauth.registration_name in runtime.toml / [oauth].client_name in the provider declaration), or save an approved OAuth app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Registration_unsupported ->
+    "This service does not support RFC 7591 dynamic client registration at the advertised endpoint. Create an OAuth app in the provider's developer console and save it in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Registration_auth_required ->
+    "The registration endpoint requires provider authentication (an initial access token) that open dynamic registration does not supply. Save a pre-registered OAuth app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Redirect_uri_rejected ->
+    "The authorization server rejected this callback URL. Check transport.http_base_url and keeper_oauth.callback_path in runtime.toml (and whether this provider requires HTTPS or loopback), or save a pre-registered app with this callback in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Metadata_rejected ->
+    "The authorization server rejected the registration metadata (client_name, scope, token_endpoint_auth_method, or redirect_uris). Check the provider declaration and keeper_oauth.registration_name in runtime.toml, or save a pre-registered app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Rate_limited ->
+    "The registration endpoint rate-limited this request. Wait briefly and retry, or save a pre-registered app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Server_unavailable ->
+    "The provider's registration endpoint returned a server error. Retry shortly; if it persists, save a pre-registered app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client."
+  | Registration.Other_refusal ->
+    "Check the registration name and callback in Keeper Identity, or save a pre-registered app using '앱 설정' or POST /api/v1/keepers/oauth/client."
+
+let refusal_summary (detail : Registration.refusal_detail) =
+  match detail.oauth_error, detail.description with
+  | Some code, Some desc ->
+    Printf.sprintf "%s (%s)" (Registration.rfc7591_error_to_string code) desc
+  | Some code, None -> Registration.rfc7591_error_to_string code
+  | None, Some desc -> desc
+  | None, None ->
+    if String.equal detail.raw_summary "" then "empty response body" else detail.raw_summary
+
+let format_registration_failure = function
+  | Registration.Transport _ as err ->
+    ( Registration.error_to_string err
+    , "Check network connectivity, DNS/TLS or proxy settings and retry. If dynamic registration stays unreachable, save a pre-registered app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client." )
+  | Registration.Malformed _ as err ->
+    ( Registration.error_to_string err
+    , "The registration endpoint answered without the expected client credentials (check [oauth] token_endpoint_auth_method in the provider declaration). You can also save a pre-registered app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client." )
+  | Registration.Refused { status; body } ->
+    let reason, detail = Registration.classify_refusal ~status ~body in
+    let cause =
+      Printf.sprintf "the server declined to register a client (HTTP %d): %s"
+        status (refusal_summary detail)
+    in
+    cause, guidance_of_refusal_reason reason
+
+let non_blank_trimmed = function
+  | Some value ->
+    let trimmed = String.trim value in
+    if String.equal trimmed "" then None else Some trimmed
+  | None -> None
+
+let quote_utf8 value = Yojson.Safe.to_string (`String value)
+
+let registration_context ?provider_label ?client_name ?redirect_uri () =
+  let subject =
+    match non_blank_trimmed provider_label with
+    | Some label -> " for " ^ label
+    | None -> ""
+  in
+  let pairs =
+    List.filter_map Fun.id
+      [ Option.map (fun name -> "client_name=" ^ quote_utf8 name) (non_blank_trimmed client_name)
+      ; Option.map (fun uri -> "redirect_uri=" ^ quote_utf8 uri) (non_blank_trimmed redirect_uri)
+      ]
+  in
+  let details =
+    match pairs with
+    | [] -> ""
+    | items -> " (" ^ String.concat ", " items ^ ")"
+  in
+  subject ^ details
+
+let format_start_error ?provider_label ?client_name ?redirect_uri = function
   | Discovery_failed err ->
     Printf.sprintf "could not find out where authorization lives: %s"
       (Discovery.error_to_string err)
   | Registration_failed err ->
+    let cause, guidance = format_registration_failure err in
     Printf.sprintf
-      "could not register a client: %s. Check the registration name and callback in Keeper Identity. For a pre-registered app use '앱 설정' or POST /api/v1/keepers/oauth/client"
-      (Registration.error_to_string err)
+      "could not register a client%s: %s. %s"
+      (registration_context ?provider_label ?client_name ?redirect_uri ())
+      cause
+      guidance
   | No_pkce_s256 issuer ->
     Printf.sprintf
       "%s publishes no S256 challenge method; without PKCE the code is bearer \
@@ -35,6 +107,8 @@ let start_error_to_string = function
   | Superseded_by_newer_start ->
     "a newer login for this Keeper and service started while this one was \
      still being prepared; finish that one instead"
+
+let start_error_to_string err = format_start_error err
 
 type started = {
   authorize_url : string;

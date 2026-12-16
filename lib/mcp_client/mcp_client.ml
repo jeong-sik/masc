@@ -147,6 +147,7 @@ type t = {
   session : string option;
   protocol_version : string;
   era : era;
+  client_info : Yojson.Safe.t;
   (* Each verified list-change notification rotates this cell. An
      enumeration started earlier can only publish to the retired cell,
      including when it started with an empty cache. *)
@@ -314,8 +315,14 @@ let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_he
            })
     else Ok response
 
-let client_info =
-  `Assoc [ "name", `String "masc"; "version", `String Build_version.current ]
+let default_client_name = "MASC"
+
+let client_info_of_name client_name =
+  let name =
+    let trimmed = String.trim client_name in
+    if String.equal trimmed "" then default_client_name else trimmed
+  in
+  `Assoc [ "name", `String name; "version", `String Build_version.current ]
 
 let rpc_body t ~capabilities ~id ~method_ ~params =
   let params =
@@ -325,7 +332,7 @@ let rpc_body t ~capabilities ~id ~method_ ~params =
         (fields @ [ "_meta", `Assoc
           [ Mcp_transport_protocol.protocol_version_meta_key, `String t.protocol_version
           ; Mcp_transport_protocol.client_capabilities_meta_key, capabilities
-          ; "io.modelcontextprotocol/clientInfo", client_info
+          ; "io.modelcontextprotocol/clientInfo", t.client_info
           ] ])
     | (Legacy, _) | (Modern, _) -> params
   in
@@ -402,7 +409,7 @@ let notify ~post t ~method_ =
   Result.map (fun _ -> ())
     (request ~post t ~include_protocol_version:true ~method_ ~name:None ~extra_headers:[] ~body)
 
-let connect_legacy ~post ~url ~authorization () =
+let connect_legacy ~client_info ~post ~url ~authorization () =
   let offered = Mcp_transport_protocol.default_protocol_version in
   let opening =
     { url
@@ -410,6 +417,7 @@ let connect_legacy ~post ~url ~authorization () =
     ; session = None
     ; protocol_version = offered
     ; era = Legacy
+    ; client_info
     ; tools = Atomic.make (Atomic.make None)
     ; request_ids = request_ids ()
     ; changes = Mcp_client_listen.none
@@ -421,7 +429,7 @@ let connect_legacy ~post ~url ~authorization () =
         (`Assoc
           [ "protocolVersion", `String offered
           ; "capabilities", `Assoc []
-          ; "clientInfo", client_info
+          ; "clientInfo", opening.client_info
           ])
   in
   (* The server's answer, not what we offered. A server that names a version
@@ -448,7 +456,7 @@ let connect_legacy ~post ~url ~authorization () =
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
-let probe ~post ~url ~authorization ~legacy_fallback =
+let probe ~client_info ~post ~url ~authorization ~legacy_fallback =
   let fallback () = Ok None in
   let ambiguous error = if legacy_fallback then fallback () else Error error in
   let modern_version =
@@ -459,7 +467,7 @@ let probe ~post ~url ~authorization ~legacy_fallback =
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
-    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none } in
+    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none } in
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
@@ -504,20 +512,22 @@ let probe ~post ~url ~authorization ~legacy_fallback =
     in
     probe initial_version [ initial_version ]
 
-let discover_changes ~post ~url ~access_token =
-  probe ~post ~url ~authorization:(Bearer access_token) ~legacy_fallback:false
+let discover_changes ?(client_name = default_client_name) ~post ~url ~access_token () =
+  let client_info = client_info_of_name client_name in
+  probe ~client_info ~post ~url ~authorization:(Bearer access_token) ~legacy_fallback:false
 
-let connect_with ~post ~url ~authorization () =
-  let* discovered = probe ~post ~url ~authorization ~legacy_fallback:true in
+let connect_with ~client_name ~post ~url ~authorization () =
+  let client_info = client_info_of_name client_name in
+  let* discovered = probe ~client_info ~post ~url ~authorization ~legacy_fallback:true in
   match discovered with
   | Some client -> Ok client
-  | None -> connect_legacy ~post ~url ~authorization ()
+  | None -> connect_legacy ~client_info ~post ~url ~authorization ()
 
-let connect ~post ~url ~access_token () =
-  connect_with ~post ~url ~authorization:(Bearer access_token) ()
+let connect ?(client_name = default_client_name) ~post ~url ~access_token () =
+  connect_with ~client_name ~post ~url ~authorization:(Bearer access_token) ()
 
-let connect_authorized_by_transport ~post ~url () =
-  connect_with ~post ~url ~authorization:By_transport ()
+let connect_authorized_by_transport ?(client_name = default_client_name) ~post ~url () =
+  connect_with ~client_name ~post ~url ~authorization:By_transport ()
 
 type header_kind = Header_string | Header_integer | Header_boolean
 

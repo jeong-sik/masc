@@ -102,6 +102,7 @@ let file_owned_keys =
   ; "keeper_oauth.cimd_name"
   ; "keeper_oauth.cimd_path"
   ; "keeper_oauth.cimd_loopback"
+  ; "mcp_client.client_name"
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"
   ; "transport.h2_initial_window_size"
@@ -366,6 +367,8 @@ let refused_meanings =
   ; "keeper_oauth.callback_path", "[keeper_oauth]\ncallback_path = \"/oauth/masc-client.json\"\n"
   ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/api/v1/keepers/oauth/providers\"\n"
   ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/oauth/app.json?user=name\"\n"
+  ; "mcp_client.client_name", "[mcp_client]\nclient_name = \" \"\n"
+  ; "mcp_client.client_name", "[mcp_client]\nclient_name = \"a\\nb\"\n"
   ; ( "autonomous.wake_prompt"
     , Printf.sprintf
         "[autonomous]\nwake_prompt = \"%s\"\n"
@@ -428,6 +431,7 @@ let test_the_text_check_accepts_what_the_rows_accept () =
 
 let test_keeper_oauth_uses_workspace_toml () =
   let module Oauth = Env_config_runtime.Keeper_oauth in
+  let module Mcp_cfg = Env_config_runtime.Mcp_client_config in
   Config_boot_overrides.reset_for_tests ();
   Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
     with_runtime_toml
@@ -439,6 +443,9 @@ cimd_enabled = false
 cimd_name = "MASC Desktop"
 cimd_path = "/oauth/desktop.json"
 cimd_loopback = false
+
+[mcp_client]
+client_name = "MASC Client"
 |}
       (fun base_path ->
         (match Keeper_runtime_config.load_and_apply ~base_path with
@@ -450,7 +457,8 @@ cimd_loopback = false
         check bool "publication" false (Oauth.cimd_enabled.read ());
         check string "document name" "MASC Desktop" (Oauth.cimd_name.read ());
         check string "document path" "/oauth/desktop.json" (Oauth.cimd_path.read ());
-        check bool "external callbacks only" false (Oauth.cimd_loopback.read ())))
+        check bool "external callbacks only" false (Oauth.cimd_loopback.read ());
+        check string "outbound MCP client" "MASC Client" (Mcp_cfg.client_name.read ())))
 ;;
 
 let test_a_value_its_reader_accepts_stays_applied () =

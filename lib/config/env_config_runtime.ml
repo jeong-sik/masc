@@ -63,6 +63,26 @@ module Keeper_oauth = struct
   ;;
 end
 
+module Mcp_client_config = struct
+  type 'a setting =
+    { store_name : string
+    ; toml_key : string
+    ; read : unit -> 'a
+    }
+
+  (* Registered as Toml_only. This name identifies the slot in the boot store. *)
+  let client_name =
+    let toml_key = "mcp_client.client_name" in
+    let store_name = "MASC_MCP_CLIENT_NAME" in
+    { store_name
+    ; toml_key
+    ; read = (fun () -> get_string ~default:(Shipped_runtime_toml.string toml_key) store_name)
+    }
+  ;;
+
+  let validate_name = Keeper_oauth.validate_name
+end
+
 (** {1 Session Configuration} *)
 
 module Session = struct

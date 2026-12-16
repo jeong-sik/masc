@@ -48,24 +48,32 @@ registrations request only the `mcp` scope. AU hosting is unsupported.
 
 For an installation already reachable over public HTTPS, set the public
 origin in the workspace's `<base-path>/.masc/config/runtime.toml`. Edit
-existing tables in place. The Keeper OAuth defaults below come from
-[`config/runtime.toml`](../config/runtime.toml).
+existing tables in place. The `[keeper_oauth]` and `[mcp_client]` defaults
+below come from [`config/runtime.toml`](../config/runtime.toml). Always keep
+client names truthful to your MASC installation; never set them to another
+product's name (such as `"Claude Code"` or `"Codex"`) to bypass a provider's
+allowlist.
 
 ```toml
 [transport]
 http_base_url = "https://masc.example.org"
 
 [keeper_oauth]
-registration_name = "masc"
+registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600
 cimd_enabled = true
 cimd_name = "MASC"
 cimd_path = "/oauth/masc-client.json"
 cimd_loopback = true
+
+[mcp_client]
+client_name = "MASC"
 ```
 
-Restart the server after editing. With the example settings, a signed-out
+`[mcp_client].client_name` sets the `clientInfo.name` MASC sends on outbound
+MCP connections (`initialize` and stateless `_meta`). Restart the server after
+editing. With the example settings, a signed-out
 GET of `https://masc.example.org/oauth/masc-client.json` must return HTTP 200
 and JSON with that exact URL as `client_id`. Check the proxy for redirects or
 a sign-in page. Keep the existing `MASC_HTTP_BASE_URL` override in mind if it
@@ -781,6 +789,12 @@ The message names the cause.
 | Message | Meaning | What to do |
 |---|---|---|
 | `offers no registration endpoint` | no usable app or metadata document | check HTTPS and the callback, or save an app |
+| `could not register a client ... (HTTP 403)` | the service restricts dynamic registration to pre-approved or allowlisted clients | confirm admission for that client name, or save an approved app in **앱 설정** / `POST /api/v1/keepers/oauth/client` |
+| `could not register a client ... (HTTP 404/405/501)` | the service does not support RFC 7591 dynamic registration at that endpoint | create an OAuth app in the provider console and save it in **앱 설정** / `POST /api/v1/keepers/oauth/client` |
+| `could not register a client ... (HTTP 401)` | the registration endpoint requires provider authentication (an initial access token) | save a pre-registered OAuth app in **앱 설정** / `POST /api/v1/keepers/oauth/client` |
+| `could not register a client ... invalid_redirect_uri` | the provider rejected the callback URL | check `transport.http_base_url`, `keeper_oauth.callback_path` and HTTPS/loopback policy in `runtime.toml`, or save an app with that callback |
+| `could not register a client ... invalid_client_metadata` | the provider rejected the registration metadata (`client_name`, `scope`, `token_endpoint_auth_method`) | check the provider declaration and `keeper_oauth.registration_name` in `runtime.toml`, or save an app |
+| `could not register a client ... (HTTP 429 / 5xx)` | the registration endpoint rate-limited or failed temporarily | wait briefly and retry, or save a pre-registered app |
 | `publishes no S256` | the server does not do PKCE | cannot be attached |
 | `could not find out where authorization lives` | the service publishes no metadata | check the URL |
 | `the provider refused the exchange` | the service said no | read the service's own reason, which follows |

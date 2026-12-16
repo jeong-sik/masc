@@ -327,7 +327,10 @@ fd_poll_interval_sec = 1.0
 # Keeper logins to remote MCP services. These settings are read from the
 # workspace at startup. Provider files can name their own dynamic client.
 [keeper_oauth]
-registration_name = "masc"
+# WARNING: NEVER change `keeper_oauth.registration_name` to another client's
+# name (e.g. "Claude Code", "Codex") to bypass a provider's DCR allowlist.
+# Spoofing third-party client identity violates provider policy and is strictly forbidden.
+registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600
 
@@ -335,9 +338,20 @@ login_window_sec = 600
 # when the origin is public HTTPS. The provider must be able to GET this
 # URL directly. Disable loopback callbacks for public-only installations.
 cimd_enabled = true
+# WARNING: NEVER change `keeper_oauth.cimd_name` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
 cimd_name = "MASC"
 cimd_path = "/oauth/masc-client.json"
 cimd_loopback = true
+
+# Outbound MCP client identity sent in JSON-RPC initialize clientInfo and
+# stateless _meta. Read from the workspace at startup.
+[mcp_client]
+# WARNING: NEVER change `mcp_client.client_name` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+client_name = "MASC"
 
 [transport]
 # Restart-scoped H2 listener resources. Both H2-only and Auto use these.

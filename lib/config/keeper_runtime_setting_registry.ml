@@ -964,6 +964,15 @@ let all =
   ; oauth_setting Keeper_oauth.cimd_loopback Boolean display_bool
       "Include the local HTTP listener's loopback callbacks in the public document"
   ; shipped_file_setting
+      ~meaning:Env_config_runtime.Mcp_client_config.validate_name
+      ~effective:(Reader (fun () -> Env_config_runtime.Mcp_client_config.client_name.read ()))
+      ~env_name:Env_config_runtime.Mcp_client_config.client_name.store_name
+      ~toml_key:Env_config_runtime.Mcp_client_config.client_name.toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_identity_tools"; "Tool_misc_web_search" ]
+      ~category:Transport
+      "Client name sent in outbound MCP initialize clientInfo and stateless _meta"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
       ~env_name:"MASC_H2_MAX_CONCURRENT_STREAMS"

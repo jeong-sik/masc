@@ -2154,32 +2154,156 @@ let test_start_says_when_there_is_no_way_to_get_a_client () =
         (Keeper_oauth_session.start_error_to_string other)
   | Ok _ -> Alcotest.fail "a login started with no client id and no way to get one"
 
+let test_registration_classifies_refusals_and_sanitizes_body () =
+  let module R = Keeper_oauth_registration in
+  let reason_to_string = function
+    | R.Redirect_uri_rejected -> "redirect_uri_rejected"
+    | R.Metadata_rejected -> "metadata_rejected"
+    | R.Client_not_admitted -> "client_not_admitted"
+    | R.Registration_auth_required -> "registration_auth_required"
+    | R.Registration_unsupported -> "registration_unsupported"
+    | R.Rate_limited -> "rate_limited"
+    | R.Server_unavailable -> "server_unavailable"
+    | R.Other_refusal -> "other_refusal"
+  in
+  let check_case label ~status ~body ~expected_reason ~expected_code =
+    let reason, detail = R.classify_refusal ~status ~body in
+    check str (label ^ " reason") (reason_to_string expected_reason) (reason_to_string reason);
+    check (Alcotest.option str) (label ^ " rfc7591 code") expected_code
+      (Option.map R.rfc7591_error_to_string detail.oauth_error)
+  in
+  check_case "400 invalid_redirect_uri" ~status:400
+    ~body:{|{"error":"invalid_redirect_uri","error_description":"https required"}|}
+    ~expected_reason:R.Redirect_uri_rejected ~expected_code:(Some "invalid_redirect_uri");
+  check_case "400 invalid_client_metadata" ~status:400
+    ~body:{|{"error":"invalid_client_metadata","error_description":"bad scope"}|}
+    ~expected_reason:R.Metadata_rejected ~expected_code:(Some "invalid_client_metadata");
+  check_case "400 invalid_software_statement" ~status:400
+    ~body:{|{"error":"invalid_software_statement"}|}
+    ~expected_reason:R.Metadata_rejected ~expected_code:(Some "invalid_software_statement");
+  check_case "400 unapproved_software_statement" ~status:400
+    ~body:{|{"error":"unapproved_software_statement"}|}
+    ~expected_reason:R.Client_not_admitted ~expected_code:(Some "unapproved_software_statement");
+  check_case "400 non-metadata oauth error stays Other_refusal" ~status:400
+    ~body:{|{"error":"access_denied","error_description":"blocked"}|}
+    ~expected_reason:R.Other_refusal ~expected_code:(Some "access_denied");
+  check_case "400 malformed wire error code does not coerce to RFC 7591 variant" ~status:400
+    ~body:{|{"error":"invalid_\u0000redirect_uri"}|}
+    ~expected_reason:R.Other_refusal ~expected_code:(Some "invalid_redirect_uri");
+  check_case "400 plain non-json falls back to Metadata_rejected" ~status:400
+    ~body:"Bad Request"
+    ~expected_reason:R.Metadata_rejected ~expected_code:None;
+  check_case "403 plain forbidden" ~status:403 ~body:"Forbidden"
+    ~expected_reason:R.Client_not_admitted ~expected_code:None;
+  check_case "401 auth required" ~status:401 ~body:{|{"error":"invalid_token"}|}
+    ~expected_reason:R.Registration_auth_required ~expected_code:(Some "invalid_token");
+  check_case "404 unsupported" ~status:404 ~body:"Not Found"
+    ~expected_reason:R.Registration_unsupported ~expected_code:None;
+  check_case "405 unsupported" ~status:405 ~body:"Method Not Allowed"
+    ~expected_reason:R.Registration_unsupported ~expected_code:None;
+  check_case "501 unsupported takes precedence over 5xx" ~status:501 ~body:"Not Implemented"
+    ~expected_reason:R.Registration_unsupported ~expected_code:None;
+  check_case "429 rate limited" ~status:429 ~body:"Too Many Requests"
+    ~expected_reason:R.Rate_limited ~expected_code:None;
+  check_case "503 unavailable" ~status:503 ~body:"Service Unavailable"
+    ~expected_reason:R.Server_unavailable ~expected_code:None;
+  check_case "409 other" ~status:409 ~body:"Conflict"
+    ~expected_reason:R.Other_refusal ~expected_code:None;
+  (* C0/C1 control characters are stripped, invalid UTF-8 bytes are replaced, and
+     oversized UTF-8 bodies truncate cleanly. *)
+  let noisy = "\027[31m\xc2\x9b31mForbidden\xff\n\t  " ^ String.concat "" (List.init 100 (fun _ -> "가")) in
+  let detail = R.parse_refusal_body noisy in
+  check Alcotest.bool "C0/C1 stripped and invalid UTF-8 replaced" true
+    (String.starts_with ~prefix:"[31m31mForbidden\xef\xbf\xbd " detail.raw_summary);
+  check Alcotest.bool "truncated with ellipsis" true (String.ends_with ~suffix:"..." detail.raw_summary);
+  check Alcotest.bool "valid utf-8 after truncation" true (String.is_valid_utf_8 detail.raw_summary);
+  check str "empty body summary"
+    "the server declined to register a client (HTTP 403): empty response body"
+    (R.error_to_string (R.Refused { status = 403; body = "   \n\t" }));
+  check str "formatted json error"
+    "the server declined to register a client (HTTP 400): invalid_redirect_uri (https required)"
+    (R.error_to_string (R.Refused { status = 400; body = {|{"error":"invalid_redirect_uri","error_description":"https required"}|} }));
+  let has_substr haystack needle =
+    let nlen = String.length needle and hlen = String.length haystack in
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else loop (i + 1)
+    in
+    loop 0
+  in
+  let utf8_msg =
+    Keeper_oauth_session.format_start_error ~provider_label:"Figma"
+      ~client_name:"마스크" ~redirect_uri:"   "
+      (Keeper_oauth_session.Registration_failed (R.Refused { status = 403; body = "Forbidden" }))
+  in
+  check Alcotest.bool "UTF-8 client_name preserved without octal/decimal escaping" true
+    (has_substr utf8_msg "client_name=\"마스크\"");
+  check Alcotest.bool "blank redirect_uri omitted from context" false
+    (has_substr utf8_msg "redirect_uri=")
+
 let test_start_guides_operator_when_registration_fails () =
   let provider = load_or_fail atlassian_toml in
-  let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
-  let fail_register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
-    Error (Keeper_oauth_registration.Refused { status = 403; body = "Forbidden" })
+  let has_substr msg needle =
+    let nlen = String.length needle and mlen = String.length msg in
+    let rec loop i =
+      if i + nlen > mlen then false
+      else if String.sub msg i nlen = needle then true
+      else loop (i + 1)
+    in
+    loop 0
   in
-  match
-    start_login ~discover:(stub_discover ()) ~register:fail_register provider table
-  with
-  | Error (Keeper_oauth_session.Registration_failed _ as e) ->
-      let msg = Keeper_oauth_session.start_error_to_string e in
-      let has_substr needle =
-        let nlen = String.length needle and mlen = String.length msg in
-        let rec loop i =
-          if i + nlen > mlen then false
-          else if String.sub msg i nlen = needle then true
-          else loop (i + 1)
+  let check_failure label err expected_fragments =
+    let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
+    let fail_register ~registration_url:_ ~client_name:_ ~redirect_uri:_ = Error err in
+    match
+      start_login ~discover:(stub_discover ()) ~register:fail_register provider table
+    with
+    | Error (Keeper_oauth_session.Registration_failed _ as e) ->
+        let msg =
+          Keeper_oauth_session.format_start_error ~provider_label:"Figma"
+            ~client_name:"MASC" ~redirect_uri:"http://127.0.0.1:8935/api/v1/keepers/oauth/callback" e
         in
-        loop 0
-      in
-      if not (has_substr "Keeper Identity" && has_substr "/api/v1/keepers/oauth/client") then
-        Alcotest.failf "error message does not guide operator: %s" msg
-  | Error other ->
-      Alcotest.failf "wrong refusal: %s"
-        (Keeper_oauth_session.start_error_to_string other)
-  | Ok _ -> Alcotest.fail "a login succeeded when registration failed"
+        List.iter
+          (fun needle ->
+            if not (has_substr msg needle) then
+              Alcotest.failf "%s: missing %S in %S" label needle msg)
+          ([ "Figma"; "client_name=\"MASC\""; "Keeper Identity"; "/api/v1/keepers/oauth/client" ]
+           @ expected_fragments)
+    | Error other ->
+        Alcotest.failf "%s: wrong refusal: %s" label
+          (Keeper_oauth_session.start_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: a login succeeded when registration failed" label
+  in
+  check_failure "403 allowlist"
+    (Keeper_oauth_registration.Refused { status = 403; body = "Forbidden" })
+    [ "HTTP 403"; "pre-approved or allowlisted"; "keeper_oauth.registration_name" ];
+  check_failure "404 unsupported"
+    (Keeper_oauth_registration.Refused { status = 404; body = "Not Found" })
+    [ "HTTP 404"; "does not support RFC 7591" ];
+  check_failure "401 auth required"
+    (Keeper_oauth_registration.Refused { status = 401; body = "Unauthorized" })
+    [ "HTTP 401"; "initial access token" ];
+  check_failure "400 redirect uri"
+    (Keeper_oauth_registration.Refused
+       { status = 400; body = {|{"error":"invalid_redirect_uri","error_description":"https only"}|} })
+    [ "HTTP 400"; "invalid_redirect_uri"; "https only"; "transport.http_base_url" ];
+  check_failure "400 metadata"
+    (Keeper_oauth_registration.Refused
+       { status = 400; body = {|{"error":"invalid_client_metadata","error_description":"bad name"}|} })
+    [ "HTTP 400"; "invalid_client_metadata"; "registration metadata" ];
+  check_failure "429 rate limited"
+    (Keeper_oauth_registration.Refused { status = 429; body = "slow down" })
+    [ "HTTP 429"; "rate-limited" ];
+  check_failure "503 server error"
+    (Keeper_oauth_registration.Refused { status = 503; body = "unavailable" })
+    [ "HTTP 503"; "server error" ];
+  check_failure "transport error"
+    (Keeper_oauth_registration.Transport "timed out")
+    [ "timed out"; "network connectivity" ];
+  check_failure "malformed answer"
+    (Keeper_oauth_registration.Malformed "no client_secret")
+    [ "no client_secret"; "token_endpoint_auth_method" ]
 
 let test_a_registration_with_no_secret_is_a_public_client () =
   (* Measured 2026-08-27: Vercel and Hugging Face both leave "none" out of
@@ -3036,6 +3160,8 @@ let () =
             test_registration_keeps_an_issued_secret;
           Alcotest.test_case "keeps the server's reason" `Quick
             test_registration_keeps_the_servers_reason;
+          Alcotest.test_case "classifies refusals and sanitizes response bodies" `Quick
+            test_registration_classifies_refusals_and_sanitizes_body;
         ] );
       ( "login",
         [ Alcotest.test_case "client identification follows discovery and saved apps" `Quick

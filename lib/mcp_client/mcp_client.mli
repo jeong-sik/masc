@@ -162,15 +162,20 @@ type catalog_authority =
           approval. [None] means an older approval did not record them;
           bound calls then fail before sending in either protocol era. *)
 
+val default_client_name : string
+(** Default [clientInfo.name] used when a caller does not pass [?client_name]. *)
+
 val connect :
+  ?client_name:string ->
   post:post -> url:string -> access_token:string -> unit -> (t, error) result
 (** Probe the stateless protocol with [server/discover], falling back to the
     older [initialize] handshake when the peer does not recognize the probe.
     A legacy session id, if the server minted one, is carried on later
-    requests. Modern requests carry their version and client capabilities in
-    each request instead. *)
+    requests. Modern requests carry their version, client capabilities and
+    [clientInfo] in each request instead. *)
 
 val connect_authorized_by_transport :
+  ?client_name:string ->
   post:post -> url:string -> unit -> (t, error) result
 (** {!connect} for a [post] that writes the [Authorization] header itself,
     such as one that sends from the endpoint where the login lives. Requests
@@ -184,7 +189,9 @@ val negotiated_protocol_version : t -> string
 
 val session_id : t -> string option
 
-val discover_changes : post:post -> url:string -> access_token:string -> (t option, error) result
+val discover_changes :
+  ?client_name:string ->
+  post:post -> url:string -> access_token:string -> unit -> (t option, error) result
 (** The same stateless discovery probe as {!connect}. [Ok None] means the
     peer would need legacy initialization. No session is opened for it. *)
 

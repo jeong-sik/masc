@@ -559,7 +559,9 @@ let start ?request_authority ?registration_client_name ?transports ?registration
         Ok (app, metadata_client_id ~redirect_uri)
     in
     let* started =
-      Result.map_error Session.start_error_to_string
+      Result.map_error
+        (Session.format_start_error ~provider_label:provider.Provider.label
+           ~client_name ~redirect_uri)
         (Session.start ?metadata_client_id ~discover:transports.Keeper_identity_tools.discover
            ~register ~provider ~app ~client_name
            ~redirect_uri ~keeper ~account ~pending:(pending_for_base_path base_path) ~now

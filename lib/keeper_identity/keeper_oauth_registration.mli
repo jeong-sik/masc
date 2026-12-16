@@ -13,6 +13,43 @@ type error =
           operator can act on. *)
   | Malformed of string
 
+(** Structured RFC 7591 section 3.2.2 registration error codes parsed from a
+    JSON object response body. *)
+type rfc7591_error =
+  | Invalid_redirect_uri
+  | Invalid_client_metadata
+  | Invalid_software_statement
+  | Unapproved_software_statement
+  | Other_error of string
+
+type refusal_detail = {
+  oauth_error : rfc7591_error option;
+  description : string option;
+  raw_summary : string;
+}
+
+(** Typed refusal diagnosis derived strictly from the HTTP status code and any
+    parsed RFC 7591 error code. *)
+type refusal_reason =
+  | Redirect_uri_rejected
+  | Metadata_rejected
+  | Client_not_admitted
+  | Registration_auth_required
+  | Registration_unsupported
+  | Rate_limited
+  | Server_unavailable
+  | Other_refusal
+
+val rfc7591_error_to_string : rfc7591_error -> string
+
+val parse_refusal_body : string -> refusal_detail
+(** Read RFC 7591 JSON [error] and [error_description] fields when present and
+    provide a whitespace-normalized, UTF-8-safe bounded summary of the raw body. *)
+
+val classify_refusal : status:int -> body:string -> refusal_reason * refusal_detail
+(** Classify a non-2xx registration answer into a closed {!refusal_reason}
+    without substring matching on arbitrary error prose. *)
+
 val error_to_string : error -> string
 
 type registered = {

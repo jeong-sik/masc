@@ -971,10 +971,10 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
         | Some _ | None -> Alcotest.fail "missing authorize_url"
       in
       let client_id, scope =
-        match expected_name with
-        | Some "masc" -> "public-client", "published"
-        | Some _ -> "figma-client", "mcp:connect"
-        | None -> "work-app", "limited"
+        match provider_id, expected_name with
+        | "figma", Some _ -> "figma-client", "mcp:connect"
+        | _, Some _ -> "public-client", "published"
+        | _, None -> "work-app", "limited"
       in
       check (option string) "authorizing client" (Some client_id) (Uri.get_query_param url "client_id");
       check (option string) "scopes of that client" (Some scope) (Uri.get_query_param url "scope");
@@ -982,7 +982,7 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
   in
   let default = Keeper_oauth_account.default and work = work_account () in
   login ~account:default "figma" (Some "MASC");
-  login ~account:default "linear" (Some "masc");
+  login ~account:default "linear" (Some "MASC");
   (match Server_keeper_oauth.set_client ~base_path ~provider_id:"figma" ~account:work
            ~client_id:"work-app" ~client_secret:None ~scopes:(Some "limited") with
    | Ok _ -> ()
@@ -1016,11 +1016,11 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
   login ~account:work ~registration_client_name:"MASC" "figma" (Some "MASC");
   login ~account:work "figma" None;
   with_env "MASC_HTTP_PORT" "55137" (fun () ->
-    login ~account:default "linear" (Some "masc"));
+    login ~account:default "linear" (Some "MASC"));
   with_env "MASC_HTTP_BASE_URL" "http://localhost:8935" (fun () ->
     let status, _ = dispatch_response ~meth:"GET" ~router ~path ~body:"" () in
     check int "no document on a local-only installation" 404 status;
-    login ~account:default "linear" (Some "masc"));
+    login ~account:default "linear" (Some "MASC"));
   cimd := false;
   login ~account:default "figma" (Some "MASC");
   List.iter
@@ -1030,6 +1030,49 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
       check bool "refused before discovery" false !discovered;
       check (list string) "no registration on refusal" [] !registered_as)
     [ "figma", "Claude Code"; "figma", "Codex"; "linear", "unknown" ]
+;;
+
+let test_a_refused_registration_names_provider_client_and_next_steps () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  let contains haystack needle =
+    let nlen = String.length needle and hlen = String.length haystack in
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else loop (i + 1)
+    in
+    loop 0
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send = (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected MCP call")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "unexpected endpoint call")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected token call")
+    ; discover = Fake_provider.discover
+    }
+  in
+  let check_refusal ~provider_id ~status ~body ~expected =
+    let registration_post ~url:_ ~headers:_ ~body:_ = Ok (status, body) in
+    match
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default
+        ~request_authority:(loopback_request_authority ()) ~transports ~registration_post ~clock
+        ~config:(workspace_config ()) ~keeper ~provider_id ~now:(fun () -> 0.) ()
+    with
+    | Ok _ -> Alcotest.failf "%s registration unexpectedly succeeded" provider_id
+    | Error msg ->
+      List.iter
+        (fun needle ->
+          check bool (Printf.sprintf "%s message mentions %S" provider_id needle) true
+            (contains msg needle))
+        expected
+  in
+  check_refusal ~provider_id:"figma" ~status:403 ~body:"Forbidden"
+    ~expected:[ "Figma"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 403"; "pre-approved or allowlisted" ];
+  check_refusal ~provider_id:"linear" ~status:404 ~body:"Not Found"
+    ~expected:[ "Linear"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 404"; "does not support RFC 7591" ]
 ;;
 
 (* The consent window is also given as the seconds left, so a reader on
@@ -1440,6 +1483,8 @@ let () =
             test_a_login_names_the_callback_its_provider_accepts;
           Alcotest.test_case "a login registers under the name its provider declares" `Quick
             test_a_login_registers_under_the_name_its_provider_declares;
+          Alcotest.test_case "a refused registration names provider, client and next steps" `Quick
+            test_a_refused_registration_names_provider_client_and_next_steps;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick

@@ -32,6 +32,19 @@ module Keeper_oauth : sig
       to client documents. The built-in callback also remains available. *)
 end
 
+(** Outbound MCP client identity configuration. Each reader consults the
+    file-owned boot value and then the default shipped in [config/runtime.toml]. *)
+module Mcp_client_config : sig
+  type 'a setting = private
+    { store_name : string
+    ; toml_key : string
+    ; read : unit -> 'a
+    }
+
+  val client_name : string setting
+  val validate_name : string -> (unit, string) result
+end
+
 (** {1 Session} *)
 
 module Session : sig

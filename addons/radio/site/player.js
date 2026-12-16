@@ -2605,7 +2605,9 @@
           return;
         }
         if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
-          try { onTrackEndedCb(); } catch (_) {}
+          const spoken = activeSegId && !instrumental && !musicIntro
+            && (activeKind === "voice" || activeKind === "spot");
+          try { onTrackEndedCb(spoken ? { finishedVoiceId: activeSegId } : undefined); } catch (_) {}
         }
       }
     };

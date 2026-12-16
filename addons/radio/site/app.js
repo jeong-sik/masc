@@ -1116,7 +1116,11 @@
     return Promise.race([fetchJson(`/on-air${qs ? "?" + qs : ""}`, read.ctrl.signal), deadline]);
   }
 
-  async function readOnAir({ scheduled = false, cue = false } = {}) {
+  function currentCut(id) {
+    return id && [...onAirReads].find(read => read.cut?.from === id)?.cut;
+  }
+
+  async function readOnAir({ scheduled = false, cue = false, segmentCue = false } = {}) {
     if (pageSuspended) return;
     // A poll can overtake a stalled read. Starting another timer tick
     // cannot cancel both answers on a link slower than the poll interval.
@@ -1128,13 +1132,24 @@
     }
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
-    const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot };
+    // A second poll can share a station cut. The previous voice may end
+    // locally between the two responses, even if its snapshot is refreshed.
+    const previous = latestSnapshot?.data.playing;
+    const speech = previous?.id && previous.music_after == null && !previous.programme_music
+      && (previous.kind === "voice" || previous.kind === "spot");
+    const cut = segmentCue && speech ? { from: previous.id } : currentCut(previous?.id);
+    const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot, cut };
+    const otherRead = () => [...onAirReads].some(r => r !== read && r.cut === cut);
     onAirReads.add(read);
     let fetching = true;
     try {
       const data = await readAir(read);
       fetching = false;
       if (mySeq !== channelSeq || !onAirReads.has(read)) return;
+      // Seeing the outgoing voice again cannot supersede a response that
+      // might contain the next one or put the finished voice back on air.
+      if (cut && data.state === "live" && data.playing?.id === cut.from
+          && (otherRead() || latestSnapshot?.data.playing?.id !== cut.from)) return;
       // The server may start the later request first. Compare overlapping
       // observations only, so a subsequent clock correction can still land.
       if (latestSnapshot && read.snapshot !== latestSnapshot
@@ -1171,11 +1186,12 @@
         switchChannel("");
         return;
       }
-      // A response requested before this failure cannot establish recovery.
-      cancelAirReads(read.seq);
       onAirFailures += 1;
       const interrupted = fetching && (err instanceof TypeError || err?.status >= 500);
       const grace = onAirFailures < ON_AIR_FAIL_STOP_THRESHOLD;
+      // During network grace the other read of this cut can still carry
+      // the missing line. A hard stop continues to invalidate older reads.
+      if (!(interrupted && grace && cut && otherRead())) cancelAirReads(read.seq);
       const finishing = interrupted && window.RadioPlayer?.keepStationAudio?.({ grace });
       if (!grace) {
         // Two overlapping failures stop playback, but a boundary that already
@@ -1195,7 +1211,8 @@
       }
     } finally {
       window.clearTimeout(read.timer);
-      if (onAirReads.delete(read) && sseAirPending) {
+      const stillWaiting = cut?.finished && latestSnapshot?.data.playing?.id === cut.from && !otherRead();
+      if (onAirReads.delete(read) && (sseAirPending || stillWaiting)) {
         sseAirPending = false;
         refreshOnAir({ scheduled: true, cue: true });
       }
@@ -1719,6 +1736,14 @@
         $("up-next-wrap").hidden = true;
         renderStage(null);
         updateProgress();
+      } else if (event?.finishedVoiceId && event.finishedVoiceId === latestSnapshot?.data.playing?.id) {
+        // The station has already cut. Let its read deliver the next line
+        // even if the previous recording finishes late on this device.
+        const cut = currentCut(event.finishedVoiceId);
+        if (cut) {
+          cut.finished = true;
+          return refreshOnAir({ scheduled: true });
+        }
       }
       return refreshOnAir();
     });

@@ -5139,6 +5139,7 @@ async function run() {
     if (!path.startsWith("/on-air")) return oldFetch(path, options);
     return new Promise(resolve => pending.push({
       signal: options.signal,
+      fail() { resolve({ ok: false, status: 503 }); },
       reply(title) {
         resolve({ ok: true, json: async () => ({
           channel: { id: "main", name: "Main" }, state: "live", show: { title: "Talk", start: 100 },
@@ -5164,10 +5165,130 @@ async function run() {
   assert.ok(pending[1].signal.aborted && pending[2].signal.aborted);
   pending[1].reply("stale");
   pending[2].reply("stale");
+
+  // A radio announcement can finish locally after the station cuts to
+  // a short voice. The first read after that cut may be our only chance
+  // to hear it. The old deck draining must not cancel it.
+  const ended = ctx.RadioPlayer.ended({ finishedVoiceId: "On air" });
+  assert.ok(!pending[3].signal.aborted, "keep the read started by the new segment");
+  assert.strictEqual(pending.length, 5, "do not wait for a stalled first read");
   pending[3].reply("New voice");
   await turn();
   assert.strictEqual(els.get("np-title").textContent, "New voice");
+  pending[4].reply("On air");
+  await ended;
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "New voice");
   assert.strictEqual(delays.size, 0);
+
+  const atCut = pending.length;
+  cue("segment_start");
+  cue("station_buffer");
+  const drained = ctx.RadioPlayer.ended({ finishedVoiceId: "New voice" });
+  assert.strictEqual(pending.length, atCut + 2, "at most two reads at the cut");
+  assert.ok(!pending[atCut].signal.aborted);
+  pending[atCut].reply("Last words");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "Last words");
+  const later = pending.length;
+  cue("segment_start");
+  for (const request of pending.slice(atCut + 1, later)) {
+    assert.ok(request.signal.aborted, "a newer station cut supersedes both");
+    request.reply("stale");
+  }
+  pending[later].reply("Next song");
+  await drained;
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "Next song");
+  assert.strictEqual(delays.size, 0);
+
+  // A cut may sample the station just before its next item starts.
+  // In that case still perform the refresh owed by the local completion.
+  const early = pending.length;
+  cue("segment_end");
+  ctx.RadioPlayer.ended({ finishedVoiceId: "Next song" });
+  assert.strictEqual(pending.length, early + 2);
+  pending[early].reply("Next song");
+  await turn();
+  assert.strictEqual(pending.length, early + 2);
+  pending[early + 1].reply("End of break");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "End of break");
+
+  // A faster poll does not disqualify an earlier read of the new item
+  // if it only saw the old item or missed the server altogether.
+  for (const result of ["old", "503", "next"]) {
+    const i = pending.length;
+    const previous = els.get("np-title").textContent;
+    const next = "Voice after " + result;
+    cue("segment_start");
+    cue("station_buffer");
+    ctx.RadioPlayer.ended({ finishedVoiceId: previous });
+    if (result === "503") pending[i + 1].fail();
+    else pending[i + 1].reply(result === "old" ? previous : next);
+    await turn();
+    assert.strictEqual(pending[i].signal.aborted, result === "next");
+    pending[i].reply(result === "next" ? "stale" : next);
+    await turn();
+    assert.strictEqual(els.get("np-title").textContent, next);
+    assert.strictEqual(delays.size, 0);
+  }
+
+  // Either response can also arrive immediately before the local end.
+  for (const result of ["first", "second", "503"]) {
+    const i = pending.length;
+    const previous = els.get("np-title").textContent;
+    const next = result === "503" ? "End of break" : "Next after " + result;
+    cue("segment_start");
+    cue("station_buffer");
+    const faster = result === "first" ? i : i + 1;
+    const slower = faster === i ? i + 1 : i;
+    if (result === "503") pending[faster].fail();
+    else pending[faster].reply(previous);
+    await turn();
+    ctx.RadioPlayer.ended({ finishedVoiceId: previous });
+    assert.ok(!pending[slower].signal.aborted, "keep the other read of the same cut");
+    pending[i + 2].reply(next);
+    await turn();
+    assert.ok(pending[slower].signal.aborted);
+    pending[slower].reply("stale");
+    await turn();
+    assert.strictEqual(els.get("np-title").textContent, next);
+  }
+
+  // Only a matching voice with a fresh station cut can reuse the read.
+  for (const [reason, event] of [
+    ["station_buffer", { finishedVoiceId: "End of break" }],
+    ["segment_start", { finishedVoiceId: "Previous channel" }],
+    ["segment_start", undefined],
+    ["segment_start", { discardSnapshot: true, finishedVoiceId: "End of break" }],
+  ]) {
+    const before = pending.length;
+    cue(reason);
+    const done = ctx.RadioPlayer.ended(event);
+    assert.ok(pending[before].signal.aborted);
+    pending[before].reply("stale");
+    pending[before + 1].reply("End of break");
+    await done;
+    await turn();
+    assert.strictEqual(els.get("np-title").textContent, "End of break");
+    assert.strictEqual(delays.size, 0);
+  }
+  // Both polls failing still reaches the normal reconnect threshold.
+  const broken = pending.length;
+  cue("segment_start");
+  ctx.RadioPlayer.ended({ finishedVoiceId: "End of break" });
+  pending[broken + 1].fail();
+  await turn();
+  assert.ok(!pending[broken].signal.aborted);
+  pending[broken].fail();
+  await turn();
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  assert.strictEqual(delays.size, 0);
+  cue("segment_start");
+  pending[broken + 2].reply("On air");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "On air");
   ctx.fetch = oldFetch;
   ctx.setTimeout = setTimeout;
   ctx.clearTimeout = clearTimeout;

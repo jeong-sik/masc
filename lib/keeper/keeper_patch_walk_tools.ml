@@ -68,10 +68,11 @@ let refused ~tool_name ~start_time reason =
        (Gate.unavailable_reason_to_string reason))
 ;;
 
-(* The host Keeper's search account, asked for as a tool of its turn. *)
+(* The host Keeper's search account, asked for as a tool of its turn. This is
+   the search alone: opening the result pages would write their text to the
+   blob store, and a walk's lookups write nothing (RFC §3.3). *)
 let web_search context ~tool_name ~start_time args =
-  Tool_misc_web_enrichment.handle
-    ~base_path:context.workspace_base
+  Tool_misc_web_search.handle
     ~host:
       (Lane_addon_sources.host_account_for
          (Lane_addon_sources.Keeper context.host)
@@ -105,8 +106,12 @@ let handler ~web_search context tool args =
   result
 ;;
 
+(* The walk's own definition, without the parameters of [masc_web_search] that
+   open result pages. Read once at start: a missing file refuses the boot. *)
+let web_search_schema = Tool_definition_embedded.schema "patch_walk_web_search"
+
 let schema = function
-  | Laws.Web_search -> Tool_schemas_misc.web_search_schema
+  | Laws.Web_search -> web_search_schema
 ;;
 
 let tools_with ~web_search context declared =

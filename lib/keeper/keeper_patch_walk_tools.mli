@@ -3,7 +3,9 @@
     only tools. A call does not go through [Tool_dispatch] or a Keeper's tool
     surface, so it raises no Patchbay [tool] event. It writes nothing under a
     Keeper's name: no [Keeper_tool_call_log] row, no approval row and no Gate
-    audit receipt. Each call goes to the caller's [record_tool_call]. *)
+    audit receipt. A search returns the engine's results and does not open
+    their pages, so it writes no page text to the blob store either. Each call
+    goes to the caller's [record_tool_call]. *)
 
 (** Why a call ran. *)
 type authority =
@@ -36,9 +38,8 @@ type call =
 
 type context =
   { workspace_base : string
-      (** The workspace's base path. The Gate reads its mode and rules
-          here, and a search that fetches pages keeps their full text in
-          this workspace's blob store. Never a Keeper's folder. *)
+      (** The workspace's base path, where the Gate reads its mode and
+          rules. Never a Keeper's folder. *)
   ; host : string
       (** The walk's host operator Keeper. Its Gate answers, and its search
           account pays. *)
@@ -53,7 +54,8 @@ val tools :
   (Agent_core.Tool.t list, Tool_bridge.schema_error) result
 (** One tool for each tool of {!Patch_walk_laws.run_tools} over the declared
     list, in that order and no other. A tool is named by
-    {!Patchbay_walks.walk_tool_name}. *)
+    {!Patchbay_walks.walk_tool_name}, and described by the walk's own
+    definition under [config/tools]. *)
 
 module For_testing : sig
   val tools :

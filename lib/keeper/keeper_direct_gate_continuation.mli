@@ -69,3 +69,8 @@ val finish_run : config:Workspace.config -> keeper_name:string ->
 (** Settle delivered native Gate input even when output acceptance failed.
     The original output error is retained; an untransmitted or unsettled input
     does not discharge its obligation. *)
+
+module For_testing : sig
+  val resume_runtime_lane : keeper_name:string -> Keeper_semantic_execution.runtime_retry ->
+    (Keeper_turn_driver.deferred_runtime_lane, string) result
+end

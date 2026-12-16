@@ -171,7 +171,9 @@ val resumed_runtime_lane :
     {!Runtime.lane_walk} admits for [spill]), then the [Failed_last] runtime,
     all ordered by
     the quota and backpressure demotion that orders the rest of every walk.
-    The hint fields are kept as they are. Call once before building
+    The hint fields are kept as they are. When an operator Keeper's
+    assignment resolves, only candidates still in that walk can run.
+    Call once before building
     pre-dispatch execution so prompt shaping and dispatch consume the same
     selected runtime. Resuming a resumed lane orders its hint again. *)
 

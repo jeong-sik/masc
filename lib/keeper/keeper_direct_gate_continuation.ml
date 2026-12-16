@@ -287,6 +287,38 @@ let denial_input (selected : Semantic.gate_resolution) =
     Ok (identity, Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User
       [Text ("Gate request " ^ selected.obligation.approval_id ^ " was denied: " ^ detail)])
 
+(* A Gate can wait across an assignment change, including removal of its
+   old lane. Resolve the Keeper's current route before installing a checkpoint
+   or spending the Gate. Only a retry of that same route owns its saved order. *)
+let resume_runtime_lane ~keeper_name (retry : Semantic.runtime_retry) =
+  let* assignment_id = Keeper_meta_contract.runtime_route_of_keeper_name keeper_name
+    |> Option.to_result ~none:"current Gate retry assignment is unavailable" in
+  let* lane = match Runtime.resolve_assignment_for_keeper ~keeper_name assignment_id with
+    | `Missing -> Error "current Gate retry assignment is unavailable"
+    | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
+    | `Lane lane -> Ok lane in
+  let spill = Runtime.spill_of_keeper ~keeper_name in
+  let current = Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane) in
+  match current with
+  | [] -> Error "current Gate retry assignment has no candidates"
+  | head :: rest ->
+    let next_runtime_id, later_runtime_ids =
+      if String.equal assignment_id retry.assignment_id
+      then retry.next_runtime_id, retry.later_runtime_ids
+      else head, rest in
+    let resumed =
+      Keeper_turn_driver.restore_deferred_runtime_lane ~assignment_id
+        ~failed_runtime_id:retry.failed_runtime_id ~next_runtime_id ~later_runtime_ids
+        ~failure:(Agent_core.Error.Internal "restored Gate and runtime continuation")
+      |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name ~spill ~now:(Time_compat.now ()) in
+    if List.for_all (fun id -> List.mem id current) (Keeper_turn_driver.resumed_walk_ids resumed)
+    then Ok resumed
+    else Error "Gate retry candidates changed during admission"
+
+module For_testing = struct
+  let resume_runtime_lane = resume_runtime_lane
+end
+
 let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
   let* state = Owner.direct_gate_state ~base_path ~keeper_name ~operation_id |> owner in
@@ -299,12 +331,15 @@ let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id 
       | Some decision when resolution_of_observation selected.obligation decision = selected -> Ok ()
       | Some _ | None -> Error "durable Gate resolution changed before resume" in
     let session_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-    let* authority = match waiting.checkpoint with
+    let* authority, runtime_lane = match waiting.checkpoint with
     | Semantic.Official_client checkpoint ->
       let* () = validate_native ~base_path ~keeper_name checkpoint in
-      Ok (Official_client checkpoint)
+      Ok (Official_client checkpoint, None)
     | Semantic.Agent_core reference ->
     let* source, checkpoint = current_with_original ~config ~operation_id ~session_dir ~session_id waiting in
+    let* runtime_lane = match waiting.runtime_retry with
+      | None -> Ok None
+      | Some retry -> resume_runtime_lane ~keeper_name retry |> Result.map Option.some in
     let* () = Checkpoint.save_agent_core_if_source ~session_dir
         ~expected_source_ref:(Checkpoint.exact_snapshot_reference source)
         ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
@@ -316,20 +351,13 @@ let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id 
       | Semantic.Gate_denied _ ->
         let* identity, message = denial_input selected in
         Keeper_approval_input_checkpoint.admit ~session_dir ~identity ~message checkpoint in
-    Ok (Agent_core {checkpoint; source_reference=reference}) in
+    Ok (Agent_core {checkpoint; source_reference=reference}, runtime_lane) in
     let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected |> owner in
     let resolution =
       {Keeper_event_queue.approval_id=selected.obligation.approval_id;
        decision=(match selected.decision with Semantic.Gate_approved -> Keeper_event_queue.Hitl_approved
          | Semantic.Gate_denied detail -> Keeper_event_queue.Hitl_rejected detail);
        channel=observed.waiting_request.continuation_channel} in
-    let runtime_lane = Option.map (fun (retry : Semantic.runtime_retry) ->
-      Keeper_turn_driver.restore_deferred_runtime_lane ~assignment_id:retry.assignment_id
-        ~failed_runtime_id:retry.failed_runtime_id ~next_runtime_id:retry.next_runtime_id
-        ~later_runtime_ids:retry.later_runtime_ids
-        ~failure:(Agent_core.Error.Internal "restored Gate and runtime continuation")
-      |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name
-           ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now:(Time_compat.now ())) waiting.runtime_retry in
     Ok (Some {authority; transmitted_input=None; selected; resolution; runtime_lane})
 
 let discharge ~config ~keeper_name ~operation_id ~user_message ~checkpoint admission =

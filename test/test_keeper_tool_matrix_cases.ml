@@ -648,6 +648,14 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
          matrix environment, so the render must refuse with a typed
          unavailability instead of falling over. *)
       `Assoc [ ("source", `String "\\title \"Tool Matrix\" . :4 3.6 5.6") ]
+  | "keeper_fork" ->
+      `Assoc
+        [ ("subject", `String "tool matrix fork")
+        ; ("context", `String "Synthetic context for the tool matrix fixture")
+        ]
+  | "keeper_fork_cancel" | "keeper_fork_status" ->
+      (* The fresh fixture has never issued this identifier. *)
+      `Assoc [ ("fork_id", `String (String.make 64 '0')) ]
   | other -> failwith ("missing keeper arguments contract for " ^ other)
 
 (* Every keeper tool here may either do the work or refuse it when called with

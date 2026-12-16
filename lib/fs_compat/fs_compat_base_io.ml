@@ -99,7 +99,7 @@ let test_exec_home_guard ~op path =
             (Test_isolation_breach
                (Printf.sprintf
                   "#9921 %s blocked under HOME=%S (path=%S) in test executable %S. \
-                   MASC_BASE_PATH override did not apply — fix the test setup or set \
+                   The test did not adopt its own workspace — fix the test setup or set \
                    MASC_TEST_ALLOW_HOME_BASE_PATH=1."
                   op
                   home_norm

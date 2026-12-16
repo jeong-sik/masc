@@ -18,7 +18,7 @@ let install_prompt_registry_observers () =
    resolve time is not an error either.
 
    Anchored on the caller's [base_path] rather than [prompts_dir ()], which
-   answers from the process cwd and ambient [MASC_BASE_PATH]: a server handed
+   answers from the process cwd and the adopted workspace: a server handed
    a workspace got whichever workspace the process happened to sit in, and
    the tests below asserted about the ambient state instead of the temporary
    directory they built (masc#35146). [workspace_path] is gone from here

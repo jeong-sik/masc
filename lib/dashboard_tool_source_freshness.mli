@@ -3,7 +3,7 @@
     helpers for the dashboard tool-quality panel.
 
     Each "source" is a JSONL store under
-    [<MASC_BASE_PATH>/.masc/<store-name>/]. The dashboard's
+    [<workspace>/.masc/<store-name>/]. The dashboard's
     tool-quality panel renders a freshness card per source with:
     fresh-rate ([latest_age_s] vs [freshness_slo_s]),
     entry count, last-seen timestamp, and any active coverage

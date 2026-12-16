@@ -12,7 +12,7 @@
 
 (* Two places hold the assets of a binary: its checkout, for a binary that
    runs from <checkout>/_build/default/bin, and the directory it is installed
-   in. MASC_BASE_PATH is the runtime data root for .masc, not a dashboard asset
+   in. The workspace is the runtime data root for .masc, not a dashboard asset
    root, and the working directory is not searched either: the server is
    started from the workspace, where the installer before #55524 left its
    bundles. *)

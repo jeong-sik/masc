@@ -750,9 +750,11 @@ class RunLocalExecutableBindingTest(unittest.TestCase):
             )
 
             def materialize():
-                return binding.materialize_dashboard_snapshot(
-                    private_root, entries, payloads
-                )
+                # The production caller holds this lock while publishing blobs.
+                with binding.materialization_lock(private_root):
+                    return binding.materialize_dashboard_snapshot(
+                        private_root, entries, payloads
+                    )
 
             with ThreadPoolExecutor(max_workers=2) as executor:
                 first, second = executor.map(lambda _index: materialize(), range(2))

@@ -300,8 +300,9 @@
 - `PatchbayCheckRunEnded.progress` says how a failed run's steps compare with
   the earlier failures of the same Task, definition and paths: `FIRST`,
   `SHRUNK`, `NOT_SHRINKING` or `UNREAD` (#60268).
-- Radio: a long gap between on-air announcements is filled with one approved
-  instrumental track, which steps aside for the next spoken segment (#60233).
+- Radio: with Auto DJ on, a long run of consecutive station announcements can
+  be broken up by an approved `[[gap]]` instrumental track, which hands over to
+  the next spoken segment on a beat (#60233).
 
 ### Changed
 

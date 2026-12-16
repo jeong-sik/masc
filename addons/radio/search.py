@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from itertools import islice
 import json
 import logging
 import math
@@ -83,6 +86,69 @@ def _suggestion_rank(query: str, item: dict) -> int:
         if channel and channel == artist:
             return 2
     return 3
+
+
+def _ranked(norm_q: str, items: list[dict], preferred: set[str] | None) -> list[dict]:
+    def priority(item: dict) -> int:
+        return _suggestion_rank(norm_q, item)
+
+    preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
+
+    def _interleave(items: list[dict]) -> list[dict]:
+        buckets: dict[str, list[dict]] = {}
+        for it in sorted(items, key=priority):
+            buckets.setdefault(it["source"], []).append(it)
+        keys = [k for k in preferred_order if k in buckets] + [k for k in buckets if k not in preferred_order]
+        keys.sort(key=lambda key: priority(buckets[key][0]))
+        merged: list[dict] = []
+        if not keys:
+            return merged
+        max_len = max(len(buckets[k]) for k in keys)
+        for i in range(max_len):
+            for k in keys:
+                if i < len(buckets[k]):
+                    merged.append(buckets[k][i])
+        return merged
+
+    out = []
+    for played in (False, True):
+        rows = [tr for tr in items if tr["recently_played"] == played]
+        for exact in (True, False):
+            group = _interleave([tr for tr in rows if _matches_label(norm_q, tr) == exact])
+            if preferred:
+                group.sort(key=lambda tr: tr["id"] not in preferred)
+            out.extend(group)
+    return out
+
+
+def _page(ordered: list[dict], limit: int, saved: set[str]) -> list[dict]:
+    others = [tr["id"] for tr in ordered if tr["id"] not in saved]
+    page = saved.union(others[:limit - len(saved)])
+    return [tr for tr in ordered if tr["id"] in page]
+
+
+@dataclass
+class ComparisonPool:
+    """Candidates to reconsider once both searches have finished writing the catalog."""
+
+    candidates: dict[str, dict] | None = None
+    uploads: set[str] = field(default_factory=set)
+    file_tail: Iterator[dict] = field(default_factory=lambda: iter(()))
+
+    def refill(self, lost: set[str]) -> list[dict]:
+        """Replace lost files from this query without repeating provider lookups."""
+        if not self.candidates:
+            return []
+        rows = list(islice(self.file_tail, len(self.candidates.keys() & lost)))
+        self.candidates.update((row["id"], row) for row in rows)
+        return rows
+
+    def select(self, query: str, page: list[dict], current: dict[str, dict], preferred: set[str] | None,
+               missing: set[str], limit: int) -> list[dict]:
+        if self.candidates is None:  # Direct IDs and single-provider lookups keep their exact results.
+            return [current[t["id"]] for t in page]
+        available = [current[tid] for tid in self.candidates if tid in current and tid not in missing]
+        return _page(_ranked(_query_label(query), available, preferred), limit, self.uploads)
 
 
 def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
@@ -812,6 +878,7 @@ class TrackSearcher:
         rotation: Callable[[dict[str, dict]], set[str] | None] | None = None,
         prefer_auto: Callable[[list[dict]], set[str] | None] | None = None,
         check_files: Callable[[list[dict], list[dict]], Awaitable[set[str]]] | None = None,
+        comparison: ComparisonPool | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -902,9 +969,6 @@ class TrackSearcher:
         src_filter = None if source in ("all", "catalog") else source
         unplayed_by_src: dict[str, int] = {}
         norm_q = _query_label(q)
-
-        def priority(item: dict) -> int:
-            return _suggestion_rank(norm_q, item)
 
         # Only expand the normal shortlist for full labels. Unrelated matches
         # further down the catalog must not suppress a provider lookup.
@@ -1076,44 +1140,33 @@ class TrackSearcher:
             recently = self.store.recently_played_track_ids(channel)
         annotated = annotate(by_id.values())
         if source == "all":
-            preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
-
-            def _interleave(items: list[dict]) -> list[dict]:
-                buckets: dict[str, list[dict]] = {}
-                for it in sorted(items, key=priority):
-                    buckets.setdefault(it["source"], []).append(it)
-                keys = [k for k in preferred_order if k in buckets] + [k for k in buckets if k not in preferred_order]
-                keys.sort(key=lambda key: priority(buckets[key][0]))
-                merged: list[dict] = []
-                if not keys:
-                    return merged
-                max_len = max(len(buckets[k]) for k in keys)
-                for i in range(max_len):
-                    for k in keys:
-                        if i < len(buckets[k]):
-                            merged.append(buckets[k][i])
-                return merged
-
-            def ranked(items: list[dict], preferred: set[str] | None) -> list[dict]:
-                out = []
-                for played in (False, True):
-                    rows = [tr for tr in items if tr["recently_played"] == played]
-                    for exact in (True, False):
-                        group = _interleave([tr for tr in rows if _matches_label(norm_q, tr) == exact])
-                        if preferred:
-                            group.sort(key=lambda tr: tr["id"] not in preferred)
-                        out.extend(group)
-                return out
+            if comparison is not None:
+                # Keep service matches for late grants. Probe further files
+                # only if a shortlisted file disappears during the other lookup.
+                retained = {t["id"]: t for t in annotated if t["id"] not in pending_uploads}
+                for match in matches:
+                    if (match["id"] not in pending_uploads
+                            and match["source"] not in (TrackSource.LOCAL, TrackSource.VAULT)):
+                        retained.setdefault(match["id"], match)
+                comparison.candidates = retained
+                comparison.file_tail = (
+                    row for row in available
+                    if row["source"] in (TrackSource.LOCAL, TrackSource.VAULT) and row["id"] not in retained
+                )
 
             # Both station policy and recording declarations can change during discovery.
             preferred = prefer_auto(annotated) if prefer_auto else None
-            selected = ranked(annotated, preferred)[:lim]
+            selected = _ranked(norm_q, annotated, preferred)[:lim]
             if not pending_uploads:
                 return selected
             uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
             if not uploads and preferred is None:
                 return selected
             saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)} if uploads else {}
+
+            if comparison is not None:
+                comparison.uploads.update(saved)
+                comparison.candidates.update(saved)
 
             # Only returned uploads can change catalog grants. Keep each saved
             # upload on the page and refill the other slots from the catalog.
@@ -1139,15 +1192,12 @@ class TrackSearcher:
                         played_ids = recently if used is None else used
                         pool.extend({**t, "recently_played": t["id"] in played_ids}
                                     for t in hidden if t["id"] in eligible)
-                ordered = ranked(pool, prefer_auto(pool))
-                others = [tr["id"] for tr in ordered if tr["id"] not in saved]
-                page = set(saved).union(others[:lim - len(saved)])
-                return [tr for tr in ordered if tr["id"] in page]
+                return _page(_ranked(norm_q, pool, prefer_auto(pool)), lim, set(saved))
 
             # Two returned uploads can acquire matching credits together.
             if used is not None and any(t["recently_played"] != (t["id"] in used) for t in selected):
                 page = {t["id"]: t for t in pool}
-                return ranked([page[tid] for tid in by_id if tid in page], None)
+                return _ranked(norm_q, [page[tid] for tid in by_id if tid in page], None)
             return pool
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))

@@ -404,6 +404,17 @@ val walk_end_cables :
     walk's end can be sent through, before their filters and gates. None for
     an event of no walk. *)
 
+val onward_cables : patch:Patchbay_toml.patch_doc -> string -> string list
+(** The cable of [patch] with the given id, then every cable an event that
+    takes it can go on through: past each Gate and Switch, the cables that
+    leave it. Each once. None when the patch has no such cable. *)
+
+val effect_cables : dispatched_effect -> string list
+(** The cables an effect is written to: the one that carried the event to the
+    receiver, and those that merged into its wake. Past a Gate or a Switch
+    that is the last cable, and a walk's host finds the cable it sent the
+    event through with {!onward_cables}. *)
+
 val step_walk_end :
   patch_id:string ->
   cable_ids:string list ->

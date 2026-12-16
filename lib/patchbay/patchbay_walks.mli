@@ -57,6 +57,12 @@ val to_toml : quote:(string -> string) -> walk -> string
     a TOML basic string of its argument. {!parse_walk} reads the table back
     to the same walk. *)
 
+val declaration_hash : walk -> string
+(** The sha256 of every key of the declaration, with [tools] in the order a
+    run offers them ({!Patch_walk_laws.run_tools}). A walk's receipt keeps it
+    ({!Patch_walk_key.policy}), so two declarations that run differently never
+    share one. *)
+
 (** A Slack guest app as the law names one. Guest jacks land in §6 layer 3;
     until then no cable names a guest app, and this type has no value. *)
 type guest_app = |

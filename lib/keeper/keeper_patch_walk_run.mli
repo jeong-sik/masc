@@ -3,7 +3,7 @@
     sessionless {!Keeper_turn_driver.run_patch_walk}, on a base of its own
     under [<masc_dir>/patchbay/walk-runs], with the lookup tools of
     {!Keeper_patch_walk_tools} and nothing else. The base is removed when the
-    run ends, however it ends. No cable calls this yet. *)
+    run ends, however it ends. {!Patchbay_walk_host} calls this. *)
 
 type answer = string
 (** The walk's visible answer, never blank. *)

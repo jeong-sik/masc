@@ -265,6 +265,7 @@ let passage_line_keeper (line : Patchbay_passage.t) =
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
   | Patchbay_passage.Fusion _
+  | Patchbay_passage.Walk _
   | Patchbay_passage.Cable_end _ ->
       None
 
@@ -1076,6 +1077,7 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
   | Patchbay_passage.Fusion _
+  | Patchbay_passage.Walk _
   | Patchbay_passage.Cable_end _ ->
       None
   | Patchbay_passage.Keeper { name; wake = _ } -> (

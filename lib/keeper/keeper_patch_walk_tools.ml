@@ -32,6 +32,35 @@ type call =
   ; result : Tool_result.result
   }
 
+let decision_to_yojson decision =
+  let fields =
+    match decision with
+    | Run (Gate_allowed source) ->
+      [ "kind", `String "gate_allowed"
+      ; "source", `String (Gate.authorization_source_to_string source)
+      ]
+    | Run (Walk_declaration reason) ->
+      [ "kind", `String "walk_declaration"
+      ; "gate_asked", `String (Keeper_gate_projection.deferred_reason_to_string reason)
+      ]
+    | Refuse reason ->
+      [ "kind", `String "refused"
+      ; "reason", `String (Gate.unavailable_reason_to_string reason)
+      ]
+  in
+  `Assoc fields
+;;
+
+let call_to_yojson ~at { tool; input; decision; result } =
+  `Assoc
+    [ "at", `Float at
+    ; "tool", `String (Patchbay_walks.walk_tool_name tool)
+    ; "input", input
+    ; "decision", decision_to_yojson decision
+    ; "result", Tool_result.to_json result
+    ]
+;;
+
 type context =
   { workspace_base : string
   ; host : string

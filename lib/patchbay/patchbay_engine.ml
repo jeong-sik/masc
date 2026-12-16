@@ -462,6 +462,51 @@ let walk_end_cables ~(patch : Patchbay_toml.patch_doc)
           else None)
         patch.cables
 
+let onward_cables ~(patch : Patchbay_toml.patch_doc) cable_id =
+  let leaving (cable : Patchbay_signal.cable) =
+    match cable.to_jack.target with
+    | Patchbay_first_class.Mod_utility _ as utility ->
+        List.filter
+          (fun (next : Patchbay_signal.cable) ->
+            Patchbay_first_class.equal_module_addr next.from_jack.owner utility)
+          patch.cables
+    | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
+    | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
+    | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
+    | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
+    | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _
+    | Patchbay_first_class.Mod_walk _ ->
+        []
+  in
+  let rec follow passed = function
+    | [] -> List.rev passed
+    | (cable : Patchbay_signal.cable) :: rest ->
+        if List.exists (String.equal cable.id) passed then follow passed rest
+        else follow (cable.id :: passed) (leaving cable @ rest)
+  in
+  follow []
+    (List.filter
+       (fun (cable : Patchbay_signal.cable) -> String.equal cable.id cable_id)
+       patch.cables)
+
+let effect_cables = function
+  | Wake_keeper { cable_id; also_via; _ } ->
+      cable_id :: List.map (fun cable -> cable.ref_cable_id) also_via
+  | Withheld_from_keeper { cable_id; _ }
+  | Withheld_goal_links_unread { cable_id; _ }
+  | Withheld_delivery_unread { cable_id; _ }
+  | Withheld_no_member { cable_id; _ }
+  | Withheld_loop { cable_id; _ }
+  | Withheld_quorum_short { cable_id; _ }
+  | Withheld_gate_unread { cable_id; _ }
+  | Withheld_gate_shut { cable_id; _ }
+  | Passed_on { cable_id; _ }
+  | Trigger_addon_refresh { cable_id; _ }
+  | Trigger_addon_act { cable_id; _ }
+  | Trigger_fusion_deliberate { cable_id; _ }
+  | Trigger_patch_walk { cable_id; _ } ->
+      [ cable_id ]
+
 (* Which cables a routing step starts from. Every event but a walk's end
    reaches every cable of every enabled patch. A walk's end reaches the cables
    of its own patch that still wait for it, in one step. *)

@@ -1070,7 +1070,7 @@ type host_emit =
   (unit, string) result
 
 let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
-    ~(emit : host_emit) ~owner_of ~members_unread
+    ~(emit : host_emit) ~walk_exits ~owner_of ~members_unread
     (effect_ : Patchbay_engine.dispatched_effect) : delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
@@ -1199,7 +1199,9 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
            | Patchbay_engine.Loop_act { run_id; installation_id; action_id } ->
                Patchbay_passage.Addon_act { run_id; installation_id; action_id }
            | Patchbay_engine.Loop_refresh { run_id; installation_id } ->
-               Patchbay_passage.Addon_refresh { run_id; installation_id })
+               Patchbay_passage.Addon_refresh { run_id; installation_id }
+           | Patchbay_engine.Loop_walk { walk_id } ->
+               Patchbay_passage.Walk { walk_id })
         (Delivery_not_delivered Patchbay_passage.Self_running_loop)
   | Patchbay_engine.Trigger_addon_refresh
       { patch_id; run_id; installation_id; envelope; cable_id; ends } ->
@@ -1257,19 +1259,35 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
                 emit ~happened_at ~outcome:(Some outcome) envelope)
               ~headline:(note_sentence (envelope_note envelope))
               ~patch_id ~cable_id ~preset ~graph envelope))
+  | Patchbay_engine.Trigger_patch_walk
+      { patch_id
+      ; authority = Patchbay_engine.Operator_declared
+      ; walk
+      ; envelope
+      ; cable_id
+      ; ends
+      } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Walk { walk_id = walk.id })
+        (settled_delivery_of_passage
+           (Patchbay_walk_host.dispatch_run
+              ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+              ~config ~exits:walk_exits
+              ~headline:(note_sentence (envelope_note envelope))
+              ~patch_id ~walk envelope))
 
 (* Runs the effects of one routing step in order, tells the screens, and
    answers each effect with what became of it. A delivery that is cancelled
    leaves the lines already added as they are, so the screens are told on
    that way out too. *)
-let execute_effects ~config ~now ?happened_at ?outcome ~emit ~owner_of
-    ~members_unread ~announce effects =
+let execute_effects ~config ~now ?happened_at ?outcome ~emit ~walk_exits
+    ~owner_of ~members_unread ~announce effects =
   match
     List.fold_left
       (fun answered effect_ ->
         ( effect_,
-          execute_effect ~config ~now ?happened_at ?outcome ~emit ~owner_of
-            ~members_unread effect_ )
+          execute_effect ~config ~now ?happened_at ?outcome ~emit ~walk_exits
+            ~owner_of ~members_unread effect_ )
         :: answered)
       [] effects
   with
@@ -1474,6 +1492,7 @@ type pass = {
   unread : string list;
       (* The patch folder or files that could not be read
          ([patches_read]). *)
+  patches : Patchbay_toml.patch_doc list;  (* The enabled ones it read. *)
   effects : Patchbay_engine.dispatched_effect list;
   run :
     Patchbay_engine.dispatched_effect list ->
@@ -1495,7 +1514,7 @@ type on_refusal = Source.policy =
          failure) keeps the row in its source so the next pass delivers it. A
          settled refusal (a Keeper whose shutdown holds its intake, a Keeper
          not registered for a webhook body grant, or an Add-on refresh, Add-on
-         act, or Fusion deliberation refusal) leaves a line in the passage
+         act, Fusion deliberation or walk refusal) leaves a line in the passage
          record and lets the ordered store move on so other receivers are not
          held behind it, except during the server's own shutdown when every
          receiver refuses and the next start routes the row again. *)
@@ -1535,7 +1554,7 @@ let after_pass ~on_refusal routed =
 (* A routing pass for an event whose source keeps it until the pass answers
    [Ok]: the Task outbox, a webhook's store, the scheduler, a host's receipt.
    The source hands it over again after an [Error]. A Keeper queue takes an
-   event id once and an add-on act or a deliberation its request once, and
+   event id once and an add-on act, a deliberation or a walk its request once, and
    the pass looks for an earlier delivery from the day the event happened
    on, so the second pass adds no row to a receiver the first one reached.
    An add-on refresh reads again, and the passage record gains a line for
@@ -1543,27 +1562,106 @@ let after_pass ~on_refusal routed =
    it misses the event. A pass that raised is an [Error], and it may have
    reached some receivers before it raised. An event that arrives while the
    server shuts down is an [Error] too, and nothing is routed then. *)
-let kept_pass ~on_refusal (plan : unit -> pass) =
+let whole_pass (plan : unit -> pass) =
   if Shutdown.is_shutting_down_global () then Error server_stopping
   else
     match
       let pass = plan () in
       match pass.unread with
       | _ :: _ as unread -> Error (patches_unread_detail unread)
-      | [] -> Ok (pass.run pass.effects)
+      | [] -> Ok (pass, pass.run pass.effects)
     with
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn -> Error (Printexc.to_string exn)
-    | Error held -> Error held
-    | Ok routed -> (
-        match after_pass ~on_refusal routed with
-        | Row_kept (Kept_server_stopping why | Kept_receiver_refused why) ->
-            Error why
-        | Row_done -> Ok ())
+    | (Error (_ : string) | Ok ((_ : pass), _)) as answer -> answer
+
+let kept_pass ~on_refusal plan =
+  match whole_pass plan with
+  | Error held -> Error held
+  | Ok ((_ : pass), routed) -> (
+      match after_pass ~on_refusal routed with
+      | Row_kept (Kept_server_stopping why | Kept_receiver_refused why) ->
+          Error why
+      | Row_done -> Ok ())
+
+(* A line for an event that went on through a Gate or a Switch says
+   delivered, and no receiver has it yet. *)
+let reaches_a_receiver = function
+  | Patchbay_engine.Passed_on _ -> false
+  | Patchbay_engine.Wake_keeper _
+  | Patchbay_engine.Withheld_from_keeper _
+  | Patchbay_engine.Withheld_goal_links_unread _
+  | Patchbay_engine.Withheld_delivery_unread _
+  | Patchbay_engine.Withheld_no_member _
+  | Patchbay_engine.Withheld_loop _
+  | Patchbay_engine.Withheld_quorum_short _
+  | Patchbay_engine.Withheld_gate_unread _
+  | Patchbay_engine.Withheld_gate_shut _
+  | Patchbay_engine.Trigger_addon_refresh _
+  | Patchbay_engine.Trigger_addon_act _
+  | Patchbay_engine.Trigger_fusion_deliberate _
+  | Patchbay_engine.Trigger_patch_walk _ ->
+      true
+
+(* What one cable of a walk's end came to, read from the whole step: past a
+   Gate or a Switch the line names the last cable, so every cable the event
+   could go on through is this one's. A receiver that has to be asked again
+   keeps the cable waiting, whatever the others on its way answered: one that
+   took the event finds it held the next time. A cable whose filter, Gate or
+   Switch let nothing through reached nobody. *)
+let walk_send_result ~patches ~patch_id routed cable_id =
+  let way =
+    match
+      List.find_opt
+        (fun (patch : Patchbay_toml.patch_doc) -> String.equal patch.id patch_id)
+        patches
+    with
+    | None -> []
+    | Some patch -> Patchbay_engine.onward_cables ~patch cable_id
+  in
+  let on_way =
+    List.filter
+      (fun (effect_, (_ : delivery_outcome)) ->
+        List.exists
+          (fun id -> List.exists (String.equal id) way)
+          (Patchbay_engine.effect_cables effect_))
+      routed
+  in
+  match after_pass ~on_refusal:Keep_retryable on_way with
+  | Row_kept (Kept_server_stopping _ | Kept_receiver_refused _) ->
+      Patch_walk_laws.Send_retry_later
+  | Row_done ->
+      let answered wanted =
+        List.exists
+          (fun (effect_, outcome) ->
+            reaches_a_receiver effect_ && wanted outcome)
+          on_way
+      in
+      if
+        answered (function
+          | Delivery_delivered _ -> true
+          | Delivery_already_held _ | Delivery_not_delivered _
+          | Delivery_refused _ ->
+              false)
+      then Patch_walk_laws.Send_accepted
+      else if
+        answered (function
+          | Delivery_already_held _ -> true
+          | Delivery_delivered _ | Delivery_not_delivered _
+          | Delivery_refused _ ->
+              false)
+      then Patch_walk_laws.Send_already_accepted
+      else Patch_walk_laws.Send_refused
+
+(* Which cables a pass starts from. A walk's end goes only through cables of
+   the patch that declares the walk. *)
+type via =
+  | Every_cable
+  | Walk_cables of { patch_id : string; cable_ids : string list }
 
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
-    ?outcome ~subject_owner (envelope : Patchbay_signal.trigger_envelope) :
-    pass =
+    ?outcome ?(via = Every_cable) ~subject_owner
+    (envelope : Patchbay_signal.trigger_envelope) : pass =
   let config_root = config_root_of config in
   let { enabled = enabled_patches; unread = patches_unread } =
     read_patches ~config_root
@@ -1574,6 +1672,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       {
         passed_at = now;
         unread = patches_unread;
+        patches = [];
         effects = [];
         run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
       }
@@ -1598,8 +1697,14 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       let members_unread = members_unread_of unread in
       let group_scan = group_scan unread in
       let unread_members = List.map fst unread.declarations in
+      let step =
+        match via with
+        | Every_cable -> Patchbay_engine.step_trigger
+        | Walk_cables { patch_id; cable_ids } ->
+            Patchbay_engine.step_walk_end ~patch_id ~cable_ids
+      in
       let effects =
-        Patchbay_engine.step_trigger ~patches:enabled_patches ~rosters
+        step ~patches:enabled_patches ~rosters
           ~owner_of_subject
           ~eval_gate:(gate_reader ~config ~rosters ~members_unread ~group_scan ~unread_members)
           ~operator_patch_only:(fun keeper_name ->
@@ -1622,7 +1727,8 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       in
       let run effects =
         execute_effects ~config ~now ?happened_at ?outcome
-          ~emit:(emit_for_host ~config) ~owner_of ~members_unread
+          ~emit:(emit_for_host ~config) ~walk_exits:(walk_exits ~config)
+          ~owner_of ~members_unread
           ~announce:(fun () ->
             match effects with
             | [] -> ()
@@ -1630,7 +1736,13 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
                 broadcast_patchbay_updated ~effect_count:(List.length effects))
           effects
       in
-      { passed_at = now; unread = patches_unread; effects; run }
+      {
+        passed_at = now;
+        unread = patches_unread;
+        patches = enabled_patches;
+        effects;
+        run;
+      }
 
 (* A pass for an event no source hands over again: it routes through the
    patches it read. *)
@@ -1642,15 +1754,48 @@ and route ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner
   pass.run pass.effects
 
 (* What a host publishes when the work a cable started ends: an add-on act's
-   completion, a deliberation's end. It starts a routing pass of its own. The
-   host keeps its receipt owing the signal until this answers [Ok], and
-   publishes the signal again on the next maintenance tick
-   ([offer_host_signals]). *)
+   completion, a deliberation's end. A walk's end goes by [walk_exits]. It
+   starts a routing pass of its own. The host keeps its receipt owing the
+   signal until this answers [Ok], and publishes the signal again on the next
+   maintenance tick ([offer_host_signals]). *)
 and emit_for_host ~config : host_emit =
  fun ~happened_at ~outcome envelope ->
   kept_pass ~on_refusal:Keep_retryable (fun () ->
       plan ~config ~happened_at ?outcome ~subject_owner:Owner_in_backlog
         envelope)
+
+(* How a walk's result leaves. The host keeps its receipt owing the result
+   until every cable it settled with has an answer, and asks again on the
+   next maintenance tick for the cables that have none. *)
+and walk_exits ~config : Patchbay_walk_host.exits =
+  {
+    wiring =
+      (fun ~patch_id ->
+        let { enabled; unread } =
+          read_patches ~config_root:(config_root_of config)
+        in
+        match unread with
+        | _ :: _ -> Error (patches_unread_detail unread)
+        | [] ->
+            Ok
+              (List.find_opt
+                 (fun (patch : Patchbay_toml.patch_doc) ->
+                   String.equal patch.id patch_id)
+                 enabled));
+    send =
+      (fun ~patch_id ~cable_ids ~happened_at ~outcome envelope ->
+        whole_pass (fun () ->
+            plan ~config ~happened_at ?outcome
+              ~via:(Walk_cables { patch_id; cable_ids })
+              ~subject_owner:Owner_in_backlog envelope)
+        |> Result.map (fun (pass, routed) ->
+               List.map
+                 (fun cable_id ->
+                   ( cable_id,
+                     walk_send_result ~patches:pass.patches ~patch_id routed
+                       cable_id ))
+                 cable_ids));
+  }
 
 let route_trigger ~config ?now ?goal_links ~subject_owner envelope =
   List.map fst (route ~config ?now ?goal_links ~subject_owner envelope)
@@ -1894,7 +2039,8 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
           | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
           | Patchbay_engine.Trigger_addon_act _
-          | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          | Patchbay_engine.Trigger_fusion_deliberate _
+          | Patchbay_engine.Trigger_patch_walk _ ->
               None
         in
         match List.find_map scheduler's pass.effects with
@@ -2197,11 +2343,18 @@ let drain_fusion_signals =
           emit_for_host ~config ~happened_at ~outcome:(Some outcome) envelope);
       Ok ())
 
+let drain_walk_signals =
+  coalesced_drain ~label:"walk end signals" (fun ~config ->
+      Patchbay_walk_host.publish_owed ~config ~exits:(walk_exits ~config);
+      Ok ())
+
 let offer_host_signals ~config =
   on_server_fiber ~label:"add-on completed signals" (fun () ->
       drain_addon_signals ~config);
   on_server_fiber ~label:"deliberation end signals" (fun () ->
-      drain_fusion_signals ~config)
+      drain_fusion_signals ~config);
+  on_server_fiber ~label:"walk end signals" (fun () ->
+      drain_walk_signals ~config)
 
 let recover_sources ~config =
   offer_task_sources ~config;

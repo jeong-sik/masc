@@ -48,6 +48,45 @@ a provider call or a successful answer.
 `AdoptedRead.previous_answer_late` assumes the new ticket differs from
 a previous ticket, independently of the displayed number.
 
+## An ask's result and the reader's window
+
+`AskReturn.unmarked_read_holds_no_result` joins one ask of
+[the writer](../../lib/librarian/librarian_writer.ml) to the window a
+reader samples around its read. The worker fiber passes its outcome to
+`Completion.resolve` inside a race with the ask's cancel. A sent result
+that wins the race goes into the mailbox, and the loop clears the
+published interval before it runs the event it took. The
+theorems cover an ask whose worker is out, or whose result waits in the
+mailbox, at or after the reader's first sample. An unmarked read then
+holds no take: the loop has not taken this ask's result inside it.
+
+`AskReturn.taken_result_is_resolved_and_marked` adds that a taken
+result is the one that `resolve` sent for the outcome this worker
+handed it, and that the read around the take is marked.
+`AskReturn.interrupt_is_never_taken` covers `Interrupt`: it puts
+nothing in the mailbox, so the loop takes no result of that ask.
+`AskReturn.interrupt_alone_marks_nothing` is a run in which a reserved
+exception ends the ask and the read around it carries no mark. The
+writer cancels an ask alone or to start another. When the cancel wins
+the race in `start`, the ticket leaves through `Detach`, the worker
+raises the cancellation it was sent, `resolve` answers `Interrupt`, and
+the race absorbs the exception while the writer goes on. Any other
+reserved exception fails the writer's switch. The writer then ends and
+stores its retirement, which is the mark a reader sees.
+
+`AskReturn.consume_must_close` is the run that a loop which left the
+interval published at the take would allow: a posted result runs inside
+a read that nothing marks. `AskReturn.returned_behind_an_event` is a
+reachable run with one earlier event in the mailbox, and
+`AskReturn.taken_from_an_earlier_post` starts from a result that
+already waited at the reader's first sample.
+
+That the take closes the window is an assumption about the loop. The
+theorems give no bound on when the loop takes a result. An ask whose
+cancel won the race, or whose writer shuts down, leaves through
+`Detach` with nothing taken, so these theorems claim no mark for it.
+The race drops a result that `resolve` sent after the cancel won.
+
 ## Safety and progress
 
 | Decision area | Checked claims |

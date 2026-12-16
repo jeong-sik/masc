@@ -158,3 +158,10 @@ Print Assumptions Composition.AdoptedRead.withheld_iff.
 Print Assumptions Composition.AdoptedRead.previous_answer_late.
 Print Assumptions Composition.AdoptedRead.same_length_other_row.
 Print Assumptions Composition.AdoptedRead.withheld_identity.
+Print Assumptions Composition.AskReturn.unmarked_read_holds_no_result.
+Print Assumptions Composition.AskReturn.taken_result_is_resolved_and_marked.
+Print Assumptions Composition.AskReturn.interrupt_is_never_taken.
+Print Assumptions Composition.AskReturn.interrupt_alone_marks_nothing.
+Print Assumptions Composition.AskReturn.consume_must_close.
+Print Assumptions Composition.AskReturn.returned_behind_an_event.
+Print Assumptions Composition.AskReturn.taken_from_an_earlier_post.

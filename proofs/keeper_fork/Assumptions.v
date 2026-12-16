@@ -127,3 +127,7 @@ Print Assumptions no_draft_delivery.
 Print Assumptions reply_never_proposed.
 Print Assumptions confirmed_reply_iff.
 Print Assumptions reply_refines_scoped.
+Print Assumptions parent_independent.
+Print Assumptions delivery_order_for_dialogue.
+Print Assumptions same_reader_same_destination.
+Print Assumptions blocked_handoff.

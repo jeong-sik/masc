@@ -669,3 +669,17 @@ let check_reply verified s = function
 | Unknown _ -> Check_step
 | Recover _ -> Check_step
 | Join _ -> Check_step
+
+(** val shares_destination :
+    ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1
+    conversation_key option -> bool **)
+
+let shares_destination eq_id a b =
+  match a with
+  | Some x ->
+    (match b with
+     | Some y -> same_conversation eq_id x y
+     | None -> false)
+  | None -> (match b with
+             | Some _ -> false
+             | None -> true)

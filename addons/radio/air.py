@@ -29,6 +29,7 @@ import threading
 import sqlite3
 import time
 
+import reserve_desk
 from inputs import Refusal
 from media_vault import MediaVault
 from editorial import Preview, awaiting_refresh, editorial_current
@@ -790,6 +791,8 @@ class AirEngine:
                 return False
             if payload.get("source") == "editorial":
                 return editorial_current(self, st, ch, sig["binding"], payload, now)
+            if payload.get("source") == "music":
+                return reserve_desk.current(self, ch, sig["binding"], payload, now)
             host, _, start, end = self.effective_host(ch, now, st.tz())
             if payload.get("source") == "wire":
                 return bool(host and host == payload["host"] and sig["binding"] == self._host_binding(host)
@@ -4438,6 +4441,11 @@ class AirEngine:
                 **({"excerpt_id": excerpt_id} if excerpt_id is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
+            if actor and track and not request_id:
+                if proposal := reserve_desk.origin(self, current, actor, track, at):
+                    if delivery != Delivery.SCRIPTED:
+                        raise ValueError("An offered recording requires a scripted introduction and independent review")
+                    copy["music_offer"] = proposal
             if previous := self.scripts.previous_exchange(actor, current.id, copy, at):
                 copy["repeat_of_ask_id"] = previous["ask_id"]
             elif delivery != Delivery.SCRIPTED and not report:

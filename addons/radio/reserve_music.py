@@ -15,9 +15,10 @@ from pathlib import Path
 import secrets
 from string import Formatter
 
+import reserve_desk
 from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, TIMED_REST_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
-                    TrackSource, plain, read_private_file, slug, speech_label, spoken)
+                    TrackSource, handle, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
 from station_breaks import Rotation, StationClip
 from voice import voice_stamp
@@ -41,6 +42,7 @@ class Policy:
     introductions: tuple[str, ...]
     credits: dict[str, Credit]
     before_panel: bool
+    curator: str | None
 
 
 def _unique(pairs):
@@ -56,7 +58,7 @@ def policy(home: Path) -> Policy | None:
     except FileNotFoundError:
         return None
     if (not isinstance(doc, dict)
-            or set(doc) - {"credits", "before_panel"} != {
+            or set(doc) - {"credits", "before_panel", "curator"} != {
                 "version", "channels", "after_seconds", "min_seconds", "introductions",
             }
             or type(doc.get("before_panel", False)) is not bool
@@ -86,7 +88,8 @@ def policy(home: Path) -> Policy | None:
             spoken(entry["note"], 180) if "note" in entry else "",
         )
     return Policy(frozenset(slug(c, "channel") for c in doc["channels"]),
-                  doc["after_seconds"], doc["min_seconds"], tuple(templates), credits, doc.get("before_panel", False))
+                  doc["after_seconds"], doc["min_seconds"], tuple(templates), credits, doc.get("before_panel", False),
+                  handle(doc["curator"]) if "curator" in doc else None)
 
 
 @dataclass(frozen=True)
@@ -293,14 +296,18 @@ class MusicReserve:
                          len(reviewed) - len(free), len(free) - len(long_enough),
                          len(long_enough) - len(playable))
 
-    def status(self, air, ch, now):
+    def status(self, air, ch, now, *, actor=None, include_desk=False):
         # A status read must never withdraw an introduction or reset preparation retries.
         plan = self._read_policy()
         if not plan or ch.id not in plan.channels or air.config.last_error:
             return None
         st = air.config.station
         day, _ = st.broadcast_day(now)
-        return self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds)
+        counts = self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds)
+        if include_desk and plan.curator and not counts["available"]:
+            if view := reserve_desk.view(air, ch, now, plan, actor):
+                counts["curation"] = view
+        return counts
 
     def _choose(self, air, channel, now, day, deadline):
         songs = self.inventory(air, channel, now, day, self.plan.min_seconds).fitting(now, deadline)
@@ -320,7 +327,15 @@ class MusicReserve:
             # intro immediately, even while synthesis is still throttled.
             if (prior := self.prepared.get(ch.id)) and prior.station_revision != st.revision:
                 self.prepared.pop(ch.id)
-            if ch.id not in plan.channels or now < self.retry.get(ch.id, 0):
+            if ch.id not in plan.channels:
+                continue
+            if plan.curator:
+                try:
+                    reserve_desk.request(air, ch, now, plan)
+                except Exception as exc:
+                    # A failed private delivery must not hold up ordinary playout.
+                    LOG.warning("Cannot request music for %s (%s)", ch.id, type(exc).__name__)
+            if now < self.retry.get(ch.id, 0):
                 continue
             opening = self._opening(air, ch, now)
             if opening is None:

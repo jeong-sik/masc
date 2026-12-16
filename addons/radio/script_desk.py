@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlsplit
 
 import airplay
+import reserve_desk
 from inputs import Refusal, fields
 from models import (
     AIR_TICK_SECONDS, AskState, Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
@@ -87,6 +88,7 @@ def _without_track(copy: dict) -> dict:
     # previous version. The thread and any invitation still belong to the host.
     story = {**copy, "track_id": None, "recording": None, "listen_for": None}
     story.pop("break_note", None)
+    story.pop("music_offer", None)
     story.pop("allow_station_music", None)
     return story
 
@@ -1100,6 +1102,9 @@ class ScriptDesk:
                     cue = None
                 copy.pop("allow_station_music", None)
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
+                copy.pop("music_offer", None)
+                if proposal := reserve_desk.origin(self.air, ch, row["author"], track, now):
+                    copy["music_offer"] = proposal
             elif replacement_track_id is not None:
                 raise ValueError("Only an editorial reselect decision can change the song")
             if cue is not None and not copy["track_id"]:
@@ -1329,6 +1334,8 @@ class ScriptDesk:
             if deadline is not None and now >= deadline:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
+            return "recording_changed"
+        if pending and "music_offer" in copy and not self.air.reserve._playable(self.air, [copy["track_id"]]):
             return "recording_changed"
         if pending and copy["track_id"] and self.played_recently(row["channel"], copy["track_id"], now):
             return self._repeat_reason()
@@ -1574,6 +1581,7 @@ class ScriptDesk:
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
             if (not actor or actor == row["author"] or (source and actor == source["author"])
+                    or actor == submitted.get("music_offer", {}).get("curator")
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
@@ -1619,6 +1627,7 @@ class ScriptDesk:
         copy.pop("self_review", None)
         copy.pop("excerpt_id", None)  # Verified separately. Never passed to the speech engine.
         copy.pop("panel_report", None)  # Kept with this revision for the invited panel.
+        copy.pop("music_offer", None)
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:

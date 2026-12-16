@@ -1,0 +1,302 @@
+"""Exercise the real radio clock, outbox, lane calls and private script desk."""
+import json
+from unittest.mock import patch
+
+from test_radio_reserve import ReserveStation
+from test_radio_addon import _kst_ts
+from air import AirEngine
+from models import PlaybackMode, SignalKind, TrackSource
+from patchbay_signal import delivery_body, event_id
+from search import TrackSearcher
+from store import RadioStore
+from worker import RadioWorker, deliver_signal
+
+
+class Curation(ReserveStation):
+    def setUp(self):
+        super().setUp()
+        self.station = self.home / "station.toml"
+        self.station.write_text(self.station.read_text().replace(
+            "[participants]", '[participants]\nnewsroom = ["curator", "editor"]',
+        ).replace("[station]", "[station]\nprefer_auto_sources = true\nsong_cooldown_hours = 30"))
+        self.config.reload_strict()
+        self.air.wired_outputs = {*self.air.wired_outputs, "desk-curator"}
+        self.configure(curator="curator")
+        self.reel()
+        self.connect()
+
+    def connect(self):
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.worker = RadioWorker(self.store, self.config, search, self.air)
+
+    async def call(self, actor, tool, *, rejected=False, grant=None, **args):
+        envelope = {"tool": tool, "arguments": args, "caller": {"kind": "keeper", "name": actor}}
+        if grant:
+            envelope["webhook_event_id"] = args["webhook_event_id"] = grant
+        reply = await self.worker.call("lane_call", envelope)
+        self.assertEqual(reply["isError"], rejected, reply)
+        return reply["structuredContent"]
+
+    def signals(self):
+        return [dict(row) for row in self.store.db.execute(
+            "SELECT * FROM signals WHERE json_extract(payload_json,'$.source')='music' ORDER BY rowid"
+        )]
+
+    async def deliver(self, signal, binding, reason):
+        receipt = event_id("radio", binding, signal["id"])
+        with patch("worker.deliver", return_value=(receipt, False)) as send:
+            await deliver_signal(self.air, self.home, 0, "radio", signal)
+            send.assert_awaited_once()
+        args = send.await_args
+        self.assertEqual(args.args[3], binding)
+        body = json.loads(delivery_body(*args.args[4:6], context=args.kwargs["context"], script_ref=None))
+        self.assertEqual(body["payload"], {"kind": SignalKind.NEWSROOM_BRIEF, "reason": reason, "channel": "main"})
+        self.assertFalse(self.store.signal_pending(signal["id"]))
+
+    async def ask(self):
+        await self.air.tick()
+        await self.prepare()
+        need, = self.signals()
+        await self.deliver(need, "desk-curator", "reserve_needed")
+        status = await self.reserve_status("curator")
+        self.assertEqual(status["available"], 0)
+        return {"action": "offer_music", "channel": "main", "edition": status["curation"]["edition"],
+                "track_id": self.track["id"], "body": "편성실 전용 기록"}
+
+    async def test_suggestion_review_first_play_and_later_reserve(self):
+        args = await self.ask()
+        results = await self.call("curator", "radio_search", channel="main", query="먼 바다", source="catalog")
+        choice, = results["tracks"]
+        self.assertIn("youtube", choice["auto_sources"])
+        self.assertEqual(choice["id"], args["track_id"])
+        await self.call("curator", "radio_newsroom", **args)
+        _, offer = self.signals()
+        await self.deliver(offer, "mic-host-a", "reserve_offer")
+        decision = (await self.reserve_status(discussion=True))["curation"]
+        self.assertEqual(decision["offer"]["note"], args["body"])
+        self.assertNotIn("curation", await self.reserve_status("editor"))
+        self.assertNotIn(args["body"], json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+        self.assertIsNone(self.store.next_queued())
+        intro = {"channel": "main", "consent": True, "text": "파도 소리에 귀 기울여 보세요. {song}",
+                 "track_id": decision["offer"]["recording"]["id"]}
+        await self.call("host-a", "radio_speak", delivery="ad_lib", rejected=True, **intro)
+        draft = await self.call("host-a", "radio_speak", delivery="scripted", **intro)
+        signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
+        grant = event_id("radio", signal["binding"], signal["id"])
+        self.assertIsNone(self.store.next_queued())
+        self.assertNotIn("curation", await self.reserve_status())
+        review = {"grant": grant, "decision": "approve", "script_id": draft["script_id"], "revision": 1}
+        for actor in ("curator", "host-a"):
+            await self.call(actor, "radio_script_review", rejected=True, **review)
+        await self.call("editor", "radio_script_review", **review)
+        first = await self.boundary()
+        self.assertEqual(first["speaker"], "host-a")
+        self.assertNotIn(args["body"], first["text"])
+        song = await self.boundary()
+        self.assertEqual(song["track_id"], args["track_id"])
+        await self.prepare()
+        # A new assignment while the song is still playing, before any bumper.
+        self.assertEqual(len(self.signals()), 3)
+        renewal = (await self.reserve_status("curator"))["curation"]["edition"]
+        self.assertNotEqual(renewal, args["edition"])
+        await self.call("curator", "radio_newsroom", rejected=True, **{**args, "edition": renewal})
+        await self.boundary()
+        self.assertEqual((await self.reserve_status())["reviewed_and_aired"], 0)
+        self.now += 86400
+        await self.air.tick()
+        self.assertEqual((await self.reserve_status())["held"], 1)
+        self.now += 86400
+        await self.air.tick()
+        self.assertEqual((await self.reserve_status())["available"], 1)
+        total = len(self.signals())
+        for _ in range(2):
+            await self.boundary()
+        await self.prepare()
+        self.assertEqual(len(self.signals()), total)
+        self.assertEqual((await self.boundary())["speaker"], "station")
+        self.assertEqual((await self.boundary())["track_id"], args["track_id"])
+
+    async def test_one_delivery_per_role_survives_bumpers_and_restart(self):
+        args = await self.ask()
+        for _ in range(3):
+            await self.boundary()
+            await self.prepare()
+        self.assertEqual(len(self.signals()), 1)
+        first = await self.call("curator", "radio_newsroom", **args)
+        self.assertEqual(first, await self.call("curator", "radio_newsroom", **args))
+        await self.call("curator", "radio_newsroom", rejected=True, **{**args, "body": "바뀐 제안"})
+        _, offer = self.signals()
+        await self.deliver(offer, "mic-host-a", "reserve_offer")
+        outputs = self.air.wired_outputs
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.home / "state")
+        self.addCleanup(self.store.close)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now, wired_outputs=outputs)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.connect()
+        self.reel()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        await self.prepare()
+        self.assertEqual(len(self.signals()), 2)
+        self.assertFalse(any(self.store.signal_pending(s["id"]) for s in self.signals()))
+        self.assertEqual((await self.reserve_status())["curation"]["offer"]["note"], args["body"])
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_only_named_curator_can_offer_a_current_eligible_external_recording(self):
+        args = await self.ask()
+        for actor in ("host-a", "editor", "guest-c"):
+            await self.call(actor, "radio_newsroom", rejected=True, **args)
+        for change in ({"edition": "stale"}, {"channel": "cinema"}, {"track_id": "missing"},
+                       {"air_now": True}, {"body": ""}, {"body": "한 줄\n두 줄"}):
+            await self.call("curator", "radio_newsroom", rejected=True, **{**args, **change})
+        for source, track_id, seconds in ((TrackSource.YOUTUBE, "ABCDEFGHIJL", 179),
+                                          (TrackSource.APPLE_MUSIC, "apple:123456789", 210)):
+            self.store.upsert_track(track_id=track_id, source=source, artist="강", title="물", seconds=seconds)
+            await self.call("curator", "radio_newsroom", rejected=True, **{**args, "track_id": track_id})
+        self.assertEqual(len(self.signals()), 1)
+        self.assertIsNone((await self.reserve_status())["curation"]["offer"])
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_no_offer_across_midnight_and_no_request_without_room_for_the_minimum(self):
+        self.now = _kst_ts(23, 56)
+        args = await self.ask()
+        self.store.upsert_track(track_id="ABCDEFGHIJM", source=TrackSource.YOUTUBE,
+                                artist="강", title="물", seconds=240)
+        await self.call("curator", "radio_newsroom", rejected=True, **{**args, "track_id": "ABCDEFGHIJM"})
+        self.now += 86400 + 60
+        await self.air.tick()
+        await self.prepare()
+        self.assertEqual(len(self.signals()), 1)
+        self.assertNotIn("curation", await self.reserve_status())
+
+    async def test_no_automatic_fallback_route_for_the_curator_or_presenter(self):
+        await self.air.tick()
+        self.configure()
+        await self.prepare()
+        for curator in (None, "", "not-on-roster", "guest-c", "host-a"):
+            self.configure(curator=curator)
+            await self.prepare()
+        self.configure(curator="curator")
+        outputs = self.air.wired_outputs
+        for missing in ("desk-curator", "mic-host-a", "script_review", "script-host-a"):
+            self.air.wired_outputs = (outputs | {"cue"}) - {missing}
+            await self.prepare()
+        self.assertFalse(self.signals())
+        self.air.wired_outputs = outputs
+        self.store.set_mode(PlaybackMode.REHEARSAL, now=self.now)
+        await self.prepare()
+        self.assertFalse(self.signals())
+
+    async def test_received_assignment_expires_when_another_keeper_takes_the_desk(self):
+        args = await self.ask()
+        self.configure(curator="editor")
+        self.air.wired_outputs.add("desk-editor")
+        await self.call("curator", "radio_newsroom", rejected=True, **args)
+        await self.call("editor", "radio_newsroom", rejected=True, **args)
+        await self.prepare()
+        self.assertNotIn("curation", await self.reserve_status("curator"))
+        self.assertNotEqual(args["edition"], (await self.reserve_status("editor"))["curation"]["edition"])
+        await self.deliver(self.signals()[-1], "desk-editor", "reserve_needed")
+
+    async def test_mic_rechecks_the_exact_recording_and_an_unavailable_upload(self):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        _, offer = self.signals()
+        self.store.upsert_track(track_id=args["track_id"], source=TrackSource.YOUTUBE,
+                                artist="하늘", title="바뀐 제목", seconds=self.track["seconds"])
+        self.assertFalse(self.air.receipt_current(offer))
+        self.assertNotIn("curation", await self.reserve_status())
+        await self.call("host-a", "radio_speak", rejected=True, channel="main", consent=True, delivery="scripted",
+                        text="이어서 {song}", track_id=args["track_id"])
+        self.store.upsert_track(track_id=args["track_id"], source=TrackSource.YOUTUBE,
+                                artist="하늘", title=self.track["title"], seconds=self.track["seconds"])
+        self.assertTrue(self.air.receipt_current(offer))
+        self.station.write_text(self.station.read_text().replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1))
+        self.config.reload_strict()
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.home, 0, "radio", offer)
+            send.assert_not_awaited()
+        self.assertFalse(self.store.signal_pending(offer["id"]))
+        self.assertNotIn("curation", await self.reserve_status())
+
+    async def test_listener_request_withdraws_unsent_offer_and_keeps_the_floor(self):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        offer = self.signals()[-1]
+        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.home, 0, "radio", offer)
+            send.assert_not_awaited()
+        self.assertNotIn("curation", await self.reserve_status())
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+        await self.prepare()
+        self.assertFalse(self.store.signal_pending(offer["id"]))
+
+    async def test_signal_does_not_interrupt_a_panel_or_cross_a_programme_boundary(self):
+        await self.air.tick()
+        await self.prepare()
+        need, = self.signals()
+        await self.air.speak(actor="host-a", text="어떤 소리가 들렸죠?", consent=True, ask_guest="guest-c")
+        self.assertFalse(self.air.receipt_current(need))
+        await self.prepare()
+        self.assertNotIn("curation", await self.reserve_status())
+        self.assertEqual(len(self.signals()), 1)
+        self.now += 86400
+        await self.air.tick()
+        self.assertFalse(self.air.receipt_current(need))
+
+    async def test_editor_cannot_queue_an_offer_whose_only_source_was_withdrawn(self):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        draft = await self.call("host-a", "radio_speak", delivery="scripted", channel="main", consent=True,
+                                text="이어서 {song}", track_id=args["track_id"])
+        signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
+        self.station.write_text(self.station.read_text().replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1))
+        self.config.reload_strict()
+        await self.call("editor", "radio_script_review", rejected=True, decision="approve", revision=1,
+                        grant=event_id("radio", signal["binding"], signal["id"]), script_id=draft["script_id"])
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_host_can_ignore_an_offer_and_the_next_track_starts_a_fresh_edition(self):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        other = self.store.upsert_track(track_id="ZBCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                        artist="바다", title="먼 하늘", seconds=231)
+        await self.call("host-a", "radio_speak", channel="main", text="다른 곡도 들어 볼까요? {song}",
+                        delivery="ad_lib", consent=True, track_id=other["id"])
+        self.assertNotIn("curation", await self.reserve_status())
+        await self.boundary()
+        self.assertEqual((await self.boundary())["track_id"], other["id"])
+        self.assertFalse(self.air.receipt_current(self.signals()[-1]))
+        await self.prepare()
+        self.assertNotEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
+        await self.call("curator", "radio_newsroom", rejected=True, **args)
+
+    async def test_removing_the_curator_withdraws_unsent_cues_but_keeps_the_reserve(self):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        offer = self.signals()[-1]
+        self.configure()
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.home, 0, "radio", offer)
+            send.assert_not_awaited()
+        self.assertFalse(self.store.signal_pending(offer["id"]))
+        self.assertNotIn("curation", await self.reserve_status())
+        self.assertEqual((await self.reserve_status())["available"], 0)
+
+    async def test_desk_failure_does_not_prevent_a_previously_reviewed_reserve(self):
+        self.air.breaks = None
+        await self.history()
+        self.now += 86400
+        await self.air.tick()
+        self.configure(curator="curator")
+        for _ in range(2):
+            await self.boundary()
+        with patch("reserve_desk.request", side_effect=OSError), self.assertLogs("radio.reserve", "WARNING"):
+            await self.prepare()
+        self.assertEqual((await self.boundary())["speaker"], "station")
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])

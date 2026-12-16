@@ -12,6 +12,7 @@ import stat
 
 from protocol import webhook_event_id as event_id
 from models import SignalKind
+from reserve_desk import Reason as MusicReason
 
 BINDING_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -82,7 +83,8 @@ def delivery_body(delivery_id: str, kind: str, *, context: dict | None, script_r
         # signed bytes unchanged and describe the fill only on the new reminder.
         if (reason in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
                        "calendar_review", "news_review", "news_unavailable")
-                or (kind == SignalKind.NEWSROOM_BRIEF and reason == "music_research")
+                or (kind == SignalKind.NEWSROOM_BRIEF
+                    and reason in ("music_research", MusicReason.NEEDED, MusicReason.OFFER))
                 or (kind == SignalKind.BREAK_REMINDER and reason == "station_fill")):
             payload["reason"] = reason
         if (kind == SignalKind.BREAK_REMINDER and reason == "station_fill"

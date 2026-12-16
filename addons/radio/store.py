@@ -536,6 +536,16 @@ BEGIN
         OLD.breaks_delivered, OLD.missed_breaks, OLD.last_checkin_at, OLD.created_at, OLD.updated_at);
 END;
 
+-- Off-air suggestions. An offer neither reserves a recording nor grants consent.
+CREATE TABLE IF NOT EXISTS radio_music_offers (
+    edition TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    curator TEXT NOT NULL,
+    host TEXT NOT NULL,
+    recording_json TEXT NOT NULL,
+    note TEXT NOT NULL,
+    offered_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,

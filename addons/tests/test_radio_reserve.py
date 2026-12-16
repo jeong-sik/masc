@@ -18,7 +18,7 @@ from store import RadioStore
 from worker import RadioWorker
 
 
-class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
+class ReserveStation(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -94,6 +94,8 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(reply.get("isError"), reply)
         return reply["structuredContent"]["channel"].get("music_reserve")
 
+
+class EmergencyMusic(ReserveStation):
     async def test_reserve_report_matches_the_clock_and_is_private(self):
         self.assertIsNone(await self.reserve_status())
         await self.history()

@@ -1310,6 +1310,24 @@ reservations and station masters), minimum duration and playback sources
 in that order. The resulting `available` count precedes the separate check
 that the song and its new introduction fit the next opening.
 
+To invite a music curator when the supply runs out, optionally add
+`"curator": "music-editor"` to this file. Use the handle of a member of
+`participants.newsroom`. Wire dedicated desk and mic outputs and the usual
+`script_review` and script return outputs. The reviewer must be independent
+of both the curator and the presenter. This is off by default. Removing
+`curator` withdraws outstanding cues and leaves the ordinary reserve enabled.
+
+An empty reserve can signal `reserve_needed` during the current song, without
+waiting for a run of announcements. Repeated spots and restarts do not renew
+the same invitation. The curator checks `radio_status.channel.music_reserve.curation`
+and `radio_search`, then may send a single private suggestion with
+`radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`.
+Use the current edition and give one line of context. The presenter reads
+`curation.offer` on `reserve_offer` and decides whether to write a scripted
+introduction. The suggestion books no airtime and carries no consent. It can
+qualify for the reserve only after independent review, a complete airing,
+a new broadcast day and the applicable rotation interval.
+
 Include `{artist}` and `{title}` in every template. Optional `{month}` and
 `{day}` refer to the past airing. The optional `credits` object maps a
 catalog track ID to `{"match":"Artist - Title","artist":"Spoken artist","title":"Spoken title","note":"Listen for the bass."}`.

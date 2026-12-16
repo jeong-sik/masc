@@ -1578,6 +1578,18 @@ bpm = 76
   카탈로그 ID별로 한 번씩 세고, 반복 제한·예약·방송국 원곡(`held`), 길이 미달(`too_short`),
   재생 경로 부족(`unavailable_source`) 순으로 제외합니다. 남은 곡(`available`) 중에서
   곡과 새 소개가 다음 편성 전에 끝나는지 송출 시점에 다시 확인합니다.
+- 예비곡이 소진됐을 때 새 선곡을 요청하려면 같은 파일에 `"curator": "music-editor"`를
+  추가합니다. 실제 값은 `participants.newsroom`에 등록된 Keeper 핸들로 바꾸세요.
+  `desk-*`, `mic-*` 전용 출력과 `script_review`, `script-*`가 연결되어야 합니다.
+  원고 검수는 진행자와 편성 담당 양쪽과 다른 Keeper가 맡습니다.
+  해당 채널에서 현재 곡이 나가는 동안에도 요청할 수 있으며 같은 회차의 같은 곡 뒤에는
+  안내가 반복돼도 재호출하지 않습니다. 설정을 빼면 새 요청과 미전달 제안이 중단됩니다.
+- 편성 담당은 `reserve_needed`를 받으면 `radio_status`의 `channel.music_reserve.curation.edition`으로
+  `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`에
+  검색한 곡과 비공개 사유 한 줄을 보냅니다. 진행자는 `reserve_offer`를 받은 뒤
+  `curation.offer`를 읽고 직접 판단합니다. 선택하면 평소처럼 원고를 써서 검수를 받습니다.
+  제안은 예약이나 방송 동의를 대신하지 않습니다. 승인 후 소개와 곡을 완주하고 방송일이 바뀌어
+  반복 제한까지 풀려야 예비곡이 될 수 있습니다.
 - `introductions`는 방송국이 직접 쓰는 소개입니다. 곡명과 가수는 필수이며 월·일은 이전 송출 날짜입니다.
   원래 DJ의 음성과 청취자의 사연을 재사용하지 않습니다. 방송국이 이번에 만든 소개와 선곡을 붙여 내보내며
   원래 진행자는 곡이 나가는 동안 다음 멘트를 준비합니다. 선곡표에는 방송국 이름으로 남습니다.

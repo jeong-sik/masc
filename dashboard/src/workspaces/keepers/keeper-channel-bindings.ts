@@ -62,7 +62,7 @@ export const KEEPER_CHANNEL_BINDINGS_KEY = 'keepers:channel-bindings'
  * that announcement under `gate` and `connectors`; this read does not listen there, because `gate` carries
  * every Keeper's queue and approval changes too, and each of those would ask the server again.
  */
-const CONNECTOR_TOPICS = ['gate_connector_changed'] as const
+export const CONNECTOR_TOPICS = ['gate_connector_changed'] as const
 
 const SIGNED_OUT = 'signed_out'
 

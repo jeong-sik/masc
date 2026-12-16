@@ -55,10 +55,19 @@ Socket Mode 를 켜기 때문에 이 앱이 이벤트를 받는 데는 공개 �
 
 ## 3. Keeper 에 붙이기
 
-1. 1번과 같은 화면의 「3. 연결된 Keeper 관리 → + Keeper 전용 Slack 봇 추가」에서 Keeper 를 고르고 두 토큰을 넣는다.
-2. 저장하면 재시작 없이 붙는다.
+Admin 만 할 수 있다.
 
-이 화면은 `<base>/.masc/connectors/slack/apps/<keeper>.toml` 파일(권한 600)을 쓴다. 파일을 직접 써도 된다.
+1. 대시보드에서 그 Keeper 의 설정 탭(`#/keepers/<keeper>/config?section=slack-bot`)을 연다.
+   Operator Keeper 는 「메신저 연결」 카드 안에, Person Keeper 는 「Slack 전용 봇」 카드에 칸이 있다.
+2. 「전용 봇 등록」을 누르고 두 토큰을 넣는다.
+3. 저장하면 재시작 없이 붙는다.
+
+「공용 봇 채널·DM 연결을 같이 풀기」는 켜 둔다.
+공용 앱의 채널 묶기나 워크스페이스 DM 묶기가 이 Keeper 를 가리키고 있으면 전용 앱이 켜지지 않는다.
+이미 붙인 뒤 그렇게 됐으면 같은 칸의 「겹치는 공용 연결 해제」를 누른다.
+
+이 칸은 `<base>/.masc/connectors/slack/apps/<keeper>.toml` 파일(권한 600)을 쓴다. 파일을 직접 써도 된다.
+설정 → 커넥터 → Slack 과 런타임 → 도구 탭은 전용 앱 목록을 보여 주기만 한다.
 
 ```toml
 app_token = "xapp-..."

@@ -6,6 +6,7 @@ import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { fetchGateConnectorsGql } from '../../api/gate-connectors-read'
 import { resourceCache } from '../../core/resource-cache'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperConfigTab } from './keeper-config-tab'
@@ -14,6 +15,12 @@ import { KeeperMessengerCard } from './keeper-messenger-card'
 vi.mock(import('../../core/relay-environment'), async (importOriginal) => ({
   ...(await importOriginal()),
   fetchRelayQuery: vi.fn(),
+}))
+
+// The Admin-only Slack bot section reads the full connector list.
+vi.mock(import('../../api/gate-connectors-read'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchGateConnectorsGql: vi.fn(),
 }))
 
 type TargetRow = { readonly kind: string; readonly keeperName: string }
@@ -66,6 +73,7 @@ describe('KeeperMessengerCard', () => {
     resetAuthStateForTests()
     resourceCache.clearAll()
     vi.mocked(fetchRelayQuery).mockReset()
+    vi.mocked(fetchGateConnectorsGql).mockReset().mockResolvedValue(ok([]))
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
   })
 
@@ -130,6 +138,7 @@ describe('KeeperMessengerCard', () => {
 
     expect(within(card).getByRole('link', { name: '외부 연결 열기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sangsu')
+    expect(within(card).getByTestId('keeper-slack-bot-section')).toBeTruthy()
 
     // Re-mounting within cache TTL reuses the cached bindings with zero duplicate requests.
     view.unmount()
@@ -198,6 +207,8 @@ describe('KeeperMessengerCard', () => {
     expect(within(card).queryByRole('link', { name: '메신저 연결하러 가기 →' })).toBeNull()
     expect(within(card).getByRole('link', { name: '커넥터 상태 보기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sol')
+    expect(within(card).queryByTestId('keeper-slack-bot-section')).toBeNull()
+    expect(vi.mocked(fetchGateConnectorsGql)).not.toHaveBeenCalled()
   })
 
   it('retains last successful bindings alongside a warning notice when a manual refresh fails', async () => {

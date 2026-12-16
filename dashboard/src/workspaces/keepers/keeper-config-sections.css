@@ -200,6 +200,50 @@
   padding-top: var(--sp-1);
 }
 
+.kp-slack-bot,
+.kp-slack-bot-app,
+.kp-slack-bot-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kp-slack-bot {
+  gap: var(--sp-2);
+}
+
+/* Inside the messenger card the section follows the connector list. */
+.kp-slack-bot:not(:first-child) {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+}
+
+.kp-slack-bot h4 {
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.kp-slack-bot p {
+  margin: 0;
+}
+
+.kp-slack-bot-form label {
+  font-size: var(--fs-12);
+}
+
+.kp-slack-bot-steps {
+  margin: 0;
+  padding-left: var(--sp-4);
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+
+.kp-slack-bot-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
 .kp-config-connections :is(.ap-disclosure-trigger, .ap-disclosure-body) {
   padding-inline: var(--sp-2);
 }

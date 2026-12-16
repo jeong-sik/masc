@@ -1,8 +1,9 @@
 // Full 3-step Slack connector section for Settings → 외부 연결.
 // Step 1: Connection status + Manifest copy + 3-step setup guide
 // Step 2: Live trigger policy editor (ConnectorPolicyEditor)
-// Step 3: Dedicated keeper bots (hot-reload CRUD + rows_remain 1-click overlap resolution),
-//         shared bot channel/DM bindings (with channel name directory picker), and audit log.
+// Step 3: Each Keeper's own bot as a read-only list (each Keeper's config tab registers,
+//         replaces and removes it), shared bot channel/DM bindings (with channel name
+//         directory picker), and audit log.
 
 import {
   configInvalidReason as slackConfigInvalidReason, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
@@ -21,8 +22,6 @@ import type {
   GateConnectorBinding,
   GateConnectorDirectMessagesRow,
   GateConnectorRow,
-  SlackAppPhase,
-  SlackAppRow,
 } from '../../api/schemas/gate-connectors'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -30,11 +29,13 @@ import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
-import { bindRequestBody, unbindRequestBody } from '../runtime/connector-bindings'
+import { bindRequestBody, SLACK_UNBIND_PATH, unbindRequestBody } from '../runtime/connector-bindings'
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
-import { slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
-import { slackAppMeta } from '../runtime/slack-app-meta'
+import { isValidSlackToken, slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
+import { MANIFEST_COPY_NOTICE_MS, SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
+import { liveRemainingOverlap, slackAppMeta, slackAppPhaseView } from '../runtime/slack-app-meta'
+import { keeperSlackBotPath } from '../../routes/paths'
 import {
   useConnectorAudit,
   useConnectorNameDirectory,
@@ -43,93 +44,11 @@ import {
   type ConnectorSectionProps,
 } from './connectors-shared'
 
-export const SLACK_AGENT_MANIFEST_JSON = JSON.stringify(
-  {
-    display_information: { name: 'MASC Keeper' },
-    features: {
-      agent_view: {
-        agent_description: 'MASC Keeper agent',
-        suggested_prompts: [
-          { title: '현재 상태 요약', message: '지금 진행 중인 작업을 요약해줘' },
-        ],
-      },
-      app_home: {
-        home_tab_enabled: false,
-        messages_tab_enabled: true,
-        messages_tab_read_only_enabled: false,
-        agent_tasks_enabled: true,
-      },
-      bot_user: { display_name: 'masc-keeper', always_online: true },
-    },
-    oauth_config: {
-      scopes: {
-        bot: [
-          'assistant:write',
-          'chat:write',
-          'app_mentions:read',
-          'im:history',
-          'im:read',
-          'channels:history',
-          'channels:read',
-          'groups:history',
-          'groups:read',
-          'reactions:read',
-          'reactions:write',
-          'users:read',
-          'files:read',
-          'files:write',
-        ],
-      },
-    },
-    settings: {
-      socket_mode_enabled: true,
-      interactivity: { is_enabled: true },
-      event_subscriptions: {
-        bot_events: [
-          'app_mention',
-          'message.im',
-          'message.channels',
-          'message.groups',
-          'reaction_added',
-          'agent_session_stopped',
-          'app_home_opened',
-          'app_context_changed',
-          'agent_session_title_changed',
-        ],
-      },
-    },
-  },
-  null,
-  2,
-)
-
 type PillTone = 'ok' | 'warn' | 'bad' | 'info' | 'brass' | null
 type SlackSubTab = 'apps' | 'shared' | 'audit'
 type SlackBindKind = 'channel' | 'direct_messages'
 type CopyState = 'idle' | 'copied' | 'failed'
 type FeedbackBanner = { readonly kind: 'ok' | 'err'; readonly text: string }
-
-interface PhaseView {
-  readonly label: string
-  readonly tone: PillTone
-  readonly warnRow: boolean
-}
-
-const SLACK_APP_PHASE_VIEW: Readonly<Record<SlackAppPhase, PhaseView>> = {
-  not_configured: { label: '미설정', tone: null, warnRow: false },
-  verifying: { label: '확인 중', tone: 'warn', warnRow: false },
-  open: { label: '재연결 중', tone: 'warn', warnRow: true },
-  closed: { label: '닫힘', tone: 'bad', warnRow: true },
-  rows_remain: { label: '공용 봇과 겹침', tone: 'warn', warnRow: true },
-  refused: { label: '거절됨', tone: 'bad', warnRow: true },
-}
-
-function slackAppPhaseView(app: SlackAppRow): PhaseView {
-  if (app.phase === 'open' && app.connected) {
-    return { label: '연결됨', tone: 'ok', warnRow: false }
-  }
-  return SLACK_APP_PHASE_VIEW[app.phase]
-}
 
 export { isSlackDisabled, slackConfigInvalidReason }
 
@@ -197,10 +116,6 @@ function formatAuditTimestamp(timestamp: string): string {
   return formatted === '미보고' ? timestamp : formatted
 }
 
-function isValidSlackToken(value: string, prefix: 'xapp-' | 'xoxb-'): boolean {
-  return value.startsWith(prefix) && value.length > prefix.length && /^[\x21-\x7e]+$/.test(value)
-}
-
 const SUBTAB_STACK_STYLE = {
   display: 'flex',
   flexDirection: 'column',
@@ -211,18 +126,6 @@ const FORM_SUBMIT_ROW_STYLE = {
   display: 'flex',
   justifyContent: 'flex-end',
   gap: 'var(--sp-2)',
-} as const
-
-const CHECKBOX_LABEL_STYLE = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '6px',
-  cursor: 'pointer',
-  fontWeight: 400,
-} as const
-
-const FIELD_ALIGN_END_STYLE = {
-  justifyContent: 'flex-end',
 } as const
 
 export function SlackConnectorSection({
@@ -268,18 +171,6 @@ export function SlackConnectorSection({
   // The switch itself: off or unreadable. A startup rejection leaves it on.
   const configDisabledFlag = row.gateway?.enabled === false
 
-  // Dedicated app form & row action states
-  const [appKeeper, setAppKeeper] = useState(normalizedPreselected)
-  const [customAppKeeper, setCustomAppKeeper] = useState(false)
-  const [appToken, setAppToken] = useState('')
-  const [botToken, setBotToken] = useState('')
-  const [unbindShared, setUnbindShared] = useState(true)
-  const [appSubmitting, setAppSubmitting] = useState(false)
-  const [confirmDeleteKeeper, setConfirmDeleteKeeper] = useState<string | null>(null)
-  const [deletingKeeper, setDeletingKeeper] = useState<string | null>(null)
-  const [resolvingOverlapKeeper, setResolvingOverlapKeeper] = useState<string | null>(null)
-  const [appFeedback, setAppFeedback] = useState<FeedbackBanner | null>(null)
-
   // Shared binding form & row action states
   const [bindKind, setBindKind] = useState<SlackBindKind>('channel')
   const [bindTargetId, setBindTargetId] = useState('')
@@ -316,14 +207,6 @@ export function SlackConnectorSection({
     return map
   }, [channelDirectory.mappings])
 
-  const dedicatedKeeperSet = useMemo(() => {
-    const set = new Set<string>()
-    for (const app of keeperApps) {
-      if (app.keeper_name) set.add(app.keeper_name)
-    }
-    return set
-  }, [keeperApps])
-
   const availableKeepers = useMemo(() => {
     const names = new Set<string>()
     for (const name of keeperNames) {
@@ -351,7 +234,6 @@ export function SlackConnectorSection({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastEpochRef = useRef(epoch)
   const lastPreselectedRef = useRef(normalizedPreselected)
-  const appFormRef = useRef<HTMLFormElement | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -376,8 +258,6 @@ export function SlackConnectorSection({
     lastEpochRef.current = epoch
     if (canAdmin && !epochChanged) return
     if (epochChanged) {
-      setAppKeeper(normalizedPreselected)
-      setCustomAppKeeper(false)
       setBindKeeper(normalizedPreselected)
       setCustomBindKeeper(false)
       setBindTargetId('')
@@ -391,16 +271,8 @@ export function SlackConnectorSection({
     setToggleBusy(false)
     setConfirmDisableSlack(false)
     setToggleError(null)
-    setAppToken('')
-    setBotToken('')
-    setUnbindShared(true)
     mutationSeqRef.current += 1
     inFlightRef.current = false
-    setAppSubmitting(false)
-    setConfirmDeleteKeeper(null)
-    setDeletingKeeper(null)
-    setResolvingOverlapKeeper(null)
-    setAppFeedback(null)
     setBindSubmitting(false)
     setUnbindingKey(null)
     setSharedFeedback(null)
@@ -430,32 +302,12 @@ export function SlackConnectorSection({
     if (lastPreselectedRef.current === normalizedPreselected) return
     lastPreselectedRef.current = normalizedPreselected
     if (!normalizedPreselected) return
-    setAppToken('')
-    setBotToken('')
-    setAppKeeper(normalizedPreselected)
-    setCustomAppKeeper(false)
     setBindKeeper(normalizedPreselected)
     setCustomBindKeeper(false)
   }, [normalizedPreselected])
 
-  const selectAppKeeperTarget = (nextKeeper: string, nextCustom?: boolean) => {
-    if (nextKeeper !== appKeeper) {
-      setAppToken('')
-      setBotToken('')
-    }
-    setAppKeeper(nextKeeper)
-    if (nextCustom !== undefined) {
-      setCustomAppKeeper(nextCustom)
-    }
-  }
-
-  // Secret hygiene: clear entered raw tokens whenever leaving the dedicated app tab.
+  // Secret hygiene: clear entered shared tokens whenever leaving the shared bot tab.
   const handleSwitchTab = (nextTab: SlackSubTab) => {
-    if (nextTab !== 'apps') {
-      setAppToken('')
-      setBotToken('')
-      setConfirmDeleteKeeper(null)
-    }
     if (nextTab !== 'shared') {
       setSharedAppToken('')
       setSharedBotToken('')
@@ -463,29 +315,6 @@ export function SlackConnectorSection({
       setConfirmDeleteSharedCred(false)
     }
     setActiveTab(nextTab)
-  }
-
-  // Cross-reference boot-time `rows_remain` lists against live bindings/DM stores so already
-  // unbound rows are neither displayed as still remaining nor re-dispatched (avoiding 404 aborts).
-  const liveRemainingOverlap = (app: SlackAppRow): {
-    readonly channels: readonly string[]
-    readonly directMessages: readonly string[]
-  } => {
-    const owner = app.keeper_name
-    if (!owner) {
-      return { channels: app.remaining_channels, directMessages: app.remaining_direct_messages }
-    }
-    const channels = row.bindings.kind === 'read'
-      ? app.remaining_channels.filter((chId) =>
-          channelRows.some((b) => b.channel_id === chId && b.keeper_name === owner),
-        )
-      : app.remaining_channels
-    const directMessages = row.directMessages?.rows.kind === 'read'
-      ? app.remaining_direct_messages.filter((teamId) =>
-          dmRows.some((d) => d.team_id === teamId && d.keeper_name === owner),
-        )
-      : app.remaining_direct_messages
-    return { channels, directMessages }
   }
 
   const handleCopyManifest = () => {
@@ -502,7 +331,7 @@ export function SlackConnectorSection({
         copyTimerRef.current = null
         if (!mountedRef.current) return
         setCopyState('idle')
-      }, 2000)
+      }, MANIFEST_COPY_NOTICE_MS)
     })
   }
 
@@ -559,210 +388,14 @@ export function SlackConnectorSection({
     }
   }
 
-  const anyBusy =
-    appSubmitting
-    || deletingKeeper !== null
-    || resolvingOverlapKeeper !== null
-    || bindSubmitting
-    || unbindingKey !== null
-  const appBusy = anyBusy
-  const sharedBusy = anyBusy
+  const sharedBusy = bindSubmitting || unbindingKey !== null
 
-  const effectiveAppKeeper =
-    availableKeepers.length > 0 && !customAppKeeper
-      ? availableKeepers.includes(appKeeper)
-        ? appKeeper
-        : ''
-      : appKeeper
   const effectiveBindKeeper =
     availableKeepers.length > 0 && !customBindKeeper
       ? availableKeepers.includes(bindKeeper)
         ? bindKeeper
         : ''
       : bindKeeper
-
-  const handleAppUpsert = async (ev: SyntheticEvent) => {
-    ev.preventDefault()
-    if (!canAdmin || appBusy || inFlightRef.current || connectorUnavailable) return
-
-    const targetKeeper = effectiveAppKeeper.trim()
-    const trimmedApp = appToken.trim()
-    const trimmedBot = botToken.trim()
-
-    if (!targetKeeper) {
-      setAppFeedback({ kind: 'err', text: '연결할 Keeper를 선택하거나 입력하세요.' })
-      return
-    }
-    if (!isValidSlackToken(trimmedApp, 'xapp-')) {
-      setAppFeedback({ kind: 'err', text: '앱 연결 토큰은 공백·제어문자 없이 xapp- 뒤에 실제 값이 있어야 합니다.' })
-      return
-    }
-    if (!isValidSlackToken(trimmedBot, 'xoxb-')) {
-      setAppFeedback({ kind: 'err', text: '봇 토큰은 공백·제어문자 없이 xoxb- 뒤에 실제 값이 있어야 합니다.' })
-      return
-    }
-
-    const startEpoch = currentSessionEpoch()
-    const reqSeq = ++mutationSeqRef.current
-    inFlightRef.current = true
-    setAppSubmitting(true)
-    setAppFeedback(null)
-    try {
-      const res = await apiMutate<unknown>(
-        'POST',
-        '/api/v1/gate/connector/slack/apps',
-        {
-          keeper_name: targetKeeper,
-          app_token: trimmedApp,
-          bot_token: trimmedBot,
-          unbind_shared: unbindShared,
-        },
-      )
-      if (!isEpochCurrent(startEpoch)) return
-      if (res.ok) onMutated()
-      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
-      if (!res.ok) {
-        setAppFeedback({
-          kind: 'err',
-          text: slackTokenCheckMessage(res.error.body) ?? `전용 봇 적용 실패: ${res.error.message}`,
-        })
-        return
-      }
-      setAppToken('')
-      setBotToken('')
-      setAppFeedback({
-        kind: 'ok',
-        text: `${targetKeeper} 전용 Slack 봇을 저장했습니다. Slack 이 두 토큰을 확인했고 연결을 시작했습니다.`,
-      })
-      pushShellToast(`${targetKeeper} 전용 Slack 봇을 저장하고 연결을 시작했습니다.`, 'success')
-    } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
-        inFlightRef.current = false
-        setAppSubmitting(false)
-      }
-    }
-  }
-
-  const handleAppDelete = async (targetKeeper: string) => {
-    if (!canAdmin || appBusy || inFlightRef.current) return
-    const startEpoch = currentSessionEpoch()
-    const reqSeq = ++mutationSeqRef.current
-    inFlightRef.current = true
-    setDeletingKeeper(targetKeeper)
-    setAppFeedback(null)
-    try {
-      const res = await apiMutate<unknown>(
-        'DELETE',
-        '/api/v1/gate/connector/slack/apps',
-        { keeper_name: targetKeeper },
-      )
-      if (!isEpochCurrent(startEpoch)) return
-      if (res.ok) onMutated()
-      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
-      setConfirmDeleteKeeper(null)
-      if (!res.ok) {
-        setAppFeedback({ kind: 'err', text: `전용 봇 제거 실패: ${res.error.message}` })
-        return
-      }
-      setAppFeedback({
-        kind: 'ok',
-        text: `${targetKeeper} 전용 Slack 봇을 제거했습니다.`,
-      })
-      pushShellToast(`${targetKeeper} 전용 Slack 봇을 제거했습니다.`, 'success')
-    } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
-        inFlightRef.current = false
-        setDeletingKeeper(null)
-      }
-    }
-  }
-
-  const handleResolveOverlap = async (app: SlackAppRow) => {
-    const targetKeeper = app.keeper_name
-    if (!canAdmin || !targetKeeper || appBusy || inFlightRef.current) return
-
-    const live = liveRemainingOverlap(app)
-    const unbindQueue: { readonly label: string; readonly body: Record<string, string> }[] = [
-      ...live.channels.map((channelId) => ({
-        label: channelNameById.get(channelId) ? formatChannelHash(channelNameById.get(channelId)!) : channelId,
-        body: { channel_id: channelId, keeper_name: targetKeeper },
-      })),
-      ...live.directMessages.map((teamId) => ({
-        label: `DM ${teamId}`,
-        body: { target_kind: 'direct_messages', target_id: teamId, keeper_name: targetKeeper },
-      })),
-    ]
-
-    if (unbindQueue.length === 0) {
-      selectAppKeeperTarget(targetKeeper, false)
-      setUnbindShared(true)
-      setAppFeedback({
-        kind: 'ok',
-        text: `${targetKeeper}의 공용 연결은 이미 해제되었습니다. 아래에서 토큰을 다시 적용하면 재시작 없이 전용 봇이 즉시 켜집니다.`,
-      })
-      appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-      return
-    }
-
-    const startEpoch = currentSessionEpoch()
-    const reqSeq = ++mutationSeqRef.current
-    inFlightRef.current = true
-    setResolvingOverlapKeeper(targetKeeper)
-    setConfirmDeleteKeeper(null)
-    setAppFeedback(null)
-    let unboundCount = 0
-    let alreadyGoneCount = 0
-    try {
-      for (const item of unbindQueue) {
-        const res = await apiMutate<unknown>(
-          'POST',
-          '/api/v1/gate/connector/unbind?name=slack',
-          item.body,
-        )
-        if (!isEpochCurrent(startEpoch)) return
-        if (!res.ok) {
-          if (res.error.status === 404) {
-            alreadyGoneCount += 1
-            if (!mountedRef.current || mutationSeqRef.current !== reqSeq) {
-              if (unboundCount > 0) onMutated()
-              return
-            }
-            continue
-          }
-          if (unboundCount > 0) onMutated()
-          if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
-          setAppFeedback({
-            kind: 'err',
-            text: `${targetKeeper}의 공용 연결(${item.label}) 해제 실패: ${res.error.message}`,
-          })
-          return
-        }
-        unboundCount += 1
-        if (!mountedRef.current || mutationSeqRef.current !== reqSeq) {
-          onMutated()
-          return
-        }
-      }
-      onMutated()
-      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
-      selectAppKeeperTarget(targetKeeper, false)
-      setUnbindShared(true)
-      const summary = unboundCount > 0
-        ? `${targetKeeper}의 겹치는 공용 연결 ${unboundCount}건을 해제했습니다.`
-        : `${targetKeeper}의 겹치는 공용 연결 ${alreadyGoneCount}건이 이미 해제되어 있었습니다.`
-      setAppFeedback({
-        kind: 'ok',
-        text: `${summary} 전용 봇의 연결 상태를 다시 확인합니다.`,
-      })
-      pushShellToast(summary, 'success')
-      appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-    } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
-        inFlightRef.current = false
-        setResolvingOverlapKeeper(null)
-      }
-    }
-  }
 
   const handleSharedBind = async (ev: SyntheticEvent) => {
     ev.preventDefault()
@@ -838,11 +471,7 @@ export function SlackConnectorSection({
     setUnbindingKey(rowKey)
     setSharedFeedback(null)
     try {
-      const res = await apiMutate<unknown>(
-        'POST',
-        '/api/v1/gate/connector/unbind?name=slack',
-        unbindRequestBody(target),
-      )
+      const res = await apiMutate<unknown>('POST', SLACK_UNBIND_PATH, unbindRequestBody(target))
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) onMutated()
       if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
@@ -1005,7 +634,6 @@ export function SlackConnectorSection({
   else if (keeperApps.length > 0) dedicatedCountBadge = `전용 봇 ${keeperApps.length}개 등록됨`
 
   const showChannelPicker = bindKind === 'channel' && channelDirectory.mappings.length > 0 && !manualChannelInput
-  const canSubmitApp = !connectorUnavailable && !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
   const canSubmitSharedBind = !sharedBusy && bindTargetId.trim() !== '' && effectiveBindKeeper.trim() !== ''
   const rawRowErrorText = visibleConnectorRowError(row, slackDisabled)
   const extraRowErrorText =
@@ -1200,8 +828,9 @@ export function SlackConnectorSection({
                 워크스페이스에 설치해 <strong>봇 토큰(<code>xoxb-...</code>)</strong>을 복사하세요. (공인 URL·OAuth 콜백 불필요)
               </li>
               <li>
-                아래 <strong>3. 연결된 Keeper 관리 → [+ Keeper 전용 Slack 봇 추가]</strong>에 붙여넣고 저장하면
-                재시작 없이 바로 연결됩니다.
+                Keeper 전용 봇은 그 Keeper 설정 탭의 <strong>Slack 전용 봇</strong> 칸에 붙여넣으세요.
+                공용 봇은 아래 <strong>3. 연결된 Keeper 관리 → 공용 봇 채널 연결</strong>의 공용 토큰 칸에 붙여넣으세요.
+                저장하면 재시작 없이 바로 연결됩니다.
               </li>
             </ol>
             <p className="conn-muted" data-testid="slack-agent-features-note">
@@ -1275,6 +904,7 @@ export function SlackConnectorSection({
           <div style=${SUBTAB_STACK_STYLE} data-testid="slack-subtab-apps">
             <p className="conn-desc" data-testid="slack-mode-desc">
               각 Keeper가 자기 이름의 별도 Slack 앱으로 활동하며 DM, 실시간 스트리밍, 파일, 버튼 승인을 지원합니다.
+              전용 봇은 관리자가 각 Keeper 설정 탭의 Slack 전용 봇 칸에서 등록·교체·제거합니다.
             </p>
 
             ${slackApps?.folder_error && html`
@@ -1291,20 +921,16 @@ export function SlackConnectorSection({
 
             <div className="conn-row-list">
               ${keeperApps.length === 0
-                ? html`<p className="conn-muted">등록된 Keeper 전용 Slack 봇이 없습니다. 아래에서 바로 추가할 수 있습니다.</p>`
+                ? html`<p className="conn-muted">등록된 Keeper 전용 Slack 봇이 없습니다.</p>`
                 : keeperApps.map((app) => {
                     const rowKeeper = app.keeper_name ?? '(unknown)'
                     const phase = slackAppPhaseView(app)
                     const meta = slackAppMeta(app)
                     const liveOverlap = app.phase === 'rows_remain'
-                      ? liveRemainingOverlap(app)
+                      ? liveRemainingOverlap(row, app)
                       : { channels: [], directMessages: [] }
                     const hasLiveOverlap =
                       liveOverlap.channels.length > 0 || liveOverlap.directMessages.length > 0
-                    const overlapSummary = hasLiveOverlap
-                      ? formatRemainingOverlap(liveOverlap.channels, liveOverlap.directMessages)
-                      : ''
-                    const confirming = app.keeper_name !== null && confirmDeleteKeeper === app.keeper_name
                     return html`
                       <div
                         key=${`keeper:${rowKeeper}`}
@@ -1324,8 +950,8 @@ export function SlackConnectorSection({
                           ${app.phase === 'rows_remain' && html`
                             <span className="conn-muted" data-testid="slack-overlap-hint">
                               ${hasLiveOverlap
-                                ? `공용 연결(${overlapSummary})을 먼저 풀어야 전용 봇이 켜집니다. 해제 후 아래에서 토큰을 다시 적용하거나 서버를 재시작하세요.`
-                                : '공용 연결은 모두 해제되었습니다. 아래에서 토큰을 다시 적용하면 재시작 없이 바로 켜집니다.'}
+                                ? `공용 연결(${formatRemainingOverlap(liveOverlap.channels, liveOverlap.directMessages)})이 남아 있어 전용 봇이 꺼져 있습니다. 공용 연결을 풀면 바로 켜집니다.`
+                                : '공용 연결은 모두 해제되었습니다. Keeper 설정에서 토큰을 다시 적용하면 재시작 없이 켜집니다.'}
                             </span>
                           `}
                           ${app.error && app.phase !== 'rows_remain' && html`
@@ -1337,226 +963,19 @@ export function SlackConnectorSection({
 
                         ${canAdmin && app.keeper_name !== null && html`
                           <div className="conn-row-actions">
-                            ${confirming
-                              ? html`
-                                  <span className="conn-muted">제거할까요?</span>
-                                  <button
-                                    type="button"
-                                    className="btn-danger btn-sm"
-                                    data-testid="slack-app-delete-confirm"
-                                    disabled=${appBusy}
-                                    onClick=${() => void handleAppDelete(app.keeper_name!)}
-                                  >
-                                    ${deletingKeeper === app.keeper_name ? '제거 중…' : '제거 확인'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn-ghost btn-sm"
-                                    data-testid="slack-app-delete-cancel"
-                                    disabled=${appBusy}
-                                    onClick=${() => setConfirmDeleteKeeper(null)}
-                                  >
-                                    취소
-                                  </button>
-                                `
-                              : html`
-                                  ${app.phase === 'rows_remain' && html`
-                                    <button
-                                      type="button"
-                                      className="btn-primary btn-sm"
-                                      data-testid="slack-app-resolve-overlap-btn"
-                                      disabled=${appBusy}
-                                      onClick=${() => void handleResolveOverlap(app)}
-                                    >
-                                      ${resolvingOverlapKeeper === app.keeper_name
-                                        ? '해제 중…'
-                                        : hasLiveOverlap
-                                          ? '겹치는 공용 연결 해제'
-                                          : '토큰 다시 적용해 지금 시작'}
-                                    </button>
-                                  `}
-                                  <button
-                                    type="button"
-                                    className="btn-ghost btn-sm"
-                                    data-testid="slack-app-rotate-btn"
-                                    aria-label=${`${app.keeper_name} 토큰 교체`}
-                                    disabled=${appBusy}
-                                    onClick=${() => {
-                                      selectAppKeeperTarget(app.keeper_name!, false)
-                                      setConfirmDeleteKeeper(null)
-                                      setAppFeedback(null)
-                                      appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-                                    }}
-                                  >
-                                    토큰 교체
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn-danger btn-sm"
-                                    data-testid="slack-app-delete-btn"
-                                    aria-label=${`${app.keeper_name} 전용 봇 제거`}
-                                    disabled=${appBusy}
-                                    onClick=${() => {
-                                      setConfirmDeleteKeeper(app.keeper_name)
-                                      setAppFeedback(null)
-                                    }}
-                                  >
-                                    제거
-                                  </button>
-                                `}
+                            <a
+                              className="btn-ghost btn-sm"
+                              data-testid="slack-app-keeper-link"
+                              href=${`#${keeperSlackBotPath(app.keeper_name)}`}
+                            >
+                              Keeper 설정에서 관리 →
+                            </a>
                           </div>
                         `}
                       </div>
                     `
                   })}
             </div>
-
-            ${appFeedback !== null && html`
-              <div
-                role=${appFeedback.kind === 'err' ? 'alert' : 'status'}
-                className=${appFeedback.kind === 'err' ? 'ap-error' : 'conn-muted'}
-                data-testid="slack-app-feedback"
-              >
-                ${appFeedback.text}
-              </div>
-            `}
-
-            ${canAdmin && html`
-              <form
-                ref=${appFormRef}
-                className="conn-form"
-                data-testid="slack-app-upsert-form"
-                onSubmit=${(ev: SyntheticEvent) => void handleAppUpsert(ev)}
-              >
-                <div className="wka-h">
-                  <strong>+ Keeper 전용 Slack 봇 추가</strong>
-                  <div className="conn-row-actions">
-                    <span className="conn-muted">토큰은 서버에만 보호 저장(0600)되며 다시 표시되지 않습니다.</span>
-                    ${availableKeepers.length > 0 && html`
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        data-testid="slack-app-keeper-mode-toggle"
-                        disabled=${appBusy}
-                        onClick=${() => selectAppKeeperTarget('', !customAppKeeper)}
-                      >
-                        ${customAppKeeper ? '목록에서 선택' : '직접 입력'}
-                      </button>
-                    `}
-                  </div>
-                </div>
-
-                <div className="conn-form-grid">
-                  <div className="conn-field">
-                    <label htmlFor=${`${idPrefix}-app-keeper`}>연결할 Keeper</label>
-                    ${availableKeepers.length > 0 && !customAppKeeper
-                      ? html`
-                          <select
-                            id=${`${idPrefix}-app-keeper`}
-                            className="ap-select"
-                            data-testid="slack-app-keeper-select"
-                            value=${availableKeepers.includes(appKeeper) ? appKeeper : ''}
-                            disabled=${appBusy}
-                            onChange=${(ev: SyntheticEvent) =>
-                              selectAppKeeperTarget((ev.currentTarget as HTMLSelectElement).value)
-                            }
-                          >
-                            <option value="">Keeper 선택…</option>
-                            ${availableKeepers.map((name) => html`
-                              <option key=${name} value=${name}>
-                                ${dedicatedKeeperSet.has(name) ? `${name} (토큰 교체)` : name}
-                              </option>
-                            `)}
-                          </select>
-                        `
-                      : html`
-                          <input
-                            id=${`${idPrefix}-app-keeper`}
-                            type="text"
-                            className="ap-input"
-                            data-testid="slack-app-keeper-input"
-                            placeholder="keeper_name"
-                            value=${appKeeper}
-                            disabled=${appBusy}
-                            onChange=${(ev: SyntheticEvent) =>
-                              selectAppKeeperTarget((ev.currentTarget as HTMLInputElement).value)
-                            }
-                          />
-                        `}
-                  </div>
-
-                  <div className="conn-field" style=${FIELD_ALIGN_END_STYLE}>
-                    <label style=${CHECKBOX_LABEL_STYLE}>
-                      <input
-                        type="checkbox"
-                        data-testid="slack-app-unbind-shared-checkbox"
-                        checked=${unbindShared}
-                        disabled=${appBusy}
-                        onChange=${(ev: SyntheticEvent) =>
-                          setUnbindShared((ev.currentTarget as HTMLInputElement).checked)
-                        }
-                      />
-                      <span>기존 공용 채널 연결 자동으로 풀기</span>
-                    </label>
-                    <small>중복 응답 경고를 자동으로 방지합니다.</small>
-                  </div>
-
-                  <div className="conn-field">
-                    <label htmlFor=${`${idPrefix}-xapp-token`}>앱 연결 토큰 (<code>xapp-...</code>)</label>
-                    <input
-                      id=${`${idPrefix}-xapp-token`}
-                      type="password"
-                      autoComplete="off"
-                      className="ap-input mono"
-                      data-testid="slack-app-token-input"
-                      placeholder="xapp-1-..."
-                      value=${appToken}
-                      disabled=${appBusy}
-                      onChange=${(ev: SyntheticEvent) => setAppToken((ev.currentTarget as HTMLInputElement).value)}
-                    />
-                    <small>Basic Information → App-Level Tokens</small>
-                  </div>
-
-                  <div className="conn-field">
-                    <label htmlFor=${`${idPrefix}-xoxb-token`}>봇 토큰 (<code>xoxb-...</code>)</label>
-                    <input
-                      id=${`${idPrefix}-xoxb-token`}
-                      type="password"
-                      autoComplete="off"
-                      className="ap-input mono"
-                      data-testid="slack-bot-token-input"
-                      placeholder="xoxb-..."
-                      value=${botToken}
-                      disabled=${appBusy}
-                      onChange=${(ev: SyntheticEvent) => setBotToken((ev.currentTarget as HTMLInputElement).value)}
-                    />
-                    <small>OAuth & Permissions → Bot User OAuth Token</small>
-                  </div>
-                </div>
-
-                ${slackDisabled && html`
-                  <p className="conn-muted" data-testid="slack-app-disabled-note">
-                    위 1단계에서 Slack 커넥터를 먼저 켜면 전용 봇을 바로 등록할 수 있어요.
-                  </p>
-                `}
-                ${configInvalidReason !== null && html`
-                  <p className="conn-muted" data-testid="slack-app-config-invalid-note">
-                    위 1단계의 Slack 커넥터 설정 오류를 먼저 해결하면 전용 봇을 등록할 수 있어요.
-                  </p>
-                `}
-
-                <div style=${FORM_SUBMIT_ROW_STYLE}>
-                  <button
-                    type="submit"
-                    className="btn-primary btn-sm"
-                    data-testid="slack-app-upsert-submit"
-                    disabled=${!canSubmitApp}
-                  >
-                    ${appSubmitting ? '연결 중…' : '등록하고 바로 연결'}
-                  </button>
-                </div>
-              </form>
-            `}
           </div>
         `}
 

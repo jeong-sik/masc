@@ -10,6 +10,8 @@
  * - The Keeper's active schedules (`KeeperSchedulesCard`), which live in the schedule ledger, not the TOML
  * - The Keeper's Slack guests (`SlackGuestsCard`), for the person who may change the Keeper: the owner of a
  *   Person Keeper, an Admin for an Operator Keeper
+ * - The Keeper's own Slack bot (`KeeperSlackBotSection`), for an Admin: inside the messenger card of an
+ *   Operator Keeper, on its own card for a Person Keeper
  */
 
 import { html } from '../../lib/html'
@@ -21,7 +23,7 @@ import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFo
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
   refreshKeeperIdentityTools,
@@ -52,6 +54,7 @@ import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperF
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
+import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { AddIdentityAccount, IdentityAccountChips, accountChoicesOf } from './keeper-identity-accounts'
@@ -107,6 +110,11 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
         ${canManagePersonWebhooks && html`
           <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
           <${SlackGuestsCard} key=${`slack-guests-${props.keeperName}`} keeperName=${props.keeperName} />
+        `}
+        ${canAccessAdmin(authSession.value) && html`
+          <section className="kp-card" aria-label="Slack 전용 봇" data-testid="keeper-config-person-slack-bot">
+            <${KeeperSlackBotSection} key=${`slack-bot-${props.keeperName}`} keeperName=${props.keeperName} />
+          </section>
         `}
       </div>
     `

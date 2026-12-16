@@ -1,20 +1,10 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { bumpSessionEpoch } from '../../core/auth'
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, render } from '@testing-library/react'
 import { html } from '../../lib/html'
 import type { GateConnectorGateway } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
-
-const originalFetch = globalThis.fetch
-
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
-}
 
 function sampleSlackGateway(): GateConnectorGateway {
   return {
@@ -80,7 +70,6 @@ function sampleSlackGateway(): GateConnectorGateway {
 describe('GateConnectorStatus', () => {
   afterEach(() => {
     cleanup()
-    globalThis.fetch = originalFetch
   })
 
   it('renders per-app Slack rows, remaining shared bindings, stray files, and updated agent_view setup guide', () => {
@@ -103,6 +92,8 @@ describe('GateConnectorStatus', () => {
     expect(rows[2]?.textContent).toContain('전용 앱 · luna')
     expect(rows[2]?.textContent).toContain('공유 바인딩 제거 필요: 채널 C123 / DM T123')
     expect(status.textContent).toContain('ghost.toml')
+    expect(view.container.querySelector('form')).toBeNull()
+    expect(view.queryAllByTestId('slack-app-keeper-link')).toHaveLength(0)
 
     const guide = view.getByTestId('slack-agent-setup-guide')
     const guideText = guide.textContent ?? ''
@@ -120,6 +111,14 @@ describe('GateConnectorStatus', () => {
     expect(manifest.features?.app_home?.agent_tasks_enabled).toBe(true)
     expect(manifest.oauth_config?.scopes?.bot).toContain('files:read')
     expect(manifest.oauth_config?.scopes?.bot).toContain('files:write')
+  })
+
+  it('links an Admin from each Keeper app to that Keeper\'s bot settings', () => {
+    const view = render(html`<${GateConnectorStatus} gateway=${sampleSlackGateway()} canAdmin=${true} />`)
+    expect(view.getAllByTestId('slack-app-keeper-link').map((link) => link.getAttribute('href'))).toEqual([
+      '#/keepers/sangsu/config?section=slack-bot',
+      '#/keepers/luna/config?section=slack-bot',
+    ])
   })
 
   it('names the workspace and bot of a Slack app, keeping the ids on hover', () => {
@@ -142,206 +141,6 @@ describe('GateConnectorStatus', () => {
       'T123',
       'USANGSU',
     ])
-  })
-
-  it('hides Slack app mutation form and delete buttons for non-admin sessions', () => {
-    const view = render(
-      html`<${GateConnectorStatus} gateway=${sampleSlackGateway()} canAdmin=${false} keeperNames=${['sangsu', 'luna', 'sol']} />`,
-    )
-    expect(view.queryByTestId('slack-app-upsert-form')).toBeNull()
-    expect(view.queryAllByTestId('slack-app-delete-btn')).toHaveLength(0)
-    expect(view.queryAllByTestId('slack-app-rotate-btn')).toHaveLength(0)
-  })
-
-  it('submits admin upsert form with unbind_shared, clears password inputs, never echoes tokens, and refreshes', async () => {
-    const calls: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({
-        url: String(input),
-        method: init?.method ?? 'GET',
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      return jsonResponse({ channel: 'slack', status: 'disconnected' }, 200)
-    }) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${GateConnectorStatus}
-          gateway=${sampleSlackGateway()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna', 'sol']}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
-    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
-    const unbindCheckbox = view.getByTestId('slack-app-unbind-shared-checkbox') as HTMLInputElement
-    const form = view.getByTestId('slack-app-upsert-form')
-
-    expect(appInput.type).toBe('password')
-    expect(botInput.type).toBe('password')
-
-    const syntheticBotToken = ['xoxb', 'secret-new-token'].join('-')
-    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
-    fireEvent.change(appInput, { target: { value: 'xapp-1-secret-new-token' } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.click(unbindCheckbox)
-    fireEvent.submit(form)
-
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(calls).toEqual([
-      {
-        url: '/api/v1/gate/connector/slack/apps',
-        method: 'POST',
-        body: {
-          keeper_name: 'sol',
-          app_token: 'xapp-1-secret-new-token',
-          bot_token: syntheticBotToken,
-          unbind_shared: true,
-        },
-      },
-    ])
-    expect(appInput.value).toBe('')
-    expect(botInput.value).toBe('')
-
-    const feedback = view.getByTestId('slack-app-mutation-feedback')
-    expect(feedback.textContent).toContain('sol')
-    expect(feedback.textContent).not.toContain('xapp-1-secret-new-token')
-    expect(feedback.textContent).not.toContain(syntheticBotToken)
-    expect(view.container.textContent).not.toContain('xapp-1-secret-new-token')
-    expect(view.container.textContent).not.toContain(syntheticBotToken)
-  })
-
-  it('validates token prefixes and surfaces server conflict errors without exposing entered tokens', async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({ ok: false, error: 'shared-app binding rows still name this Keeper (channels C123)' }, 409),
-    )
-    globalThis.fetch = fetchMock as unknown as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${GateConnectorStatus}
-          gateway=${sampleSlackGateway()}
-          canAdmin=${true}
-          keeperNames=${['luna']}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const validBotToken = ['xoxb', 'valid-secret'].join('-')
-    fireEvent.change(view.getByTestId('slack-app-keeper-select'), { target: { value: 'luna' } })
-    fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: 'bad-prefix-secret' } })
-    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: validBotToken } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-
-    const clientAlert = await view.findByTestId('slack-app-mutation-feedback')
-    expect(clientAlert.getAttribute('role')).toBe('alert')
-    expect(clientAlert.textContent).toContain('xapp-')
-    expect(clientAlert.textContent).not.toContain('bad-prefix-secret')
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: 'xapp-valid-secret' } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-    await waitFor(() => {
-      const serverAlert = view.getByTestId('slack-app-mutation-feedback')
-      expect(serverAlert.getAttribute('role')).toBe('alert')
-      expect(serverAlert.textContent).toContain('C123')
-      expect(serverAlert.textContent).not.toContain('xapp-valid-secret')
-      expect(serverAlert.textContent).not.toContain(validBotToken)
-    })
-    expect(onMutated).not.toHaveBeenCalled()
-  })
-
-  it('says which token Slack refused and keeps both typed tokens for another try', async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse(
-        {
-          ok: false,
-          error: 'Slack did not accept the bot token (invalid_auth); nothing was changed',
-          token_check: { token: 'bot', outcome: 'refused', detail: 'invalid_auth' },
-        },
-        400,
-      ),
-    )
-    globalThis.fetch = fetchMock as unknown as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${GateConnectorStatus}
-          gateway=${sampleSlackGateway()}
-          canAdmin=${true}
-          keeperNames=${['luna']}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const typedBotToken = ['xoxb', 'mistyped-secret'].join('-')
-    fireEvent.change(view.getByTestId('slack-app-keeper-select'), { target: { value: 'luna' } })
-    fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: 'xapp-valid-secret' } })
-    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: typedBotToken } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-    await waitFor(() => {
-      const alert = view.getByTestId('slack-app-mutation-feedback')
-      expect(alert.getAttribute('role')).toBe('alert')
-      expect(alert.textContent).toContain('봇 토큰')
-      expect(alert.textContent).toContain('invalid_auth')
-      expect(alert.textContent).not.toContain(typedBotToken)
-    })
-    expect((view.getByTestId('slack-app-token-input') as HTMLInputElement).value).toBe('xapp-valid-secret')
-    expect((view.getByTestId('slack-bot-token-input') as HTMLInputElement).value).toBe(typedBotToken)
-    expect(onMutated).not.toHaveBeenCalled()
-  })
-
-  it('requires confirmation before calling DELETE /api/v1/gate/connector/slack/apps and refreshes on success', async () => {
-    const deletes: unknown[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/v1/gate/connector/slack/apps' && init?.method === 'DELETE') {
-        deletes.push(init.body ? JSON.parse(String(init.body)) : null)
-        return jsonResponse({ channel: 'slack', status: 'disconnected' }, 200)
-      }
-      return jsonResponse({}, 404)
-    }) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${GateConnectorStatus}
-          gateway=${sampleSlackGateway()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna']}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const deleteButtons = view.getAllByTestId('slack-app-delete-btn')
-    expect(deleteButtons).toHaveLength(2)
-
-    fireEvent.click(deleteButtons[0]!)
-    expect(deletes).toHaveLength(0)
-
-    fireEvent.click(view.getByTestId('slack-app-delete-cancel'))
-    expect(view.queryByTestId('slack-app-delete-confirm')).toBeNull()
-    expect(deletes).toHaveLength(0)
-
-    fireEvent.click(view.getAllByTestId('slack-app-delete-btn')[0]!)
-    fireEvent.click(view.getByTestId('slack-app-delete-confirm'))
-
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(deletes).toEqual([{ keeper_name: 'sangsu' }])
-    expect(view.getByTestId('slack-app-mutation-feedback').textContent).toContain('sangsu')
   })
 
   it('shows neutral shared-app status when keeper apps exist but none are open yet', () => {
@@ -547,91 +346,5 @@ describe('GateConnectorStatus', () => {
     expect(status.textContent).not.toContain('공유 앱 미설정')
   })
 
-  it('clears typed tokens when switching target keeper via select or rotate button', () => {
-    const view = render(
-      html`
-        <${GateConnectorStatus}
-          gateway=${sampleSlackGateway()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna', 'sol']}
-        />
-      `,
-    )
 
-    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
-    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
-    const syntheticBotToken = ['xoxb', 'switch-clear-test'].join('-')
-
-    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
-    fireEvent.change(appInput, { target: { value: 'xapp-1-switch-clear' } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    expect(appInput.value).toBe('xapp-1-switch-clear')
-    expect(botInput.value).toBe(syntheticBotToken)
-
-    // Switching keeper via <select> clears both secret inputs.
-    fireEvent.change(keeperSelect, { target: { value: 'luna' } })
-    expect(appInput.value).toBe('')
-    expect(botInput.value).toBe('')
-
-    // Clicking "토큰 교체" on another keeper also clears both secret inputs.
-    fireEvent.change(appInput, { target: { value: 'xapp-2-rotate-clear' } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.click(view.getAllByTestId('slack-app-rotate-btn')[0]!)
-    expect(keeperSelect.value).toBe('sangsu')
-    expect(appInput.value).toBe('')
-    expect(botInput.value).toBe('')
-  })
-
-  it('resets busy state and secret inputs when sessionEpoch changes during an in-flight mutation', async () => {
-    const pending: { resolve?: (res: Response) => void } = {}
-    globalThis.fetch = vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          pending.resolve = resolve
-        }),
-    ) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${GateConnectorStatus}
-          gateway=${sampleSlackGateway()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'sol']}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
-    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
-    const syntheticBotToken = ['xoxb', 'inflight-epoch-test'].join('-')
-
-    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
-    fireEvent.change(appInput, { target: { value: 'xapp-1-inflight' } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-
-    await waitFor(() => expect(appInput.disabled).toBe(true))
-
-    // Workspace or admin account switch bumps sessionEpoch while canAdmin stays true.
-    act(() => {
-      bumpSessionEpoch()
-    })
-
-    await waitFor(() => {
-      expect(appInput.disabled).toBe(false)
-      expect(appInput.value).toBe('')
-      expect(botInput.value).toBe('')
-      expect(keeperSelect.value).toBe('')
-    })
-
-    // Late resolution from the stale epoch must not invoke onMutated or re-lock busy.
-    pending.resolve?.(jsonResponse({ channel: 'slack', status: 'connected' }, 200))
-    await Promise.resolve()
-    expect(onMutated).not.toHaveBeenCalled()
-    expect(appInput.disabled).toBe(false)
-  })
 })

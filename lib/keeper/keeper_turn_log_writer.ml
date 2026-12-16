@@ -3,7 +3,7 @@ module Log = Keeper_turn_log
 module Marks = Keeper_turn_log_marks
 module Store = Keeper_turn_log_store
 
-type ending =
+type ending = Keeper_turn_log_laws.Settlement.Label.outcome =
   | Completed
   | Errored
   | Cancelled

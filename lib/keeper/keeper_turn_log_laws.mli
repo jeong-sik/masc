@@ -114,3 +114,35 @@ type 'o end_action =
 val close_at_exit : 'a1 saved -> bool -> 'a1 end_action
 
 val close_at_boot : 'a1 file -> bool
+
+module Settlement :
+ sig
+  type closing_save =
+  | Saved
+  | Saved_leaving_last_round_open
+  | Stale
+  | Failed
+
+  type exit =
+  | Returned_ok
+  | Returned_error
+  | Raised
+  | Cancelled
+
+  module Label :
+   sig
+    type outcome =
+    | Completed
+    | Errored
+    | Cancelled
+    | Save_failed
+    | Stale_save
+    | Rolled_over
+   end
+
+  val of_exception : 'a1 option -> exit
+
+  val after_save : bool -> closing_save option -> Label.outcome
+
+  val ending : exit -> closing_save option -> Label.outcome
+ end

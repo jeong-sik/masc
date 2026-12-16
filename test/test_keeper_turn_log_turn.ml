@@ -463,6 +463,88 @@ let test_a_turn_that_completes =
 
 exception Turn_broke
 
+(* [around] closes the log before the turn switch and the guard
+   release their resources. [with_run] observes the exception left
+   after both switches have unwound. *)
+let test_interrupted_histories mode =
+  in_workspace @@ fun place ->
+  let module Finish = Masc.Keeper_turn_finish in
+  let module Manifest = Masc.Keeper_runtime_manifest in
+  let config = Masc.Workspace.default_config place.base_path in
+  let n = 17 in
+  let path = Manifest.path_for_trace config ~keeper_name ~trace_id:session_id in
+  let receipt_path = Manifest.execution_receipt_path_for_today config ~keeper_name in
+  let shutdown = Masc.Keeper_owner_signals.Stop_active_child in
+  let together causes =
+    Eio.Exn.Multiple (List.map (fun e -> e, Printexc.get_callstack 1) causes) in
+  let cause = match mode with
+    | `Shutdown | `Release_broke | `Release_stop -> shutdown
+    | `Finalizer -> Fun.Finally_raised shutdown
+    | `Combined -> together [shutdown; Eio.Cancel.Cancelled shutdown]
+    | `Operator -> Masc.Keeper_registry_types.Operator_interrupt
+    | `After_finish | `Release_over_cancel -> Eio.Cancel.Cancelled shutdown
+    | `Mixed -> together [shutdown; Turn_broke]
+    | `Outer_cancel -> Eio.Cancel.Cancelled (together [shutdown; Turn_broke])
+    | `Wrapped_cancel -> Fun.Finally_raised (Eio.Cancel.Cancelled Turn_broke)
+  in
+  (match Finish.with_run ~config ~keeper_name ~trace_id:session_id ~keeper_turn_id:n
+    (fun finish ->
+      Eio_guard.protect ~finally:ignore @@ fun () ->
+      Eio.Switch.run @@ fun sw ->
+      Eio.Switch.on_release sw (fun () ->
+        if mode = `Release_stop then raise (Fun.Finally_raised shutdown);
+        if mode = `Release_broke || mode = `Release_over_cancel then raise Turn_broke);
+      Eio_context.with_turn_switch sw @@ fun () ->
+      turn place n (fun log ->
+        Finish.enter_driver finish;
+        Finish.published finish ~runtime_id:"settled" ~receipt_path;
+        Finish.attempt finish ~runtime_id:"late";
+        if mode = `After_finish then
+          Finish.finish finish (fun () ->
+            Manifest.make ~keeper_name ~trace_id:session_id ~keeper_turn_id:n
+              ~event:Manifest.Turn_finished ~runtime_id:"settled" ~receipt_path ~status:"ok" ()
+            |> Manifest.append_best_effort config);
+        if mode = `Finalizer then Turn.note_closing_save log Failed;
+        raise cause))
+   with
+   | (_ : (unit, string) result) -> fail "the cut was swallowed"
+   | exception Eio.Exn.Multiple members when mode = `Release_broke ->
+     List.iter (fun e ->
+       check bool "both failures are visible" true
+         (List.exists (fun (exn, _) -> exn == e) members)) [shutdown; Turn_broke]
+   | exception (Eio.Exn.Multiple _ as actual) when mode = `Release_stop ->
+     check bool "both exceptions are owner stops" true
+       (Masc.Keeper_turn_fsm.interruption actual = Some Shutdown)
+   | exception Turn_broke when mode = `Release_over_cancel -> ()
+   | exception actual ->
+     check bool "unchanged propagation" true
+       (mode <> `Release_stop && mode <> `Release_broke && mode <> `Release_over_cancel
+        && actual == cause));
+  let ordinary = mode = `Mixed || mode = `Wrapped_cancel in
+  if ordinary || mode = `Release_broke || mode = `Release_over_cancel then
+    check bool "no cancellation finish for a non-stop exit" false (Sys.file_exists path)
+  else (
+    let manifest = match In_channel.with_open_text path In_channel.input_lines with
+      | [line] ->
+        (match Manifest.decode_persisted_row (Yojson.Safe.from_string line) with
+         | Ok (Active_row row) -> row
+         | Ok (Unsupported_row _) | Error _ -> fail "invalid manifest finish")
+      | _ -> fail "expected exactly one manifest finish" in
+    check bool "one finish" true (manifest.event = Manifest.Turn_finished);
+    check (option int) "same turn" (Some n) manifest.keeper_turn_id;
+    check string "same trace" session_id manifest.trace_id;
+    check string "preserve a prior finish"
+      (if mode = `After_finish then "ok" else "cancelled") manifest.status;
+    check (option string) "receipt survives a late candidate"
+      (Some receipt_path) manifest.links.receipt_path);
+  match log_lines place with
+  | [Log_started _; Opened {turn_ref = opened; _}; Closed {outcome; _}] ->
+    check bool "matching admission" true (Ids.Turn_ref.equal (turn_ref n) opened);
+    check string "turn log exit"
+      (if ordinary then "errored" else "cancelled") (outcome_text outcome)
+  | _ -> fail "expected one admission and its close"
+;;
+
 let test_every_way_out_writes_one_end =
   in_workspace
   @@ fun place ->
@@ -879,6 +961,17 @@ let () =
       , [ test_case "a turn that completes" `Quick test_a_turn_that_completes
         ; test_case "a turn names what woke it" `Quick test_a_turn_names_what_woke_it
         ; test_case "every way out writes one end" `Quick test_every_way_out_writes_one_end
+        ; test_case "shutdown reaches both histories" `Quick (test_interrupted_histories `Shutdown)
+        ; test_case "wrapped shutdown outranks a failed save" `Quick (test_interrupted_histories `Finalizer)
+        ; test_case "combined shutdown" `Quick (test_interrupted_histories `Combined)
+        ; test_case "operator interruption" `Quick (test_interrupted_histories `Operator)
+        ; test_case "late stop leaves the manifest closed" `Quick (test_interrupted_histories `After_finish)
+        ; test_case "combined with a real failure" `Quick (test_interrupted_histories `Mixed)
+        ; test_case "shutdown plus failed release" `Quick (test_interrupted_histories `Release_broke)
+        ; test_case "two owner stops across release" `Quick (test_interrupted_histories `Release_stop)
+        ; test_case "failed release over cancellation" `Quick (test_interrupted_histories `Release_over_cancel)
+        ; test_case "top-level cancellation" `Quick (test_interrupted_histories `Outer_cancel)
+        ; test_case "non-owner cancellation in a finalizer" `Quick (test_interrupted_histories `Wrapped_cancel)
         ; test_case "an end without a closing save closes what the turn saved" `Quick
             test_an_end_without_a_closing_save_closes_what_the_turn_saved
         ; test_case "an end leaves open what the turn did not save" `Quick

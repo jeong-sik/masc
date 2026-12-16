@@ -1670,3 +1670,60 @@ Theorem own_after_reset :
   start < split_at true start before last.
 Proof. cbn. intuition. Qed.
 End Cases.
+
+(** Labels written by the turn itself. A missing end recovered on
+    another admission or at process start belongs to [schedule]. *)
+Module Settlement.
+Inductive closing_save := Saved | Saved_leaving_last_round_open | Stale | Failed.
+Inductive exit := Returned_ok | Returned_error | Raised | Cancelled.
+Module Label.
+Inductive outcome := Completed | Errored | Cancelled | Save_failed | Stale_save | Rolled_over.
+End Label.
+
+(** Consume the same interrupt classification as the run manifest.
+    The exception decoder, including mixed errors, is the adapter's. *)
+Definition of_exception {A : Type} (cause : option A) :=
+  match cause with Some _ => Cancelled | None => Raised end.
+
+Definition after_save (ok : bool) (closing : option closing_save) :=
+  match closing with
+  | Some Failed => Label.Save_failed
+  | Some Stale => Label.Stale_save
+  | Some Saved_leaving_last_round_open => if ok then Label.Rolled_over else Label.Errored
+  | Some Saved | None => if ok then Label.Completed else Label.Errored
+  end.
+
+Definition ending body closing :=
+  match body with
+  | Cancelled => Label.Cancelled
+  | Returned_ok => after_save true closing
+  | Returned_error | Raised => after_save false closing
+  end.
+
+Theorem cancelled_iff body closing :
+  ending body closing = Label.Cancelled <-> body = Cancelled.
+Proof. destruct body, closing as [[| | |]|]; simpl; intuition discriminate. Qed.
+
+Theorem completed_iff body closing :
+  ending body closing = Label.Completed <->
+  body = Returned_ok /\ (closing = None \/ closing = Some Saved).
+Proof. destruct body, closing as [[| | |]|]; simpl; intuition discriminate. Qed.
+
+Theorem rollover_iff body closing :
+  ending body closing = Label.Rolled_over <->
+  body = Returned_ok /\ closing = Some Saved_leaving_last_round_open.
+Proof. destruct body, closing as [[| | |]|]; simpl; intuition discriminate. Qed.
+
+Theorem save_faults body closing :
+  (ending body closing = Label.Save_failed <-> body <> Cancelled /\ closing = Some Failed) /\
+  (ending body closing = Label.Stale_save <-> body <> Cancelled /\ closing = Some Stale).
+Proof. destruct body, closing as [[| | |]|]; simpl; intuition discriminate. Qed.
+
+Theorem interrupted_iff {A : Type} (cause : option A) closing :
+  ending (of_exception cause) closing = Label.Cancelled <-> exists c, cause = Some c.
+Proof.
+  rewrite cancelled_iff. destruct cause as [c|]; simpl.
+  - split; [intro; exists c|]; auto.
+  - split; [discriminate|intros [c H]; discriminate].
+Qed.
+End Settlement.

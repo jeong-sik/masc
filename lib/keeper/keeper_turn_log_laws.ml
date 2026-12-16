@@ -281,3 +281,56 @@ let close_at_boot = function
 | Written pending -> (match pending with
                       | Some _ -> true
                       | None -> false)
+
+module Settlement =
+ struct
+  type closing_save =
+  | Saved
+  | Saved_leaving_last_round_open
+  | Stale
+  | Failed
+
+  type exit =
+  | Returned_ok
+  | Returned_error
+  | Raised
+  | Cancelled
+
+  module Label =
+   struct
+    type outcome =
+    | Completed
+    | Errored
+    | Cancelled
+    | Save_failed
+    | Stale_save
+    | Rolled_over
+   end
+
+  (** val of_exception : 'a1 option -> exit **)
+
+  let of_exception = function
+  | Some _ -> Cancelled
+  | None -> Raised
+
+  (** val after_save : bool -> closing_save option -> Label.outcome **)
+
+  let after_save ok = function
+  | Some c ->
+    (match c with
+     | Saved -> if ok then Label.Completed else Label.Errored
+     | Saved_leaving_last_round_open ->
+       if ok then Label.Rolled_over else Label.Errored
+     | Stale -> Label.Stale_save
+     | Failed -> Label.Save_failed)
+  | None -> if ok then Label.Completed else Label.Errored
+
+  (** val ending : exit -> closing_save option -> Label.outcome **)
+
+  let ending body closing =
+    match body with
+    | Returned_ok -> after_save true closing
+    | Returned_error -> after_save false closing
+    | Raised -> after_save false closing
+    | Cancelled -> Label.Cancelled
+ end

@@ -58,6 +58,7 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
+| `turn_fsm`, `turn_log` | [Histories.paired_iff](turn_log/Composition.v) | The same interruption can cancel a pending run and close its own recorded opening. A replacement or a previous finish keeps the two permissions distinct. |
 | `turn_log`, `turn_delivery`, `turn_reader` | [Example.second_reading](turn_delivery/Composition.v) | A worked history follows log entries through a reader cursor and a second collection. The surrounding lemmas describe the invariant over histories. |
 | `turn_delivery`, `writer_recovery`, `writer_registry` | [Call.journaled_exactly_after_settle](writer_recovery/Composition.v) | For a joint collected result and completed call, with publication outside `Installed`, early collection gives `Unknown` and later collection gives `Journaled`. |
 | `writer_progress`, `writer_questions`, `writer_registry` | [Confirmed.receipt_before_follow](writer_progress/Composition.v) | On the writer’s `settle` path a visible reply and a compatible earlier result preserve the answer. Before dispatch, recovery includes the pending follow-up. |

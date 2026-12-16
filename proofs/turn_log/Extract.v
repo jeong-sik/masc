@@ -23,4 +23,5 @@ Extraction "keeper_turn_log_laws.ml"
   count predecessor slices
   prepare_change sealed recovering rewrite_below
   admitted_offset close_at_exit close_at_boot
+  Settlement.of_exception Settlement.ending
   preserve_system before_rejected.

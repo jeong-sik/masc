@@ -2838,7 +2838,12 @@
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
       directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
       directAnnounced.once = route.once;
-      if (route.promo) directAnnounced.promoKey = route.key;
+      if (route.promo) {
+        directAnnounced.promoKey = route.key;
+        // A paused deck can outlive its selector. Resume only the retry
+        // belonging to this exact feature of the same song and channel.
+        if (currentYouTubeRetry()?.idleBackup === route.key) directAnnounced.videoRetry = ytRetry;
+      }
       directAnnounced.clock = () => clock;
       directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
@@ -2848,7 +2853,7 @@
     }
     function finishInterval(recheck = false) {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
-      if (!lastSyncOnAir) return retireExpiredTrack(null);
+      if (!lastSyncOnAir && !recheck) return retireExpiredTrack(null);
       rememberIntervalCut();
       stopDirectAudio();
       activeDeckKey = null;
@@ -2857,7 +2862,8 @@
         if (hearBtn) hearBtn.hidden = true;
       }
       if (recheck) {
-        expiredSongCards.add(lastSyncOnAir);
+        if (lastSyncOnAir) expiredSongCards.add(lastSyncOnAir);
+        else listening?.reset();
         lastSyncOnAir = null;
         onTrackEndedCb?.({ discardSnapshot: true });
       } else onTrackEndedCb?.();
@@ -3950,6 +3956,8 @@
       const position = pausedInterval || intervalPosition();
       const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
+      const retry = sameSong ? currentYouTubeRetry() : announced?.videoRetry;
+      if (!sameSong && retry) ytRetry = retry;
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && (ytBufferPause?.seq === seq || Boolean(heldWidget));
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
@@ -3965,8 +3973,8 @@
       const route = listening?.choose(seg, {
         channel: activeChannelId,
         videoVisible,
-        deferredVideo: sameSong && currentYouTubeRetry()?.deferred,
-        idleBackup: sameSong && currentYouTubeRetry()?.idleBackup,
+        deferredVideo: retry?.deferred,
+        idleBackup: retry?.idleBackup,
         continuity: onAir.continuity === true,
         relayFallback,
         relaySignal: relay && joining !== null,

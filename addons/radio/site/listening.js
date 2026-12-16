@@ -457,6 +457,8 @@
       segmentId = seg.id;
       awaitingBackup = null;
       unavailable.clear();
+      // A resumed feature still owns its failed video until the next origin poll.
+      if (ready.deferredVideo && !pendingSelection) unavailable.add(ready.deferredVideo);
     }
     // A stalled tab can lose the selector before the station confirms this
     // interval. Check a grant only after binding the live song again.

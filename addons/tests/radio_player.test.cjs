@@ -2534,6 +2534,63 @@ test("an unstarted original gets its single live retry after a whole short featu
   }
 });
 
+test("a feature resumed after a tab or connection loss keeps the original's only retry", async t => {
+  for (const loss of ["offline", "tab", "interrupted", "other-channel"]) {
+    const r = timedVideoView(t);
+    const song = n => withPromos(n, { track: onScreenSong(), station_fallback: null });
+    const reads = [];
+    r.radio.setOnTrackEnded(event => reads.push(event?.discardSnapshot));
+    r.radio.sync(song(118));
+    await flush();
+    r.unstarted();
+    await r.until(3000)();
+    assert.match(r.audio.src, /b{64}/);
+    r.audio.duration = 24;
+    r.audio.readyState = 4;
+    r.advance(5);
+    r.audio.currentTime = 5;
+    if (loss === "tab" || loss === "interrupted") {
+      if (loss === "tab") {
+        r.hide();
+        r.audio.paused = true;
+        r.show();
+        r.audio.paused = false;
+      } else r.radio.stop({ interrupted: true });
+      r.radio.sync(song(110));
+      await flush();
+      assert.deepEqual(r.audio.plays, [0, 5]);
+    } else {
+      assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+    }
+    r.advance(19);
+    r.audio.currentTime = 24;
+    r.audio.ended = true;
+    r.audio.onended();
+    await flush();
+    assert.deepEqual(reads, [true], loss);
+    assert.deepEqual(r.loads, [2], loss);
+    r.audio.ended = false;
+    const next = song(91);
+    if (loss === "other-channel") next.channel.id = "cinema";
+    else {
+      const relay = song(91);
+      relay.continuity = true;
+      delete relay.playing.station_fallback;
+      delete relay.playing.station_promos;
+      r.radio.sync(relay);
+      await flush();
+      assert.deepEqual(r.loads, [2], "wait for the origin");
+    }
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(r.loads, [2, 29]);
+    const plays = r.audio.plays.length;
+    r.unstarted();
+    await r.until(3000)();
+    assert.equal(r.audio.plays.length, plays + Number(loss === "other-channel"), loss);
+  }
+});
+
 test("unstarted video after a tab return yields to the next complete feature without replaying the last", async t => {
   const r = timedVideoView(t);
   const song = n => withPromos(n, { track: onScreenSong(), station_fallback: null });

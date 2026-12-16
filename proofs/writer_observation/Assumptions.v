@@ -1,4 +1,5 @@
 From MascWriterObservation Require Import WriterObservationLaws.
+From MascWriterObservation Require Composition.
 
 Print Assumptions named_bytes.
 Print Assumptions same_revision_other_bytes.
@@ -101,3 +102,15 @@ Print Assumptions LegacyFold.retained.
 Print Assumptions LegacyFold.complete_publication.
 Print Assumptions LegacyFold.never_inherit.
 Print Assumptions LegacyFold.republish.
+Print Assumptions Composition.Lookup.published_is_routed.
+Print Assumptions Composition.Lookup.unmarked_read_was_routed.
+Print Assumptions Composition.Lookup.refused_lookup.
+Print Assumptions Composition.Lookup.reserved_lookup.
+Print Assumptions Composition.Lookup.complete_without_writer.
+Print Assumptions Composition.Served.unmarked_request_still_waits.
+Print Assumptions Composition.Served.round_trip_is_marked.
+Print Assumptions Composition.Served.answer_is_marked.
+Print Assumptions Composition.Served.ended_is_marked.
+Print Assumptions Composition.Served.committed_is_one_marked_append.
+Print Assumptions Composition.Served.committed_between_samples.
+Print Assumptions Composition.Served.take_must_close.

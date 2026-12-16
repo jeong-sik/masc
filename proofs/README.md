@@ -82,7 +82,7 @@ the product.
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 101 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 206 |
-| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
+| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 113 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 69 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
@@ -1139,6 +1139,28 @@ first revision with no retained or removed facts or invalidations.
 Selection checks admission
 before sending candidates, then checks the actual file again before
 returning a choice. A source-bound fact has its own validation.
+
+[Served.unmarked_request_still_waits](writer_observation/Composition.v)
+puts one request of [the writer](../lib/librarian/librarian_writer.ml)
+on the same window. The request is queued while its writer is live.
+The loop clears the published interval after it takes an event and
+before it runs that event. A writer that ends stores its retirement
+before it wakes the callers still queued. Under those two orderings a
+request that is in the mailbox at or after the reader's first sample is
+still waiting when the read ends unmarked. `Served.answer_is_marked`
+and `Served.ended_is_marked` cover the two results of `first_answer`: a
+read around an answer or around the writer's end is marked.
+`Served.take_must_close` is the run that a loop which left the interval
+published at the take would allow: a committed write ends inside a read
+that nothing marks. `Lookup.unmarked_read_was_routed` reads the route
+and the sample from one table entry: at each sample an unmarked read
+saw a writer that a write would have used without asking the registry.
+The product reads the table and the writer at separate times. The
+`Lookup` theorems relate a route and a sample computed from one value
+of the entry. The `Served` theorems give no bound on when a queued
+request is served. A request added to a writer that had already ended
+is outside the model. Its caller reads the end at once and asks the
+next writer.
 
 `whole_suffix` and `folding_cannot_hide_loss` give the sequence
 obligation after deduplication. Recorded damage survives compaction.

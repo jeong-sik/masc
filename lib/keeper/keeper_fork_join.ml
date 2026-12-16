@@ -40,20 +40,28 @@ let pocket row ~keeper ~trace ~post_id ~basis c =
   | None, _ | Some _, None -> Error "unsettled fork"
 ;;
 
+let same_route (input:Keeper_fork.input) target =
+  match input.source, target with
+  | Thought {channel=None;_}, None -> Ok true
+  | Thought {channel=Some left;_}, Some right ->
+    let* l = Channel.of_yojson left in
+    let* r = Channel.of_yojson right in
+    Ok (Channel.same_route l r)
+  | Thought {channel=None;_}, Some _ | Thought {channel=Some _;_}, None
+  | (Panel _ | Panel_delivery _), _ -> Ok false
+;;
+
 let same_audience (a:Keeper_fork.input) (b:Keeper_fork.input) =
   String.equal a.keeper b.keeper && String.equal a.trace b.trace
   && String.equal a.parent b.parent &&
-  match a.source,b.source with
-  | Thought {channel=None;_}, Thought {channel=None;_} -> true
-  | Thought {channel=Some _;_}, Thought {channel=Some _;_} ->
-    (match channel a,channel b with
-     | Ok left,Ok right -> Channel.same_route left right
-     | Error _,_ | _,Error _ -> false)
-  | (Thought _ | Panel _ | Panel_delivery _), (Thought _ | Panel _ | Panel_delivery _) -> false
+  match b.source with
+  | Thought r -> same_route a r.channel = Ok true
+  | Panel _ | Panel_delivery _ -> false
 ;;
 
 let previous (row:Store.row) ~position ~basis =
-  let* peer = Store.previous_proposal row ~position in
+  let same_route = same_route row.input in
+  let* peer = Store.previous_proposal row ~position ~same_route in
   match peer with
   | None -> Ok None
   | Some peer ->

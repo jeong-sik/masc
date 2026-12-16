@@ -180,11 +180,17 @@ let restored_context ~base_path ~open_db ~child:_ =
     let h = Sqlite3.db_open file in
     Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close h : bool))
       (fun () -> Sqlite3.Rc.check (Sqlite3.exec h stmt)) in
-  sql "DROP TRIGGER remember_fork_proposal; DROP TABLE fork_proposals;";
+  sql "DROP INDEX fork_family_route; DROP INDEX fork_positions;";
   check "existing v1 receipts are found after upgrade" (previous last = known);
   sql (Printf.sprintf "UPDATE forks SET digest='wrong' WHERE ticket=%Ld;
                        UPDATE fork_events SET event='{' WHERE ticket=%Ld;" other.ticket future.ticket);
   check "another route or future damage cannot block a verified proposal" (previous last = known);
+  sql (Printf.sprintf "DROP INDEX fork_family_route; DROP INDEX fork_positions;
+         UPDATE fork_events SET event='{' WHERE sequence=%Ld" (fst (Option.get prior.settled)));
+  check "no superseded fallback after migration past a damaged result"
+    (J.member "previous_proposal_status" (receive last) = `String "unavailable");
+  sql (Printf.sprintf "UPDATE fork_events SET event='[]' WHERE sequence=%Ld" (fst (Option.get prior.settled)));
+  check "empty event cannot select an older result" (previous last = `Null);
   sql (Printf.sprintf "UPDATE forks SET digest='wrong' WHERE ticket=%Ld" prior.ticket);
   let degraded = receive last in
   check "damaged prior does not hide or substitute the current result"

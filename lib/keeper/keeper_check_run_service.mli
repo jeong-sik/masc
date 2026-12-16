@@ -43,10 +43,17 @@ val create :
   ?ssh_bin:string ->
   base_path:string ->
   record:Keeper_check_run_record.t ->
+  on_change:(unit -> unit) ->
   unit ->
   t
 (** A definition's harness bundle is read by its digest from
-    {!Keeper_check_harness_store}, in the config root of [base_path]. *)
+    {!Keeper_check_harness_store}, in the config root of [base_path].
+
+    [on_change] is called after a run's first row is written, after the
+    first stop request for a running run, after a completion is written, and
+    the first time writing a completion fails: each time {!group_runs} or
+    {!stop_requested} may answer otherwise. It is called outside the
+    service's lock and must not raise. *)
 
 val record : t -> Keeper_check_run_record.t
 
@@ -94,6 +101,22 @@ type cancel_result =
 
 val cancel : t -> run_id:string -> cancel_request -> cancel_result
 
+val stop_requested : t -> run_id:string -> Keeper_check_run_record.canceller option
+(** Who asked a run this server is running to stop, before the run's
+    completion is written. [None] when no one has, and for a run this server
+    is not running. *)
+
+val group_runs :
+  t -> group:string -> checks:string list -> Keeper_check_run_record.run list
+(** What an operator reads about a group's checks: every running run of the
+    group, and for each name in [checks] the run that started last among the
+    group's ended runs of that check. Newest first.
+
+    A run is read as this server knows it. A run whose completion this server
+    holds but could not write reads as ended with that completion, though the
+    record still holds it as running. A running run is listed whatever its
+    check is called now: it runs until it ends or is stopped. *)
+
 val sweep : t -> unit
 (** For each run read back as interrupted whose folder is still awaiting
     removal, remove that folder from its box, write the result and wake the
@@ -116,9 +139,13 @@ val settle_owed : t -> unit
     sweep is left to {!sweep}. What fails again stays owed for the next call.
     Calls that overlap an active one return immediately. *)
 
-val boot : base_path:string -> (t, [ `Already_installed ]) result
+val boot :
+  base_path:string -> on_change:(unit -> unit) -> (t, [ `Already_installed ]) result
 (** Read the workspace's record, make the server's service and install it
-    for {!global}. *)
+    for {!global}. [on_change] is {!create}'s. *)
 
 val global : unit -> t option
 (** The service {!boot} installed, if any. *)
+
+val not_installed : string
+(** What a reader says when {!global} has no service. *)

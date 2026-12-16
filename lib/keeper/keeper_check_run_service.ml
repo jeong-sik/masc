@@ -44,10 +44,12 @@ let runnable (definition : Keeper_group_check.t) =
     Ok { definition; runner; harness_sha256; timeout_sec; definition_sha256 }
 ;;
 
-(* A run this server still holds. [stop] is resolved at most once. *)
+(* A run this server still holds. [stop] is resolved at most once, and
+   [stopped] answers whether it has been. *)
 type held =
   | Live of
       { keeper : string
+      ; stopped : Record.canceller Eio.Promise.t
       ; stop : Record.canceller Eio.Promise.u
       }  (** Running, as {!cancel} reaches it. *)
   | Unwritten of Record.completion
@@ -62,9 +64,10 @@ type t =
   ; held_mutex : Stdlib.Mutex.t
   ; sweeping : bool Atomic.t
   ; settling : bool Atomic.t
+  ; on_change : unit -> unit
   }
 
-let create ?ssh_bin ~base_path ~record () =
+let create ?ssh_bin ~base_path ~record ~on_change () =
   { base_path
   ; ssh_bin
   ; record
@@ -73,6 +76,7 @@ let create ?ssh_bin ~base_path ~record () =
   ; held_mutex = Stdlib.Mutex.create ()
   ; sweeping = Atomic.make false
   ; settling = Atomic.make false
+  ; on_change
   }
 ;;
 
@@ -169,9 +173,20 @@ let finish t ~run_id completion =
   with
   | Ok () ->
     with_held t (fun held -> Hashtbl.remove held run_id);
+    t.on_change ();
     Option.iter (tell_if_owed t) (Record.find t.record ~run_id)
   | Error detail ->
-    with_held t (fun held -> Hashtbl.replace held run_id (Unwritten completion));
+    let first_failure =
+      with_held t (fun held ->
+        let previous = Hashtbl.find_opt held run_id in
+        Hashtbl.replace held run_id (Unwritten completion);
+        match previous with
+        | Some (Unwritten _) -> false
+        | Some (Live _) | None -> true)
+    in
+    (* The listing reads an unwritten completion as the run's end. A retry
+       that fails again changes nothing a reader sees. *)
+    if first_failure then t.on_change ();
     Log.Keeper.error "check_run_record_unwritten: run %s: %s" run_id detail
 ;;
 
@@ -236,12 +251,13 @@ let start t ~sw (request : request) =
      that reads the row always finds the run. *)
   let stop, resolve = Eio.Promise.create () in
   with_held t (fun held ->
-    Hashtbl.replace held id (Live { keeper = request.keeper; stop = resolve }));
+    Hashtbl.replace held id (Live { keeper = request.keeper; stopped = stop; stop = resolve }));
   match Record.register t.record ~run_id ~started_at:(Time_compat.now ()) registration with
   | Error detail ->
     with_held t (fun held -> Hashtbl.remove held id);
     Error (Record_unwritten detail)
   | Ok () ->
+    t.on_change ();
     (* The fiber lives on the server's switch, so nothing but a cancellation
        may leave it. *)
     Eio.Fiber.fork ~sw (fun () ->
@@ -284,7 +300,7 @@ let cancel t ~run_id request =
     else (
       (* A second cancel finds the stop already resolved; the first one's
          canceller stands. *)
-      ignore (Eio.Promise.try_resolve running.stop by : bool);
+      if Eio.Promise.try_resolve running.stop by then t.on_change ();
       Stop_requested)
   | Some (Unwritten _) | None ->
     (* Not running in this server, whatever the record says. *)
@@ -292,6 +308,58 @@ let cancel t ~run_id request =
      | None -> Unknown_run
      | Some run ->
        if not (allowed run.registration.keeper) then Not_callers_run else Already_ended)
+;;
+
+let stop_requested t ~run_id =
+  match with_held t (fun held -> Hashtbl.find_opt held run_id) with
+  | Some (Live running) -> Eio.Promise.peek running.stopped
+  | Some (Unwritten _) | None -> None
+;;
+
+module String_map = Map.Make (String)
+
+let newest_first (a : Record.run) (b : Record.run) =
+  match Float.compare b.started_at a.started_at with
+  | 0 -> String.compare a.run_id b.run_id
+  | order -> order
+;;
+
+let group_runs t ~group ~checks =
+  let unwritten =
+    with_held t (fun held ->
+      Hashtbl.fold
+        (fun run_id entry found ->
+           match entry with
+           | Unwritten completion -> String_map.add run_id completion found
+           | Live _ -> found)
+        held String_map.empty)
+  in
+  let as_known (run : Record.run) =
+    match run.status, String_map.find_opt run.run_id unwritten with
+    | Running, Some completion -> { run with status = Ended completion }
+    | Running, None | Ended _, (Some _ | None) -> run
+  in
+  let running, last_ended =
+    List.fold_left
+      (fun (running, last_ended) (run : Record.run) ->
+         if not (String.equal run.registration.group group)
+         then running, last_ended
+         else (
+           let run = as_known run in
+           match run.status with
+           | Running -> run :: running, last_ended
+           | Ended _ when not (List.mem run.registration.check checks) -> running, last_ended
+           | Ended _ ->
+             let later =
+               match String_map.find_opt run.registration.check last_ended with
+               | None -> true
+               | Some kept -> newest_first run kept < 0
+             in
+             running, if later then String_map.add run.registration.check run last_ended else last_ended))
+      ([], String_map.empty)
+      (Record.runs t.record)
+  in
+  List.sort newest_first (running @ List.map snd (String_map.bindings last_ended))
 ;;
 
 let sweep_one t (run : Record.run) (interrupted : Record.completion) =
@@ -367,14 +435,13 @@ let settle_owed t =
 ;;
 
 let installed : t option Atomic.t = Atomic.make None
+let not_installed = "check_runs_unavailable: this server has no check run service"
 
-let boot ~base_path =
+let boot ~base_path ~on_change =
   let path =
     Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
   in
-  let service =
-    create ~base_path ~record:(Record.replay path) ()
-  in
+  let service = create ~base_path ~record:(Record.replay path) ~on_change () in
   if Atomic.compare_and_set installed None (Some service)
   then Ok service
   else Error `Already_installed

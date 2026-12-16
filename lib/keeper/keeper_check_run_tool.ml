@@ -344,5 +344,5 @@ let handle ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_chan
   | None, _ | Some _, None ->
     Result_of_call.failure ~class_:Tool_result.Dependency_unavailable
       ~effect_disposition:Tool_result.Proven_pre_effect
-      "check_runs_unavailable: this server has no check run service"
+      Keeper_check_run_service.not_installed
 ;;

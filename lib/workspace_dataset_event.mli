@@ -143,7 +143,9 @@ type dataset =
   | Patchbay
       (** The patchbay rack is worth reading again. Sent after a routing
           pass that rang a cable, when a GraphQL patchbay mutation stores or
-          removes a patch or a Keeper group, and
+          removes a patch or a Keeper group, when a group check run starts,
+          is first asked to stop, ends, or first fails to have its end
+          written ([PatchbayGroup.checkRuns]), and
           on every write that invalidates the Keeper declaration snapshots
           [Query.patchbay] reads: a Keeper's settings, its group seat, its
           creation or removal, or a group file the config editor writes. The

@@ -127,7 +127,7 @@ let setup argv =
     Record.replay
       (Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename)
   in
-  let service = Service.create ~ssh_bin ~base_path ~record () in
+  let service = Service.create ~ssh_bin ~base_path ~record ~on_change:ignore () in
   config, service
 ;;
 

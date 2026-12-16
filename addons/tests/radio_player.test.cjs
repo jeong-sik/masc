@@ -11071,7 +11071,7 @@ test("a report player belongs to the first live song even if another sync arrive
 });
 
 test("a confirmed stall after the report can reopen the recording once at the live position", async t => {
-  for (const outcome of ["stall", "late end", "resume", "pause", "stop", "playing", "progress", "ended", "other"]) {
+  for (const outcome of ["stall", "late end", "resume", "pause", "stop", "playing", "progress", "ended", "other", "lagging status"]) {
     const r = timedVideoView(t);
     const card = track("song", onScreenSong());
     let at = 2, state = 1, reads = 0, taken = false;
@@ -11096,10 +11096,14 @@ test("a confirmed stall after the report can reopen the recording once at the li
       assert.equal(reads, 1, "the borrowed player actually switched off the selected video");
       continue;
     }
-    if (["playing", "ended", "progress"].includes(outcome)) {
+    if (["playing", "ended", "progress", "lagging status"].includes(outcome)) {
       if (outcome === "ended") state = 0;
       live.check(false);
       if (outcome === "progress") at++;
+      if (outcome === "lagging status") {
+        at += 0.02;
+        change(-1);
+      }
     } else change(-1);
     const expire = r.until(r.radio.providerReadyMs);
     if (outcome === "resume") change(1);
@@ -11107,7 +11111,7 @@ test("a confirmed stall after the report can reopen the recording once at the li
     if (outcome === "stop") r.radio.toggleTune();
     assert.equal(reads, 0);
     await expire();
-    assert.equal(reads, ["stall", "late end", "playing", "ended"].includes(outcome) ? 1 : 0, outcome);
+    assert.equal(reads, ["stall", "late end", "playing", "ended", "lagging status"].includes(outcome) ? 1 : 0, outcome);
     if (outcome !== "stall" && outcome !== "late end") continue;
     r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 61 } });
     await flush();

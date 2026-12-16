@@ -1303,8 +1303,13 @@
       // The shared player can send an old error while a new song is fine.
       // Neither PLAYING nor ENDED on an error proves that audio advanced.
       try {
-        if (player.getPlayerState() === window.YT.PlayerState.PAUSED
-            || player.getCurrentTime() !== at || !videoVisible()) return;
+        const state = player.getPlayerState();
+        if (state === window.YT.PlayerState.PAUSED || !videoVisible()) return;
+        if (player.getCurrentTime() !== at) {
+          if (!youtubeWaiting(state)) return;
+          ytPlaying = false;
+          return watchYouTubeBuffer(player, mySeq);
+        }
       } catch (_) { return; }
       ytPlaying = false;
     } else {
@@ -1375,7 +1380,11 @@
     if (ev.data === YT.PlayerState.BUFFERING) ytBufferedSeq = ytLoadSeq;
     const waiting = youtubeWaiting(ev.data);
     if (waiting) {
-      if (!ytBufferWatch && (ytPlaying || ytLastSeek)) {
+      // An error can precede the actual stall by one clock update. Start
+      // the buffering observation at the transition, once per interruption.
+      const checking = ytBufferWatch?.phase === "checking";
+      if (checking) clearYouTubeBufferWatch();
+      if (!ytBufferWatch && (checking || ytPlaying || ytLastSeek)) {
         const idle = ev.data === YT.PlayerState.UNSTARTED && !ytLastSeek?.pending;
         watchYouTubeBuffer(p, ytLoadSeq, idle ? "interrupted" : "rebuffering");
       }

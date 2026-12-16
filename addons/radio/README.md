@@ -1420,15 +1420,24 @@ of both the curator and the presenter. This is off by default. Removing
 An empty reserve can signal `reserve_needed` during the current song, without
 waiting for a run of announcements. Repeated spots and restarts do not renew
 the same invitation. During a panel conversation the desk can prepare in
-private. While `curation.mic_ready` is false, the presenter receives no
-offer or notification. The curator checks `radio_status.channel.music_reserve.curation`
+private. While `curation.mic_ready` is false, the desk sends no separate
+notification to the presenter. Once the guest has finished speaking, the
+returning presenter can read a prepared offer in `radio_status`. A pending
+callout, listener request, script or handover takes priority.
+The curator checks `radio_status.channel.music_reserve.curation`
 and `radio_search`, then may send a single private suggestion with
 `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`.
 Use the current edition and give one line of context. The presenter reads
-`curation.offer` on `reserve_offer` and decides whether to write a scripted
-introduction. The suggestion books no airtime and carries no consent. It can
+`curation.offer` on `reserve_offer` or when returning from a guest and decides
+whether to write a scripted introduction. The suggestion books no airtime
+and carries no consent. It can
 qualify for the reserve only after independent review, a complete airing,
 a new broadcast day and the applicable rotation interval.
+
+If a long conversation leaves the suggestion outside the tool preview, use
+`radio_status(channel="main", music_reserve_only=true)` without other report
+options. This short view includes the queue revision, time, channel ID, active
+presenter, next break and the same reserve information available to the caller.
 
 Changing or removing the desk may retire a notification. It does not erase
 who recommended a recording. Within the same show, presenter and broadcast

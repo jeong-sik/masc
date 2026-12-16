@@ -2845,7 +2845,8 @@ class RadioStore:
     def panel_pickup(self, channel: str, programme: str) -> sqlite3.Row | None:
         """The guest currently holding the mic or waiting for the presenter's return."""
         return self.db.execute(
-            """SELECT r.status, r.ends_at FROM meta m JOIN segments r ON r.id=m.value
+            """SELECT r.status, r.ends_at, r.started_at, a.id AS ask_id
+               FROM meta m JOIN segments r ON r.id=m.value
                JOIN panel_asks a ON a.reply_segment_id=r.id AND a.state='answered'
                  AND a.channel=r.channel AND a.thread_id=r.thread_id AND a.guest=r.speaker
                WHERE m.key=? AND r.channel=? AND r.programme_key=?

@@ -32,7 +32,12 @@ class Assignment:
     start: float
     deadline: float
     minimum: int
-    mic_ready: bool
+    busy: bool
+    panel_pickup: bool
+
+    @property
+    def mic_ready(self):
+        return not self.busy and not self.panel_pickup
 
     def fits(self, seconds):
         return self.minimum <= seconds and self.start + seconds + AIR_TICK_SECONDS < self.deadline
@@ -74,15 +79,14 @@ def _assignment(air, ch, now, plan, *, empty=False):
     # A curator can listen and prepare in private while the presenter
     # interviews a guest. Only the handoff to the mic needs an open turn.
     turn = air._host_turns.get(ch.id)
-    busy = (playing["kind"] == SegmentKind.VOICE or (turn and turn.lock.locked())
-            or air.store.next_queued(ch.id) or air.scripts.pending_host_script(ch.id, host, now)
-            or air.store.count_open_panel_asks(ch.id)
-            or air.store.panel_pickup_pending(ch.id, air._programme_key(ch, now))
-            or air.story_due(ch, host, now))
+    busy = bool(playing["kind"] == SegmentKind.VOICE or (turn and turn.lock.locked())
+                or air.store.next_queued(ch.id) or air.scripts.pending_host_script(ch.id, host, now)
+                or air.store.count_open_panel_asks(ch.id) or air.story_due(ch, host, now))
+    pickup = air.store.panel_pickup_pending(ch.id, air._programme_key(ch, now))
     opportunity = _opportunity(air, ch, host, now)
     edition = identity(opportunity, plan.curator, plan.min_seconds)
     assignment = Assignment(opportunity, edition, ch.id, host, plan.curator, desk, mic,
-                            playing["ends_at"], deadline, plan.min_seconds, mic_ready=not busy)
+                            playing["ends_at"], deadline, plan.min_seconds, busy=busy, panel_pickup=pickup)
     if not assignment.fits(plan.min_seconds):
         return None
     if not empty and air.reserve.inventory(air, ch.id, now, day, plan.min_seconds).available:
@@ -112,13 +116,17 @@ def _valid(air, assignment, offer, now):
     return song == _recording(air, assignment, song["id"], now)
 
 
-def view(air, ch, now, plan, actor):
+def view(air, ch, now, plan, actor, *, panel_return=False):
     assignment = _assignment(air, ch, now, plan, empty=True)
     if not assignment or actor not in (None, assignment.host, assignment.curator):
         return None
-    if actor == assignment.host and not assignment.mic_ready:
+    if actor == assignment.host and assignment.busy:
         return None
     offer = _saved(air, assignment.edition)
+    # Only a status read at the completed answer may show an existing offer.
+    # The pickup still owns the mic for both new and in-flight Patchbay cues.
+    if actor == assignment.host and assignment.panel_pickup and not (panel_return and offer):
+        return None
     if offer and not _valid(air, assignment, offer, now):
         return None
     return {"edition": assignment.edition, "curator": assignment.curator, "host": assignment.host,

@@ -335,8 +335,10 @@ TOOL_SPECS = {
         "pending_request_count includes older mail awaiting a reply. next_break.request_holds_fill means a "
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
         "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
-        "minimum duration and source checks. On reserve_needed or reserve_offer read its private curation "
-        "edition and offer. Only a presenter can introduce an offer, by scripted delivery for independent review. "
+        "minimum duration and source checks. Check its private curation on reserve_needed or reserve_offer. "
+        "When returning from a guest, check curation.offer even without a separate cue. "
+        "Use music_reserve_only=true with just channel for a short copy of the reserve and next_break. "
+        "Only a presenter can introduce an offer, by scripted delivery for independent review. "
         "Check next_break audio readiness, next_cue_at and an optional "
         "panel_song_intro for a presenter moving from an answered question to a song, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
@@ -367,7 +369,7 @@ TOOL_SPECS = {
         "To challenge the answer or add a new angle, keep the thread and name the guest. "
         "As presenter, take a guest's question seriously. Respond to the detail that changed your "
         "thinking or made you disagree. Choose whether to follow up or close. Never write their reply.",
-        closed({"channel": STR, "discussion": BOOL,
+        closed({"channel": STR, "discussion": BOOL, "music_reserve_only": BOOL,
                 "airplay_offset": {"type": "integer", "minimum": 0}, "airplay_at": {"type": "number"},
                 "chart": {"type": "string", "enum": ["apple_music"]}, "queue_offset": {
             "type": "integer", "minimum": 0,
@@ -1228,10 +1230,16 @@ class RadioWorker:
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
 
         shift_remaining_min = max(0, int((slot_end - now + 59) // 60)) if slot_end > now else 0
+        programme = self.air._programme_key(ch, now)
         handover = self.air.show_handover(ch, st, slot_start)
         if handover is not None:
             _, prior_start, prior_end = ch.current_show(slot_start - 1, tz)
-            handover["panel_recap"] = self.store.panel_recap(ch.id, prior_start, prior_end)
+            # On a continuous channel the question can precede its answer's
+            # clock hour. A different show's handover keeps its own history.
+            handover["panel_recap"] = self.store.panel_recap(
+                ch.id, prior_start, prior_end,
+                airtime_key=programme if not ch.shows and handover.get("previous_host") == active_host else None,
+            )
         if shift_row and (shift_row["host"] != active_host or shift_row["status"] == ShiftStatus.INVITED):
             shift_row = None
         active_shift = {
@@ -1333,8 +1341,9 @@ class RadioWorker:
         asks = self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
         open_asks = [a for a in asks if self.air.question_live(a, now)]
         controls_queue = actor is None or actor == active_host
+        # A continuous channel keeps its guest and presenter across the hour.
         raw_callout = (
-            self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
+            self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start if ch.shows else None)
             if (controls_queue and active_host and not open_asks) else None
         )
         pending_callout = None
@@ -1361,7 +1370,7 @@ class RadioWorker:
         # A slot can be reassigned without changing its hours. Only the
         # current programme supplies the presenter and relief discussion.
         recap = self.store.panel_recap(
-            ch.id, slot_start, slot_end, airtime_key=self.air._programme_key(ch, now) if show else None,
+            ch.id, slot_start, slot_end, airtime_key=programme,
             closed_through=int(self.store.get_meta(f"panel_closed_through:{ch.id}", "0")),
         )
         # A restart of the same slot keeps historical counts, but its old
@@ -1371,6 +1380,17 @@ class RadioWorker:
         ):
             recap["last_exchange"] = None
         exchange = self._panel_exchange(ch, now, recap, handover)
+        # A continuous programme can wait for the presenter beyond both
+        # hourly recaps. Recover only the exchange still holding the mic.
+        if not exchange and not ch.shows and programme and actor and actor == active_host:
+            pickup = self.store.panel_pickup(ch.id, programme)
+            if pickup and pickup["started_at"] is not None:
+                _, start, end = ch.current_show(pickup["started_at"], tz)
+                held = self.store.panel_recap(ch.id, start, end, airtime_key=programme)
+                last = held["last_exchange"] if held else None
+                if (last and last["ask_id"] == pickup["ask_id"] and last["host"] == actor
+                        and self.air.thread_current(last["thread_id"], ch, now)):
+                    exchange = last
         conversation = [
             keeper_segment(s)
             for s in self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
@@ -1378,13 +1398,16 @@ class RadioWorker:
         # An optional way to close the exchange, not a booking. A follow-up
         # or a spoken close is still the presenter's decision. Never supply
         # their consent, a listener request, a track, or the words to say.
-        if (show and show.review_music_breaks and not self.config.last_error
-                and actor and actor == active_host and exchange and exchange["host"] == actor
-                and not exchange["answer_playing"] and not (count or open_asks or pending_callout)
-                and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
-                and slot_end - now > HANDOVER_SECONDS
-                and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
-                and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)):
+        panel_return = bool(
+            not self.config.last_error
+            and actor and actor == active_host and exchange and exchange["host"] == actor
+            and not exchange["answer_playing"] and not (count or open_asks or pending_callout)
+            and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
+            and (not ch.shows or (show and slot_end - now > HANDOVER_SECONDS))
+            and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
+            and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
+        )
+        if panel_return and show and show.review_music_breaks:
             required = ["text", "track_id", "break_note", "consent"]
             request_hint = "For a listener pick, add request_id."
             if st.station_music_choice_required:
@@ -1517,7 +1540,8 @@ class RadioWorker:
             },
         }
         if controls_queue or st.is_newsroom(actor):
-            if reserve := self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True):
+            if reserve := self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True,
+                                                  panel_return=panel_return):
                 status["channel"]["music_reserve"] = reserve
         if actor and actor == active_host and (
             recent := self.air.scripts.recent_host_lines(ch, actor, now, for_author=True)
@@ -1570,7 +1594,6 @@ class RadioWorker:
             except ValueError:
                 pass
             else:
-                programme = self.air._programme_key(ch, now)
                 focus["previous_exchange"] = self.store.previous_panel_answer(
                     channel=ch.id, programme=programme, thread_id=exchange["thread_id"],
                     host=actor, guest=exchange["guest"], before_turn=exchange["turn_index"],
@@ -2644,6 +2667,9 @@ class RadioWorker:
         match tool:
             case "radio_status":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
+                reserve_only = require_bool(args.get("music_reserve_only", False), "music_reserve_only")
+                if reserve_only and args.keys() - {"channel", "music_reserve_only"}:
+                    raise ValueError("Choose just one report")
                 if "airplay_at" in args and "airplay_offset" not in args:
                     raise ValueError("airplay_at requires airplay_offset")
                 if "airplay_offset" in args or "chart" in args:
@@ -2666,7 +2692,17 @@ class RadioWorker:
                     return airplay.overview(self.store, st, channel.id, as_of, page, 20)
                 offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)
                 discussion = require_bool(args.get("discussion", False), "discussion")
-                return self._status_payload(actor, ch_id, st, offset, discussion=discussion, files=files)
+                status = self._status_payload(actor, ch_id, st, offset, discussion=discussion, files=files)
+                if not reserve_only:
+                    return status
+                # Project the same authorized read, including omissions. Long
+                # exchanges can otherwise hide the offer in a stored tool result.
+                channel = status["channel"]
+                return {
+                    "now": status["now"], "queue_revision": status["queue_revision"],
+                    "channel": {k: channel[k] for k in ("id", "active_host", "next_break", "music_reserve")
+                                if k in channel},
+                }
 
             case "radio_search":
                 return await self._search_songs(actor, args, revision, files, mark_effect)

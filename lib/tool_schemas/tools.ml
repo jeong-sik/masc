@@ -36,6 +36,7 @@ let raw_schemas : tool_schema list =
   @ [ code_query_schema; receipt_wait_schema ]
   @ Tool_schemas_fork.schemas
   @ Tool_schemas_owned_job.schemas
+  @ Tool_schemas_check_run.schemas
   @ Masc_task_handlers.Tool_task_schemas.schemas
   @ Tool_schemas_wiki.schemas
 ;;

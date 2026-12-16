@@ -656,6 +656,17 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
   | "keeper_fork_cancel" | "keeper_fork_status" ->
       (* The fresh fixture has never issued this identifier. *)
       `Assoc [ ("fork_id", `String (String.make 64 '0')) ]
+  | "keeper_check_start" ->
+      (* The fixture Keeper is in no group, and the fixture server has no
+         check run service: the start is refused before any file is read. *)
+      `Assoc
+        [ ("check", `String "page")
+        ; ("task", `String "task-matrix")
+        ; ("artifacts", `List [ `String "artifact:index.html" ])
+        ]
+  | "keeper_check_status" | "keeper_check_cancel" ->
+      (* The fresh fixture has never started a check. *)
+      `Assoc [ ("run_id", `String "matrix-no-such-run") ]
   | other -> failwith ("missing keeper arguments contract for " ^ other)
 
 (* Every keeper tool here may either do the work or refuse it when called with

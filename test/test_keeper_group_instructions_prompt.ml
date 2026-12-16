@@ -109,6 +109,28 @@ let test_blank_group_instructions_render_nothing () =
   let rendered = system ~group:(Some (group "  \n ")) in
   check bool "no group tag" false (contains ~needle:"<group" rendered)
 
+(* A member starts a check by its name, so a group that defines checks names
+   them in its block, also when its instructions are blank. *)
+let test_a_groups_checks_are_named () =
+  with_repo_prompt_config @@ fun () ->
+  let check_named name =
+    match
+      Keeper_group_check.make ~name ~runner:None ~harness_sha256:None ~timeout_sec:None
+        ~argv:[ "sh"; "check.sh" ] ~steps:[ "render" ]
+    with
+    | Ok definition -> definition
+    | Error msg -> failf "check %s: %s" name msg
+  in
+  let rendered =
+    system ~group:(Some { (group "  ") with checks = [ check_named "page"; check_named "publish" ] })
+  in
+  check bool "the block names the checks" true
+    (contains ~needle:"<group name=\"Builders\">\n이 그룹이 정한 검사: page, publish." rendered);
+  check bool "the block names the start tool" true
+    (contains ~needle:"`keeper_check_start`" rendered);
+  check bool "the block closes after the line" true
+    (contains ~needle:"`keeper_check_status`를 되풀이해 부르지 않는다.\n</group>" rendered)
+
 let test_group_name_is_escaped () =
   with_repo_prompt_config @@ fun () ->
   let rendered = system ~group:(Some (group ~name:"R&D \"core\"" "Ship it.")) in
@@ -182,6 +204,7 @@ let () =
         ; test_case "blank group instructions render nothing" `Quick
             test_blank_group_instructions_render_nothing
         ; test_case "group name is escaped" `Quick test_group_name_is_escaped
+        ; test_case "a group's checks are named" `Quick test_a_groups_checks_are_named
         ] )
     ; ( "member group"
       , [ test_case "reads the named file" `Quick test_member_group_reads_the_named_file

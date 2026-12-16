@@ -1596,6 +1596,10 @@ let test_concurrent_execution_opt_ins_are_exact () =
     ; "keeper_artifact_read"
     ; "keeper_candle_catalog"
     ; "keeper_capability_search"
+    (* One Atomic read of the check run registry's snapshot; a run whose
+       payload was shed is read back from the record file. Nothing is
+       written and no box is contacted. *)
+    ; "keeper_check_status"
     (* LSP turn-pool server table is Eio.Mutex-guarded. *)
     ; "keeper_code_query"
     ; "keeper_constitution_read"

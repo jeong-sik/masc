@@ -696,6 +696,9 @@ System 의 `<norms>` 에 적힌 조항은 이 System 을 만들 때의 것이다
 ### tags.group_close
 </group>
 
+### group_checks (vars: check_names)
+이 그룹이 정한 검사: {{check_names}}. 산출물을 검사에 내려면 `keeper_check_start`에 검사 이름 하나와 Task, `artifact:<경로>` 목록을 준다. 끝나면 새 턴으로 알림이 온다. 기다리려고 `keeper_check_status`를 되풀이해 부르지 않는다.
+
 ### context.memory_os_recall.digest_header (vars: revision, fact_count, derived_count, sha256)
 Current ordinary memory digest (epoch revision={{revision}}; {{fact_count}} stored facts; {{derived_count}} derived; sha256={{sha256}}; frozen until next Librarian commit):
 

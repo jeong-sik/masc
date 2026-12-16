@@ -155,6 +155,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_masc_agent_timeline_dispatch
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
+  | Tool_keeper_check_dispatch
   | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
@@ -268,6 +269,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descrip
   | Tool_masc_agent_timeline_dispatch
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
+  | Tool_keeper_check_dispatch
   | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
@@ -573,6 +575,9 @@ let handle_in_process ctx descriptor args =
       ~continuation_channel:ctx.continuation_channel
       ~source_context:ctx.source_context ~tool_use_id:ctx.tool_use_id
       ~turn_ref:ctx.turn_ref ~trace_id:ctx.trace_id ~name ~args)
+  | Tool_keeper_check_dispatch ->
+    Some (Keeper_check_run_tool.handle ~config:ctx.config ~meta:ctx.meta
+      ~continuation_channel:ctx.continuation_channel ~name ~args)
   | Tool_keeper_job_dispatch ->
     Some (Keeper_owned_job_runtime.handle ~config:ctx.config ~meta:ctx.meta
       ~continuation_channel:ctx.continuation_channel

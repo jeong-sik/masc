@@ -308,6 +308,9 @@ agent core Agent.run의 hook lifecycle에 keeper 동작을 주입:
 - **Keeper-owned isolated job tools (`keeper_job_start`, `keeper_job_status`,
   `keeper_job_result`, `keeper_job_cancel`)**: Keeper 소유의
   장기 실행 격리 Docker 잡 제어.
+- **Group check tools (`keeper_check_start`, `keeper_check_status`,
+  `keeper_check_cancel`)**: 그룹 구성원이 그룹이 정한 검사를 그 검사의 검사 상자에서
+  돌리고, 시작한 Keeper 가 실행을 읽거나 끊는다.
 
 Keeper, runtime, provider, credential 상태는 기본 카탈로그를 임의로 줄이지 않으며
 per-turn ranking, Top-K, allow/deny list, affinity, discovery overlay를 적용하지

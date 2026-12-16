@@ -2176,6 +2176,15 @@ only the part of the cue needed for that gap. A notice that fits still
 plays in full. The cue does not count against song or notice rotation.
 Without a prepared cue the existing station ID rules apply.
 
+When the presenter does not return after the guest speaks and only
+station notices air, set `panel_pickup_hold_seconds` under `[station]` to
+end that wait. Once that many seconds have passed since the guest signed
+off, station originals, automatic songs and the reserve song air in their
+usual order. A station original that has started plays to its end, so the
+presenter's next line follows it. The default 0 waits for the presenter
+without a limit. The maximum is 3,600 seconds. The wait while an
+invitation is live is not affected.
+
 Presenters can read `radio_status.channel.today`, guests can read
 `radio_inbox.today_by_channel[channel]` for their invitations and authors
 and assigned editors can read `today` on the current open script. Each

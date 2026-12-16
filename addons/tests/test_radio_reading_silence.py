@@ -168,6 +168,15 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(host["speaker"], "host-a")
         self.assertEqual(self.text(await self.at(host["ends_at"] + QUIET)), "unsu intro")
 
+    async def test_an_expired_pickup_allows_the_reading_block_and_song(self):
+        limit = QUIET + 30
+        signoff = await self._guest_signoff(f"panel_pickup_hold_seconds = {limit}")
+        self.assertIsNone(await self.at(signoff + limit - 1))
+        self.assertEqual(self.text(await self.at(signoff + limit)), "unsu intro")
+        self.assertEqual(self.text(await self.next()), "A")
+        await self.next()
+        self.assertEqual((await self.next())["track_id"], "songaaaaaa1")
+
     async def test_a_waiting_listener_request_holds_the_reading(self):
         self.station.store.add_listener_request(
             channel="main", listener_name="Min", query_text="Ryuichi Sakamoto", now=OPEN + 60,

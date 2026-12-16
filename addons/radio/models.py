@@ -955,6 +955,9 @@ class StationConfig:
     idle_spot_delay_seconds: int = 12
     notice_repeat_seconds: int = 0
     request_hold_seconds: int = 0
+    # Seconds a finished guest reply keeps automatic songs and station originals off the air
+    # while the presenter is away. 0 waits for the presenter without a limit.
+    panel_pickup_hold_seconds: int = 0
     # Body airtime a reading programme reads before one song (RFC #59600 §2.1).
     reading_block_seconds: int = 900
     reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
@@ -1374,7 +1377,7 @@ class StationConfig:
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
-            "review_repeated_questions",
+            "panel_pickup_hold_seconds", "review_repeated_questions",
             "explicit_panel_turns", "review_prepared_replies", "require_station_music_choice",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
@@ -1447,6 +1450,9 @@ class StationConfig:
                                             "reading_after_silence_seconds", minimum=60, maximum=3600)
         panel_timeout = _strict_int(
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
+        )
+        pickup_hold = _strict_int(
+            st.get("panel_pickup_hold_seconds", 0), "panel_pickup_hold_seconds", minimum=0, maximum=3600,
         )
         max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
         auto_dj = st.get("auto_dj_enabled", True)
@@ -1608,6 +1614,7 @@ class StationConfig:
             buffer_panel_after_song=buffer_returns,
             panel_start_seconds=panel_start,
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
+            panel_pickup_hold_seconds=pickup_hold,
             notice_repeat_seconds=notice_repeat, reading_block_seconds=reading_block,
             request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
@@ -1632,6 +1639,8 @@ class StationConfig:
             snapshot.pop("require_station_music_choice")
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
+        if not pickup_hold:
+            snapshot.pop("panel_pickup_hold_seconds")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:

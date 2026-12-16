@@ -2978,7 +2978,7 @@ class AirEngine:
                     local_action = ("play", cur)
         if not has_queued and not self.uses_station_breaks:
             automatic = (st.auto_dj_enabled and active_host is not None and not has_open_panel
-                         and not self.store.panel_pickup_pending(ch.id, key))
+                         and not self.pickup_holds_floor(ch.id, key, now))
             buffer.prepare(cur, st, now, automatic=automatic)
             if cur is None:
                 # Only this presenter's wait contributes to missed breaks.
@@ -3313,7 +3313,7 @@ class AirEngine:
         last = self.store.last_presenter_output(ch.id, slot_start)
         quiet_since = slot_start if last is None else last
         if (now - quiet_since < st.reading_after_silence_seconds or self.listener_has_priority(ch, now)
-                or self.store.panel_pickup_pending(ch.id, key)):
+                or self.pickup_holds_floor(ch.id, key, now)):
             return ()
         return self.readings.books
 
@@ -3775,6 +3775,21 @@ class AirEngine:
         return bool(pickup and pickup["status"] == SegmentStatus.FINISHED
                     and pickup["ends_at"] is not None and now - pickup["ends_at"] >= delay)
 
+    def pickup_holds_floor(self, channel: str, programme: str, now: float) -> bool:
+        """A guest's reply keeps songs and station originals off the air until the presenter returns.
+
+        The wait ends at `panel_pickup_hold_seconds` after the guest signs off. 0 never ends it.
+        """
+        pickup = self.store.panel_pickup(channel, programme)
+        if pickup is None:
+            return False
+        limit = self.config.station.panel_pickup_hold_seconds
+        if not limit:
+            return True
+        # A reply still on air holds the floor. The count starts at its sign-off.
+        return (pickup["status"] != SegmentStatus.FINISHED or pickup["ends_at"] is None
+                or now - pickup["ends_at"] < limit)
+
     def report_gap(self, ch: ChannelConfig, now: float) -> bool:
         """Recheck eligibility before fetching or voicing a requested traffic report."""
         key = self._programme_key(ch, now)
@@ -3789,7 +3804,7 @@ class AirEngine:
             host, _, _, end = self.effective_host(ch, now, st.tz())
             return bool(host and self._panel_window(ch, st, queued, host, key, now, end).wait > 0)
         return (not self.store.count_open_panel_asks(ch.id)
-                and (not self.store.panel_pickup_pending(ch.id, key)
+                and (not self.pickup_holds_floor(ch.id, key, now)
                      or self._late_panel_report(ch, key, now)))
 
     def _report(self, ch: ChannelConfig, now: float, remaining: float | None):
@@ -3807,7 +3822,7 @@ class AirEngine:
         # A late follow-up may use one announced song while the host still
         # owes a response. A different open invitation always keeps priority.
         asking = self.store.count_open_panel_asks(ch.id)
-        pickup = self.store.panel_pickup_pending(ch.id, programme)
+        pickup = self.pickup_holds_floor(ch.id, programme, now)
         if asking or (not missed_answer and pickup):
             if timed_only or missed_answer:
                 return None

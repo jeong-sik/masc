@@ -31,6 +31,7 @@ import sqlite3
 import stat
 import time
 
+from chapter_break import AiredSegment
 from protocol import webhook_event_id
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
@@ -41,6 +42,7 @@ from models import (
     FillSource,
     NewsroomKind,
     NewsroomStatus,
+    PlayPurpose,
     PlaybackMode,
     ReactionKind,
     Recording,
@@ -225,6 +227,7 @@ CREATE TABLE IF NOT EXISTS station_plays (
     valid_until REAL,
     original_sha256 TEXT,
     broadcast_sha256 TEXT,
+    purpose TEXT NOT NULL DEFAULT 'transition',
     UNIQUE(channel, slot)
 );
 CREATE INDEX IF NOT EXISTS idx_station_signal ON station_plays(channel, segment_id) WHERE category='signal';
@@ -750,6 +753,8 @@ class RadioStore:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
             if "broadcast_sha256" not in play_columns:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN broadcast_sha256 TEXT")
+            if "purpose" not in play_columns:
+                self.db.execute("ALTER TABLE station_plays ADD COLUMN purpose TEXT NOT NULL DEFAULT 'transition'")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
             # Order actual starts. A reply can overtake a queued host line,
             # and the wall clock can go backwards. Zero keeps legacy clock order.
@@ -2003,38 +2008,29 @@ class RadioStore:
         ).fetchone()
         return row[0]
 
-    def reading_block(self, channel: str, programme: str, after: str | None) -> tuple[ReadingPlay, ...]:
-        """This programme's body plays since its last song, since anyone but the station
-        last aired something, and since segment `after`, oldest first.
+    def latest_reading_play(self, channel: str) -> ReadingPlay | None:
+        """The last recording of any role a reading aired here. Insertion order is airing order."""
+        row = self.db.execute("SELECT * FROM reading_plays WHERE +channel=? ORDER BY rowid DESC LIMIT 1",
+                              (slug(channel, "channel"),)).fetchone()
+        return self._reading_row(row) if row else None
 
-        Rowids order airing even if the wall clock steps back. Reading newest
-        first stops at the programme's first body, so old nights are not read.
+    def aired_after(self, channel: str, segment_id: str) -> tuple[AiredSegment, ...]:
+        """What started here after this segment, in playout order.
+
+        A segment admitted earlier can start later, and the wall clock can step
+        back. Only `start_seq` orders starts.
         """
-        cid = slug(channel, "channel")
+        # Asked every tick while a break is open: read the starts since then, not the station's history.
+        # SQLite seeks to the first lower bound it meets, so the one from the segment comes first;
+        # `start_seq>0` only admits the partial index.
         rows = self.db.execute(
-            """SELECT rp.*, s.programme_key, s.rowid AS seq
-                 FROM reading_plays rp JOIN segments s ON s.id = rp.segment_id
-                WHERE rp.channel = ? AND rp.role = ? ORDER BY rp.rowid DESC""",
-            (cid, ReadingRole.BODY.value),
-        )
-        bodies: list[sqlite3.Row] = []
-        for row in rows:
-            if row["programme_key"] != programme:
-                break
-            bodies.append(row)
-        if not bodies:
-            return ()
-        oldest = min(r["seq"] for r in bodies)
-        marks = self.db.execute(
-            """SELECT MAX(rowid) FROM segments
-                WHERE rowid >= ? AND channel = ? AND programme_key = ? AND started_at IS NOT NULL
-                  AND (kind = ? OR speaker != 'station')""",
-            (oldest, cid, programme, SegmentKind.TRACK.value),
-        ).fetchone()[0] or 0
-        if after is not None:
-            row = self.db.execute("SELECT rowid FROM segments WHERE id = ?", (after,)).fetchone()
-            marks = max(marks, row[0] if row else 0)
-        return tuple(self._reading_row(r) for r in reversed(bodies) if r["seq"] > marks)
+            """SELECT s.kind, s.speaker, s.ends_at, p.category, p.purpose
+                 FROM segments s INDEXED BY idx_segments_start_seq LEFT JOIN station_plays p ON p.segment_id=s.id
+                WHERE s.start_seq>(SELECT start_seq FROM segments WHERE id=?) AND s.start_seq>0 AND s.channel=?
+                ORDER BY s.start_seq""", (segment_id, slug(channel, "channel")),
+        ).fetchall()
+        return tuple(AiredSegment(SegmentKind(r["kind"]), r["speaker"], r["ends_at"], r["category"], r["purpose"])
+                     for r in rows)
 
     def hosted_tracks(self, channel: str, since: float, now: float) -> list[dict]:
         """Songs a presenter played to the end on this channel since `since`, least recently aired first.
@@ -2169,6 +2165,13 @@ class RadioStore:
 
     def notice_order(self, channel: str, files: list[str]) -> dict[str, None]:
         """Recover the last real start per ordinary notice in the loaded reel."""
+        return self._start_order(channel, files, ("bumper", "promo"))
+
+    def ad_order(self, channel: str, files: list[str]) -> dict[str, None]:
+        """These ads that have aired here, on the hour or between chapters, longest ago first."""
+        return self._start_order(channel, files, ("ad",))
+
+    def _start_order(self, channel: str, files: list[str], categories: tuple[str, ...]) -> dict[str, None]:
         # Seek once per file on first use, even after years of promos.
         rows = self.db.execute(
             """SELECT last.audio_file FROM json_each(?) f
@@ -2176,10 +2179,10 @@ class RadioStore:
                     SELECT s.rowid FROM segments s INDEXED BY idx_segments_notice
                     CROSS JOIN station_plays p ON p.segment_id=s.id
                      WHERE s.channel=? AND s.audio_file=f.value AND s.kind='spot' AND s.started_at IS NOT NULL
-                       AND p.category IN ('bumper','promo')
+                       AND p.category IN (SELECT value FROM json_each(?))
                      ORDER BY s.start_seq DESC, s.started_at DESC, s.rowid DESC LIMIT 1)
                 ORDER BY last.start_seq, last.started_at, last.rowid""",
-            (json.dumps(files), channel),
+            (json.dumps(files), channel, json.dumps(categories)),
         )
         return dict.fromkeys(row["audio_file"] for row in rows)
 
@@ -2189,6 +2192,8 @@ class RadioStore:
                 LEFT JOIN interludes i ON i.segment_id=s.id
                 WHERE p.channel=? AND (p.category IN ('original','gap'))=? AND s.started_at IS NOT NULL
                   AND p.category NOT IN ('handover','opening','signal')
+                  -- An ad between chapters takes no turn from the hourly ads.
+                  AND NOT (p.category='ad' AND p.slot IS NULL)
                   AND (i.music_at IS NULL OR i.music_at<s.ends_at)
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
         ).fetchall()
@@ -2357,7 +2362,7 @@ class RadioStore:
                UNION
                SELECT s.started_at FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
                WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
-                 AND p.category='signal'
+                 AND p.category='signal' AND p.purpose='transition'
                ORDER BY 1""", (channel, since, until) * 4,
         )]
 
@@ -2376,7 +2381,7 @@ class RadioStore:
                UNION
                SELECT s.audio_file, p.original_sha256, NULL FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
                WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
-                 AND p.category='signal'""",
+                 AND p.category='signal' AND p.purpose='transition'""",
             (since, until, channel, now, f"heard_song:{channel}",
              since if excerpt_since is None else excerpt_since, channel, since, until),
         )
@@ -2416,12 +2421,13 @@ class RadioStore:
                 )
 
     def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None,
-                            *, original_sha256: str | None = None, broadcast_sha256: str | None = None):
+                            *, original_sha256: str | None = None, broadcast_sha256: str | None = None,
+                            purpose: PlayPurpose = PlayPurpose.TRANSITION):
         self.db.execute(
             """INSERT INTO station_plays(segment_id, channel, category, slot, valid_until,
-                                         original_sha256, broadcast_sha256)
-               VALUES (?,?,?,?,?,?,?)""",
-            (seg["id"], seg["channel"], category, slot, expires, original_sha256, broadcast_sha256),
+                                         original_sha256, broadcast_sha256, purpose)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (seg["id"], seg["channel"], category, slot, expires, original_sha256, broadcast_sha256, purpose.value),
         )
 
     def issued_music(self, segment_id: str) -> tuple[float, str | None] | None:

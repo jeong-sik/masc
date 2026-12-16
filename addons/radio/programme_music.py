@@ -12,7 +12,7 @@ import sqlite3
 import tomllib
 
 from audio_files import AudioStamp, MAX_VOICE_BYTES
-from models import FillSource, LiveConfig, SegmentKind, identity, plain, read_private_file, slug, token
+from models import FillSource, LiveConfig, PlayPurpose, SegmentKind, identity, plain, read_private_file, slug, token
 from voice import _atomic_write_mp3, _mp3_frame_duration, voice_stamp
 
 LOG = logging.getLogger("radio.programme_music")
@@ -242,7 +242,8 @@ class ProgrammeMusic:
             return None
         return cue
 
-    def start(self, cue, *, now, until, programme, station, opening_at=None):
+    def start(self, cue, *, now, until, programme, station, opening_at=None,
+              segment_id=None, purpose=PlayPurpose.TRANSITION):
         if until <= now or not self.available(cue.filename):
             return None
         store = self.store
@@ -255,7 +256,7 @@ class ProgrammeMusic:
                 return None
             # The real slot owns the opening, regardless of host substitution,
             # connection, catalogue edits, clock corrections or worker restart.
-            sid = identity("programme-opening", cue.channel, opening_at) if opening_at is not None else None
+            sid = identity("programme-opening", cue.channel, opening_at) if opening_at is not None else segment_id
             if sid and store.get_segment(sid):
                 return None
             item = store.enqueue_segment(
@@ -269,9 +270,11 @@ class ProgrammeMusic:
                 raise RuntimeError("The station could not start its instrumental recording")
             if isinstance(cue.timing, GapSong):
                 store.record_station_play(segment, cue.kind.value, None, until,
-                                          original_sha256=cue.timing.original_sha256, broadcast_sha256=cue.sha256)
+                                          original_sha256=cue.timing.original_sha256, broadcast_sha256=cue.sha256,
+                                          purpose=purpose)
                 store.record_interlude(item["id"], now + cue.timing.music_after)
             else:
                 store.record_station_play(segment, cue.kind.value, None, until,
-                                          original_sha256=cue.sha256 if cue.kind is MusicKind.SIGNAL else None)
+                                          original_sha256=cue.sha256 if cue.kind is MusicKind.SIGNAL else None,
+                                          purpose=purpose)
             return segment

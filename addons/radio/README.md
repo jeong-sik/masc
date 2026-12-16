@@ -877,15 +877,39 @@ listed recording has lost its playback copy, the piece waits and the worker
 reads the list again, which restores the copy from its master or refuses the
 book. The weekly audio cleanup keeps the playback copies of listed books.
 
-A block ends with the last piece of a chapter, which includes a book's last
-piece. A piece passed after failing twice counts as read. Then the station plays one song: of the songs a presenter played to the end on that
+A chapter ends with its last piece, which includes a book's last piece. A
+piece passed after failing twice counts as read. In the reading programme the
+station then airs, in this order, whatever it has and can finish before the
+next hourly ad or campaign and before the programme ends:
+
+1. One clip of the reel with `kind = "ad"`, at any minute: the one aired
+   longest ago on that channel, on the hour or between chapters, and one that
+   never aired first. It takes no hourly minute and does not start an hourly
+   ad's four-hour rest. An hourly ad or campaign that airs after the chapter's
+   end stands for it. If neither the song nor the next unit fits between this
+   ad and an hourly one ahead, it is left out and the hourly one stands for it.
+2. The first eight bars of the channel's signal, counted as 4/4 at its `bpm`.
+   Repeat rules do not hold it back, and it does not count for them. It airs
+   only when a song is ready to follow it.
+3. The song's introduction and the song.
+
+The playout history decides how far the break has come, so a restart neither
+repeats a part nor returns to an earlier one. Receivers learn the next
+recording before it starts, except the song, and buffer it if its file is at
+most 2 MiB; a longer signal loads when it starts. The next chapter's opening line, or anyone else on the air, ends
+the break.
+
+The song is, of the songs a presenter played to the end on that
 channel in the last seven days, the one aired least recently. A song a script
 has reserved, or one blocked by either repeat rule, is left out.
-While the block's last piece airs, the station records one line, "책을 잠시 덮고
+While the chapter's last piece airs, the station records one line, "책을 잠시 덮고
 노래 한 곡 듣겠습니다. <artist>의 <title>." The line and the song air only if
 both end before the programme and before the next hourly ad; a song the
-recorded line leaves no room for gives way to the next one that fits. Without
-a song that fits, or if the recording fails, the next block starts at once.
+recorded line leaves no room for gives way to the next one that fits. If none
+fits before the hourly ad, the station prepares one to follow it, which airs
+if the next chapter does not fit before the ad either. The recording
+must be finished when the chapter ends, or when the ad between them ends.
+Without such a song the signal stays off too and the next chapter starts.
 When the line finishes, the station rechecks the recording's credits and
 the time left. A song that would delay an hourly ad or overrun the programme
 by at least a second is skipped. A fractional overrun at a programme change
@@ -893,7 +917,8 @@ is cut at the scheduled time. If the service restarts during the introduction,
 the same recording can follow it. If the introduction was interrupted,
 its deadline passed during the restart, or the recording can no longer be
 confirmed, the station returns to the book. After a song it opens the next
-chapter, or the next book with its introduction. On restart the block counts from the programme's last song.
+chapter, or the next book with its introduction. A restart during the ad
+chooses the song again. After one during the signal the next chapter starts.
 
 A presenter's programme can read from the same list after a quiet period.
 Set `reading_after_silence_seconds` under `[station]` to 60–3,600 seconds
@@ -901,10 +926,11 @@ Set `reading_after_silence_seconds` under `[station]` to 60–3,600 seconds
 announcements and music do not reset it. The station does not start a piece
 while a listener's request waits, a panel question is open or the station is
 waiting for the presenter to respond to a guest. Calls to the
-presenter and standby offers go out as for station clips; the block's song
+presenter and standby offers go out as for station clips. Between chapters
+this reading airs only the song, without an ad or the signal; the song
 sends no script or break cue. When the presenter's next item is queued, the
 piece on air finishes first. A line or approved script in the presenter's
-slot, including a newsroom colleague's, cuts the block's song as soon as it is
+slot, including a newsroom colleague's, cuts the chapter's song as soon as it is
 ready, whether preparing started before or after the song began; a track queued with `radio_play` waits for the
 song like any queued item. Anything a presenter, standby host, panel guest or
 newsroom colleague airs ends the block. The same wait starts again when

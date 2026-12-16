@@ -88,6 +88,12 @@ class FillSource(StrEnum):
     STANDBY = "standby"
 
 
+class PlayPurpose(StrEnum):
+    """Why the station aired a signal. Song repeat rules count only transitions."""
+    TRANSITION = "transition"
+    READING_BREAK = "reading_break"
+
+
 class SegmentStatus(StrEnum):
     QUEUED = "queued"
     PLAYING = "playing"

@@ -45,6 +45,7 @@ PACKAGE_FILES = (
     "air.py",
     "airplay.py",
     "audio_files.py",
+    "chapter_break.py",
     "daily_page.py",
     "daily_studio.py",
     "daily_view.py",

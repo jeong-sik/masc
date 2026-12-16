@@ -193,19 +193,22 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
     return cue(ReadingRole.RESUME, book.resume)
 
 
-def block_closed(books: tuple[Book, ...], block: tuple[ReadingPlay, ...]) -> bool:
-    """A block ends when the last piece it read ends a chapter (RFC #60115 §2.4).
+def chapter_end(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
+                latest: ReadingPlay | None) -> ReadingPlay | None:
+    """The piece that ended a chapter, until the next chapter's reading starts (RFC #60115 §2.4).
 
-    `block` holds the body plays since the block opened, oldest first. A piece
-    cut off and read again counts once, when it is read; a piece passed after
-    failing twice in a row counts as read, as the bookmark counts it.
+    `bodies` holds the latest body plays, newest first, and `latest` the latest
+    play of any role. A preface after the piece already opened the next unit.
     """
-    read = [b for i, b in enumerate(block) if body_read(b, block[i - 1] if i else None)]
-    if not read:
-        return False
-    last = read[-1]
+    if not bodies or latest is None:
+        return None
+    last, older = bodies[0], (bodies[1] if len(bodies) > 1 else None)
+    if latest.segment_id != last.segment_id or not body_read(last, older):
+        return None
     book = next((b for b in books if b.id == last.book_id), None)
-    return book is not None and edition(book) == last.edition and ends_chapter(book, last.position)
+    if book is None or edition(book) != last.edition or not ends_chapter(book, last.position):
+        return None
+    return last
 
 
 def song_words(artist: str, title: str) -> str:
@@ -217,8 +220,9 @@ def song_words(artist: str, title: str) -> str:
 class SongPick:
     """The song that closes this chapter. Its introduction is being recorded off air."""
     programme: str
-    # The block's closing piece and its end. A piece cut off and read again chooses afresh.
+    # The chapter's last piece. A piece cut off and read again chooses afresh.
     after: str
+    # The start it was measured for: the end of that piece, or an hourly spot it can only follow.
     boundary: float
     track_id: str
     title: str
@@ -234,12 +238,14 @@ class SongReady:
     audio_file: str
     # The recorded introduction, measured.
     seconds: float
+    # When the recording was finished. The break takes none finished after its deadline.
+    ready_at: float
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 
 @dataclass(frozen=True, slots=True)
 class SongMissing:
-    """No song closes this block: none fits, or its introduction could not be recorded."""
+    """No song closes this chapter: none fits, or its introduction could not be recorded."""
     programme: str
     after: str
 

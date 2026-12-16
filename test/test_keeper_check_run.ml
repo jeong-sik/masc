@@ -291,11 +291,11 @@ let put_harness ~base_path harness =
   | Error error -> fail (Keeper_check_harness_store.put_error_to_string error)
 ;;
 
-let service_fixture () =
+let service_fixture ?(on_change = ignore) () =
   let base_path, box_root, ssh_bin = fixture () in
   let harness_sha256 = put_harness ~base_path "HARNESS-BYTES" in
   let record = Record.replay (record_path ~base_path) in
-  let service = Service.create ~ssh_bin ~base_path ~record () in
+  let service = Service.create ~ssh_bin ~base_path ~record ~on_change () in
   base_path, box_root, harness_sha256, service
 ;;
 
@@ -430,6 +430,69 @@ let test_the_operator_cancels_any_run () =
   check string "the record" "cancelled by the operator; removed" (until_ended env service id)
 ;;
 
+(* An operator reads the runs of a group that are running and the last
+   ended run of each check, newest first. Each start, first stop request and
+   written end is announced once. *)
+let test_an_operator_reads_a_groups_runs () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let changes = Atomic.make 0 in
+  let base_path, _, harness_sha256, service =
+    service_fixture ~on_change:(fun () -> Atomic.incr changes) ()
+  in
+  let ended ~group ~check started_at =
+    let id = Keeper_check_box_run.(run_id_to_string (fresh_run_id ())) in
+    let record = Service.record service in
+    ok_or_fail
+      (Record.register record ~run_id:(run_id id) ~started_at
+         { (registration ()) with group; check });
+    ok_or_fail
+      (Record.complete record ~run_id:id (fun _ ->
+         { ended_at = started_at +. 1.; outcome = Timed_out; cleanup = Removed; notice = Queued }));
+    id
+  in
+  let (_ : string) = ended ~group:"pages" ~check:"page" 1. in
+  let last_page = ended ~group:"pages" ~check:"page" 2. in
+  let links = ended ~group:"pages" ~check:"links" 1.5 in
+  let (_ : string) = ended ~group:"posts" ~check:"page" 3. in
+  let ids () = List.map (fun (run : Record.run) -> run.run_id) (Service.group_runs service ~group:"pages") in
+  check (list string) "the last ended run of each check" [ last_page; links ] (ids ());
+  check int "writing the record directly announces nothing" 0 (Atomic.get changes);
+  let started = Filename.concat base_path "command-started" in
+  let live =
+    start service ~sw
+      (request ~harness_sha256
+         [ "sh"; "-c"; Printf.sprintf "touch %s; exec sleep 10" (shell_quote started) ])
+  in
+  check int "a start is announced" 1 (Atomic.get changes);
+  check (list string) "a running run comes first" [ live; last_page; links ] (ids ());
+  until_file env started;
+  let asked () =
+    match Service.stop_requested service ~run_id:live with
+    | None -> "no one"
+    | Some By_keeper -> "the keeper"
+    | Some By_operator -> "the operator"
+  in
+  check string "no stop asked yet" "no one" (asked ());
+  check bool "the operator asks it to stop" true
+    (match Service.cancel service ~run_id:live Operator_cancel with
+     | Stop_requested -> true
+     | Already_ended | Not_callers_run | Unknown_run -> false);
+  check string "the stop is asked" "the operator" (asked ());
+  check int "the stop request is announced" 2 (Atomic.get changes);
+  check string "the record" "cancelled by the operator; removed" (until_ended env service live);
+  check int "the written end is announced" 3 (Atomic.get changes);
+  check string "an ended run holds no stop" "no one" (asked ());
+  check (list string) "the ended run is now its check's last" [ live; links ] (ids ());
+  check bool "a cancel of an ended run" true
+    (match Service.cancel service ~run_id:live Operator_cancel with
+     | Already_ended -> true
+     | Stop_requested | Not_callers_run | Unknown_run -> false);
+  check int "is not announced" 3 (Atomic.get changes)
+;;
+
 (* The Keeper that called the run reads its end once: neither the next pulse
    nor the next server puts a second row in the queue. *)
 let test_a_runs_end_wakes_its_keeper_once () =
@@ -451,7 +514,8 @@ let test_a_runs_end_wakes_its_keeper_once () =
   let written = read_file (record_path ~base_path) in
   Service.settle_owed service;
   Service.settle_owed
-    (Service.create ~base_path ~record:(Record.replay (record_path ~base_path)) ());
+    (Service.create ~base_path ~record:(Record.replay (record_path ~base_path))
+       ~on_change:ignore ());
   check_queued "after a pulse and a restart" ~base_path "keeper-a" told;
   check string "no row is added to the record" written (read_file (record_path ~base_path));
   let meta =
@@ -594,7 +658,7 @@ let test_a_notice_waits_for_a_shutdown () =
     (Record.complete record ~run_id:id (fun _ ->
        { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Owed }));
   let service =
-    Service.create ~ssh_bin ~base_path ~record ()
+    Service.create ~ssh_bin ~base_path ~record ~on_change:ignore ()
   in
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
   (match
@@ -686,7 +750,7 @@ let interrupted_run ~base_path ~box_root ~ssh_bin =
 ;;
 
 let restarted ~base_path ~ssh_bin path =
-  Service.create ~ssh_bin ~base_path ~record:(Record.replay path) ()
+  Service.create ~ssh_bin ~base_path ~record:(Record.replay path) ~on_change:ignore ()
 ;;
 
 (* The server stopped while a run ran: the next server reads it back as
@@ -869,6 +933,8 @@ let () =
         , [ test_case "a run records its verdict" `Quick test_a_run_records_its_verdict
           ; test_case "the caller cancels its run" `Quick test_the_caller_cancels_its_run
           ; test_case "the operator cancels any run" `Quick test_the_operator_cancels_any_run
+          ; test_case "an operator reads a group's runs" `Quick
+              test_an_operator_reads_a_groups_runs
           ; test_case "a run's end wakes its Keeper once" `Quick
               test_a_runs_end_wakes_its_keeper_once
           ; test_case "an unwritten completion is written again" `Quick

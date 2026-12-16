@@ -2680,59 +2680,18 @@ let test_docker_masc_config_binding_pins_container_runtime_paths () =
     "/tmp/masc-runtime/.masc/config"
     (Keeper_sandbox_runtime.container_masc_config_dir ~container_root)
 
-let test_docker_config_mount_and_env_args () =
+let test_docker_config_mount_args () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   let config_root = Filename.concat base ".masc/config" in
   ensure_dir config_root;
   let container_root = "/home/keeper/playground/acme-sandbox" in
-  with_env "MASC_CONFIG_DIR" "" @@ fun () ->
-  Alcotest.(check string) "default host config root"
+  Alcotest.(check string) "host config root"
     config_root
     (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
-  Alcotest.(check (list string)) "default config mount"
+  Alcotest.(check (list string)) "config mount"
     [ "-v"
     ; config_root ^ ":/tmp/masc-runtime/.masc/config:ro"
-    ]
-    (Keeper_sandbox_runtime.docker_config_mount_args
-       ~base_path:base
-       ~container_root);
-  Alcotest.(check (list string)) "default config env"
-    [ "--env"
-    ; "MASC_CONFIG_DIR=/tmp/masc-runtime/.masc/config"
-    ]
-    (Keeper_sandbox_runtime.docker_config_env_args
-       ~base_path:base
-       ~container_root);
-  let override_base = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir override_base) @@ fun () ->
-  let override_root = Filename.concat override_base "config" in
-  ensure_dir override_root;
-  (with_env "MASC_CONFIG_DIR" override_root @@ fun () ->
-   Alcotest.(check string) "override host config root"
-     override_root
-     (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
-   Alcotest.(check (list string)) "override config mount"
-     [ "-v"
-     ; override_root ^ ":/tmp/masc-runtime/.masc/config:ro"
-     ]
-     (Keeper_sandbox_runtime.docker_config_mount_args
-        ~base_path:base
-        ~container_root));
-  (* A relative MASC_CONFIG_DIR names a directory of the workspace: the
-     server anchors it there ([Config_dir_resolver.resolve_for_base_path]),
-     and so does the mount. Taken as written, it would be checked against
-     this process's working directory and handed to Docker as a named
-     volume. *)
-  let relative_root = Filename.concat base "selected-config" in
-  ensure_dir relative_root;
-  with_env "MASC_CONFIG_DIR" "selected-config" @@ fun () ->
-  Alcotest.(check string) "relative override host config root"
-    relative_root
-    (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
-  Alcotest.(check (list string)) "relative override config mount"
-    [ "-v"
-    ; relative_root ^ ":/tmp/masc-runtime/.masc/config:ro"
     ]
     (Keeper_sandbox_runtime.docker_config_mount_args
        ~base_path:base
@@ -3276,19 +3235,10 @@ let test_turn_runtime_reuses_single_container () =
     |> List.find_opt (fun line -> String.starts_with ~prefix:"run -d " line)
     |> Option.value ~default:""
   in
-  let exec_line =
-    lines
-    |> List.find_opt (fun line -> String.starts_with ~prefix:"exec " line)
-    |> Option.value ~default:""
-  in
   Alcotest.(check bool) "turn run mounts config read-only" true
     (String_util.contains_substring
        run_line
-       (host_config_dir ^ ":" ^ container_config_dir ^ ":ro"));
-  Alcotest.(check bool) "turn run pins MASC_CONFIG_DIR" true
-    (String_util.contains_substring run_line ("MASC_CONFIG_DIR=" ^ container_config_dir));
-  Alcotest.(check bool) "turn exec pins MASC_CONFIG_DIR" true
-    (String_util.contains_substring exec_line ("MASC_CONFIG_DIR=" ^ container_config_dir))
+       (host_config_dir ^ ":" ^ container_config_dir ^ ":ro"))
 
 let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
   with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
@@ -4326,8 +4276,8 @@ let run_tests ~clock ~fs ~net () =
             test_policy_network_names_fit_apple_and_preserve_owner_identity;
           Alcotest.test_case "docker MASC config binding pins paths" `Quick
             test_docker_masc_config_binding_pins_container_runtime_paths;
-          Alcotest.test_case "docker config mount and env args" `Quick
-            test_docker_config_mount_and_env_args;
+          Alcotest.test_case "docker config mount args" `Quick
+            test_docker_config_mount_args;
           Alcotest.test_case "docker failure class is typed and serializes stable string" `Quick
             test_docker_failure_class_is_typed_and_serializes_stable_string;
           Alcotest.test_case "docker workspace state mount exposes safe subset" `Quick
@@ -4497,12 +4447,6 @@ let run_tests ~clock ~fs ~net () =
     ]
 
 let () =
-  (* Keeper VMs export MASC_CONFIG_DIR (their own runtime config); a bare
-     docker_config_host_root honours it, so an inherited value silently points
-     the config mount at a directory no fixture in this file ever created.
-     Scrub it for the whole suite: every docker-run mount assertion must see
-     the fixture's own config dir, exactly like a clean CI runner. *)
-  with_env "MASC_CONFIG_DIR" "" @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let clock = Eio.Stdenv.clock env in

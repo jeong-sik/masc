@@ -25,10 +25,7 @@ let build_microvm_endpoint
              ~container_root)
         ~keeper_name:meta.name
     in
-    let injected_env =
-      Keeper_sandbox_runtime.docker_config_env ~base_path:config.base_path ~container_root
-      @ identity_environment
-    in
+    let injected_env = identity_environment in
     (* The runtime decides how a request reaches its guest. An exec prefix is
        the declaring runtime's, built here because this is where the runtime,
        the work root and the shim config path are all in hand. *)

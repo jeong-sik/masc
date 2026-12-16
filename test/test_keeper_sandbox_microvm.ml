@@ -1172,9 +1172,7 @@ let test_live_turn_runtime_cat () =
      | Error message ->
        Alcotest.failf "teardown of an absent guest must be Ok: %s" message)
 
-(* The config mount and the config env are one decision made twice. #31353
-   gave the guest the mount and left the env behind, which put the config at
-   a path no process in the guest was told about. These pin them together. *)
+(* A workspace whose config root exists, as the Docker lane mounts it. *)
 
 let env_container_root = "/keeper"
 
@@ -1195,69 +1193,6 @@ let with_config_base f =
         (fun dir -> try Sys.rmdir dir with Sys_error _ -> ())
         [ config; masc; root ])
     (fun () -> f root)
-
-(* The env a microvm guest is given: the config pairs the remote lane injects
-   into every shim request, which the Docker lane spells as [--env] argv. *)
-let microvm_env ~base_path =
-  Masc.Keeper_sandbox_runtime.docker_config_env
-    ~base_path
-    ~container_root:env_container_root
-
-let config_mounted ~base_path =
-  Masc.Keeper_sandbox_runtime.docker_config_mount_args
-    ~base_path
-    ~container_root:env_container_root
-  <> []
-
-let test_guest_env_follows_the_config_mount () =
-  (* Both read the same host config root, so a guest that was given the
-     mount must also be given the env naming it. Asserted for a base path
-     that has a config and one that does not. *)
-  with_config_base (fun base_path ->
-    Alcotest.(check bool)
-      "a mounted config is a named config"
-      (config_mounted ~base_path)
-      (microvm_env ~base_path <> []));
-  let absent = Filename.concat (Filename.get_temp_dir_name ()) "masc-absent-base" in
-  Alcotest.(check bool)
-    "an absent config is neither mounted nor named"
-    (config_mounted ~base_path:absent)
-    (microvm_env ~base_path:absent <> [])
-
-(* The names the shim's config allowlists are the names the pairs carry --
-   one list, so a pair the guest's shim would drop cannot be added. And the
-   workspace-state stores the guest has no mount for are never named. *)
-let test_guest_env_names_exactly_the_config_env () =
-  with_config_base (fun base_path ->
-    Alcotest.(check (list string))
-      "pairs carry the allowlisted names, in order"
-      Masc.Keeper_sandbox_runtime.config_env_names
-      (List.map fst (microvm_env ~base_path)));
-  (* The guest learns where its config is and nothing else from the
-     environment: a workspace reaches a masc process as a flag. *)
-  Alcotest.(check (list string))
-    "the config directory is the only name the guest is given"
-    [ "MASC_CONFIG_DIR" ]
-    Masc.Keeper_sandbox_runtime.config_env_names;
-  Alcotest.(check bool)
-    "the guest has no workspace-state mounts to name"
-    false
-    (List.mem "MASC_KEEPER_MOUNTED_STORES" Masc.Keeper_sandbox_runtime.config_env_names)
-
-let test_docker_lane_keeps_the_full_env () =
-  with_config_base (fun base_path ->
-    let docker_env =
-      Masc.Keeper_sandbox_runtime.docker_sandbox_env_args
-        ~base_path
-        ~container_root:env_container_root
-    in
-    List.iter
-      (fun arg ->
-        if not (List.mem arg docker_env)
-        then Alcotest.failf "docker lane dropped %S the microvm lane carries" arg)
-      (Masc.Keeper_sandbox_runtime.docker_config_env_args
-         ~base_path
-         ~container_root:env_container_root))
 
 (* task-847: a sandbox has no terminal, so a git that wants to prompt fails
    immediately instead of hanging the call. The credential wiring itself is
@@ -1440,19 +1375,22 @@ let test_startup_sweep_serializes_inventory_with_boot () =
   Alcotest.(check bool) "boot proceeds after deletion" true !boot_command_ran
 ;;
 
+(* The config root a server of [base] reads, empty. *)
+let create_workspace_config_root base =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:base in
+  Unix.mkdir (Filename.dirname config_root) 0o700;
+  Unix.mkdir config_root 0o700
+;;
+
 let test_runtime_sweep_preserves_declared_guest () =
   with_eio_fs @@ fun () ->
   let context = Eio_context.snapshot_state () in
   let base = temp_dir "microvm-declared-sweep-" in
-  let old_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base "config");
   Fun.protect ~finally:(fun () ->
     Eio_context.restore_state context;
-    (match old_config with Some value -> Unix.putenv "MASC_CONFIG_DIR" value | None -> Unix.unsetenv "MASC_CONFIG_DIR");
     remove_snapshot_fixture base)
   @@ fun () ->
-  let config_root = Filename.concat base "config" in
-  Unix.mkdir config_root 0o700;
+  create_workspace_config_root base;
   let roster = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
   Unix.mkdir roster 0o700;
   Out_channel.with_open_bin (Filename.concat roster "alias.toml") (fun out ->
@@ -1486,14 +1424,11 @@ let test_runtime_sweep_rechecks_guest_owner () =
   with_eio_fs @@ fun () ->
   let context = Eio_context.snapshot_state () in
   let base = temp_dir "microvm-owner-sweep-" in
-  let old_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base "config");
   Fun.protect ~finally:(fun () ->
     Eio_context.restore_state context;
-    (match old_config with Some value -> Unix.putenv "MASC_CONFIG_DIR" value | None -> Unix.unsetenv "MASC_CONFIG_DIR");
     remove_snapshot_fixture base)
   @@ fun () ->
-  Unix.mkdir (Filename.concat base "config") 0o700;
+  create_workspace_config_root base;
   Unix.mkdir (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base) 0o700;
   with_fake_apple_inventory ~base @@ fun ~listing ~calls ->
   Eio.Switch.run @@ fun sw ->
@@ -1532,14 +1467,11 @@ let test_runtime_sweep_rechecks_roster_after_inspect () =
   with_eio_fs @@ fun () ->
   let context = Eio_context.snapshot_state () in
   let base = temp_dir "microvm-roster-sweep-" in
-  let old_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base "config");
   Fun.protect ~finally:(fun () ->
     Eio_context.restore_state context;
-    (match old_config with Some value -> Unix.putenv "MASC_CONFIG_DIR" value | None -> Unix.unsetenv "MASC_CONFIG_DIR");
     remove_snapshot_fixture base)
   @@ fun () ->
-  Unix.mkdir (Filename.concat base "config") 0o700;
+  create_workspace_config_root base;
   let roster = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
   Unix.mkdir roster 0o700;
   let declaration_source = Filename.concat base "new-declaration" in
@@ -4860,7 +4792,7 @@ let test_shim_travels_read_only_with_its_config () =
   Alcotest.(check string) "the whole config for the ocaml layout"
     "remote_root=/masc-work\n\
      path=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n\
-     env_allowlist=MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n\
+     env_allowlist=GIT_CONFIG_GLOBAL\n\
      read_roots=/home/opam/.opam\n\
      write_roots=/masc-build\n"
     content;
@@ -5295,9 +5227,6 @@ let test_running_guest_is_a_remote_endpoint () =
     Alcotest.(check string) "endpoint is named after the guest" container_name
       (Masc.Keeper_sandbox_remote.name endpoint);
     let injected = Masc.Keeper_sandbox_remote.injected_env endpoint in
-    Alcotest.(check (option string)) "the config mount is named by its env"
-      (Some "/tmp/masc-runtime/.masc/config")
-      (List.assoc_opt "MASC_CONFIG_DIR" injected);
     Alcotest.(check (option string))
       "an unconfigured keeper does not point GIT_CONFIG_GLOBAL at a missing gitconfig"
       None
@@ -6935,15 +6864,9 @@ let () =
             test_policy_network_delete_and_sweep_safety
         ] )
     ; ( "guest env"
-      , [ Alcotest.test_case "env follows the config mount" `Quick
-            test_guest_env_follows_the_config_mount
-        ; Alcotest.test_case "names exactly the config env" `Quick
-            test_guest_env_names_exactly_the_config_env
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "docker lane disables git terminal prompts"
             `Quick
             test_docker_lane_disables_git_terminal_prompts
-        ; Alcotest.test_case "docker lane keeps the full env" `Quick
-            test_docker_lane_keeps_the_full_env
         ] )
     ]

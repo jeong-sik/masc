@@ -557,14 +557,17 @@ let reconcile t live ~absent (r : Store.row) =
 (* A burst of completed channel replies must not allocate a fiber
    per room. Reservations are still per destination, and the parent
    queue never waits for a channel worker. *)
-let enqueue_transcript t ~sw ~keeper live ~slots row =
-  let capacity = Laws.handoff_capacity slots in
+let enqueue_transcript ~keeper live ~capacity row =
   let jobs = match Hashtbl.find_opt live.handoffs keeper with
-    | Some jobs -> jobs.capacity <- capacity; jobs
+    | Some jobs -> jobs
     | None ->
       let jobs = {waiting=Queue.create ();active=0;capacity} in
       Hashtbl.add live.handoffs keeper jobs;
       jobs in
+  Queue.add row jobs.waiting
+;;
+
+let start_handoffs t ~sw ~keeper live jobs =
   let rec worker () =
     if jobs.active <= jobs.capacity then
       match Queue.take_opt jobs.waiting with
@@ -578,10 +581,11 @@ let enqueue_transcript t ~sw ~keeper live ~slots row =
   let finish () =
     jobs.active <- jobs.active - 1;
     if jobs.active=0 && Queue.is_empty jobs.waiting then Hashtbl.remove live.handoffs keeper in
-  Queue.add row jobs.waiting;
-  if jobs.active < jobs.capacity then (
+  while jobs.active < jobs.capacity && not (Queue.is_empty jobs.waiting) do
+    Eio.Switch.check sw;
     jobs.active <- jobs.active + 1;
-    Eio.Fiber.fork ~sw (fun () -> Fun.protect ~finally:finish worker))
+    Eio.Fiber.fork ~sw (fun () -> Fun.protect ~finally:finish worker)
+  done
 ;;
 
 let discover_keeper t ~sw live ~present ~traces ~unread keeper =
@@ -607,6 +611,10 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
       Option.exists (fun o -> Keeper_fork.owned ~trace:o.trace ~uid:o.uid row.input) current in
     let mine = List.filter visible rows in
     let slots = if Option.is_some current then t.hooks.slots ~keeper else 0 in
+    (* Even a completely reserved backlog must react to a new limit.
+       Existing writers finish the row they already own. *)
+    let capacity = Laws.handoff_capacity slots in
+    Option.iter (fun jobs -> jobs.capacity <- capacity) (Hashtbl.find_opt live.handoffs keeper);
     (* Prepared closures hold a private snapshot and the original live
        export. Never retain them on a pause or across a lifetime change. *)
     List.iter (fun (r : Store.row) ->
@@ -620,10 +628,11 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
         Eio.Switch.check sw;
         Deliveries.add live.delivering key ();
         match r.input.source with
-        | Dialogue _ -> enqueue_transcript t ~sw ~keeper live ~slots r
+        | Dialogue _ -> enqueue_transcript ~keeper live ~capacity r
         | Thought _ | Panel_delivery _ | Panel _ ->
           launch_reserved t ~sw ~keeper ~release:(fun () -> Deliveries.remove live.delivering key)
             (fun () -> deliver t r))) (Store.ready_in_order mine);
+    Option.iter (start_handoffs t ~sw ~keeper live) (Hashtbl.find_opt live.handoffs keeper);
     match current with
     | None -> ()
     | Some owner ->

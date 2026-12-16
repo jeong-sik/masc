@@ -371,6 +371,49 @@ let handoff_burst db reopen _ =
      List.sort String.compare (List.map (fun (r:S.row) -> r.id) requests))
 ;;
 
+let resize_handoffs db reopen _ =
+  let count = 12 in
+  for i = 1 to count do
+    let key = string_of_int i in
+    let input,auth = dialogue ~root:key key in
+    ignore (create db input);
+    ignore (delivery db auth (some (claim db)) "answer")
+  done;
+  let db = reopen () in
+  let first,one = Promise.create () and filled,three = Promise.create () in
+  let down,scanned = Promise.create () and start,release = Promise.create () in
+  let done_,finish = Promise.create () in
+  let slots = ref 1 and retiring = ref false and active = ref 0 and calls = ref 0 in
+  let peak_after = ref 0 in
+  let deliver (_:S.row) ~receipt =
+    incr calls; incr active;
+    if !calls = 1 then Promise.resolve one ();
+    if !calls = 3 then Promise.resolve three ();
+    if !calls <= 3 then Promise.await start
+    else (peak_after := max !peak_after !active; Eio.Fiber.yield ());
+    decr active;
+    Ok receipt in
+  let changed ~keeper:_ =
+    if ok (S.owners db) = [] then ignore (Promise.try_resolve finish () : bool) in
+  let capacity ~keeper:_ =
+    if !retiring then ignore (Promise.try_resolve scanned () : bool);
+    !slots in
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn env#clock 10. (fun () -> Eio.Switch.run (fun sw ->
+      let prepare _ = Alcotest.fail "delivery cannot compute" in
+      let hooks = { (hooks ~slots:1 ~prepare ~deliver) with slots=capacity } in
+      let runner = Runner.start ~changed ~sw db hooks in
+      Promise.await first;
+      slots := 3; Runner.pulse runner;
+      Promise.await filled;
+      retiring := true; slots := 1; Runner.pulse runner;
+      Promise.await down;
+      Promise.resolve release ();
+      Promise.await done_)));
+  check "all reserved rooms drain after resizing" (!calls=count);
+  check "a reduced pool retires surplus writers after their current row" (!peak_after=1)
+;;
+
 let hidden_correction ~edit db _ path =
   let first,auth = dialogue "1" in
   ignore (create db first);
@@ -1116,6 +1159,7 @@ let () =
                       case "uncertain send blocks only one channel" held_dialogue;
                       case "delayed handoff and recovery" interrupted_handoff;
                       case "startup burst with a blocked owner mailbox" handoff_burst;
+                      case "resizing an already reserved backlog" resize_handoffs;
                       case "an edited route cannot hide a correction"
                         (hidden_correction ~edit:"input=json_set(input,'$[2]','elsewhere')");
                       case "a moved owner cannot hide a correction"

@@ -83,11 +83,33 @@ th{font-size:.81rem;color:var(--sub)}
 .info{min-width:0}
 .card p{white-space:pre-line}
 .card a{display:inline-block;margin:8px 9px 0 0}
+.brief{max-width:74ch}
+.brief strong{display:block;color:var(--pine);margin:14px 0 3px}
+.brief a{display:block;width:fit-content;max-width:100%;font-size:.92rem;font-weight:500}
 .actions{margin:15px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .actions a{padding:6px 8px}
 .card a,.actions a{font-weight:650}
 details[data-card] .tag{font-family:inherit;word-break:normal}
 #empty{text-align:center;padding:30px 10px;color:var(--sub)}
+.preview header{padding:16px 0 20px}
+.preview .dial{margin-top:10px}
+.preview h1{margin:10px 0 4px;font-size:clamp(28px,4vw,40px)}
+.preview .actions{margin:6px 0}
+.preview .stats{margin:16px 0 6px}
+.preview .stats div{padding:9px 14px}
+.preview nav{padding:8px 0 12px}
+@media(min-width:691px){.filters{grid-template-columns:auto auto minmax(120px,1fr) auto}}
+.preview .box{padding:10px 14px;font-size:.92rem;color:var(--sub)}
+@media(max-width:690px){
+ .preview header{padding:12px 0 15px}
+ .preview .stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px}
+ .preview .stats div{padding:7px 3px;text-align:center;font-size:.79rem}
+ .filters{grid-template-columns:1fr 1fr auto}
+ .filters input{grid-row:2}
+ .filters button{padding:8px}
+ .preview .actions{gap:4px}
+ .preview .actions a{padding:7px 4px}
+}
 @media print{.actions,nav,#empty,.filters{display:none}}
 """
 SCRIPT = """const $=q=>document.querySelector(q), all=q=>Array.from(document.querySelectorAll(q));
@@ -119,7 +141,7 @@ apply();
 """
 
 
-def page(edition, tabs, stats, days, *, local):
+def page(edition, tabs, stats, days, *, local, preview=False):
     station = edition.station
     tz = station.tz()
     fmt = datetime.fromtimestamp(edition.at, tz).strftime("%m.%d %H:%M:%S")
@@ -138,28 +160,34 @@ def page(edition, tabs, stats, days, *, local):
             )
     options = "".join(f'<option value="{escape(ch)}">{escape(ch.upper())}</option>' for ch in sorted(channels))
     actions = ""
-    if local:
-        actions = (f'<div class="actions"><a href="{edition.day}.zip" download>이 날짜의 HTML과 CSV 받기 ↓</a>'
+    heading = "내일의 방송 준비실" if preview else "오늘의 방송 준비실"
+    hint = "방송 직전에 날짜와 출처를 다시 확인하세요." if preview else "시간대별 준비와 실제 방송 기록을 함께 살펴보세요."
+    if preview:
+        actions = ('<div class="actions"><a href="index.html">오늘의 방송 준비실</a>'
+                   '<a href="tomorrow.html">내일 편성 새로고침</a></div>')
+    elif local:
+        actions = ('<div class="actions"><a href="tomorrow.html">내일의 방송 준비실 →</a>'
+                   f'<a href="{edition.day}.zip" download>이 날짜의 HTML과 CSV 받기 ↓</a>'
                    f'<a href="index.html">최신판</a><a href="{edition.day}.html">이 날짜 고정 링크</a></div>')
         if days:
             links = "".join(f'<a href="{day}.html">{day}</a>' for day in days)
             actions += ('<details><summary>지난 준비실</summary><div class="card">' + links + '</div></details>')
-    title = f"{edition.day} · {escape(station.name)} 방송 준비실"
+    title = f"{edition.day} · {escape(station.name)} {heading}"
     return f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' file:">
 <title>{title}</title><style>{STYLE}</style></head>
-<body><header><div class="inner"><div class="flex"><div class="brand">◉ {escape(station.name)}  /  제작진 전용</div>
+<body class="{'preview' if preview else 'desk'}"><header><div class="inner"><div class="flex"><div class="brand">◉ {escape(station.name)}  /  제작진 전용</div>
 <div class="mono">{edition.day} · {escape(station.timezone)}</div></div><div class="dial"></div>
-<h1>오늘의 방송 준비실</h1><p>{escape(station.motto)}</p>
-<p>기록 기준 {fmt} · 시간대별 준비와 실제 방송 기록을 함께 살펴보세요.</p></div></header>
+<h1>{heading}</h1><p>{escape(station.motto)}</p>
+<p>기록 기준 {fmt} · {hint}</p></div></header>
 <main><section class="stats">{number}</section>{actions}
 <nav aria-label="자료 선택">{"".join(nav)}<span class="meta" id="count" role="status"></span></nav>
 <div class="filters"><select id="where" aria-label="채널"><option value="">모든 채널</option>{options}</select>
 <button id="expand" type="button">모두 열기·접기</button>
-<input id="query" type="search" autocomplete="off" aria-label="검색" placeholder="방송, 출연자, 곡, 매체 검색"></div>
-<div class="actions"><button id="clear" type="button">필터 초기화</button></div>
+<input id="query" type="search" autocomplete="off" aria-label="검색" placeholder="방송, 출연자, 곡, 매체 검색">
+<button id="clear" type="button">필터 초기화</button></div>
 {"".join(panels)}<p id="empty" hidden>여기에 표시할 자료가 아직 없습니다.</p>
 <footer>제작 메모와 편집 의견은 내부 자료입니다. 외부에 공유할 때는 공개 가능한 대목만 골라 주세요.</footer>
 </main><script>{SCRIPT}</script></body></html>""".encode()

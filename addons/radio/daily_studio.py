@@ -16,7 +16,7 @@ import stat
 import tempfile
 from zoneinfo import ZoneInfo
 
-from daily_page import Publication, render
+from daily_page import Publication, render, render_preview
 from models import StationConfig, directory, identity, programme_window, read_private_file
 from news_wire import FEEDS, active_sources
 from programme_briefs import brief_key, latest_brief, occurrence
@@ -67,8 +67,8 @@ def enabled(home: Path) -> bool:
 
 
 @contextmanager
-def reader(database: Path):
-    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+def reader(database: Path, *, timeout=1):
+    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
@@ -90,16 +90,19 @@ def front_page(station: StationConfig, home: Path, database: Path, now: float) -
     return headlines
 
 
-async def capture(air, now: float) -> Edition:
+async def capture(air, now: float, *, tomorrow=False) -> Edition:
     """Take the same occurrence, assignment and source views available to the newsroom."""
     station = air.config.station
     tz = station.tz()
     start, end = station.broadcast_day(now)
+    if tomorrow:
+        start, end = station.broadcast_day(end)
     # A midnight jump can put the first instant at 01:00. Schedule hours
     # are relative to local 00:00, as in ChannelConfig.current_show().
-    midnight = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = datetime.fromtimestamp(start, tz).replace(hour=0, minute=0, second=0, microsecond=0)
     programmes, materials = [], []
-    headlines = await asyncio.to_thread(front_page, station, air.config.data_dir, air.store.db_path, now)
+    headlines = [] if tomorrow else await asyncio.to_thread(
+        front_page, station, air.config.data_dir, air.store.db_path, now)
     for ch in station.channels:
         if not ch.enabled:
             continue
@@ -118,7 +121,7 @@ async def capture(air, now: float) -> Edition:
                 "programme": show.to_keeper(left, right, station.credits),
             })
             await asyncio.sleep(0)
-    if air.breaks and not air.breaks.suspended and not air.breaks_error:
+    if not tomorrow and air.breaks and not air.breaks.suspended and not air.breaks_error:
         for clip in air.breaks.by_filename.values():
             rule = clip.rotation
             at = max(start, rule.start if rule.start is not None else start)
@@ -221,7 +224,7 @@ def _carry_in(db, edition):
             yield dict(row)
 
 
-def _save(root: Path, name: str, raw: bytes) -> None:
+def _target(root: Path, name: str) -> Path:
     target = root / name
     if target.is_symlink():
         raise ValueError("A desk file cannot be a symlink")
@@ -229,15 +232,28 @@ def _save(root: Path, name: str, raw: bytes) -> None:
         info = target.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
             raise ValueError("Not a station-owned desk file")
+    return target
+
+
+@contextmanager
+def _staging(root):
     with tempfile.NamedTemporaryFile(dir=root, prefix=".edition-", delete=False) as temp:
-        staged = Path(temp.name)
         try:
-            temp.write(raw)
-            temp.flush()
-            os.fsync(temp.fileno())
-            os.replace(staged, target)
+            yield temp
         finally:
-            staged.unlink(missing_ok=True)
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def _flush(temp, raw):
+    temp.write(raw)
+    temp.flush()
+    os.fsync(temp.fileno())
+
+
+def _save(root: Path, name: str, raw: bytes) -> None:
+    with _staging(root) as temp:
+        _flush(temp, raw)
+        os.replace(temp.name, _target(root, name))
 
 
 def _recalls(db, start, end):
@@ -266,7 +282,7 @@ def _assignment(db, row, at):
     return {**row, "host": host, "key": key}
 
 
-def _briefs(db, edition, home):
+def _programme_notes(db, edition, home):
     programmes, versions = [], []
     for planned in edition.programmes:
         row = _assignment(db, planned, edition.at)
@@ -275,7 +291,12 @@ def _briefs(db, edition, home):
                          if row["key"] else (0, None))
         versions.append((row["key"], version))
         programmes.append({**row, "note": note or {}, "version": version if note else None})
-    return replace(edition, programmes=programmes, carry=tuple(_carry_in(db, edition))), versions
+    return replace(edition, programmes=programmes), versions
+
+
+def _briefs(db, edition, home):
+    book, versions = _programme_notes(db, edition, home)
+    return replace(book, carry=tuple(_carry_in(db, edition))), versions
 
 
 def _load(path):
@@ -428,16 +449,90 @@ def _close_days(home: Path, database: Path, today: Edition):
             LOG.warning("Could not close %s (%s)", path.stem, type(error).__name__)
 
 
+def _stage_preview(temp, home: Path, database: Path, plan: Edition):
+    with reader(database) as db:
+        book, versions = _programme_notes(db, plan, home)
+    _flush(temp, render_preview(book))
+    return book, versions
+
+
+def _preview_current(air, home, plan, revision, prepared):
+    station = air.config.station
+    if air.config.last_error or station.revision != revision:
+        return False
+    for row in plan.programmes:
+        slot = occurrence(air, station, station.channel(row["channel"]), row["start"])
+        if (slot.key if slot else None) != row["key"]:
+            return False
+    # Only the last check runs on the station loop. Use a separate,
+    # non-waiting reader. A publisher can withdraw a link without an edit.
+    with reader(air.store.db_path, timeout=0) as db:
+        return prepared == _programme_notes(db, plan, home)
+
+
+def _unavailable_preview(home: Path) -> None:
+    # An earlier copy may now be withdrawn. Keep the bookmark usable
+    # without presenting an old recording date or the previous notes.
+    try:
+        if not enabled(home):
+            return
+        _save(directory(home / OUTPUT), "tomorrow.html", (
+            '<!doctype html><html lang="ko"><meta charset="utf-8">'
+            '<title>내일의 방송 준비실</title><p>편성을 다시 확인하고 있습니다.</p>'
+            '<a href="index.html">오늘의 방송 준비실</a> · '
+            '<a href="tomorrow.html">내일 편성 새로고침</a></html>'
+        ).encode())
+    except (OSError, ValueError, TypeError) as error:
+        LOG.warning("Could not clear the previous preview (%s)", type(error).__name__)
+
+
+async def _preview(air, home, today):
+    """The next local day has no archives, close receipts or air logs."""
+    for _ in range(2):
+        now = float(air.clock())
+        if not today.start <= now < today.end:
+            break
+        revision = air.config.station.revision
+        plan = await capture(air, now, tomorrow=True)
+        if plan.start != today.end:
+            break
+        root = directory(home / OUTPUT)
+        with _staging(root) as temp:
+            prepared = await asyncio.to_thread(_stage_preview, temp, home, air.store.db_path, plan)
+            # A rebooking can keep the same host and retire their copy.
+            # Never yield between checking the current occurrence and rename.
+            if not _preview_current(air, home, plan, revision, prepared):
+                continue
+            if not today.start <= air.clock() < plan.start:
+                break
+            if enabled(home):
+                os.replace(temp.name, _target(directory(root), "tomorrow.html"))
+            return
+    raise ValueError("Next day's plan changed during publication")
+
+
 async def update(air, home: Path) -> Edition | None:
     if not await asyncio.to_thread(enabled, home):
         return None
-    today = await capture(air, float(air.clock()))
-    if air.clock() >= today.end:
+    try:
+        today = await capture(air, float(air.clock()))
+    except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
+        await asyncio.to_thread(_unavailable_preview, home)
+        raise
+    if not today.start <= air.clock() < today.end:
+        await asyncio.to_thread(_unavailable_preview, home)
         return today
     try:
         await asyncio.to_thread(publish, home, air.store.db_path, today, current=True)
     finally:
-        await asyncio.to_thread(_close_days, home, air.store.db_path, today)
+        # A failed archive must not keep a withdrawn note on the preview.
+        try:
+            await _preview(air, home, today)
+        except (OSError, ValueError, sqlite3.Error, TypeError, KeyError) as error:
+            LOG.warning("Could not refresh tomorrow's studio (%s)", type(error).__name__)
+            await asyncio.to_thread(_unavailable_preview, home)
+        finally:
+            await asyncio.to_thread(_close_days, home, air.store.db_path, today)
     return today
 
 

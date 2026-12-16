@@ -677,6 +677,17 @@ separates assignments, newsroom leads, review time, completed conversations,
 aired copy, song starts and credited introductions. A gap in the station log
 cannot establish what a listener heard through the independent receiver.
 
+Choose **내일의 방송 준비실** or open `daily-studio/tomorrow.html` for the next
+local date. Review each channel's lineup, planned presenters, guest candidates
+and current production notes. The second tab lists hosted slots without a valid
+note, including withdrawn copy with its text hidden. Readings and unassigned
+slots stay on the full timetable. This view makes no bookings, review decisions
+or music selections. Check the date and refresh time after local midnight.
+The same preview file rolls forward. Future notes stay out of today's HTML and ZIP.
+In either day's notes, mark a section with `〔Opening question〕` and separate
+HTTPS references with spaces. The page displays the full address and only
+contacts that source when a reader follows the link.
+
 Each local date also has `daily-studio/YYYY-MM-DD.html` and a ZIP with offline
 HTML and CSVs. The worker replaces today's edition as the show progresses.
 Preview controls on the local page use existing station masters while available.

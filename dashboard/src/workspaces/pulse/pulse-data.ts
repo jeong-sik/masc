@@ -321,8 +321,8 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
 }
 
 const pulseDataKeepersQuery = graphql`
-  query PulseDataKeepersQuery {
-    keepers {
+  query PulseDataKeepersQuery($fresh: Boolean) {
+    keepers(fresh: $fresh) {
       keepers {
         __typename
         ... on KeeperRosterReady {
@@ -674,12 +674,15 @@ export function mapRelayPulseKeepers(
   return ok(rows)
 }
 
+// The server answers a plain Keeper list read from a short cache that a
+// change does not always clear. A read after a change notice can also join a
+// read that is already out, so every Pulse read asks for fresh rows.
 async function fetchPulseKeepers(
   signal: AbortSignal,
 ): Promise<Result<readonly PulseKeeperRow[], ApiError>> {
   const res = await fetchRelayQuery<PulseDataKeepersQuery>(
     pulseDataKeepersQuery,
-    {},
+    { fresh: true },
     { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
   if (!res.ok) return res

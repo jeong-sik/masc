@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 import hashlib
 import itertools
@@ -210,7 +211,7 @@ def paragraph_ends(text: str, pieces: Sequence[str]) -> tuple[bool, ...]:
     return tuple(flags)
 
 
-def _closest(boundaries: Iterable[int], through: dict[int, float], target: float) -> int:
+def _closest(boundaries: Iterable[int], through: dict[int, Decimal], target: Decimal) -> int:
     """The boundary whose running length is closest to `target`, the later one on a tie."""
     return min(boundaries, key=lambda k: (abs(through[k] - target), -k))
 
@@ -228,19 +229,23 @@ def split_chapters(seconds: Sequence[float], ends_paragraph: Sequence[bool], tar
         raise ValueError("Every piece needs a length and a paragraph flag")
     if not 0 < target < math.inf:
         raise ValueError("The chapter length must be a positive number of seconds")
-    last = len(seconds) - 1
+    # Compare the decimal durations reported by ffprobe. Binary addition
+    # can turn an exact tie into an earlier cut and create an extra chapter.
+    lengths = tuple(Decimal(str(t)) for t in seconds)
+    goal = Decimal(str(target))
+    last = len(lengths) - 1
     starts = [0]
     while True:
         first = starts[-1]
-        through = dict(zip(range(first, last + 1), itertools.accumulate(seconds[first:])))
-        end = _closest(through, through, target)
+        through = dict(zip(range(first, last + 1), itertools.accumulate(lengths[first:])))
+        end = _closest(through, through, goal)
         if end == last:
             break
         if not ends_paragraph[end]:
             near = [k for k in (end - 1, end + 1) if first <= k < last and ends_paragraph[k]]
             if near:
-                end = _closest(near, through, target)
-        if sum(seconds[end + 1:]) < target / 2:
+                end = _closest(near, through, goal)
+        if through[last] - through[end] < goal / 2:
             break
         starts.append(end + 1)
     return tuple(starts)

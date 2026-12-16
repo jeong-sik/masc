@@ -316,6 +316,13 @@ class ChapterSplitTest(unittest.TestCase):
         # No paragraph end a piece away: the closest boundary stays.
         self.assertEqual(self.split((100,) * 7, "0000001", 300), (0, 3))
 
+    def test_decimal_paragraph_tie_does_not_create_an_eleventh_chapter(self):
+        # The fifth cut is in a paragraph. The fourth and sixth cuts are
+        # at 399.36 and 560.64 seconds, exactly 80.64 seconds from 480.
+        seconds = [99.84] * 4 + [94.72, 66.56] + [119.04] * 38
+        starts = self.split(seconds, "111101" + "1" * 38)
+        self.assertEqual(starts, (0, 6, 10, 14, 18, 22, 26, 30, 34, 38))
+
     def test_a_short_remainder_stays_with_the_chapter_before_it(self):
         self.assertEqual(self.split((100, 100, 100, 100), "1111", 300), (0,))
         self.assertEqual(self.split((100, 100, 100, 100, 100), "11111", 300), (0, 3))

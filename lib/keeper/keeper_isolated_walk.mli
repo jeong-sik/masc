@@ -4,8 +4,11 @@
 type root =
   | Slack_guests of { base_path : string; keeper_name : string }
   | Forks of { base_path : string }
+  | Patch_walks of { base_path : string }
+      (** [<masc_dir>/patchbay/walk-runs/<run id>]: one base per run of a
+          patch walk, under the workspace, never under a Keeper's folder. *)
 
-type kind = Guest | Fork
+type kind = Guest | Fork | Patch
 
 type walk_base = private string
 type resolved_walk_base

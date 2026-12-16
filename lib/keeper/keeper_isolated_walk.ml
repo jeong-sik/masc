@@ -1,14 +1,21 @@
 type root =
   | Slack_guests of { base_path : string; keeper_name : string }
   | Forks of { base_path : string }
+  | Patch_walks of { base_path : string }
 
-type kind = Guest | Fork
+type kind = Guest | Fork | Patch
 
 type walk_base = string
 
 let walks_dir = function
   | Forks {base_path} ->
     Ok (Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper-fork-walks")
+  (* Under the Patchbay's own records, never under a Keeper's
+     folder: a patch walk writes nothing its host Keeper keeps. *)
+  | Patch_walks {base_path} ->
+    Ok (Filename.concat
+          (Filename.concat (Common.masc_dir_from_base_path ~base_path) "patchbay")
+          "walk-runs")
   | Slack_guests {base_path; keeper_name} ->
     Keeper_id.Keeper_name.of_string keeper_name
     |> Result.map (fun (_ : Keeper_id.Keeper_name.t) ->
@@ -19,7 +26,7 @@ let walks_dir = function
 
 let valid_id root walk_id =
   match root with
-  | Slack_guests _ -> Safe_identifier.is_portable_name walk_id
+  | Slack_guests _ | Patch_walks _ -> Safe_identifier.is_portable_name walk_id
   | Forks _ ->
     String.length walk_id = 64
     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) walk_id
@@ -36,6 +43,7 @@ let throwaway_keeper_name kind walk_base =
   let hex = Agent_core_sha256.(digest_string walk_base |> to_hex) in
   match kind with
   | Guest -> "slack-guest-" ^ String.sub hex 0 16
+  | Patch -> "patch-walk-" ^ String.sub hex 0 16
   | Fork ->
     let prefix = "fork-" in
     let digits = min (String.length hex)

@@ -280,6 +280,16 @@ type fork_owner
 (** Constructed only inside [run_fork]. A caller cannot pass a fork owner
     to [run_named] with an existing agent, checkpoint or continuation. *)
 
+(** The walk [walk_id] that the patch [patch_id] declares, run once with the
+    persona, lane and accounts of the operator Keeper [host]. Made only inside
+    {!run_patch_walk}, so the tools a patch walk carries are always the
+    closures of its declaration. *)
+type patch_walk_owner = private
+  { patch_id : string
+  ; walk_id : Patchbay_first_class.slug
+  ; host : string
+  }
+
 (** [Guest_walk host]: a walk that answers a Slack guest of [host]. It is no
     turn of [host]: like [One_shot_walk] it records no failed-attempt mark,
     while its 429 and 402 evidence is recorded as any walk's. It asks for its
@@ -299,6 +309,16 @@ type walk_owner =
       (** A sessionless computation of a registered operator Keeper.
           The assignment and account belong to this Keeper. The request
           runs under its own name and base with all tools disabled. *)
+  | Patch_walk of patch_walk_owner
+      (** A sessionless walk a patch cable runs (RFC
+          a-patch-cable-runs-a-named-keeper-walk §3.4). Like [Fork_walk] it
+          asks for its accounts as its host's turn, keeps to the host's own
+          assignment, records no failed-attempt mark and runs with
+          [Native_none]. Unlike it, {!run_named} keeps the [tools] and
+          [agent_core_tools] it is given: the lookup closures of the walk's
+          declaration. {!run_named} refuses it on any input but
+          [Keeper_request_source.Sessionless Patch_walk], and refuses that
+          input to every other owner. *)
   | Guest_walk of guest_host
   | One_shot_walk
 
@@ -802,6 +822,20 @@ val run_fork :
     The caller supplies no agent, tool surface, history or continuation.
     Recheck authority on each candidate and after transport admission waits.
     A refusal applies to all later attempts in this walk. *)
+
+val run_patch_walk :
+  workspace:Keeper_isolated_walk.resolved_walk_base ->
+  patch_id:string -> walk_id:Patchbay_first_class.slug -> host:string ->
+  runtime_id:string -> system_prompt:string -> goal:string ->
+  tools:Agent_core.Tool.t list ->
+  (named_run_result, Agent_core.Error.t) result
+(** One patch walk: a fresh session under the disposable name derived from
+    [workspace], on [workspace] as its base path, with owner [Patch_walk] and
+    input [Sessionless Patch_walk]. [tools] are its only tools, given to both
+    the official-client and the Agent Core surface, and [Native_none] turns
+    the runtime's own tools off. The system prompt is cached
+    ([~cache_system_prompt:true]): the walk's runs share it. No history,
+    checkpoint or continuation. *)
 
 module For_testing : sig
   val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool

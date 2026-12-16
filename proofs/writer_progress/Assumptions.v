@@ -153,3 +153,8 @@ Print Assumptions Composition.BottomAlarm.visible_iff.
 Print Assumptions Composition.BottomAlarm.visible_sources.
 Print Assumptions Composition.BottomAlarm.uncached_visit.
 Print Assumptions Composition.BottomAlarm.replay_with_one_call.
+Print Assumptions Composition.AdoptedRead.keep_iff.
+Print Assumptions Composition.AdoptedRead.withheld_iff.
+Print Assumptions Composition.AdoptedRead.previous_answer_late.
+Print Assumptions Composition.AdoptedRead.same_length_other_row.
+Print Assumptions Composition.AdoptedRead.withheld_identity.

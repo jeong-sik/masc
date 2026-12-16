@@ -2443,7 +2443,43 @@ let test_adoption_history () =
     check (list string) "only the exact predecessor can retain a verdict"
       (if same then prior else [ "W1" ]) (alarms_of recovered);
     check int "only current size facts" (if same && refused then 1 else 0)
-      (facts_held recovered With_memory)
+      (facts_held recovered With_memory);
+    let asking =
+      match Machine.fiber_change ~before:stopped ~after:recovered with
+      | Start ({ asked = Read (Read_range All); _ } as asking) -> asking
+      | _ -> fail "adoption must start a new full read of this fixture"
+    in
+    let calls id keys =
+      let known = Masc.Librarian_bottom.known asking.bottom With_memory id in
+      Masc.Librarian_bottom_laws.call_list Lane.equal_slot_key known keys
+      |> List.map (fun (k : Lane.slot_key) -> k.id)
+    in
+    check (list string) "only a matching row can suppress a call"
+      (if same && refused then [] else [ fast.id ]) (calls next.id asking.lane.value.cli);
+    check (list string) "a changed window is a different key" [ fast.id ]
+      (calls next.id [ { fast with window = fast.window + 1 } ]);
+    let changed =
+      match Masc.Librarian_question_id.of_halves ~front:next.id.front ~back:(String.make 32 'e') with
+      | Some id -> id
+      | None -> fail "invalid changed question id"
+    in
+    check (list string) "a changed question needs a fresh call" [ fast.id ]
+      (calls changed asking.lane.value.cli);
+    let committed = file_bytes path, file_bytes (snapshot_path place) in
+    let another = Machine.Ticket.issue ~after:(Machine.Ticket.number asking.ask - 1) in
+    let late ask =
+      let result : Machine.ended =
+        Read_ended { asked = Read_range All; result = answered next [ Add (stated owner) ] }
+      in
+      let held = Machine.decide place recovered ~at:321.0 (Ask_ended { ask; result }) in
+      check (pair string string) "the new position is untouched" committed
+        (file_bytes path, file_bytes (snapshot_path place));
+      match Machine.fiber_change ~before:recovered ~after:held with
+      | Keep -> ()
+      | _ -> fail "a stale completion consumed the adopted read"
+    in
+    late (ticket second 2);
+    late another
   in
   List.iter (exercise false) [ `Earlier; `Same_size; `Broken; `Missing; `Keep ];
   List.iter (exercise true) [ `Earlier; `Same_size; `Broken; `Missing; `Keep ]

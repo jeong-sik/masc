@@ -1,0 +1,364 @@
+"""Offline daily radio book. All text, including Keeper output, is untrusted."""
+
+from __future__ import annotations
+
+from collections import Counter
+import csv
+from dataclasses import dataclass
+from datetime import datetime
+from html import escape
+from io import BytesIO, StringIO
+import json
+import re
+from urllib.parse import urlsplit
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from daily_view import page
+from models import APPLE_SONG_RE, soundcloud_track_url, spotify_track_uri, video_id
+
+
+CATEGORIES = {"ad": "제품 광고", "campaign": "캠페인", "promo": "짧은 코너", "original": "테마곡",
+              "bumper": "전환", "signal": "시그널", "handover": "교대", "weather": "날씨", "traffic": "교통",
+              "reserve": "예비 선곡", "voice": "발언", "track": "곡", "spot": "안내"}
+
+
+def song_link(row):
+    """Build the provider link from the recording ID. Never include local paths or extra parameters."""
+    platform, key = row["source"], row["track_id"] or ""
+    if platform == "youtube" and video_id(key) == key:
+        return "https://www.youtube.com/watch?v=" + key
+    if platform == "spotify" and (uri := spotify_track_uri(key)):
+        return "https://open.spotify.com/track/" + uri.split(":")[-1]
+    if platform == "apple_music" and APPLE_SONG_RE.fullmatch(key.removeprefix("apple:")):
+        return "https://music.apple.com/us/song/" + key.removeprefix("apple:")
+    if platform == "soundcloud":
+        return soundcloud_track_url(row["url"]) or ""
+    return ""
+
+
+def duration(seconds):
+    minutes, part = divmod(int(seconds), 60)
+    return f"{minutes}분 {part}초" if minutes else f"{part}초"
+
+
+@dataclass(frozen=True)
+class Publication:
+    html: bytes
+    archive: bytes
+
+
+def text(value):
+    return escape(str(value if value is not None else ""), quote=True)
+
+
+def source(url):
+    if not isinstance(url, str):
+        return ""
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme == "https" and parsed.hostname and parsed.username is None and parsed.password is None
+                and not any(ord(c) < 33 or c == "\\" for c in url)):
+            return url
+    except ValueError:
+        pass
+    return ""
+
+
+def link(url, name):
+    if not source(url):
+        return ""
+    return f'<a href="{text(url)}" rel="noreferrer noopener" target="_blank">{text(name)} ↗</a>'
+
+
+def paragraph(label, value):
+    if value is None or value == "":
+        return ""
+    return f'<div class="label">{text(label)}</div><p>{text(value)}</p>'
+
+
+def cell(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "-", "+", "@", "＝", "＋", "－", "＠")):
+        return "'" + value
+    return value
+
+
+def sheet(headers, rows):
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow([cell(v) for v in row])
+    return output.getvalue().encode("utf-8-sig")
+
+
+def card(channel, tag, title, context, body, *, opened=False, audio=""):
+    return (channel, tag, title, context, body, opened, audio)
+
+
+class Book:
+    def __init__(self, edition):
+        self.edition = edition
+        self.station = edition.station
+        self.tz = self.station.tz()
+        self.tabs = {}
+        self.sheets = {}
+
+    def when(self, stamp, pattern="%H:%M:%S"):
+        return datetime.fromtimestamp(stamp, self.tz).strftime(pattern) if stamp is not None else ""
+
+    def credit(self, person):
+        return self.station.credits.get(person, person) if person else ""
+
+    def section(self, key, label, hint, cards, headers, rows):
+        self.tabs[key] = label, hint, cards
+        self.sheets[key + ".csv"] = sheet(headers, rows)
+
+    def schedule(self):
+        current, upcoming, past, rows = [], [], [], []
+        at = self.edition.at
+        for row in sorted(self.edition.programmes, key=lambda r: (r["start"], r["channel"])):
+            note = row["note"]
+            channel = row["channel"]
+            panel = " · ".join(self.credit(p) for p in row["panel"])
+            host = self.credit(row["host"]) or ("낭독" if row["format"] == "reading" else "진행 미정")
+            begin = self.when(row["start"], "%H:%M")
+            finish = "24:00" if row["end"] == self.edition.end else self.when(row["end"], "%H:%M")
+            active = row["start"] <= at < row["end"]
+            status = "준비 메모 있음" if note else "회차 메모 없음"
+            phase = "현재 시간대" if active else "예정" if row["start"] > at else "지난 시간대"
+            cards = current if active else upcoming if row["start"] > at else past
+            body = paragraph("주제", row["topic"]) + paragraph("패널 후보", panel)
+            body += ('<div class="grid"><article>' + paragraph("청취자", row["audience"])
+                     + paragraph("목표", row["aim"]) + paragraph("콘셉트", row["concept"])
+                     + '</article><article>' + paragraph("선곡", row["sound"])
+                     + paragraph("관점", row["lens"]) + paragraph("진행 방향", row["direction"]) + '</article></div>')
+            author = self.credit(note.get("author"))
+            prepared = self.when(note.get("prepared_at"), "%m.%d %H:%M")
+            if note:
+                body += paragraph(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
+            else:
+                body += paragraph("준비 현황", "이 회차에 유효한 메모가 아직 없습니다.")
+            research = note.get("music_research", {}).get("sources", {})
+            references = []
+            for item in research.values():
+                url = source(item.get("url"))
+                if url:
+                    references.append(url)
+                body += (paragraph("선곡 취재", " · ".join(str(item[k]) for k in ("artist", "title", "date") if item.get(k)))
+                         + paragraph("취재 메모", item.get("fact") or item.get("reason"))
+                         + link(url, item.get("publisher") or "자료 보기"))
+            if excerpt := note.get("excerpt"):
+                for k, title in (("transcript_url", "취재 원문"), ("corroboration_url", "교차 확인")):
+                    if url := source(excerpt.get(k)):
+                        references.append(url)
+                        body += link(url, title)
+            cards.append(card(channel, begin, row["title"],
+                              f'{finish}까지 · {host} · {phase} · {status}',
+                              body, opened=active))
+            rows.append([channel, begin, finish, row["title"], host, panel, row["topic"], row["audience"], row["aim"],
+                         row["concept"], row["sound"], row["lens"], row["direction"], row["version"], author,
+                         prepared, note.get("body"), " ".join(references)])
+        # Put today's active and upcoming shows first. The CSV stays in airtime order.
+        self.section("programmes", "방송별 준비", "현재 시간대와 다음 순서부터 보입니다. 실제 출연은 대담과 송출 기록에서 확인하세요.",
+                     current + upcoming + past, ("채널", "시작", "종료", "방송", "진행", "패널 후보", "주제", "청취자", "목표", "콘셉트",
+                             "음악", "관점", "진행 방향", "판본", "작성", "작성 시각", "제작 메모", "취재 자료"), rows)
+
+    def news(self, air):
+        sections = {"politics": "정치", "world": "국제", "society": "사회", "culture": "문화",
+                    "entertainment": "연예", "local": "지역"}
+        cards, rows = [], []
+        for row in air:
+            if not row["words"] or not row["report"]:
+                continue
+            report = json.loads(row["report"])
+            channel, at = row["channel"], self.when(row["started_at"])
+            url = source(report.get("url"))
+            body = paragraph("송출한 질문", row["words"]) + paragraph("검수한 보도 요지", report.get("fact"))
+            body += link(url, "근거 보기")
+            cards.append(card(channel, at[:5], report.get("publisher"), "질문 송출 · " + report.get("published_on", ""), body))
+            rows.append([channel, "질문 송출", at, report.get("publisher"), report.get("published_on"), report.get("fact"), url])
+        for row in self.edition.headlines:
+            channel = row["channel"]
+            section = sections.get(row["section"], row["section"])
+            date = self.when(row["published_at"], "%m.%d %H:%M")
+            state = "추천" if row["status"] == "approved" else "취재 후보"
+            url = source(row["url"])
+            body = paragraph("자료 유효 시각", self.when(row["expires_at"], "%m.%d %H:%M")) + link(url, "발행처 기사")
+            cards.append(card(channel, section, row["title"], f'{row["publisher"]} · {date} · {state}', body))
+            rows.append([channel, state, "", row["publisher"], date, row["title"], url])
+        self.section("news", "오늘의 안건", "원문과 취재 날짜를 대조하세요. 취재 후보와 추천 기사에는 아직 방송하지 않은 자료가 포함됩니다.",
+                     cards, ("채널", "구분", "질문 시각", "매체", "보도일", "제목 또는 요지", "출처"), rows)
+
+    def playback(self, air):
+        songs, tracks, pairs, dialogue, voices, spoken = [], [], [], [], [], []
+        outcomes = {"playing": "진행 중", "finished": "종료", "skipped": "중간 종료"}
+        providers = {"spotify": "Spotify", "apple_music": "Apple Music", "youtube": "YouTube", "soundcloud": "SoundCloud"}
+        for row in air:
+            channel, at, person = row["channel"], self.when(row["started_at"]), row["speaker_name"] or self.station.name
+            until = self.when(row["ends_at"])
+            if row["kind"] == "track":
+                artist, song = row["artist"] or "", row["song"] or row["title"]
+                service = providers.get(row["source"], "방송국")
+                url = song_link(row)
+                state = outcomes[row["status"]]
+                intro = row["intro"]
+                body = paragraph("곡 소개 · " + self.when(row["intro_at"]), intro or "완료된 소개 기록이 없습니다.")
+                body += paragraph("편성 시각", f"{at} – {until} · {state}") + link(url, service)
+                songs.append(card(channel, at[:5], song, f"{artist} · {person} · {service}", body))
+                tracks.append([channel, at, until, state, person, artist, song, service, url, self.when(row["intro_at"]), intro])
+            if not row["words"]:
+                continue
+            seconds = round(row["ends_at"] - row["started_at"], 2)
+            body = (paragraph("방송한 말", row["words"]) + paragraph("앞선 발언에 대한 회고", row["observation"])
+                    + paragraph("이번에 바꾼 점", row["adjustment"]))
+            voices.append(card(channel, at[:5], person, f"{at} – {until} · {seconds:g}초", body))
+            spoken.append([channel, at, until, seconds, person, row["words"], row["observation"], row["adjustment"]])
+            if row["question"]:
+                start = self.when(row["question_at"], "%m.%d %H:%M:%S")
+                gap = round(row["started_at"] - row["question_end"], 3)
+                body = (paragraph(f'{row["presenter"]} · {start}', row["question"])
+                        + paragraph(f"{person} · {at}", row["words"]))
+                pairs.append(card(channel, at[:5], f'{row["presenter"]} × {person}',
+                                  f'{row["turn_index"]}번째 문답 · 답변까지 {gap:g}초', body))
+                dialogue.append([channel, row["turn_index"], start, row["presenter"], row["question"], at, person,
+                                 row["words"], gap])
+        self.section("dialogue", "실제 대담", "질문과 답변이 모두 끝난 문답입니다. 답변이 나간 날짜에 기록합니다.",
+                     pairs, ("채널", "순서", "질문 시작", "진행", "질문", "답변 시작", "패널", "답변", "간격(초)"), dialogue)
+        self.section("playlist", "선곡표", "방송국에서 시작한 곡과 그 직전 소개입니다. 개인 기기의 재생 성공 여부는 별도로 확인합니다.",
+                     songs, ("채널", "시작", "종료 또는 예정", "상태", "담당", "가수", "곡명", "서비스", "링크", "소개 시각", "소개"), tracks)
+        self.section("spoken", "방송 원고", "송출을 마친 멘트만 실었습니다. 시간은 방송국 기록이며 재생 기기에서 측정한 결과와 구별하세요.",
+                     voices, ("채널", "시작", "종료", "길이(초)", "출연자", "송출한 말", "회고", "바꾼 점"), spoken)
+        return len(pairs), len(tracks)
+
+    def review(self, reviews):
+        results = {"approve": "승인", "revise": "수정 요청", "reselect": "재선곡 요청"}
+        cards, rows = [], []
+        for row in reviews:
+            submitted = self.when(row["submitted_at"], "%m.%d %H:%M:%S")
+            result = results.get(row["decision"], "검수 대기" if row["awaiting"] else "판정 없음")
+            reviewed = self.when(row["reviewed_at"], "%m.%d %H:%M:%S")
+            by = self.credit(row["author"])
+            editor = self.credit(row["reviewer"])
+            elapsed = ""
+            if reviewed or row["awaiting"]:
+                elapsed = max(0, round((row["reviewed_at"] or self.edition.at) - row["submitted_at"], 1))
+            body = paragraph("제출", submitted) + paragraph("판정", reviewed) + paragraph("편집 의견", row["feedback"])
+            timing = " · " + duration(elapsed) if elapsed != "" else ""
+            cards.append(card(row["channel"], submitted[-8:-3], f'{by} · {row["revision"]}판',
+                              f"{result}{timing}　{editor}", body))
+            rows.append([row["channel"], submitted, by, row["revision"], result, reviewed, editor, row["feedback"], elapsed])
+        self.section("reviews", "제작 검수", "진행 원고의 판정과 편집 의견입니다. 미방송 패널 답변과 신청 사연은 제외했습니다.",
+                     cards, ("채널", "제출", "작성자", "판본", "판정", "판정 시각", "검수자", "의견", "경과(초)"), rows)
+
+    def materials(self, air):
+        cards, rows = [], []
+        plays = Counter((s["category"], s["title"]) for s in air if s["kind"] == "spot")
+        for item in self.edition.materials:
+            name, kind = item["title"], item["kind"]
+            category = CATEGORIES.get(kind, kind)
+            count = plays[kind, name]
+            minute = item["minute"]
+            time = f"매시 {minute:02d}분" if minute is not None else "순환"
+            end = self.when(item["until"], "%Y.%m.%d %H:%M")
+            body = paragraph("소재", item["text"]) + paragraph("사용 종료", end)
+            body += paragraph("전체 채널의 같은 제목 송출", f"{count}회")
+            file = item["file"]
+            audio = ""
+            if re.fullmatch(r"station-[a-f0-9]{64}\.mp3", file):
+                audio = f'<audio controls preload="none" aria-label="{text(name)}" src="../station-breaks/{file[8:]}"></audio>'
+            channels = " ".join(item["channels"])
+            cards.append(card(channels, category, name, f'{time} · {item["seconds"]:.1f}초', body, audio=audio))
+            rows.append([channels, category, name, item["seconds"], time, end, count, item["text"]])
+        self.section("breaks", "광고와 코너", "오늘 사용 기간이 겹치는 소재입니다. 원본은 방송국 기기에서만 미리 들을 수 있습니다.",
+                     cards, ("채널", "종류", "제목", "길이(초)", "시각", "사용 종료", "같은 제목 시작 횟수", "소재"), rows)
+
+    def intervals(self, air):
+        # The receiver has its own continuity audio. A hole in the station
+        # ledger alone cannot tell us what the listener heard.
+        periods = []
+        for slot in self.edition.programmes:
+            channel, left = slot["channel"], slot["start"]
+            right = min(slot["end"], self.edition.at)
+            if left >= right or slot["format"] == "reading":
+                continue
+            interludes = []
+            for item in reversed(air):
+                if item["channel"] != channel or item["started_at"] >= right or item["ends_at"] <= left:
+                    continue
+                if item["kind"] == "spot" or item["station_fill"]:
+                    interludes.append(item)
+                    continue
+                gap_end = max(left, item["started_at"])
+                if gap_end > left:
+                    periods.append((left, gap_end, slot, interludes))
+                left = min(right, item["ends_at"])
+                interludes = []
+            if right > left:
+                periods.append((left, right, slot, interludes))
+        cards, rows = [], []
+        for start, end, slot, spots in sorted(periods, key=lambda r: r[0] - r[1]):
+            channel = slot["channel"]
+            cursor = start
+            counts = Counter()
+            covered = 0
+            for spot in spots:
+                left, right = max(spot["started_at"], cursor), min(spot["ends_at"], end)
+                if right > left:
+                    covered += right - left
+                    cursor = right
+                    counts[spot["category"] or spot["kind"]] += 1
+            elapsed = end - start
+            missing = max(0, elapsed - covered)
+            a, b = self.when(start), self.when(end)
+            if end == self.edition.end:
+                b = "24:00:00"
+            labels = " · ".join(f"{CATEGORIES.get(k, k)} {n}회" for k, n in counts.most_common())
+            rows.append([channel, slot["title"], a, b, round(elapsed, 3), round(covered, 3), round(missing, 3), labels])
+            if elapsed < 1:
+                continue  # Subsecond joins remain measurable in the CSV.
+            body = (paragraph("사이에 나간 소재", labels or "기록 없음")
+                    + paragraph("방송국 소재가 채운 시간", duration(covered))
+                    + paragraph("송출 기록이 없는 시간", f"{missing:.1f}초"))
+            stamp = " · 집계 중" if end == self.edition.at and end < slot["end"] else ""
+            cards.append(card(channel, a[:5], slot["title"], f"{a} – {b} · {duration(elapsed)}{stamp}", body))
+        self.section("intervals", "진행 공백",
+                     "멘트와 정규곡 사이를 긴 순서로 봅니다. 방송국 소재와 송출 기록이 없는 시간을 따로 집계합니다. "
+                     "수신기의 예비 재생은 포함되지 않습니다. 1초 미만은 CSV에서 확인하세요.",
+                     cards, ("채널", "방송", "시작", "종료", "경과(초)", "방송국 소재(초)", "기록 없음(초)", "소재"), rows)
+
+    def log(self, air):
+        rows, cards = [], []
+        for ch in self.station.channels:
+            entries = [s for s in air if s["channel"] == ch.id]
+            if not ch.enabled and not entries:
+                continue
+            counts = Counter(s["category"] or s["kind"] for s in entries)
+            words = sum(1 for s in entries if s["words"])
+            body = paragraph("종류별 시작 횟수", " · ".join(
+                f"{CATEGORIES.get(key, key)} {count}회" for key, count in counts.items()) or "없음")
+            cards.append(card(ch.id, "기록", ch.name, f"전체 {len(entries)}건 · 완료한 발언 {words}건", body))
+        for s in air:
+            rows.append([s["channel"], self.when(s["started_at"]), self.when(s["ends_at"]), s["category"] or s["kind"],
+                         s["speaker_name"], s["status"], s["title"]])
+        self.section("air", "송출 기록", "시작 시각순 전체 기록은 날짜별 ZIP의 air.csv에 있습니다. 청취 승인이나 녹음은 포함하지 않습니다.",
+                     cards, ("채널", "시작", "종료 또는 예정", "종류", "표시 이름", "송출 상태", "제목"), rows)
+
+
+def render(edition, air, reviews, days) -> Publication:
+    book = Book(edition)
+    book.schedule()
+    book.news(air)
+    pairs, songs = book.playback(air)
+    book.review(reviews)
+    book.materials(air)
+    book.intervals(air)
+    book.log(air)
+    stats = (("시간대", len(edition.programmes)), ("취재 후보·추천", len(edition.headlines)),
+             ("완료한 문답", pairs), ("시작한 곡", songs))
+    live = page(edition, book.tabs, stats, days, local=True)
+    archive = BytesIO()
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as output:
+        output.writestr("index.html", page(edition, book.tabs, stats, [], local=False))
+        for name, data in book.sheets.items():
+            output.writestr(name, data)
+    return Publication(live, archive.getvalue())

@@ -61,6 +61,27 @@ let live_ground ~config =
 (* The receipts this server knows still owe their result, by key hex. *)
 let owed_signals = OS.create ()
 
+(* How the walks of this server ended that their receipts do not say yet. A
+   receipt settles with the cables its result goes out on, and the patches may
+   not be readable when the walk ends; the result waits here for the next
+   tick. *)
+module Unsettled = struct
+  let mutex = Stdlib.Mutex.create ()
+  let table : (string * string, R.walk_result) Hashtbl.t = Hashtbl.create 8
+
+  let note ~masc_dir hex result =
+    Stdlib.Mutex.protect mutex (fun () ->
+        Hashtbl.replace table (masc_dir, hex) result)
+
+  let find ~masc_dir hex =
+    Stdlib.Mutex.protect mutex (fun () ->
+        Hashtbl.find_opt table (masc_dir, hex))
+
+  let forget ~masc_dir hex =
+    Stdlib.Mutex.protect mutex (fun () ->
+        Hashtbl.remove table (masc_dir, hex))
+end
+
 let patch_id_of (key : K.t) = Patchbay_first_class.slug_to_string key.patch_id
 
 (* The same receipt always gives the same event, its id included, so a
@@ -94,66 +115,93 @@ let outcome_text ~masc_dir result =
       let* answer = stored (Patch_walk_answer_store.read ~masc_dir answer_ref) in
       Ok (Some answer.body)
 
-(* Sends what the receipt of [hex] owes, read as the receipt stands now, and
-   closes it once no cable waits. A receipt whose walk has not ended owes
-   nothing yet: the run lists it when it ends. *)
-let publish_receipt ~masc_dir ~exits hex =
-  let* receipt = stored (Rc.read_hex ~masc_dir hex) in
-  match receipt with
-  | None | Some { R.stage = R.Claimed _ | R.Emitted _; _ } -> Ok ()
-  | Some
-      ({ R.key; claim = _; stage = R.Settled { settlement; recipients = _ } } as
-       receipt) -> (
-      let patch_id = patch_id_of key in
-      let envelope = end_envelope receipt settlement.result in
-      let* patch = exits.wiring ~patch_id in
-      let* { Rc.receipt = _; send_now } =
-        stored
-          (Rc.plan_sends ~masc_dir ~key
-             ~allowed_now:(end_cables patch envelope))
-      in
-      let* waiting =
-        match send_now with
-        | [] -> Ok []
-        | _ :: _ as cable_ids ->
-            let* outcome = outcome_text ~masc_dir settlement.result in
-            let* results =
-              exits.send ~patch_id ~cable_ids
-                ~happened_at:settlement.settled_at ~outcome envelope
+(* The cables the result goes out on are fixed here, from the patch as it
+   stands when the walk ends. One added later gets no past answer. *)
+let settle ~masc_dir ~exits (receipt : R.t) result =
+  let* patch = exits.wiring ~patch_id:(patch_id_of receipt.key) in
+  stored
+    (Rc.settle ~masc_dir ~key:receipt.key ~result
+       ~recipients:(end_cables patch (end_envelope receipt result))
+       ~wiring_rev:(wiring_rev patch) ~now:(Time_compat.now ()))
+
+(* Sends what a settled receipt owes and closes it once no cable waits. *)
+let publish_settled ~masc_dir ~exits (receipt : R.t)
+    (settlement : R.settlement) =
+  let key = receipt.key in
+  let patch_id = patch_id_of key in
+  let envelope = end_envelope receipt settlement.result in
+  let* patch = exits.wiring ~patch_id in
+  let* { Rc.receipt = _; send_now } =
+    stored
+      (Rc.plan_sends ~masc_dir ~key ~allowed_now:(end_cables patch envelope))
+  in
+  let* waiting =
+    match send_now with
+    | [] -> Ok []
+    | _ :: _ as cable_ids ->
+        let* outcome = outcome_text ~masc_dir settlement.result in
+        let* results =
+          exits.send ~patch_id ~cable_ids ~happened_at:settlement.settled_at
+            ~outcome envelope
+        in
+        List.fold_left
+          (fun waiting (recipient, result) ->
+            let* waiting = waiting in
+            let* (_ : R.t) =
+              stored (Rc.record_send ~masc_dir ~key ~recipient result)
             in
-            List.fold_left
-              (fun waiting (recipient, result) ->
-                let* waiting = waiting in
-                let* (_ : R.t) =
-                  stored (Rc.record_send ~masc_dir ~key ~recipient result)
-                in
-                match result with
-                | Laws.Send_retry_later -> Ok (recipient :: waiting)
-                | Laws.Send_accepted | Laws.Send_already_accepted
-                | Laws.Send_refused ->
-                    Ok waiting)
-              (Ok []) results
+            match result with
+            | Laws.Send_retry_later -> Ok (recipient :: waiting)
+            | Laws.Send_accepted | Laws.Send_already_accepted
+            | Laws.Send_refused ->
+                Ok waiting)
+          (Ok []) results
+  in
+  match waiting with
+  | [] ->
+      let* (_ : R.t) =
+        stored (Rc.mark_emitted ~masc_dir ~key ~now:(Time_compat.now ()))
       in
-      match waiting with
-      | [] ->
-          let* (_ : R.t) =
-            stored
-              (Rc.mark_emitted ~masc_dir ~key ~now:(Time_compat.now ()))
-          in
-          Ok ()
-      | _ :: _ ->
-          Error
-            ("a receiver did not take the result yet, behind: "
-            ^ String.concat ", " (List.rev waiting)))
+      Ok ()
+  | _ :: _ ->
+      Error
+        ("a receiver did not take the result yet, behind: "
+        ^ String.concat ", " (List.rev waiting))
+
+(* What the receipt of [hex] owes, read as the receipt stands now. A claimed
+   receipt whose walk has not ended in this server owes nothing yet: the run
+   lists it when it ends. *)
+let publish_receipt ~masc_dir ~exits hex =
+  let publish (receipt : R.t) =
+    match receipt.stage with
+    | R.Claimed _ | R.Emitted _ -> Ok ()
+    | R.Settled { settlement; recipients = _ } ->
+        publish_settled ~masc_dir ~exits receipt settlement
+  in
+  let* receipt = stored (Rc.read_hex ~masc_dir hex) in
+  match (receipt, Unsettled.find ~masc_dir hex) with
+  | None, None -> Ok ()
+  | Some receipt, None -> publish receipt
+  | Some ({ R.stage = R.Claimed _; _ } as receipt), Some result ->
+      let* receipt = settle ~masc_dir ~exits receipt result in
+      Unsettled.forget ~masc_dir hex;
+      publish receipt
+  | None, Some _ ->
+      Unsettled.forget ~masc_dir hex;
+      Ok ()
+  | Some ({ R.stage = R.Settled _ | R.Emitted _; _ } as receipt), Some _ ->
+      Unsettled.forget ~masc_dir hex;
+      publish receipt
 
 let report ~hex = function
   | Ok () -> ()
   | Error detail ->
       Log.Keeper.warn "patchbay_walk_host: walk receipt=%s: %s" hex detail
 
-(* Every result goes out here: a walk's end, an event that names a receipt
-   still owing, and a maintenance tick. Each is listed first, then sent by one
-   fiber at a time. One that fails stays listed for the next tick. *)
+(* Every result is settled and goes out here: a walk's end, an event that
+   names a receipt still owing, and a maintenance tick. Each is listed first,
+   then sent by one fiber at a time. One that fails stays listed for the next
+   tick. *)
 let publish_listed ~masc_dir ~exits hexes =
   let hexes = List.sort_uniq String.compare hexes in
   List.iter (OS.note owed_signals ~masc_dir) hexes;
@@ -164,9 +212,12 @@ let publish_listed ~masc_dir ~exits hexes =
              publish_receipt ~masc_dir ~exits hex)))
     hexes
 
+(* Beside the answers of the same receipt, so it is kept as long as they are
+   ({!Patch_walk_answer_prune}). *)
 let calls_path ~masc_dir key =
-  List.fold_left Filename.concat masc_dir
-    [ "patchbay"; "walk-calls"; K.hex key ^ ".jsonl" ]
+  Filename.concat
+    (Patch_walk_answer_store.key_dir ~masc_dir ~key_hex:(K.hex key))
+    "calls.jsonl"
 
 (* A call that could not be recorded does not stop the walk: its answer is
    the work, and this is the account of it. *)
@@ -224,18 +275,6 @@ let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
       | Laws.Blocked reason -> Ok (R.Blocked reason)
       | Laws.Failed failure -> Ok (R.Failed failure))
 
-(* The cables the result goes out on are fixed here, from the patch as it
-   stands when the walk ends. One added later gets no past answer. *)
-let settle ~masc_dir ~exits (receipt : R.t) result =
-  let* patch = exits.wiring ~patch_id:(patch_id_of receipt.key) in
-  let* (_ : R.t) =
-    stored
-      (Rc.settle ~masc_dir ~key:receipt.key ~result
-         ~recipients:(end_cables patch (end_envelope receipt result))
-         ~wiring_rev:(wiring_rev patch) ~now:(Time_compat.now ()))
-  in
-  Ok ()
-
 (* The whole of one walk, from its claim to its result on the cables. It runs
    on a fiber of the server switch, where an escaping exception would end more
    than this walk. A walk the server's stop cancels leaves its receipt
@@ -243,12 +282,11 @@ let settle ~masc_dir ~exits (receipt : R.t) result =
 let run_claimed ~masc_dir ~exits ~ground ~walk (receipt : R.t) =
   let hex = K.hex receipt.key in
   try
-    match
-      let* result = walked ~masc_dir ~ground ~walk receipt in
-      settle ~masc_dir ~exits receipt result
-    with
+    match walked ~masc_dir ~ground ~walk receipt with
     | Error (_ : string) as failed -> report ~hex failed
-    | Ok () -> publish_listed ~masc_dir ~exits [ hex ]
+    | Ok result ->
+        Unsettled.note ~masc_dir hex result;
+        publish_listed ~masc_dir ~exits [ hex ]
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> report ~hex (Error (Printexc.to_string exn))

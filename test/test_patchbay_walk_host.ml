@@ -215,7 +215,7 @@ let test_one_event_runs_one_walk () =
      Fs_compat.load_file
        (List.fold_left Filename.concat
           (Workspace.masc_dir config)
-          [ "patchbay"; "walk-calls"; K.hex ended.key ^ ".jsonl" ])
+          [ "patchbay"; "walk-answers"; K.hex ended.key; "calls.jsonl" ])
      |> String.split_on_char '\n'
      |> List.filter (fun line -> not (String.equal line ""))
      |> List.map Yojson.Safe.from_string
@@ -283,8 +283,9 @@ let test_one_event_runs_one_walk () =
   | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
       Alcotest.fail "an event that points at nothing is not delivered"
 
-(* A cable that could not deliver waits and is sent again alone, with the
-   same event. One taken off the patch meanwhile gets nothing. *)
+(* A walk that ends while the patches cannot be read keeps its result for the
+   next tick. A cable that could not deliver waits and is sent again alone,
+   with the same event. One taken off the patch meanwhile gets nothing. *)
 let test_only_waiting_cables_are_sent_again () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let cable id to_ = (id, "walk:lookup.out.answered", to_, "now") in
@@ -303,11 +304,11 @@ let test_only_waiting_cables_are_sent_again () =
          ; cable "b" "keeper:planner.in.inbox"
          ])
   in
-  let wired = ref first in
+  let wired = ref (Error "a patch file is not read") in
   let sent = ref [] in
   let answer = ref (fun (_ : string) -> Laws.Send_retry_later) in
   let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Ok (Some !wired))
+    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
     ; send =
         (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome
              (envelope : S.trigger_envelope) ->
@@ -317,7 +318,8 @@ let test_only_waiting_cables_are_sent_again () =
   in
   let walk = walk_named first "lookup" in
   let task_id = create_task config "Ship the importer" in
-  let ground = ground ~given:(ref []) (Laws.Answered "ship it") in
+  let given = ref [] in
+  let ground = ground ~given (Laws.Answered "ship it") in
   (answer :=
      function
      | "a" -> Laws.Send_accepted
@@ -327,10 +329,15 @@ let test_only_waiting_cables_are_sent_again () =
       (dispatch ~ground ~config ~exits ~walk
          (task_event ~event_id:"ev-1" ~task_id))
   in
+  check_statuses "the cables are not known yet" ("claimed", [])
+    (receipt ~config ~walk ~event_id:"ev-1");
+  wired := Ok first;
+  Host.publish_owed ~config ~exits;
+  Alcotest.(check int) "the walk ran once" 1 (List.length !given);
   check_statuses "two cables wait"
     ("settled", [ ("a", "accepted"); ("b", "pending"); ("c", "pending") ])
     (receipt ~config ~walk ~event_id:"ev-1");
-  wired := without_c;
+  wired := Ok without_c;
   answer := Fun.const Laws.Send_accepted;
   Host.publish_owed ~config ~exits;
   let ended = receipt ~config ~walk ~event_id:"ev-1" in

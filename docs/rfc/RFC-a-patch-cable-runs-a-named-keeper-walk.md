@@ -129,7 +129,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - walk 의 도구는 완료 검토처럼 closure 로 쥐여 준다. `Tool_dispatch` 를 지나지 않는다.
 - 실행 신원은 walk 다. Keeper 이름을 쓰지 않는다. 그래서 Keeper 만 보는 기록(이름을 지정한 보드 글 같은 것)에 닿지 않는다.
 - 도구가 읽는 base 는 워크스페이스 base 다. Keeper 폴더가 아니다.
-- 도구 호출은 walk 영수증 옆의 walk 기록(`patchbay/walk-calls/<영수증 키>.jsonl`)에만 쓴다. `Keeper_tool_call_log` 에 쓰지 않는다. 그 기록은 Keeper 의 다음 보통 턴 프롬프트에 들어간다(`keeper_own_recent_actions.ml:379`).
+- 도구 호출은 그 영수증의 답 폴더에 있는 기록(`patchbay/walk-answers/<영수증 키>/calls.jsonl`)에만 쓴다. 그래서 답과 같은 기한까지 남는다. `Keeper_tool_call_log` 에 쓰지 않는다. 그 기록은 Keeper 의 다음 보통 턴 프롬프트에 들어간다(`keeper_own_recent_actions.ml:379`).
 - `Tool_dispatch` 를 지나지 않으므로 Patchbay `tool` 사건이 나지 않는다. walk 가 내는 사건은 출력 잭 셋뿐이다.
 - 디스패처는 선언된 조회 도구만 실행한다. 검토 단계의 판정 제출은 §3.7 의 별도 처리기가 받는다.
 - `Web_search` 의 처리기는 지금 Keeper 이름으로 검색 계정을 고르고(`keeper_tool_in_process_runtime.ml:403-407`), 네트워크 읽기 gate 를 지난다(`:395-398`). walk 디스패처는 검색 계정만 host Keeper 의 것을 쓴다.

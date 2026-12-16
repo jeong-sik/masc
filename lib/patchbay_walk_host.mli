@@ -8,8 +8,8 @@
     text the walk is given. The answer is stored, then the receipt settles
     with the cables the result goes out on, then the result is sent, then the
     receipt is closed. Every tool call is written to
-    [<masc_dir>/patchbay/walk-calls/<key-hex>.jsonl] and to no Keeper's
-    record.
+    [calls.jsonl] in the folder of the receipt's answers
+    ([<masc_dir>/patchbay/walk-answers/<key-hex>]) and to no Keeper's record.
 
     A walk a stopped server cut keeps its receipt, and the same event finds
     it held.
@@ -77,5 +77,5 @@ val dispatch_run :
       not asked. *)
 
 val publish_owed : config:Workspace.config -> exits:exits -> unit
-(** Sends again each result this process knows a receipt still owes. It reads
-    no receipt when none is owed. *)
+(** Settles and sends again each result this process knows a receipt still
+    owes. It reads no receipt when none is owed. *)

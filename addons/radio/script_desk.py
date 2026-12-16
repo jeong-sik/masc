@@ -282,7 +282,9 @@ class ScriptDesk:
                 "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
-            if (replaces is None and self.store.controller_generation and self.store.mode() == PlaybackMode.LIVE
+            if replaces is not None:
+                return
+            if (self.store.controller_generation and self.store.mode() == PlaybackMode.LIVE
                     and self.air.config.station.recover_unread_reviews and not self.air.config.last_error):
                 self.store.unread_reviews[row["script_id"]] = UnreadReview(row["channel"], row["revision"], delivery)
             else:
@@ -324,9 +326,9 @@ class ScriptDesk:
             eligible = enabled and (script_id, entry.revision) in live
             if eligible and entry.retained_by in (None, self.store.controller_generation):
                 continue
-            self.store.unread_reviews.pop(script_id)
             if eligible and self.store.mode() == PlaybackMode.LIVE and "script_review" in self.air.wired_outputs:
                 self._recover_one(script_id, entry, now)
+            self.store.unread_reviews.pop(script_id, None)
 
     def _recover_one(self, script_id: str, entry: UnreadReview, now: float) -> None:
         with self.store.transaction():
@@ -337,18 +339,21 @@ class ScriptDesk:
             expected = event_id(self.installation, "script_review", entry.delivery)
             if row["review_event_id"] != expected:
                 return
+            # Controller generations record the handoff even if the wall clock moved back.
             retained = self.db.execute(
                 """SELECT 1 FROM signals WHERE id=? AND receipt_id=? AND terminal_error IS NULL
-                     AND delivered_at<=? AND created_at<=delivered_at""",
-                (entry.delivery, expected, now),
+                     AND delivered_at IS NOT NULL""",
+                (entry.delivery, expected),
             ).fetchone()
-            if retained:
-                self._replace_invitation(row, now, entry.delivery)
-
-    def _replace_invitation(self, row: dict, now: float, delivery: str) -> None:
-        self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery)
-        if self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now):
+            if not retained:
+                return
+            waiting = self._replace_invitation(row, now, entry.delivery)
+        if waiting:
             self.air._clear_host_deadlines(row["channel"])
+
+    def _replace_invitation(self, row: dict, now: float, delivery: str) -> str | None:
+        self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery)
+        return self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now)
 
     def _retire_calls(self, row: dict | Row | None, now: float) -> str | None:
         if host := self._waiting_host(row, now):
@@ -434,8 +439,13 @@ class ScriptDesk:
                     or row["review_event_id"] not in (
                         event_id(self.installation, "script_review", delivery_id), self._prior_review_event(delivery_id))):
                 raise ValueError("This review delivery is pending or has changed. Read radio_scripts again.")
-            self._replace_invitation(row, now, delivery_id)
-            return self._summary(row)
+            waiting = self._replace_invitation(row, now, delivery_id)
+            result = self._summary(row)
+        # Preserve the previous invitation and host deadlines if the transaction rolls back.
+        self._forget_unread(row)
+        if waiting:
+            self.air._clear_host_deadlines(row["channel"])
+        return result
 
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (

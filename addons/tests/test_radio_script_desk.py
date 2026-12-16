@@ -4203,6 +4203,61 @@ frequency = "FM 98.7"
         self.cfg_live.reload_strict()
         self.air.controller_attached()
 
+    async def test_unread_review_handoff_uses_controller_order_after_clock_correction(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        original = self.event(ref)
+        request, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.now -= 1
+        self.store.mark_signal_delivered(request["id"], original, self.now)
+        self.now -= 1
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+        self.now += 3
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+
+    async def test_unread_review_retry_after_commit_failure(self):
+        import sqlite3
+
+        self.recover_reviews()
+        ref = await self.draft()
+        original, _ = self.retain_review(ref)
+        db = self.store.db
+        db.execute("CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY)")
+        db.execute("CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)")
+        retire = self.air.scripts._retire_calls
+
+        def before_commit(row, now):
+            result = retire(row, now)
+            db.execute("INSERT INTO child VALUES(1)")
+            self.assertIsNotNone(self.event(ref))
+            return result
+
+        self.air.controller_attached()
+        with patch.object(self.air.scripts, "_retire_calls", side_effect=before_commit), \
+             patch.object(self.air, "_clear_host_deadlines", wraps=self.air._clear_host_deadlines) as cleared:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.air.scripts.reconcile("main", self.now)
+            cleared.assert_not_called()
+        self.assertFalse(db.in_transaction)
+        self.assertIsNone(self.event(ref))
+        self.assertEqual(self.air.scripts._get(ref["script_id"])["review_event_id"], original)
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_script_review", grant=original, **ref, decision="approve", rejected=True)
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+
     async def test_recover_unread_review_after_controller_replacement_once(self):
         self.recover_reviews()
         ref = await self.draft()

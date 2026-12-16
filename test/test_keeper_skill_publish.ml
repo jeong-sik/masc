@@ -1049,6 +1049,39 @@ let test_update_refuses_a_symlinked_skill_file () =
   check bool "still a link" true ((Unix.lstat path).Unix.st_kind = Unix.S_LNK)
 ;;
 
+(* (l) Unlike (i), a reference the catalog does not hold is not a file the
+   operator has to republish. The tool answers with the editor's own code and
+   sentence, offers no text and does not send the Keeper to the operator: the
+   Skill was removed or renamed, or the name is wrong, so the Keeper looks it
+   up. *)
+let test_update_refuses_a_reference_the_catalog_does_not_hold () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  with_update_hook ~refresh @@ fun () ->
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  let ((_, data) as outcome) =
+    call_update
+      config
+      (update_args
+         ~package_id:"absent"
+         ~name:"absent"
+         (instruction ~description:"For a Skill that is not there." "absent")
+         (revision_of original))
+  in
+  failed_with
+    ~code:(Server_skill_editor.error_code Server_skill_editor.Reference_not_current)
+    ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    outcome;
+  check bool "no current text is offered" true
+    (Yojson.Safe.Util.member "current_source_text" data = `Null);
+  check string "the editor's own sentence"
+    (Server_skill_editor.error_to_string Server_skill_editor.Reference_not_current)
+    (string_field "message" data);
+  check string "the published file is untouched" original (read_file path)
+;;
+
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run
@@ -1096,6 +1129,8 @@ let () =
             test_update_hook_refuses_another_source
         ; test_case "a symlinked SKILL.md is refused" `Quick
             test_update_refuses_a_symlinked_skill_file
+        ; test_case "a reference the catalog does not hold is the editor's" `Quick
+            test_update_refuses_a_reference_the_catalog_does_not_hold
         ] )
     ]
 ;;

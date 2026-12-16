@@ -535,6 +535,40 @@ describe('pulse/pulse-task-loop', () => {
     return requestedWindows
   }
 
+  it('shows the chosen window once it answers even if a Task change has queued another read', async () => {
+    const months: Array<(response: Response) => void> = []
+    const requested = stubWindowReads((window) => {
+      if (window === 'WEEK') return jsonResponse({ data: { taskLoop: snapshot } })
+      return new Promise<Response>((resolve) => { months.push(resolve) })
+    })
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(verdictsText(view.container)).toContain('승인 6'))
+    view.rerender(html`<${PulseTaskLoopCard} win="30d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(months).toHaveLength(1))
+    expect(windowPill(view.container)).toBe('7d')
+
+    const displayed: Array<[string | null | undefined, string | null | undefined]> = []
+    for (const index of [0, 1, 2]) {
+      act(() => {
+        resourceCache.invalidateTopics(['task'])
+        void readTaskLoopAfterChange('30d')
+      })
+      expect(months).toHaveLength(index + 1)
+      months[index]!(jsonResponse({
+        data: { taskLoop: { ...snapshot, windowDays: 30, approved: 20 + index, rejected: 0 } },
+      }))
+      await waitFor(() => expect(months).toHaveLength(index + 2))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+      displayed.push([windowPill(view.container), verdictsText(view.container)])
+    }
+    months[3]!(jsonResponse({
+      data: { taskLoop: { ...snapshot, windowDays: 30, approved: 23, rejected: 0 } },
+    }))
+    await waitFor(() => expect(verdictsText(view.container)).toContain('승인 23'))
+    expect(requested).toEqual(['WEEK', 'MONTH', 'MONTH', 'MONTH', 'MONTH'])
+    expect(displayed).toEqual([20, 21, 22].map(count => ['30d', '승인 ' + count + ' · 반려 0 (반려 0%)']))
+  })
+
   it('reads a window again when a task change made its answer stale before it is chosen again, and never draws the stale figures meanwhile', async () => {
     let resolveSecondDay!: (res: Response) => void
     const requestedWindows = stubWindowReads((winVar, nth) => {

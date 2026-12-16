@@ -4962,6 +4962,15 @@ let test_source_invalidation_committed_turn_retirement () =
    with
    | Ok retired -> Alcotest.(check int) "uncommitted turn retires nothing" 0 retired
    | Error detail -> Alcotest.fail detail);
+  let settle invalidations turn_result receipt =
+    let settled = Turn_fsm_laws.Finish.settle Fun.id turn_result receipt in
+    Masc.Keeper_agent_run_receipt.retire_delivered ~keeper_name:meta.name
+      ~turn_result ~settled
+      (Some { Masc.Keeper_run_tools_hook_accumulator.keepers_dir; invalidations }) in
+  let delivered = delivered_turn1.delivered_invalidations in
+  settle delivered (Ok ()) (Error "receipt");
+  settle delivered (Error "turn") (Ok ());
+  settle delivered (Error "turn") (Error "receipt");
   let snap_after_fail = read_snapshot () in
   Alcotest.(check int) "revision unchanged on uncommitted turn"
     snap_before.revision snap_after_fail.revision;
@@ -4972,15 +4981,7 @@ let test_source_invalidation_committed_turn_retirement () =
   let delivered_turn2 = render_demand ~now:1700000300.0 in
   Alcotest.(check int) "next turn still receives unretired invalidation" 1
     (List.length delivered_turn2.delivered_invalidations);
-  (match
-     Recall.retire_after_turn_settlement
-       ~keepers_dir ~keeper_id:meta.name
-       ~settlement:Recall.Turn_committed
-       ~delivered:delivered_turn2.delivered_invalidations
-       ()
-   with
-   | Ok retired -> Alcotest.(check int) "committed turn retires delivered invalidation" 1 retired
-   | Error detail -> Alcotest.fail detail);
+  settle delivered_turn2.delivered_invalidations (Ok ()) (Ok ());
   let snap_after_commit = read_snapshot () in
   Alcotest.(check int) "revision bumps once on retirement"
     (snap_before.revision + 1) snap_after_commit.revision;

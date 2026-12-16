@@ -134,6 +134,14 @@ module Finish :
   val advance :
     ('a1, 'a2) state -> ('a1, 'a2) notice -> ('a1, 'a2) state * ('a1, 'a2)
     state
+
+  val settle :
+    ('a3 -> 'a2) -> ('a1, 'a2) result -> (unit, 'a3) result -> ('a1, 'a2)
+    result
+
+  val succeeded : ('a1, 'a2) result -> bool
+
+  val may_retire : ('a1, 'a2) result -> ('a1, 'a2) result -> bool
  end
 
 module Lane :

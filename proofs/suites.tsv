@@ -1,11 +1,11 @@
 proofs/goal_phase	MascGoalPhase	GoalPhaseLaws.v	goal_phase_laws	lib/goal	13
 proofs/sandbox_profile	MascSandboxProfile	SandboxProfileLaws.v	keeper_sandbox_profile_laws	lib/keeper_types_profile_sandbox	23
 proofs/task_lifecycle	MascTaskLifecycle	TaskLifecycleLaws.v	workspace_task_lifecycle_laws	lib/workspace	84
-proofs/turn_fsm	MascTurnFsm	TurnFsmLaws.v	turn_fsm_laws	lib/turn_fsm	26
+proofs/turn_fsm	MascTurnFsm	TurnFsmLaws.v	turn_fsm_laws	lib/turn_fsm	31
 proofs/agent_lifecycle	MascAgentLifecycle	AgentLifecycleLaws.v	agent_lifecycle_laws	lib/agent_lifecycle_laws	86
 proofs/receipt_wait_state	MascReceiptWaitState	ReceiptWaitStateLaws.v	keeper_receipt_wait_state_laws	lib/keeper_chat_operations	51
 proofs/keeper_state_machine	MascKeeperStateMachine	KeeperStateMachineLaws.v	keeper_state_machine_laws	lib/keeper_registry	25
-proofs/turn_log	MascTurnLog	TurnLogLaws.v	keeper_turn_log_laws	lib/keeper	117
+proofs/turn_log	MascTurnLog	TurnLogLaws.v	keeper_turn_log_laws	lib/keeper	120
 proofs/turn_phase	MascTurnPhase	TurnPhaseLaws.v	keeper_turn_phase_laws	lib/keeper_registry	42
 proofs/chat_operation_reducer	MascChatOperationReducer	ChatOperationReducerLaws.v	keeper_chat_operation_reducer_laws	lib/keeper_chat_operations	41
 proofs/keeper_heartbeat	MascKeeperHeartbeat	KeeperHeartbeatLaws.v	keeper_heartbeat_laws	lib/keeper_heartbeat_laws	19
@@ -21,7 +21,7 @@ proofs/patchbay_loop	MascPatchbayLoop	PatchbayLoopLaws.v	patchbay_loop_laws	lib/
 proofs/board_attention	MascBoardAttention	BoardAttentionLaws.v	keeper_board_attention_laws	lib/keeper_board_attention_laws	27
 proofs/event_queue_transition	MascEventQueueTransition	EventQueueTransitionLaws.v	keeper_event_queue_transition_laws	lib/keeper_event_queue_transition_laws	193
 proofs/writer_observation	MascWriterObservation	WriterObservationLaws.v	librarian_observation_laws	lib/librarian	101
-proofs/row_facts	MascRowFacts	RowFactsLaws.v	fact_cell_laws	lib/core	59
+proofs/row_facts	MascRowFacts	RowFactsLaws.v	fact_cell_laws	lib/core	69
 proofs/curator_narrowing	MascCuratorNarrowing	CuratorNarrowingLaws.v	workspace_memory_narrowing_laws	lib/workspace_memory	77
 proofs/turn_reader	MascTurnReader	TurnReaderLaws.v	librarian_reader_laws	lib/librarian	56
 proofs/librarian_width	MascLibrarianWidth	LibrarianWidthLaws.v	librarian_width_laws	lib/librarian	50

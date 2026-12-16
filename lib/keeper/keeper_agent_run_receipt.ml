@@ -63,6 +63,24 @@ let degraded_retry_taken_up
   | Provider_attempt_observed -> hint
 ;;
 
+(* The driver calls this after writing the turn record. Retirement
+   failure leaves the evidence available for another committed turn. *)
+let retire_delivered ~keeper_name ~turn_result ~settled delivered =
+  match (delivered : Keeper_run_tools_hook_accumulator.delivered_source_invalidations option) with
+  | None | Some { invalidations = []; _ } -> ()
+  | Some { keepers_dir; invalidations = (_ :: _ as invalidations) } ->
+    if Turn_fsm_laws.Finish.may_retire turn_result settled then
+      match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_memory_os_recall.retire_after_turn_settlement
+            ~keepers_dir ~keeper_id:keeper_name
+            ~settlement:Keeper_memory_os_recall.Turn_committed ~delivered:invalidations ())
+      with
+      | Ok _ -> ()
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name
+          "source-bound invalidation retirement failed after committed turn: %s" detail
+;;
+
 let finalize
     ~finish
     ~execution_scope
@@ -286,20 +304,18 @@ let finalize
   in
   Keeper_agent_run_phase5_task_link.run ~config ~keeper_name:meta.name
     ~trace_id:meta.runtime.trace_id ~task_id:acc.meta.current_task_id ~execution_scope;
+  (* A recorded attempt can describe either outcome. A successful
+     return additionally needs positive evidence for the append. *)
   let final_result =
-    match turn_result_with_operator_disposition, receipt_append_outcome with
-    | Error _, _ -> turn_result_with_operator_disposition
-    | Ok _, Ok () -> turn_result_with_operator_disposition
-    | Ok _, Error err_msg ->
-      Error
-        (Keeper_internal_error.core_error_of_masc_internal_error
-           (Keeper_internal_error.Receipt_persistence_failed
-              { detail = err_msg }))
+    Turn_fsm_laws.Finish.settle
+      (fun detail ->
+         Keeper_internal_error.core_error_of_masc_internal_error
+           (Keeper_internal_error.Receipt_persistence_failed { detail }))
+      turn_result_with_operator_disposition
+      receipt_append_outcome
   in
   let final_status =
-    match final_result with
-    | Ok _ -> "ok"
-    | Error _ -> "error"
+    if Turn_fsm_laws.Finish.succeeded final_result then "ok" else "error"
   in
   Keeper_turn_finish.finish finish (fun () ->
     append_receipt_manifest

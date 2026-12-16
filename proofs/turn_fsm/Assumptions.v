@@ -29,3 +29,8 @@ Print Assumptions ToolBus.complete_iff.
 Print Assumptions Lane.no_attempt.
 Print Assumptions Lane.counted_once.
 Print Assumptions Lane.fallback_iff.
+Print Assumptions Finish.answer_iff.
+Print Assumptions Finish.keeps_error.
+Print Assumptions Finish.receipt_failed.
+Print Assumptions Finish.success_iff.
+Print Assumptions Finish.retirement_iff.

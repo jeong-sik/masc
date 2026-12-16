@@ -11,6 +11,7 @@ From MascTurnFsm Require Import TurnFsmLaws.
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
   "(fun z s n -> if n = 0 then z () else s (n - 1))".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
+Extract Inductive sum => "result" [ "Ok" "Error" ].
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -25,5 +26,8 @@ Extraction "turn_fsm_laws.ml"
   ToolBus.waiting
   ToolBus.complete
   Finish.advance
+  Finish.settle
+  Finish.succeeded
+  Finish.may_retire
   Lane.observe
   Lane.facts.

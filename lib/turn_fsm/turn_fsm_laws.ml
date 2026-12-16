@@ -559,6 +559,29 @@ module Finish =
           | Publish _ -> (s, None)
           | Close -> (None, (Some e))))
     | None -> (None, None)
+
+  (** val settle :
+      ('a3 -> 'a2) -> ('a1, 'a2) result -> (unit, 'a3) result -> ('a1, 'a2)
+      result **)
+
+  let settle from_append body append =
+    match body with
+    | Ok _ ->
+      (match append with
+       | Ok _ -> body
+       | Error d -> Error (from_append d))
+    | Error _ -> body
+
+  (** val succeeded : ('a1, 'a2) result -> bool **)
+
+  let succeeded = function
+  | Ok _ -> true
+  | Error _ -> false
+
+  (** val may_retire : ('a1, 'a2) result -> ('a1, 'a2) result -> bool **)
+
+  let may_retire original settled =
+    (&&) (succeeded original) (succeeded settled)
  end
 
 module Lane =

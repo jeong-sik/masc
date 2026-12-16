@@ -1726,4 +1726,37 @@ Proof.
   - split; [intro; exists c|]; auto.
   - split; [discriminate|intros [c H]; discriminate].
 Qed.
+
+(** A final checkpoint attempt has two projections. Its classification
+    is recorded in the log. The result itself gates the remainder of
+    response processing. Missing or foreign checkpoints do not take
+    this path. *)
+Inductive write (T E : Type) := Stored (history : T) | Refused (failure : E).
+Arguments Stored {T E} _.
+Arguments Refused {T E} _.
+
+Definition checkpoint {History Failure : Type} (rollover : bool)
+    (saved : write (option History) Failure) :=
+  let label :=
+    match saved with
+    | Refused _ => Failed
+    | Stored None => Stale
+    | Stored (Some _) => if rollover then Saved_leaving_last_round_open else Saved
+    end in
+  (label, saved).
+
+Theorem checkpoint_failed {H E : Type} rollover (saved : write (option H) E) :
+  fst (checkpoint rollover saved) = Failed <-> exists e, saved = Refused e.
+Proof.
+  destruct saved as [[h|]|e], rollover; simpl; split; try discriminate;
+    try (intros [f Equal]; discriminate); intros; eauto.
+Qed.
+
+Theorem checkpoint_stale {H E : Type} rollover (saved : write (option H) E) :
+  fst (checkpoint rollover saved) = Stale <-> saved = Stored None.
+Proof. destruct saved as [[h|]|e], rollover; simpl; intuition discriminate. Qed.
+
+Theorem checkpoint_preserved {H E : Type} rollover (saved : write (option H) E) :
+  snd (checkpoint rollover saved) = saved.
+Proof. reflexivity. Qed.
 End Settlement.

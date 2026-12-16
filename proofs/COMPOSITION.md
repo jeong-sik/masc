@@ -52,6 +52,7 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `keeper_state_machine`, `turn_fsm`, `turn_phase` | [Provider.dispatch_iff](turn_phase/Composition.v) | The phase plan checks admission and the current turn route before provider dispatch. |
 | `turn_fsm`, `turn_phase`, `runtime_standing` | [Return.provider_result](runtime_standing/Composition.v) | The selected candidate keeps its standing on a request for input. Otherwise the result updates the time boundary and latest success. The adapter supplies the outcome and observation time. |
 | `curator_narrowing`, `runtime_standing` | [Curator.rest_exact](runtime_standing/Composition.v) | `rest_exact` checks the visited positions and vetoed candidates. [Curator.every_position](runtime_standing/Composition.v) extends this to the lane if the visits are a permutation of the eligible positions. |
+| `row_facts`, `turn_fsm`, `turn_log` | [Returns.committed_return](row_facts/Composition.v) | A serialized successful append can record a failed attempt. The case contrasts a saved answer with an error before any save. An explicit checkpoint failure also rules out retirement in [Returns.save_rejected](row_facts/Composition.v). |
 | `row_facts`, `turn_fsm` | [Receipt.settled_before_notification](row_facts/Composition.v) | With no pending writes, a current append at the end selects the new receipt at callback entry. An earlier-day receipt can publish its own link while a newer row stays selected. |
 
 ## Reading and writing memory

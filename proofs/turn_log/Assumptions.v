@@ -118,3 +118,6 @@ Print Assumptions Composition.Histories.first_interrupt.
 Print Assumptions Composition.Histories.receipt_before_cut.
 Print Assumptions Composition.Histories.replaced_file.
 Print Assumptions Composition.Histories.release_changed.
+Print Assumptions Settlement.checkpoint_failed.
+Print Assumptions Settlement.checkpoint_stale.
+Print Assumptions Settlement.checkpoint_preserved.

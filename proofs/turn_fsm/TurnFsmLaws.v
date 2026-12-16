@@ -1572,6 +1572,55 @@ Proof.
   rewrite closed. reflexivity.
 Qed.
 End Run.
+
+(** The driver returns an answer (including its operator disposition)
+    or an error. The receipt is attempted in either case. Only a
+    successful answer can be demoted by an unconfirmed append. *)
+Section Return.
+Context {Answer Failure Detail : Type}.
+Definition settle (from_append : Detail -> Failure)
+    (body : Answer + Failure) (append : unit + Detail) : Answer + Failure :=
+  match body, append with
+  | inr _, _ | inl _, inl _ => body
+  | inl _, inr d => inr (from_append d)
+  end.
+
+Definition succeeded (result : Answer + Failure) :=
+  match result with inl _ => true | inr _ => false end.
+
+(** The decision to retire prior source invalidations still checks
+    the original turn as well as the result returned to the caller. *)
+Definition may_retire (original settled : Answer + Failure) :=
+  andb (succeeded original) (succeeded settled).
+
+Theorem answer_iff from_append body append answer :
+  settle from_append body append = inl answer <->
+  body = inl answer /\ append = inl tt.
+Proof.
+  destruct body, append as [[]|]; simpl; intuition congruence.
+Qed.
+
+Theorem keeps_error from_append failure append :
+  settle from_append (inr failure) append = inr failure.
+Proof. reflexivity. Qed.
+
+Theorem receipt_failed from_append answer detail :
+  settle from_append (inl answer) (inr detail) = inr (from_append detail).
+Proof. reflexivity. Qed.
+
+Theorem success_iff from_append body append :
+  succeeded (settle from_append body append) = true <->
+  succeeded body = true /\ append = inl tt.
+Proof. destruct body, append as [[]|]; simpl; intuition congruence. Qed.
+
+Theorem retirement_iff from_append original body append :
+  succeeded original = succeeded body ->
+  may_retire original (settle from_append body append) = true <->
+  succeeded original = true /\ append = inl tt.
+Proof.
+  intro Same. unfold may_retire. rewrite Bool.andb_true_iff, success_iff, Same. tauto.
+Qed.
+End Return.
 End Finish.
 
 (** The driver reports zero-based candidate numbers. A materialization

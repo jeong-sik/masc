@@ -2,6 +2,7 @@ From Coq Require Import ExtrOcamlBasic.
 From MascTurnLog Require Import TurnLogLaws.
 
 (* Signed input checks belong to the wire and store adapters. *)
+Extract Inductive Settlement.write => "result" [ "Ok" "Error" ].
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
   "(fun z s n -> if n = 0 then z () else s (n - 1))".
 Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
@@ -23,5 +24,5 @@ Extraction "keeper_turn_log_laws.ml"
   count predecessor slices
   prepare_change sealed recovering rewrite_below
   admitted_offset close_at_exit close_at_boot
-  Settlement.of_exception Settlement.ending
+  Settlement.of_exception Settlement.ending Settlement.checkpoint
   preserve_system before_rejected.

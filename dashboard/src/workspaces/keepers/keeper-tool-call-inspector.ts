@@ -49,6 +49,27 @@ function formatEntryPayload(value: unknown): string {
 
 const UTF8_ENCODER = new TextEncoder()
 
+// The longest empty JSON text is `null`. Some room is left for inner spaces
+// such as `{ }`; anything longer is not parsed at all, so a long result that
+// was loaded page by page costs no parse on each render.
+const EMPTY_ANSWER_MAX_CHARS = 8
+
+// A tool that changes something, such as adding a reaction, often answers a
+// success with nothing in it. Parse rather than compare text, so `{ }` reads
+// as empty and the string `"{}"` does not.
+function isEmptyAnswer(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed.length > EMPTY_ANSWER_MAX_CHARS) return false
+  let value: unknown
+  try {
+    value = JSON.parse(trimmed)
+  } catch {
+    return false
+  }
+  if (value === null || value === '') return true
+  return typeof value === 'object' && Object.keys(value).length === 0
+}
+
 function isPreviewTruncated(entry: KeeperToolCallEntry): boolean {
   if (entry.truncated_to !== undefined) return true
   if (entry.result_bytes === undefined) return false
@@ -277,6 +298,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     const failed = resultState?.status === 'error' || resultState?.status === 'unavailable'
     const pending = resultState?.status === 'pending'
     const loading = resultState?.status === 'loading'
+    // Only a whole, successful stored answer is called empty. A failed or
+    // partial one keeps its box, and so does any log preview, with or without
+    // an execution to load the original from.
+    const emptyAnswer = hydratedLoaded && completeOutput && outcomeTone === 'ok' && isEmptyAnswer(effectiveOutput)
     return html`<div className="ct-original">
       ${loading && html`<span>저장된 결과 불러오는 중…</span>`}
       ${(failed || pending) && html`<div className="ct-log-status">
@@ -299,7 +324,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       ${allowCards && hydratedLoaded && !reference && !connectorTemplate(entry.tool)
         && resultState.presentation === undefined && !resultState.loadMoreConflict
         && resultState.rawContent && html`<${StructuredPreview} content=${resultState.rawContent} />`}
-      ${effectiveOutput ? html`
+      ${emptyAnswer ? html`<span className="ct-empty-answer">빈 응답 <code>${effectiveOutput.trim()}</code></span>`
+      : effectiveOutput ? html`
         <${ConnectorOutput} key=${logPreview ? 'log' : 'result'} inTimeline=${true} result=${null}
           originalLabel=${reference ?? (logPreview ? '호출 기록 미리보기' : completeOutput ? '결과 원문' : '결과 미리보기')}>
           ${rawOutput}

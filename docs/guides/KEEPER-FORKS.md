@@ -58,6 +58,7 @@ Replace the example ID with `keeper_id` from
 `masc inspect-forks --base-path /path/to/workspace --keeper music-sensei`.
 If it is null, first verify that this Keeper has started in this workspace.
 Recreating a Keeper under the same name requires enrolling its new ID.
+When upgrading, add `keeper_id` to **every** entry, including paused Keepers, before replacing the file. A missing ID makes the entire file `unreadable` and pauses new forks.
 `unbound` means the configured slots cannot be used by this identity.
 When reactive turns are disabled, new invitations stay on the ordinary path.
 

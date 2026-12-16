@@ -6,6 +6,7 @@ from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import tomllib
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import (AskState, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
+from models import (AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
                     SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from protocol import stable_id
@@ -4222,8 +4223,51 @@ frequency = "FM 98.7"
         self.assertIsNone(self.event(ref))
         await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
 
+    async def test_unread_review_survives_failed_pause_and_outer_channel_stop(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        original, _ = self.retain_review(ref)
+        db = self.store.db
+        db.executescript("""
+            CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TEMP TRIGGER reject_pause AFTER UPDATE OF value ON meta WHEN NEW.key='mode'
+              BEGIN INSERT INTO child VALUES(1); END;
+            CREATE TEMP TRIGGER reject_cancel AFTER UPDATE OF state ON radio_scripts WHEN NEW.state='cancelled'
+              BEGIN INSERT INTO child VALUES(2); END;
+        """)
+        for command in (ControlCommand.PAUSE, ControlCommand.STOP):
+            with self.assertRaises(sqlite3.IntegrityError):
+                await self.air.control(command=command, actor=None, channel="main")
+            self.assertFalse(db.in_transaction)
+            self.assertEqual(self.store.mode(), PlaybackMode.LIVE)
+            self.assertEqual(self.air.scripts._get(ref["script_id"])["review_event_id"], original)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+        await self.call(EDITOR, "radio_script_review", grant=again, **ref, decision="approve")
+
+    async def test_unread_review_ignores_rolled_back_nested_receipt(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        with self.store.transaction():
+            with self.assertRaises(sqlite3.IntegrityError):
+                with self.store.transaction():
+                    original, _ = self.retain_review(ref)
+                    raise sqlite3.IntegrityError
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertEqual(self.event(ref), original)
+        self.retain_review(ref)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        again, _ = self.retain_review(ref)
+        self.assertNotEqual(again, original)
+
     async def test_unread_review_retry_after_commit_failure(self):
-        import sqlite3
 
         self.recover_reviews()
         ref = await self.draft()

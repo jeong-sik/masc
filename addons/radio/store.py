@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
 import logging
@@ -633,7 +633,7 @@ def _signal_priority(kind: SignalKind | str) -> int:
     return 1
 
 
-@dataclass
+@dataclass(frozen=True)
 class UnreadReview:
     channel: str
     revision: int
@@ -647,6 +647,9 @@ class RadioStore:
         self.audio_dir = directory(self.state_dir / "audio")
         self.db_path = self.state_dir / "radio.sqlite3"
         self._tx_depth = 0
+        # Track each host or guest invitation independently, only for the
+        # lifetime of the station that observed it.
+        self.unread_reviews: dict[str, UnreadReview] = {}
         self.db = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         # A station checks the same credits on every tick. Keep the cache local to this catalog.
@@ -796,10 +799,6 @@ class RadioStore:
         # whether this worker has already warned about the original delivery.
         self._receipt_mismatches: dict[str, bool] = {}
         self.controller_generation = 0
-        # Host scripts and individual guest replies have separate review
-        # queues even on one channel. Track each initial invitation while
-        # this station can observe the controller's replies.
-        self.unread_reviews: dict[str, UnreadReview] = {}
         self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}
 
@@ -863,6 +862,18 @@ class RadioStore:
 
     @contextmanager
     def transaction(self):
+        # A channel stop can roll back after a nested cancellation succeeds.
+        # Keep observations in step with every savepoint and the outer COMMIT.
+        before = self.unread_reviews.copy() if self.unread_reviews else None
+        try:
+            with self._transaction():
+                yield
+        except BaseException:
+            self.unread_reviews = before or {}
+            raise
+
+    @contextmanager
+    def _transaction(self):
         """Explicit atomic transaction supporting safe nesting via SAVEPOINT."""
         if self._tx_depth == 0:
             self.db.execute("BEGIN IMMEDIATE")
@@ -5431,9 +5442,10 @@ class RadioStore:
                 (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
             ).rowcount
         if settled:
-            for entry in self.unread_reviews.values():
+            for script_id, entry in self.unread_reviews.items():
                 if entry.delivery == signal_id:
-                    entry.retained_by = self.controller_generation
+                    self.unread_reviews[script_id] = replace(entry, retained_by=self.controller_generation)
+                    break
             self._receipt_mismatches.pop(signal_id, None)
             if recovering:
                 LOG.info("Patchbay confirmed a previously mismatched delivery on the original route.")

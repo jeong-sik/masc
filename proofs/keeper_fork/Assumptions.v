@@ -140,3 +140,9 @@ Print Assumptions native_replay_stays_put.
 Print Assumptions claim_respects_all_rooms.
 Print Assumptions unreadable_blocks_only_native.
 Print Assumptions no_overlap_from_either_side.
+Print Assumptions same_dialogue_owner_iff.
+Print Assumptions previous_only_effects.
+Print Assumptions retired_wait_cannot_block.
+Print Assumptions older_unknown_holds.
+Print Assumptions retirement_wake.
+Print Assumptions unreadable_reobserved.

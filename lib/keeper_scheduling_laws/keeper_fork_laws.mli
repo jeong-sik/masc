@@ -257,3 +257,12 @@ val native_route :
 val may_claim_turn :
   ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1 conversation_key
   list option -> bool
+
+val same_dialogue_owner :
+  ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> bool
+
+val room_predecessor : bool -> ('a1, 'a2, 'a3) phase -> bool
+
+val writer_left_room : ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) phase -> bool
+
+val retry_observation : bool -> bool -> bool -> bool -> bool

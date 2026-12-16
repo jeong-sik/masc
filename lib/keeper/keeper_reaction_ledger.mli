@@ -405,11 +405,10 @@ val event_queue_delivery_seen_for_source_strict_result :
     partition's torn write is not this source's evidence and must not turn its
     absence into an error. [0.] means no floor and scans the whole ledger.
 
-    The owned file read, private cache lock and immutable evidence merge run
-    in a system thread on the shared CPU worker domain when available. The
-    caller retains queue ownership and applies the returned evidence. Before
-    pool installation, from a raw domain, or inside an existing worker, the
-    shared execution policy supplies the corresponding inline path. *)
+    Reads from Eio fibers run on a system thread. The caller retains
+    queue ownership and serializes access to the incremental cache. The
+    read never queues behind a shared executor worker that may itself
+    be waiting for the owner. Outside Eio the read runs inline. *)
 
 val summary_for_keeper :
   base_path:string -> keeper_name:string -> limit:int -> Yojson.Safe.t

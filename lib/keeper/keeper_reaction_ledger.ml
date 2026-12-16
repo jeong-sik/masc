@@ -1369,24 +1369,15 @@ let read_delivery_evidence_cached ~keeper_name store ~not_before =
     paths
 ;;
 
-(* A read runs as a pool job, in a system thread of the worker's domain, so
-   set unions do not share the main scheduler's runtime lock. Keeping
-   open/read/close inside the job avoids transferring a live channel across
-   cancellation. Queue ownership and the durable enqueue transaction remain on
-   the calling fiber.
-
-   One read at a time uses the file cache, and the wait for it happens on the
-   caller, before the read is submitted. A job that waited for the cache held
-   its pool slot while it did nothing: during the ask answer recovery pass
-   every worker of the CPU pool sat in that wait, and checkpoint encoding
-   queued behind them for tens of seconds (#55146). The lock is the durable
-   form, so a cancelled caller keeps it until its submitted read returns and
-   two reads never update the cache together. *)
+(* A group probe or an intake can hold the queue owner while it
+   reads delivery evidence. A recovery job on the shared executor can
+   already be waiting for that owner. Never acquire a pool slot here,
+   including on the cache miss path or while holding the cache lock.
+   The system thread owns open/read/close. The caller serializes cache
+   updates until the thread returns, even during cancellation. *)
 let read_delivery_evidence ~keeper_name store ~not_before =
-  let name = __FUNCTION__ in
   let offload read =
-    Domain_pool_ref.submit_cpu_or_inline ~name (fun () ->
-      Eio_guard.run_in_systhread ~label:"keeper-delivery-evidence" read)
+    Eio_guard.run_in_systhread ~label:"keeper-delivery-evidence" read
   in
   let uncached () =
     offload (fun () -> read_delivery_evidence_uncached ~keeper_name store ~not_before)

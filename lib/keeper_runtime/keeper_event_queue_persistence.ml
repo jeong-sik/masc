@@ -1760,7 +1760,12 @@ let unique_admission ~owner ~already_delivered stimulus state =
 ;;
 
 let unique_delivery_seen_result ~already_delivered ~base_path ~keeper_name stimulus =
-  with_locked_state ~base_path ~keeper_name ~what:"prior delivery" (fun owner state ->
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  with_commit_lock owner (fun () ->
+    (* Planning can visit unselected members. Replay their WAL in
+       memory, leaving checkpoint and retirement to intake. *)
+    let* state = read_state_read_only_unlocked ~require_existing:false owner in
     Admission.held (unique_admission ~owner ~already_delivered stimulus state))
 ;;
 

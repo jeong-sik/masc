@@ -2329,24 +2329,54 @@ let with_delivery_evidence_pool f =
           match previous with
           | Some previous -> Domain_pool_ref.set previous
           | None -> Domain_pool_ref.clear_for_tests ())
-        (fun () -> f pool)))
+        (fun () -> f ~clock:env#clock pool)))
 ;;
 
 let test_delivery_evidence_pool_preserves_authority () =
-  with_delivery_evidence_pool (fun _pool ->
+  with_delivery_evidence_pool (fun ~clock:_ _pool ->
     test_consumed_delivery_syntax_corruption_is_incomplete ();
     test_delivery_evidence_reads_only_the_appended_bytes ();
     test_delivery_evidence_follows_the_ledger_after_it_was_read ())
 ;;
 
 let test_delivery_evidence_nested_worker_and_raw_domain () =
-  with_delivery_evidence_pool (fun pool ->
+  with_delivery_evidence_pool (fun ~clock:_ pool ->
     Domain_pool.submit_cpu ~name:__FUNCTION__ pool test_delivery_evidence_follows_the_ledger_after_it_was_read;
     with_consumed_delivery_source (fun ~base_path ~keeper_name ~source ->
       let since = Unix.gettimeofday () -. 86400. in
       let seen () = delivery_seen_strict ~not_before:since ~base_path ~keeper_name source in
       Domain.join (Domain.spawn seen)
       |> require_strict_delivery "raw domain reads canonical delivery evidence" true))
+;;
+
+(* The sole pool worker can be waiting on this very queue owner.
+   It releases itself even on regression: a timeout on the caller
+   cannot unwind a durable lock. *)
+let test_owner_probe_while_pool_occupied () =
+  with_consumed_delivery_source @@ fun ~base_path ~keeper_name ~source ->
+  with_delivery_evidence_pool @@ fun ~clock pool ->
+  let occupied, signal = Eio.Promise.create () in
+  let finished, finish = Eio.Promise.create () in
+  let probe () =
+    Eio.Promise.await occupied;
+    Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
+      let not_before = Unix.gettimeofday () -. 86400. in
+      match Keeper_registry_event_queue.prior_delivery_result
+              ~not_before ~base_path keeper_name source with
+      | Ok seen -> check bool "the ledger still proves delivery" true seen
+      | Error detail -> fail detail)
+  in
+  let worker () =
+    let independent =
+      Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () ->
+        Eio.Promise.resolve signal ();
+        Eio.Fiber.first
+          (fun () -> Eio.Promise.await finished; true)
+          (fun () -> Eio.Time.sleep clock 5.; false))
+    in
+    check bool "the owner can read before the shared worker is released" true independent
+  in
+  Eio.Fiber.both probe worker
 ;;
 
 let test_syntax_error_does_not_claim_an_occurrence_identity () =
@@ -2738,6 +2768,8 @@ let () =
         ; test_case
             "delivery window excludes corruption before the answer"
             `Quick test_delivery_window_excludes_corruption_before_the_answer
+        ; test_case "prior delivery never waits for a pool slot under the owner lock"
+            `Quick test_owner_probe_while_pool_occupied
         ; test_case "delivery evidence is read once for many sources"
             `Quick test_delivery_evidence_is_read_once_for_many_sources
         ; test_case "delivery evidence reads only the appended bytes"

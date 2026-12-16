@@ -2857,6 +2857,19 @@ let test_multi_entry_wal_evicted_receipt_and_observer_order () =
        Alcotest.failf
          "lock-free observer failed on stale 2-entry WAL (%d errors)"
          (List.length errs));
+    let snapshot = Filename.concat (Filename.dirname wal_path) Persistence.snapshot_filename in
+    let before = Fs_compat.load_file snapshot in
+    List.iter (fun prior ->
+      let seen =
+        Persistence.unique_delivery_seen_result ~base_path ~keeper_name
+          ~already_delivered:(fun () -> Ok prior) src1
+        |> require_ok "routing can consult the projected receipt"
+      in
+      Alcotest.(check bool) "routing sees the earlier result" prior seen;
+      Alcotest.(check string) "a probe cannot retire a candidate's WAL"
+        two_entry_wal (Fs_compat.load_file wal_path);
+      Alcotest.(check string) "candidate snapshot unchanged" before (Fs_compat.load_file snapshot))
+      [true; false];
     (* Authoritative load must succeed AND compact the absorbed stale WAL. *)
     let recovered =
       Persistence.load_state_result ~base_path ~keeper_name

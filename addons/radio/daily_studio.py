@@ -16,7 +16,7 @@ import stat
 import tempfile
 from zoneinfo import ZoneInfo
 
-from daily_page import Publication, render
+from daily_page import Publication, render, render_preview
 from models import StationConfig, directory, identity, programme_window, read_private_file
 from news_wire import FEEDS, active_sources
 from programme_briefs import brief_key, latest_brief, occurrence
@@ -90,16 +90,19 @@ def front_page(station: StationConfig, home: Path, database: Path, now: float) -
     return headlines
 
 
-async def capture(air, now: float) -> Edition:
+async def capture(air, now: float, *, tomorrow=False) -> Edition:
     """Take the same occurrence, assignment and source views available to the newsroom."""
     station = air.config.station
     tz = station.tz()
     start, end = station.broadcast_day(now)
+    if tomorrow:
+        start, end = station.broadcast_day(end)
     # A midnight jump can put the first instant at 01:00. Schedule hours
     # are relative to local 00:00, as in ChannelConfig.current_show().
-    midnight = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = datetime.fromtimestamp(start, tz).replace(hour=0, minute=0, second=0, microsecond=0)
     programmes, materials = [], []
-    headlines = await asyncio.to_thread(front_page, station, air.config.data_dir, air.store.db_path, now)
+    headlines = [] if tomorrow else await asyncio.to_thread(
+        front_page, station, air.config.data_dir, air.store.db_path, now)
     for ch in station.channels:
         if not ch.enabled:
             continue
@@ -118,7 +121,7 @@ async def capture(air, now: float) -> Edition:
                 "programme": show.to_keeper(left, right, station.credits),
             })
             await asyncio.sleep(0)
-    if air.breaks and not air.breaks.suspended and not air.breaks_error:
+    if not tomorrow and air.breaks and not air.breaks.suspended and not air.breaks_error:
         for clip in air.breaks.by_filename.values():
             rule = clip.rotation
             at = max(start, rule.start if rule.start is not None else start)
@@ -266,7 +269,7 @@ def _assignment(db, row, at):
     return {**row, "host": host, "key": key}
 
 
-def _briefs(db, edition, home):
+def _programme_notes(db, edition, home):
     programmes, versions = [], []
     for planned in edition.programmes:
         row = _assignment(db, planned, edition.at)
@@ -275,7 +278,12 @@ def _briefs(db, edition, home):
                          if row["key"] else (0, None))
         versions.append((row["key"], version))
         programmes.append({**row, "note": note or {}, "version": version if note else None})
-    return replace(edition, programmes=programmes, carry=tuple(_carry_in(db, edition))), versions
+    return replace(edition, programmes=programmes), versions
+
+
+def _briefs(db, edition, home):
+    book, versions = _programme_notes(db, edition, home)
+    return replace(book, carry=tuple(_carry_in(db, edition))), versions
 
 
 def _load(path):
@@ -428,6 +436,43 @@ def _close_days(home: Path, database: Path, today: Edition):
             LOG.warning("Could not close %s (%s)", path.stem, type(error).__name__)
 
 
+def _preview_html(home: Path, database: Path, plan: Edition):
+    with reader(database) as db:
+        book, versions = _programme_notes(db, plan, home)
+    return render_preview(book), versions
+
+
+def _save_preview(home, database, plan, html, versions):
+    with reader(database) as db:
+        if versions != _programme_notes(db, plan, home)[1]:
+            return False
+    if enabled(home):
+        _save(directory(home / OUTPUT), "tomorrow.html", html)
+    return True
+
+
+async def _preview(air, home, today):
+    """The next local day has no archives, close receipts or air logs."""
+    database = air.store.db_path
+    for _ in range(2):
+        now = float(air.clock())
+        if not today.start <= now < today.end:
+            return
+        plan = await capture(air, now, tomorrow=True)
+        if plan.start != today.end:
+            return
+        html, versions = await asyncio.to_thread(_preview_html, home, database, plan)
+        # A stand-in can accept between reading the timetable and rendering
+        # the notes. A filename or a version alone cannot identify the cast.
+        if plan != await capture(air, now, tomorrow=True):
+            continue
+        if not today.start <= air.clock() < plan.start:
+            return
+        if await asyncio.to_thread(_save_preview, home, database, plan, html, versions):
+            return
+    raise ValueError("Next day's plan changed during publication")
+
+
 async def update(air, home: Path) -> Edition | None:
     if not await asyncio.to_thread(enabled, home):
         return None
@@ -437,7 +482,13 @@ async def update(air, home: Path) -> Edition | None:
     try:
         await asyncio.to_thread(publish, home, air.store.db_path, today, current=True)
     finally:
-        await asyncio.to_thread(_close_days, home, air.store.db_path, today)
+        # A failed archive must not keep a withdrawn note on the preview.
+        try:
+            await _preview(air, home, today)
+        except (OSError, ValueError, sqlite3.Error, TypeError, KeyError) as error:
+            LOG.warning("Could not refresh tomorrow's studio (%s)", type(error).__name__)
+        finally:
+            await asyncio.to_thread(_close_days, home, air.store.db_path, today)
     return today
 
 

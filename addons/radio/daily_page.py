@@ -64,10 +64,22 @@ def source(url):
     return ""
 
 
-def link(url, name):
+def link(url, name=None):
     if not source(url):
         return ""
-    return f'<a href="{text(url)}" rel="noreferrer noopener" target="_blank">{text(name)} ↗</a>'
+    label = text(url) if name is None else text(name) + " ↗"
+    return f'<a href="{text(url)}" rel="noreferrer noopener" target="_blank">{label}</a>'
+
+
+def working_copy(label, body):
+    """Render the writer's explicit 〔headings〕 and bare HTTPS references as text."""
+    parts = []
+    for part in re.split(r"(〔[^〔〕\n]+〕|\s+)", body):
+        if part.startswith("〔") and part.endswith("〕"):
+            parts.append(f'<strong>{text(part)}</strong>')
+        else:
+            parts.append((link(part) if part.startswith("https://") else "") or text(part))
+    return f'<div class="label">{text(label)}</div><p class="brief">{"".join(parts)}</p>'
 
 
 def paragraph(label, value):
@@ -113,8 +125,8 @@ class Book:
         self.tabs[key] = label, hint, cards
         self.sheets[key + ".csv"] = sheet(headers, rows)
 
-    def schedule(self):
-        current, upcoming, past, rows = [], [], [], []
+    def schedule(self, *, preview=False):
+        current, upcoming, past, rows, missing = [], [], [], [], []
         at = self.edition.at
         for row in sorted(self.edition.programmes, key=lambda r: (r.get("from", r["start"]), r["channel"])):
             note = row["note"]
@@ -126,21 +138,24 @@ class Book:
             finish = "24:00" if row["end"] == self.edition.end else self.when(row["end"], "%H:%M")
             active = row["start"] <= at < row["end"]
             status = "준비 메모 있음" if note else "회차 메모 없음"
+            if not row["key"]:
+                status = "낭독 편성" if row["format"] == "reading" else "진행 미정"
             phase = "현재 시간대" if active else "예정" if row["start"] > at else "지난 시간대"
             cards = current if active else upcoming if row["start"] > at else past
             body = paragraph("주제", row["topic"]) + paragraph("패널 후보", panel)
             if planned != begin:
                 body += paragraph("편성 시각 변경", f"시간표의 시작은 {planned}입니다. 앞 방송이 끝난 {begin}부터 집계합니다.")
-            body += ('<div class="grid"><article>' + paragraph("청취자", row["audience"])
+            direction = ('<div class="grid"><article>' + paragraph("청취자", row["audience"])
                      + paragraph("목표", row["aim"]) + paragraph("콘셉트", row["concept"])
                      + '</article><article>' + paragraph("선곡", row["sound"])
                      + paragraph("관점", row["lens"]) + paragraph("진행 방향", row["direction"]) + '</article></div>')
             author = self.credit(note.get("author"))
             prepared = self.when(note.get("prepared_at"), "%m.%d %H:%M")
             if note:
-                body += paragraph(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
-            else:
+                body += working_copy(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
+            elif row["key"]:
                 body += paragraph("준비 현황", "이 회차에 유효한 메모가 아직 없습니다.")
+            body += direction
             research = note.get("music_research", {}).get("sources", {})
             references = []
             for item in research.values():
@@ -158,9 +173,17 @@ class Book:
             cards.append(card(channel, begin, row["title"],
                               f'{finish}까지 · {host} · {phase} · {status}',
                               body, opened=active))
+            if preview:
+                if row["key"] and not note:
+                    missing.append(cards[-1])
+                continue
             rows.append([channel, begin, finish, row["title"], host, panel, row["topic"], row["audience"], row["aim"],
                          row["concept"], row["sound"], row["lens"], row["direction"], row["version"], author,
                          prepared, note.get("body"), " ".join(references), planned])
+        if preview:
+            self.tabs["programmes"] = ("전체 편성", "패널은 초대 후보입니다. 선곡은 방송 중에 정합니다.", upcoming)
+            self.tabs["missing"] = ("메모 없는 회차", "메모가 없거나 제작진이 철회한 진행 회차입니다.", missing)
+            return
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
         self.section("programmes", "방송별 준비", "현재 시간대와 다음 순서부터 보입니다. 실제 출연은 대담과 송출 기록에서 확인하세요.",
                      current + upcoming + past, ("채널", "시작", "종료", "방송", "진행", "패널 후보", "주제", "청취자", "목표", "콘셉트",
@@ -350,6 +373,16 @@ class Book:
                          s["speaker_name"], s["status"], s["title"]])
         self.section("air", "송출 기록", "실제 시작 순서에 따른 전체 기록은 날짜별 ZIP의 air.csv에 있습니다. 청취 승인이나 녹음은 포함하지 않습니다.",
                      cards, ("채널", "시작", "종료 또는 예정", "종류", "표시 이름", "송출 상태", "제목"), rows)
+
+
+def render_preview(edition) -> bytes:
+    book = Book(edition)
+    book.schedule(preview=True)
+    hosted = [row for row in edition.programmes if row["key"]]
+    prepared = sum(bool(row["note"]) for row in hosted)
+    stats = (("채널", len(edition.station.channels)), ("편성", len(edition.programmes)),
+             ("메모 있음", prepared), ("메모 없음", len(hosted) - prepared))
+    return page(edition, book.tabs, stats, [], local=True, preview=True)
 
 
 def render(edition, air, reviews, days) -> Publication:

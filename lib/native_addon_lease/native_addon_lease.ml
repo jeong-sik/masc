@@ -465,10 +465,17 @@ let request_termination t =
     match result with
     | Ok () -> transferred := true; Ok !captured
     | Error error -> Error error)) in
+  (* One launcher holds the lock of every slot. Once the first signal ends it,
+     the kernel releases the other slots, so a second capture of the same
+     process would read as a changed owner. Signal each process once. *)
+  let distinct = List.fold_left (fun kept identity ->
+    let pid = Owner_process_identity.pid identity in
+    if List.exists (fun other -> Owner_process_identity.pid other = pid) kept then kept
+    else identity :: kept) [] identities |> List.rev in
   Fun.protect ~finally:(fun () -> List.iter Owner_process_identity.close identities) (fun () ->
     List.fold_left (fun result identity -> let* () = result in
       Owner_process_identity.request_termination identity
-      |> Result.map_error (fun error -> Termination_refused error)) (Ok ()) identities)
+      |> Result.map_error (fun error -> Termination_refused error)) (Ok ()) distinct)
 let exec ~instance_id ~directories ~command ~arguments =
   let* t = claim ~create:false ~instance_id ~directories () in
   if String.trim command="" || List.exists (fun text -> String.contains text '\000') (command::arguments) then

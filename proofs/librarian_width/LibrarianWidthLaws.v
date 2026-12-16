@@ -870,6 +870,83 @@ Theorem checked_successor bound first count past index :
   first <= index < past -> index + 1 <= bound.
 Proof. rewrite checked_end_exact. lia. Qed.
 
+(** [project] rejects signed offsets or lengths outside the natural
+    numbers. Check both coordinates for every slice, including slices
+    beyond the requested item. No bundle materialisation is needed. *)
+Section Slices.
+Context {A : Type}.
+Variable project : A -> option (nat * nat).
+
+Fixpoint checked_past bound first (xs : list A) :=
+  match xs with
+  | [] => if first <=? bound then Some first else None
+  | x :: rest =>
+    match project x with
+    | None => None
+    | Some (skip, take) =>
+      if take =? 0 then None else
+      match checked_end bound first take, checked_end bound skip take with
+      | Some next, Some _ => checked_past bound next rest
+      | _, _ => None
+      end
+    end
+  end.
+
+Definition fits_bundle bound x :=
+  match project x with
+  | Some (skip, take) => 0 < take /\ skip + take <= bound
+  | None => False
+  end.
+
+Fixpoint messages (xs : list A) :=
+  match xs with
+  | [] => 0
+  | x :: rest =>
+    (match project x with Some (_, take) => take | None => 0 end) +
+    messages rest
+  end.
+
+Theorem checked_past_exact bound first xs past :
+  checked_past bound first xs = Some past <->
+  Forall (fits_bundle bound) xs /\ past = first + messages xs /\ past <= bound.
+Proof.
+  revert first. induction xs as [|x xs IH]; intros first.
+  - cbn. destruct (first <=? bound) eqn:F.
+    + apply Nat.leb_le in F. split.
+      * intro E. inversion E. split; [constructor|lia].
+      * intros [_ [E _]]. f_equal. lia.
+    + apply Nat.leb_gt in F. split; [discriminate|lia].
+  - rewrite Forall_cons_iff. cbn [checked_past messages]. unfold fits_bundle at 1.
+    destruct (project x) as [[skip take]|]; [|intuition discriminate].
+    destruct (take =? 0) eqn:T.
+    + apply Nat.eqb_eq in T. split; [discriminate|lia].
+    + apply Nat.eqb_neq in T.
+      destruct (checked_end bound first take) as [next|] eqn:F.
+      * apply checked_end_exact in F.
+        destruct (checked_end bound skip take) as [last|] eqn:S.
+        -- apply checked_end_exact in S. rewrite IH. intuition lia.
+        -- apply cannot_wrap in S. split; [discriminate|lia].
+      * apply cannot_wrap in F. split; [discriminate|lia].
+Qed.
+
+Theorem checked_past_split bound first left right :
+  checked_past bound first (left ++ right) =
+  match checked_past bound first left with
+  | None => None
+  | Some next => checked_past bound next right
+  end.
+Proof.
+  revert first. induction left as [|x xs IH]; intros first; cbn [app checked_past].
+  - destruct (first <=? bound) eqn:F; [reflexivity|].
+    destruct (checked_past bound first right) as [past|] eqn:H; [|reflexivity].
+    apply checked_past_exact in H. apply Nat.leb_gt in F. lia.
+  - destruct (project x) as [[skip take]|]; [|reflexivity].
+    destruct (take =? 0); [reflexivity|].
+    destruct (checked_end bound first take); [|reflexivity].
+    destruct (checked_end bound skip take); auto.
+Qed.
+End Slices.
+
 (** Event-labelled traces for progress. The lane may be silent whenever
     it likes. A speaking verdict is determined by the question at hand.
     A single item too large for any slot belongs to the bottom model. *)

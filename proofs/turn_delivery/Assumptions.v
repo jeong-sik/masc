@@ -131,3 +131,8 @@ Print Assumptions Composition.Example.repeated_stops.
 Print Assumptions Composition.collector_after_commit.
 Print Assumptions Composition.collector_inside.
 Print Assumptions Composition.can_go_on.
+Print Assumptions Composition.Legacy.resumes_iff.
+Print Assumptions Composition.Legacy.keep_roots.
+Print Assumptions Composition.Legacy.records_iff.
+Print Assumptions Composition.Legacy.same_length_repair.
+Print Assumptions Composition.Legacy.checkpoint_pending.

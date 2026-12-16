@@ -6,7 +6,7 @@ counterexamples and reachable states to Rocq theorems and product code.
 
 ## How to verify
 
-Run `bash proofs/verify.sh` at the repository root. The three decision
+Run `bash proofs/verify.sh` at the repository root. The four decision
 modules are extracted and compared byte for byte. [Composition.v](Composition.v)
 imports their checked definitions to prove facts across the modules.
 The integration theorems are checked in the same assumptions pass.
@@ -15,8 +15,32 @@ There is no runtime dependency on Rocq.
 | Decision | Proof | Calls |
 | --- | --- | --- |
 | Name a range, close an opening, prepare a shrink, protect the unpublished suffix | [TurnLogLaws](../turn_log/TurnLogLaws.v) | [line writer](../../lib/keeper/keeper_turn_log_writer.ml), [reset](../../lib/keeper/keeper_turn_log_reset.ml), [purge](../../lib/keeper/keeper_checkpoint_purge.ml) |
+| Bound the combined message count and each bundle interval | [LibrarianWidthLaws](../librarian_width/LibrarianWidthLaws.v) | [unread ranges](../../lib/librarian/librarian_unread.ml), [content](../../lib/librarian/librarian_unit_content.ml) |
 | Resume a partial unit, check its partition, find the first root | [TurnReaderLaws](../turn_reader/TurnReaderLaws.v) | [reader](../../lib/librarian/librarian_unread.ml), [object roots](../../lib/keeper/keeper_unread_turn_bundles.ml) |
 | Select the next input, pass a hole, restart, commit or reconcile | [TurnDeliveryLaws](TurnDeliveryLaws.v) | [question units](../../lib/librarian/librarian_question_units.ml), [restart](../../lib/librarian/librarian_unread.ml), [store](../../lib/librarian/librarian_store.ml) |
+
+## Legacy partial positions
+
+`Librarian_unread.checked_past` rejects negative inputs and calls the
+extracted traversal. `checked_past_exact` bounds both the cumulative end
+and every skip plus take, including slices after the cursor.
+`checked_past_split` justifies checking unattributed slices and then
+owned slices without joining the lists.
+
+`Legacy.resumes_iff` covers a decoded line at a legacy cursor. It assumes
+accurate file flags from the ranges before history suppression. Without a reset,
+exactly one store may be nonempty and it must contain the saved coordinate.
+After a reset the matching store may be one of several. For a checkpoint item, `Legacy.checkpoint_pending`
+shows that either attribution keeps the declared unit pending. Failure
+to resume keeps all roots (`Legacy.keep_roots`).
+
+`Legacy.records_iff` follows the position fault through recovery, a new
+scan and the final prefix and extent check. Both scans reach the same
+legacy item. Their slices and file flags may differ. `Legacy.same_length_repair`
+shows why reusing the first diagnosis would wrongly allow a restart.
+`test_librarian_unit_content` rewrites a later slice without changing
+file size and retries the original evidence. This checks declarations.
+It does not require a bundle of that size to exist.
 
 ## Safety properties
 

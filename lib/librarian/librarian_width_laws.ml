@@ -106,3 +106,24 @@ let checked_end bound first count =
   if (<=) first bound
   then if (<=) count ((-) bound first) then Some ((+) first count) else None
   else None
+
+(** val checked_past :
+    ('a1 -> (int * int) option) -> int -> int -> 'a1 list -> int option **)
+
+let checked_past project =
+  let rec checked_past0 bound first = function
+  | [] -> if (<=) first bound then Some first else None
+  | x :: rest ->
+    (match project x with
+     | Some p ->
+       let (skip, take) = p in
+       if (=) take 0
+       then None
+       else (match checked_end bound first take with
+             | Some next0 ->
+               (match checked_end bound skip take with
+                | Some _ -> checked_past0 bound next0 rest
+                | None -> None)
+             | None -> None)
+     | None -> None)
+  in checked_past0

@@ -46,6 +46,59 @@ class DayPlanTests(NewsDeskCase):
         r = await self.call(args={**args, **address, "brief_revision": r["structuredContent"]["brief_revision"]})
         self.assertFalse(r["isError"], r)
 
+    async def desk(self, actor="news-cal", **kwargs):
+        out = await self.call(actor, "radio_status", {"channel": "main", **kwargs})
+        self.assertFalse(out["isError"], out)
+        return out["structuredContent"].get("my_day_plans")
+
+    async def test_status_reopens_just_the_missing_work_after_receipt_and_a_change_of_programme(self):
+        self.assign(schedule=self.two_shows())
+        self.air.briefs.request_day_plans()
+        with patch("worker.deliver", return_value=("accepted", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+        self.assertEqual(await self.desk(), [
+            {"missing": 2, "suggested_call": {"tool": "radio_newsroom", **self.plan}}
+        ])
+        await self.file(self.midnight)
+        remaining, = await self.desk()
+        self.assertEqual(remaining["missing"], 1)
+        args = dict(remaining["suggested_call"])
+        opened = await self.call("news-cal", args.pop("tool"), args)
+        self.assertEqual([s["status"] for s in opened["structuredContent"]["shows"]], ["prepared", "missing"])
+        evening = self.midnight + 18 * 3600
+        await self.file(evening)
+        self.assertIsNone(await self.desk())
+        await self.file(evening, withdraw=True)
+        self.assertIsNone(await self.desk())
+        self.assign(schedule=self.two_shows().replace("Evening Talk", "New show"))
+        self.assertEqual(await self.desk(), [remaining])
+        self.air.briefs.request_day_plans()
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse(self.store.due_signals(self.clock()))
+        self.assertFalse(self.voice.calls)
+
+    async def test_only_the_connected_current_editor_sees_the_live_plan_in_full_status(self):
+        self.assign()
+        self.assertIsNone(await self.desk("news-ed"))
+        self.assertIsNone(await self.desk("host-a"))
+        self.assertIsNone(await self.desk(discussion=True))
+        self.assertIsNone(await self.desk(music_reserve_only=True))
+        self.assertNotIn("my_day_plans", self.air.public_on_air("main"))
+        self.assign("news-ed")
+        self.assertIsNone(await self.desk())
+        self.assertTrue(await self.desk("news-ed"))
+        self.air.wired_outputs = {"cue", "desk-news-cal"}
+        self.assertIsNone(await self.desk("news-ed"))
+        self.assign()
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertIsNone(await self.desk())
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.clock.advance(self.midnight - self.clock())
+        plan, = await self.desk()
+        self.assertEqual(plan["suggested_call"]["slot_start"], self.midnight + 86400)
+        self.assertFalse(self.calls())
+
     def two_shows(self):
         return self.schedule.replace('[[channels]]\nid = "lounge"', '''[[channels.shows]]
 index = 1
@@ -157,6 +210,10 @@ id = "lounge"''')
         self.addAsyncCleanup(air.shutdown)
         air.wired_outputs = {"desk-news-cal"}
         air.briefs.request_day_plans()
+        self.worker = type(self.worker)(reopened, air.config, self.worker.search, air)
+        calls = [plan["suggested_call"] for plan in await self.desk() or []]
+        self.assertCountEqual(calls, [{"tool": "radio_newsroom", **self.plan, "channel": name}
+                                      for name in ("main", "lounge")])
         self.assertFalse(reopened.due_signals(self.clock()))
         self.assertEqual(len(self.calls()), 2)
         other, = (await self.get(channel="lounge"))["shows"]

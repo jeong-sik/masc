@@ -338,6 +338,8 @@ TOOL_SPECS = {
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
         "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
         "minimum duration and source checks. Check its private curation on reserve_needed or reserve_offer. "
+        "As the assigned brief editor, open each my_day_plans[].suggested_call in full status to resume "
+        "tomorrow's missing briefs across channels, even after a day_plan notice was delivered. "
         "When returning from a guest, check curation.offer even without a separate cue. "
         "Use music_reserve_only=true with just channel for a short copy of the reserve and next_break. "
         "Only a presenter can introduce an offer, by scripted delivery for independent review. "
@@ -2762,6 +2764,8 @@ class RadioWorker:
                 discussion = require_bool(args.get("discussion", False), "discussion")
                 status = self._status_payload(actor, ch_id, st, offset, discussion=discussion, files=files)
                 if not reserve_only:
+                    if not discussion and (plans := self.briefs.my_day_plans(actor, st, status["now"])):
+                        return {"my_day_plans": plans, **status}
                     return status
                 # Project the same authorized read, including omissions. Long
                 # exchanges can otherwise hide the offer in a stored tool result.

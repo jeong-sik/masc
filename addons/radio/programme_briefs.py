@@ -168,6 +168,24 @@ class ProgrammeBriefs:
                 "timezone": st.timezone, "slot_start": start, "slot_end": end,
                 "shows": list(self._day_shows(st, ch, day)), "untrusted_content": True}
 
+    def my_day_plans(self, actor: str | None, st: StationConfig, now: float) -> list[dict]:
+        """A receipt stops another wake. Only the current briefs settle the work."""
+        if (not actor or not st.is_newsroom(actor) or not desk_binding(self.air, actor)
+                or self.store.mode() != PlaybackMode.LIVE):
+            return []
+        plans = []
+        for ch in st.channels:
+            if ch.brief_editor != actor or not (day := self._next_day(st, ch, now)):
+                continue
+            missing = sum(row["status"] == "missing" for row in self._day_shows(st, ch, day))
+            if missing:
+                plans.append({
+                    "missing": missing,
+                    "suggested_call": {"tool": "radio_newsroom", "action": "day_plan",
+                                       "channel": ch.id, "slot_start": day[0]},
+                })
+        return plans
+
     def _day_plan_received(self, edition):
         return self.store.db.execute(
             """SELECT 1 FROM signals WHERE coalesce_key GLOB 'day_plan:*' AND delivered_at IS NOT NULL

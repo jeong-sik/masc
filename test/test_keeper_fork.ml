@@ -45,6 +45,88 @@ let step db row change = ok (S.change db ~now:102. row change)
 let ack db r = step db r (S.Acknowledge (some (S.receipt r)))
 let find db id = some (ok (S.get db ~keeper ~id))
 
+module D = Keeper_fork_dialogue
+
+let dialogue ?(speaker="A") ?(team="home") ?(uid="u") ?(app=D.Shared)
+    ?(discord=false) ?(channel="news") ?(root="1") message =
+  let route = if discord then D.Discord {parent=None;binding=Exact}
+    else D.Slack {root;sender_team=Some team;app} in
+  let address = D.address ~workspace:"studio" ~channel ~route ~message ~speaker ~receiver:"bot"
+    |> Result.get_ok in
+  let envelope = D.make address ~uid ~digest:("event-" ^ message)
+    ~source:(`Assoc ["author",`String speaker]) |> Result.get_ok in
+  {(input message) with task=None;basis=None;parent=D.audience envelope;
+   context="question-" ^ message;source=Dialogue envelope},envelope
+;;
+
+let delivery db target (r:S.row) answer =
+  let sending = step db r (Begin_effect (draft answer,Authorized)) in
+  let proof = D.receipt target ~answer ~posted:("reply-" ^ r.id) |> Result.get_ok in
+  let other = D.receipt target ~answer:"wrong text" ~posted:"not-the-answer" |> Result.get_ok in
+  check "no substitution" (S.change db ~now:102. sending (Applied other) = Error Receipt_mismatch);
+  step db sending (Applied proof)
+;;
+
+let conversations db reopen path =
+  let post pair = create db (fst pair) in
+  let first, author = dialogue "1" in
+  let a = create db first in
+  let stranger = post (dialogue ~speaker:"B" "2") in
+  let follow = post (dialogue "3") in
+  let another = post (dialogue ~root:"21" "21") in
+  let discord = post (dialogue ~discord:true "4") in
+  let running = ok (S.claim_pass db ~keeper ~trace:"lifetime" ~now:101. ~blocked:[] ~slots:4
+    ~prepared:[a;stranger;follow;another;discord]) in
+  check "one speaker at a time per thread, other threads and Discord can proceed"
+    (List.map (fun (r:S.row) -> r.id) running = [a.id;another.id;discord.id]);
+  let first_running = List.hd running in
+  check "no proposal-only shortcut" (S.change db ~now:101. first_running (Propose (draft "x"))
+    = Error Invalid_transition);
+  let confirmed = delivery db author first_running "first answer" in
+  let previous r = ok (S.previous_exchange r) in
+  check "another speaker gets no transcript" (previous stranger = None);
+  let second = some (claim ~slots:4 db) in
+  check "earlier speaker owns the next ticket" (second.id=stranger.id);
+  ignore (delivery db (snd (dialogue ~speaker:"B" "2")) second "B's answer");
+  let restored = some (previous (find (reopen ()) follow.id)) in
+  check "the speaker's last confirmed message survives reopening and a delayed join"
+    (restored.previous_id=a.id && restored.question=first.context && restored.answer="first answer");
+  check "no read from the future" (previous first_running = None);
+  check "distinct thread or application" (previous another = None && previous discord = None);
+  List.iter (fun request -> check "exact reader" (previous (post request) = None))
+    [dialogue ~team:"remote" "5";dialogue ~uid:"later" "6";dialogue ~app:Dedicated "7";
+     dialogue ~channel:"arts" "8"];
+  let next = some (claim ~slots:4 db) in
+  check "the original speaker follows B" (next.id=follow.id);
+  let cancelled = step db next Cancel in
+  ignore (step db cancelled Worker_stopped);
+  let after = post (dialogue "9") in
+  check "never jump through a cancelled correction" (previous after = None);
+  ignore (ack db confirmed);
+  let prior = ok (S.dialogue_record None ~directory:(Filename.dirname path) ~keeper
+    ~operation:(D.operation author.address)) |> some in
+  check "disabled admission still sees the original ticket"
+    (prior.id=a.id && Option.is_some prior.joined);
+  check "no private task is copied" (Result.is_error
+    (S.submit db ~now:104. {first with task=Some "private"}))
+;;
+
+let held_dialogue db reopen _ =
+  let start = create db (fst (dialogue ~discord:true "1")) in
+  let same = create db (fst (dialogue ~discord:true ~speaker:"B" "2")) in
+  let peer = create db (fst (dialogue ~discord:true ~channel:"independent" "3")) in
+  let active = some (claim db) in
+  check "first message starts" (active.id = start.id);
+  let sending = step db active (Begin_effect (draft "offered",Authorized)) in
+  let uncertain = step db sending (Writer_exited "lost receipt") in
+  ignore (ack db uncertain);
+  let recovered = reopen () in
+  check "the lost reply holds its channel across restart" (S.held (find recovered start.id));
+  let free = some (claim ~slots:3 recovered) in
+  check "other channels remain usable" (free.id=peer.id && claim ~slots:3 recovered=None);
+  check "the uncertain draft stays out of memory" (ok (S.previous_exchange same) = None)
+;;
+
 let panel_replay db _ path =
   let directory = Filename.dirname path in
   let claimed store = ok (S.panel_claimed store ~directory ~keeper ~event:"event:one") in
@@ -921,6 +1003,8 @@ let intake_fairness () =
 let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
+    "conversations", [case "scope, transcript and replay" conversations;
+                      case "uncertain send blocks only one channel" held_dialogue];
     "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
                   Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];

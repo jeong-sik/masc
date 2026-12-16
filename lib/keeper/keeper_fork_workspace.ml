@@ -103,6 +103,7 @@ let read_pocket ~config ~keeper ~trace ~post_id (completion : Keeper_event_queue
   let* project = Eio_guard.run_in_systhread ~label:"fork-recall" (fun () ->
     Keeper_fork_join.prepare row ~keeper ~trace ~post_id completion) in
   let basis = match row.input.source with
+    | Dialogue _ -> None
     | Thought _ -> Keeper_fork_basis.capture ~config row.input
     | Panel _ | Panel_delivery _ -> Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
   match original with

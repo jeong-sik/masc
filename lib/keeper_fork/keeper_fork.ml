@@ -18,7 +18,11 @@ type invitation =
   }
 
 type delivery = { installation : string; output : string; event : string }
-type source = Thought of request | Panel_delivery of delivery | Panel of invitation
+type source =
+  | Thought of request
+  | Panel_delivery of delivery
+  | Panel of invitation
+  | Dialogue of Keeper_fork_dialogue.t
 
 type input =
   { keeper : string
@@ -47,15 +51,18 @@ type resource =
   | Independent of string
   | Ordered of string
   | Conversation of string * string * string
+  | Room of string Laws.conversation_key
 
 let same_resource a b =
   match a, b with
   | Independent x, Independent y | Ordered x, Ordered y -> String.equal x y
   | Conversation (a, b, c), Conversation (x, y, z) ->
     String.equal a x && String.equal b y && String.equal c z
-  | Independent _, (Ordered _ | Conversation _)
-  | Ordered _, (Independent _ | Conversation _)
-  | Conversation _, (Independent _ | Ordered _) -> false
+  | Room x, Room y -> Laws.same_conversation String.equal x y
+  | Independent _, (Ordered _ | Conversation _ | Room _)
+  | Ordered _, (Independent _ | Conversation _ | Room _)
+  | Conversation _, (Independent _ | Ordered _ | Room _)
+  | Room _, (Independent _ | Ordered _ | Conversation _) -> false
 ;;
 
 let digest json =
@@ -68,10 +75,15 @@ let thought_id ~keeper ~trace ~turn ~call =
 
 let panel_id ~keeper ~event = digest (`List [`String keeper; `String "panel"; `String event])
 
+let dialogue_id ~keeper ~operation =
+  digest (`List [`String keeper; `String "dialogue"; `String operation])
+;;
+
 let id i =
   match i.source with
   | Thought r ->
     thought_id ~keeper:i.keeper ~trace:i.trace ~turn:r.turn ~call:r.call
+  | Dialogue d -> dialogue_id ~keeper:i.keeper ~operation:(Keeper_fork_dialogue.operation d.address)
   | Panel p -> panel_id ~keeper:i.keeper ~event:p.event
   | Panel_delivery p -> panel_id ~keeper:i.keeper ~event:p.event
 ;;
@@ -80,10 +92,11 @@ let resource i =
   match i.source with
   | Panel_delivery _ | Thought { resource = None; _ } -> Independent (id i)
   | Thought { resource = Some key; _ } -> Ordered key
+  | Dialogue d -> Room (Keeper_fork_dialogue.key d.address)
   | Panel p -> Conversation (p.installation, p.channel_id, p.thread)
 ;;
 
-let scope i = match i.source with Thought _ -> Laws.Private | Panel _ | Panel_delivery _ -> Laws.Scoped
+let scope i = match i.source with Thought _ -> Laws.Private | Panel _ | Panel_delivery _ | Dialogue _ -> Laws.Scoped
 
 let ( let* ) = Result.bind
 let map_option f = function None -> `Null | Some x -> f x
@@ -96,6 +109,7 @@ let optional_string = function
 ;;
 
 let source_to_json = function
+  | Dialogue d -> `List [str "dialogue"; Keeper_fork_dialogue.to_json d]
   | Thought r ->
     `List [ str "turn"; str r.turn; str r.call; map_option str r.resource;
             map_option Fun.id r.channel ]
@@ -108,6 +122,8 @@ let source_to_json = function
 ;;
 
 let source_of_json = function
+  | `List [`String "dialogue"; data] ->
+    Result.map (fun d -> Dialogue d) (Keeper_fork_dialogue.of_json data)
   | `List [ `String "turn"; `String turn; `String call; resource; channel ]
     when nonblank turn && nonblank call ->
     let* resource = optional_string resource in
@@ -135,7 +151,7 @@ let invitation_of_json json =
   let* source = source_of_json json in
   match source with
   | Panel p -> Ok p
-  | Panel_delivery _ | Thought _ -> Error "expected a resolved invitation"
+  | Panel_delivery _ | Thought _ | Dialogue _ -> Error "expected a resolved invitation"
 ;;
 
 (* The fixed tuple is the private store format. Public projections below
@@ -156,7 +172,11 @@ let input_of_json = function
     (match source with
      | Thought r when not (String.equal r.turn parent) -> Error "mismatched parent turn"
      | Panel_delivery p when not (String.equal p.event parent) -> Error "mismatched panel delivery"
-     | Thought _ | Panel _ | Panel_delivery _ ->
+     | Dialogue d when not (String.equal parent (Keeper_fork_dialogue.audience d)) ->
+       Error "mismatched conversation audience"
+     | Dialogue _ when task <> None || basis <> None ->
+       Error "a conversation cannot carry a private task"
+     | Thought _ | Panel _ | Panel_delivery _ | Dialogue _ ->
        Ok { keeper; trace; parent; task; basis; persona; route; subject; context; source })
   | _ -> Error "invalid fork snapshot"
 ;;
@@ -216,6 +236,7 @@ let pocket i ~sequence ~basis result =
   let origin =
     match i.source with
     | Thought r -> `Assoc ["tool_use_id", str r.call; "resource", map_option str r.resource]
+    | Dialogue d -> `Assoc ["network",str (Keeper_fork_dialogue.network d.address)]
     | Panel_delivery p -> `Assoc ["webhook_event_id",str p.event]
     | Panel p ->
       `Assoc ["webhook_event_id", str p.event; "ask_id", str p.ask;

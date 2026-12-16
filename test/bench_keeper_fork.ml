@@ -116,7 +116,7 @@ let run env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
          then report "resource ran out of order";
          Hashtbl.replace next_for_key ordered r.ticket
        | Thought {resource=None; _} -> ()
-       | Panel _ | Panel_delivery _ -> failwith "unexpected external request");
+       | Dialogue _ | Panel _ | Panel_delivery _ -> failwith "unexpected external request");
       active := key :: !active;
       peak := max !peak (List.length !active);
       if !peak > slots then report "slot overrun";

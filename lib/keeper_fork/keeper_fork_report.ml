@@ -43,6 +43,7 @@ let row_fields (r : S.row) =
   let outcome = L.settled r.phase in
   let kind,installation,ask,station =
     match r.input.source with
+    | Dialogue d -> Keeper_fork_dialogue.network d.address,`Null,`Null,`Null
     | Thought _ -> "thought",`Null,`Null,`Null
     | Panel_delivery p -> "panel",text p.installation,`Null,`Null
     | Panel p ->

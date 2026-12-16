@@ -5,6 +5,7 @@ let ( let* ) = Result.bind
 
 let prompt (input : Fork.input) =
   let* template = match input.source with
+    | Dialogue _ -> Error "a conversation needs a verified reply route"
     | Thought _ -> Ok Prompt_names.keeper_fork
     | Panel _ -> Ok Prompt_names.keeper_fork_panel
     | Panel_delivery _ -> Error "no question has been captured" in

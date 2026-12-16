@@ -94,6 +94,7 @@ let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~
 
 let prepare ~base_path ~owner (row : Store.row) =
   match row.input.source with
+  | Dialogue _ -> Runner.Failed (Rejected "no verified connector route")
   | Thought _ ->
     (match compute ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) with
      | Ok draft -> Runner.Proposal draft
@@ -126,7 +127,7 @@ let offer ~changed ~base_path ~(panel : panel) ~runner ~keeper ~event =
            (match admission with Store.Created _ -> changed ~keeper | Existing _ -> ());
            Ok (Some runner)
          | (None | Some _), (Ok _ | Error _) -> ordinary ())
-    | Thought _ | Panel _ | Panel_delivery _ -> resume "invitation owner mismatch"
+    | Thought _ | Panel _ | Panel_delivery _ | Dialogue _ -> resume "invitation owner mismatch"
 ;;
 
 let start ~sw ~base_path ~instance ~(panel : panel) =

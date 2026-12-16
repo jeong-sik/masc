@@ -8,6 +8,7 @@ let channel (input : Keeper_fork.input) =
   match input.source with
   | Thought { channel = Some json; _ } -> Channel.of_yojson json
   | Thought { channel = None; _ } -> Ok (Channel.unrouted "private fork")
+  | Dialogue _ -> Error "channel replies join the transcript directly"
   | Panel _ | Panel_delivery _ -> Ok (Channel.unrouted "radio invitation")
 ;;
 
@@ -48,7 +49,7 @@ let same_route (input:Keeper_fork.input) target =
     let* r = Channel.of_yojson right in
     Ok (Channel.same_route l r)
   | Thought {channel=None;_}, Some _ | Thought {channel=Some _;_}, None
-  | (Panel _ | Panel_delivery _), _ -> Ok false
+  | (Panel _ | Panel_delivery _ | Dialogue _), _ -> Ok false
 ;;
 
 let same_audience (a:Keeper_fork.input) (b:Keeper_fork.input) =
@@ -56,7 +57,7 @@ let same_audience (a:Keeper_fork.input) (b:Keeper_fork.input) =
   && String.equal a.parent b.parent &&
   match b.source with
   | Thought r -> same_route a r.channel = Ok true
-  | Panel _ | Panel_delivery _ -> false
+  | Panel _ | Panel_delivery _ | Dialogue _ -> false
 ;;
 
 let previous (row:Store.row) ~position =
@@ -78,7 +79,7 @@ let prepare (row:Store.row) ~keeper ~trace ~post_id c =
   let* position,_ = Option.to_result ~none:"unsettled fork" row.settled in
   let prior = match row.input.source with
     | Thought _ -> previous row ~position
-    | Panel _ | Panel_delivery _ -> Ok None in
+    | Panel _ | Panel_delivery _ | Dialogue _ -> Ok None in
   Ok (fun ~basis ->
     let* current = pocket row ~keeper ~trace ~post_id ~basis c in
     (* The current receipt is mandatory. An unavailable prior must neither

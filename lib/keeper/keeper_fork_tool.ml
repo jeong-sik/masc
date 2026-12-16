@@ -52,7 +52,7 @@ let same_origin (row : Store.row) channel =
     (match Channel.of_yojson json with
      | Ok original -> Channel.same_route original current
      | Error _ -> false)
-  | (Panel _ | Panel_delivery _), _ | Thought {channel=None; _}, Some _
+  | (Panel _ | Panel_delivery _ | Dialogue _), _ | Thought {channel=None; _}, Some _
   | Thought {channel=Some _; _}, None -> false
 ;;
 

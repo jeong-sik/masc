@@ -208,7 +208,7 @@ let original w (row : Store.row) =
   | Panel p when String.equal row.input.keeper w.keeper && String.equal p.event w.event
                  && String.equal p.output w.output && String.equal p.installation w.installation ->
     Ok p
-  | Thought _ | Panel_delivery _ | Panel _ -> Error "wrong invitation owner"
+  | Dialogue _ | Thought _ | Panel_delivery _ | Panel _ -> Error "wrong invitation owner"
 ;;
 
 let checked w sealed payload =

@@ -1475,7 +1475,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         />
       `}
 
-      ${canAdminAddons && selectedModule !== null && selectedModule.installationId !== null && html`
+      ${canAdminAddons && selectionMatches && selectedModule !== null && selectedModule.installationId !== null && html`
         <${AddonInstallationLogs}
           key=${`logs:${epoch}:${selectedModule.installationId}`}
           installationId=${selectedModule.installationId}

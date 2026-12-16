@@ -137,13 +137,11 @@ let host_argument =
 let run_base_path =
   Arg.(value & opt (some string) None & info ["base-path"] ~docv:"PATH"
     ~doc:"Workspace root; runtime state lives under its .masc directory.")
-(* In-process readers find the workspace through MASC_BASE_PATH. Without
-   this, a workspace found from the cwd would reach the command and then be lost
-   to every reader below it. *)
+(* In-process readers find the workspace the process adopted. Without this, a
+   workspace found from the cwd would reach the command and then be lost to
+   every reader below it. *)
 let publish_workspace_root (workspace : Workspace_root.t) =
-  Unix.putenv Env_config_core.base_path_env_key workspace.Workspace_root.root;
-  Config_dir_resolver.reset ();
-  Workspace_utils_backend_setup.cache_resolved_base_path workspace.Workspace_root.root
+  Workspace_root.adopt workspace
 
 (* voice-verify probes the workspace --base-path names, when one is named, and
    runs without one otherwise, so it cannot take [base_path] below. The voice
@@ -151,16 +149,15 @@ let publish_workspace_root (workspace : Workspace_root.t) =
    with `voice-local-setup --base-path` and never recorded as the default had
    no way to be checked from that command: measured 2026-09-13 with only
    HOME and PATH set, run inside that workspace, it answered "voice config
-   missing" while the section was there. Exported the way the server boot
-   exports it, and the resolver's cache is cleared because the tool registry
-   has already resolved once by the time a subcommand runs. *)
+   missing" while the section was there. Adopted the way the server boot
+   adopts it; the tool registry has already resolved once by the time a
+   subcommand runs, and the resolver reads again for the adopted workspace. *)
 let requested_workspace_published =
   Term.(
     const (fun requested_base_path ->
       Option.iter
         (fun raw ->
-          Unix.putenv Env_config_core.base_path_env_key (Env_config.normalize_masc_base_path_input raw);
-          Config_dir_resolver.reset ())
+          Adopted_workspace.adopt (Env_config.normalize_masc_base_path_input raw))
         requested_base_path)
     $ run_base_path)
 
@@ -440,7 +437,6 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
   in
   let raw_base_path = workspace.Workspace_root.requested in
   let normalized_base_path = workspace.Workspace_root.root in
-  let resolution_source = Workspace_root.source_label workspace.Workspace_root.source in
   let stripped_base_path =
     Env_config.strip_path_trailing_slashes (String.trim raw_base_path)
   in
@@ -548,9 +544,10 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
     Log.Server.warn
       "Normalizing --base-path from %s to %s because runtime base paths must point at the workspace root, not the .masc directory."
       raw_base_path canonical_base_path;
-  Unix.putenv Env_config_core.base_path_env_key canonical_base_path;
-  Workspace_utils_backend_setup.cache_resolved_base_path canonical_base_path;
-  Unix.putenv Env_config_core.base_path_resolution_source_env_key resolution_source;
+  (* The workspace [startup_root] chose, in the canonical spelling the lease
+     and every path below are built from. *)
+  Workspace_root.adopt workspace;
+  Adopted_workspace.adopt canonical_base_path;
   (* Persist logs inside .masc/logs/ — colocated with state, not a sibling.
      Previous code wrote to base_path/logs/ which diverged from .masc/ when
      base_path differed from the repo checkout directory. *)
@@ -3478,8 +3475,8 @@ let prerequisite_actions_cmd =
   Cmd.v (Cmd.info "prerequisite-actions" ~doc:"Show installation actions for a sandbox, official client, pdf-tools, presentation-tools, ego-browser, or searxng.")
     (* Resolved on demand: only presentation-tools and searxng are scoped to a workspace, and
        an operator installing Codex or Docker has not made one yet. Taking the
-       resolving [base_path] term here refused every dependency with "MASC_BASE_PATH
-       is not set" -- advice that does not install anything. *)
+       resolving [base_path] term here refused every dependency with "no
+       workspace" -- advice that does not install anything. *)
     Term.(const (fun base_path dependency action ->
       Masc_cli_prerequisites.run
         ~base_path:(fun () ->

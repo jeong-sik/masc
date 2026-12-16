@@ -785,6 +785,29 @@ on the station break reel. This includes vault files and pinned local files grou
 `[[recordings]]`. Matching artist and title alone does not exclude a separate recording
 from a panel exchange. A dedicated cue can still hand off on the next beat.
 
+### A credited song after a long announcement break
+
+For a separately approved, station-owned song, add a `[[gap]]` entry to
+`programme-music.next.toml` and rehearse the candidate before publishing.
+See the [example](README.ko.md#프로그램별-오프닝과-말-없는-시그널).
+The `sha256` file in `programme-music/` contains the spoken credit followed by
+the full recording. Set `original_sha256` to the underlying recording's digest.
+Keep both digests from the listening catalogue when reusing an announced master.
+Listener approval alone never grants airtime. To withdraw a song, remove its
+entry and publish the revised manifest.
+
+With Auto DJ enabled, the clock counts consecutive seconds of station notices,
+reports and signals per channel and programme. Booked spots add no time.
+Silence does not accrue time. A presenter turn or a song restarts the wait.
+After `after_seconds`, the first eligible entry must fit in full before the
+next scheduled break, programme boundary and local midnight. Requests, active
+panel turns and queued material keep their priority. After `request_hold_seconds`
+expires the station may play a different recording while the request waits.
+The first beat is `music_after` seconds into the file. A newly ready turn can
+enter one beat later or on a subsequent beat at the declared `bpm`.
+The clock charges the underlying recording and its credited edition together,
+using the full song cooldown even if a presenter returns early.
+
 ## Live handover and station breaks
 
 One installation owns the shared station clock. Each enabled channel has its own

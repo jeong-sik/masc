@@ -30,7 +30,7 @@ PLAYS = """played AS (
       SELECT s.rowid, s.id, s.title, 'vault:' || p.original_sha256, i.music_at
         FROM interludes i JOIN segments s ON s.id=i.segment_id
         JOIN station_plays p ON p.segment_id=s.id
-       WHERE s.channel=:channel AND p.category='original' AND s.started_at IS NOT NULL
+       WHERE s.channel=:channel AND p.category IN ('original','gap') AND s.started_at IS NOT NULL
          AND i.music_at BETWEEN :since AND :now AND i.music_at<s.ends_at
     )"""
 

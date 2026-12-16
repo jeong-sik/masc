@@ -1877,7 +1877,11 @@ class AirEngine:
 
     def _permitted_interlude(self, ch: ChannelConfig, seg: dict, now: float) -> bool:
         st = self.config.station
-        if not self.breaks or not self.breaks.permits_playing(seg, st.tz()):
+        cue = self.music.library.get(seg["audio_file"])
+        if cue and cue.kind is MusicKind.GAP:
+            if not self.breaks or self.breaks.suspended or self.config.last_error or not st.auto_dj_enabled:
+                return False
+        elif not self.breaks or not self.breaks.permits_playing(seg, st.tz()):
             return False
         intro = self._station_intros.get(ch.id)
         if not intro or intro[0] != seg["id"] or intro[1] == st.revision:
@@ -1897,9 +1901,10 @@ class AirEngine:
     def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
         if key is None:
             return False
-        if (seg["kind"] == SegmentKind.SPOT and seg["status"] == SegmentStatus.PLAYING
-                and (seg.get("audio_file") or "").startswith("station-")):
-            if not self._permitted_interlude(ch, seg, now):
+        if seg["kind"] == SegmentKind.SPOT and seg["status"] == SegmentStatus.PLAYING:
+            cue = self.music.library.get(seg.get("audio_file"))
+            if (((seg.get("audio_file") or "").startswith("station-") or (cue and cue.kind is MusicKind.GAP))
+                    and not self._permitted_interlude(ch, seg, now)):
                 return False
         if seg["programme_key"] is not None:
             return seg["programme_key"] == key
@@ -2702,6 +2707,7 @@ class AirEngine:
             # During speech, hold the declared recording, including its
             # pinned files. Shared credits alone do not identify a recording.
             masters = {clip.original_sha256 for clip in self.breaks.music if clip.original_sha256}
+            masters.update(self.music.gap_masters())
             used = used.union(expand(self.store, st, set(), masters, match_credits=False).originals)
         if cue.sha256 in used or cue.filename in used:
             return self.music.lookup(ch.id, excluded=used)
@@ -2715,6 +2721,42 @@ class AirEngine:
             return None
         limit = self._music_deadline(ch, st, now, end, cue, panel_lead)
         return self.music.start(cue, now=now, until=limit, programme=key, station=st.name)
+
+    def _gap_song(self, ch, st, now, end, key):
+        # A listener's fallback grant cannot put a recording on the broadcast.
+        # Count only actual station announcements in the current programme.
+        if (not st.auto_dj_enabled or self.config.last_error or self.breaks_error or self.breaks.suspended
+                or not self.music.has_gap_songs(ch.id)):
+            return None
+        elapsed = self.store.announcement_seconds(ch.id, key, now)
+        if (not elapsed or self.listener_has_priority(ch, now, for_fill=True)
+                or self.store.count_open_panel_asks(ch.id) or self.pickup_holds_floor(ch.id, key, now)
+                or (st.one_song_ahead and self.scripts.next_song_reserved(ch.id))
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+            return None
+        turn = self._host_turns.get(ch.id)
+        if turn and turn.lock.locked():
+            return None
+        used = None
+        for cue in self.music.gap_songs(ch.id, elapsed):
+            # Leave the full recording room, even though a newly admitted
+            # conversation or request can bring the next handoff forward.
+            limit = min(self._music_deadline(ch, st, now, end, cue), st.broadcast_day(now)[1])
+            if now + cue.seconds > limit:
+                continue
+            if used is None:
+                reserved = self.pending_music(ch.id, now)
+                if st.request_hold_seconds:
+                    reserved.update(self.store.pending_request_tracks(ch.id))
+                used = used_in_rotation(self.store, st, self.breaks, ch.id, now, include_today=True,
+                                        reserved=reserved).originals
+            if cue.timing.original_sha256 in used or cue.sha256 in used:
+                continue
+            started = self.music.start(cue, now=now, until=limit, programme=key, station=st.name)
+            if started:
+                self._station_intros[ch.id] = started["id"], st.revision
+            return started
+        return None
 
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
         local_action: tuple[str, dict | None] | None = None
@@ -4034,6 +4076,9 @@ class AirEngine:
                                                   pending_request=self.listener_has_priority(ch, now, for_fill=True))
         if (not timed_only and not reading and self.music.library
                 and (clip is None or clip.rotation.kind in {"bumper", "promo"})):
+            if not panel_lead and not queued:
+                if song := self._gap_song(ch, st, now, slot_end, key):
+                    return song
             if signal := self._signal(ch, st, now, slot_end, key, panel_lead):
                 self._spot_streak[ch.id] = 1
                 return signal

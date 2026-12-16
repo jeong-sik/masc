@@ -259,6 +259,7 @@ class MusicReserve:
         # turn it into a reserve song. Credits alone do not prove identity.
         masters = {c.original_sha256 for c in air.breaks.music if c.original_sha256} if air.breaks else set()
         masters.update(cue.sha256 for cue in air.music.library.values())
+        masters.update(air.music.gap_masters())
         return expand(air.store, air.config.station, set(), masters, match_credits=False).catalog
 
     @staticmethod

@@ -617,6 +617,22 @@ const programme = (elapsed, end = 52, kind = "signal") => ({
   programme_music: kind === "signal" ? { kind, beat_seconds: .75 } : { kind, talk_at: 3.5 },
 });
 
+test("a delayed gap song stays on the broadcast clock through the first beat and early fade", async () => {
+  const r = receiver();
+  const song = { ...programme(.4), programme_music: { kind: "gap", beat_seconds: .5 }, music_after: 3.5 };
+  r.radio.sync(station(9.5, null));
+  r.radio.sync(station(10.4, song));
+  await flush();
+  r.advance(.6);
+  r.decodes.shift()(speech(52));
+  await flush();
+  r.radio.musicExit({ channel: "main", music_id: song.id, ends_at: 14 });
+  const { source, offset } = r.starts[0];
+  assert.ok(Math.abs(source.until - 3.6) < 1e-9);
+  assert.ok(Math.abs(offset + source.until - source.at - 4) < 1e-9);
+  assert.equal(r.starts.length, 1);
+});
+
 test("a programme opening follows the music fader and never stretches to save notes", async () => {
   const { radio, starts, mixer, decodes, advance } = receiver();
   radio.sync(station(9.5, null));

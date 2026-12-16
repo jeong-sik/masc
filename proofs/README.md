@@ -77,7 +77,7 @@ the product.
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` | 11 |
-| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 130 |
+| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 135 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 101 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
@@ -86,7 +86,7 @@ the product.
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 69 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
-| `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
+| `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` and `librarian_unread.ml` | 52 |
 | `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 152 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` | 97 |
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 97 |
@@ -1206,7 +1206,7 @@ journal invariant across crashes and failed syncs.
 
 ### Turn log, reader and journal together
 
-[Turn log and delivery](turn_delivery/README.md) connects the three extracted
+[Turn log and delivery](turn_delivery/README.md) connects four extracted
 modules and their joint theorems to the writer, reader and store.
 The verifier loads earlier checked modules in registry order for a
 suite's optional `Composition.v`. This file has no separate extraction.

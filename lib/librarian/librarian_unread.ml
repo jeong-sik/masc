@@ -221,17 +221,10 @@ type split =
      and every slice of its [Closed] is unattributed. *)
 
 let checked_past ~first slices =
-  let rec advance cursor = function
-    | [] -> Some cursor
-    | ({ skip; take; _ } : Log.slice) :: rest ->
-      if skip < 0 || take <= 0 then None
-      else (
-        match Librarian_width_laws.checked_end max_int cursor take,
-              Librarian_width_laws.checked_end max_int skip take with
-        | Some next, Some _ -> advance next rest
-        | None, _ | Some _, None -> None)
+  let project ({ skip; take; _ } : Log.slice) =
+    if skip < 0 || take < 0 then None else Some (skip, take)
   in
-  if first < 0 then None else advance first slices
+  if first < 0 then None else Librarian_width_laws.checked_past project max_int first slices
 ;;
 
 (* An older item has no partition. A repaired opening can change the
@@ -246,7 +239,10 @@ let legacy_position ~from ~through ~reset_since ~unattributed ~own
     else None
   in
   let first = from.closed_messages in
-  match checked_past ~first (unattributed @ own) with
+  let past =
+    Option.bind (checked_past ~first unattributed) (fun first -> checked_past ~first own)
+  in
+  match past with
   | None -> false
   | Some past ->
     let checkpoint =

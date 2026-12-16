@@ -929,6 +929,93 @@ let with_checkpoint f () =
   f stores reset bundle rejects
 ;;
 
+let test_slice_chain () =
+  with_stores @@ fun stored ->
+  let values = [ min_int; -1; 0; 1; 2; max_int - 1; max_int ] in
+  let bound = Int64.of_int max_int in
+  let add at count = Int64.add (Int64.of_int at) (Int64.of_int count) in
+  let step cursor ({ skip; take; _ } : Masc.Keeper_turn_log.slice) =
+    match cursor with
+    | None -> None
+    | Some at ->
+      if skip < 0 || take <= 0 || add at take > bound || add skip take > bound
+      then None
+      else Some (Int64.to_int (add at take))
+  in
+  let pieces =
+    List.concat_map (fun skip -> List.map (slice stored.bundle skip) values) values
+  in
+  List.iter
+    (fun first ->
+       let start = if first < 0 then None else Some first in
+       let compare slices =
+         check (option int) "both coordinates fit throughout"
+           (List.fold_left step start slices) (Unread.checked_past ~first slices)
+       in
+       compare [];
+       List.iter (fun x -> List.iter (fun y -> compare [ x; y ]) pieces) pieces)
+    values
+;;
+
+let test_legacy_repair () =
+  with_stores @@ fun stored ->
+  let module Log = Masc.Librarian_log in
+  let module Turn = Masc.Keeper_turn_log in
+  let module Store = Masc.Keeper_turn_log_store in
+  let turns_path = Filename.concat stored.session_dir "turns.jsonl" in
+  let turn_log = Turn.Log_id.fresh () in
+  let start = { through with closed_messages = 0 } in
+  let add at_end line =
+    match Store.append ~path:turns_path ~at_end (line, []) with
+    | Ok appended -> appended.new_end
+    | Error _ -> fail "could not append a fixture row"
+  in
+  let turn = add 0 (Log_started { id = turn_log; at = 1.; mark = start }) in
+  let line =
+    add turn
+      (Opened { at = 2.; turn_ref; runtime = "glm-main"; task = No_task; stimuli = []
+              ; baseline = start })
+  in
+  let close skip =
+    add line
+      (Closed { turn; at = 3.; outcome = Completed; after = { start with closed_messages = 2 }
+              ; unattributed = [ slice stored.bundle 0 1 ]; own = [ slice stored.bundle skip 1 ] })
+  in
+  let snapshot = Objects.digest_of_bytes "partial" in
+  let tail =
+    Log.Committed
+      { seq = 2; at = 5.; basis = snapshot; after = snapshot; revision = 0
+      ; cause = Adopt { by = "operator"; observed = snapshot }
+      ; effects = Masc.Librarian_effects.empty; turn_log; turn_log_offset = line
+      ; covers_through = Through { line; within = Item { store = Agent_core; at = 0 } }
+      ; covered = start; working_state = None }
+  in
+  let read () = Unread.read ~turns_path ~until:(First_with_items 1) tail in
+  let size = close max_int in
+  (match read () with
+   | Error (Fault (Position_lost { offset; length })) ->
+     check (pair int int) "later slice invalidates the legacy cursor" (line, size) (offset, length)
+   | _ -> fail "the first item alone cannot establish the partition");
+  let lost =
+    match Unread.interruption ~turns_path tail with
+    | Ok evidence -> evidence
+    | Error _ -> fail "expected a lost position"
+  in
+  (match Unread.restart lost ~observed:turn_log with
+   | Ok (Position_lost { offset; length }, _) ->
+     check (pair int int) "unchanged evidence" (line, size) (offset, length)
+   | _ -> fail "an unchanged position fault must be recordable");
+  Unix.truncate turns_path line;
+  check int "repair without changing the extent" size (close (max_int - 1));
+  (match read () with
+   | Ok ({ spans = [ { resume = Some { at = 0; store = Agent_core }; _ } ]; _ } as reading) ->
+     check bool "a readable declaration still needs delivery" true (Unread.has_unread (Ok reading))
+   | _ -> fail "the repaired declarations must now admit the cursor");
+  match Unread.restart lost ~observed:turn_log with
+  | Error No_restart -> ()
+  | Error Unavailable | Ok _ -> fail "the old fault cannot authorise a restart after repair"
+;;
+
 let test_coordinate_limit =
   with_checkpoint (fun stores reset bundle rejects ->
     let piece = slice bundle 0 1 in
@@ -985,6 +1072,8 @@ let () =
         ; test_case "a changed split cannot jump over one of two remaining items" `Quick
             (test_partition_change true)
         ; test_case "width after store loss" `Quick test_width_after_store_loss
+        ; test_case "both coordinates across slices" `Quick test_slice_chain
+        ; test_case "same-length repair withdraws a legacy position fault" `Quick test_legacy_repair
         ; test_case "exclusive checkpoint end" `Quick test_coordinate_limit
         ; test_case "bundle interval" `Quick test_bundle_interval
         ; test_case "coordinate across two segments" `Quick test_across_segments

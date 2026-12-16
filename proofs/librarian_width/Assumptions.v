@@ -50,3 +50,5 @@ Print Assumptions item_and_unit_paths.
 Print Assumptions silence_and_release_witnesses.
 Print Assumptions nonempty_tail_must_push.
 Print Assumptions no_carry_never_drains.
+Print Assumptions checked_past_exact.
+Print Assumptions checked_past_split.

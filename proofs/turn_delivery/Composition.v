@@ -5,6 +5,7 @@
 From Coq Require Import List Bool Arith Lia.
 From MascTurnLog Require TurnLogLaws.
 From MascTurnReader Require TurnReaderLaws.
+From MascLibrarianWidth Require LibrarianWidthLaws.
 From MascTurnDelivery Require TurnDeliveryLaws.
 Import ListNotations.
 Set Implicit Arguments.
@@ -585,3 +586,154 @@ Proof.
     rewrite (C.empty_project items A) in E. cbn in E. eauto.
 Qed.
 End Routing.
+
+(** Legacy items have no partition digest. A scan of a decoded Closed
+    or announced Reset line can reject the cursor without opening any
+    bundle. The same position must still fail on an independent scan
+    before the operator may record a position hole. *)
+Module Legacy.
+Module B := LibrarianWidthLaws.
+Section Replay.
+Context {A : Type}.
+Variable project : A -> option (nat * nat).
+Variables bound first at_line at_item : nat.
+
+(** File flags describe the nonempty stores, in order, before and
+    after the checkpoint. A flag is true precisely when the saved
+    item names a coordinate in that store. The caller computes them
+    before hiding any official history behind an owned checkpoint. *)
+Record layout := Layout
+  { prior : list A; own : list A
+  ; before : list bool; after : list bool
+  ; reset : bool; checkpoint : bool }.
+
+Definition sources l past :=
+  before l ++
+  (if first =? past then [] else
+     [checkpoint l && (first <=? at_item) && (at_item <? past)]) ++ after l.
+
+Definition intact l :=
+  let past :=
+    match B.checked_past project bound first (prior l) with
+    | None => None
+    | Some next => B.checked_past project bound next (own l)
+    end in
+  match past with
+  | None => false
+  | Some last => R.legacy_turn (reset l) (sources l last)
+  end.
+
+Definition resumes l :=
+  (at_item <? bound) && R.same_partition Nat.eqb None 0 (intact l).
+
+Definition eligible l :=
+  let xs := prior l ++ own l in
+  let past := first + B.messages project xs in
+  at_item < bound /\ Forall (B.fits_bundle project bound) xs /\
+  past <= bound /\
+  (if reset l then In true (sources l past) else sources l past = [true]).
+
+Theorem resumes_iff l : resumes l = true <-> eligible l.
+Proof.
+  unfold resumes, eligible, R.same_partition, intact.
+  rewrite andb_true_iff, Nat.ltb_lt.
+  rewrite <- B.checked_past_split.
+  destruct (B.checked_past project bound first (prior l ++ own l)) as [past|] eqn:E.
+  - apply B.checked_past_exact in E as [F [-> K]].
+    destruct (reset l); [rewrite R.legacy_reset|rewrite R.legacy_single]; tauto.
+  - split; [intros [_ H]; discriminate|].
+    intros [_ [F [K _]]].
+    pose proof (proj2 (B.checked_past_exact project bound first (prior l ++ own l) _)
+      (conj F (conj eq_refl K))). congruence.
+Qed.
+
+(** [has_items] also inspects file ranges. Their contribution is
+    immaterial when a checkpoint is declared. In particular, the
+    collector cannot infer delivery from missing bundle contents. *)
+Definition takes x :=
+  match project x with Some (_, n) => 0 <? n | None => false end.
+
+Definition holds (s : list A * list A * bool) :=
+  let '((lefts, rights), files) := s in
+  existsb takes lefts || existsb takes rights || files.
+
+Lemma none_taken xs :
+  existsb takes xs = false -> B.messages project xs = 0.
+Proof.
+  induction xs as [|x xs IH]; [reflexivity|].
+  cbn [existsb B.messages]. rewrite orb_false_iff.
+  intros [H T]. rewrite (IH T). unfold takes in H.
+  destruct (project x) as [[skip n]|]; [apply Nat.ltb_ge in H; lia|reflexivity].
+Qed.
+
+Theorem checkpoint_pending l trust files blocked prefix suffix :
+  resumes l = true ->
+  ~ In true (before l ++ after l) ->
+  D.pending holds blocked
+    (prefix ++ (R.attribute trust (prior l) (own l), files) :: suffix) = true.
+Proof.
+  rewrite resumes_iff. unfold eligible.
+  intros [_ [_ [_ H]]] N.
+  assert (hit : In true (sources l (first + B.messages project (prior l ++ own l)))).
+  { destruct (reset l); [exact H|rewrite H; now left]. }
+  assert (K : existsb takes (prior l ++ own l) = true).
+  { destruct (existsb takes (prior l ++ own l)) eqn:E; [reflexivity|].
+    apply none_taken in E. unfold sources in hit.
+    rewrite E, Nat.add_0_r, Nat.eqb_refl in hit. contradiction. }
+  pose proof (R.every_slice_in_order trust (prior l) (own l)) as order.
+  unfold D.pending. rewrite existsb_app. cbn [existsb].
+  destruct (R.attribute trust (prior l) (own l)) as [lefts rights].
+  rewrite <- order, existsb_app in K.
+  cbn [holds]. rewrite K. now destruct blocked, (existsb holds prefix).
+Qed.
+
+Theorem keep_roots l file :
+  ~ eligible l ->
+  R.Collector.start Nat.eqb file (Some (file,at_line,R.Inside at_line at_item))
+    (resumes l) = (0,false).
+Proof.
+  rewrite <- resumes_iff. destruct (resumes l); [tauto|].
+  intros _. apply R.Collector.partial_cannot_release.
+Qed.
+
+(** [No_fault] stands for a successful read, which stops the restart
+    before seal_position. Other faults and file replacement are separate
+    branches of diagnose. The two reads here reach the same legacy item. *)
+Definition diagnose l size : @D.diagnosis nat :=
+  if resumes l then D.No_fault else D.Lost_position at_line size.
+
+Definition records old request observed l size current next extent same_prefix final :=
+  match D.recover Nat.eqb old at_line request observed current (diagnose l size) with
+  | D.Begin_again offset length =>
+    D.seal_position offset length (diagnose next extent) same_prefix final
+  | _ => false
+  end.
+
+Theorem records_iff old request observed l size current next extent same_prefix final :
+  records old request observed l size current next extent same_prefix final = true <->
+  old = observed /\ request = observed /\ ~ eligible l /\ ~ eligible next /\
+  size = current /\ current = extent /\ same_prefix = true /\ extent = final.
+Proof.
+  unfold records. rewrite <- !resumes_iff.
+  destruct (D.recover Nat.eqb old at_line request observed current (diagnose l size))
+    as [f g|offset length| |] eqn:E.
+  all: try (split; [discriminate|]; intros [-> [-> [H [_ [-> _]]]]];
+    unfold diagnose in E; destruct (resumes l); [tauto|];
+    unfold D.recover in E; rewrite !Nat.eqb_refl in E; discriminate).
+  apply (D.lost_at_cursor Nat.eqb Nat.eqb_eq) in E.
+  destruct E as [-> [-> [F [-> ->]]]].
+  rewrite D.position_sealed. unfold diagnose in *.
+  destruct (resumes l), (resumes next); intuition congruence.
+Qed.
+End Replay.
+
+Definition broken := Layout [] [(7,1)] [] [] false true.
+Definition repaired := Layout [] [(6,1)] [] [] false true.
+
+Theorem same_length_repair :
+  let restart := records (@Some (nat * nat)) 7 0 4 0 1 1 1 broken 9 9 in
+  restart broken 9 true 9 = true /\
+  restart repaired 9 true 9 = false /\
+  D.seal_position 4 9 (@D.Lost_position nat 4 9) true 9 = true.
+Proof. repeat split. Qed.
+End Legacy.

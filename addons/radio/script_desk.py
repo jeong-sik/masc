@@ -27,6 +27,13 @@ if TYPE_CHECKING:
     from models import ChannelConfig, StationConfig
 
 
+AUTHORED_GUIDANCE = (
+    "A Keeper's list shows only scripts they wrote. Its count excludes assigned reviews. "
+    "For a radio_script_review, call radio_scripts with the full webhook_event_id "
+    "from the script_review output in Work Events."
+)
+
+
 class Verdict(StrEnum):
     APPROVE = "approve"
     REVISE = "revise"
@@ -668,8 +675,12 @@ class ScriptDesk:
             items.append(self._summary(row))
             if len(items) == 50:
                 break
-        return {"scripts": items, "count": len(items),
-                "next_before": items[-1]["script_id"] if include_closed and len(items) == 50 else None}
+        result = {"scripts": items, "count": len(items),
+                  "next_before": items[-1]["script_id"] if include_closed and len(items) == 50 else None}
+        if actor is not None:
+            # The same hint applies whether or not another author's draft exists.
+            result.update(scope="authored", guidance=AUTHORED_GUIDANCE)
+        return result
 
     def recording_ids(self, track_ids: set[str]) -> set[str]:
         """Reserve only station-declared renditions with the same catalog duration."""

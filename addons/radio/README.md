@@ -2578,6 +2578,11 @@ this presenter and occurrence holds the next music break until it starts or is
 cancelled. The option governs new presenter submissions. Operator overrides,
 relief and automatic playout keep their own rules.
 
+A Keeper's `radio_scripts` list has `scope="authored"`. Its `count` covers the
+Keeper's own scripts only. An editor with an empty list may still have a review
+to do. Find the `script_review` output in Work Events and pass its full
+`webhook_event_id` to `radio_scripts`.
+
 Authors can pass the `webhook_event_id` from their own `radio_script_changes`
 or `radio_script_queued` notification to `radio_scripts`. Read the editor's
 `history[0].feedback` and optional `history[0].suggestion` before revising.

@@ -228,8 +228,7 @@ Before it replaces anything, the script checks the workspace's `runtime.toml`
 with the new build. A resolved workspace that observably does
 not exist yet is treated as a new workspace, with that check reported as not
 run. If the workspace cannot be resolved or observed, installation stops before
-replacement; pass `--base-path DIR` or set `MASC_BASE_PATH` when
-no workspace is found. A configuration rejection also stops installation.
+replacement; pass `--base-path DIR` when no workspace is found. A configuration rejection also stops installation.
 Routine local installation does not scan stored history or restart the server.
 It does not certify stored-state compatibility. For a storage-format change,
 run the candidate's explicit audit before starting it on existing state; see

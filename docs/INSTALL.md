@@ -322,10 +322,10 @@ imp does not start automatically.
 
 ## First conversation with `imp`
 
-Run `masc`. No `MASC_BASE_PATH` export is needed. With no saved workspace,
-select the suggested `~/MASC` directory with Enter, or choose another location.
-The directory is created only after you select it. Explicit `--base-path` and
-existing environment configuration still take precedence over the saved default.
+Run `masc`. With no saved workspace, select the suggested `~/MASC` directory
+with Enter, or choose another location. The directory is created only after you
+select it. An explicit `--base-path` and a current directory holding
+`.masc/config` still take precedence over the saved default.
 
 The setup journey then asks for model connections and a sandbox. You can select
 several models and choose their fallback order. For Claude Code or Codex, a failed
@@ -468,8 +468,8 @@ that shows numbers, type `0`).
   use now, and the variable to export for a provider that has no key. A key is
   never created or stored: the server reads it from its own environment. The
   server `masc setup` starts gets this terminal's environment with
-  `MASC_BASE_PATH` and `MASC_CONFIG_DIR` set to the workspace's, and a server
-  that is already running keeps the one it has. After exporting a key where the
+  `MASC_CONFIG_DIR` set to the workspace's, and a server that is already
+  running keeps the one it has. After exporting a key where the
   server starts, run the command again. `masc web-search-setup --searxng-url
   <url>` is a different run: it writes `[web_search]` into `runtime.toml`.
   The next two rows are those writes, offered as choices.

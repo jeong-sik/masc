@@ -615,3 +615,48 @@ module Cable =
     | Check_gate -> if could_receive () then action else Skip
     | Check_links -> if could_receive () then action else Skip
  end
+
+module Roles =
+ struct
+  (** val free : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool **)
+
+  let free same reserved k =
+    match reserved with
+    | Some sender -> negb (same k sender)
+    | None -> true
+
+  (** val capacity :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> int -> int -> 'a1 list -> bool **)
+
+  let capacity same reserved required present possible =
+    Recipients.enough required present
+      (Stdlib.List.length (filter (free same reserved) possible))
+
+  type 'k target =
+  | Named of 'k
+  | Restricted of 'k
+  | Unresolved
+  | By_rank
+
+  (** val owner :
+      'a1 option -> ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> bool
+      -> 'a1 target **)
+
+  let owner subject eligible0 denied missing seat =
+    match subject with
+    | Some k ->
+      if eligible0 k
+      then Named k
+      else if denied k
+           then Restricted k
+           else if (&&) (missing k) seat then Unresolved else By_rank
+    | None -> By_rank
+
+  (** val viable : ('a1 -> bool) -> bool -> 'a1 target -> bool **)
+
+  let viable unknown seat = function
+  | Named _ -> true
+  | Restricted k -> unknown k
+  | Unresolved -> seat
+  | By_rank -> seat
+ end

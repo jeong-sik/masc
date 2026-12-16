@@ -277,8 +277,11 @@ val step_trigger :
     When a Goal link or source membership is unknown, a shut gate still
     rules out delivery. No missing fact alone can authorize a wake.
     A known source whose [gate] it answers [Gate_shuts] delivers
-    nothing and answers [Withheld_gate_shut]; one it answers [Gate_unread]
-    delivers nothing and answers [Withheld_gate_unread]. A cable into a
+    nothing and answers [Withheld_gate_shut]. An unread gate answers
+    [Withheld_gate_unread] only on a path with a possible receiver. The
+    same restriction applies to missing source and Goal readings. The
+    engine follows the filters and gates of utility outputs in this
+    patch without looking up any delivery receipts. A cable into a
     Gate's [in.trigger] delivers nothing itself. When [eval_gate] opens the
     Gate the cable answers [Passed_on], and the same event goes on through
     the cables that leave the Gate's [out.fire] in the same patch, each with
@@ -286,9 +289,10 @@ val step_trigger :
     cable's [gate] does. A Switch sends the event on through
     [out.branch:<name>] for every branch whose filter reads it, and the cable
     into it answers [Passed_on] when one does and
-    [Withheld_goal_links_unread] once when a branch could not be decided; an
-    event no branch reads adds no effect. Every other effect names the cable
-    that makes the delivery: the one into the receiver's jack. An event
+    [Withheld_goal_links_unread] once when an undecided branch could
+    still reach a receiver. An event no branch reads adds no effect.
+    Every other effect names the cable that makes the delivery, the
+    one into the receiver's jack. An event
     passes a utility once on a way. A cable into a Fusion seat delivers
     nothing: a seat only declares a preset's wiring.
 
@@ -318,13 +322,17 @@ val step_trigger :
     possible prior receipt from one of them also prevents a new assignment.
     [unread_aliases] are disputed identities with no file of their
     own. They cannot increase capacity. [source_unread] concerns only
-    the sending group and the Keeper named by this event.
+    the sending group and the Keeper named by this event. If hearing a
+    cable requires that Keeper in the sending group, the same missing
+    declaration cannot fill a seat in another group.
     [group_unread] distinguishes a failed group scan from a missing
     group. [owner_unread] identifies temporary access uncertainty among
     restricted Keepers. When their recovery could fill a short quorum,
     the source can retry. Broadcasts preserve the known destinations.
     [route_owner] waits for the named owner's missing declaration before
-    falling back, unless [exclude_actor] rules that owner out. It delivers
+    falling back when a member could still receive. [exclude_actor] rules
+    the actor out before this check. Actor and owner comparisons trim
+    surrounding whitespace and leave the envelope intact. It delivers
     to the subject's owner when the owner is a
     member that takes rows from the patch, and picks as [dispatch_one] does
     when the subject has no owner in the group or [exclude_actor] left the

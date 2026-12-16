@@ -1052,3 +1052,75 @@ Theorem reject_impossible action possible :
   restrict action possible = Skip.
 Proof. destruct action; simpl; intros H; try rewrite H; auto. Qed.
 End Cable.
+
+(** A Keeper has one declaration and belongs to at most one group.
+    [reserved] is the missing identity whose presence in a *different*
+    sending group would be required for this cable to ring. *)
+Module Roles.
+Section Names.
+Context {K : Type}.
+Variable same : K -> K -> bool.
+Definition free (reserved : option K) k :=
+  match reserved with
+  | Some sender => negb (same k sender)
+  | None => true
+  end.
+
+Definition capacity reserved required present possible :=
+  Recipients.enough required present (length (filter (free reserved) possible)).
+
+Theorem single_group k names :
+  same k k = true -> ~ In k (filter (free (Some k)) names).
+Proof.
+  intro Refl. rewrite filter_In. simpl. rewrite Refl. intuition discriminate.
+Qed.
+
+Theorem singleton_short k present :
+  same k k = true -> capacity (Some k) (S present) present [k] = false.
+Proof.
+  intro Refl. unfold capacity. simpl. rewrite Refl. cbn [negb length].
+  destruct (Recipients.enough (S present) present 0) eqn:Count; [|reflexivity].
+  apply Recipients.enough_iff in Count. lia.
+Qed.
+
+Inductive target :=
+| Named (k : K) | Restricted (k : K) | Unresolved | By_rank.
+Definition owner (subject : option K) (eligible denied missing : K -> bool) (seat : bool) :=
+  match subject with
+  | None => By_rank
+  | Some k =>
+    if eligible k then Named k
+    else if denied k then Restricted k
+    else if missing k && seat then Unresolved
+    else By_rank
+  end.
+
+Definition viable (unknown : K -> bool) (seat : bool) t :=
+  match t with
+  | Named _ => true
+  | Restricted k => unknown k
+  | Unresolved | By_rank => seat
+  end.
+
+Theorem restricted_owner k eligible denied missing seat unknown :
+  eligible k = false -> denied k = true ->
+  let t := owner (Some k) eligible denied missing seat in
+  t = Restricted k /\ viable unknown seat t = unknown k.
+Proof. intros Ineligible Denied. unfold owner. rewrite Ineligible, Denied. auto. Qed.
+
+Theorem uncertain_owner k eligible denied missing seat :
+  eligible k = false -> denied k = false ->
+  owner (Some k) eligible denied missing seat = Unresolved <->
+  missing k = true /\ seat = true.
+Proof.
+  intros Ineligible Allowed. unfold owner. rewrite Ineligible, Allowed.
+  destruct (missing k), seat; simpl; intuition discriminate.
+Qed.
+
+Theorem fallback k eligible denied missing seat unknown :
+  eligible k = false -> denied k = false -> missing k = false ->
+  let t := owner (Some k) eligible denied missing seat in
+  t = By_rank /\ viable unknown seat t = seat.
+Proof. intros Without Allowed Absent. unfold owner. rewrite Without, Allowed, Absent. auto. Qed.
+End Names.
+End Roles.

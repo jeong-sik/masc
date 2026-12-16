@@ -569,6 +569,85 @@ when = "any"
 exclude_actor = false
 |}
 
+(* Which endpoints could still receive this event depends on the
+   subject owner, not merely the number of other eligible members. *)
+let test_owner_capacity () =
+  let route ?(excluded=false) ?(unknown=false) ?(visible=true) ?(others=["rev-b"])
+      ?(restricted=true) gate =
+    let members = if visible then "rev-a" :: others else others in
+    let group = roster "reviewers" (List.map (fun name -> name,E.Member_idle) members) in
+    let cables = List.map (fun (cable : S.cable) ->
+      {cable with exclude_actor=excluded; gate=Some S.Gate_approval_clear;
+        to_jack={cable.to_jack with port=FC.In_group_route_owner}})
+      hand_over_patch.cables in
+    E.step_trigger ~patches:[{hand_over_patch with cables}] ~rosters:[group]
+      ~owner_of_subject:(fun ~subject_key:_ -> Some " rev-a ")
+      ~operator_patch_only:(fun name -> name="rev-a" && restricted)
+      ~owner_unread:(fun name -> name="rev-a" && unknown)
+      ~unread_members:(if visible then [] else ["rev-a"])
+      ~eval_gate:(fun _ -> gate) (submitted ~actor:" rev-a " "ev-owner") in
+  (match route E.Gate_unread, route E.Gate_opens with
+   | [], [E.Withheld_from_keeper {keeper_name="rev-a"; _}] -> ()
+   | _ -> Alcotest.fail "no fallback for a known restricted owner");
+  (match route ~unknown:true E.Gate_unread, route ~excluded:true E.Gate_unread with
+   | [E.Withheld_gate_unread _], [E.Withheld_gate_unread _] -> ()
+   | _ -> Alcotest.fail "temporary uncertainty or a fallback can still deliver");
+  (match route ~visible:false ~others:[] E.Gate_opens, route ~visible:false E.Gate_opens with
+   | [E.Withheld_no_member _], [E.Withheld_delivery_unread _] -> ()
+   | _ -> Alcotest.fail "only an eligible fallback can take the seat");
+  Alcotest.check names "exclude the actor before choosing a fallback" ["rev-b"]
+    (woken_names (route ~excluded:true ~restricted:false E.Gate_opens));
+  Alcotest.check names "recognize the owner with the same normalization" ["rev-a"]
+    (woken_names (route ~restricted:false E.Gate_opens))
+
+let test_disjoint_groups () =
+  let doc = patch ~id:"review" {|[patch]
+name = "review"
+description = ""
+enabled = true
+operator_authority = false
+[[cables]]
+id = "recheck"
+from = "group:builders.out.verdict_approved"
+to = "group:reviewers.in.quorum:2"
+wake = "carry"
+when = "any"
+exclude_actor = true
+|} in
+  let subject = verdict ~producer:" builder " S.Verdict_approved "ev-rerun" in
+  let issue hidden =
+    E.step_trigger ~patches:[doc]
+      ~rosters:[roster "builders" []; roster "reviewers" ["rev-a", E.Member_idle]]
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~prior_delivery:(fun _ -> Alcotest.fail "no receipt probe on an uncertain source")
+      ~eval_gate:(fun _ -> E.Gate_opens) ~unread_members:hidden
+      ~source_unread:(fun _ k -> k = "builder") subject in
+  match issue ["builder"], issue ["builder";"rev-b"] with
+  | [], [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
+  | _ -> Alcotest.fail "one missing declaration cannot join two groups"
+
+let test_unknown_utility_inputs () =
+  let route ~actor ~branch ~outer =
+    let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
+    let uid = slug "clear" in
+    let utilities = if branch then [uid, `Switch ["check",S.Filter_goal_id "goal-1"]]
+                    else gate_utility_patch.utilities in
+    let cables = List.map (fun (c : S.cable) ->
+      if String.equal c.id "gate-to-lead" then
+        { c with exclude_actor=true; from_jack={c.from_jack with port} }
+      else if outer then {c with gate=Some S.Gate_approval_clear} else c)
+      gate_utility_patch.cables in
+    let patch = {gate_utility_patch with cables; utilities} in
+    E.step_trigger ~patches:[patch] ~rosters:[] ~goal_links:S.Goal_links_unread
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_unread)
+      (submitted ~actor "ev-utility") in
+  List.iter (fun (branch,outer) ->
+    match route ~actor:"lead" ~branch ~outer, route ~actor:"other" ~branch ~outer with
+    | [], [E.Withheld_gate_unread _] when not branch || outer -> ()
+    | [], [E.Withheld_goal_links_unread _] when branch && not outer -> ()
+    | _ -> Alcotest.fail "the undecided path must still have a possible destination")
+    [false,false; true,false; false,true; true,true]
+
 let test_excluded_utility_endpoint () =
   let issue ~actor =
     let cables = List.map (fun (cable : S.cable) ->
@@ -723,6 +802,9 @@ let () =
           Alcotest.test_case "only eligible missing members can close the quorum" `Quick test_incomplete_quorum;
           Alcotest.test_case "replay with incomplete rosters" `Quick test_roster_evidence;
           Alcotest.test_case "a verdict follows the producer's group" `Quick test_uncertain_producer;
+          Alcotest.test_case "the owner controls capacity" `Quick test_owner_capacity;
+          Alcotest.test_case "one producer cannot join two groups" `Quick test_disjoint_groups;
+          Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;
           Alcotest.test_case "unread owner before fallback" `Quick test_owner_declaration_on_first_pass;

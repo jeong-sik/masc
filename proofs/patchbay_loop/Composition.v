@@ -315,4 +315,45 @@ Proof.
     (fun _ => L.Recipients.enough required eligible files) No) as [-> | [-> | ->]];
     reflexivity.
 Qed.
+
+Module A := L.Roles.
+
+(** Even with an open gate, a verdict produced in one group cannot
+    complete the quorum of another with the same missing declaration.
+    The same declaration would suffice if no other group required it. *)
+Theorem double_count {K : Type} (same : K -> K -> bool) (sender : K) present :
+  same sender sender = true ->
+  let origin := group_origin H.SK_Verifier H.FK_Verification_verdict true false true in
+  let pending := C.route origin C.Matches (fun _ => C.Gate_opens) in
+  C.restrict pending (fun _ => A.capacity same (Some sender) (S present) present [sender])
+    = C.Skip /\
+  C.restrict pending (fun _ => A.capacity same None (S present) present [sender])
+    = C.Check_source.
+Proof.
+  intro Refl. cbv zeta.
+  assert (Open : A.capacity same None (S present) present [sender] = true).
+  { unfold A.capacity. apply L.Recipients.enough_iff. simpl. lia. }
+  assert (Heard : group_origin H.SK_Verifier H.FK_Verification_verdict true false true
+                   = C.Possible) by reflexivity.
+  rewrite Heard. cbn [C.route C.restrict].
+  rewrite A.singleton_short by exact Refl. rewrite Open. auto.
+Qed.
+
+(** Other members cannot stand in for a known but restricted owner.
+    Only an unresolved access decision for that owner can justify waiting. *)
+Theorem owner_wait {K : Type} (k : K) eligible denied missing seat unknown :
+  eligible k = false -> denied k = true ->
+  let origin := group_origin H.SK_Tasks H.FK_Task_submitted true true false in
+  let pending := C.route origin C.Matches (fun _ => C.Gate_unread) in
+  let target := A.owner (Some k) eligible denied missing seat in
+  C.restrict pending (fun _ => A.viable unknown seat target) =
+    if unknown k then C.Check_gate else C.Skip.
+Proof.
+  intros Absent Denied. cbv zeta.
+  destruct (A.restricted_owner k eligible denied missing seat unknown Absent Denied)
+    as [_ Only].
+  assert (Heard : group_origin H.SK_Tasks H.FK_Task_submitted true true false
+                   = C.Heard) by reflexivity.
+  rewrite Heard. cbn [C.route C.restrict]. rewrite Only. reflexivity.
+Qed.
 End Listening.

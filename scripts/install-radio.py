@@ -55,6 +55,7 @@ PACKAGE_FILES = (
     "local_voice.py",
     "media_vault.py",
     "models.py",
+    "music_research.py",
     "news_wire.py",
     "patchbay_signal.py",
     "programme_briefs.py",

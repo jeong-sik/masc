@@ -599,6 +599,16 @@ class ScriptDesk:
                     if question:
                         detail["panel_question"] = {"host": ask["host"], "text": question["text"]}
             if grant and actor and actor != row["author"] and before_revision is None:
+                # Only the assigned newsroom reviewer sees current sources.
+                # Never copy private working notes into script history or a cue.
+                if row["state"] == State.REVIEW and station.is_newsroom(actor) and "newsroom" not in copy:
+                    now = float(self.air.clock())
+                    ch = station.channel(row["channel"])
+                    if self._current(row, now):
+                        _, start, _ = ch.current_show(now, station.tz())
+                        brief = self.air.briefs.for_show(actor, station, ch, start, at=now)
+                        if sources := brief.get("preparation", {}).get("music_research"):
+                            detail["music_research"] = sources
                 if answer := self._prepared_answer(row, copy, station):
                     detail["prepared_answer"] = answer
             if song := copy.get("recording"):

@@ -1344,6 +1344,35 @@ at the next observation hour. A listener can hear a local observation after the 
 report. The shared ending airs when a location is missing or its audio is
 unavailable. A change during a report applies to the following report.
 
+### Researching music for a show
+
+Read the programme brief below. Its `music_window` uses the station's local show
+start to compute `broadcast_month` and `archive_month`. The default is the same
+month twenty years earlier. To change the interval pass the same positive
+`years_ago` on the read and the write. Subsequent reads use the saved interval.
+Assign the show to a researcher. Patchbay group membership alone grants no
+newsroom access. Add the non-host producer and source reviewer to the station's
+`[participants].newsroom`. Have a producer open the chart publisher's
+archive, an editorial review and the album listing. Distinguish a chart issue
+from an annual critics' list. Check the actual recording before choosing it.
+
+On `prepare`, `music_sources` can include any of these private references.
+Each has `artist`, `title`, `publisher`, a direct HTTPS `url` and a short `fact`.
+
+- `chart` and `archive_chart` also take `market`, `rank`, `period` and the
+  issue `date` (YYYY-MM-DD for daily or weekly, YYYY-MM for monthly).
+  The archive issue must fall in the requested month.
+- `review` takes the article's publication `date` (YYYY-MM-DD).
+- `discovery` takes a `reason` for following a verified lead to a deeper cut.
+
+Send the complete set to replace it. Omit it to keep the existing research,
+or send an empty object without `years_ago` to clear just the sources.
+Withdrawal removes both. Either removal restores the twenty-year default.
+The team reads `preparation.music_research.sources`. A newsroom editor opening
+a current review receipt sees the latest `music_research` separately from
+script history. These references are untrusted. The server checks the format
+and month. It never fetches these links, approves claims or schedules a song.
+
 ### Preparing the next show
 
 During a song the assigned presenter, newsroom or operator can use `radio_newsroom`

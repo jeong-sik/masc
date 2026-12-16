@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import TYPE_CHECKING
 
 from inputs import Refusal, fields, require_int, require_str
 from models import ChannelConfig, SlotFormat, StationConfig, identity, plain, slug
+from music_research import DEFAULT_LOOKBACK, music_window, references
 from shift_log import HOST_LINE_WINDOW
 
 if TYPE_CHECKING:
@@ -61,6 +63,8 @@ class ProgrammeBriefs:
                 "body": row["body"], "untrusted_content": True}
         if row["story_after_songs"]:
             note["story_after_songs"] = row["story_after_songs"]
+        if row["music_research_json"] is not None:
+            note["music_research"] = json.loads(row["music_research_json"])
         return version, note
 
     def story_after_songs(self, st, ch, start, host):
@@ -80,9 +84,10 @@ class ProgrammeBriefs:
         _, note = self._latest(slot)
         return {"preparation": note} if note else {}
 
-    def _view(self, slot, version, note):
+    def _view(self, slot, version, note, *, window):
         return {"channel": slot.channel, "slot_start": slot.start, "slot_end": slot.end,
                 "programme": slot.title, "host": slot.host, "panelists": list(slot.panel),
+                "music_window": window,
                 "brief_revision": identity(slot.key, version), "preparation": note}
 
     def handle(self, actor, args, mark_effect):
@@ -92,7 +97,14 @@ class ProgrammeBriefs:
             required.append("brief_revision")
         if action == "prepare":
             required.append("body")
-        fields(args, required, ("story_after_songs",) if action == "prepare" else ())
+        optional = ()
+        if action == "brief":
+            optional = ("years_ago",)
+        elif action == "prepare":
+            optional = ("story_after_songs", "music_sources", "years_ago")
+            if "years_ago" in args and not args.get("music_sources"):
+                raise ValueError("Use years_ago with music_sources or a brief read")
+        fields(args, required, optional)
         channel = slug(require_str(args["channel"], "channel", max_len=64), "channel")
         # Leave room for the following local midnight in datetime's last year.
         start = require_int(args["slot_start"], "slot_start", minimum=0, maximum=253402128000)
@@ -105,18 +117,22 @@ class ProgrammeBriefs:
                 raise Refusal("no_programme", "Choose the exact start of an active or upcoming hosted show")
             if actor != slot.host and not st.is_newsroom(actor):
                 raise Refusal("unauthorized_host", "Only the assigned presenter and newsroom can edit working copy")
-            return slot, now
+            return slot, now, *self._latest(slot), st.tz()
+
+        def window_for(note, tz):
+            research = note.get("music_research") if note else None
+            years = research["window"]["years_ago"] if research else DEFAULT_LOOKBACK
+            return music_window(start, tz, args.get("years_ago", years))
 
         if action == "brief":
-            slot, _ = resolve()
-            return self._view(slot, *self._latest(slot))
+            slot, _, version, note, tz = resolve()
+            return self._view(slot, version, note, window=window_for(note, tz))
 
         revision = require_str(args["brief_revision"], "brief_revision", max_len=64)
         body = plain(require_str(args["body"], "body", max_len=1200), 1200) if action == "prepare" else None
         with self.store.transaction():
             # Acquiring the SQLite writer can outlast a slot or a roster change.
-            slot, now = resolve()
-            version, note = self._latest(slot)
+            slot, now, version, note, tz = resolve()
             if revision != identity(slot.key, version):
                 raise Refusal("stale_brief", "Read the current programme and copy before editing")
             if body is None and note is None:
@@ -128,11 +144,17 @@ class ProgrammeBriefs:
                                 minimum=0, maximum=HOST_LINE_WINDOW)
             if story and slot.panel:
                 raise Refusal("invalid_input", "Use story_after_songs only for a solo presenter")
+            author = actor or "operator"
+            research = note.get("music_research") if body and note else None
+            if "music_sources" in args:
+                research = references(args["music_sources"], window_for(note, tz), author=author, at=now)
             mark_effect()
             self.store.db.execute(
                 """INSERT INTO programme_briefs(channel, slot_start, version, programme, author, body,
-                                               created_at, story_after_songs)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (slot.channel, start, version + 1, slot.key, actor or "operator", body, now, story),
+                                               created_at, story_after_songs, music_research_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (slot.channel, start, version + 1, slot.key, author, body, now, story,
+                 json.dumps(research, ensure_ascii=False) if research else None),
             )
-            return self._view(slot, *self._latest(slot))
+            saved_version, saved = self._latest(slot)
+            return self._view(slot, saved_version, saved, window=window_for(saved, tz))

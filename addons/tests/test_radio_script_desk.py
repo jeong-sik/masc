@@ -203,6 +203,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call(actor, "radio_status", channel="main", **options)
         return result["channel"]["next_break"]
 
+    async def test_music_references_follow_the_live_review_and_can_be_withdrawn(self):
+        self.cfg.write_text(STATION.replace("[participants]", '[participants]\nnewsroom = ["copy-editor"]'))
+        self.cfg_live.reload_strict()
+        slot = {"channel": "main", "slot_start": int(_kst_ts(0, 0))}
+        brief = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        source = {"artist": "하늘", "title": "먼 바다", "publisher": "첫눈", "fact": "연말에 고른 곡",
+                  "date": "2006-12-18", "url": "https://press.example/favourites"}
+        change = await self.call("host-a", "radio_newsroom", action="prepare", **slot,
+                                 brief_revision=brief["brief_revision"], body="비공개 방향",
+                                 music_sources={"review": source})
+        ref = await self.draft()
+        grant = self.event(ref)
+        view = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(view["music_research"]["sources"]["review"], source)
+        self.assertNotIn("비공개 방향", str(view))
+        self.assertNotIn(source["url"], str(view["history"]))
+        self.assertNotIn(source["url"], str(self.store.due_signals(self.now)))
+        await self.call("host-a", "radio_newsroom", action="withdraw_brief", **slot,
+                        brief_revision=change["brief_revision"])
+        self.assertNotIn("music_research", await self.call(EDITOR, "radio_scripts", grant=grant))
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        self.assertNotIn(source["url"], str(self.air.public_on_air("main")))
+
     async def test_story_cue_reaches_the_current_host_and_the_editor_after_a_song_really_starts(self):
         slot = await self.solo_brief()
         self.steer_presenter()

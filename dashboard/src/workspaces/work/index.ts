@@ -5,10 +5,10 @@
  */
 
 import { html } from '../../lib/html'
-import { Suspense, useMemo } from 'react'
+import { Suspense, useLayoutEffect, useMemo } from 'react'
 import { RelayEnvironmentProvider } from 'react-relay'
 import './work.css'
-import { sessionEpoch } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
@@ -16,6 +16,7 @@ import { WorkspaceLoading } from '../workspace-loading'
 import { startGoalsTabReads, useGoalsTabReads, type UnansweredRead } from './goals-tab-reads'
 import { useWorkTaskSources } from './task-sources'
 import { workTabs } from './subroutes'
+import { preloadWorkspaceMaterials } from './workspace-materials-preload'
 import {
   normalizeWorkSubroute,
   type WorkSubroute,
@@ -105,6 +106,15 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
     [tasksSelected, epoch],
   )
   useWorkTaskSources(readsOwnedByWorkspace)
+  // The Goals and Tasks tabs select their first entry, and its detail shows
+  // the workspace's published materials. That read needs no entry id, so it
+  // starts with the tab's lists and the detail joins it. The Tasks lists
+  // start here. The Goals lists may have started at the navigation, which
+  // started this read with them (`preloadGoalsTabReads`); then this joins it.
+  const canReadMember = canAccessMemberWorkspace(authSession.value)
+  useLayoutEffect(() => {
+    if ((activeTab === 'goals' || activeTab === 'tasks') && canReadMember) preloadWorkspaceMaterials()
+  }, [activeTab, canReadMember, epoch])
 
   return html`
     <section className="wk-root" aria-label="Work workspace">

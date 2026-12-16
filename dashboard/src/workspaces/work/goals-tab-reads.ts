@@ -11,6 +11,9 @@
  *   the store was answered, when, and whether a change has made that answer
  *   stale. Its TTL, in-flight joining and topic invalidation are unchanged.
  * - The verification list is a Relay query kept in `resourceCache`.
+ * - The detail of the goal the tab selects shows the workspace's published
+ *   materials. The event starts that read too, and the detail joins it
+ *   (`workspace-materials-preload.ts`).
  */
 
 import { useLayoutEffect } from 'react'
@@ -35,6 +38,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { ReviewObservation } from '../../lib/review-observation'
 import { relayGoalStoreUnavailableError } from './planning-relay'
+import { preloadWorkspaceMaterials } from './workspace-materials-preload'
 import {
   asNonEmptyString,
   asSafeInt,
@@ -379,6 +383,7 @@ let openGoalsTabs = 0
 export function preloadGoalsTabReads(): void {
   if (openGoalsTabs > 0) return
   void startGoalsTabReads('route')
+  preloadWorkspaceMaterials()
 }
 
 function coalescedRead(key: string, epoch: number, refresh: (reason: FetchReason) => Promise<unknown>) {

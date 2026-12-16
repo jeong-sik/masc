@@ -3683,6 +3683,182 @@ describe('workspaces/work', () => {
     },
   )
 
+  describe('workspace materials read', () => {
+    // The app loads the read module on demand (`workspace-materials-preload.ts`).
+    // Loading it before these tests lets that import settle within a UI
+    // flush, so a read it starts is counted at the same point as one started
+    // directly.
+    beforeAll(async () => {
+      await import('../knowledge/artifact-observations')
+    })
+
+    function heldMaterialsFetch(tab: 'goals' | 'tasks') {
+      let releaseLists!: () => void
+      const listsHeld = new Promise<void>((resolve) => { releaseLists = resolve })
+      let releaseMaterials!: () => void
+      const materialsHeld = new Promise<void>((resolve) => { releaseMaterials = resolve })
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const asked = typeof init?.body === 'string' ? init.body : url
+        if (url.startsWith('/graphql') && asked.includes('GoalsTabGoalsQuery')) {
+          await listsHeld
+          return gqlGoals([gqlGoal({ id: 'goal-1', title: 'First goal' })])
+        }
+        if (isGoalsVerificationRead(url, init)) {
+          await listsHeld
+          return gqlVerificationRequests()
+        }
+        if (isTasksGql(url)) {
+          await listsHeld
+          return gqlTasks([gqlTask({ id: 'task-1', title: 'First task', status: 'in_progress' })])
+        }
+        if (url.startsWith('/graphql') && url.includes('TaskSourcesPlanningQuery')) {
+          await listsHeld
+          return gqlPlanning([])
+        }
+        if (isPublishedArtifactsRead(url, init)) {
+          await materialsHeld
+          return jsonResponse({ data: { publishedArtifacts: { __typename: 'PublishedArtifactsListing', artifacts: [{
+            artifactId: 'art-1', url: '/a/art-1', revision: 1, title: 'Linked material', summary: '', format: 'MARKDOWN',
+            author: 'keeper', createdAt: '', body: { sha256: 'x', bytes: 1 },
+            taskId: tab === 'tasks' ? 'task-1' : null, goalId: tab === 'goals' ? 'goal-1' : null,
+          }], diagnostics: [] } } })
+        }
+        return jsonResponse({})
+      })
+      globalThis.fetch = fetchMock as typeof fetch
+      const countOf = (matches: (url: string, init?: RequestInit) => boolean) => () => fetchMock.mock.calls
+        .filter(([input, init]) => matches(String(input), init)).length
+      return {
+        releaseLists, releaseMaterials,
+        materialsReads: countOf(isPublishedArtifactsRead),
+        goalListReads: countOf((url, init) => url.startsWith('/graphql')
+          && (typeof init?.body === 'string' ? init.body : url).includes('GoalsTabGoalsQuery')),
+      }
+    }
+
+    function startConnectedStream() {
+      let events!: ReadableStreamDefaultController<Uint8Array>
+      const body = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+      const observer = startObserverStream({
+        autoReconnect: false,
+        fetchImpl: async () => new Response(body, { headers: observerHeaders }),
+      })
+      return async () => {
+        events.close()
+        await observer
+      }
+    }
+
+    it.each([
+      { name: 'Tasks', tab: 'tasks', stream: 'connected', what: 'reads the workspace materials with its lists', early: 1 },
+      { name: 'Tasks', tab: 'tasks', stream: 'offline', what: 'leaves the workspace materials read to the detail', early: 0 },
+      { name: 'Goals', tab: 'goals', stream: 'connected', what: 'reads the workspace materials with its lists', early: 1 },
+      { name: 'Goals', tab: 'goals', stream: 'offline', what: 'leaves the workspace materials read to the detail', early: 0 },
+    ] as const)('$name with the stream $stream $what, and reads them once in all', async ({ tab, stream, early }) => {
+      const reads = heldMaterialsFetch(tab)
+      const stopStream = stream === 'connected' ? startConnectedStream() : null
+      try {
+        await flushUi()
+        expect(observerConnected.value).toBe(stream === 'connected')
+        render(html`<${WorkWorkspace} subroute=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        await flushUi(4)
+
+        // The tab's lists are still out and no entry is selected.
+        expect(container.querySelector('.work-materials')).toBeNull()
+        expect(reads.materialsReads()).toBe(early)
+
+        reads.releaseLists()
+        await flushUi(8)
+
+        // The detail is up while the materials answer is still out. Its panel
+        // joined the read that left with the lists, or started the only one.
+        expect(container.querySelector('.md-detail')!.textContent).toContain(tab === 'tasks' ? 'First task' : 'First goal')
+        expect(container.querySelector('.work-materials')?.textContent).toContain('자료 불러오는 중')
+        expect(reads.materialsReads()).toBe(1)
+
+        reads.releaseMaterials()
+        await flushUi(8)
+
+        expect(container.querySelector('.work-material-tabs')?.textContent).toContain('Linked material')
+        expect(reads.materialsReads()).toBe(1)
+      } finally {
+        reads.releaseLists()
+        reads.releaseMaterials()
+        await stopStream?.()
+      }
+    })
+
+    it('Tasks leaves the workspace materials read to the detail when the stream drops while the read module loads', async () => {
+      const reads = heldMaterialsFetch('tasks')
+      const observer = startObserverStream({
+        autoReconnect: false,
+        fetchImpl: async () => new Response(new ReadableStream<Uint8Array>(), { headers: observerHeaders }),
+      })
+      try {
+        await flushUi()
+        expect(observerConnected.value).toBe(true)
+        render(html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        // The workspace asked for the read module with the stream up. The
+        // stream drops before the module arrives, so no read starts early.
+        stopObserverStream()
+        await flushUi(4)
+        expect(reads.materialsReads()).toBe(0)
+
+        reads.releaseLists()
+        await flushUi(8)
+        expect(container.querySelector('.md-detail')!.textContent).toContain('First task')
+        expect(reads.materialsReads()).toBe(1)
+
+        reads.releaseMaterials()
+        await flushUi(8)
+        expect(container.querySelector('.work-material-tabs')?.textContent).toContain('Linked material')
+        expect(reads.materialsReads()).toBe(1)
+      } finally {
+        reads.releaseLists()
+        reads.releaseMaterials()
+        stopObserverStream()
+        await observer
+      }
+    })
+
+    it.each([
+      { stream: 'connected', what: 'starts the workspace materials read with its lists', early: 1 },
+      { stream: 'offline', what: 'leaves the workspace materials read to the detail', early: 0 },
+    ] as const)('Goals opened by a navigation with the stream $stream $what, and reads them once in all', async ({ stream, early }) => {
+      const reads = heldMaterialsFetch('goals')
+      const stopStream = stream === 'connected' ? startConnectedStream() : null
+      try {
+        await flushUi()
+        expect(observerConnected.value).toBe(stream === 'connected')
+
+        void preloadWorkSubroute('goals')
+        await flushUi(4)
+
+        // Nothing is rendered yet. The navigation started the Goals lists, and
+        // the materials read only while the stream is up.
+        expect(reads.goalListReads()).toBe(1)
+        expect(reads.materialsReads()).toBe(early)
+
+        render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        reads.releaseLists()
+        await flushUi(8)
+        expect(container.querySelector('.md-detail')!.textContent).toContain('First goal')
+        expect(container.querySelector('.work-materials')?.textContent).toContain('자료 불러오는 중')
+        expect(reads.materialsReads()).toBe(1)
+
+        reads.releaseMaterials()
+        await flushUi(8)
+        expect(container.querySelector('.work-material-tabs')?.textContent).toContain('Linked material')
+        expect(reads.materialsReads()).toBe(1)
+      } finally {
+        reads.releaseLists()
+        reads.releaseMaterials()
+        await stopStream?.()
+      }
+    })
+  })
+
   it('Tasks pane switch: a filter keeps the list, and a row shows the detail', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

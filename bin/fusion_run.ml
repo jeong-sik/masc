@@ -35,8 +35,8 @@
    every panel comes back [Failed (Provider_error ...)].
 
    Usage: dune exec bin/fusion_run.exe -- [--base PATH] [--preset NAME] <prompt...>
-   Base path: --base wins; else MASC_BASE_PATH (via Config_dir_resolver); else
-   the run fails. --preset defaults to policy.default_preset. With --topology,
+   Base path: --base wins; else a current directory holding .masc/config, then
+   the recorded default ([Workspace_root]); else the run fails. --preset defaults to policy.default_preset. With --topology,
    --judge ROUTE and --panel ROUTE (repeatable) swap the judge seat and the panel
    roster for this run, exactly as masc_fusion's judge/panel arguments do. *)
 
@@ -529,20 +529,16 @@ let () =
   if String.trim prompt = "" then (
     prerr_endline usage_line;
     exit 2);
-  (* Base path: explicit --base wins; else the workspace base the server uses
-     (MASC_BASE_PATH via Host_config, surfaced by Config_dir_resolver). We do
-     not invent a default path — an unknown base is an error, not a silent
-     fallback to one operator's home directory. *)
+  (* Base path: explicit --base wins; else the workspace every masc command
+     finds ([Workspace_root]). We do not invent a default path — an unknown
+     base is an error, not a silent fallback to one operator's home
+     directory. *)
   let base_path =
-    match !base with
-    | Some p -> p
-    | None ->
-      (match Config_dir_resolver.current_env_base_path_opt () with
-       | Some p -> p
-       | None ->
-         prerr_endline
-           "no workspace base path: set MASC_BASE_PATH or pass --base PATH";
-         exit 2)
+    match Workspace_root.resolve_current ~flag:!base with
+    | Ok workspace -> workspace.Workspace_root.root
+    | Error error ->
+      prerr_endline (Workspace_root.error_message error);
+      exit 2
   in
   Eio_main.run @@ fun env ->
   Crypto_rng.ensure_default ();

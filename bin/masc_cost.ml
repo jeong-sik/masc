@@ -345,6 +345,7 @@ let run () =
   let cost_usd = ref 0.0 in
   let period = ref None in
   let json_output = ref false in
+  let base_path = ref None in
   let specs =
     [ "--log", Arg.Unit (fun () -> action := Log), "Log a cost entry"
     ; "--report", Arg.Unit (fun () -> action := Report), "Show cost report"
@@ -360,9 +361,16 @@ let run () =
     ; "--period", Arg.String (fun value -> period := Some value),
         "Report period: hourly|daily|weekly|monthly|all (default: daily)"
     ; "--json", Arg.Set json_output, "Output as JSON"
+    ; "--base-path", Arg.String (fun value -> base_path := Some value),
+        "Workspace root (default: the recorded default, else cwd)"
     ]
   in
   Arg.parse specs (fun _ -> ()) "masc-cost: Track multi-agent costs\n";
+  (* The workspace named on the command line is this process's workspace: the
+     ledger and Goal readers below find it through the adopted value. *)
+  Option.iter
+    (fun value -> Adopted_workspace.adopt (Config_dir_resolver.absolute_path value))
+    !base_path;
   match !action, !goal_id with
   | Log, Some _ -> fatal "--goal is a report option"
   | Report, Some id ->

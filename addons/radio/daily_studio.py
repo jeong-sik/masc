@@ -67,8 +67,8 @@ def enabled(home: Path) -> bool:
 
 
 @contextmanager
-def reader(database: Path):
-    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+def reader(database: Path, *, timeout=1):
+    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
@@ -224,7 +224,7 @@ def _carry_in(db, edition):
             yield dict(row)
 
 
-def _save(root: Path, name: str, raw: bytes) -> None:
+def _target(root: Path, name: str) -> Path:
     target = root / name
     if target.is_symlink():
         raise ValueError("A desk file cannot be a symlink")
@@ -232,15 +232,28 @@ def _save(root: Path, name: str, raw: bytes) -> None:
         info = target.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
             raise ValueError("Not a station-owned desk file")
+    return target
+
+
+@contextmanager
+def _staging(root):
     with tempfile.NamedTemporaryFile(dir=root, prefix=".edition-", delete=False) as temp:
-        staged = Path(temp.name)
         try:
-            temp.write(raw)
-            temp.flush()
-            os.fsync(temp.fileno())
-            os.replace(staged, target)
+            yield temp
         finally:
-            staged.unlink(missing_ok=True)
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def _flush(temp, raw):
+    temp.write(raw)
+    temp.flush()
+    os.fsync(temp.fileno())
+
+
+def _save(root: Path, name: str, raw: bytes) -> None:
+    with _staging(root) as temp:
+        _flush(temp, raw)
+        os.replace(temp.name, _target(root, name))
 
 
 def _recalls(db, start, end):
@@ -436,39 +449,46 @@ def _close_days(home: Path, database: Path, today: Edition):
             LOG.warning("Could not close %s (%s)", path.stem, type(error).__name__)
 
 
-def _preview_html(home: Path, database: Path, plan: Edition):
+def _stage_preview(temp, home: Path, database: Path, plan: Edition):
     with reader(database) as db:
         book, versions = _programme_notes(db, plan, home)
-    return render_preview(book), versions
+    _flush(temp, render_preview(book))
+    return book, versions
 
 
-def _save_preview(home, database, plan, html, versions):
-    with reader(database) as db:
-        if versions != _programme_notes(db, plan, home)[1]:
+def _preview_current(air, home, plan, revision, prepared):
+    station = air.config.station
+    if air.config.last_error or station.revision != revision:
+        return False
+    for row in plan.programmes:
+        slot = occurrence(air, station, station.channel(row["channel"]), row["start"])
+        if (slot.key if slot else None) != row["key"]:
             return False
-    if enabled(home):
-        _save(directory(home / OUTPUT), "tomorrow.html", html)
-    return True
+    # Only the last check runs on the station loop. Use a separate,
+    # non-waiting reader. A publisher can withdraw a link without an edit.
+    with reader(air.store.db_path, timeout=0) as db:
+        return prepared == _programme_notes(db, plan, home)
 
 
 async def _preview(air, home, today):
     """The next local day has no archives, close receipts or air logs."""
-    database = air.store.db_path
     for _ in range(2):
         now = float(air.clock())
         if not today.start <= now < today.end:
             return
+        revision = air.config.station.revision
         plan = await capture(air, now, tomorrow=True)
         if plan.start != today.end:
             return
-        html, versions = await asyncio.to_thread(_preview_html, home, database, plan)
-        # A stand-in can accept between reading the timetable and rendering
-        # the notes. A filename or a version alone cannot identify the cast.
-        if plan != await capture(air, now, tomorrow=True):
-            continue
-        if not today.start <= air.clock() < plan.start:
-            return
-        if await asyncio.to_thread(_save_preview, home, database, plan, html, versions):
+        root = directory(home / OUTPUT)
+        with _staging(root) as temp:
+            prepared = await asyncio.to_thread(_stage_preview, temp, home, air.store.db_path, plan)
+            # A rebooking can keep the same host and retire their copy.
+            # Never yield between checking the current occurrence and rename.
+            if not _preview_current(air, home, plan, revision, prepared):
+                continue
+            if enabled(home) and today.start <= air.clock() < plan.start:
+                os.replace(temp.name, _target(directory(root), "tomorrow.html"))
             return
     raise ValueError("Next day's plan changed during publication")
 

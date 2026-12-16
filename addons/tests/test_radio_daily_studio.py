@@ -667,6 +667,108 @@ class DailyTests(NewsDeskCase):
                 await self.refresh()
         self.assertNotIn("미리 작성한 제작 메모", preview.read_text())
 
+    async def change_during_preview_flush(self, change):
+        started, resume = asyncio.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+        render, sync = daily_studio.render_preview, daily_studio.os.fsync
+        preview = threading.Event()
+
+        def rendered(edition):
+            raw = render(edition)
+            preview.set()
+            return raw
+
+        def hold(fd):
+            sync(fd)
+            if preview.is_set() and not resume.is_set():
+                loop.call_soon_threadsafe(started.set)
+                resume.wait()
+
+        with patch.object(daily_studio, "render_preview", side_effect=rendered), patch.object(
+                daily_studio.os, "fsync", side_effect=hold):
+            task = asyncio.create_task(self.refresh())
+            task.add_done_callback(lambda _: started.set())
+            try:
+                await started.wait()
+                self.assertFalse(task.done())
+                await change()
+            finally:
+                resume.set()
+                await task
+        return (self.output / "tomorrow.html").read_text()
+
+    async def test_booking_accepted_during_preview_flush_replaces_the_original_cast(self):
+        self.enable()
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        await self.prepare("원 진행자만의 준비", slot=slot)
+
+        async def book():
+            result = await self.worker.call("lane_operator", {"tool": "radio_shifts", "arguments": {
+                "action": "book", "channel": "main", "slot_index": 0, "date": "2026-12-14", "host": "relief-e"}})
+            self.assertEqual(result["structuredContent"]["status"], "confirmed")
+
+        page = await self.change_during_preview_flush(book)
+        self.assertNotIn("원 진행자만의 준비", page)
+        self.assertIn(self.cfg.station.credits["relief-e"], page)
+
+    async def test_withdrawn_during_preview_flush_never_reaches_the_new_page(self):
+        self.enable()
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        note = await self.prepare("저장하는 동안 철회", slot=slot)
+
+        async def withdraw():
+            result = await self.call(args={"action": "withdraw_brief", **slot,
+                                           "brief_revision": note["brief_revision"]})
+            self.assertFalse(result["isError"])
+
+        self.assertNotIn("저장하는 동안 철회", await self.change_during_preview_flush(withdraw))
+
+    async def test_new_booking_of_same_substitute_cannot_use_the_released_copy(self):
+        self.enable()
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+
+        async def book(host):
+            result = await self.worker.call("lane_operator", {"tool": "radio_shifts", "arguments": {
+                "action": "book", "channel": "main", "slot_index": 0, "date": "2026-12-14", "host": host}})
+            self.assertEqual(result["structuredContent"]["status"], "confirmed")
+
+        await book("relief-e")
+        await self.prepare("첫 섭외의 비공개 취재", slot=slot)
+        await self.refresh()
+        self.assertIn("첫 섭외의 비공개 취재", (self.output / "tomorrow.html").read_text())
+
+        async def rebook():
+            await book("host-a")
+            await book("relief-e")
+
+        page = await self.change_during_preview_flush(rebook)
+        self.assertNotIn("첫 섭외의 비공개 취재", page)
+        self.assertIn(self.cfg.station.credits["relief-e"], page)
+
+    async def test_publisher_removed_during_preview_flush_removes_excerpt_links(self):
+        from test_radio_report_excerpt import REPORT, SOURCE
+        self.enable()
+        policy = self.root / "report-sources.json"
+        policy.write_text(json.dumps({"publishers": {"report.example.org": SOURCE}}))
+        self.air.briefs.allow_youtube = True
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        original = await self.call(args={"action": "brief", **slot})
+        excerpt = {**REPORT, "publisher": SOURCE, "listener_playback": False}
+        with patch("report_excerpt.verify", return_value=excerpt):
+            result = await self.call(args={"action": "prepare", **slot, "body": "다음 날 확인할 전시",
+                                           "brief_revision": original["structuredContent"]["brief_revision"],
+                                           "excerpt": REPORT})
+            self.assertFalse(result["isError"])
+        await self.refresh()
+        self.assertIn(REPORT["transcript_url"], (self.output / "tomorrow.html").read_text())
+
+        async def remove():
+            policy.unlink()
+
+        page = await self.change_during_preview_flush(remove)
+        self.assertIn("다음 날 확인할 전시", page)
+        self.assertNotIn(REPORT["transcript_url"], page)
+
     async def test_tomorrow_uses_the_following_local_day_after_the_autumn_clock_change(self):
         from datetime import datetime
         self.enable()

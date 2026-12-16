@@ -199,3 +199,32 @@ type body_action =
 val body_decision : body_stage -> bool -> body_action
 
 val local_retry : bool -> bool -> bool -> bool
+
+type 'id conversation_key =
+| SlackThread of 'id * 'id * 'id
+| DiscordChannel of 'id * 'id
+
+val same_conversation :
+  ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key -> bool
+
+val same_reader :
+  ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key ->
+  bool -> bool -> bool -> bool
+
+type operation_record =
+| Unseen
+| Matching
+| Conflict
+| Unavailable_record
+
+type operation_path =
+| Queue_turn
+| Start_dialogue
+| Reuse_turn
+| Reuse_dialogue
+| Refuse_operation
+
+val route_operation :
+  operation_record -> operation_record -> bool -> operation_path
+
+val dialogue_grant : bool -> bool -> bool -> bool -> bool

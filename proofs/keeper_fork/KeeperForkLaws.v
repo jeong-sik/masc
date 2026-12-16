@@ -1215,3 +1215,102 @@ Theorem local_retry_exact permitted reduced settled :
   local_retry permitted reduced settled = true <->
   permitted = true /\ reduced = true /\ settled = true.
 Proof. unfold local_retry. rewrite !andb_true_iff. tauto. Qed.
+
+(** Native messages have two distinct scopes. A conversation orders
+    everyone speaking there. Memory is further partitioned by speaker,
+    receiver and the lifetime of this Keeper. A Discord thread is itself
+    a channel. The parent is part of the binding, never an alias for it. *)
+Inductive conversation_key (id : Type) :=
+| SlackThread (team channel root : id)
+| DiscordChannel (guild channel : id).
+Arguments SlackThread {id}.
+Arguments DiscordChannel {id}.
+
+Section Conversation.
+Context {id : Type}.
+Variable eq_id : id -> id -> bool.
+
+Definition same_conversation (a b : conversation_key id) :=
+  match a,b with
+  | SlackThread t c r, SlackThread t' c' r' =>
+    eq_id t t' && eq_id c c' && eq_id r r'
+  | DiscordChannel g c, DiscordChannel g' c' =>
+    eq_id g g' && eq_id c c'
+  | _,_ => false
+  end.
+
+Definition same_reader a b (speaker binding lifetime : bool) :=
+  same_conversation a b && speaker && binding && lifetime.
+
+Theorem distinct_networks t c r g d :
+  same_conversation (SlackThread t c r) (DiscordChannel g d) = false.
+Proof. reflexivity. Qed.
+
+Theorem slack_thread_exact t c r u d s :
+  same_conversation (SlackThread t c r) (SlackThread u d s) = true <->
+  eq_id t u = true /\ eq_id c d = true /\ eq_id r s = true.
+Proof. simpl. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem discord_channel_exact g c h d :
+  same_conversation (DiscordChannel g c) (DiscordChannel h d) = true <->
+  eq_id g h = true /\ eq_id c d = true.
+Proof. simpl. apply andb_true_iff. Qed.
+
+Theorem reader_requires_order a b s d k :
+  same_reader a b s d k = true <->
+  same_conversation a b = true /\ s = true /\ d = true /\ k = true.
+Proof. unfold same_reader. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem another_speaker_forgets a b d k :
+  same_reader a b false d k = false.
+Proof. unfold same_reader. now rewrite andb_false_r. Qed.
+End Conversation.
+
+(** Both admissions are checked by the one writer of the Keeper. A
+    previously accepted operation owns a retry even across policy changes.
+    A conflict, an unreadable store or two records must never pick a lane. *)
+Inductive operation_record := Unseen | Matching | Conflict | Unavailable_record.
+Inductive operation_path :=
+| Queue_turn | Start_dialogue | Reuse_turn | Reuse_dialogue | Refuse_operation.
+
+Definition route_operation (turn fork : operation_record) (permitted : bool) :=
+  match turn, fork with
+  | Unseen, Unseen => if permitted then Start_dialogue else Queue_turn
+  | Matching, Unseen => Reuse_turn
+  | Unseen, Matching => Reuse_dialogue
+  | _, _ => Refuse_operation
+  end.
+
+Definition dialogue_grant (eligible bound reactive configured : bool) :=
+  eligible && bound && reactive && configured.
+
+Theorem dialogue_grant_exact a b c d :
+  dialogue_grant a b c d = true <->
+  a = true /\ b = true /\ c = true /\ d = true.
+Proof. unfold dialogue_grant. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem new_dialogue_only t f p :
+  route_operation t f p = Start_dialogue <->
+  t = Unseen /\ f = Unseen /\ p = true.
+Proof. destruct t, f, p; simpl; intuition discriminate. Qed.
+
+Theorem new_turn_only t f p :
+  route_operation t f p = Queue_turn <->
+  t = Unseen /\ f = Unseen /\ p = false.
+Proof. destruct t, f, p; simpl; intuition discriminate. Qed.
+
+Theorem replay_respects_admission t f p p' :
+  t <> Unseen \/ f <> Unseen ->
+  route_operation t f p = route_operation t f p'.
+Proof. destruct t, f; simpl; intuition congruence. Qed.
+
+Theorem replay_never_redispatches t f p :
+  t <> Unseen \/ f <> Unseen ->
+  route_operation t f p <> Start_dialogue /\ route_operation t f p <> Queue_turn.
+Proof. destruct t, f; simpl; intuition discriminate. Qed.
+
+Theorem uncertain_never_falls_back t f p :
+  t = Conflict \/ t = Unavailable_record \/ f = Conflict \/ f = Unavailable_record \/
+  (t = Matching /\ f = Matching) ->
+  route_operation t f p = Refuse_operation.
+Proof. destruct t, f; simpl; intuition congruence. Qed.

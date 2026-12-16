@@ -112,3 +112,14 @@ Print Assumptions activity_fences_body.
 Print Assumptions provider_body_before_activity.
 Print Assumptions local_limit_before_send.
 Print Assumptions local_retry_exact.
+Print Assumptions distinct_networks.
+Print Assumptions slack_thread_exact.
+Print Assumptions discord_channel_exact.
+Print Assumptions reader_requires_order.
+Print Assumptions another_speaker_forgets.
+Print Assumptions dialogue_grant_exact.
+Print Assumptions new_dialogue_only.
+Print Assumptions new_turn_only.
+Print Assumptions replay_respects_admission.
+Print Assumptions replay_never_redispatches.
+Print Assumptions uncertain_never_falls_back.

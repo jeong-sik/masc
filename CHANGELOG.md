@@ -1,18 +1,34 @@
 ## [Unreleased]
 
-## [0.83.67] - 2026-12-15
+## [0.83.67] - 2026-12-16
 
 ### Upgrade notes
 
 - A Slack app's bot needs the `reactions:write` scope to show that a Keeper's queue took a message. An app installed without it shows nothing on receipt and logs `slack receipt reaction failed`; add the scope and reinstall the app (#59528).
 - Finish active prompted calls before upgrading. A version 1 locator cannot resume the same prompted call, even with a matching message. See [execution journals](docs/guides/DURABLE-STORE-HARD-CUT.md#execution-journals) (#59740).
 - `start-masc.sh` 를 `MASC_BASE_PATH` 만 주고 부르면 exit 2 로 멈춥니다. `./start-masc.sh --base-path DIR` 로 부르세요. `make run` 은 `make run BASE_PATH=DIR` 로 작업 폴더를 받습니다. (#59930)
+- Radio `readings.json` is read only at `version` 2. A version 1 list fails to load, and the reading programme airs station clips until `scripts/prepare-radio-readings.py` writes the list again. Takes already recorded with the same voice are reused, so a rerun records only the chapter openings (#60142).
+- Radio removes `reading_block_seconds` from `[station]`. Delete the key from `station.toml` before upgrading: a file that still sets it is refused with `Unknown keys in [station]` and the worker does not start (#60192).
+- Reading rows now record the role `chapter` for a chapter's opening line. A build older than this one cannot read that role, so after a rollback the station fails on its last reading row until something other than a reading has aired (#60192).
+- An operator who pointed `MASC_CONFIG_DIR` at another directory must move that configuration to `<base-path>/.masc/config` before upgrading. masc no longer reads the variable and does not warn when it is set (#60248).
+- A server started by `scripts/start-masc.sh`, `scripts/run-local.sh` or the coding eval harness now fills missing prompt seeds and `runtime.toml` in `<base-path>/.masc/config` at boot, as `masc start --base-path` already did. Existing files are not overwritten; a prompt file an operator deleted comes back (#60248).
 
 ### Fresh state required
 
 - A Keeper record with a conflicting automatic operation ID or sender can now be refused. Stop writers, run validate-stores and preserve the refused queue snapshot, transition journal, paused receipts and reaction ledger together. Restore consistent state or start with a separate fresh base path if abandoning the work is acceptable. See [Keeper queue operations](docs/guides/DURABLE-STORE-HARD-CUT.md#keeper-queue-operations) (#59655).
 - Prompted restarts require the matching checkpoint and a locator with its saved input position and digest. Stop writers, preserve the original journal and locator, and check tool outcomes before starting a separate call when prompt evidence is unavailable. Upgrade readers and writers together. See [execution journals](docs/guides/DURABLE-STORE-HARD-CUT.md#execution-journals) (#59709).
 - The webhook inbox `<base-path>/.masc/lane-webhook-inbound.sqlite3` is read only in the format this release writes. Until it is deleted, every webhook arrival is answered with 503 and Dashboard receipts, Keeper webhook evidence and the Patchbay handoff fail; validate-stores names the file. Let Patchbay take the arrivals that are still waiting, stop the server, then delete the file with its `-journal` file. Deleting it removes earlier receipts, their bodies and redelivery records, and a retry of a delivery sent before the upgrade becomes one new event. See [Lane webhook inbox](docs/guides/DURABLE-STORE-HARD-CUT.md#lane-webhook-inbox) (#59855).
+- The webhook inbox `<base-path>/.masc/lane-webhook-inbound.sqlite3` is read only in the format this release writes. Until it is deleted, every webhook arrival is answered with 503 and Dashboard receipts, Keeper webhook evidence and the Patchbay handoff fail; validate-stores names the file. Let Patchbay take the arrivals that are still waiting, stop the server, then delete the file with its `-journal` file. Deleting it removes earlier receipts, their bodies and redelivery records, and a retry of a delivery sent before the upgrade becomes one new event. See [Lane webhook inbox](docs/guides/DURABLE-STORE-HARD-CUT.md#lane-webhook-inbox) (#60095).
+- A group check run that an earlier build recorded as failed or stopped does
+  not read: such a row now also says how the failure compares with earlier
+  ones. No release wrote one, so only a workspace that ran checks on a build
+  of `main` can hold it. While `<base-path>/.masc/keeper-check-runs.jsonl`
+  holds such a row, every new failure is recorded with its progress unread,
+  and the server removes no folder that an interrupted check left on its box.
+  Stop the server, then cut the rows with
+  `deployment_preflight_helper.exe cut-run-registries --base-path <workspace>
+  --execute`. See [Run registries](docs/guides/DURABLE-STORE-HARD-CUT.md#run-registries)
+  (#60268).
 
 ### Added
 
@@ -172,6 +188,121 @@
 - 방송 진행자와 원고 검수자가 이번 회차에 끝까지 나간 최근 멘트 세 편과 길이, 소개에 이어 시작한 곡을 함께 확인할 수 있습니다. (#60064)
 - 방송 진행자는 검수 중인 원고에서 직접 고른 곡만 빼고 같은 순서에서 멘트를 다시 검수받을 수 있습니다. 신청곡과 이전 판본은 유지됩니다. (#60068)
 - 라디오 진행자가 혼자 이야기할 때 다음 순서가 비어 있으면 멘트가 끝나기 전에 Patchbay로 준비를 요청합니다. 곡 소개와 사연 답변, 패널 문답, 교대는 각자 순서를 지킵니다. (#60070)
+- 라디오 진행자 칸에서 방송국 말고는 아무도 `reading_after_silence_seconds`(기본 300초) 동안 내보내지 않으면 승인된 낭독 목록을 읽습니다. 진행자가 돌아오면 읽던 조각 뒤에 진행자 항목이 나가고, 진행자 멘트나 승인된 원고가 묶음 사이 노래를 끊습니다. (#60000)
+- A remote SSH endpoint can carry a group check run that belongs to no
+  Keeper. Its requests carry no GitHub login and no commit names, are
+  jailed at the run's own root below the endpoint's declared
+  `remote_root`, and leave every Keeper's lane standing and last dispatch
+  as they were. Keeper lanes behave as before (#60001).
+- A radio station can end the wait that follows a panel guest's reply with `panel_pickup_hold_seconds` under `[station]`. Counted from the guest's sign-off, the wait stops after that many seconds when the presenter has not returned, and the station original, automatic song and reserve song air in their usual order. The default 0 waits for the presenter without a limit, as before, and the maximum is 3600 seconds (#60002).
+- Keepers can persist independent work, limit simultaneous forks and retain one ordered result per branch. (#60016)
+- A panelist can read one addressed invitation and submit a reply bound to that question through synthesis and editorial review. (#60017)
+- Completed forks return to their original Keeper through durable, route-specific queue entries with verifiable receipts. (#60018)
+- A fork uses the assigned model lane with a disposable session and no model tools. (#60019)
+- Enrolled Keepers can start, inspect and cancel isolated forks from the originating turn and route. (#60029)
+- Operators can opt a Keeper into isolated radio invitations while its main turn continues. Consent, editor review and station receipts stay in force. (#60030)
+- Operators can use `masc inspect-forks` to inspect pending work, admission and settlement order, claim times and station receipts without exposing prompts or replies. (#60050)
+- 라디오 제작진이 단독 방송의 이야기 차례를 회차별로 요청할 수 있습니다. 실제 소개한 곡이 재생되면 진행자와 검수자에게 표시하고, 신청과 대담 및 교대를 우선합니다. (#60073)
+- 방송국이 원곡을 재생할 수 없는 청취자에게 승인된 음성 코너만 제공할 수 있습니다. 진행자의 원곡 지정과 청취자 신청곡은 유지됩니다. (#60077)
+- 방송국에서 `panel_start_seconds`를 켜면 검수된 대담 분량이 준비 간격을 충분히 채운 경우 지금 나가는 곡이나 안내가 끝날 때 바로 대담을 시작합니다. (#60081)
+- `runtime.toml` accepts `[runtime] spare = "<lane id>"`, the lane an operator Keeper's turn walks on when its own candidates are blocked (RFC #59929). The server checks the key at start and on every config write and refuses an exact lane, a runtime id or an undeclared name. Renaming the lane renames the key, and removing the lane is refused while the key names it. (#60084)
+- An operator Keeper's turn walks on into the `[runtime] spare` lane's candidates when its own candidates rest or fail. A spare candidate joins when the host table binds it, its context window is known and at least the smallest window of the Keeper's own candidates, and no person registered it. A person's Keeper, a guest walk, a one-shot walk and Lane Add-on sampling keep to their own assignment. (#60085)
+- The Keeper connection catalog offers Runpod's hosted MCP server. A Keeper owner connects it from 「연결 추가」 with Runpod's own OAuth sign-in (#60086).
+- Runtime → Lanes shows and edits the spare lane. `POST /api/v1/runtime/config/routing` takes `{"action": "spare", "lane": "<lane id>"}`, or `null` to remove it, and GraphQL `RuntimeResolved.spareLane` reads it. (#60089)
+- `GET /api/v1/runtime/alerts` (Admin) lists what only a person can clear: an account whose credential or smallest request the provider refused, or whose key cannot be read, named by the runtimes that use it; and an assignment whose operator Keepers have no candidate to call until a time a provider stated. The server announces a `runtime_alerts` dataset change when the list moves. (#60091)
+- The operator is told when a runtime alert appears or clears: a desktop notice on the server's macOS host, a Runtime row in the dashboard's notifications for an Admin session, and a watcher for an unattended install in `docs/guides/runtime-alerts.md`. (#60092)
+- Patches declare walks in `[[walks]]` (`id`, `keeper`, `tools`, `instructions`). Saving an enabled patch checks every enabled patch's walks with the extracted walk laws, a patch that declares walks needs operator authority to save or delete, cables into `walk:<id>.in.run` are refused until walks run, and the dashboard draws a walk card and writes the walks back (#60094).
+- The Dashboard shows a GitHub webhook receipt as a card chosen by the event its sender named: a pull request, an issue, a comment or review under its thread, a release, a push or a ping. Links stay only when they belong to the repository the delivery names, other events stay as the received JSON, and the timeline row names the event and finds it in search (#60096).
+- Radio presenters and editors can compare current Korean newspaper and wire headlines by section in the private newsroom. Operators can choose individual feeds for each channel. (#60106)
+- Radio presenters can compare two song searches together with the conversation listeners just heard (#60114).
+- Radio shows can require a dated source when opening a panel discussion. The editor checks the claim before invited guests receive the reference. (#60116)
+- Radio teams can share private chart, music review and album references for a scheduled show. Presenters can link a script improvement to a line they finished on air and compare the approved wording after it plays. Editors can page through long revision histories (#60117).
+- 라디오 진행자와 편성 담당, 원고 검수자가 이전에 승인해 완주한 곡 중 다시 쓸 수 있는 곡 수와 반복 제한·길이·재생 경로 때문에 빠진 곡 수를 함께 확인합니다. (#60118)
+- 라디오에서 `music-reserve.json`의 `curator`에 편성 담당을 지정하면 예비곡 소진 시 Patchbay가 새 선곡을 의뢰합니다. 진행자가 제안을 선택하면 독립 검수 후 소개와 음악을 송출합니다. (#60119)
+- Radio desks can check a timed passage against its transcript and a second source, then offer the reviewed range in the official YouTube player alongside the aired introduction (#60125).
+- Radio operators can set `music_editor` on a hosted slot. The station asks that newsroom member to research the next occurrence over their dedicated Patchbay connection. Changing the editor preserves the team's work, and the team can cancel a request without deleting its programme notes (#60126).
+- The external activity store keeps, for a Keeper's inbound Discord or Slack row, the id of the Keeper's own attention record of that message, never its text. It sits in a new `chat_sources` table beside the existing rows, created by the first write that carries one, so earlier activity, tool decisions, service names and latest times stay unchanged. A source that does not fit its row is logged and left out while the row is still recorded (#60131).
+- A group check can run once on a checker box: the SSH endpoint its
+  definition names, admitted only when its account is private and no
+  Keeper's own endpoint is that account. The run makes its own folder,
+  uploads the harness and the deliverable, runs the command within the
+  definition's time limit, and removes the folder, also after a
+  cancellation. (#60140)
+- Operators can configure outbound MCP client identity (`[mcp_client].client_name`, `client_title`, and `user_agent_product`), official client host `clientInfo` (`[official_clients].client_name` and `client_title`), Keeper OAuth HTTP timeout and `User-Agent` product (`[keeper_oauth].request_timeout_sec` and `user_agent_product`), and MCP server `website_url` (`config/mcp/resources.toml`), with explicit per-field anti-spoofing warnings on every client identity key (#60141).
+- A walk receipt and answer store (`masc.patch_walk_store`): one receipt per patch, walk and event moves Claimed, Settled, Emitted as the extracted walk laws allow, a restart recovers, reruns once or resends with the same output event id, answers are content-addressed and written before Settled, and `[[walks]]` tool names share the store's codec (#60150).
+- Radio can now prepare a private daily studio page and a dated ZIP beside the station data. It keeps the schedule, research links, approved broadcasts, playlist, reviews and gaps together. Enable it in `daily-studio.json`. (#60166)
+- A radio presenter can revisit their own completed lines after handover and privately record a lesson for the next shift. Assigned reviewers can still check the line cited in an active draft as newer speech airs (#60168).
+- The Lanes → Add-ons rack detail pane has a collapsed Logs card per installation. Opening it reads that installation's recent rows from yesterday's and today's daily log files, and a refresh button reads again (#60188).
+- A group check run goes on in the background and leaves a record in
+  `.masc/keeper-check-runs.jsonl`: who called it, what was checked, the
+  verdict on the last line of its output or why there is none, and what
+  became of its folder on the checker box. The calling Keeper or the operator
+  can stop a run. After a server restart, a run that was cut is recorded as
+  interrupted and its folder is removed from the box. Nothing starts a check
+  yet. (#60194)
+- Radio producers can open the next broadcast day's running order with `radio_newsroom(action="day_plan")`. Set `brief_editor` on a channel to send its existing Patchbay desk one request for missing briefs. The assigned editor can fill an empty slot without replacing prepared or withdrawn notes. (#60196)
+- Radio presenters can send a follow-up question for review while a recorded answer is still waiting to air. When a show offers a song introduction after a reply, presenters can also invite the same guest again (#60197).
+- Keeper OAuth discovery now supports OIDC Discovery 1.0 fallbacks, RFC 8414 §3.3 `issuer` validation, and authorization-server `scopes_supported` fallback when protected-resource metadata omits scopes (#60209).
+- Keeper OAuth token exchange, renewal, and revocation now support `client_secret_basic` (RFC 6749 §2.3.1) with automatic auth-method negotiation, structured RFC 6749 §5.2 token error diagnostics with sanitized HTML/WAF guidance, RFC 9207 callback `iss` verification (with declarative `[oauth].allow_missing_callback_iss` for provider quirks), and per-provider automatic CIMD-to-DCR fallback on `invalid_client` (#60209).
+- The external activity page adds a `message` to a Keeper's inbound Discord and Slack rows: the author and the start of the text, read from the Keeper's own record when the page is read and never stored with the activity. The text is masked with the secrets the Keeper had when the message arrived and with those it has now. A row whose record was deleted says `missing`, one whose record names another workspace or room says `withheld`, and rows recorded before #60131 stay as they were. The dashboard does not show it yet (#60214).
+- Keeper OAuth provider declarations now support runtime disk overrides in `.masc/config/identity-overrides/<id>.toml` and custom providers in `.masc/config/identity/<id>.toml` without rebuilding, with automatic promotion of valid edits made to managed `.masc/config/identity/` files on server boot (#60219).
+- Open `tomorrow.html` from Radio’s private daily studio to review the next local day’s schedule, source links and hosted shows without a current note. The preview rolls forward at midnight. Dated pages and ZIPs keep their own material. (#60220)
+- The assigned radio editor can reopen unfinished research from the next show. Presenters can open their last shift report and write a private reflection using their own aired lines (#60225).
+- `tools/dos_settle_replay` replays the keys between two DOS lane checkpoints and scores stop rules against what the screen did (#60226).
+- When a group check run ends, the Keeper that started it is woken with one
+  sentence on how it ended: passed, failed at which steps, or why there is no
+  verdict. The wake is addressed by Keeper name, so it waits for a Keeper that
+  is stopped and survives a server restart, and each run wakes its Keeper
+  once. A run's end that could not be written to
+  `.masc/keeper-check-runs.jsonl` is kept by the server and written again by
+  the maintenance pass, instead of being lost. (#60228)
+- Assigned Radio editors can resume tomorrow's missing briefs across connected channels from `my_day_plans` in full `radio_status()`. Finished and withdrawn briefs leave the list without another Patchbay notification. (#60232)
+- A patch can run a walk it names once, end to end, on the runtime, accounts and persona of the operator Keeper that hosts it, in a base of its own that is removed when the run ends. No cable calls it yet (#60239).
+- A walk's declared web search asks the host Keeper's Gate without writing to it; an answer that would ask for approval runs on the walk's saved declaration, and a Gate that cannot answer refuses only that call. The search returns results without opening their pages (#60239).
+- `runtime.toml` `[patch_walks]` bounds how many walks run at once; a walk past the bound waits (#60239).
+- GraphQL `Task.history(first:, after:)` reads a Task's change history as a Relay connection. Each edge has its own cursor, and `pageInfo.hasNextPage` is decided by reading one event past the page. A page that cannot be read reports `problem` on the connection (`TaskHistorySourceChanged`, `TaskHistoryInvalidEvent`, `TaskHistoryInvalidLayout` or `TaskHistoryUnavailable`) instead of a field error, so pages already merged by a Relay client stay. A negative `first` or an `after` that is not a history cursor is a field error, and each page counts its `first` against the request's edge budget before it reads (#60242).
+- A member of a Keeper group can run one of the group's checks with
+  `keeper_check_start`, naming the check, a Task and `artifact:<path>` files.
+  masc packs those files with their relative paths into one `deliverable.tar`
+  and runs the check on the checker box the definition names, whatever the
+  Keeper's sandbox profile. The same files always make the same archive, and
+  the run record keeps its content address. The Keeper that started a run
+  reads it with `keeper_check_status` and stops it with
+  `keeper_check_cancel`, also after leaving the group. A group with checks
+  names them in its members' prompt. (#60245)
+- The operator uploads a group check's harness bundle with the GraphQL
+  mutation `uploadCheckHarness` and gets back its SHA-256 for the check's
+  `harness_sha256`. Bundles live in the operator config folder under
+  `check-harnesses/<sha256>.tar`, beside the group files; the blob sweep
+  leaves them alone, and a bundle stays until the operator deletes it. A
+  check refuses to start when the bundle's bytes no longer hash to its name.
+  The operator stops any check run with `cancelCheckRun`. Both need
+  `CanAdmin`. (#60252)
+- Operators can restart a declared Lane Add-on worker with
+  `POST /api/v1/lane-addons/restart` without editing its declaration. While
+  the declaration is not admitted or the package is not ready, the worker keeps
+  running and the request waits, with the refusal in
+  `restart_request.held_by` (#60255).
+- The connector timeline shows, under a Keeper's inbound Discord or Slack row, who sent the message and the start of its text, up to two lines (one when compact). A row whose record is gone says so, and one whose record names another place shows no preview. Slack markup is flattened to plain text, controls and bidi characters are dropped one at a time, and timeline search also matches the sender and the text (#60256).
+- The patchbay reads a group's check runs as `PatchbayGroup.checkRuns`:
+  every running run, with who asked it to stop, and the last ended run of
+  each check the group defines, with how it ended and the sentence the
+  Keeper is woken with. The listing says how many record rows did not read
+  and whether startup confirmed the record's last line. A server without a
+  check service answers `PatchbayCheckRunsUnavailable`. The server announces
+  the patchbay when a run starts, is first asked to stop, ends, or first
+  fails to have its end written. (#60262)
+- A group's card on the patchbay rack shows its checks: each definition with
+  the fields still missing, the runs in progress, and how the latest run of
+  each check ended. Only a pass, a failure and a stop read as verdicts; a
+  timeout, a box failure or a cancelled run says it is not one. The operator
+  can stop a running check from the card (#60266).
+- `PatchbayCheckRunEnded.progress` says how a failed run's steps compare with
+  the earlier failures of the same Task, definition and paths: `FIRST`,
+  `SHRUNK`, `NOT_SHRINKING` or `UNREAD` (#60268).
+- Radio: with Auto DJ on, a long run of consecutive station announcements can
+  be broken up by an approved `[[gap]]` instrumental track, which hands over to
+  the next spoken segment on a beat (#60233).
 
 ### Changed
 
@@ -260,6 +391,39 @@
 - `start-masc.sh` 는 작업 폴더를 `--base-path`(또는 `--path`)에서만 받고, `MASC_BASE_PATH`·`MASC_BASE_PATH_RESOLUTION_SOURCE` 를 내보내지 않습니다. `make run`·`make install` 은 `BASE_PATH=DIR` 를 `--base-path` 로 넘깁니다. `quickstart.sh` 와 launchd 템플릿은 `--base-path` 옆에 같은 값으로 두던 변수를 뺐습니다. (#59930)
 - `Query.keeperCheckpoints`, `keeperPromptCaptures`, `keeperToolCalls` and `keeperToolCallsByExecutionIds` require `CanReadState` instead of `CanAdmin`. Each resolver still asks the per-Keeper read check first, so the callers it admits now read these records over GraphQL: a Worker account for the Person Keepers it owns or that their owner shared, a service credential for the Person Keepers shared with it, and a PAT whose scope includes `Read_state` on the same terms. Operator Keepers stay with Admin sessions unless `[keeper_readers] operator_keepers = "everyone"`. Tool arguments and results can contain secret values, and every reader of a shared Keeper sees them (#59939).
 - 라디오 낭독 칸 다음 진행자 칸의 인계(`previous_show_handover`)가 자정 전 진행자의 마지막 말 대신, 낭독 칸에서 마지막으로 읽은 책(`last_reading`)과 그 뒤 마지막 곡을 넘깁니다. 사이에 편성이 빈 시간이 있어도 같습니다. 그 칸에서 읽은 것도 튼 곡도 없으면 인계는 비어 있습니다. (#59951)
+- Radio guests can keep working while a station retrieves a question. A queued answer is sent only if its host, invitation and Keeper permissions still match at dispatch. (#60033)
+- A Keeper can start independent work while a station checks the next question. A completed branch keeps its place through retries and overlapping reads. (#60042)
+- Keeper handoffs keep their original place when the clock moves back or an acknowledgement is lost. A displaced panel question is checked again before use. (#60044)
+- Keeper forks recheck the original owner before calling a model. Repeatedly displaced station reads receive a fresh opportunity based on the latency observed for that question. (#60052)
+- Keeper fork handoffs check the original owner, trace, reply destination and exact receipt before projecting a result into the current conversation. (#60055)
+- The Keeper and Radio guides show how to enable independent work, compare queue and playout receipts, and withdraw a station invitation. (#60061)
+- Keeper forks recheck their owner, model binding and permission after client or provider waits. A refusal stops retries within the same walk. (#60062)
+- The Radio invitation test verifies that a guest can answer during a separate private task and recover both results in completion order. (#60065)
+- The heartbeat wait, the direct-retry restore, the dispatch snapshot, the waiting inventory, the rest broadcast, the next-request forecast and the client tool outbox wake count an operator Keeper's spare candidates. A Keeper does not wait while a spare candidate can answer, and editing the spare lane wakes the Keepers that wait. (#60087)
+- A `github_v1` binding requires exactly one `X-GitHub-Event` header, as GitHub, Gitea and Forgejo send, and refuses a delivery without one as an invalid payload. The inbox keeps that event with the delivery: a receipt and Keeper webhook evidence name it as `github_event`, and a redelivery that names another event under the same delivery ID is a conflict. MASC's own `github_v1` deliveries name `masc.patchbay`, and the signal-triggers bridge names `masc.signal-trigger` (#60095).
+- Radio presenters can see the approving editor’s feedback beside their private self-review after a line finishes airing. The station guide shows how to correct a mistaken recollection while keeping a good question (#60133).
+- Radio stations now try eligible station IDs and promos that have yet to air on each channel before repeating one. The rotation survives restarts and reopening a pop-up channel. Scheduled spots and songs retain their existing rules (#60139).
+- OAuth dynamic client registration failures in Keeper Identity now report the provider label, `client_name`, `redirect_uri`, parsed RFC 7591 error, and status-specific next steps (such as allowlist admission on HTTP 403, unsupported DCR on HTTP 404/405/501, initial access token requirements on HTTP 401, or callback/metadata rejection on HTTP 400), and `[keeper_oauth].registration_name` now defaults to `"MASC"` (#60141).
+- `scripts/prepare-radio-readings.py` cuts each book into chapters of about `--chapter-seconds` (default 480) once its pieces are measured. A chapter ends at the piece boundary closest to that length, or at a paragraph end one piece before or after it, and a remainder shorter than half a chapter joins the chapter before. Each chapter gets an opening line in the same voice, "<author>의 「<title>」, 첫째 장입니다.", and a book of more than ten chapters stops the run. `readings.json` lists each book's chapters by first piece and opening recording; a book whose chapters do not start at its first piece, go back, run past its last piece, lack an opening or number more than ten is refused (#60142).
+- The radio newsroom can keep album chart positions alongside the ranked songs it finds for the same month in a past year. Both archive dates are checked against the programme’s local calendar (#60148).
+- Radio presenters and script reviewers can see how much time has passed and how many station spots finished since a guest answered. They can use a detail from that answer to pick up the conversation (#60162).
+- A radio music editor can keep an assignment open while checking sources. The brief separates covers and alternate recordings from other songs discovered during the search (#60185).
+- An Admin registers, replaces and removes a Keeper's own Slack bot in that Keeper's config tab: inside the messenger card of an Operator Keeper, on a card of its own for a Person Keeper. The same tab releases the shared channel and DM bindings that keep the bot off. The Slack connector settings and the Runtime tools tab no longer have their own token forms; they list the bots and link an Admin to each Keeper's section (#60189).
+- Child processes, Keeper subprocesses and Keeper containers receive the workspace as `--base-path` (#60190).
+- Without `--base-path` the TUI uses a current directory holding `.masc/config`, then the recorded default, and otherwise the current directory. `masc-cost` accepts `--base-path` (#60190).
+- A radio guest and the returning editor can compare an aired reply with their previous approval. The guest can include a private reflection when submitting the next answer for review (#60191).
+- The radio reading programme reads a book chapter by chapter. A book opens with its introduction and its first chapter's opening line, and each later chapter opens with its own. Inside a chapter the resume line airs only when something else aired in between; a piece cut off with nothing aired since is read again without a preface. A song follows the end of each chapter instead of about fifteen minutes of pieces, also when the station reads because a presenter is silent. A chapter whose last piece is passed after two failures counts as ended (#60192).
+- Fresh config-root seeding no longer copies unmanaged `identity/` or `identity-client-setup/` files without a manifest; server boot now converges both directories via `Managed_asset_sync`, automatically overwriting stale pre-manifest copies (such as outdated `figma.toml`) and removing retired shipped declarations (#60219).
+- Between chapters the radio reading programme airs the reel's ad aired longest ago, the first eight bars of the channel's signal, and a song with its introduction, each only if it ends before the next hourly ad or campaign and before the programme ends. The signal airs only when a song is ready to follow it, and neither counts for song repeat rules nor is held back by them. An hourly ad or campaign that airs after the chapter stands for its ad. After a restart the station continues from the playout history and repeats no part. Reading in a presenter's silence still breaks only for a song (#60240).
+- Keeper Docker and microVM lanes no longer pass `MASC_CONFIG_DIR` to the Keeper process, and the Keeper environment scrub drops it. The config root is still mounted read-only. The microVM shim allowlist is `GIT_CONFIG_GLOBAL` (#60247).
+- The connector timeline shows a complete, successful stored tool answer that is empty JSON ({}, [], null or "") as one muted line with the value inline, instead of a result box. Failed, partial and binary results and every log preview keep their box (#60257).
+- A group check that keeps failing stops once its failures no longer shrink. A
+  failure's steps are compared with those of the last run recorded as failed
+  since the same check of the same paths last passed for the same Task. Unless
+  they are some, and not all, of those steps, the run is recorded as stopped,
+  and the Keeper that started it reads both lists (#60268).
+- One run of the same check, paths and Task goes at a time. A second start is
+  refused with `Check_running`, which names the run in the way (#60268).
 
 ### Removed
 
@@ -271,6 +435,10 @@
 - TUI Runtime에서 독립 Fusion 탭과 실행·편집 명령을 제거했습니다. 프리셋 배선은 웹 Lanes의 패치베이에서 관리합니다 (#59769).
 - 독립 화면이 쓰던 GraphQL `Query.fusionRuns`와 `Query.fusionRun` 및 전용 타입을 제거했습니다. Patchbay와 목표의 실행 근거 참조는 유지합니다 (#59770).
 - 독립 Fusion 화면의 실행 목록과 프리셋 설정 GET을 제거했습니다. Add-on의 실행 ID별 상세 조회와 설정 저장, Patchbay 실행은 유지합니다 (#59771).
+- masc no longer reads or sets `MASC_BASE_PATH`. A command picks its workspace from `--base-path`, then a current directory holding `.masc/config`, then the recorded default, and keeps the choice inside the process. `MASC_BASE_PATH_STRICT`, `MASC_BASE_PATH_RESOLUTION_SOURCE`, the `envMascBasePath` and `strictModeRequested` GraphQL fields and the `env_masc_base_path` health field are removed with it. A script or service that set only `MASC_BASE_PATH` now reaches the current directory's workspace or the recorded default; pass `--base-path` instead (#60190).
+- GraphQL `Query.taskHistoryPage` and its result types (`TaskHistoryPageResult`, `TaskHistoryPage`, `TaskHistoryInvalidCursor`, `TaskHistoryInvalidRequest`, `TaskHistorySourceStatus`, `TaskHistorySourceState`). No client read it; `Task.history` replaces it. The REST page `GET /api/v1/dashboard/tasks/history/page` is unchanged (#60242).
+- masc no longer reads `MASC_CONFIG_DIR`; the config root is always `<base-path>/.masc/config`. `MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE` is removed with it, as are the GraphQL enum values `DashboardShellConfigSource.ENV`, `DashboardShellConfigSource.INVALID_ENV` and `DashboardShellConfigStatus.INVALID_ENV` (#60248).
+- `scripts/start-masc.sh`, `scripts/run-local.sh`, the add-on installers and the harness scripts no longer read, export or clear `MASC_CONFIG_DIR`. The installers take `--config-dir` or use `<base-path>/.masc/config` (#60249).
 
 ### Fixed
 
@@ -467,6 +635,71 @@
 - 라디오 자동 청취 중 영상이 화면 밖에 있으면 같은 곡의 연결된 재생 경로나 해당 시간에 허용된 코너를 바로 시도합니다. 탭에 돌아오면 현재 방송 시각을 확인하고 이어 듣습니다. (#60069)
 - 라디오에서 자동으로 고른 YouTube 영상이 재생과 버퍼링을 시작하지 못하면, 같은 녹음을 제공하는 다른 경로나 남은 시간에 끝까지 들을 수 있는 방송국 코너를 더 일찍 시도합니다. (#60071)
 - 진행자가 말하는 도중 마이크 구성이 바뀌어도 다음 순서 안내를 원래 출력으로 이어 보냅니다. 이미 받았거나 거절한 안내는 다시 보내지 않습니다. (#60072)
+- Honor archived schedule dispositions across queue writes and equivalent workspace paths (#60047).
+- Withhold disputed scheduled work at intake and cancellation while letting later firings pass a confirmed retired copy (#60054).
+- 라디오 탭으로 돌아와 방송 정보를 기다리던 중 곡이 끝나면 늦은 응답이 대체 영상을 다시 열지 않습니다. 같은 영상을 일시정지했다면 탭을 오가거나 재생 오류가 뒤늦게 도착해도 정지를 유지합니다. (#60075)
+- 라디오 자동 선택에서 영상이 데이터를 받지 못한 채 시작 전 상태로 돌아오면, 3초 뒤 들을 수 있는 다른 음원이나 승인된 코너를 시도합니다. 버퍼링 중이거나 재생을 멈춘 영상은 유지합니다. (#60078)
+- Spotify 또는 SoundCloud로 듣던 곡을 멈춘 뒤 음성 코너가 새로 제공돼도 플레이어가 임의로 코너를 틀지 않습니다. Spotify가 잠시 버퍼링하는 동안에도 같은 원곡을 유지합니다. (#60079)
+- 탭 복귀 직후 중계나 음원 확인이 이어져도 첫 확정 응답에서 일반 곡은 현재 위치로 재개합니다. 음성 코너가 제공되면 멈춘 플레이어를 유지합니다. (#60080)
+- 라디오 탭에 돌아온 뒤 다시 멈춘 Spotify·SoundCloud 곡이 자동으로 재생되거나, 듣지 않던 영상 후보가 바뀌면서 종료된 곡이 다시 시작되는 문제를 고쳤습니다 (#60082).
+- The Keeper header keeps its buttons on the Keeper's name row. Status pills wrap within their own column instead of pushing the buttons onto a second row, the status menu sits beside the other status pills, and channel, service and Add-on icons share one group after them. Below 44rem the buttons take their own row, still at the right (#60083).
+- Writing a `[runtime]` key edits a `runtime.toml` that declares the table inline or with dotted keys. Before, removing a key there left the file unchanged and reported success, and setting one appended a second `[runtime]` table the loader refuses. (#60089)
+- Bind a returning schedule to the receiving Keeper's local revision and arrival so that an old transfer cannot reopen it (#60098).
+- Preserve the original schedule transfer action on retry and require a recorded disposition before dropping a scheduled wake (#60099).
+- 운영자 Keeper가 승인 대기 중 해제된 예비 레인의 후보로 작업을 재시도하지 않습니다. (#60100)
+- 예비 레인 설정을 읽지 못한 상태에서 저장된 값이 지워지는 일을 막고 저장 중 새로 입력한 값을 보존합니다. (#60101)
+- 대시보드에서 관리자 역할이 사라지면 런타임 알림과 해당 필터만 지우고 나머지 알림을 유지합니다. (#60102)
+- Retry a timed-out Docker state check once after sandbox creation when the container is still listed, and preserve timeout details if the state remains unknown. (#60104)
+- Main compiles again: the spare-lane spill decision names the fork walk, which keeps to its own assignment like a guest walk (#60105).
+- 라디오 단독 방송과 패널 준비를 끈 방송에서도 미답변 사연이 있으면 기존 음악 알림에 확인 표시가 붙습니다. (#60120)
+- Keep the turn event poller on a live local switch and retain the final tool reply when polling is unavailable (#60127).
+- Check pending, outbox and prior receipts before rerouting a group event, leaving candidate journals intact (#60128).
+- Retain group events for retry when unread delivery records could cause a second Keeper to take the same event (#60129).
+- Radio keeps the original music research request when an earlier show is inserted. Correcting the clock after a show starts no longer sends its request again (#60132).
+- An independent radio station can now renew an unread review invitation once when MASC reconnects. An editor who already opened the manuscript keeps the original review. This option is off by default. (#60137)
+- Radio `radio_scripts` now labels a Keeper's list as their own scripts and explains how to open a review from its Patchbay notification, even when that list is empty (#60138).
+- A role or account change while the dashboard's observer stream is live no longer aborts the stream the dashboard opens for the new session, which left change notifications off until Reconnect was pressed (#60144).
+- Keep submissions pending when unread group membership can change delivery and preserve a prior recipient across a Keeper declaration name mismatch (#60149).
+- On a link slower than 450 ms, a run of change notices no longer cancels every dashboard read before it answers. A read asked for while an older read of the same data is out now waits for that read and starts when it ends, or replaces it once it has been out for 35 s. In a harness that sent a `keeper_turn` notice every 200 ms for 6 s and answered every request after 1 s, the five Pulse reads that follow those notices had all answered 1.46 s after the notices began instead of 6.9 s, and cancelled requests fell from 55 to 0 (#60151).
+- Pulse now always asks the server for fresh Keeper rows instead of its short Keeper list cache. A read after a change notice could get that cache from before the change, so a row could keep showing an old state, such as a turn that had already failed, until the next notice (#60152).
+- Radio now returns from a reviewed YouTube passage to the current point in the live song using the player the listener opened. A stalled return can retry the selected recording once. Channel changes, pauses and later songs keep their own playback state (#60160).
+- Retain Task events when the sending group, gate or Goal filter cannot be decided. Require the authoritative link index on retry and count each declaration file once toward quorum (#60161).
+- Stop waiting for a Patchbay receiver when a restricted owner, a sender needed by another group, or a utility with no viable output already rules out delivery (#60164).
+- Keep turn preparation on the supplied runtime assignment when no Keeper route is available for spare-lane selection. (#60167)
+- Bound a damaged group's quorum by the Keeper files that could name it. Carry the possible sender through nested idle checks and stop waiting for a definitively absent direct receiver (#60170).
+- Keep Task submissions when the receiver directory disappears during direct, gated or group routing. Do not retry a confirmed missing receiver or substitute another Keeper for a required restricted producer (#60172).
+- Use one pool of pending declarations for idle gates and group delivery along a Patchbay path. Do not hold a submission when different groups require the same file, and allow the same group to use an idle receiver (#60186).
+- Radio presenters can read a prepared music suggestion after a guest finishes, without an extra cue. A continuous programme keeps the next guest's invitation across the hour. Use `radio_status(music_reserve_only=true)` to read the reserve and next break separately from a long conversation (#60187).
+- Radio presenters comparing two songs can see the recording they removed from a recent aired introduction during review and the curator's current suggestion. The original review stays in the author's script history (#60193).
+- Radio checks the live song again after a short station feature covers a stalled YouTube start. A brief relay takeover can keep an audible station spot playing, and expired emergency notices prompt a fresh programme check (#60195).
+- Classify shutdown and cancellation consistently in the Keeper run manifest and turn log. Preserve the earlier receipt if a later cleanup interrupts the turn (#60198).
+- Carry the Keeper checkpoint and receipt results into the returned answer, run status and source notice retirement. Keep the original turn error when the receipt also fails (#60199).
+- Bind delivered source notices to the observed store and revision so a late successful turn cannot clear a replacement with the same path, reason and timestamp (#60201).
+- Keeper OAuth client bindings now store the authorization server `issuer` and fail closed on renewal or revocation if discovery later names a different issuer; authorization URLs safely merge existing query parameters, deduplicate identical `resource`, and preserve `#fragment`; and duplicate OAuth callback query parameters are rejected with HTTP 400 (#60209).
+- Radio keeps the next spoken line available when the previous announcement finishes late on a listener’s device. A new station cue, a channel change or a stop still supersedes the old playback request (#60212).
+- The dashboard Machine card sends keys pressed while an earlier one is still running, in the order they were pressed, and lists the ones waiting with a button that takes them back. It gains buttons for 0-9, y and n, and keys typed with a Korean input method on now reach the game (#60213).
+- Radio operators can retry a retained music request after a curator failure. An active listener request takes priority and the station keeps the current edition and curator (#60215).
+- A DOS key press, typed text, step or mouse click now returns once the screen is at rest, after eight empty keyboard polls since the last new screen, instead of at the first poll over a still screen. Romance of the Three Kingdoms III pauses on a still message and then moves on by itself, so a Keeper got the screen from before its key; over 1,080 replayed keys this fell from 183 to 66. Keys between others in one call keep the old rule (#60226).
+- A presenter who removes a song from a panel sign-off after reconnecting can no longer send the same closing words to review twice (#60227).
+- Late station updates no longer cut off an audible question or answer while the station records the end of that line (#60229).
+- Radio skips completed fallback songs and spoken features after a reload in the same tab and scheduled song. A new listener can still hear the approved recording (#60230).
+- Radio curators can reopen a pending music request from the channel newsroom or the current programme brief even when another desk message arrived later (#60231).
+- GraphQL `node(id:)` finds an archived Task by the id `taskInspection` returns; it answered `null` before. A Task missing from the request's backlog is looked up as `taskInspection` looks it up (backlog, archive, then the backlog again), and a store that cannot be read gives `null` with an error instead of a bare `null` (#60243).
+- Voice synthesis finds the audio directory in the workspace the process
+  adopted with `--base-path`. It no longer fails with "MASC workspace is
+  unresolved" when the current directory holds no `.masc/config` and no
+  default workspace is recorded. (#60254)
+- `keeper_skill_update` also returns `previous_body_path` and leaves a Board
+  receipt when a write's outcome is unknown, so the kept copy of the old text
+  can be found. The update hook refuses a source other than `project-agents`
+  itself, not only the tool's argument parser. A stale refusal that cannot
+  return the file's text no longer tells the Keeper to read again, because a
+  fresh read does not match a file changed outside the catalog; it says to ask
+  the operator to republish. (#60258)
+- Stopping a native Add-on whose launcher holds more than one slot no longer
+  fails with "kernel lock owner exited or changed" when the launcher exits
+  before the second slot is checked. Each owner process is signalled once.
+  (#60265)
 
 ### Performance
 
@@ -477,6 +710,10 @@
 - Add bounded settled stat-validated caches for Tier B2 Gate and artifact backing stores (`Keeper_approval.Audit.list_recent_resolved`, `Keeper_gate_mode`, `Keeper_approval_queue_rules`, and `Published_artifact_store.list`) with immediate write, append, and tamper invalidation (#59554).
 - Preserve Dashboard browser ETag entries across unrelated POST/PUT/PATCH/DELETE mutations (revalidating via `If-None-Match` while still clearing immediately on auth, role, workspace, base URL, origin, or session-epoch transitions), raise ETag cache capacity from 64 to 256, alias `presetId: id` on non-`Node` `SharedStoragePreset`, and compact `InboxGoalConfirmationsQuery` by reusing `GoalsTabCoreGoal_goal` (#59560).
 - Add bounded transparent HTTP `gzip` response decoding in `Masc_http_client.Pool` when callers offer `Accept-Encoding: gzip`, and enable `Accept-Encoding: gzip` plus bounded per-`Io_domain` endpoint/credential/workspace-scoped `If-None-Match` / `304 Not Modified` revalidation in `Masc_tui_net.Http_client.get_raw` (#59566).
+- The dashboard's first observer stream resumes from the position that a signed-in `GET /api/v1/auth/whoami` answer carries, so a page load no longer invalidates and re-sends the reads it already made. Only a request that may open the browser observer stream gets the position. In a harness that delays every answer by 300 ms, boot GraphQL requests across the seven top-level routes fell from 176 to 100 (#60143).
+- A dashboard workspace whose code has already loaded renders at once instead of suspending, so its reads no longer wait for React's 300 ms reveal throttle. In a harness that delays every answer by 300 ms, a page load's last workspace read went out 30–82 ms after the sign-in answer instead of 317–344 ms (#60145).
+- Navigating to Observability starts the Pulse tab's reads together with the tab's code, from a small module in the entry bundle, instead of after the tab mounts. A pointer or focus reaching the link loads code only. In a harness that delays every answer by 300 ms, the first Pulse read went out 54 ms after the click instead of 347 ms, and the last answer arrived 359 ms after it instead of 655 ms (#60146).
+- While the Observer stream is connected, the Goals and the Tasks tabs start reading the workspace's published artifacts list where they start their own list reads. The Tasks tab starts it when the Work workspace shows the tab. The Goals tab starts it when a navigation starts the Goals reads, or when the Work workspace shows the tab. The materials panel of the entry the tab selects joins that read instead of starting it after its detail mounts. When the page has not read that list yet, usually on the first visit to the tab after the page loads, the materials no longer show one round trip after the detail. The read module is loaded on demand, so the Work workspace's own bundle keeps its chunks. In a test harness that delays every answer by 300 ms, the materials appeared together with the detail: at 380 ms instead of 639 ms on Tasks, and at 369 ms instead of 694 ms on Goals opened by a navigation. The request count stayed the same (#60153).
 
 ### Documentation
 
@@ -521,6 +758,19 @@
 - Use extracted Exact walk exhaustion and compose per-fact vetoes with candidate and account holds in the memory curator (#60024).
 - Report which explicitly extracted decisions occur together in each checked Rocq theorem (#60036).
 - Connect Librarian verdicts to E4 across lane changes and replayed size facts and index the product handoffs (#60037).
+- The Keeper fork scheduler and journal share transition and admission rules extracted from Rocq. (#60015)
+- Use one Keeper turn exit to select pending work, continuation and the final cycle report (#60045).
+- Check scheduled batch service against fresh and replayed terminal receipts for each admission (#60046).
+- The repository's review wake names the pull request's title and the login of who acted last, so a review Keeper's queue and the Dashboard receipt tell pull requests apart. The title is left out when the settled run lists more than one pull request (#60090).
+- Create compact cancellation evidence with the same extracted projection used for retries. Keep the operation, event, admission revision and both v1 commitments together (#60216).
+- Verify that a cancellation retry finds the same operation through outbox publication and repeated receipt displacement, even when the stimulus is admitted again (#60217).
+- The librarian's legacy cursor recovery and its delivery range share one
+  checkpoint check, backed by the Rocq librarian-width proof (#60234).
+- Rocq proofs and extracted laws cover the librarian read envelope and writer
+  questions (#60235).
+- A Rocq composition proof covers the adopted reading in writer progress (#60236).
+- A Rocq composition test chains a read response from its storage confirmation
+  to the memory cleanup request (#60237).
 
 ## [0.83.66] - 2026-12-14
 

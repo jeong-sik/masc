@@ -65,6 +65,58 @@ let replay make () =
     (String.equal (S.source_snapshot_ref (one changed).source) (S.source_snapshot_ref other));
   check bool "new arrival gets its own slot" false (S.same_entry selected (one changed))
 
+(* The HTTP retry and writer now share their projection. Independently
+   encode the v1 commitment here so a coordinated change cannot silently
+   strand cancellations already in the on-disk ledger. *)
+let cancellation_projection () =
+  let module Replay = Keeper_event_queue_cancellation_replay in
+  let source, different_clock = source_pair (board 2.) in
+  let state = seed source in
+  let source_incarnation = (one state).admitted_revision in
+  let operator_operation_id = "cancel-projection" and reason = "중복 \"entry\" removed" in
+  let cancellation : S.accepted_cancellation =
+    { source; source_incarnation; operator_operation_id; reason }
+  in
+  let staged, _ = ok (S.cancel_pending_accepted ~applied_at:5. ~cancellation state) in
+  let receipt = (List.hd (S.transition_outbox staged)).receipt in
+  let projected = S.durable_of_projected_receipt receipt in
+  let witness =
+    match S.durable_disposition_to_yojson projected |> Yojson.Safe.to_string
+          |> Yojson.Safe.from_string |> S.durable_disposition_of_yojson |> ok with
+    | Projected_witness row -> row
+    | Current_receipt _ -> fail "expected the compact receipt"
+  in
+  let source_ref = S.source_snapshot_ref source in
+  let digest bytes = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let transition_ref =
+    `Assoc [ "schema", `String "keeper.event_queue.transition_ref.v1"
+           ; "kind", `String "cancel"
+           ; "source_ref", `String source_ref
+           ; "source_incarnation", `Intlit (Int64.to_string source_incarnation)
+           ; "operator_operation_id", `String operator_operation_id
+           ; "reason", `String reason ]
+    |> Yojson.Safe.to_string |> digest
+  in
+  check string "v1 transition" transition_ref witness.transition_ref;
+  (match witness.kind with
+   | Projected_cancel { reason_ref } ->
+     check string "v1 reason" (digest ("keeper.event_queue.cancel_reason.v1\000" ^ reason)) reason_ref
+   | _ -> fail "the cancellation changed kind");
+  let assert_request label expected (row : S.accepted_cancellation) =
+    let candidate =
+      Replay.request ~operator_operation_id:row.operator_operation_id
+        ~source_ref:(S.source_snapshot_ref row.source) ~source_incarnation:row.source_incarnation
+        ~reason:row.reason
+    in
+    check bool (label ^ " in full") expected (Replay.current candidate cancellation);
+    check bool (label ^ " after compaction and reload") expected (Replay.compact candidate witness)
+  in
+  assert_request "original" true cancellation;
+  assert_request "operation" false { cancellation with operator_operation_id = "second" };
+  assert_request "clock" false { cancellation with source = different_clock };
+  assert_request "incarnation" false { cancellation with source_incarnation = Int64.succ source_incarnation };
+  assert_request "reason" false { cancellation with reason = reason ^ "!" }
+
 let crossed_wal () =
   let source, other = source_pair event in
   let initial = seed source in
@@ -204,7 +256,8 @@ let schedule_roundtrip () =
 let () =
   run "event queue snapshot identity"
     [ "replay",
-      [ test_case "arrival" `Quick (replay event)
+      [ test_case "cancellation projection across reload" `Quick cancellation_projection
+      ; test_case "arrival" `Quick (replay event)
       ; test_case "schedule due" `Quick (replay wake)
       ; test_case "Board update" `Quick (replay (fun t -> board t 2.))
       ; test_case "Board content" `Quick (replay (board 2.)) ]

@@ -15,11 +15,6 @@ let current candidate (recorded : State.accepted_cancellation) =
   Keeper_event_queue_time.finite recorded.source
   && Law.current String.equal Int64.equal original candidate
 
-let transition_digest (r : t) =
-  Keeper_event_queue_transition_reference.cancellation
-    ~source_ref:r.source ~source_incarnation:r.incarnation
-    ~operator_operation_id:r.operation ~reason:r.reason
-
 let compact candidate (witness : State.projected_disposition_witness) =
   match witness.kind with
   | Projected_cancel { reason_ref } ->
@@ -32,6 +27,6 @@ let compact candidate (witness : State.projected_disposition_witness) =
       }
     in
     Law.compact String.equal Int64.equal State.disposition_reason_ref
-      transition_digest evidence candidate
+      Keeper_event_queue_transition_reference.cancellation evidence candidate
   | Projected_transfer _ | Projected_fusion_terminal
   | Projected_hitl_terminal | Projected_turn_completed -> false

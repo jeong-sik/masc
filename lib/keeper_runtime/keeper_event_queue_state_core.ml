@@ -315,23 +315,6 @@ let transition_source_incarnation = function
   | Ack_source_terminal terminal -> terminal.source_incarnation
 ;;
 
-let projected_kind_of_transition = function
-  | Cancel_accepted cancellation ->
-    Projected_cancel { reason_ref = disposition_reason_ref cancellation.reason }
-  | Transfer_accepted transfer ->
-    Projected_transfer
-      { from_keeper = transfer.from_keeper
-      ; to_keeper = transfer.to_keeper
-      ; target_trace_id = transfer.target_trace_id
-      }
-  | Ack_source_terminal { source_receipt = Fusion_terminal _; _ } ->
-    Projected_fusion_terminal
-  | Ack_source_terminal { source_receipt = Hitl_terminal _; _ } ->
-    Projected_hitl_terminal
-  | Ack_source_terminal { source_receipt = Turn_completed; _ } ->
-    Projected_turn_completed
-;;
-
 let projected_source_kind = function
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ -> Source_board_signal
   | Keeper_event_queue.Board_attention _ -> Source_board_attention
@@ -354,28 +337,6 @@ let projected_source_kind = function
   | Keeper_event_queue.Patchbay_event _ -> Source_patchbay_event
 ;;
 
-let transition_ref transition =
-  let module Ref = Keeper_event_queue_transition_reference in
-  let source_ref = source_snapshot_ref (transition_source transition) in
-  match transition with
-  | Cancel_accepted cancellation ->
-    Ref.cancellation ~source_ref ~source_incarnation:cancellation.source_incarnation
-      ~operator_operation_id:cancellation.operator_operation_id ~reason:cancellation.reason
-  | Transfer_accepted transfer ->
-    Ref.transfer ~source_ref ~source_incarnation:transfer.source_incarnation
-      ~operator_operation_id:transfer.operator_operation_id ~from_keeper:transfer.from_keeper
-      ~to_keeper:transfer.to_keeper ~target_trace_id:transfer.target_trace_id
-  | Ack_source_terminal terminal ->
-    let kind =
-      match terminal.source_receipt with
-      | Fusion_terminal _ -> Ref.Fusion
-      | Hitl_terminal _ -> Ref.Hitl
-      | Turn_completed -> Ref.Turn
-    in
-    Ref.terminal ~source_ref ~source_incarnation:terminal.source_incarnation
-      ~operator_operation_id:terminal.operator_operation_id kind
-;;
-
 let transition_equal left right =
   left = right && Clock.exact (transition_source left) (transition_source right)
 ;;
@@ -394,21 +355,56 @@ let witness_equal (left : projected_disposition_witness) right =
 ;;
 
 let witness_of_receipt receipt =
+  let module Ref = Keeper_event_queue_transition_reference in
   let transition = receipt.transition in
   let source = transition_source transition in
-  { transition_id = receipt.transition_id
-  ; event_id = receipt.event_id
-  ; applied_at = receipt.applied_at
-  ; operator_operation_id = disposition_operation_id transition
-  ; transition_ref = transition_ref transition
-  ; source_ref = source_snapshot_ref source
-  ; post_id = source.post_id
-  ; urgency = source.urgency
-  ; source_arrived_at = source.arrived_at
-  ; source_kind = projected_source_kind source.payload
-  ; source_incarnation = transition_source_incarnation transition
-  ; kind = projected_kind_of_transition transition
-  }
+  let source_ref = source_snapshot_ref source in
+  let witness ~operator_operation_id ~source_ref ~source_incarnation ~transition_ref kind =
+    { transition_id = receipt.transition_id
+    ; event_id = receipt.event_id
+    ; applied_at = receipt.applied_at
+    ; operator_operation_id
+    ; transition_ref
+    ; source_ref
+    ; post_id = source.post_id
+    ; urgency = source.urgency
+    ; source_arrived_at = source.arrived_at
+    ; source_kind = projected_source_kind source.payload
+    ; source_incarnation
+    ; kind
+    }
+  in
+  match transition with
+  | Cancel_accepted cancellation ->
+    (* The retry can supply the original reason. Use its exact projection
+       here while the full receipt still has that reason. *)
+    let evidence =
+      Keeper_compact_cancellation_laws.project disposition_reason_ref Ref.cancellation
+        { operation = cancellation.operator_operation_id
+        ; source = source_ref
+        ; incarnation = cancellation.source_incarnation
+        ; reason = cancellation.reason
+        }
+    in
+    witness ~operator_operation_id:evidence.operation_id ~source_ref:evidence.source_ref
+      ~source_incarnation:evidence.admitted ~transition_ref:evidence.transition_ref
+      (Projected_cancel { reason_ref = evidence.reason_ref })
+  | Transfer_accepted
+      { operator_operation_id; source_incarnation; from_keeper; to_keeper; target_trace_id; _ } ->
+    let transition_ref =
+      Ref.transfer ~source_ref ~source_incarnation ~operator_operation_id
+        ~from_keeper ~to_keeper ~target_trace_id
+    in
+    witness ~operator_operation_id ~source_ref ~source_incarnation ~transition_ref
+      (Projected_transfer { from_keeper; to_keeper; target_trace_id })
+  | Ack_source_terminal { operator_operation_id; source_incarnation; source_receipt; _ } ->
+    let terminal, kind = match source_receipt with
+      | Fusion_terminal _ -> Ref.Fusion, Projected_fusion_terminal
+      | Hitl_terminal _ -> Ref.Hitl, Projected_hitl_terminal
+      | Turn_completed -> Ref.Turn, Projected_turn_completed
+    in
+    let transition_ref = Ref.terminal ~source_ref ~source_incarnation ~operator_operation_id terminal in
+    witness ~operator_operation_id ~source_ref ~source_incarnation ~transition_ref kind
 ;;
 
 let durable_of_projected_receipt receipt =

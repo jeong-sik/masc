@@ -124,6 +124,16 @@ val before_request : 'a1 option -> (unit -> 'a1 option) -> 'a1 option
 
 val duty_first : ('a1 -> bool) -> bool -> 'a1 list -> 'a1 list
 
+val duty_at : ('a1 -> bool) -> ('a1 -> bool) -> bool -> 'a1 -> bool
+
+val blocked : bool -> bool -> bool -> bool -> bool -> bool
+
+val intake_order :
+  ('a1 -> bool) -> ('a1 -> bool) -> bool -> bool -> bool -> bool -> bool ->
+  'a1 list -> 'a1 list
+
+val allow_peek : bool -> bool -> bool
+
 val question_guard :
   ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option
 

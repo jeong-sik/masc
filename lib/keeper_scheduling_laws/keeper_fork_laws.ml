@@ -361,6 +361,30 @@ let duty_first is_duty urgent rows =
          (Stdlib.List.filter (fun x -> negb (is_duty x)) rows)
   else rows
 
+(** val duty_at : ('a1 -> bool) -> ('a1 -> bool) -> bool -> 'a1 -> bool **)
+
+let duty_at scheduled carried periodic x =
+  (||) (scheduled x) ((&&) periodic (carried x))
+
+(** val blocked : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let blocked exclusive reactive proactive periodic resume =
+  (&&) exclusive
+    (negb ((||) ((||) reactive resume) ((&&) proactive periodic)))
+
+(** val intake_order :
+    ('a1 -> bool) -> ('a1 -> bool) -> bool -> bool -> bool -> bool -> bool ->
+    'a1 list -> 'a1 list **)
+
+let intake_order scheduled carried exclusive reactive proactive periodic resume =
+  duty_first (duty_at scheduled carried periodic)
+    (blocked exclusive reactive proactive periodic resume)
+
+(** val allow_peek : bool -> bool -> bool **)
+
+let allow_peek slack_batch slack_grant =
+  negb ((||) slack_batch slack_grant)
+
 (** val question_guard :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option **)
 

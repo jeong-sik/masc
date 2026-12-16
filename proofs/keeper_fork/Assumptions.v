@@ -58,6 +58,11 @@ Print Assumptions request_after_wait.
 Print Assumptions intake_preserves.
 Print Assumptions duty_not_hidden.
 Print Assumptions no_intake_change.
+Print Assumptions duty_order_preserved.
+Print Assumptions due_fair.
+Print Assumptions before_due_schedule.
+Print Assumptions already_authorized.
+Print Assumptions peek_has_no_slack.
 Print Assumptions question_release_iff.
 Print Assumptions withdrawal_blocks_retries.
 Print Assumptions observed_covered.

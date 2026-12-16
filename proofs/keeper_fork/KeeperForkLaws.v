@@ -776,7 +776,65 @@ Qed.
 
 Theorem no_intake_change rows : duty_first false rows = rows.
 Proof. reflexivity. Qed.
+Theorem duty_order_preserved urgent rows :
+  filter is_duty (duty_first urgent rows) = filter is_duty rows.
+Proof.
+  destruct urgent; [|reflexivity].
+  unfold duty_first. rewrite filter_app.
+  induction rows as [|x xs IH]; [reflexivity|].
+  simpl. destruct (is_duty x) eqn:E; simpl; rewrite E; simpl; rewrite IH; reflexivity.
+Qed.
 End Intake.
+
+Section Wake.
+Context {event : Type}.
+Variables scheduled carried : event -> bool.
+
+(** A resumed suffix supplies its own authority. At a due boundary
+    carry and schedules are one class, in the queue's existing fair order.
+    Before the boundary only a schedule can start work on its own. *)
+Definition duty_at (periodic : bool) (x : event) :=
+  scheduled x || (periodic && carried x).
+
+Definition blocked (exclusive reactive proactive periodic resume : bool) :=
+  exclusive && negb (reactive || resume || (proactive && periodic)).
+
+Definition intake_order exclusive reactive proactive periodic resume :=
+  duty_first (duty_at periodic)
+    (blocked exclusive reactive proactive periodic resume).
+
+Theorem due_fair a b c d rows :
+  filter (duty_at true) (intake_order a b c true d rows) =
+  filter (duty_at true) rows.
+Proof. apply duty_order_preserved. Qed.
+
+Theorem before_due_schedule p rows x rest :
+  (exists y, In y rows /\ scheduled y = true) ->
+  intake_order true false p false false rows = x :: rest ->
+  scheduled x = true.
+Proof.
+  intros [y [Hy Hs]] H.
+  assert (exists z, In z rows /\ duty_at false z = true) as Present.
+  { exists y. split; [exact Hy|unfold duty_at; rewrite Hs; reflexivity]. }
+  destruct p; simpl in H;
+    pose proof (duty_not_hidden _ _ _ _ Present H) as Ready;
+    unfold duty_at in Ready; now rewrite Bool.orb_false_r in Ready.
+Qed.
+
+Theorem already_authorized e r p t d rows :
+  (r || d || (p && t)) = true ->
+  intake_order e r p t d rows = rows.
+Proof.
+  intro H. unfold intake_order, blocked. rewrite H, Bool.andb_false_r. reflexivity.
+Qed.
+End Wake.
+
+(** A pending Slack approval can only arrive in its own selected cohort. *)
+Definition allow_peek (slack_batch slack_grant : bool) :=
+  negb (slack_batch || slack_grant).
+
+Theorem peek_has_no_slack a b : allow_peek a b = true -> a = false /\ b = false.
+Proof. destruct a,b; simpl; intuition discriminate. Qed.
 
 (** A panel question is sealed once. A worker read can become obsolete
     during admission. Only a fresh open question for the same invitation

@@ -207,3 +207,6 @@ Print Assumptions Composition.PatchDelivery.retry_iff.
 Print Assumptions Composition.PatchDelivery.retained.
 Print Assumptions Composition.PatchDelivery.seats.
 Print Assumptions Composition.PatchDelivery.restart.
+Print Assumptions Composition.PatchDelivery.allocated_iff.
+Print Assumptions Composition.PatchDelivery.omitted_holder.
+Print Assumptions Composition.PatchDelivery.omitted_seats.

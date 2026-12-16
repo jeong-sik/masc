@@ -303,6 +303,7 @@ let index_keeper_profile_declarations declarations =
 ;;
 
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
+let snapshot_declarations snapshot = snapshot.declarations_by_name
 let snapshot_keeper_declaration snapshot name =
   match List.assoc_opt name snapshot.declarations_by_name with
   | Some result -> result

@@ -40,3 +40,12 @@ Print Assumptions Recipients.held_iff.
 Print Assumptions Recipients.wait_iff.
 Print Assumptions Recipients.retained.
 Print Assumptions Recipients.filled.
+Print Assumptions Recipients.replacement_iff.
+Print Assumptions Recipients.insufficient_iff.
+Print Assumptions Recipients.recoverable_iff.
+Print Assumptions Recipients.assigned_iff.
+Print Assumptions Source.retry_sticks.
+Print Assumptions Source.preserves_retry.
+Print Assumptions Source.first_retry.
+Print Assumptions Source.final_iff.
+Print Assumptions Source.empty.

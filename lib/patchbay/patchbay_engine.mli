@@ -50,6 +50,9 @@ type loop_delivery =
     }
   | Loop_refresh of { run_id : string; installation_id : string }
 
+(** Why an assignment must wait for another reading. *)
+type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership
+
 (** The durable receipt for one Keeper and the event being routed. *)
 type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
   | Receipt_found
@@ -144,8 +147,9 @@ type dispatched_effect =
       envelope : Patchbay_signal.trigger_envelope;
     }
   | Withheld_delivery_unread of {
-      (** Filling an open seat might send the same event to a second
-          recipient. The producer can retry when the receipt is readable. *)
+      (** An incomplete roster could satisfy the request on recovery,
+          or an unread receipt could cause duplicate delivery. *)
+      gap : delivery_gap;
       patch_id : string;
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
@@ -248,6 +252,8 @@ val step_trigger :
   ?operator_patch_only:(string -> bool) ->
   ?prior_delivery:(string -> prior_delivery) ->
   ?unread_members:string list ->
+  ?owner_unread:(string -> bool) ->
+  ?group_unread:(Patchbay_first_class.slug -> bool) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   dispatched_effect list
@@ -306,6 +312,10 @@ val step_trigger :
     the cable for a retry. [unread_members] lists admitted Keepers whose
     declarations could not be read. They cannot receive this pass. A
     possible prior receipt from one of them also prevents a new assignment.
+    [group_unread] distinguishes a failed group scan from a missing
+    group. [owner_unread] identifies temporary access uncertainty among
+    restricted Keepers. When their recovery could fill a short quorum,
+    the source can retry. Broadcasts preserve the known destinations.
     [route_owner] waits for the named owner's missing declaration before
     falling back, unless [exclude_actor] rules that owner out. It delivers
     to the subject's owner when the owner is a

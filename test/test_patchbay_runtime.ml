@@ -2626,7 +2626,7 @@ let test_group_replay stage () =
       in
       (match stage with
        | `Queued -> ()
-       | `Unread | `Unread_declaration -> restart ()
+       | `Unread | `Unread_declaration | `Mismatched_name -> restart ()
        | `Outbox | `Ledger | `Unread_after_ledger ->
          let selection = List.hd (State.pending_selections (state ())) in
          ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path
@@ -2643,10 +2643,13 @@ let test_group_replay stage () =
              (List.length (State.transition_outbox (state ())))));
       (match stage with
        | `Queued | `Outbox | `Ledger -> ()
-       | `Unread_declaration ->
+       | `Unread_declaration | `Mismatched_name ->
          let path = Filename.concat keepers_dir (first ^ ".toml") in
          let contents = In_channel.with_open_bin path In_channel.input_all in
-         write_raw path "[keeper\n";
+         write_raw path
+           (if stage = `Mismatched_name
+            then "[keeper]\nname=\"alias-x\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n"
+            else "[keeper\n");
          Fun.protect ~finally:(fun () -> write_raw path contents) (fun () ->
            let result = replay () in
            no_second ();
@@ -2684,8 +2687,57 @@ let test_group_replay stage () =
       Alcotest.(check (list string)) "the original queue membership is unchanged"
         (match stage with
          | `Outbox | `Ledger | `Unread_after_ledger -> []
-         | `Queued | `Unread | `Unread_declaration -> [first])
+         | `Queued | `Unread | `Unread_declaration | `Mismatched_name -> [first])
         (holders ()))
+
+(* A source that writes its cursor must be able to distinguish a
+   settled shortage from an incomplete roster. Observe both sides of
+   recovery, including a second pass after the cursor moved. *)
+let test_group_outbox fault () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups = Filename.concat config_root "groups" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let group = Filename.concat groups "reviewers.toml" in
+  let member name = Filename.concat keepers (name ^ ".toml") in
+  let write_group () =
+    write_raw group "[group]\nname=\"Reviewers\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n" in
+  let declare name =
+    write_raw (member name) (Printf.sprintf
+      "[keeper]\nname=\"%s\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n" name) in
+  let port, names = match fault with
+    | `Quorum -> "quorum:2", ["rev-a"; "rev-b"]
+    | `Member | `Group | `Directory | `Keepers -> "dispatch_one", ["rev-a"] in
+  write_group ();
+  List.iter declare names;
+  write_carry_patch ~config_root ~name:"await-review"
+    [ carry_cable ~id:"c-review" ~from:"domain:tasks.out.task_submitted"
+        ~to_:("group:reviewers.in." ^ port) ];
+  let obstruct path =
+    let saved = path ^ ".saved" in
+    Unix.rename path saved;
+    write_raw path "";
+    fun () -> Unix.unlink path; Unix.rename saved path in
+  let restore = match fault with
+    | `Directory -> obstruct groups
+    | `Keepers -> obstruct keepers
+    | `Group -> write_raw group "[group\n"; write_group
+    | `Member | `Quorum -> write_raw (member "rev-a") "[keeper\n"; fun () -> declare "rev-a" in
+  let pending () =
+    Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  Fun.protect ~finally:restore (fun () ->
+    with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"worker-1" ~task_id:"await-review" ()) ());
+    Alcotest.(check bool) "the Task still owns its submission" true (pending ());
+    List.iter (fun name -> Alcotest.(check int) "no partial assignment" 0
+      (List.length (queued_events ~config name))) names);
+  with_installed_runtime ~config (fun () ->
+    Patchbay_runtime.recover_sources ~config;
+    Patchbay_runtime.recover_sources ~config);
+  Alcotest.(check bool) "the Task source advanced" false (pending ());
+  List.iter (fun name -> Alcotest.(check int) "each member holds one event" 1
+    (List.length (queued_events ~config name))) names
 
 (* A queue storage failure keeps the Task outbox row so the next recovery pass
    delivers it once the store is readable again. A single Keeper's shutdown
@@ -2934,6 +2986,18 @@ let () =
             `Quick (test_group_replay `Ledger)
         ; Alcotest.test_case "an unread declaration cannot redirect a retry to another member"
             `Quick (test_group_replay `Unread_declaration)
+        ; Alcotest.test_case "the file identity still holds the receipt after a name mismatch"
+            `Quick (test_group_replay `Mismatched_name)
+        ; Alcotest.test_case "a missing member reading keeps the submission"
+            `Quick (test_group_outbox `Member)
+        ; Alcotest.test_case "a possible quorum keeps the submission"
+            `Quick (test_group_outbox `Quorum)
+        ; Alcotest.test_case "an unread group keeps the submission"
+            `Quick (test_group_outbox `Group)
+        ; Alcotest.test_case "an unread groups directory keeps the submission"
+            `Quick (test_group_outbox `Directory)
+        ; Alcotest.test_case "an unavailable Keeper directory keeps the submission"
+            `Quick (test_group_outbox `Keepers)
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"
             `Quick (test_group_replay `Unread)
         ; Alcotest.test_case "an unread queue cannot redirect an already projected event"

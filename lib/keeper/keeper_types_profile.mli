@@ -146,6 +146,12 @@ module For_testing : sig
 end
 
 val snapshot_configured_keeper_names : keeper_profile_snapshot -> string list
+val snapshot_declarations :
+  keeper_profile_snapshot -> (string * (keeper_declaration, keeper_toml_load_error) result) list
+(** Each indexed identity once, including both refused names when a
+    file disagrees with its declaration. Use the configured names to
+    display the roster. Use this index to check an earlier identity. *)
+
 val snapshot_keeper_declaration :
   keeper_profile_snapshot -> string -> (keeper_declaration, keeper_toml_load_error) result
 val snapshot_profile_defaults :

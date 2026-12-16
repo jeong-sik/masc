@@ -203,6 +203,7 @@ let engine_runs keeper_name =
 type members_unread = {
   groups_dir : string option;
       (* Why the groups directory was not listed. *)
+  keepers_dir : string option;
   groups_read : Patchbay_first_class.slug list;
       (* The groups whose file was read. *)
   group_files : (Patchbay_first_class.slug * string) list;
@@ -217,17 +218,21 @@ let read_group_members ~owner_of ~base_path ~config_root :
     (Patchbay_first_class.slug * string list) list * members_unread =
   let scan = Keeper_group_config.scan_dir ~config_root in
   let group_table, valid_ids = group_table_of scan in
-  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let names =
-    Keeper_types_profile.snapshot_configured_keeper_names snap
-    |> List.filter (fun keeper_name -> engine_admits (owner_of keeper_name))
+  let indexed, keepers_dir =
+    match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
+    | Some snap -> Keeper_types_profile.snapshot_declarations snap, None
+    | None -> [], Some "the Keeper directory is unavailable"
+    | exception Sys_error detail -> [], Some detail
+  in
+  (* Include refused file identities. A mismatched name is not proof
+     that the former holder of this event has left the group. *)
+  let admitted =
+    List.filter (fun (name, _) -> engine_admits (owner_of name)) indexed
   in
   let by_group, declarations =
     List.fold_left
-      (fun (by_group, unread) keeper_name ->
-        match
-          Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
-        with
+      (fun (by_group, unread) (keeper_name, declaration) ->
+        match declaration with
         | Error error ->
             ( by_group,
               ( keeper_name,
@@ -250,7 +255,7 @@ let read_group_members ~owner_of ~base_path ~config_root :
             | Keeper_group_config.Invalid_group_reference _
             | Keeper_group_config.Unreadable_group _ ->
                 (by_group, unread)))
-      (StringMap.empty, []) names
+      (StringMap.empty, []) admitted
   in
   let members =
     List.map
@@ -275,6 +280,7 @@ let read_group_members ~owner_of ~base_path ~config_root :
   ( members,
     {
       groups_dir = scan.dir_error;
+      keepers_dir;
       groups_read = valid_ids;
       group_files;
       declarations = List.rev declarations;
@@ -284,38 +290,29 @@ let load_group_members ~base_path ~config_root =
   fst
     (read_group_members ~owner_of:(owner_readings ()) ~base_path ~config_root)
 
-(* Why [group_id]'s members are not known: a file that could name one did
-   not load. [None] when every such file was read. *)
-let members_unread_of (unread : members_unread) group_id =
+(* Only a failed roster scan obscures the entire group. A declaration
+   that could not be read is considered separately, after each cable's
+   exclusions. An absent group cannot acquire members from that list. *)
+let roster_error (unread : members_unread) group_id =
   match unread.groups_dir with
   | Some detail ->
       Some (Printf.sprintf "the groups directory was not listed: %s" detail)
-  | None -> (
-      match
-        List.find_opt
-          (fun (gid, (_ : string)) ->
-            Patchbay_first_class.equal_slug gid group_id)
-          unread.group_files
-      with
-      | Some ((_ : Patchbay_first_class.slug), detail) ->
-          Some (Printf.sprintf "the group's file was not read: %s" detail)
-      | None ->
-          (* A Keeper is a member only of a group whose file was read, so a
-             declaration that did not load could not have named any other. *)
-          if
-            not
-              (List.exists
-                 (Patchbay_first_class.equal_slug group_id)
-                 unread.groups_read)
-          then None
-          else (
-            match unread.declarations with
-            | (keeper_name, detail) :: (_ : (string * string) list) ->
-                Some
-                  (Printf.sprintf
-                     "the declaration of keeper %s was not read: %s"
-                     keeper_name detail)
-            | [] -> None))
+  | None ->
+      let same = Patchbay_first_class.equal_slug group_id in
+      match List.find_opt (fun (gid, _) -> same gid) unread.group_files with
+      | Some (_, detail) -> Some (Printf.sprintf "the group's file was not read: %s" detail)
+      | None -> if List.exists same unread.groups_read then unread.keepers_dir else None
+
+let members_unread_of (unread : members_unread) group_id =
+  match roster_error unread group_id with
+  | Some _ as error -> error
+  | None ->
+      if List.exists (Patchbay_first_class.equal_slug group_id) unread.groups_read then
+        match unread.declarations with
+        | (name, detail) :: _ ->
+            Some (Printf.sprintf "the declaration of keeper %s was not read: %s" name detail)
+        | [] -> None
+      else None
 
 (* The group a cable's jack belongs to, when it is a group's. *)
 let group_of_jack (jack : Patchbay_first_class.in_jack) =
@@ -685,6 +682,8 @@ let keeper_declaration ~(config : Workspace.config) keeper_name =
    or leaves a line on the passage record and lets the store move on so one
    stalled or broken target cannot block unrelated receivers behind it. *)
 type refusal =
+  | Await_members
+  | Await_owner
   | Keeper_retryable of string
       (* A Keeper queue storage or reaction-ledger read failure, unreadable
          Keeper identity check, or webhook body grant write failure. *)
@@ -695,6 +694,8 @@ type refusal =
          admitted). *)
 
 let refusal_detail = function
+  | Await_members -> "group membership is uncertain"
+  | Await_owner -> "the Keeper owner could not be read"
   | Keeper_retryable detail | Settled detail -> detail
 
 (* What executing one effect came to: every refusal explicitly classifies
@@ -709,7 +710,9 @@ let passage_outcome_of = function
   | Delivery_delivered { row_id } -> Patchbay_passage.Delivered { row_id }
   | Delivery_already_held { row_id } -> Patchbay_passage.Already_held { row_id }
   | Delivery_not_delivered reason -> Patchbay_passage.Not_delivered reason
-  | Delivery_refused refusal ->
+  | Delivery_refused Await_members -> Patchbay_passage.Not_delivered Group_members_unread
+  | Delivery_refused Await_owner -> Patchbay_passage.Not_delivered Keeper_owner_unread
+  | Delivery_refused ((Keeper_retryable _ | Settled _) as refusal) ->
       Patchbay_passage.Refused { detail = refusal_detail refusal }
 
 let settled_delivery_of_passage = function
@@ -1021,7 +1024,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         envelope
   | Patchbay_engine.Withheld_from_keeper
       { keeper_name; patch_id; cable_id; ends; wake; envelope } ->
-      let reason =
+      let decision =
         match owner_of keeper_name with
         | Runtime_account_access.Authz_uncertain ->
             Log.Keeper.warn
@@ -1029,7 +1032,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
                be read and the patch declares no operator_authority keeper=%s \
                patch=%s cable=%s event=%s"
               keeper_name patch_id cable_id envelope.event_id;
-            Patchbay_passage.Keeper_owner_unread
+            Delivery_refused Await_owner
         | Runtime_account_access.Active_person_keeper _
         | Runtime_account_access.Owner_disabled _
         | Runtime_account_access.Registered_operator_keeper
@@ -1039,11 +1042,11 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
                from patches with operator_authority keeper=%s patch=%s \
                cable=%s event=%s"
               keeper_name patch_id cable_id envelope.event_id;
-            Patchbay_passage.Operator_patch_required
+            Delivery_not_delivered Patchbay_passage.Operator_patch_required
       in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake })
-        (Delivery_not_delivered reason)
+        decision
   | Patchbay_engine.Withheld_goal_links_unread
       { patch_id; cable_id; ends; envelope } ->
       Log.Keeper.info
@@ -1053,51 +1056,34 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
         (Delivery_not_delivered Patchbay_passage.Goal_links_unread)
-  | Patchbay_engine.Withheld_delivery_unread { patch_id; cable_id; ends; envelope } ->
-      line ~patch_id ~cable_id ~ends ~envelope
-        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Delivery_refused (Keeper_retryable "a group member's prior delivery could not be read"))
-  | Patchbay_engine.Withheld_no_member { patch_id; cable_id; ends; envelope } ->
-      let reason =
-        match Option.bind (group_of_jack ends.to_end) members_unread with
-        | Some detail ->
+  | Patchbay_engine.Withheld_delivery_unread { patch_id; cable_id; ends; envelope; gap } ->
+      let refusal = match gap with
+        | Delivery_history -> Keeper_retryable "a group member's prior delivery is uncertain"
+        | Membership ->
+            let detail = Option.bind (group_of_jack ends.to_end) members_unread
+              |> Option.value ~default:"Keeper admission unknown" in
             Log.Keeper.warn
-              "patchbay_runtime: event withheld, nobody was found in the \
-               group and its members are not known patch=%s cable=%s \
-               event=%s: %s"
+              "patchbay_runtime: incomplete group patch=%s cable=%s event=%s: %s"
               patch_id cable_id envelope.event_id detail;
-            Patchbay_passage.Group_members_unread
-        | None ->
-            Log.Keeper.info
-              "patchbay_runtime: event withheld, the group has no member \
-               patch=%s cable=%s event=%s"
-              patch_id cable_id envelope.event_id;
-            Patchbay_passage.No_group_member
+            Await_members
       in
       line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end) (Delivery_refused refusal)
+  | Patchbay_engine.Withheld_no_member { patch_id; cable_id; ends; envelope } ->
+      Log.Keeper.info
+        "patchbay_runtime: event withheld, the group has no member patch=%s cable=%s event=%s"
+        patch_id cable_id envelope.event_id;
+      line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Delivery_not_delivered reason)
+        (Delivery_not_delivered Patchbay_passage.No_group_member)
   | Patchbay_engine.Withheld_quorum_short
       { patch_id; cable_id; ends; required; available; envelope } ->
-      let reason =
-        match Option.bind (group_of_jack ends.to_end) members_unread with
-        | Some detail ->
-            Log.Keeper.warn
-              "patchbay_runtime: event withheld, the quorum jack asks for %d \
-               members, %d were found and the group's members are not known \
-               patch=%s cable=%s event=%s: %s"
-              required available patch_id cable_id envelope.event_id detail;
-            Patchbay_passage.Group_members_unread
-        | None ->
-            Log.Keeper.info
-              "patchbay_runtime: event withheld, the quorum jack asks for %d \
-               members and the group has %d patch=%s cable=%s event=%s"
-              required available patch_id cable_id envelope.event_id;
-            Patchbay_passage.Quorum_short
-      in
+      Log.Keeper.info
+        "patchbay_runtime: the quorum asks for %d members and the group has %d eligible patch=%s cable=%s event=%s"
+        required available patch_id cable_id envelope.event_id;
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Delivery_not_delivered reason)
+        (Delivery_not_delivered Patchbay_passage.Quorum_short)
   | Patchbay_engine.Withheld_gate_unread { patch_id; cable_id; ends; envelope }
     ->
       Log.Keeper.info
@@ -1428,14 +1414,16 @@ type pass = {
 
 (* What the source of a kept row does with the row when a receiver refused
    its event. *)
-type on_refusal =
+module Source = Patchbay_loop_laws.Source
+
+type on_refusal = Source.policy =
   | Keep_every_refusal
       (* The source hands the row over again on any refusal, including a
          Keeper shutdown fence. For a row that is for one Keeper alone:
          nothing else waits behind it. *)
   | Keep_retryable
       (* A retryable Keeper delivery failure (queue storage or reaction-ledger
-         read failure, unreadable Keeper identity, webhook body grant write
+         read failure, uncertain membership or Keeper identity, webhook body grant write
          failure) keeps the row in its source so the next pass delivers it. A
          settled refusal (a Keeper whose shutdown holds its intake, a Keeper
          not registered for a webhook body grant, or an Add-on refresh, Add-on
@@ -1454,42 +1442,27 @@ let server_stopping =
   "the server is shutting down, so the row stays for the next start"
 
 let after_pass ~on_refusal routed =
-  let retryable, settled =
+  let report = function
+    | Delivery_refused ((Keeper_retryable _ | Await_owner | Await_members) as why) ->
+        Source.Retry why
+    | Delivery_refused (Settled _ as why) -> Source.Final why
+    | Delivery_delivered _ | Delivery_already_held _ | Delivery_not_delivered _ ->
+        Source.Clear
+  in
+  let result =
     List.fold_left
-      (fun (retryable, settled)
-           ((_ : Patchbay_engine.dispatched_effect), outcome) ->
-        match outcome with
-        | Delivery_refused (Keeper_retryable detail) ->
-            ( (match retryable with None -> Some detail | Some _ -> retryable),
-              settled )
-        | Delivery_refused (Settled detail) ->
-            ( retryable,
-              match settled with None -> Some detail | Some _ -> settled )
-        | Delivery_delivered _ | Delivery_already_held _
-        | Delivery_not_delivered _ ->
-            (retryable, settled))
-      (None, None) routed
+      (fun held ((_ : Patchbay_engine.dispatched_effect), outcome) ->
+        Source.combine held (report outcome))
+      Source.Clear routed
   in
-  let keep_for detail =
-    if Shutdown.is_shutting_down_global () then
-      Row_kept
-        (Kept_server_stopping
-           (server_stopping ^ "; a receiver refused the event: " ^ detail))
-    else
-      Row_kept (Kept_receiver_refused ("a receiver refused the event: " ^ detail))
-  in
-  match (retryable, settled, on_refusal) with
-  | Some detail, (None | Some (_ : string)), (Keep_every_refusal | Keep_retryable)
-    ->
-      keep_for detail
-  | None, Some detail, Keep_every_refusal -> keep_for detail
-  | None, Some detail, Keep_retryable ->
-      if Shutdown.is_shutting_down_global () then
-        Row_kept
-          (Kept_server_stopping
-             (server_stopping ^ "; a receiver refused the event: " ^ detail))
-      else Row_done
-  | None, None, (Keep_every_refusal | Keep_retryable) -> Row_done
+  match Source.after on_refusal Shutdown.is_shutting_down_global result with
+  | Advance -> Row_done
+  | Keep reason ->
+      Row_kept (Kept_receiver_refused
+        ("a receiver refused the event: " ^ refusal_detail reason))
+  | Stopping reason ->
+      Row_kept (Kept_server_stopping
+        (server_stopping ^ "; a receiver refused the event: " ^ refusal_detail reason))
 
 (* A routing pass for an event whose source keeps it until the pass answers
    [Ok]: the Task outbox, a webhook's store, the scheduler, a host's receipt.
@@ -1562,6 +1535,12 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~operator_patch_only:(fun keeper_name ->
             operator_patch_only (owner_of keeper_name))
           ~unread_members:(List.map fst unread.declarations)
+          ~group_unread:(fun gid -> Option.is_some (roster_error unread gid))
+          ~owner_unread:(fun name ->
+            match owner_of name with
+            | Runtime_account_access.Authz_uncertain -> true
+            | Registered_operator_keeper | Active_person_keeper _
+            | Unregistered_keeper | Owner_disabled _ -> false)
           ~prior_delivery:
             (prior_delivery ~config
                ~not_before:(Option.value happened_at ~default:now)

@@ -20,6 +20,7 @@ from panel_mix import Backchannel
 from patchbay_signal import event_id
 from shift_log import aired_dialogue, on_air_today, recent_host_lines
 from song_rotation import expand, used_in_rotation
+from store import UnreadReview
 
 if TYPE_CHECKING:
     from sqlite3 import Row
@@ -281,6 +282,49 @@ class ScriptDesk:
                 "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
+            if (replaces is None and self.store.controller_generation and self.store.mode() == PlaybackMode.LIVE
+                    and self.air.config.station.recover_unread_reviews and not self.air.config.last_error):
+                self.store.unread_reviews[row["channel"]] = UnreadReview(row["script_id"], row["revision"], delivery)
+            else:
+                self.store.unread_reviews.pop(row["channel"], None)
+
+    def _forget_unread(self, row: dict | Row) -> None:
+        entry = self.store.unread_reviews.get(row["channel"])
+        if entry and (entry.script_id, entry.revision) == (row["script_id"], row["revision"]):
+            self.store.unread_reviews.pop(row["channel"])
+
+    def _recover_review(self, channel: str, now: float) -> None:
+        """One replacement on a controller handoff, never a timer or a transport retry."""
+        entry = self.store.unread_reviews.get(channel)
+        if entry is None:
+            return
+        enabled = self.air.config.station.recover_unread_reviews and not self.air.config.last_error
+        if enabled and entry.retained_by in (None, self.store.controller_generation):
+            return
+        self.store.unread_reviews.pop(channel)
+        if (not enabled or self.store.mode() != PlaybackMode.LIVE
+                or "script_review" not in self.air.wired_outputs):
+            return
+        with self.store.transaction():
+            try:
+                row = self._pending(entry.script_id, entry.revision, State.REVIEW, now)
+            except ValueError:
+                return
+            expected = event_id(self.installation, "script_review", entry.delivery)
+            if row["review_event_id"] != expected:
+                return
+            retained = self.db.execute(
+                """SELECT 1 FROM signals WHERE id=? AND receipt_id=? AND terminal_error IS NULL
+                     AND delivered_at<=? AND created_at<=delivered_at""",
+                (entry.delivery, expected, now),
+            ).fetchone()
+            if retained:
+                self._replace_invitation(row, now, entry.delivery)
+
+    def _replace_invitation(self, row: dict, now: float, delivery: str) -> None:
+        self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery)
+        if self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now):
+            self.air._clear_host_deadlines(row["channel"])
 
     def _retire_calls(self, row: dict | Row | None, now: float) -> str | None:
         if host := self._waiting_host(row, now):
@@ -366,12 +410,8 @@ class ScriptDesk:
                     or row["review_event_id"] not in (
                         event_id(self.installation, "script_review", delivery_id), self._prior_review_event(delivery_id))):
                 raise ValueError("This review delivery is pending or has changed. Read radio_scripts again.")
-            self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery_id)
-            waiting = self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now)
-            result = self._summary(row)
-        if waiting:
-            self.air._clear_host_deadlines(row["channel"])
-        return result
+            self._replace_invitation(row, now, delivery_id)
+            return self._summary(row)
 
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (
@@ -655,6 +695,9 @@ class ScriptDesk:
                             detail["prepare_story"] = True
                 if dialogue := self._aired_dialogue(row, copy, host):
                     detail["aired_dialogue"] = dialogue
+            if grant and actor and actor != row["author"] and grant == row["review_event_id"]:
+                if history and history[0]["revision"] == row["revision"]:
+                    self._forget_unread(row)
             return detail
         if before_revision is not None:
             raise ValueError("before_revision requires script_id")
@@ -1121,6 +1164,7 @@ class ScriptDesk:
 
     def _withdraw(self, row: dict, reason: str = "withdrawn"):
         copy = row if "copy_json" in row.keys() else self._get(row["script_id"])
+        self._forget_unread(copy)
         if reply := json.loads(copy["copy_json"]).get("panel_reply"):
             self.store._withdraw_question(reply["ask_id"], reason, float(self.air.clock()))
         self.db.execute("UPDATE radio_scripts SET state=?, cancellation_reason=? WHERE script_id=?",
@@ -1251,6 +1295,7 @@ class ScriptDesk:
                     self._withdraw(row, reason)
                 for programme in {r["programme"] for r, _ in stale}:
                     self._wake_next(programme, now)
+        self._recover_review(channel, now)
         return self._waiting_host(first, now)
 
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
@@ -1518,6 +1563,7 @@ class ScriptDesk:
             if (not actor or actor == row["author"] or (source and actor == source["author"])
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
+            self._forget_unread(row)  # A decision may still be rendering across the handoff.
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None

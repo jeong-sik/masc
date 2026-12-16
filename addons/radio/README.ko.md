@@ -1827,4 +1827,14 @@ Keeper가 `radio_scripts`에서 `scope="authored"`를 보면 본인이 쓴 원�
 `radio_script_redispatch`에 현재 원고의 `script_id`, `revision`, `delivery.delivery_id`를
 보냅니다. 접수됐거나 전송이 실패한 선두 원고만 대상입니다. 원고와 선곡은 유지하고
 이전 영수증의 검수 권한을 회수합니다. 시간이 지나도 자동 재배정되지 않습니다.
+
+독립 송출기에서 `[station]`에 `recover_unread_reviews = true`를 넣으면
+MASC가 첫 요청을 접수한 뒤 다시 연결될 때 읽지 않은 검수 요청을 한 번 더 보냅니다.
+기본값은 꺼짐입니다. 현재 회차의 첫 원고가 같은 버전으로 검수를 기다리고
+`script_review`가 연결된 생방송에서만 동작합니다. 검수자가 그 버전을 열거나
+판정을 시작했다면 다시 보내지 않습니다. 작성자와 운영자의 조회, 이전 버전만
+읽은 기록은 검수로 세지 않습니다. 송출을 멈추거나 송출기를 다시 시작하면
+이 판단에 쓴 상태를 버립니다. 검수자가 이미 열었거나 새 요청에도 답이 없으면
+위의 수동 재요청을 쓰세요.
+
 [검수 설정과 이력 조회](README.md#route-broadcast-copy-through-patchbay) · [패치베이 실습](../../docs/guides/patchbay-walkthrough.md)

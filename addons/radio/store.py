@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import lru_cache
 import json
 import logging
@@ -632,6 +633,14 @@ def _signal_priority(kind: SignalKind | str) -> int:
     return 1
 
 
+@dataclass
+class UnreadReview:
+    script_id: str
+    revision: int
+    delivery: str
+    retained_by: int | None = None
+
+
 class RadioStore:
     def __init__(self, state_dir: Path):
         self.state_dir = directory(state_dir)
@@ -787,6 +796,9 @@ class RadioStore:
         # whether this worker has already warned about the original delivery.
         self._receipt_mismatches: dict[str, bool] = {}
         self.controller_generation = 0
+        # At most the initial invitation on each live channel. A fresh
+        # station cannot tell whether a previous worker showed the copy.
+        self.unread_reviews: dict[str, UnreadReview] = {}
         self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}
 
@@ -1016,6 +1028,7 @@ class RadioStore:
         with self.transaction():
             self.set_meta("mode", mode.value)
             if mode != PlaybackMode.LIVE:
+                self.unread_reviews.clear()
                 self.db.execute("DELETE FROM meta WHERE key GLOB 'mic_wait:*'")
                 # A presenter introduction, guest reply or ad cannot resume halfway through.
                 ts = time.time() if now is None else now
@@ -5417,6 +5430,9 @@ class RadioStore:
                 (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
             ).rowcount
         if settled:
+            for entry in self.unread_reviews.values():
+                if entry.delivery == signal_id:
+                    entry.retained_by = self.controller_generation
             self._receipt_mismatches.pop(signal_id, None)
             if recovering:
                 LOG.info("Patchbay confirmed a previously mismatched delivery on the original route.")

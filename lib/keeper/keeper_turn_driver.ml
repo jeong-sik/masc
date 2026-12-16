@@ -328,12 +328,14 @@ let account_request walk_owner ~runtime_id =
   | One_shot_walk -> Runtime_account_access.Operator_call
 
 (* Only an operator Keeper's own turn goes on into the spare lane. A person's
-   Keeper runs only on its owner's runtimes, a guest walk is a walk of its own
-   that records no failed attempt, and a one-shot walk belongs to no Keeper
+   Keeper runs only on its owner's runtimes, a fork walk and a guest walk are
+   walks of their own that record no failed attempt, and a one-shot walk
+   belongs to no Keeper
    (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told). *)
 let spill_of_walk_owner = function
   | Fleet_keeper_turn _ -> Runtime.Operator_keeper_spill
-  | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk ->
+  | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _)
+  | One_shot_walk ->
     Runtime.Own_assignment_only
 
 (* Why a walk reached a spare candidate, written in the one log line the walk

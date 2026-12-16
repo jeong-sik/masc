@@ -230,7 +230,8 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.store.transition_shift(first["id"], ShiftStatus.RELEASED, now=self.start + 2000)
         self.shift = open_shift(900)
         self.assertNotEqual(first["id"], self.shift["id"])
-        kept = self.piece(600)
+        question = self.question(600, state=AskState.ANSWERED, answer=608)
+        kept = self.store.get_panel_ask(question)["ask_segment_id"]
         self.assertEqual(self.store.complete_expired_shifts("cinema", self.end), 1)
         future = self.piece(2000)
         late_track = self.piece(2010, kind=SegmentKind.TRACK)
@@ -238,6 +239,11 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         lines = (await self.report("host-b"))["my_aircheck"]["lines"]
         self.assertEqual([r["voice_segment_id"] for r in lines], [kept])
         self.assertNotIn("song_started", lines[0])
+        report = await self.report()
+        self.assertEqual(report["tracks_started"], 0)
+        self.assertEqual(report["clock"]["starts"], 2)
+        self.assertEqual([r["ask_id"] for r in report["exchanges"]], [question])
+        self.assertEqual(report["exchanges"][0]["answer"], "Answer")
         for wrong in (old, future):
             self.assertEqual((await self.reflect(wrong))["code"], "stale_self_review")
         self.assertEqual((await self.reflect(kept))["reflection_revision"], 1)
@@ -374,10 +380,15 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_the_reply_crosses_the_hour_of_a_continuous_programme(self):
         self.key = programme_identity("cinema", None, self.start, self.end, "host-b", None)
+        question = self.piece(-7, text="Aired question", thread="one")
+        ask = self.store.create_panel_ask(
+            guest="guest-c", ask_segment_id=question, prompt="private prompt", now=self.start - 7,
+        )
         self.store.transition_shift(self.shift["id"], ShiftStatus.ON_AIR, now=self.start)
         self.store.record_shift_programme(self.shift["id"], self.key, self.start)
+        answer = self.piece(1, text="Answer", speaker="guest-c", guest=True, thread="one")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=answer, now=self.start + 1)
         self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
-        self.question(-7, state=AskState.ANSWERED, answer=1)
         report = await self.report()
         self.assertEqual(report["questions_started"], 0)
         self.assertEqual(report["answers_started"], 1)
@@ -578,6 +589,22 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["voice_segment_id"] for r in lines], [resumed])
         old = self.store.db.execute("SELECT ask_segment_id FROM panel_asks").fetchone()[0]
         self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+
+    async def test_return_via_commitment_refreshes_airtime_even_with_the_same_cached_key(self):
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(sid, self.key, self.start)
+        old = self.piece(5)
+        self.store.transition_shift(sid, ShiftStatus.RELEASED, now=self.start + 20)
+        self.store.transition_shift(sid, ShiftStatus.COMMITTED, now=self.start - 40)
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        resumed = self.piece(3)
+        self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
+        report = await self.report("host-b")
+        self.assertEqual([r["voice_segment_id"] for r in report["my_aircheck"]["lines"]], [resumed])
+        self.assertEqual(report["presenter_starts"], {"host-b": 1})
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+        self.assertEqual((await self.reflect(resumed))["reflection_revision"], 1)
 
     async def test_only_an_observed_interruption_ends_a_continuous_programme(self):
         old = self.store.upsert_shift(

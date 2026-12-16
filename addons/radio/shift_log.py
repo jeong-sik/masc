@@ -186,13 +186,17 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
     return {"untrusted_content": True, "lines": lines} if lines else None
 
 
-def host_aircheck(store, shift):
-    """Private part of a completed host's report, fenced by recorded airtime instead of the live cursor."""
-    observed = store.db.execute(
-        """SELECT programme_key, observed_at, after_start_seq, through_start_seq
+def _observation(store, shift):
+    return store.db.execute(
+        """SELECT seq, programme_key, observed_at, after_start_seq, through_start_seq
            FROM shift_airtime WHERE shift_id=? AND channel=?
            ORDER BY seq DESC LIMIT 1""", (shift["id"], shift["channel"]),
     ).fetchone()
+
+
+def host_aircheck(store, shift):
+    """Private part of a completed host's report, fenced by recorded airtime instead of the live cursor."""
+    observed = _observation(store, shift)
     if not observed:
         return None
     start, end = shift["slot_start"], shift["slot_end"]
@@ -394,7 +398,7 @@ def standby_history(store, offer: dict, now: float) -> dict:
     return history
 
 
-def _events(db, channel, start, end, key, after):
+def _events(db, channel, start, end, key, after, bounds):
     # The clock has a single playing item per channel. Only its last start
     # before the cut can contribute an interval carried into this slot.
     return db.execute(
@@ -416,8 +420,11 @@ def _events(db, channel, start, end, key, after):
                AND intro.kind='voice' AND intro.status='finished'
                AND NULLIF(TRIM(intro.audio_file), '') IS NOT NULL
                AND intro.programme_key=:key AND intro.started_at>:after
+               AND (:floor IS NULL OR intro.started_at<:start OR
+                    (intro.start_seq>:floor AND intro.start_seq<=:ceiling))
                AND intro.started_at < intro.ends_at AND intro.ends_at <= s.started_at
          WHERE s.channel=:channel AND s.programme_key=:key AND s.started_at < :end AND s.started_at>:after
+           AND (:floor IS NULL OR s.started_at<:start OR (s.start_seq>:floor AND s.start_seq<=:ceiling))
            AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=s.channel
                             AND c.closed_at=s.started_at AND c.segment_id=s.id)
            AND s.started_at >= COALESCE((
@@ -426,7 +433,7 @@ def _events(db, channel, start, end, key, after):
            ), :start)
            AND s.status IN ('playing', 'finished', 'skipped')
          ORDER BY s.started_at, s.rowid
-        """, {"channel": channel, "start": start, "end": end, "key": key, "after": after},
+        """, {"channel": channel, "start": start, "end": end, "key": key, "after": after, **bounds},
     )
 
 
@@ -504,7 +511,13 @@ def report(store, shift, *, offset, limit):
     channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
     # Before airtime keys were saved, only a scheduled occurrence can
     # be reconstructed from the booking itself. Never match by hour alone.
-    recorded = store.shift_programme(shift["id"])
+    observation = _observation(store, shift)
+    recorded = observation["programme_key"] if observation else None
+    start_range = None
+    if observation and observation["after_start_seq"] is not None and observation["through_start_seq"] is not None:
+        start_range = observation["after_start_seq"], observation["through_start_seq"]
+    floor, ceiling = start_range or (None, None)
+    bounds = {"floor": floor, "ceiling": ceiling}
     key = recorded or programme_identity(
         channel, shift["show_title"], start, end, shift["host"], shift["programme_booking_id"],
     )
@@ -527,20 +540,30 @@ def report(store, shift, *, offset, limit):
     # Earlier shifts and later segments both matter. A second presenter may
     # take the booth and leave within the same hour, replacing its shift row.
     after = _last_other_start(store.db, channel, start, end, key)
+    if start_range and (after >= start or store.db.execute(
+        """SELECT 1 FROM shift_airtime WHERE channel=? AND observed_at>=? AND observed_at<?
+           AND seq<? LIMIT 1""", (channel, start, end, observation["seq"]),
+    ).fetchone()):
+        # Even a silent earlier assignment broke continuity. Within this
+        # slot use playout order instead of a displaced host's clock.
+        after = math.nextafter(start, -math.inf)
     switches = [r[0] for r in store.db.execute(
         """SELECT started_at FROM segments WHERE channel=:channel AND started_at>=:start AND started_at<:end
              AND programme_key IS NOT :key
+             AND (:floor IS NULL OR (start_seq>:floor AND start_seq<=:ceiling))
            UNION ALL
            SELECT observed_at FROM shift_airtime
              WHERE channel=:channel AND observed_at>=:start AND observed_at<:end AND programme_key<>:key
-           ORDER BY 1""", {"channel": channel, "start": start, "end": end, "key": key},
+               AND (:floor IS NULL OR seq>:observation)
+           ORDER BY 1""", {"channel": channel, "start": start, "end": end, "key": key,
+                            "observation": observation["seq"] if observation else None, **bounds},
     )]
 
     def continuous(first, last):
         pos = bisect_left(switches, first)
         return first > after and (pos == len(switches) or switches[pos] > last)
 
-    for row in _events(store.db, channel, start, end, key, after):
+    for row in _events(store.db, channel, start, end, key, after, bounds):
         at = row["started_at"]
         gap(at)
         pos = bisect_left(switches, at)
@@ -568,7 +591,8 @@ def report(store, shift, *, offset, limit):
     previous = None
     if shift["host"] in host_lines:
         previous = _prior_host_line(store.db, channel, key, shift["host"], start, after)
-    rows = store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous, after_programme=after)
+    rows = store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous,
+                             after_programme=after, start_range=start_range)
     turns = [turn for row in rows if (turn := _exchange(row, host_lines, start, end, continuous))]
     turns.sort(key=lambda r: (r["asked_at"], r["ask_id"]))
     page = turns[offset:offset + limit]

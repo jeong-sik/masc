@@ -3900,8 +3900,8 @@ class RadioStore:
             )
             if status == ShiftStatus.COMPLETED:
                 self._end_shift_lines(shift_id)
-            elif status == ShiftStatus.ON_AIR and row["status"] in (ShiftStatus.RELEASED, ShiftStatus.SUPERSEDED):
-                # A resumed booking can keep the same assignment and programme IDs.
+            elif status == ShiftStatus.ON_AIR and row["status"] != ShiftStatus.ON_AIR:
+                # A return via a commitment can also reuse the cached assignment and programme IDs.
                 if key := self.shift_programme(shift_id):
                     self.record_shift_programme(shift_id, key, ts)
             updated = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
@@ -3987,11 +3987,13 @@ class RadioStore:
                 self.set_meta(f"notice_miss:{cid}", last["id"])
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
-                    previous_line: tuple[float, str] | None = None, after_programme: float | None = None) -> sqlite3.Cursor:
+                    previous_line: tuple[float, str] | None = None, after_programme: float | None = None,
+                    start_range: tuple[int, int] | None = None) -> sqlite3.Cursor:
         """Use the same question, consent and airtime checks in handovers and closed reports."""
         after, previous_id = previous_line if previous_line is not None else (start, None)
         params = {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key,
                   "after": after, "previous_id": previous_id, "first": start, "last_other": after_programme}
+        params["floor"], params["ceiling"] = start_range or (None, None)
         if airtime_key:
             # Bound the question scan by the earliest relevant response or
             # decision from a continuous programme straddling the cut.
@@ -4031,9 +4033,12 @@ class RadioStore:
                     (r.status = 'queued' AND r.started_at IS NULL
                         AND r.created_at >= :start AND r.created_at < :end)
                     OR (r.status IN ('playing', 'finished', 'skipped')
-                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end)
+                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end
+                        AND (:floor IS NULL OR r.started_at<:start OR
+                             (r.start_seq>:floor AND r.start_seq<=:ceiling)))
                 )
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
+                AND (:floor IS NULL OR q.started_at<:start OR (q.start_seq>:floor AND q.start_seq<=:ceiling))
                 AND (:key IS NULL OR q.programme_key = :key)
                 AND q.started_at >= :first AND q.started_at < :end
                 AND (:last_other IS NULL OR q.started_at>:last_other)

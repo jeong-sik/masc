@@ -13,7 +13,7 @@ const base: KeeperFork = {
   ticket: '9223372036854775807', fork_id: 'a'.repeat(64), sequence: '31', phase: 'joined',
   kind: 'thought', task_id: 'outline', installation: null, ask_id: null, station_state: null,
   result: 'proposed', held: false, created_at: 1, claim_count: 1, first_claim_at: 2,
-  last_claim_at: 2, settled_at: 5, joined_at: 6, last_handoff_error_at: null,
+  last_claim_at: 2, last_returned_at: null, settled_at: 5, joined_at: 6, last_handoff_error_at: null,
   created_to_first_claim_s: 1, last_claim_to_settlement_s: 3, handoff_s: 1,
   retained_draft_usage: { input_tokens: 0, output_tokens: null }, current_trace: true,
   observed_turns: 0, latest_opening: null,
@@ -66,6 +66,13 @@ describe('Keeper Fork evidence', () => {
       { stage: 'wait', start: 1, end: 2 }, { stage: 'retry', start: 2, end: 4 },
       { stage: 'run', start: 4, end: 5 }, { stage: 'handoff', start: 5, end: 6 },
     ])
+    const returned = { ...base, last_returned_at: 3, joined_at: null, settled_at: null, result: null,
+      sequence: null, phase: 'waiting' as const }
+    expect(spans(returned, 100)?.slice(1)).toEqual([
+      { stage: 'run', start: 2, end: 3 }, { stage: 'wait', start: 3, end: 100 },
+    ])
+    expect(spans({ ...returned, phase: 'ready', result: 'cancelled', settled_at: 11 }, 100)?.[2])
+      .toEqual({ stage: 'wait', start: 3, end: 11 })
     expect(spans({ ...base, joined_at: 4 }, 10)).toBeNull()
     expect(spans({ ...base, observed_turns: 1, latest_opening: { turn: '7', at: 5.5 } }, 10)).not.toBeNull()
   })
@@ -95,6 +102,11 @@ describe('Keeper Fork evidence', () => {
     fireEvent.click(view.getByRole('button', { name: /다음/ }))
     await view.findByRole('button', { name: /older/ })
     expect(fetcher.mock.calls[1]?.[0]).toContain(`before=${base.ticket}`)
+    act(() => observer.setObserverSseInstanceId(null))
+    act(() => observer.setObserverSseInstanceId('scope-one'))
+    expect(view.getByRole('button', { name: /older/ })).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    act(() => observer.setObserverSseInstanceId(null))
     act(() => observer.setObserverSseInstanceId('scope-two'))
     await waitFor(() => expect(view.queryByRole('button', { name: /older/ })).toBeNull())
     await view.findByRole('alert')

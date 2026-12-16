@@ -124,7 +124,12 @@ let recovered directory =
   ignore (submit db (admission "recovered"));
   let first = claim db 3. in
   ignore (change db 4. first (Writer_exited "restarted"));
+  let waiting = ok (R.dashboard ~directory ~keeper ~enrollment:(Configured 1)
+    ~before:None ~limit:1 ~view:Outstanding ~trace:None ~evidence:(fun () -> Unavailable)
+    ~now:(fun () -> 39.)) in
+  check "retry waits from the worker exit" (J.member "first_waiting_at" waiting = `Float 4.);
   let retry = claim db 40. in
+  check "new claim clears the last release" (Option.bind retry.claims (fun c -> c.returned) = None);
   let returned = change db 41. retry (Writer_exited "restarted again") in
   ignore (change db 51. returned Cancel);
   let row = inspect directory |> J.member "rows" |> J.index 0 in
@@ -132,7 +137,13 @@ let recovered directory =
   check "first reservation" (J.member "first_claim_at" row = `Float 3.);
   check "last reservation" (J.member "last_claim_at" row = `Float 40.);
   check "wait excludes recovery" (J.member "created_to_first_claim_s" row = `Float 1.);
-  check "elapsed includes time since recovery" (J.member "last_claim_to_settlement_s" row = `Float 11.)
+  check "elapsed includes time since recovery" (J.member "last_claim_to_settlement_s" row = `Float 11.);
+  let page = ok (R.dashboard ~directory ~keeper ~enrollment:(Configured 1)
+    ~before:None ~limit:1 ~view:Recent ~trace:None ~evidence:(fun () -> Unavailable)
+    ~now:(fun () -> 100.)) in
+  let row = J.index 0 (J.member "rows" page) in
+  check "cancelling a waiting retry does not extend the claim"
+    (J.member "last_returned_at" row = `Float 41.)
 ;;
 
 let broken_history directory =

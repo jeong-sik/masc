@@ -1,3 +1,4 @@
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { getObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { apiGet } from '../../core/transport'
@@ -30,6 +31,7 @@ const Fork = Schema.Struct({
   claim_count: Schema.NonNegativeInt,
   first_claim_at: Time,
   last_claim_at: Time,
+  last_returned_at: Time,
   settled_at: Time,
   joined_at: Time,
   last_handoff_error_at: Time,
@@ -95,15 +97,15 @@ export function decodeKeeperForks(raw: unknown, keeper: string, view: ForkView, 
   return report
 }
 
-export function readKeeperForks(keeper: string, view: ForkView, before: string | null, signal: AbortSignal) {
-  const instance = getObserverSseInstanceId()
+export function readKeeperForks(keeper: string, view: ForkView, before: string | null, instance: string | null, signal: AbortSignal) {
   const query = new URLSearchParams({ view })
   if (before !== null) query.set('before', before)
   return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/forks?${query}`, {
-    signal, cache: 'no-store',
+    signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     headers: instance ? { [OBSERVER_INSTANCE_HEADER]: instance } : undefined,
     decode: raw => {
-      if (getObserverSseInstanceId() !== instance) throw new Error('작업공간이 변경됐습니다.')
+      const current = getObserverSseInstanceId()
+      if (current !== null && current !== instance) throw new Error('작업공간이 변경됐습니다.')
       return decodeKeeperForks(raw, keeper, view, before)
     },
   })

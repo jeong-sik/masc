@@ -17,15 +17,24 @@ interface Props { keeper: string; ownership?: KeeperOwnership }
 
 export function KeeperForks({ keeper, ownership }: Props) {
   if (!canAdminOperatorKeeper(ownership, authSession.value)) return null
-  return html`<${Browser} key=${JSON.stringify([sessionEpoch.value, observerSseInstanceId.value, keeper])} keeper=${keeper} />`
+  return html`<${Scope} key=${JSON.stringify([sessionEpoch.value, keeper])} keeper=${keeper} />`
 }
 
-function Browser({ keeper }: { keeper: string }) {
+function Scope({ keeper }: { keeper: string }) {
+  const live = observerSseInstanceId.value
+  const [known, setKnown] = useState(live)
+  useEffect(() => { if (live !== null) setKnown(live) }, [live])
+  // A transient disconnect does not erase the instance that issued a cursor.
+  const instance = live ?? known
+  return html`<${Browser} key=${instance} instance=${instance} keeper=${keeper} />`
+}
+
+function Browser({ keeper, instance }: { keeper: string; instance: string | null }) {
   const [view, setView] = useState<ForkView>('recent')
   const [pages, setPages] = useState<string[]>([])
   const before = pages.at(-1) ?? null
   const switchTo = (next: ForkView) => { setPages([]); setView(next) }
-  return html`<${Page} key=${JSON.stringify([view, before])} keeper=${keeper} view=${view}
+  return html`<${Page} key=${JSON.stringify([view, before])} instance=${instance} keeper=${keeper} view=${view}
     before=${before} switchTo=${switchTo}
     back=${() => setPages(p => p.slice(0, -1))}
     next=${(cursor: string) => setPages(p => [...p, cursor])} />`
@@ -94,12 +103,12 @@ function Overview({ report }: { report: ForkSnapshot }) {
   </div>`
 }
 
-function Page({ keeper, view, before, switchTo, back, next }: {
-  keeper: string; view: ForkView; before: string | null
+function Page({ keeper, view, before, switchTo, back, next, instance }: {
+  keeper: string; view: ForkView; before: string | null; instance: string | null
   switchTo: (view: ForkView) => void; back: () => void; next: (cursor: string) => void
 }) {
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
-    readKeeperForks(keeper, view, before, signal), [keeper, view, before]), false, true, { retainOnError: false })
+    readKeeperForks(keeper, view, before, instance, signal), [keeper, view, before, instance]), false, true, { retainOnError: false })
   useChanges(keeper, read.refresh)
   const [choice, setChoice] = useState<string | null>(null)
   const report = read.data

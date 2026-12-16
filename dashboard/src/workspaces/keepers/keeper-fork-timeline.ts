@@ -53,7 +53,8 @@ export function spans(row: KeeperFork, now: number): Segment[] | null {
   append('wait', row.created_at, first ?? settled ?? now)
   if (last !== null && first !== null) {
     if (row.claim_count > 1) append('retry', first, last)
-    append('run', last, settled ?? now)
+    append('run', last, row.last_returned_at ?? settled ?? now)
+    if (row.last_returned_at !== null) append('wait', row.last_returned_at, settled ?? now)
   }
   if (settled !== null) append('handoff', settled, row.joined_at ?? now)
   // A parent may open before the producer sees its acknowledgment.
@@ -73,7 +74,7 @@ function Track({ row, start, end }: { row: KeeperFork; start: number; end: numbe
   if (!ranges || unit <= 0) return html`<span className="kf-clock-gap">시각 비교 불가</span>`
   const left = (at: number) => `${(at - start) * 100 / unit}%`
   return html`<span className="kf-track" aria-hidden="true">
-    ${ranges.map(s => html`<i key=${s.stage} data-stage=${s.stage}
+    ${ranges.map((s, i) => html`<i key=${`${s.stage}-${i}`} data-stage=${s.stage}
       style=${{ left: left(s.start), width: `${(s.end - s.start) * 100 / unit}%` }} />`)}
     ${row.joined_at !== null && html`<i className="kf-join" style=${{ left: left(row.joined_at) }} />`}
     ${row.latest_opening && html`<i className="kf-turn" style=${{ left: left(row.latest_opening.at) }} />`}
@@ -107,7 +108,7 @@ export function ForkTimeline({ report, selected, select }: {
       })}
     </div>
     <div className="kf-legend">
-      <span data-stage="wait">대기</span><span data-stage="run">실행</span>
+      <span data-stage="wait">대기</span><span data-stage="run">슬롯 점유</span>
       ${report.rows.some(r => r.claim_count > 1) && html`<span data-stage="retry">재시도 구간</span>`}
       <span data-stage="handoff">인계</span><span data-stage="turn">턴 입력</span>
     </div>
@@ -119,8 +120,10 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
   const usage = row.retained_draft_usage
   const joined = row.joined_at !== null
   const opening = row.latest_opening
-  const standby = report.turn_log === 'unavailable' ? '턴 로그 읽기 불가'
-    : report.turn_log === 'not_needed' ? '미정산' : '조회 범위에서 미확인'
+  const standby = row.settled_at === null ? '결과 대기'
+    : report.turn_log === 'unavailable' ? '턴 로그 읽기 불가' : '조회 범위에서 미확인'
+  const occupied = row.last_claim_at === null ? null
+    : (row.last_returned_at ?? row.settled_at ?? report.sampled_at) - row.last_claim_at
   const waiting = row.first_claim_at === null && row.settled_at === null
   const wait = waiting ? report.sampled_at - row.created_at : row.created_to_first_claim_s
   return html`<aside className="kf-detail" aria-label="선택한 분기" aria-live="polite">
@@ -131,10 +134,10 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
     <dl>
       <dt>접수</dt><dd>${showAt(row.created_at)}</dd>
       <dt>${waiting ? '현재 대기' : '첫 실행까지'}</dt><dd>${elapsed(wait)}</dd>
-      <dt>${row.claim_count > 1 ? '마지막 실행' : '실행'}</dt>
+      <dt>${row.claim_count > 1 ? '마지막 점유' : '슬롯 점유'}</dt>
       <dd>${row.claim_count === 0 ? '시작 전'
-        : `${row.claim_count}회 · ${elapsed(row.settled_at === null && row.last_claim_at !== null
-            ? report.sampled_at - row.last_claim_at : row.last_claim_to_settlement_s)}`}</dd>
+        : `${row.claim_count}회 · ${elapsed(occupied)}`}</dd>
+      ${row.last_returned_at !== null && html`<dt>재대기</dt><dd>${elapsed((row.settled_at ?? report.sampled_at) - row.last_returned_at)}</dd>`}
       <dt>결과 기록 순번</dt><dd>${row.sequence ? `#${row.sequence} · ` : ''}${work}</dd>
       ${row.station_state && html`<dt>방송국 응답</dt><dd>${stationName[row.station_state]}</dd>`}
       <dt>부모 큐</dt><dd>${joined ? showAt(row.joined_at!) : row.settled_at === null ? '결과 대기' : '도착 미확인'}</dd>

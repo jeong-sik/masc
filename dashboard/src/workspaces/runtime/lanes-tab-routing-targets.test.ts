@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bumpSessionEpoch, authSession } from '../../core/auth'
+import * as runtimeApi from '../../api/dashboard-runtime'
+import { committedRuntimeTomlConfigFixture } from '../../lib/runtime-config-receipt.test-fixture'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
@@ -12,6 +14,7 @@ import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resourceCache.clearAll()
 })
@@ -271,5 +274,77 @@ describe('LanesTab routing target candidates', () => {
     expect(view.queryByTestId('default-route-liveness-badge')).toBeNull()
     fireEvent.input(assignment, { target: { value: 'coding' } })
     expect(view.queryByTestId('assign-runtime-liveness-badge')).toBeNull()
+  })
+
+  it('cannot clear the spare while its saved value is loading or unreadable', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
+    const write = vi.spyOn(runtimeApi, 'patchRuntimeSpare')
+    let fail!: () => void
+    const pending = new Promise<void>(resolve => { fail = resolve })
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      if (isRuntimeResolvedGqlUrl(String(input))) await pending
+      return new Response('{}', { status: 503 })
+    }))
+    const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(view.getByTestId('lane-config-toggle'))
+    const input = view.getByLabelText('예비 레인 ID') as HTMLInputElement
+    const check = () => {
+      expect(input.form!.querySelector('button')!.disabled).toBe(true)
+      fireEvent.submit(input.form!)
+      expect(write).not.toHaveBeenCalled()
+    }
+    check()
+    fail()
+    await waitFor(() => expect(resourceCache.observe('runtime:resolved').value.kind).toBe('failed'))
+    check()
+  })
+
+  it('keeps a later edit across a spare save and a refused clear, then accepts an intentional clear', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
+    let saved: string | null = 'primary'
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      const body = isRuntimeResolvedGqlUrl(String(input))
+        ? runtimeResolvedGqlBody({ spare_lane: saved, lanes: [
+          { id: 'primary', declared: true, runtime_ids: [] },
+          { id: 'backup', declared: true, runtime_ids: [] },
+          { id: 'implicit', declared: false, runtime_ids: [] },
+        ] }) : {}
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    }))
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const write = vi.spyOn(runtimeApi, 'patchRuntimeSpare').mockImplementation(async (lane, options) => {
+      options?.beforeDispatch?.()
+      await pending
+      saved = lane
+      return runtimeApi.announceRuntimeTomlCommit(committedRuntimeTomlConfigFixture({
+        ok: true, path: '/cfg/runtime.toml', file_name: 'runtime.toml', source_text: '[runtime]\n',
+      }), options)
+    })
+    const view = render(html`<${LanesTab} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(view.getByTestId('lane-config-toggle'))
+    const input = view.getByLabelText('예비 레인 ID') as HTMLInputElement
+    const apply = input.form!.querySelector('button')!
+    await waitFor(() => expect(input.value).toBe('primary'))
+    expect(optionValuesOf(view.container, input)).toEqual(['primary', 'backup'])
+    fireEvent.input(input, { target: { value: 'backup' } })
+    fireEvent.click(apply)
+    expect(write.mock.calls[0]?.[0]).toBe('backup')
+    fireEvent.input(input, { target: { value: '' } })
+    finish()
+    await waitFor(() => expect(resourceCache.observe('runtime:resolved').value).toMatchObject({
+      kind: 'value', data: { spare_lane: 'backup' }, stale: false,
+    }))
+    expect(input.value).toBe('')
+    write.mockRejectedValueOnce(new runtimeApi.RuntimeTomlSaveRejected('refused'))
+    fireEvent.click(apply)
+    await waitFor(() => expect(view.container.textContent).toContain('refused'))
+    expect(input.value).toBe('')
+    fireEvent.click(apply)
+    await waitFor(() => expect(saved).toBeNull())
+    expect(write.mock.calls.map(([lane]) => lane)).toEqual(['backup', null, null])
+    expect(input.value).toBe('')
   })
 })

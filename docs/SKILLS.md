@@ -52,7 +52,13 @@ package, `evidence`를 담은 `skill_write` 행을 시도한다.
 `stale_content_revision`으로 거절하고, 현재 원문(`current_source_text`)과 그 revision을 함께
 돌려준다. 본문이 같으면 `unchanged`로 답한다. 전체 원문은 `keeper_skill`에
 `file="SKILL.md"`를 주어 읽는다. 덮어쓰기 전 본문은 `.masc/skill-history/<revision>.md`에
-남고, 감사 행의 `previous_revision`과 Board 영수증이 그 파일을 가리킨다. 권한의 근거는
+남고, 감사 행의 `previous_revision`과 Board 영수증이 그 파일을 가리킨다. 쓰기 결과를 알 수
+없을 때(`write_outcome_unknown`)도 같은 파일을 `previous_body_path`로 돌려주고 Board
+영수증을 남긴다. 그때는 파일이 옛 본문일 수도, 새 본문일 수도 있어 그 사본이 옛 본문의
+유일한 기록일 수 있다. 파일이 게시된 카탈로그 밖에서 바뀌었거나 앞선 쓰기가 게시되지
+않았으면 `stale_content_revision` 거절에 현재 원문이 없고, `keeper_skill`로 다시 읽어도
+파일과 맞는 revision이 나오지 않는다. 이때는 같은 요청을 되풀이하지 말고 운영자에게
+다시 게시해 달라고 알린다. 한 번에 읽은 본문과 revision만 짝지어 보낸다. 권한의 근거는
 [RFC](rfc/RFC-a-keeper-corrects-the-skill-it-can-publish.md)에 있다.
 
 실행 기록에서 후보를 찾고 검증해 발행하는

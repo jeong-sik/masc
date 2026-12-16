@@ -94,12 +94,19 @@ type refusal_cause =
           succeed. *)
   | Reference_stale
       (** The content revision the Keeper named is no longer the file's
-          revision, or the reference no longer resolves. Nothing was written;
-          the Keeper reads the Skill again and redoes the edit. *)
+          revision, or the reference no longer resolves. Nothing was written.
+          When [current] is set the Keeper redoes the edit on that text. When
+          it is not, the file changed outside the published catalog (or an
+          earlier write was not published), so a fresh read returns the
+          catalog's revision, which the file no longer matches; reading again
+          does not clear it and the operator has to republish. *)
   | Source_unavailable
       (** The workspace, catalog snapshot, or the source is not ready, or the
           source is read-only. Nothing was written. *)
   | Write_outcome_unknown
+      (** The write began and its result is not known: the file may hold the
+          old text, the new text, or neither. This is the only refusal after
+          which the file can have changed. *)
 
 type error =
   | Not_installed
@@ -109,6 +116,11 @@ type error =
       ; cause : refusal_cause
       ; audit : audit_observation option
       ; current : current_document option
+      ; previous : previous_body option
+        (** The text this request would have replaced, when it was kept before
+            the write began. Set on {!Write_outcome_unknown}: the write may
+            have committed, so this file is the only record of the old text.
+            [None] for every refusal made before a copy was taken. *)
       }
 
 (** A refused edit never reaches the hook. *)

@@ -10,6 +10,7 @@ val cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause
 val refusal_of_editor_error :
   ?audit:Workspace_skill_publish.audit_observation ->
   ?current:Update.current_document ->
+  ?previous:Update.previous_body ->
   Server_skill_editor.error ->
   Update.error
 

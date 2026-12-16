@@ -12,7 +12,7 @@ import json
 from editorial import desk_binding
 from inputs import Refusal, fields
 from models import (AIR_TICK_SECONDS, PlaybackMode, SegmentKind, SignalKind, SlotFormat,
-                    TrackSource, identity, plain, slug)
+                    TrackSource, identity, plain, slug, token)
 
 
 class Reason(StrEnum):
@@ -111,6 +111,27 @@ def _recording(air, assignment, track_id, now):
     return {k: track[k] for k in ("id", "source", "artist", "title", "seconds")}
 
 
+def _latest_request(air, assignment):
+    # A previous curator's row can be newer than this edition's restored
+    # invitation. A pending replacement must still cover its own predecessor.
+    return air.store.db.execute(
+        """SELECT id, delivered_at, receipt_id, terminal_error, json_extract(payload_json,'$.replaces') AS replaces
+           FROM signals WHERE coalesce_key=? AND binding=? AND kind=?
+             AND json_extract(payload_json,'$.edition')=? AND json_extract(payload_json,'$.recipient')=?
+           ORDER BY rowid DESC LIMIT 1""",
+        (f"{Reason.NEEDED}:{assignment.channel}", assignment.desk, SignalKind.NEWSROOM_BRIEF,
+         assignment.edition, assignment.curator),
+    ).fetchone()
+
+
+def _retained_request(air, assignment):
+    row = _latest_request(air, assignment)
+    if (not row or not row["receipt_id"] or row["receipt_id"] == "superseded"
+            or row["delivered_at"] is None or row["terminal_error"]):
+        return None
+    return {"delivery_id": row["id"], "retained_at": row["delivered_at"]}
+
+
 def _valid(air, assignment, offer, now):
     song = offer["recording"]
     return song == _recording(air, assignment, song["id"], now)
@@ -129,8 +150,11 @@ def view(air, ch, now, plan, actor, *, panel_return=False):
         return None
     if offer and not _valid(air, assignment, offer, now):
         return None
-    return {"edition": assignment.edition, "curator": assignment.curator, "host": assignment.host,
-            "mic_ready": assignment.mic_ready, "deadline": assignment.deadline, "offer": offer}
+    result = {"edition": assignment.edition, "curator": assignment.curator, "host": assignment.host,
+              "mic_ready": assignment.mic_ready, "deadline": assignment.deadline, "offer": offer}
+    if actor is None and not offer and (request := _retained_request(air, assignment)):
+        result["retained_request"] = request
+    return result
 
 
 def has_proposal(air, ch, host, now):
@@ -141,18 +165,41 @@ def has_proposal(air, ch, host, now):
     ).fetchone() is not None
 
 
-def _notify(air, assignment, reason, now):
+def _notify(air, assignment, reason, now, *, replaces=None):
     desk = reason == Reason.NEEDED
     if not desk and not assignment.mic_ready:
         return
     key = f"{reason}:{assignment.channel}"
+    delivery = f"{key}:{assignment.edition}"
+    payload = {"source": "music", "reason": reason, "edition": assignment.edition,
+               "channel": assignment.channel, "recipient": assignment.curator if desk else assignment.host,
+               "tools": ["radio_status", "radio_search", "radio_newsroom" if desk else "radio_speak"]}
+    if replaces:
+        delivery += f":reissue:{replaces}"
+        payload["replaces"] = replaces  # Outbox only. The public envelope stays the same.
     return air.store.enqueue_signal(
-        binding=assignment.desk if desk else assignment.mic, kind=SignalKind.NEWSROOM_BRIEF,
-        payload={"source": "music", "reason": reason, "edition": assignment.edition,
-                 "channel": assignment.channel, "recipient": assignment.curator if desk else assignment.host,
-                 "tools": ["radio_status", "radio_search", "radio_newsroom" if desk else "radio_speak"]},
-        dedup_key=f"{key}:{assignment.edition}", coalesce_key=key, restore_superseded=True, now=now,
+        binding=assignment.desk if desk else assignment.mic, kind=SignalKind.NEWSROOM_BRIEF, payload=payload,
+        dedup_key=delivery, coalesce_key=key, restore_superseded=True, now=now,
     )
+
+
+def redispatch_reserve(air, args, mark_effect):
+    """Replace a retained desk invitation on explicit operator request."""
+    fields(args, ("action", "channel_id", "delivery_id"))
+    ch = air.config.station.channel(slug(args["channel_id"], "channel"))
+    delivery = token(args["delivery_id"])
+    with air.store.transaction():
+        now = float(air.clock())
+        assignment = _assignment(air, ch, now, air.reserve._read_policy())
+        if not assignment or _saved(air, assignment.edition):
+            raise Refusal("reserve_changed", "No open request for this channel")
+        prior = _retained_request(air, assignment)
+        if not prior or prior["delivery_id"] != delivery:
+            raise Refusal("reserve_changed", "Read the current retained request in radio_status")
+        mark_effect()
+        replacement = _notify(air, assignment, Reason.NEEDED, now, replaces=delivery)
+        return {"channel": ch.id, "edition": assignment.edition, "curator": assignment.curator,
+                "delivery_id": replacement, "queued": True}
 
 
 def request(air, ch, now, plan):
@@ -160,7 +207,11 @@ def request(air, ch, now, plan):
     if assignment:
         offer = _saved(air, assignment.edition)
         if not offer:
-            _notify(air, assignment, Reason.NEEDED, now)
+            # A listener request may displace a reissue before delivery.
+            # Resume that same delivery when the floor opens again.
+            latest = _latest_request(air, assignment)
+            if not latest or latest["terminal_error"] == "superseded":
+                _notify(air, assignment, Reason.NEEDED, now, replaces=latest["replaces"] if latest else None)
         elif _valid(air, assignment, offer, now):
             _notify(air, assignment, Reason.OFFER, now)
 

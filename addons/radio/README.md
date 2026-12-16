@@ -1448,6 +1448,16 @@ for the same recording and adds new matches. The desk checks reviewer
 independence again after synthesis, before committing the queue. A clock
 correction cannot bring an earlier song's offer back.
 
+Patchbay can retain the request even if the curator's provider then fails.
+After confirming the failed turn, an operator can run `scripts/radio-ctl.py`
+with `editorial --channel main` and copy `channel.reserve_request.delivery_id`.
+Use the same installation and channel with
+`redispatch-reserve --channel main --delivery-id <delivery-id>`.
+Only the current retained request without an offer can be replaced.
+This queues a fresh Patchbay delivery to the same desk for the same edition.
+The old ID cannot trigger another delivery. Check the new receipt and the
+curator's own response separately. Silence alone is not a failure.
+
 Include `{artist}` and `{title}` in every template. Optional `{month}` and
 `{day}` refer to the past airing. The optional `credits` object maps a
 catalog track ID to `{"match":"Artist - Title","artist":"Spoken artist","title":"Spoken title","note":"Listen for the bass."}`.

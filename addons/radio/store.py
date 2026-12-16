@@ -5471,7 +5471,7 @@ class RadioStore:
             terminal_error='primary_returned' AND kind IN (?, ?)
             AND {_RESUMABLE_BREAK_SQL})
             OR (terminal_error='superseded' AND (
-                kind=? OR (kind=? AND json_extract(payload_json,'$.reason')='music_research'))))
+                kind=? OR (kind=? AND json_extract(payload_json,'$.reason') IN ('music_research','reserve_needed')))))
     """
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float, *, current=None):

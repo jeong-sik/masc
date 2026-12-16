@@ -434,7 +434,6 @@ val replay_transition_outbox_entry : outbox_entry -> t -> (t, string) result
 (** Replay one current source-bearing committed transition. *)
 
 (** Shared immutable admission invariants used by the wire boundary. *)
-val transition_ref : transition -> string
 val durable_transition_id : durable_disposition -> string
 val durable_operation_id : durable_disposition -> string
 val disposition_operation_id : transition -> string

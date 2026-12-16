@@ -5,13 +5,13 @@ let digest fields =
   |> Agent_core_sha256.to_hex
 ;;
 
-let cancellation ~source_ref ~source_incarnation ~operator_operation_id ~reason =
+let cancellation (request : (string, int64) Keeper_compact_cancellation_laws.request) =
   digest
     [ "kind", `String "cancel"
-    ; "source_ref", `String source_ref
-    ; "source_incarnation", `Intlit (Int64.to_string source_incarnation)
-    ; "operator_operation_id", `String operator_operation_id
-    ; "reason", `String reason
+    ; "source_ref", `String request.source
+    ; "source_incarnation", `Intlit (Int64.to_string request.incarnation)
+    ; "operator_operation_id", `String request.operation
+    ; "reason", `String request.reason
     ]
 ;;
 

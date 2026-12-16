@@ -6,9 +6,7 @@ val terminal :
   source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->
   terminal_kind -> string
 
-val cancellation :
-  source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->
-  reason:string -> string
+val cancellation : (string, int64) Keeper_compact_cancellation_laws.request -> string
 
 val transfer :
   source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->

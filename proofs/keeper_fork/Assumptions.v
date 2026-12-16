@@ -146,3 +146,8 @@ Print Assumptions retired_wait_cannot_block.
 Print Assumptions older_unknown_holds.
 Print Assumptions retirement_wake.
 Print Assumptions unreadable_reobserved.
+Print Assumptions handoff_capacity_positive.
+Print Assumptions handoff_limit_live.
+Print Assumptions one_followup.
+Print Assumptions coalesce_release.
+Print Assumptions quiet_after_followup.

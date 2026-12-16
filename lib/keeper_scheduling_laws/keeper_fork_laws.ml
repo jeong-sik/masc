@@ -740,3 +740,30 @@ let writer_left_room s next =
 
 let retry_observation missing due changed ready =
   (||) ((||) ((||) missing due) changed) ready
+
+(** val handoff_capacity : int -> int **)
+
+let handoff_capacity slots =
+  (fun z s n -> if n = 0 then z () else s (n - 1))
+    (fun _ -> Stdlib.Int.succ 0)
+    (fun _ -> slots)
+    slots
+
+type release_state =
+| Dormant
+| Notifying
+| Notify_again
+
+(** val signal_release : release_state -> release_state **)
+
+let signal_release = function
+| Dormant -> Notifying
+| Notifying -> Notify_again
+| Notify_again -> Notify_again
+
+(** val finish_release : release_state -> release_state **)
+
+let finish_release = function
+| Dormant -> Dormant
+| Notifying -> Dormant
+| Notify_again -> Notifying

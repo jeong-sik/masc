@@ -101,9 +101,8 @@ let turn_success_of_stop_reason ~meta = function
    member is the last in the wake's order, which is intake's selection order
    over the queue's urgency-stable order rather than arrival order. The
    members agree on the conversation, so the choice decides only the
-   per-message stamps a reply inherits: Discord's [reply_to_message_id],
-   which no sender reads, and Slack's [thread_ts], which
-   [Keeper_surface_post] threads under. *)
+   per-message stamps a reply inherits. All Slack members already agree
+   on the workspace, channel, DM binding and thread root. *)
 let continuation_channel_of_wake = function
   | Keeper_registry.Woken (_ :: _ as payloads) ->
     let routable payload =

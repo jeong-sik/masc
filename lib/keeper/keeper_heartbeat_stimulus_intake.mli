@@ -270,7 +270,11 @@ val reconcile_spent_selection
     exact reply route, preserving thread and reply-message coordinates.
     Admission follows durable queue order, including urgency ordering and
     checkpoint rotation, so batch composition is deterministic and can depend
-    on that order. General sources may join connector attention under the
+    on that order. A Slack thread takes only its own inputs. Its approvals
+    have a separate exact-route partition. When reactions are disabled, ready
+    scheduled requests precede an exclusive Slack or fork turn. With both
+    reactions and spontaneous work disabled, carry also precedes it.
+    General sources may join other connector attention under the
     existing continuation rule: a default reply route exists only when every
     admitted member has a routable channel in the same conversation. It uses
     the last member's route in intake order; a channel-less general source

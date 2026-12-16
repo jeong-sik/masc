@@ -1909,8 +1909,13 @@ class AirEngine:
         if seg["status"] == SegmentStatus.QUEUED:
             if seg["created_at"] < self.store.queue_cutoff(now) or not self.scripts.can_queue(seg["id"], now):
                 return False
-            if seg["thread_id"] and not self.store.panel_context_current(seg["id"], now):
-                return False
+            if seg["thread_id"]:
+                if not self.store.panel_context_current(seg["id"], now):
+                    return False
+                show = ch.current_show(now, self.config.station.tz())[0]
+                if (show and show.review_panel_sources
+                        and self.scripts.uncited_opening_waits(ch.id, seg["thread_id"])):
+                    return False
         if not seg["is_panel"] and not seg["thread_id"]:
             if seg["speaker"] not in (None, "station") and self.store.is_relief_segment(seg["id"]):
                 st = self.config.station
@@ -4362,7 +4367,7 @@ class AirEngine:
             show = current.current_show(at, station.tz())[0]
             opener = clean_guest and not thread_id and show and show.review_panel_sources
             if approval is None and opener and report is None:
-                raise ValueError("This programme opens a panel with a checked report. Read radio_newsroom headlines. "
+                raise ValueError("This programme opens a panel with a checked report. Check radio_newsroom leads. "
                                  "Supply panel_report with publisher, published_on (YYYY-MM-DD), url and fact.")
             if report is not None and not opener:
                 raise ValueError("Use panel_report only on a new question in a show with review_panel_sources")

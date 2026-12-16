@@ -243,7 +243,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 0건이어도 받은 검수 요청이 남아 있을 수 있습니다. 이 목록을 열었다면 해당 알림으로 돌아가세요.
 
 `channel.show.review_panel_sources`가 켜진 방송에서는 새 안건마다 직접 확인한 보도로 시작합니다.
-제작진과 진행자는 `radio_newsroom(action="headlines", channel=...)`에서 분야별 후보를 비교하고
+제작진과 진행자는 `radio_newsroom(action="leads", channel=...)` 또는 지원하는 경우 `headlines`에서 후보를 비교하고
 원문과 당사자 발언을 확인합니다. 날짜·매체·사실과 쟁점을 방송용 말로 소개하세요.
 첫 `radio_speak`에 `ask_guest`와 `panel_report`를 함께 보냅니다. `publisher`는 매체,
 `published_on`은 현지 발행일(YYYY-MM-DD), `url`은 공개 HTTPS 원문, `fact`는 확인한 사실입니다.

@@ -394,16 +394,27 @@ class ScriptDesk:
             self.air._clear_host_deadlines(row["channel"])
         return result
 
+    def _opening_report(self, channel: str, thread: str):
+        # An ad lib has an invitation but no script. Include it when rechecking
+        # an unheard opening after the station enables source review.
+        return self.db.execute(
+            """SELECT q.started_at, json_extract(v.copy_json, '$.panel_report') AS report
+                 FROM panel_asks a JOIN segments q ON q.id=a.ask_segment_id
+                 LEFT JOIN radio_scripts s ON s.voice_segment_id=q.id AND s.channel=a.channel
+                 LEFT JOIN radio_script_versions v
+                   ON v.script_id=s.script_id AND v.revision=s.revision AND v.decision=?
+                WHERE a.channel=? AND a.thread_id=? AND a.turn_index=1""",
+            (Verdict.APPROVE, channel, thread),
+        ).fetchone()
+
     def thread_report(self, channel: str, thread: str) -> dict | None:
         """Only the citation on the approved opening, independent of later brief edits."""
-        row = self.db.execute(
-            """SELECT json_extract(v.copy_json, '$.panel_report') FROM panel_asks a
-                 JOIN radio_scripts s ON s.voice_segment_id=a.ask_segment_id AND s.channel=a.channel
-                 JOIN radio_script_versions v USING(script_id,revision)
-                WHERE a.channel=? AND a.thread_id=? AND a.turn_index=1 AND v.decision=?""",
-            (channel, thread, Verdict.APPROVE),
-        ).fetchone()
-        return json.loads(row[0]) if row and row[0] else None
+        row = self._opening_report(channel, thread)
+        return json.loads(row["report"]) if row and row["report"] else None
+
+    def uncited_opening_waits(self, channel: str, thread: str) -> bool:
+        row = self._opening_report(channel, thread)
+        return bool(row and row["started_at"] is None and not row["report"])
 
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (

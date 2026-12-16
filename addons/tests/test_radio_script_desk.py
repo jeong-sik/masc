@@ -4911,6 +4911,57 @@ frequency = "FM 98.7"
         invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.assertNotIn("panel_report", invitation)
 
+    async def test_panel_report_rule_change_retires_an_unheard_ad_lib(self):
+        song = await self.intro_and_song()
+        ask = await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib",
+                              text="어떤 영화가 생각나세요?", ask_guest="guest-c")
+        self.current_affairs()
+        self.now = song["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(ask["voice_segment"]["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+
+    async def test_panel_report_rule_change_covers_an_early_answer(self):
+        self.air.prepare_panel = True
+        song = await self.intro_and_song()
+        ask = await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib",
+                              text="어떤 영화가 생각나세요?", ask_guest="guest-c")
+        q, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        answer = await self.call("guest-c", "radio_panel_reply", ask_id=q["ask_id"],
+                                 decision="accept", text="지난주 본 영화요.", consent=True)
+        follow = await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib",
+                                 text="어떤 장면이 기억나세요?", ask_guest="guest-c",
+                                 thread_id=q["thread_id"], track_id=self._second_cinema_song())
+        second, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotEqual(q["ask_id"], second["ask_id"])
+        self.current_affairs()
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        self.now = song["ends_at"]
+        await self.air.tick()
+        for turn in (ask["voice_segment"], answer["segment"], follow["voice_segment"], follow["track_segment"]):
+            self.assertEqual(self.store.get_segment(turn["id"])["status"], SegmentStatus.CANCELLED)
+
+    async def test_panel_report_ok_when_invitation_waits_until_playout(self):
+        self.air.prepare_panel = False
+        song = await self.intro_and_song()
+        speech = self.current_affairs()
+        ref = await self.draft(track_id=None, **speech)
+        await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback="Confirmed the delay.")
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        self.now = song["ends_at"]
+        await self.air.tick()
+        invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(invitation["panel_report"]["url"], speech["panel_report"]["url"])
+
+    async def test_panel_report_rule_change_keeps_an_already_audible_opening(self):
+        ask = await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="ad_lib",
+                              text="어떤 영화가 생각나세요?", ask_guest="guest-c")
+        self.current_affairs()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], ask["voice_segment"]["id"])
+        invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(invitation["ask_id"], ask["panel_ask"]["ask_id"])
+
     async def test_panel_report_schedule_round_trip_and_policy_change(self):
         ref = await self.draft(track_id=None, text="어디까지 이야기했죠?", ask_guest="guest-c")
         self.current_affairs()

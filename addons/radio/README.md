@@ -2584,7 +2584,8 @@ Change it between programmes because a policy change retires pending drafts.
    `verified_source=true` and `feedback` about the evidence. Ask for
    `revise` if the claim is unsupported. The author can correct just the
    reference in `radio_script_revise` with fresh consent or omit it to
-   preserve it. Approval records the reviewer's check. Metadata validation
+   preserve it. Dropping the invitation keeps the source check on the
+   revised story. Approval records the reviewer's check. Metadata validation
    alone cannot establish whether a claim is true.
 3. The invited guest sees that approved citation as untrusted material in
    `radio_inbox.questions[].panel_report`. Follow the answer using the

@@ -132,6 +132,51 @@ let reverse ~base_path ~open_db ~child:_ =
   check "producer recorded both queue acknowledgements" (stored (S.pending db) = [])
 ;;
 
+let restored_context ~base_path:_ ~open_db ~child:_ =
+  let db = open_db () in
+  let submit ?(parent="turn-4") ?(owner=keeper) ?(life=trace) ?(task="outline")
+      ?(target=Some (channel "one")) call =
+    let source = F.Thought {turn=parent;call;resource=None;channel=Option.map C.to_yojson target} in
+    let input = { (request call) with parent; keeper=owner;trace=life;source;task=Some task } in
+    ignore (stored (S.submit db ~now:1. input));
+    let running = Option.get (stored (S.claim db ~keeper:owner ~trace:life ~slots:3 ~now:2.)) in
+    check "claimed the requested occurrence" (running.id = F.id input);
+    running in
+  let finish ?(answer=true) (r:S.row) =
+    let result = if answer then S.Propose {text=r.id;runtime="test";input_tokens=None;output_tokens=None}
+      else S.Refused "not an answer" in
+    let ready = stored (S.change db ~now:3. r result) in
+    stored (S.change db ~now:4. ready (Acknowledge (Option.get (S.receipt ready)))) in
+  let receive (r:S.row) =
+    let current = load (open_db ()) r.id in
+    let receipt = Option.get (S.receipt current) in
+    let stimulus = require (Join.stimulus current ~receipt) in
+    let completion = Option.get (Q.fork_completion stimulus) in
+    require (Join.restore current ~keeper ~trace ~post_id:stimulus.post_id
+               ~basis:(Some "episode-2") completion) in
+  let slow = submit "slow" in
+  let fast = finish (submit "fast") in
+  let prior = finish (submit "third") in
+  ignore (finish (submit ~target:(Some (channel "other")) "another-thread"));
+  ignore (finish (submit ~parent:"other-turn" "another-turn"));
+  ignore (finish (submit ~owner:"other" "another-keeper"));
+  ignore (finish (submit ~life:"other" "another-life"));
+  ignore (finish (submit ~target:None "private"));
+  ignore (finish ~answer:false (submit "failed"));
+  let last = finish slow in
+  ignore (finish (submit "future"));
+  let previous r = J.member "previous_proposal" (receive r) in
+  check "cannot read a future sibling" (previous fast = `Null);
+  check "settlement sequence, not admission order" (J.member "fork_id" (previous prior) = `String fast.id);
+  let known = previous last in
+  check "latest verified sibling after reopen" (J.member "fork_id" known = `String prior.id);
+  check "the actual earlier result reaches the current pocket"
+    (J.member "result" known |> J.member "answer" |> J.member "text" = `String prior.id);
+  check "no transitive nesting, original context or persona"
+    (List.for_all (fun key -> J.member key known = `Null) ["previous_proposal";"context";"persona"]);
+  check "old work stays historical" (J.member "basis" known = `String "historical")
+;;
+
 let late_confirmation ~base_path ~open_db ~child:_ =
   let db = open_db () in
   let guest = { (request "episode") with
@@ -349,7 +394,8 @@ let () = match Array.to_list Sys.argv with
 | _ ->
   let case name f = Alcotest.test_case name `Quick (with_workspace f) in
   Alcotest.run "keeper fork timeline"
-    ["parent", [case "independent admission before earlier sibling" reverse;
+    ["parent", [case "restore one earlier sibling on the original route" restored_context;
+                case "independent admission before earlier sibling" reverse;
                 case "late confirmation after outbox retirement" late_confirmation;
                 case "producer restart with pending parent" (lost_ack ~consumed:false);
                 case "producer restart after consumption" (lost_ack ~consumed:true)]]

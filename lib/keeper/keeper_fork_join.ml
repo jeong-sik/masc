@@ -39,3 +39,46 @@ let pocket row ~keeper ~trace ~post_id ~basis c =
     Ok (Keeper_fork.pocket row.input ~sequence ~basis result)
   | None, _ | Some _, None -> Error "unsettled fork"
 ;;
+
+let same_audience (a:Keeper_fork.input) (b:Keeper_fork.input) =
+  String.equal a.keeper b.keeper && String.equal a.trace b.trace
+  && String.equal a.parent b.parent &&
+  match a.source,b.source with
+  | Thought {channel=None;_}, Thought {channel=None;_} -> true
+  | Thought {channel=Some _;_}, Thought {channel=Some _;_} ->
+    (match channel a,channel b with
+     | Ok left,Ok right -> Channel.same_route left right
+     | Error _,_ | _,Error _ -> false)
+  | (Thought _ | Panel _ | Panel_delivery _), (Thought _ | Panel _ | Panel_delivery _) -> false
+;;
+
+let previous (row:Store.row) ~position ~basis =
+  let* family = Store.family row |> Result.map_error Store.describe in
+  let latest best (peer:Store.row) =
+    match peer.settled with
+    | Some (prior, _) when Keeper_fork_laws.recallable same_audience
+        (fun x y -> Int64.compare x y < 0) (Fun.const false)
+        Private row.input peer.input position prior peer.phase ->
+      (match best with
+       | Some (seen,_) when seen >= prior -> best
+       | Some _ | None -> Some (prior,peer))
+    | Some _ | None -> best in
+  match List.fold_left latest None family with
+  | None -> Ok None
+  | Some (sequence,peer) ->
+    let* result = Keeper_fork_laws.settled peer.phase
+      |> Option.to_result ~none:"missing sibling result" in
+    Ok (Some (Keeper_fork.pocket peer.input ~sequence ~basis result))
+;;
+
+let restore (row:Store.row) ~keeper ~trace ~post_id ~basis c =
+  let* current = pocket row ~keeper ~trace ~post_id ~basis c in
+  match row.input.source,row.settled,current with
+  | Thought _,Some (position,_),`Assoc fields ->
+    let* previous = previous row ~position ~basis in
+    (match previous with
+     | None -> Ok current
+     | Some prior -> Ok (`Assoc (fields @ ["previous_proposal", prior])))
+  | (Panel _ | Panel_delivery _),_,_ -> Ok current
+  | Thought _,_,_ -> Error "invalid thought settlement"
+;;

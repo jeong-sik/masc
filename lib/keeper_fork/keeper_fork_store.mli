@@ -58,6 +58,11 @@ val pending_for : t -> keeper:string -> (row list, error) result
 
 val pending : t -> (row list, error) result
 (** Unfinished rows and unresolved effects, in ticket order. *)
+val family : row -> (row list, error) result
+(** Replay only this owner's immutable trace and parent, in ticket order.
+    A storage key narrows the search. A reader still has to check the
+    original audience, settlement clock and result kind before disclosure. *)
+
 val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result
 (** Newest tickets first. [before] is an exclusive ticket cursor. *)
 

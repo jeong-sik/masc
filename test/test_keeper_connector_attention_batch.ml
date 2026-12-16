@@ -594,7 +594,17 @@ let test_fork_delivery_protects_one_source () =
           match intake.pending_board_events with
           | [{preview=Some pocket; _}] ->
             check bool "no private input" false (contains ~needle:"private" pocket);
-            check bool "one result" true (contains ~needle:"historical" pocket)
+            check bool "one result" true (contains ~needle:"historical" pocket);
+            let open Yojson.Safe.Util in
+            let previous = Yojson.Safe.from_string pocket |> member "previous_proposal" in
+            if expected.post_id = a2.post_id then (
+              let prior = Option.get (Q.fork_completion a1) in
+              check string "the consumed proposal is available in its original thread"
+                prior.fk_id (previous |> member "fork_id" |> to_string);
+              check string "the actual answer survives the next intake"
+                "a1" (previous |> member "result" |> member "answer" |> member "text" |> to_string))
+            else if expected.post_id = b1.post_id || expected.post_id = a1.post_id then
+              check bool "no previous proposal from a different route" true (previous = `Null)
           | _ -> fail "expected one pocket");
         List.iter (fun selection ->
           Keeper_registry_event_queue.terminalize_pending_turn_completed_result

@@ -357,6 +357,15 @@ let check_schema db =
     Ok ()
 ;;
 
+(* [input_to_json] fixes the positions of trace and parent. The derived
+   index carries no prompt or answer, and an existing v1 journal needs no
+   event rewrite. Read-only inspection never attempts to install it. *)
+let family_index = {|
+  CREATE INDEX IF NOT EXISTS fork_family ON forks
+    (keeper,json_extract(input,'$[1]'),json_extract(input,'$[2]'),ticket)
+    WHERE json_valid(input)
+|}
+
 let open_store ~directory =
   guard (fun () ->
     let path = store_path directory in
@@ -366,6 +375,7 @@ let open_store ~directory =
     let t = { path; device = stat.st_dev; inode = stat.st_ino } in
     use t ~write:true (fun db ->
       let* () = check_schema db in
+      let* () = exec db family_index in
       Ok t))
 ;;
 
@@ -485,6 +495,16 @@ let owners t =
 let partition t db ~keeper =
   let* () = active db ~keeper () in
   select t db "WHERE f.pending=1 AND f.keeper=? ORDER BY f.ticket" [Data.TEXT keeper]
+;;
+
+let family (row:row) =
+  let i = row.input in
+  read row.database (fun db ->
+    select row.database db {|
+      WHERE json_valid(f.input) AND f.keeper=? AND json_extract(f.input,'$[1]')=?
+        AND json_extract(f.input,'$[2]')=? AND f.ticket<>?
+      ORDER BY f.ticket
+    |} Data.[TEXT i.keeper; TEXT i.trace; TEXT i.parent; INT row.ticket])
 ;;
 
 let pending_for t ~keeper = read t (fun db -> partition t db ~keeper)

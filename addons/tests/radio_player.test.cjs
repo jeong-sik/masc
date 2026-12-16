@@ -11071,7 +11071,7 @@ test("a report player belongs to the first live song even if another sync arrive
 });
 
 test("a confirmed stall after the report can reopen the recording once at the live position", async t => {
-  for (const outcome of ["stall", "resume", "pause", "stop"]) {
+  for (const outcome of ["stall", "late end", "resume", "pause", "stop", "playing", "progress", "ended", "other"]) {
     const r = timedVideoView(t);
     const card = track("song", onScreenSong());
     let at = 2, state = 1, reads = 0, taken = false;
@@ -11091,24 +11091,62 @@ test("a confirmed stall after the report can reopen the recording once at the li
     change(1);
     at = 52;
     r.advance(50);
-    change(-1);
+    if (outcome === "other") {
+      live.check(true);
+      assert.equal(reads, 1, "the borrowed player actually switched off the selected video");
+      continue;
+    }
+    if (["playing", "ended", "progress"].includes(outcome)) {
+      if (outcome === "ended") state = 0;
+      live.check(false);
+      if (outcome === "progress") at++;
+    } else change(-1);
     const expire = r.until(r.radio.providerReadyMs);
     if (outcome === "resume") change(1);
     if (outcome === "pause") change(2);
     if (outcome === "stop") r.radio.toggleTune();
     assert.equal(reads, 0);
     await expire();
-    assert.equal(reads, outcome === "stall" ? 1 : 0, outcome);
-    if (outcome !== "stall") continue;
+    assert.equal(reads, ["stall", "late end", "playing", "ended"].includes(outcome) ? 1 : 0, outcome);
+    if (outcome !== "stall" && outcome !== "late end") continue;
     r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 61 } });
     await flush();
     assert.deepEqual(loads, [2, 61]);
     assert.deepEqual(r.loads, []);
     at = 61;
-    change(1);
+    if (outcome === "late end") change(0);
+    else change(1);
     change(-1);
     await r.until(r.radio.providerReadyMs)();
     assert.equal(reads, 1);
     assert.equal(r.elements.hear.hidden, false);
+  }
+});
+
+test("opening a report retires a pre-click song initialization including its late callbacks", async t => {
+  for (const phase of ["api", "creating", "already ready"]) {
+    const r = videoReceiver({ delayReady: true });
+    t.after(() => r.radio.stop());
+    const card = track("song", onScreenSong());
+    const loads = [];
+    const live = { player: {
+      loadVideoById({ startSeconds }) { loads.push(startSeconds); },
+      getCurrentTime: () => 14, stopVideo() {},
+    } };
+    r.radio.sync(card);
+    if (phase !== "api") await flush();
+    const old = r.events;
+    if (phase === "already ready") old.onReady();
+    r.radio.suspendForReport();
+    r.browser.RadioReport = { session: { active: () => false, takePlayer: () => live } };
+    r.radio.onVisible();
+    r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 14 } });
+    old?.onReady();
+    old?.onError({ data: 5 });
+    await flush();
+    assert.deepEqual(r.loads, [], phase);
+    assert.deepEqual(loads, [14], phase);
+    live.notify({ data: 1, target: live.player });
+    assert.equal(r.radio.youtubePlayback(), "playing", phase);
   }
 });

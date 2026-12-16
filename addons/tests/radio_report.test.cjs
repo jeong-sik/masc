@@ -226,8 +226,9 @@ test("only a fresh song can take the stopped report player, once and without det
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.includes("destroy"), false);
 
-  const statesSeen = [];
+  const statesSeen = [], checks = [];
   returned.notify = e => statesSeen.push(e.data);
+  returned.check = lost => checks.push(lost);
   p.state(states.PLAYING); // old item
   assert.equal(calls.at(-1), "stop");
   p.id = id;
@@ -247,8 +248,16 @@ test("only a fresh song can take the stopped report player, once and without det
   p.state(states.PLAYING);
   p.playback = states.ENDED;
   p.events.onError({ data: 150 });
+  assert.deepEqual(checks, [false, false, false]);
+  assert.equal(statesSeen.at(-1), states.PLAYING, "a bare error cannot end the song");
+  p.state(states.ENDED);
   p.state(states.ENDED);
   assert.deepEqual(statesSeen, [states.PLAYING, states.PAUSED, states.PLAYING, states.ENDED]);
+  p.state(states.PLAYING);
+  p.id = "F".repeat(11);
+  p.state(states.PLAYING);
+  assert.equal(checks.at(-1), true);
+  assert.equal(calls.at(-1), "stop");
 });
 
 test("a missed, withdrawn, hidden or non-song return cannot outlive its poll", async () => {

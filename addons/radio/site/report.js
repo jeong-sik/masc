@@ -177,11 +177,15 @@
       if (id !== live.videoId) {
         if (state === states.PLAYING) {
           try { p.stopVideo(); } catch (_) {}
+          if (live.played) live.check?.(true);
         }
         return;
       }
       if (event && event.data !== state) return;
-      if (!event && state !== states.UNSTARTED && state !== states.BUFFERING && state !== states.ENDED) return;
+      if (!event && state !== states.UNSTARTED && state !== states.BUFFERING) {
+        if (live.played && state !== states.PAUSED) live.check?.(false);
+        return;
+      }
       if (state === states.ENDED) {
         if (!live.played) return;
         live.played = false;

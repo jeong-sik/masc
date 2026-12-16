@@ -92,6 +92,7 @@
 
   let ytApiPromise = null;
   let ytInitPromise = null;
+  let cancelYouTubeInit = null;
   let ytPlayer = null;
   let ytLoadSeq = null;
   let ytLoadKey = null;
@@ -1265,7 +1266,7 @@
   // playhead as a second progress signal after the first PLAYING.
   function watchYouTubeBuffer(player, mySeq, phase = "rebuffering") {
     let at = null;
-    if (phase === "rebuffering" || phase === "interrupted") {
+    if (phase === "rebuffering" || phase === "interrupted" || phase === "checking") {
       try { at = player.getCurrentTime(); } catch (_) { return; }
       if (!Number.isFinite(at)) return;
     }
@@ -1297,14 +1298,25 @@
     const { player, mySeq, at } = watch;
     if (at !== null && musicSilent()) return;
     ytBufferWatch = null;
-    if (player !== ytPlayer || ytPlaying || !canRecoverYouTube(mySeq)) return;
-    if (at !== null) {
+    if (player !== ytPlayer || !canRecoverYouTube(mySeq)) return;
+    if (watch.phase === "checking") {
+      // The shared player can send an old error while a new song is fine.
+      // Neither PLAYING nor ENDED on an error proves that audio advanced.
       try {
-        if (!youtubeWaiting(player.getPlayerState())) return;
+        if (player.getPlayerState() === window.YT.PlayerState.PAUSED
+            || player.getCurrentTime() !== at || !videoVisible()) return;
       } catch (_) { return; }
-    }
-    if (youtubeBufferAdvanced(watch)) {
-      return watchYouTubeBuffer(player, mySeq, at === null ? "loading" : "rebuffering");
+      ytPlaying = false;
+    } else {
+      if (ytPlaying) return;
+      if (at !== null) {
+        try {
+          if (!youtubeWaiting(player.getPlayerState())) return;
+        } catch (_) { return; }
+      }
+      if (youtubeBufferAdvanced(watch)) {
+        return watchYouTubeBuffer(player, mySeq, at === null ? "loading" : "rebuffering");
+      }
     }
     // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
     if (keepYouTubePause(ytLastSeek?.pending)) return;
@@ -1401,7 +1413,8 @@
   function ensureYouTubePlayer() {
     if (ytPlayer) return Promise.resolve(ytPlayer);
     if (ytInitPromise) return ytInitPromise;
-    ytInitPromise = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
+    const pending = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
+      if (pending !== ytInitPromise) return reject(new Error("YouTube initialization retired"));
       let target = document.getElementById("yt-player");
       if (!target && ytStage) {
         target = document.createElement("div");
@@ -1416,14 +1429,16 @@
       }
       let settled = false;
       let p = null;
-      const initTimer = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          ytInitPromise = null;
-          resetYouTubeMount(p);
-          reject(new Error("YouTube player ready timed out"));
-        }
-      }, 10000);
+      function fail(message) {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(initTimer);
+        cancelYouTubeInit = null;
+        resetYouTubeMount(p);
+        reject(new Error(message));
+      }
+      const initTimer = window.setTimeout(() => fail("YouTube player ready timed out"), 10000);
+      cancelYouTubeInit = () => fail("YouTube initialization retired");
 
       p = new YT.Player(target, {
         width: "100%",
@@ -1438,12 +1453,10 @@
         },
         events: {
           onReady: () => {
-            if (settled) {
-              resetYouTubeMount(p);
-              return;
-            }
+            if (settled) return;
             settled = true;
             window.clearTimeout(initTimer);
+            cancelYouTubeInit = null;
             ytPlayer = p;
             // The replacement is itself the song's one playback retry.
             if (!ytRetry?.replace) ytRetry = null;
@@ -1458,23 +1471,20 @@
             if ((settled && (p !== ytPlayer || ytLoadSeq !== seq)) || differentVideo(ev?.target)) return;
             clearYouTubeBufferWatch();
             ytPlaying = false;
-            if (!settled) {
-              settled = true;
-              window.clearTimeout(initTimer);
-              ytInitPromise = null;
-              resetYouTubeMount(p);
-              reject(new Error("YouTube player init error"));
-              return;
-            }
+            if (!settled) return fail("YouTube player init error");
             youtubeFailed(ytLoadSeq, ev?.data);
           },
         },
       });
     })).catch((err) => {
-      ytInitPromise = null;
+      if (ytInitPromise === pending) {
+        ytInitPromise = null;
+        cancelYouTubeInit = null;
+      }
       throw err;
     });
-    return ytInitPromise;
+    ytInitPromise = pending;
+    return pending;
   }
 
   function loadSpotifyAPI() {
@@ -3079,7 +3089,26 @@
       ytReturnSeq = mySeq;
       ytLoadKey = loadKey;
       ytLoadSeq = mySeq;
-      returned.notify = event => youtubeStateChanged(p, event);
+      returned.notify = event => {
+        // A retry can reuse this frame again. A delayed end from its
+        // previous attempt must not clear the current startup watchdog.
+        if (event.data === window.YT.PlayerState.ENDED && ytPlayedSeq !== ytLoadSeq) return;
+        youtubeStateChanged(p, event);
+      };
+      returned.check = lost => {
+        if (p !== ytPlayer || ytLoadSeq !== seq || ytPlayedSeq !== seq
+            || !canRecoverYouTube(seq) || keepYouTubePause()) return;
+        if (lost) {
+          clearYouTubeBufferWatch();
+          ytPlaying = false;
+          if (!currentYouTubeRetry() && !musicSilent() && videoVisible()) {
+            return retryYouTubeAtLiveTime({ replace: true, refresh: true });
+          }
+          if (musicSilent() || !retryPlayer(seq)) requestGesture();
+        } else if (!ytBufferWatch) {
+          watchYouTubeBuffer(p, seq, "checking");
+        }
+      };
     } else {
       // A tab return can retire this caller while its replacement frame
       // initializes. The next poll must inherit the failure as well as success.
@@ -3375,6 +3404,13 @@
         reportPause = { channel: activeChannelId, id: activeSegId };
       }
       window.RadioPlayer.stop({ interrupted: true });
+      // The pre-click status check may have just started a song. Its
+      // unfinished iframe must not win a race with the returning player.
+      if (ytLoadSeq === null || !ytPlayer) {
+        cancelYouTubeInit?.();
+        ytInitPromise = null;
+        if (ytPlayer) resetYouTubeMount(ytPlayer);
+      }
     },
     reportLevel() {
       return outputSilent() ? 0 : volume * (mixer?.gain("station") ?? 1);

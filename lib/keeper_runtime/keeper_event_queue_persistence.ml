@@ -1496,13 +1496,6 @@ let commit_transform_for_owner
       ~strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
 ;;
 
-let commit_transform ?before_snapshot_write ?confirm_snapshot
-    ?strict_snapshot_durability ?schedule_changed ~base_path ~keeper_name ~after_commit transform =
-  Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
-    commit_transform_for_owner ?before_snapshot_write ?confirm_snapshot
-      ?strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
-;;
-
 (* Durable checks and pending transitions resolve the owner, take its
    durable lock, load the state under the lock, and run [f] on it. An
    exception other than a cancellation comes back as an [Error] that names

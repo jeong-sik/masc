@@ -2178,6 +2178,17 @@ export function sanitizeConnectorLabel(raw: string): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
+/** Free text, such as a message someone wrote: drop each control, line
+ *  separator and bidi/tag code point on its own. Unlike a label, an escape
+ *  sequence is not parsed, so an unterminated one cannot swallow the rest. */
+export function sanitizeConnectorText(raw: string): string {
+  let out = ''
+  for (const char of raw) {
+    if (!isDisallowedControlCodePoint(char.codePointAt(0)!)) out += char
+  }
+  return out
+}
+
 type OptionalLocationField =
   | { readonly ok: true; readonly value: string | null }
   | { readonly ok: false }

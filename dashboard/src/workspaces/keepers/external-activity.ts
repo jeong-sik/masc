@@ -4,7 +4,8 @@ import { isSecretJsonValue } from '../../components/primitives/structured-payloa
 import { isCloudEventProtocol } from '../runtime/webhook-protocols'
 import { parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
-import { sanitizeConnectorLabel } from './keepers-api'
+import { slackText } from './connector-slack-text'
+import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
 
 export const providers = {
   slack: 'Slack', discord: 'Discord', telegram: 'Telegram', imessage: 'iMessage', webhook: 'Webhook',
@@ -53,6 +54,13 @@ export const ACTIVITY_DETAIL_LABELS = {
 
 export type ActivityDetailCode = keyof typeof ACTIVITY_DETAIL_LABELS
 
+/** Who said what, read from the Keeper's own record with the page. `missing`:
+ * the record no longer holds it. `withheld`: the record names another place. */
+export type ChatMessage =
+  | { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
+      readonly text: string; readonly truncated: boolean }
+  | { readonly status: 'missing' | 'withheld' }
+
 interface Common {
   readonly id: string
   readonly ts: number
@@ -67,7 +75,8 @@ export type Receipt = Common & (
       | { readonly kind: 'webhook_rejected'; readonly state: 'rejected'; readonly http: number }
       | (Outbound & { kind: 'webhook_out' })
     )
-  | { readonly service: Channel; readonly keeper: string; readonly http: null; readonly tenantId: string | null }
+  | { readonly service: Channel; readonly keeper: string; readonly http: null; readonly tenantId: string | null
+      readonly message?: ChatMessage }
     & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' }))
 )
 
@@ -186,6 +195,33 @@ function decodeHistory(raw: Record<string, unknown>, protocol: string) {
   return { delivery, attempts }
 }
 
+// A name made only of fillers or zero-width characters would show as nothing.
+const invisible = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]/gu
+// The colour codes of a Discord ansi block: escape, '[', digits and ';', then
+// 'm'. Only such a whole code is removed; any other escape is dropped alone.
+const colour = /\u001b\[[0-9;]*m/g
+
+function sender(value: unknown) {
+  if (value === null) return null
+  const name = label(value)
+  return name && name.replaceAll(invisible, '') ? name : null
+}
+
+// One line of plain text: the row has room for two wrapped lines, and the
+// conversation keeps the message's own line breaks and formatting.
+function decodeMessage(raw: unknown, service: Channel): ChatMessage {
+  if (!isRecord(raw)) return invalid()
+  if (raw.status === 'missing' || raw.status === 'withheld') return { status: raw.status }
+  if (raw.status !== 'shown' || typeof raw.text !== 'string' || typeof raw.truncated !== 'boolean') return invalid()
+  const name = sender(raw.author)
+  const authorId = sender(raw.author_id)
+  const plain = service === 'slack' ? slackText({ text: raw.text }, false).excerpt ?? raw.text : raw.text
+  // A line break is a control character too: turn it into a space first.
+  const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
+  const text = line.replaceAll(invisible, '') ? line : ''
+  return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated }
+}
+
 function decodeReceipt(value: unknown): Receipt {
   if (!isRecord(value)) return invalid()
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
@@ -199,7 +235,7 @@ function decodeReceipt(value: unknown): Receipt {
   const observed = value.tenant_id == null ? null : label(value.tenant_id)
   const tenantId = observed === value.tenant_id ? observed : null
   if (service === 'webhook') {
-    if (!base.label) return invalid()
+    if (!base.label || value.message !== undefined) return invalid()
     const receiptId = decodeReceiptId(value.receipt_id)
     const detail = decodeDetail(value.detail)
     const port = { ...base, service, keeper, installation: label(installation) ?? invalid(), detail } as const
@@ -224,9 +260,11 @@ function decodeReceipt(value: unknown): Receipt {
   }
   if (!isChannel(service)) return invalid()
   if (keeper === null || installation !== null || http !== null) return invalid()
-  if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...base, keeper, service, kind, state, http, tenantId }
+  const chat = { ...base, keeper, service, http, tenantId,
+    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service) }) }
+  if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...chat, kind, state }
   if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
-    return { ...base, keeper, service, kind, state, http, tenantId }
+    return { ...chat, kind, state }
   }
   return invalid()
 }

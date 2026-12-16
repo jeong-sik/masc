@@ -67,6 +67,35 @@ describe('External activity contract', () => {
     expect(mixed.next).toEqual(webhook.id)
   })
 
+  it('reads who said what as one plain line and finds the row by it', () => {
+    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: 'hello', truncated: false }
+    const rows = decode([
+      { ...incoming, message: { ...shown, truncated: true,
+        text: '*배포* <https://github.com/a/b|PR>\n\u202e&lt;확인&gt; 부탁해요' } },
+      { ...incoming, id: 'd'.repeat(64), ts: 350, service: 'discord',
+        message: { ...shown, author: null, author_id: '42', text: '**a** &lt;b&gt;' } },
+      { ...incoming, id: 'c'.repeat(64), ts: 340, message: { ...shown, author: ' \u200f ', author_id: null, text: '\u3164\u200b' } },
+      { ...incoming, id: 'b'.repeat(64), ts: 330, message: { status: 'missing' } },
+      { ...incoming, id: 'a'.repeat(64), ts: 320 },
+      { ...incoming, id: '9'.repeat(64), ts: 310, service: 'discord',
+        message: { ...shown, author: '\u3164\u200b', text: '배포 확인 \u001b]그리고 \u001b[2;31m지워줘\u001b[0m \u001b[please' } },
+      { ...incoming, id: '8'.repeat(64), ts: 300, kind: 'reply', state: 'confirmed', message: { status: 'withheld' } },
+    ]).entries.map(receiptRow)
+    expect(rows.map(row => row.receipt.service === 'webhook' ? undefined : row.receipt.message)).toEqual([
+      { status: 'shown', author: 'Mina', authorId: 'U1', text: '배포 PR <확인> 부탁해요', truncated: true },
+      { status: 'shown', author: '42', authorId: '42', text: '**a** &lt;b&gt;', truncated: false },
+      { status: 'shown', author: null, authorId: null, text: '', truncated: false },
+      { status: 'missing' }, undefined,
+      { status: 'shown', author: 'U1', authorId: 'U1', text: '배포 확인 ]그리고 지워줘 [please', truncated: false },
+      { status: 'withheld' },
+    ])
+    expect(timelineOptions(rows, { query: '확인> 부탁' }).results).toEqual([rows[0]])
+    expect(timelineOptions(rows, { query: 'mina' }).results).toEqual([rows[0]])
+    for (const message of [null, 'text', { status: 'other' }, { ...shown, text: 1 }, { ...shown, author: 1 },
+      { ...shown, truncated: undefined }]) expect(() => decode([{ ...incoming, message }])).toThrow()
+    expect(() => decode([{ ...webhook, message: shown }])).toThrow()
+  })
+
   it('requires a valid source, scope and receipt outcome', () => {
     for (const invalid of [
       { ...incoming, service: 'mystery' }, { ...incoming, keeper: null }, { ...incoming, id: 'broken' },

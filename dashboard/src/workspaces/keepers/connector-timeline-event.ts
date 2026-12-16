@@ -9,7 +9,7 @@ import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
 import { outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
-import { ACTIVITY_DETAIL_LABELS } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, type ChatMessage } from './external-activity'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
@@ -74,6 +74,18 @@ interface EventProps {
   byOccurrence: boolean
   open: boolean
   toggle: (id: string) => void
+}
+
+// What the sender said, or why the row cannot show it. The whole message is in
+// the Keeper's conversation, which the row already opens.
+function MessageLine({ message }: { message: ChatMessage }) {
+  if (message.status !== 'shown') {
+    return html`<p className="ct-message" data-empty="true">${message.status === 'missing' ? '원본 기록 없음' : '미리보기 없음'}</p>`
+  }
+  return html`<p className="ct-message" data-empty=${message.text ? undefined : 'true'}>
+    ${message.author && html`<strong title=${message.authorId ?? undefined}><bdi>${message.author}</bdi></strong> `}
+    ${message.text ? html`<bdi>${message.text}${message.truncated && '…'}</bdi>` : '본문 없음'}
+  </p>`
 }
 
 export function eventStatus(row: TimelineRow) {
@@ -203,6 +215,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
         </div>
       </div>
+      ${receipt && receipt.service !== 'webhook' && receipt.message && html`<${MessageLine} message=${receipt.message} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`

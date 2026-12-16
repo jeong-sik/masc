@@ -1392,6 +1392,26 @@ describe('Keeper workspace connector timeline', () => {
     expect(originals.sort()).toEqual(['art', 'studio'])
   })
 
+  it('shows what the sender said under its row and says so when it cannot', async () => {
+    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '<b>시안</b> 확인 부탁해요', truncated: true }
+    const activity = vi.fn(() => activityPage([
+      { ...incoming, message: shown },
+      { ...incoming, id: 'b'.repeat(64), ts: 340, message: { ...shown, text: '', truncated: false } },
+      { ...incoming, id: 'c'.repeat(64), ts: 330, message: { status: 'missing' } },
+      { ...incoming, id: 'd'.repeat(64), ts: 320, message: { status: 'withheld' } },
+      { ...incoming, id: 'e'.repeat(64), ts: 310 },
+    ]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const text = await view.findByText('<b>시안</b> 확인 부탁해요…')
+    const line = (article: Element) => article.querySelector('.ct-message')?.textContent?.replaceAll(/\s+/g, ' ').trim()
+    expect(line(text.closest('article')!)).toBe('Mina <b>시안</b> 확인 부탁해요…')
+    expect(Array.from(view.container.querySelectorAll('.ct-row[data-flow="in"]'), line)).toEqual([
+      'Mina <b>시안</b> 확인 부탁해요…', 'Mina 본문 없음', '원본 기록 없음', '미리보기 없음', undefined,
+    ])
+  })
+
   it('separates matching channel names by recorded workspace while leaving unscoped rows searchable', async () => {
     const activity = vi.fn(() => activityPage([
       { ...incoming, tenant_id: 'T1' },

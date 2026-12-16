@@ -2043,3 +2043,74 @@ Proof.
   destruct (Retained.lookup eqb key entry complete); simpl; intuition congruence.
 Qed.
 End BoardDelivery.
+
+(** A unique-post intake reads pending entries and the transition
+    outbox from a single queue revision. Only a vacant slot may ask
+    about older receipts. The insertion closure is a capability local
+    to that revision. It never leaves the transaction. *)
+Module Admission.
+Import Handoff.
+Section Evidence.
+Context {I E : Type}.
+Definition available (queue : outcome (option I) E)
+    (earlier : unit -> outcome bool E) :=
+  match queue with
+  | Failed reason => Failed reason
+  | Stored None => Stored None
+  | Stored (Some write) =>
+      match earlier tt with
+      | Failed reason => Failed reason
+      | Stored held => Stored (if held then None else Some write)
+      end
+  end.
+
+Definition held (decision : outcome (option I) E) :=
+  match decision with
+  | Stored (Some _) => Stored false
+  | Stored None => Stored true
+  | Failed reason => Failed reason
+  end.
+
+Theorem fresh_iff queue earlier write :
+  available queue earlier = Stored (Some write) <->
+  queue = Stored (Some write) /\ earlier tt = Stored false.
+Proof.
+  unfold available. destruct queue as [[w|]|e], (earlier tt) as [[|]|err];
+    intuition congruence.
+Qed.
+
+Theorem held_iff queue earlier :
+  held (available queue earlier) = Stored true <->
+  queue = Stored None \/
+    (exists w, queue = Stored (Some w) /\ earlier tt = Stored true).
+Proof.
+  split.
+  - intro Held. destruct queue as [[w|]|e]; [|now left|discriminate].
+    unfold available in Held. destruct (earlier tt) as [[|]|err] eqn:Read; try discriminate.
+    right. exists w. auto.
+  - intros [->|[w [-> H]]]; [reflexivity|]. unfold available. rewrite H. reflexivity.
+Qed.
+
+Theorem missing_iff queue earlier :
+  held (available queue earlier) = Stored false <->
+  exists w, queue = Stored (Some w) /\ earlier tt = Stored false.
+Proof.
+  split.
+  - unfold held. destruct (available queue earlier) as [[w|]|e] eqn:Result;
+      try discriminate. intros _. exists w. now apply fresh_iff.
+  - intros [w Facts]. rewrite (proj2 (fresh_iff _ _ w) Facts). reflexivity.
+Qed.
+
+Theorem unread_iff queue earlier reason :
+  held (available queue earlier) = Failed reason <->
+  queue = Failed reason \/
+    (exists w, queue = Stored (Some w) /\ earlier tt = Failed reason).
+Proof.
+  split.
+  - intro Unread. destruct queue as [[w|]|e]; [|discriminate|left; now inversion Unread].
+    unfold available in Unread. destruct (earlier tt) as [[|]|err] eqn:Read; try discriminate.
+    right. exists w. split; [reflexivity|]. now inversion Unread.
+  - intros [->|[w [-> H]]]; [reflexivity|]. unfold available. rewrite H. reflexivity.
+Qed.
+End Evidence.
+End Admission.

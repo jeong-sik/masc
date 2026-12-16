@@ -360,3 +360,12 @@ module BoardDelivery :
 
   val recover : Retained.result -> recovery
  end
+
+module Admission :
+ sig
+  val available :
+    ('a1 option, 'a2) result -> (unit -> (bool, 'a2) result) -> ('a1 option,
+    'a2) result
+
+  val held : ('a1 option, 'a2) result -> (bool, 'a2) result
+ end

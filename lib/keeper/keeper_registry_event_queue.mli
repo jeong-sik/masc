@@ -320,6 +320,12 @@ val with_stimulus_admission :
 
 type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a
 
+val prior_delivery_result :
+  not_before:float -> base_path:string -> string -> Keeper_event_queue.stimulus ->
+  (bool, string) result
+(** Read durable queue, fork and ledger evidence for group delivery.
+    This observation does not reserve a recipient. Intake rechecks it. *)
+
 val enqueue_or_claim_once_durable_result :
   not_before:float -> base_path:string -> string ->
   claim:(unit -> ('a option, string) result) -> Keeper_event_queue.stimulus -> 'a delivery

@@ -1742,24 +1742,46 @@ let enqueue_stimulus_if_absent_result
         next, Enqueued)
 ;;
 
-let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
+module Admission = Keeper_event_queue_transition_laws.Admission
+
+(* Both group routing and intake consult the same pending entries,
+   transition outbox and earlier receipts. Only intake can exercise
+   the insertion closure, after rechecking under the owner lock. *)
+let unique_admission ~owner ~already_delivered stimulus state =
   let open Result.Syntax in
   let* () = Keeper_schedule_generation.validate_address stimulus in
-  let* plan = State.plan_admission Unique_post_id stimulus state in
-  let present = state, queued Already_present in
+  let queue =
+    let+ plan = State.plan_admission Unique_post_id stimulus state in
+    match plan with
+    | Accounted_for -> None
+    | Admit insert -> Some insert
+  in
+  Admission.available queue (fun () -> recorded ~owner state stimulus already_delivered)
+;;
+
+let unique_delivery_seen_result ~already_delivered ~base_path ~keeper_name stimulus =
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  with_commit_lock owner (fun () ->
+    (* Planning can visit unselected members. Replay their WAL in
+       memory, leaving checkpoint and retirement to intake. *)
+    let* state = read_state_read_only_unlocked ~require_existing:false owner in
+    Admission.held (unique_admission ~owner ~already_delivered stimulus state))
+;;
+
+let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
+  let open Result.Syntax in
+  let* plan = unique_admission ~owner ~already_delivered stimulus state in
   match plan with
-  | Accounted_for -> Ok present
-  | Admit insert ->
-    let* delivered = recorded ~owner state stimulus already_delivered in
-    if delivered then Ok present
-    else
-      (* An alternate owner can commit in [absent] without calling
-         the insertion closure. Validate the schedule before either
-         owner can accept the work. *)
-      let* () = check_ordinary owner state stimulus in
-      absent state (fun () ->
-        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-        next, queued Enqueued)
+  | None -> Ok (state, queued Already_present)
+  | Some insert ->
+    (* An alternate owner can commit in [absent] without calling
+       the insertion closure. Validate the schedule before either
+       owner can accept the work. *)
+    let* () = check_ordinary owner state stimulus in
+    absent state (fun () ->
+      let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+      next, queued Enqueued)
 ;;
 
 let enqueue_once_transform ~owner ~already_delivered stimulus =

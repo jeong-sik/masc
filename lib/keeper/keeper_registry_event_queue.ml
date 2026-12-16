@@ -506,28 +506,35 @@ let with_stimulus_admission ~base_path name f =
 
 type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a
 
-let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stimulus =
-  let already_delivered () =
-    let open Result.Syntax in
-    (* Ownership survives a lost webhook acknowledgement, route removal,
-       and a new lifetime for the same Keeper. Check it even on the ordinary
-       path, before any fresh claim, while still under the intake lock. *)
-    let* held =
-      match Keeper_event_queue.patchbay_event stimulus with
-      | None -> Ok false
-      | Some source when not (Patchbay_signal.is_webhook_event_id source.pe_event_id) -> Ok false
-      | Some source ->
-        Eio_guard.run_in_systhread ~label:"keeper-panel-ownership" (fun () ->
-          Keeper_fork_workspace.panel_claimed ~base_path ~keeper:name ~event:source.pe_event_id)
-    in
-    if held then Ok true
-    else
-      Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result
-        ~not_before
-        ~base_path ~keeper_name:name ~post_id:stimulus.Keeper_event_queue.post_id
-        ~stimulus_kind:(Keeper_reaction_ledger.stimulus_kind_of_event_queue stimulus)
-      |> Result.map_error Keeper_reaction_ledger.strict_delivery_evidence_error_to_string
+let earlier_delivery ~not_before ~base_path name stimulus () =
+  let open Result.Syntax in
+  (* Ownership survives a lost webhook acknowledgement, route removal,
+     and a new lifetime for the same Keeper. Check it even on the ordinary
+     path, before any fresh claim, under the queue owner lock. *)
+  let* held =
+    match Keeper_event_queue.patchbay_event stimulus with
+    | None -> Ok false
+    | Some source when not (Patchbay_signal.is_webhook_event_id source.pe_event_id) -> Ok false
+    | Some source ->
+      Eio_guard.run_in_systhread ~label:"keeper-panel-ownership" (fun () ->
+        Keeper_fork_workspace.panel_claimed ~base_path ~keeper:name ~event:source.pe_event_id)
   in
+  if held then Ok true
+  else
+    Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result
+      ~not_before
+      ~base_path ~keeper_name:name ~post_id:stimulus.Keeper_event_queue.post_id
+      ~stimulus_kind:(Keeper_reaction_ledger.stimulus_kind_of_event_queue stimulus)
+    |> Result.map_error Keeper_reaction_ledger.strict_delivery_evidence_error_to_string
+;;
+
+let prior_delivery_result ~not_before ~base_path name stimulus =
+  Keeper_event_queue_persistence.unique_delivery_seen_result ~base_path ~keeper_name:name
+    ~already_delivered:(earlier_delivery ~not_before ~base_path name stimulus) stimulus
+;;
+
+let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stimulus =
+  let already_delivered = earlier_delivery ~not_before ~base_path name stimulus in
   match with_durable_intake ~base_path ~keeper_name:name
       (fun () ->
         match Keeper_event_queue_persistence.enqueue_or_claim_once_result

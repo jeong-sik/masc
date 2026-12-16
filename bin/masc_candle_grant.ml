@@ -17,7 +17,7 @@ Options:
                            portable-name grammar
   --amount-milli N         positive integer milli-Candle credited
   --reason TEXT            non-blank occasion; the duplicate key with --keeper
-  --base DIR               workspace root (default: MASC_BASE_PATH or cwd)
+  --base DIR               workspace root (default: the recorded default, else cwd)
   -h, --help               print this help
 
 Exit codes:

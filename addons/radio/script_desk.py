@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
 from enum import StrEnum
 import json
 import secrets
 from typing import TYPE_CHECKING, Callable
+from urllib.parse import urlsplit
 
 import airplay
-from inputs import Refusal
+from inputs import Refusal, fields
 from models import (
     AIR_TICK_SECONDS, AskState, Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
     SegmentKind, SegmentStatus, SignalKind,
@@ -89,6 +91,22 @@ def _without_track(copy: dict) -> dict:
     return story
 
 
+def panel_report(value: dict, today: date) -> dict:
+    """A private citation for editorial review. The station never fetches this URL."""
+    row = fields(value, ("publisher", "published_on", "url", "fact"))
+    stamp = plain(row["published_on"], 10)
+    published = date.fromisoformat(stamp)
+    if published.isoformat() != stamp or published > today:
+        raise ValueError("Use a publication date through today in YYYY-MM-DD station time")
+    url = plain(row["url"], 400)
+    link = urlsplit(url)
+    if (link.scheme != "https" or not link.hostname or link.username is not None or link.port == 0
+            or any(c.isspace() or c in '<>\\' for c in url)):
+        raise ValueError("Use the public HTTPS address of the original report")
+    return {"publisher": plain(row["publisher"], 80), "published_on": stamp,
+            "url": url, "fact": plain(row["fact"], 240)}
+
+
 class ScriptDesk:
     """Use the air store for drafts, decisions, segment references and Patchbay outbox."""
 
@@ -121,6 +139,9 @@ class ScriptDesk:
         if not via_desk and actual is not None and actual != host:
             raise ValueError("The script belongs to a different host")
         context = show.to_public(start, end, station.credits) if show else {"title": ch.name}
+        if show and show.review_panel_sources:
+            # A policy change while a draft is pending requires a new review.
+            context["review_panel_sources"] = True
         context["language"] = station.language
         programme = identity("radio-programme", channel, actual, context)
         if shift and shift["programme_booking_id"]:
@@ -373,6 +394,17 @@ class ScriptDesk:
             self.air._clear_host_deadlines(row["channel"])
         return result
 
+    def thread_report(self, channel: str, thread: str) -> dict | None:
+        """Only the citation on the approved opening, independent of later brief edits."""
+        row = self.db.execute(
+            """SELECT json_extract(v.copy_json, '$.panel_report') FROM panel_asks a
+                 JOIN radio_scripts s ON s.voice_segment_id=a.ask_segment_id AND s.channel=a.channel
+                 JOIN radio_script_versions v USING(script_id,revision)
+                WHERE a.channel=? AND a.thread_id=? AND a.turn_index=1 AND v.decision=?""",
+            (channel, thread, Verdict.APPROVE),
+        ).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (
             "script_id", "revision", "author", "channel", "state",
@@ -606,6 +638,11 @@ class ScriptDesk:
             if before_revision is None and copy.get("excerpt_id") and row["state"] in (State.REVIEW, State.CHANGES):
                 detail["excerpt"] = self.air.briefs.current_excerpt(
                     row["channel"], host, copy["excerpt_id"], float(self.air.clock()),
+                )
+            if copy.get("panel_report") and row["state"] == State.REVIEW:
+                detail["source_check"] = (
+                    "Verify the linked report and date against the spoken claim. For approval send "
+                    "verified_source=true and feedback. If unsupported, return revise with a specific correction."
                 )
             if reply := copy.get("panel_reply"):
                 ask = self.store.get_panel_ask(reply["ask_id"])
@@ -992,7 +1029,8 @@ class ScriptDesk:
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
-               allow_station_music: bool | None = None, self_review: dict | None = None) -> dict:
+               allow_station_music: bool | None = None, self_review: dict | None = None,
+               report: dict | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -1065,15 +1103,22 @@ class ScriptDesk:
                     raise ValueError("Station alternatives require a song without a listener request")
                 fallback = prior
             review_changed = self_review is not None and self_review != copy.get("self_review")
+            prior_report = copy.get("panel_report")
+            if report is not None:
+                if not prior_report:
+                    raise ValueError("Only a sourced opening can revise its panel_report")
+                today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
+                copy["panel_report"] = panel_report(report, today)
             if drop_invitation:
                 if not copy.get("ask_guest"):
                     raise ValueError("This draft has no guest invitation to remove")
                 # The previous revision keeps its full proposal. A new review
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
-            elif not drop_track and not review_changed and (words, cue, note, fallback) == (
-                copy["text"], copy["listen_for"], copy.get("break_note"), prior,
-            ):
+            elif (not drop_track and not review_changed and prior_report == copy.get("panel_report")
+                  and (words, cue, note, fallback) == (
+                      copy["text"], copy["listen_for"], copy.get("break_note"), prior,
+                  )):
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note
@@ -1506,7 +1551,7 @@ class ScriptDesk:
 
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
                      feedback: str | None, suggestion: str | None, grant: str | None, mark_effect, *,
-                     verified_excerpt_id: str | None = None) -> dict:
+                     verified_excerpt_id: str | None = None, verified_source: bool = False) -> dict:
         now = float(self.air.clock())
         with self.store.transaction():
             row = self._pending(script_id, revision, State.REVIEW, now)
@@ -1527,6 +1572,12 @@ class ScriptDesk:
                 excerpt = self.air.briefs.current_excerpt(row["channel"], row["author"], expected, now)
                 if not excerpt or actor == excerpt["prepared_by"]:
                     raise ValueError("The excerpt needs a reviewer independent of its producer")
+            if submitted.get("panel_report") and verdict == Verdict.APPROVE:
+                if verified_source is not True or not note:
+                    raise ValueError("Check the panel_report first. Approve with verified_source=true and feedback "
+                                     "or request a revision if the source does not support the opening.")
+            elif verified_source:
+                raise ValueError("Use verified_source only to approve a cited panel opening")
             if verdict == Verdict.RESELECT and (
                     not submitted.get("recording") or submitted.get("request_id") or source or reply):
                 raise ValueError("Only a presenter song without a listener request can be reselected")
@@ -1554,6 +1605,7 @@ class ScriptDesk:
         copy.pop("break_note", None)  # Private to the author and the reviewing desk.
         copy.pop("self_review", None)
         copy.pop("excerpt_id", None)  # Verified separately. Never passed to the speech engine.
+        copy.pop("panel_report", None)  # Kept with this revision for the invited panel.
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:

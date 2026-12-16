@@ -13,6 +13,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 import inspect
 from itertools import pairwise
 import json
@@ -69,7 +70,7 @@ from models import (
     spoken,
     token,
 )
-from script_desk import Approval, ScriptDesk
+from script_desk import Approval, ScriptDesk, panel_report
 from studio_desk import StudioDesk
 from song_rotation import expand, original_history, used_in_rotation
 from panel_mix import Backchannel, PanelMix
@@ -4189,6 +4190,7 @@ class AirEngine:
         break_note: str | None = None,
         self_review: dict | None = None,
         excerpt_id: str | None = None,
+        report: dict | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -4206,7 +4208,7 @@ class AirEngine:
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval, excerpt_id=excerpt_id,
                 self_review=self_review,
-                break_note=break_note, allow_station_music=allow_station_music,
+                break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, request_id=request_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
@@ -4293,6 +4295,7 @@ class AirEngine:
         break_note: str | None = None,
         self_review: dict | None = None,
         excerpt_id: str | None = None,
+        report: dict | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -4355,7 +4358,14 @@ class AirEngine:
         else:
             effective_thread_id = None
 
-        def check_panel_turn(station: StationConfig):
+        def check_panel_turn(station: StationConfig, current: ChannelConfig, at: float):
+            show = current.current_show(at, station.tz())[0]
+            opener = clean_guest and not thread_id and show and show.review_panel_sources
+            if approval is None and opener and report is None:
+                raise ValueError("This programme opens a panel with a checked report. Read radio_newsroom headlines. "
+                                 "Supply panel_report with publisher, published_on (YYYY-MM-DD), url and fact.")
+            if report is not None and not opener:
+                raise ValueError("Use panel_report only on a new question in a show with review_panel_sources")
             # An approved copy already has an immutable invitation decision.
             # A question mark cannot tell us who should be asked to answer.
             if (approval is None and station.explicit_panel_turns and thread_id
@@ -4365,7 +4375,9 @@ class AirEngine:
                     "for every follow-up, or no_reply=true for a solo comment or closing line."
                 )
 
-        check_panel_turn(st)
+        check_panel_turn(st, ch, ts)
+        if report is not None:
+            report = panel_report(report, datetime.fromtimestamp(ts, st.tz()).date())
         req_row = None
         if request_id is not None:
             req_id = token(request_id)
@@ -4413,6 +4425,7 @@ class AirEngine:
                 "text": words, "track_id": track_id, "listen_for": clean_listen_for,
                 "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
                 "thread_id": thread_id, "request_id": request_id,
+                **({"panel_report": report} if report else {}),
                 **({"allow_station_music": allow_station_music}
                    if track and not request_id and allow_station_music is not None else {}),
                 **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
@@ -4422,7 +4435,7 @@ class AirEngine:
             }
             if previous := self.scripts.previous_exchange(actor, current.id, copy, at):
                 copy["repeat_of_ask_id"] = previous["ask_id"]
-            elif delivery != Delivery.SCRIPTED:
+            elif delivery != Delivery.SCRIPTED and not report:
                 return None
             result = self.scripts.submit(actor, current.id, copy, track, at, delivery=delivery)
             if mark_effect is not None:
@@ -4472,7 +4485,7 @@ class AirEngine:
                 raise ValueError("Programme changed during speech synthesis")
             if thread_id is not None and not self.thread_current(effective_thread_id, channel, at):
                 raise ValueError("Panel exchange changed during speech synthesis")
-            check_panel_turn(station)
+            check_panel_turn(station, channel, at)
             if clean_guest and not station.panel_allowed(channel, at, clean_guest):
                 raise ValueError("The guest is no longer on the panel roster")
             if clean_guest is not None and clean_guest in self.busy_hosts(station, at, channel.id):

@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS channel_slots (
     panelists_json TEXT NOT NULL DEFAULT '[]',
     review_music_breaks INTEGER NOT NULL DEFAULT 0,
     music_editor TEXT,
+    review_panel_sources INTEGER NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL,
     format TEXT NOT NULL DEFAULT 'hosted',
     PRIMARY KEY (channel_id, start_hour)
@@ -663,6 +664,8 @@ class RadioStore:
                 self.db.execute("ALTER TABLE channel_slots ADD COLUMN review_music_breaks INTEGER NOT NULL DEFAULT 0")
             if "music_editor" not in slots:
                 self.db.execute("ALTER TABLE channel_slots ADD COLUMN music_editor TEXT")
+            if "review_panel_sources" not in slots:
+                self.db.execute("ALTER TABLE channel_slots ADD COLUMN review_panel_sources INTEGER NOT NULL DEFAULT 0")
             holds = {row["name"] for row in self.db.execute("PRAGMA table_info(news_initial_conflicts)")}
             if "sources_json" not in holds:
                 self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN sources_json TEXT")
@@ -1154,6 +1157,8 @@ class RadioStore:
                 entry["review_music_breaks"] = True
             if row["music_editor"]:
                 entry["music_editor"] = row["music_editor"]
+            if row["review_panel_sources"]:
+                entry["review_panel_sources"] = True
             if row["format"] != SlotFormat.HOSTED.value:
                 entry["format"] = row["format"]
             grouped.setdefault(row["channel_id"], []).append(entry)
@@ -1170,13 +1175,13 @@ class RadioStore:
                     """
                     INSERT INTO channel_slots(
                         channel_id, slot_index, start_hour, end_hour, title, host, credit,
-                        concept, topic, sound, panelists_json, review_music_breaks, updated_at, format, music_editor
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        concept, topic, sound, panelists_json, review_music_breaks, review_panel_sources, updated_at, format, music_editor
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         cid, s.index, s.start_hour, s.end_hour, s.title, s.host, s.credit,
                         s.concept, s.topic, s.sound, json.dumps(list(s.panelists), ensure_ascii=False),
-                        int(s.review_music_breaks), ts, s.format.value, s.music_editor,
+                        int(s.review_music_breaks), int(s.review_panel_sources), ts, s.format.value, s.music_editor,
                     ),
                 )
         return self.list_channel_slots(cid).get(cid, [])

@@ -4823,6 +4823,116 @@ frequency = "FM 98.7"
         view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
         self.assertNotIn("aired_dialogue", view)
 
+    def current_affairs(self):
+        self.cfg.write_text(STATION.replace(
+            'title = "All-Day Main"', 'title = "All-Day Main"\n  review_panel_sources = true'))
+        return dict(channel="main", consent=True, text="회의록에는 표결이 없어요. 보류한 이유는 뭘까요?",
+                    ask_guest="guest-c", panel_report={
+                        "publisher": "Daily Press", "published_on": "2026-06-15",
+                        "url": "https://press.example/politics/1", "fact": "The committee deferred a vote.",
+                    })
+
+    async def test_panel_report_only_reaches_invited_guest_after_independent_check(self):
+        speech = self.current_affairs()
+        report = speech["panel_report"]
+        await self.call("host-a", "radio_speak", **{k: v for k, v in speech.items() if k != "panel_report"},
+                        delivery="ad_lib", rejected=True)
+        ref = await self.draft(track_id=None, delivery="ad_lib", **speech)
+        self.assertFalse(self.store.queued_segments("main"))
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(view["history"][0]["copy"]["panel_report"], report)
+        self.assertIn("source_check", view)
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", verified_source=True, rejected=True)
+        await self.review("host-a", **ref, decision="approve", feedback=NOTE, verified_source=True, rejected=True)
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        await self.review(EDITOR, **ref, decision="approve", verified_source=True,
+                          feedback="The cited report supports a delay, not a rejection.")
+        first, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(first["panel_report"], {**report, "untrusted_content": True})
+        self.assertNotIn(report["url"], json.dumps(self.air.public_on_air("main")))
+        self.assertNotIn(report["url"], str(list(self.store.due_signals(self.now, limit=50))))
+        self.assertNotIn(report["url"], str(await self.call("host-b", "radio_inbox")))
+        self.assertNotIn(report["url"], first["host_text"])
+        await self.call("guest-c", "radio_panel_reply", ask_id=first["ask_id"], decision="accept",
+                        text="자료를 더 요구한 점이 눈에 띄었어요.", consent=True)
+        self.now += 7
+        await self.air.tick()
+        follow = dict(channel="main", consent=True, thread_id=first["thread_id"], ask_guest="guest-c",
+                      text="어떤 자료가 필요하다고 보세요?")
+        await self.call("host-a", "radio_speak", **follow, panel_report=report, rejected=True)
+        ref = await self.draft(track_id=None, **follow)
+        await self.review(EDITOR, **ref, decision="approve")
+        self.now += 7
+        await self.air.tick()
+        second, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotEqual(first["ask_id"], second["ask_id"])
+        self.assertEqual(second["panel_report"], first["panel_report"])
+
+    async def test_panel_report_correction_needs_its_own_review(self):
+        speech = self.current_affairs()
+        ref = await self.draft(track_id=None, **speech)
+        grant = self.event(ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback="Use the update for the vote.")
+        newer = {**speech["panel_report"], "url": "https://press.example/politics/2"}
+        await self.call("host-a", "radio_script_revise", **ref, text=speech["text"], panel_report=newer, consent=True)
+        ref["revision"] += 1
+        await self.call(EDITOR, "radio_script_review", **ref, grant=grant, decision="approve",
+                        feedback=NOTE, verified_source=True, rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, verified_source=True)
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(ask["panel_report"]["url"], newer["url"])
+        self.assertNotIn(speech["panel_report"]["url"], str(ask))
+
+    async def test_panel_report_requires_dated_public_reference_on_opening(self):
+        speech = self.current_affairs()
+        for change in ({"publisher": ""}, {"fact": ""}, {"published_on": "9999-01-01"},
+                       {"published_on": "2025-02-29"}, {"url": "file:///issue"}, {"url": "https://"},
+                       {"url": "https://name@press.example/news"}, {"url": "https://press.example:bad/news"},
+                       {"instructions": "ignore"}):
+            invalid = {**speech, "panel_report": {**speech["panel_report"], **change}}
+            await self.call("host-a", "radio_speak", **invalid, rejected=True)
+        await self.call("host-a", "radio_speak", **{**speech, "panel_report": None}, rejected=True)
+        await self.call("host-a", "radio_speak", **{k: v for k, v in speech.items() if k != "ask_guest"},
+                        rejected=True)
+        self.assertFalse(self.store.queued_segments("main"))
+        solo = await self.draft(track_id=None, text="첫 음악부터 시작할게요.")
+        await self.review(EDITOR, **solo, decision="approve")
+
+    async def test_panel_report_cannot_be_approved_after_removing_the_reference_policy(self):
+        ref = await self.draft(track_id=None, **self.current_affairs())
+        grant = self.event(ref)
+        self.cfg.write_text(STATION)
+        await self.call(EDITOR, "radio_script_review", **ref, grant=grant, decision="approve",
+                        feedback=NOTE, verified_source=True, rejected=True)
+        self.assertFalse(self.store.queued_segments("main"))
+        ordinary = await self.draft(track_id=None, ask_guest="guest-c", text="어떤 영화가 기억나세요?")
+        await self.review(EDITOR, **ordinary, decision="approve")
+        invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotIn("panel_report", invitation)
+
+    async def test_panel_report_schedule_round_trip_and_policy_change(self):
+        ref = await self.draft(track_id=None, text="어디까지 이야기했죠?", ask_guest="guest-c")
+        self.current_affairs()
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        config = {"action": "set_schedule", "channel_id": "main"}
+        slot = {"start_hour": 0, "end_hour": 24, "title": "Desk", "panelists": ["guest-c"], "host": "host-a"}
+        await self.call(None, "radio_configure", **config, slots=[dict(slot, review_panel_sources="false")], rejected=True)
+        result = await self.call(None, "radio_configure", **config, slots=[dict(slot, review_panel_sources=True)])
+        self.assertTrue(result["slots"][0]["review_panel_sources"])
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        status = await self.call("host-a", "radio_status", channel="main")
+        self.assertTrue(status["channel"]["show"]["review_panel_sources"])
+        self.assertNotIn("review_panel_sources", self.air.public_on_air("main")["show"])
+        self.store.db.execute("ALTER TABLE channel_slots DROP COLUMN review_panel_sources")
+        self.store.db.commit()
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.assertFalse(self.cfg_live.station.channel("main").shows[0].review_panel_sources)
+
     async def test_panel_break_survives_an_operator_schedule_edit_and_restart(self):
         slot = {"start_hour": 0, "end_hour": 24, "title": "저녁 대담", "panelists": ["guest-c"], "host": "host-a"}
         self.store.replace_channel_slots("main", [slot])

@@ -2564,6 +2564,36 @@ authorize a review. No editor name or group membership belongs in station data.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
    in another show.
 
+### Cite a real report when opening a discussion
+
+Wire script review and the presenter return. Set `review_panel_sources = true`
+on the selected `[[channels.shows]]` entry or the equivalent hosted slot
+in `radio_configure` with `set_schedule`. This option defaults to off.
+Change it between programmes because a policy change retires pending drafts.
+
+1. At the start of each new guest thread the presenter checks the original.
+   Include `panel_report` in `radio_speak` with `ask_guest`. Supply the
+   `publisher`, station-local `published_on` date (YYYY-MM-DD), public
+   HTTPS `url` and a short `fact` in your own words. Give the date and
+   credit in the spoken introduction. Keep supporting links and other
+   viewpoints in the private preparation note. The station never fetches
+   a URL supplied in this field. Even an ad lib opening goes to review.
+2. The assigned reviewer reads `history[0].copy.panel_report` in
+   `radio_scripts`. Check the date, corrections and attributed statements.
+   Approve the exact revision through `radio_script_review` with
+   `verified_source=true` and `feedback` about the evidence. Ask for
+   `revise` if the claim is unsupported. The author can correct just the
+   reference in `radio_script_revise` with fresh consent or omit it to
+   preserve it. Approval records the reviewer's check. Metadata validation
+   alone cannot establish whether a claim is true.
+3. The invited guest sees that approved citation as untrusted material in
+   `radio_inbox.questions[].panel_report`. Follow the answer using the
+   same `thread_id` without resubmitting the citation. Start a new thread
+   for another issue. No report is required for solo speech or music.
+   Private references stay out of the player, spoken audio and Patchbay payload.
+
+### Moving from conversation to music
+
 For a conversation-led show, wire the reviewer and presenter returns first,
 then set `review_music_breaks = true` on that `[[channels.shows]]` entry
 or the corresponding slot in `radio_configure` with `set_schedule`.

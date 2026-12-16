@@ -23,7 +23,7 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
 
 from air import AirEngine  # noqa: E402
 from models import ControlCommand, FillSource, SegmentKind, SegmentStatus  # noqa: E402
-from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, edition, next_cue  # noqa: E402
+from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole, edition, next_cue, opening_at  # noqa: E402
 from readings import Book, Chapter, Piece, Readings, load_readings_document  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from store import RadioStore  # noqa: E402
@@ -63,13 +63,29 @@ def body(b: Book, position: int, end: ReadingEnd | None, *, list_position: int =
                        ed or edition(b), position, list_position, end)
 
 
+def preface(b: Book, role: ReadingRole, position: int) -> str:
+    """The recording a preface of `role` before body `position` airs, as the station records it."""
+    match role:
+        case ReadingRole.INTRO:
+            return b.intro.sha256
+        case ReadingRole.RESUME:
+            return b.resume.sha256
+        case ReadingRole.CHAPTER:
+            opening = opening_at(b, position)
+            assert opening is not None, f"no chapter starts at {position}"
+            return opening.sha256
+        case ReadingRole.BODY:
+            raise AssertionError("a body is not a preface")
+
+
 def opened(b: Book, role: ReadingRole = ReadingRole.INTRO) -> ReadingPlay:
-    return ReadingPlay(f"seg-{b.id}-{role}", b.id, role, b.intro.sha256, edition(b), 0, 0, ReadingEnd.FINISHED)
+    return ReadingPlay(f"seg-{b.id}-{role}", b.id, role, preface(b, role, 0), edition(b), 0, 0, ReadingEnd.FINISHED)
 
 
 def said(b: Book, role: ReadingRole, position: int, end: ReadingEnd | None) -> ReadingPlay:
     """A preface that aired before body `position`."""
-    return ReadingPlay(f"seg-{b.id}-{role}-{position}-{end}", b.id, role, b.intro.sha256, edition(b), position, 0, end)
+    return ReadingPlay(f"seg-{b.id}-{role}-{position}-{end}", b.id, role, preface(b, role, position), edition(b),
+                       position, 0, end)
 
 
 class NextCueTest(unittest.TestCase):
@@ -190,6 +206,15 @@ class ChapterPrefaceTest(unittest.TestCase):
             with self.subTest(end=end):
                 cue = self.next(read_b, said(self.b, ReadingRole.CHAPTER, 2, end))
                 self.assertEqual((cue.role, cue.unit), (ReadingRole.BODY, (self.b.pieces[2],)))
+
+    def test_a_chapter_start_moved_after_an_opening_aired_says_the_new_chapters_opening(self):
+        # "Chapter 2" aired before C. Read again, the list starts a third chapter at C.
+        heard = said(self.b, ReadingRole.CHAPTER, 2, ReadingEnd.FINISHED)
+        split = book("unsu", "A", "B", "C", "D", starts=(0, 1, 2))
+        third = split.chapters[2].opening
+        self.assertNotEqual(third.sha256, heard.sha256)
+        cue = cue_of((split,), (body(split, 1, ReadingEnd.FINISHED),), heard)
+        self.assertEqual((cue.role, cue.unit), (ReadingRole.CHAPTER, (third, split.pieces[2])))
 
     def test_a_cut_opening_line_is_said_again_alone(self):
         read_b = body(self.b, 1, ReadingEnd.FINISHED)

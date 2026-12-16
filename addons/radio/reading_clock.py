@@ -174,7 +174,9 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
                 if heard:
                     return cue(ReadingRole.BODY) if opening is None else cue(ReadingRole.CHAPTER, opening)
             case ReadingRole.CHAPTER:
-                if heard:
+                # Only this chapter's own opening introduces it. A list read again can
+                # start another chapter here after an earlier one's opening aired.
+                if heard and (opening is None or previous.sha256 == opening.sha256):
                     return cue(ReadingRole.BODY)
                 if opening is not None:
                     # The introduction, if any, was heard before this opening. Say the opening alone.

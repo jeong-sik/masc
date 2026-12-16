@@ -97,6 +97,7 @@ the product.
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` scopes walk outputs by patch | 67 |
+| `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | Not wired yet: [group check chains and Task flaw rejections](#failure-progress) read it | 32 |
 
 ### Keeper fork
 
@@ -1013,6 +1014,47 @@ different first edge does not justify withholding this delivery.
 The graph tests supply parsed jacks to the reader directly. This
 checks possible work. Execution admission, provider calls, persisting
 a walk receipt and actual delivery are separate operations.
+
+### Failure progress
+
+A group check fails with the steps that failed. A Task rejection can list
+flaws. Both follow one rule in one chain
+([RFC D3 and D5](../docs/rfc/RFC-a-production-template-brings-qualified-desks-and-typed-checks.md)).
+The chain's baseline is its newest counted failure after the last pass. A
+failure with no baseline is the first. A failure whose items are a proper
+subset of the baseline's has shrunk. Any other failure has not shrunk, and
+its progress names the baseline. The first and the shrunk failures count,
+and each becomes the baseline. A failure that has not shrunk leaves it.
+
+`progress_of` decides a failure's progress from the chain's record before
+it. `entry_of` gives the entry that the failure's row is from then on.
+When the record did not read, the progress is `Unread` and the row does
+not count, because the missing row may be the baseline or a pass.
+
+`counted_within_first_failure` bounds the counted failures before a pass
+by the number of items that the first of them names. For a check,
+`counted_within_definition_steps` bounds them by the steps of the
+definition. `after_the_definitions_steps_none_has_shrunk` and
+`after_the_first_failures_items_none_has_shrunk` show what comes after the
+bound: until a pass, no failure written while the record reads has shrunk.
+None of them limits `Unread` failures. A failure names at least one item by
+its type. Order and repeats do not matter (`shrunk_respects_sets`), and the
+last of these theorems counts the first failure's different items.
+
+The model cannot see whether its caller does the following:
+
+- The record already holds every earlier ending of the chain, and no other
+  ending is written between reading it and writing this failure's row. Two
+  failures decided from the same record both read as the first, and both
+  count.
+- The entries are oldest first. Read newest first, the baseline is the
+  oldest counted failure. A repeat of a shrunk failure then reads as shrunk
+  again. If the record holds a pass, there is no baseline and every failure
+  reads as the first. Either way the chain never stops.
+- A record with a row that did not read is `Record_unread`. Skipping that
+  row gives another answer.
+- `eqb` is equality of keys. Compare flaw ids with `key`, not whole flaws.
+- A rejection without flaws is not a failure of the chain.
 
 ### Dashboard cache claims
 

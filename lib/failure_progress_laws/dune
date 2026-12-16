@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted progress of repeated failures in one chain
+;; (proofs/failure_progress/FailureProgressLaws.v): a group check's failures
+;; and a Task's rejections that carry flaws.
+
+(library
+ (name masc_failure_progress_laws)
+ (public_name masc.failure_progress_laws)
+ (wrapped false))

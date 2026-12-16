@@ -42,7 +42,8 @@ let hex key =
        ; key.event_id
        ])
 
-let receipt_id key = "patch-walk:" ^ hex key
+let receipt_id_prefix = "patch-walk:"
+let receipt_id key = receipt_id_prefix ^ hex key
 let output_event_id key = "pb-walk-" ^ hex key
 
 let hex_length = 64
@@ -50,6 +51,15 @@ let hex_length = 64
 let is_hex s =
   String.length s = hex_length
   && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
+
+let hex_of_receipt_id id =
+  let prefix = String.length receipt_id_prefix in
+  if String.length id = prefix + hex_length
+     && String.equal (String.sub id 0 prefix) receipt_id_prefix
+  then
+    let hex = String.sub id prefix hex_length in
+    if is_hex hex then Some hex else None
+  else None
 
 let hex_json_stems names =
   List.filter_map

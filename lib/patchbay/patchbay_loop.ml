@@ -53,7 +53,7 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_post_published
   | Patchbay_signal.Board_comment_published
   | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
-  | Patchbay_signal.Fusion_degraded ->
+  | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _ ->
       None
 
 let compare_receiver a b =
@@ -134,14 +134,15 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       (Laws.OP_Walk_end, None)
 
-(* An add-on's event carries one [addon_output] pointer and a Fusion's end
-   one [fusion_run] pointer ([Patchbay_producer]); a turn's end and a group
-   falling idle carry none. *)
+(* An add-on's event carries one [addon_output] pointer, a Fusion's end one
+   [fusion_run] pointer and a walk's answer one [walk_result] pointer
+   ([Patchbay_producer]); a turn's end and a group falling idle carry none. *)
 let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_any -> Laws.FL_None
   | Patchbay_signal.Filter_has_ref FC.Addon_output_ref ->
       Laws.FL_Addon_output_ref
   | Patchbay_signal.Filter_has_ref FC.Fusion_run_ref -> Laws.FL_Fusion_run_ref
+  | Patchbay_signal.Filter_has_ref FC.Walk_result_ref -> Laws.FL_Walk_result_ref
   | Patchbay_signal.Filter_has_ref
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
       | FC.Schedule_occurrence_ref )

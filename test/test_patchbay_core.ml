@@ -3948,6 +3948,9 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Board_upvoted;
       Fusion_settled;
       Fusion_degraded;
+      Walk_ended Walk_answered;
+      Walk_ended (Walk_blocked Patch_walk_laws.Secret);
+      Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
     ]
 
 (* A new fact constructor stops this match from compiling. Give it the next
@@ -3973,14 +3976,67 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Board_upvoted -> 17
   | Patchbay_signal.Fusion_settled -> 18
   | Patchbay_signal.Fusion_degraded -> 19
+  | Patchbay_signal.Walk_ended _ -> 20
 
-let fact_constructor_count = 20
+let fact_constructor_count = 21
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
     "one rank per constructor, each sampled"
     (List.init fact_constructor_count Fun.id)
     (List.sort_uniq Int.compare (List.map fact_constructor_rank fact_samples))
+
+let envelope_with fact : Patchbay_signal.trigger_envelope =
+  {
+    event_id = "ev-codec";
+    source = Patchbay_first_class.Mod_tasks;
+    subject_key = "task-1";
+    fact;
+    refs = [];
+    actor = None;
+  }
+
+(* Every fact reads back from the JSON it is stored as. *)
+let test_every_fact_round_trips_through_json () =
+  List.iter
+    (fun fact ->
+      let envelope = envelope_with fact in
+      let label = Patchbay_signal.trigger_fact_to_string fact in
+      match
+        Patchbay_json.envelope_of_yojson ~ctx:label
+          (Patchbay_json.envelope_to_yojson envelope)
+      with
+      | Ok read -> Alcotest.(check bool) label true (read = envelope)
+      | Error error -> Alcotest.failf "%s was not read back: %s" label error)
+    fact_samples
+
+(* A stored walk end names its ending, a block its reason and a failure its
+   kind, each as one of the walk laws' names. *)
+let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
+  let stored fact = Patchbay_json.envelope_to_yojson (envelope_with fact) in
+  let with_fact fields =
+    match stored (Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered) with
+    | `Assoc envelope ->
+        `Assoc
+          (List.map
+             (function
+               | "fact", _ -> ("fact", `Assoc fields) | field -> field)
+             envelope)
+    | _ -> Alcotest.fail "an envelope is stored as an object"
+  in
+  let refused label fields =
+    match Patchbay_json.envelope_of_yojson ~ctx:label (with_fact fields) with
+    | Error (_ : string) -> ()
+    | Ok _ -> Alcotest.failf "%s was read" label
+  in
+  let s v = `String v in
+  refused "an unknown ending" [ ("kind", s "walk_ended"); ("ending", s "skipped") ];
+  refused "an unknown block reason"
+    [ ("kind", s "walk_ended"); ("ending", s "blocked"); ("reason", s "rude") ];
+  refused "a failure with no kind"
+    [ ("kind", s "walk_ended"); ("ending", s "failed") ];
+  refused "an answer with a reason"
+    [ ("kind", s "walk_ended"); ("ending", s "answered"); ("reason", s "secret") ]
 
 (* --- Walk declarations (RFC a-patch-cable-runs-a-named-keeper-walk §6
    layer 1): a patch declares walks, and a save runs the walk laws on them.
@@ -4387,6 +4443,79 @@ let test_a_cable_as_the_walk_law_reads_it () =
        ~to_target:(Patchbay_first_class.Mod_keeper "imp")
        ~to_port:Patchbay_first_class.In_keeper_inbox)
 
+(* Two patches declare a walk of the same name, and each sends its answer to
+   its own Keeper. An answer the first patch's walk made goes through the
+   first patch's cable alone, when that cable is asked for; no cable hears it
+   as an ordinary event. *)
+let test_a_walks_end_leaves_only_by_its_own_patch () =
+  let patch id keeper =
+    must_parse_patch ~id
+      (walk_head ^ guest_walk
+      ^ Printf.sprintf
+          "[[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:%s.in.inbox\"\n\
+           [[cables]]\nid = \"block\"\nfrom = \"walk:imp-guest.out.blocked\"\n\
+           to = \"keeper:%s.in.inbox\"\n\
+           [[cables]]\nid = \"later\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:%s.in.inbox\"\nwake = \"carry\"\n"
+          keeper keeper keeper)
+  in
+  let first = patch "first" "ana" and second = patch "second" "bo" in
+  let answered =
+    {
+      (envelope_with (Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered))
+      with
+      source = Patchbay_first_class.Mod_walk (walk_slug "imp-guest");
+    }
+  in
+  let woken effects =
+    List.map
+      (function
+        | Patchbay_engine.Wake_keeper { keeper_name; patch_id; cable_id; wake; _ }
+          ->
+            Printf.sprintf "%s by %s/%s, %s" keeper_name patch_id cable_id
+              (Patchbay_first_class.wake_mode_to_string wake)
+        | _ -> "another effect")
+      effects
+  in
+  let owner ~subject_key:_ = None in
+  let opens ~assuming:_ (_ : Patchbay_signal.gate_condition) =
+    Patchbay_engine.Gate_opens
+  in
+  Alcotest.(check (list string))
+    "an ordinary routing step sends a walk's answer nowhere" []
+    (woken
+       (Patchbay_engine.step_trigger ~patches:[ first; second ] ~rosters:[]
+          ~owner_of_subject:owner ~eval_gate:opens answered));
+  let through ~patch_id ~cable_ids =
+    woken
+      (Patchbay_engine.step_walk_end ~patch_id ~cable_ids
+         ~patches:[ first; second ] ~rosters:[] ~owner_of_subject:owner
+         ~eval_gate:opens answered)
+  in
+  Alcotest.(check (list string))
+    "the first patch's answer reaches its own Keeper"
+    [ "ana by first/answer, now" ]
+    (through ~patch_id:"first" ~cable_ids:[ "answer" ]);
+  Alcotest.(check (list string))
+    "two cables into one Keeper give one wake, the most urgent"
+    [ "ana by first/answer, now" ]
+    (through ~patch_id:"first" ~cable_ids:[ "later"; "answer" ]);
+  Alcotest.(check (list string))
+    "an answer does not leave by the cable of a block" []
+    (through ~patch_id:"first" ~cable_ids:[ "block" ]);
+  Alcotest.(check (list string))
+    "a patch that is not there sends nothing" []
+    (through ~patch_id:"third" ~cable_ids:[ "answer" ]);
+  Alcotest.(check (list string))
+    "the cables of the first patch an answer may leave by"
+    [ "answer"; "later" ]
+    (Patchbay_engine.walk_end_cables ~patch:first answered);
+  Alcotest.(check (list string))
+    "an ordinary event leaves by no walk's cable" []
+    (Patchbay_engine.walk_end_cables ~patch:first
+       (envelope_with Patchbay_signal.Turn_closed))
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -4481,6 +4610,11 @@ let () =
         [
           Alcotest.test_case "every fact constructor has a sample" `Quick
             test_every_fact_constructor_has_a_sample;
+          Alcotest.test_case "every fact round trips through JSON" `Quick
+            test_every_fact_round_trips_through_json;
+          Alcotest.test_case
+            "a walk end refuses a name the laws do not have" `Quick
+            test_a_walk_end_refuses_a_name_the_laws_do_not_have;
         ] );
       ( "patchbay_walks",
         [
@@ -4497,6 +4631,9 @@ let () =
             test_a_patch_with_walks_is_an_operators;
           Alcotest.test_case "a cable as the walk law reads it" `Quick
             test_a_cable_as_the_walk_law_reads_it;
+          Alcotest.test_case
+            "a walk's end leaves only by its own patch's cable" `Quick
+            test_a_walks_end_leaves_only_by_its_own_patch;
         ] );
       ( "patchbay_toml_dead_values",
         [

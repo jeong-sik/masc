@@ -63,6 +63,19 @@ val approval_moment_to_string : approval_moment -> string
 
 val approval_moment_of_string : string -> approval_moment option
 
+(** How a walk a cable started ended (RFC
+    a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
+type walk_ending =
+  | Walk_answered
+      (** The event's one [walk_result] pointer names the answer. *)
+  | Walk_blocked of Patch_walk_laws.block_reason
+      (** The walk's reviewer blocked the draft for this reason. *)
+  | Walk_failed of Patch_walk_laws.failure
+
+val walk_ending_to_string : walk_ending -> string
+(** ["answered"], ["blocked:<reason>"], ["failed:<failure>"], with the
+    names of {!Patch_walk_names}. *)
+
 type trigger_fact =
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
@@ -102,6 +115,10 @@ type trigger_fact =
   | Fusion_degraded
       (** A deliberation a cable started at [fusion:<preset>.in.deliberate]
           ended: with a judge's synthesis, or without one. *)
+  | Walk_ended of walk_ending
+      (** A walk a cable started at [walk:<id>.in.run] ended. Its source is
+          [walk:<id>], a name that holds only in the patch that declares the
+          walk. *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)

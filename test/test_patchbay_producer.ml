@@ -360,6 +360,11 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
       ( "undeclared switch branch",
         { FC.owner = FC.Mod_utility sw; port = FC.Out_switch_branch "missing" },
         false );
+      (* No walk runs until the walk host lands: [Walk_finished] has no
+         caller, and a cable into a walk's [in.run] is refused. *)
+      ( "a walk's answer, before walks run",
+        { FC.owner = FC.Mod_walk (slug "imp-guest"); port = FC.Out_walk_answered },
+        false );
     ]
 
 let pointers (env : S.trigger_envelope) =
@@ -751,6 +756,58 @@ let test_schedule_occurrence_is_the_causal_source () =
         (keeper_name, message)
   | fact -> Alcotest.failf "unexpected fact %s" (S.trigger_fact_to_string fact)
 
+(* A walk's end is the event its receipt publishes: the receipt's own output
+   id, its walk as the source, the ending it settled with, and a pointer at
+   the stored answer when there is one. *)
+let test_a_walks_end_is_the_event_of_its_receipt () =
+  let ok label = function
+    | Ok value -> value
+    | Error reason -> Alcotest.failf "%s: %s" label reason
+  in
+  let key =
+    ok "key"
+      (Patch_walk_key.make ~patch_id:(slug "guests")
+         ~walk_id:(slug "imp-guest") ~event_id:"ev-question")
+  in
+  let digest = String.make 64 'a' in
+  let answer = ok "answer ref" (Patch_walk_answer_store.answer_ref ~key ~digest) in
+  let ended result =
+    P.envelope (P.Walk_finished { key; subject_key = "task-1"; result })
+  in
+  let expected fact refs : S.trigger_envelope =
+    {
+      event_id = Patch_walk_key.output_event_id key;
+      source = FC.Mod_walk (slug "imp-guest");
+      subject_key = "task-1";
+      fact = S.Walk_ended fact;
+      refs;
+      actor = None;
+    }
+  in
+  List.iter
+    (fun (label, result, fact, refs) ->
+      Alcotest.(check bool) label true (ended result = expected fact refs))
+    [
+      ( "an answer points at the stored answer",
+        Patch_walk_receipt_record.Answered answer,
+        S.Walk_answered,
+        [
+          {
+            FC.kind = FC.Walk_result_ref;
+            id = Patch_walk_key.receipt_id key;
+            revision_digest = digest;
+          };
+        ] );
+      ( "a block carries its reason and no pointer",
+        Patch_walk_receipt_record.Blocked Patch_walk_laws.Secret,
+        S.Walk_blocked Patch_walk_laws.Secret,
+        [] );
+      ( "a failure carries its kind and no pointer",
+        Patch_walk_receipt_record.Failed Patch_walk_laws.Walk_error,
+        S.Walk_failed Patch_walk_laws.Walk_error,
+        [] );
+    ]
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -775,6 +832,8 @@ let () =
             test_a_goal_row_points_at_its_goal;
           Alcotest.test_case "a tick uses the exact schedule occurrence" `Quick
             test_schedule_occurrence_is_the_causal_source;
+          Alcotest.test_case "a walk's end is the event of its receipt" `Quick
+            test_a_walks_end_is_the_event_of_its_receipt;
         ] );
       ( "approvals",
         [

@@ -388,7 +388,8 @@
   masc.patchbay_addon
   masc.patchbay_fusion
   masc.patchbay_stage
-  masc.patch_walk_laws)
+  masc.patch_walk_laws
+  masc.patch_walk_store)
  (preprocess
   (pps
    ppx_deriving_yojson

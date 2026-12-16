@@ -574,6 +574,23 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
       seen
         (Printf.sprintf "A deliberation about %s ended without an answer"
            (named_work ~refs ~subject))
+  | Patchbay_signal.Walk_ended ending -> (
+      let work = named_work ~refs ~subject in
+      match ending with
+      | Patchbay_signal.Walk_answered ->
+          seen (Printf.sprintf "A walk about %s answered" work)
+      | Patchbay_signal.Walk_blocked reason ->
+          seen
+            (Printf.sprintf
+               "A walk about %s ended without an answer: its reviewer blocked \
+                the draft (%s)"
+               work
+               (Patch_walk_names.block_reason_name reason))
+      | Patchbay_signal.Walk_failed failure ->
+          seen
+            (Printf.sprintf "A walk about %s ended without an answer: it failed (%s)"
+               work
+               (Patch_walk_names.failure_name failure)))
 
 (* What happened, in one sentence. *)
 let note_sentence = function

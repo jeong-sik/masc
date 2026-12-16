@@ -104,3 +104,16 @@ val read :
     [hex]. *)
 val read_hex :
   masc_dir:string -> string -> (R.t option, Patch_walk_store_error.t) result
+
+(** The answer a [walk_result] pointer names: [receipt_id] is the walk
+    receipt's id ({!Patch_walk_key.receipt_id}) and [digest] the digest of
+    the answer file. The file is read as {!Patch_walk_answer_store.read}
+    reads it. [None] when no receipt has the id, when the receipt is not
+    settled with the answer of that digest, whatever other files its key
+    holds, or when that answer's file is gone. An id that is no receipt id is
+    [Bad_input]. *)
+val read_pointed_answer :
+  masc_dir:string ->
+  receipt_id:string ->
+  digest:string ->
+  (Patch_walk_answer_store.answer option, Patch_walk_store_error.t) result

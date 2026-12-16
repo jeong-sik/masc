@@ -5828,6 +5828,7 @@
  (libraries
   masc_test_deps
   masc.fusion_core
+  masc.patch_walk_laws
   masc.patchbay
   masc.patchbay_fusion
   masc.patchbay_stage

@@ -20,7 +20,8 @@ let terminal_of_event (event : S.trigger_envelope) =
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _ | S.Addon_output_committed _
   | S.Addon_action_completed _ | S.Schedule_tick _ | S.Group_all_idle
-  | S.Board_post_published | S.Board_comment_published | S.Board_upvoted ->
+  | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
+  | S.Walk_ended _ ->
       None
 
 type error = Binding of Binding.error | Fusion_evidence of string

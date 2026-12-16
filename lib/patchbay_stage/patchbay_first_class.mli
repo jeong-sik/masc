@@ -125,6 +125,10 @@ type payload_ref_kind =
   | Board_post_ref
   | Fusion_run_ref
   | Schedule_occurrence_ref
+  | Walk_result_ref
+      (** A walk's stored answer: [id] is the walk receipt's id
+          ([Patch_walk_key.receipt_id]) and [revision_digest] the digest of
+          the answer file. *)
 
 val all_payload_ref_kinds : payload_ref_kind list
 val payload_ref_kind_to_string : payload_ref_kind -> string

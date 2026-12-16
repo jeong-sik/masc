@@ -11,6 +11,12 @@ Module L := PatchbayLoopLaws.
 Module ReturnPath.
 Definition hearing f := L.hears L.OK_Walk L.OP_Walk_end f.
 
+(** The filters a walk's end passes: none, or the walk's own answer
+    pointer ([L.hears] reads the latter as every end, see there). *)
+Definition passes g :=
+  match g with L.FL_None | L.FL_Walk_result_ref => true | _ => false end.
+Definition passing g := g = L.FL_None \/ g = L.FL_Walk_result_ref.
+
 Definition keep h f :=
   match hearing f with
   | L.H_Nothing => L.H_Nothing
@@ -19,18 +25,16 @@ Definition keep h f :=
 
 Lemma filters_exact filters f :
   fold_left keep filters (hearing f) =
-  if forallb (fun g => match g with L.FL_None => true | _ => false end)
-       (f :: filters) then L.H_Walk_end else L.H_Nothing.
+  if forallb passes (f :: filters) then L.H_Walk_end else L.H_Nothing.
 Proof.
-  assert (Closed : fold_left keep filters L.H_Nothing = L.H_Nothing).
-  { induction filters as [|g gs IH]; [reflexivity|].
+  assert (Closed : forall gs, fold_left keep gs L.H_Nothing = L.H_Nothing).
+  { induction gs as [|g gs IH]; [reflexivity|].
     destruct g; simpl; exact IH. }
-  destruct f; simpl; try exact Closed.
-  clear Closed. induction filters as [|g gs IH]; [reflexivity|].
-  assert (Closed : fold_left keep gs L.H_Nothing = L.H_Nothing).
-  { clear IH. induction gs as [|x xs IH]; [reflexivity|].
-    destruct x; simpl; exact IH. }
-  destruct g; simpl; assumption.
+  assert (Open : forall gs, fold_left keep gs L.H_Walk_end =
+                   if forallb passes gs then L.H_Walk_end else L.H_Nothing).
+  { induction gs as [|g gs IH]; [reflexivity|].
+    destruct g; simpl; first [exact IH | exact (Closed gs)]. }
+  destruct f; simpl; first [exact (Open filters) | exact (Closed filters)].
 Qed.
 
 Section Index.
@@ -60,27 +64,23 @@ Definition targets w :=
 Definition following owner bucket :=
   flat_map targets (W.Fanout.on_patch eqb patch owner bucket).
 
-Definition unfiltered g :=
-  match g with L.FL_None => true | _ => false end.
 Definition accepts w n :=
-  let start := L.starts (inlet w) (wake w) in
-  Forall (fun g => g = L.FL_None) (first w :: filters w) /\
-  (start = L.S_Turn \/ start = L.S_Action \/ start = L.S_Refresh) /\
+  Forall passing (first w :: filters w) /\
+  L.starts (inlet w) (wake w) <> L.S_Nothing /\
   In n (receivers w) /\ allowed w n = true /\
   enough w (L.Recipients.eligible (allowed w) (continues w) (receivers w)) = true.
 
 Lemma continues_iff w n :
   continues w n = true <->
-  Forall (fun g => g = L.FL_None) (first w :: filters w) /\
-  let start := L.starts (inlet w) (wake w) in
-  start = L.S_Turn \/ start = L.S_Action \/ start = L.S_Refresh.
+  Forall passing (first w :: filters w) /\
+  L.starts (inlet w) (wake w) <> L.S_Nothing.
 Proof.
   unfold continues. rewrite filters_exact.
-  assert (Clean : forall gs, Forall (fun g => g = L.FL_None) gs <->
-                             forallb unfiltered gs = true).
+  assert (Clean : forall gs, Forall passing gs <-> forallb passes gs = true).
   { intros gs. rewrite Forall_forall, forallb_forall.
-    split; intros H g I; specialize (H g I); destruct g; simpl in *; congruence. }
-  rewrite Clean. unfold unfiltered.
+    split; intros H g I; specialize (H g I); unfold passing in *;
+      destruct g; simpl in *; intuition congruence. }
+  rewrite Clean.
   destruct (forallb _ _); unfold L.continues;
     destruct (L.starts (inlet w) (wake w)); simpl; intuition congruence.
 Qed.
@@ -96,7 +96,7 @@ Proof.
     unfold accepts. tauto.
   - destruct Evidence as [Member [Scope A]]. unfold accepts in A.
     split; [now apply (W.Fanout.on_patch_iff _ exact)|].
-    unfold targets. rewrite L.Recipients.targets_iff, continues_iff. cbn zeta in *. tauto.
+    unfold targets. rewrite L.Recipients.targets_iff, continues_iff. tauto.
 Qed.
 
 (** On a fully checked declaration set each way has a first

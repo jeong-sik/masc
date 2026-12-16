@@ -662,7 +662,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Schedule_tick _
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Fusion_settled | S.Fusion_degraded ->
+  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ ->
       ()
 
 (* Every fact as a Keeper reads it, in the row the runtime queues: the Work it
@@ -743,6 +743,17 @@ let test_every_fact_reads_as_work () =
          "A comment was added to Board post post-1 by ana." ^ look)
       ; (S.Board_upvoted, "post-1", [ (FC.Board_post_ref, "post-1#v:ana") ],
          Some "ana", "Board post post-1 was upvoted by ana." ^ look)
+      ; (S.Walk_ended S.Walk_answered, "task-1",
+         [ (FC.Walk_result_ref, "patch-walk:1") ], None,
+         "A walk about task-1 answered." ^ look)
+      ; (S.Walk_ended (S.Walk_blocked Patch_walk_laws.Secret), "task-1", [],
+         None,
+         "A walk about task-1 ended without an answer: its reviewer blocked \
+          the draft (secret)." ^ look)
+      ; (S.Walk_ended (S.Walk_failed Patch_walk_laws.Walk_error), "task-1", [],
+         None,
+         "A walk about task-1 ended without an answer: it failed (walk_error)."
+         ^ look)
       ]
   in
   let event_id i = Printf.sprintf "ev-%d" i in

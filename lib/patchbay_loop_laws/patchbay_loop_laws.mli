@@ -40,6 +40,7 @@ type filter_kind =
 | FL_None
 | FL_Addon_output_ref
 | FL_Fusion_run_ref
+| FL_Walk_result_ref
 | FL_Other
 
 type heard =

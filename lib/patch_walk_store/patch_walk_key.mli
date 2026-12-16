@@ -32,6 +32,9 @@ val hex : t -> string
 (** ["patch-walk:" ^ hex]. *)
 val receipt_id : t -> string
 
+(** The hex a {!receipt_id} was made from; [None] for any other string. *)
+val hex_of_receipt_id : string -> string option
+
 (** ["pb-walk-" ^ hex]: the id of the event the walk's output jack
     publishes for this key. A resend after a restart publishes the same id,
     so a receiver that took the first send finds it again. It never equals

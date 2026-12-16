@@ -894,8 +894,9 @@ next hourly ad or campaign and before the programme ends:
 3. The song's introduction and the song.
 
 The playout history decides how far the break has come, so a restart neither
-repeats a part nor returns to an earlier one. Receivers buffer each next
-recording. The next chapter's opening line, or anyone else on the air, ends
+repeats a part nor returns to an earlier one. Receivers learn the next
+recording before it starts, except the song, and buffer it if its file is at
+most 2 MiB; a longer signal loads when it starts. The next chapter's opening line, or anyone else on the air, ends
 the break.
 
 The song is, of the songs a presenter played to the end on that
@@ -905,7 +906,8 @@ While the chapter's last piece airs, the station records one line, "책을 잠�
 노래 한 곡 듣겠습니다. <artist>의 <title>." The line and the song air only if
 both end before the programme and before the next hourly ad; a song the
 recorded line leaves no room for gives way to the next one that fits. If none
-fits before the hourly ad, the station chooses one to follow it. The recording
+fits before the hourly ad, the station prepares one to follow it, which airs
+if the next chapter does not fit before the ad either. The recording
 must be finished when the chapter ends, or when the ad between them ends.
 Without such a song the signal stays off too and the next chapter starts.
 When the line finishes, the station rechecks the recording's credits and

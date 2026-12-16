@@ -3641,8 +3641,10 @@ class AirEngine:
         cue = self._reading_cue(ch, books, key, at, playing=playing)
         follows = (self._song_step(ch, st, end, key, slot_end, song, signal=True) is not None
                    or (cue is not None and self._unit_fits(ch, st, end, cue.unit_seconds, slot_end, key)))
-        clear = self._unit_fits(ch, st, end, slot_end - end, slot_end, key)
-        return ChapterAd(clip) if follows or clear else None
+        # With no hourly spot ahead either, the ad may be the programme's last word.
+        if follows or self._next_timed_spot(ch, st, end, slot_end, slot_end, key) is None:
+            return ChapterAd(clip)
+        return None
 
     def _song_intro_fits(self, ch: ChannelConfig, st: StationConfig, at: float, slot_end: int,
                          plan: SongReady) -> bool:

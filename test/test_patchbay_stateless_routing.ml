@@ -56,7 +56,7 @@ let woken effects =
       | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
       | E.Withheld_delivery_unread _ | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
       | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
   |> List.sort compare
@@ -71,7 +71,7 @@ let short_quorums effects =
       | E.Wake_keeper _ | E.Withheld_from_keeper _
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -83,7 +83,7 @@ let unread_gates effects =
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_shut _
       | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
-      | E.Trigger_fusion_deliberate _ ->
+      | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -96,7 +96,7 @@ let shut_gates effects =
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
       | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
-      | E.Trigger_fusion_deliberate _ ->
+      | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -109,7 +109,7 @@ let passed_on effects =
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
       | E.Withheld_gate_shut _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 

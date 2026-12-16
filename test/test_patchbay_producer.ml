@@ -321,7 +321,7 @@ let rung_by producer =
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
-      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+      | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
           Alcotest.fail "a cable into a Keeper inbox only wakes the Keeper")
     effects
 
@@ -360,11 +360,12 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
   let u = slug "u" in
   let sw = slug "sw" in
   let b = slug "b" in
+  let walk = slug "imp-guest" in
   let utilities = [ (u, FC.Util_gate); (sw, FC.Util_switch [ "ok" ]) ] in
   List.iter
     (fun (label, jack, expected) ->
       Alcotest.(check bool) label expected
-        (P.has_runtime_source ~utilities jack))
+        (P.has_runtime_source ~utilities ~walks:[ walk ] jack))
     [
       ( "produced task submitted",
         { FC.owner = FC.Mod_tasks; port = FC.Out_task_submitted },
@@ -417,10 +418,17 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
       ( "undeclared switch branch",
         { FC.owner = FC.Mod_utility sw; port = FC.Out_switch_branch "missing" },
         false );
-      (* No walk runs until the walk host lands: [Walk_finished] has no
-         caller, and a cable into a walk's [in.run] is refused. *)
-      ( "a walk's answer, before walks run",
-        { FC.owner = FC.Mod_walk (slug "imp-guest"); port = FC.Out_walk_answered },
+      ( "declared walk answered",
+        { FC.owner = FC.Mod_walk walk; port = FC.Out_walk_answered },
+        true );
+      ( "declared walk blocked",
+        { FC.owner = FC.Mod_walk walk; port = FC.Out_walk_blocked },
+        true );
+      ( "declared walk failed",
+        { FC.owner = FC.Mod_walk walk; port = FC.Out_walk_failed },
+        true );
+      ( "undeclared walk answered",
+        { FC.owner = FC.Mod_walk (slug "ghost"); port = FC.Out_walk_answered },
         false );
     ]
 
@@ -561,7 +569,7 @@ let routed_through (doc : Patchbay_toml.patch_doc) producer =
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
-      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+      | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
           Alcotest.fail "a cable into a Keeper inbox wakes it or is withheld")
     effects
 

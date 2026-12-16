@@ -536,6 +536,27 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_check_stopped | FC.Out_check_invalid ->
       None
 
+(* One end of each kind for the walk. The patch is not asked about: the
+   walk's own id stands for it. *)
+let walk_witnesses walk_id =
+  let ( let* ) made use =
+    match made with Ok value -> use value | Error (_ : string) -> []
+  in
+  let* key =
+    Patch_walk_key.make ~patch_id:walk_id ~walk_id ~event_id:"w-walk"
+  in
+  let* answer =
+    Patch_walk_answer_store.answer_ref ~key
+      ~digest:(Patch_walk_key.sha256_hex "w-answer")
+  in
+  List.map
+    (fun result -> Walk_finished { key; subject_key = "task-1"; result })
+    [
+      Patch_walk_receipt_record.Answered answer;
+      Patch_walk_receipt_record.Blocked Patch_walk_laws.Off_instructions;
+      Patch_walk_receipt_record.Failed Patch_walk_laws.Walk_error;
+    ]
+
 (* Witness envelopes spanning every constructor, instantiated with [jack]'s own
    module names so [produces] asks the exact same [heard_at] and
    [out_port_matches_fact] questions the engine asks. *)
@@ -730,12 +751,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
             Schedule_due
               { schedule_id; occurrence_id = "w-occurrence"; keeper_name; message = "" };
           ]
-      (* [Walk_finished] rings a walk's ends, but no walk runs until the walk
-         host lands with the next piece of RFC
-         a-patch-cable-runs-a-named-keeper-walk §6 layer 1. A witness here
-         would make [produces], and so the patch screen, offer a walk's end
-         as a jack that can ring before one can. *)
-      | FC.Mod_walk _ -> []
+      | FC.Mod_walk walk_id -> walk_witnesses walk_id
       | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
       | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
           [])
@@ -748,14 +764,14 @@ let rings ~groups_of_keeper (jack : FC.out_jack) (env : S.trigger_envelope) =
     (S.heard_at ~groups_of_keeper env)
   && S.out_port_matches_fact jack.port env.fact
 
-let produces jack =
-  Result.is_ok (FC.validate_out_jack jack)
+let produces ?walks jack =
+  Result.is_ok (FC.validate_out_jack ?walks jack)
   &&
   let groups_of_keeper, witnesses = witness_producers_for jack in
   List.exists (fun p -> rings ~groups_of_keeper jack (envelope p)) witnesses
 
-let has_runtime_source ?utilities (jack : FC.out_jack) =
-  Result.is_ok (FC.validate_out_jack ?utilities jack)
+let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
+  Result.is_ok (FC.validate_out_jack ?utilities ?walks jack)
   &&
   match jack.port with
   | FC.Out_utility_fire | FC.Out_switch_branch _ -> true
@@ -773,7 +789,6 @@ let has_runtime_source ?utilities (jack : FC.out_jack) =
   | FC.Out_schedule_tick | FC.Out_addon_output _
   | FC.Out_addon_action_completed _ | FC.Out_tool_called
   | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_check_passed
-  | FC.Out_check_failed | FC.Out_check_stopped | FC.Out_check_invalid ->
-      produces jack
-  (* As [witness_producers_for] says for a walk: no walk runs yet. *)
-  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed -> false
+  | FC.Out_check_failed | FC.Out_check_stopped | FC.Out_check_invalid
+  | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
+      produces ?walks jack

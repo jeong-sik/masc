@@ -49,6 +49,7 @@ type loop_delivery =
       action_id : string;
     }
   | Loop_refresh of { run_id : string; installation_id : string }
+  | Loop_walk of { walk_id : Patchbay_first_class.slug }
 
 (** Why an assignment must wait for another reading. *)
 type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership | Sending_group
@@ -227,6 +228,18 @@ type dispatched_effect =
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
     }
+  | Trigger_patch_walk of {
+      (** A cable woke [walk:<id>.in.run]. [walk] is the declaration of
+          [patch_id], which carries operator authority. Two cables that
+          bring one event into one walk give two of these; the walk's
+          receipt names no cable, so the host runs the walk once. *)
+      patch_id : string;
+      authority : act_authority;
+      walk : Patchbay_walks.walk;
+      envelope : Patchbay_signal.trigger_envelope;
+      cable_id : string;
+      ends : Patchbay_signal.cable_ends;
+    }
 
 val steering_output :
   wake:Patchbay_first_class.wake_mode ->
@@ -265,8 +278,8 @@ val step_trigger :
     patches that have a unique [patch.id] among enabled patches and do not
     participate in a turnless cross-patch SCC or a cycle of utilities
     (defense in depth via {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries sharing a
-    duplicate [patch.id] are excluded fail-closed. [Trigger_addon_act] and
-    [Trigger_fusion_deliberate] are emitted only for patches carrying
+    duplicate [patch.id] are excluded fail-closed. [Trigger_addon_act],
+    [Trigger_fusion_deliberate] and [Trigger_patch_walk] are emitted only for patches carrying
     [operator_authority = true] (witnessed by [Operator_declared]).
 
     Every cable the envelope matches delivers, whether or not the same
@@ -366,7 +379,8 @@ val step_trigger :
     cannot already rule out delivery.
 
     A turn's end and a group falling idle are not chosen by a Keeper. A wake,
-    an add-on action or an add-on's new reading that one of them would start
+    an add-on action, an add-on's new reading or a walk that one of them would
+    start
     answers [Withheld_loop] when the end of that work leads back to the turn
     that ended, under the rosters given. A return path must be able to
     wake its receivers under each patch's authority, with enough eligible

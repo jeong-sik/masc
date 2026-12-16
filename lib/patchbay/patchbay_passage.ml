@@ -10,6 +10,7 @@ type receiver =
       action_id : string;
     }
   | Fusion of { preset : Patchbay_first_class.slug }
+  | Walk of { walk_id : Patchbay_first_class.slug }
   | Cable_end of Patchbay_first_class.in_jack
 
 type not_delivered =
@@ -77,6 +78,12 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
           kind "fusion";
           ("preset", `String (Patchbay_first_class.slug_to_string preset));
         ]
+  | Walk { walk_id } ->
+      `Assoc
+        [
+          kind "walk";
+          ("walk_id", `String (Patchbay_first_class.slug_to_string walk_id));
+        ]
   | Cable_end jack ->
       `Assoc
         [
@@ -129,6 +136,14 @@ let receiver_of_yojson ~ctx j =
       match Patchbay_first_class.validate_slug raw with
       | Ok preset -> Ok (Fusion { preset })
       | Error detail -> Error (Printf.sprintf "%s.preset: %s" ctx detail))
+  | "walk" -> (
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "walk_id" ] fields
+      in
+      let* raw = require_string ~ctx fields "walk_id" in
+      match Patchbay_first_class.validate_slug raw with
+      | Ok walk_id -> Ok (Walk { walk_id })
+      | Error detail -> Error (Printf.sprintf "%s.walk_id: %s" ctx detail))
   | "cable_end" -> (
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
       let* raw = require_string ~ctx fields "jack" in
@@ -385,7 +400,8 @@ let tally_of_line (line : t) =
         row_keepers =
           (match line.receiver with
           | Keeper { name; wake = _ } -> [ name ]
-          | Addon_refresh _ | Addon_act _ | Fusion _ | Cable_end _ -> []);
+          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Cable_end _ ->
+              []);
       }
   | Already_held _ -> { empty_tally with already_held = 1 }
   | Refused _ -> one Receiver_refused
@@ -500,7 +516,7 @@ let index_delivered_row rows (line : t) =
           | Some cables -> Some (cable :: cables))
         rows
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( (Addon_refresh _ | Addon_act _ | Fusion _ | Cable_end _),
+  | ( (Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Cable_end _),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       rows
 

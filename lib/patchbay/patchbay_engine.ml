@@ -28,6 +28,7 @@ type loop_delivery =
       action_id : string;
     }
   | Loop_refresh of { run_id : string; installation_id : string }
+  | Loop_walk of { walk_id : Patchbay_first_class.slug }
 
 type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership | Sending_group
 
@@ -143,6 +144,14 @@ type dispatched_effect =
       preset : Patchbay_first_class.slug;
       graph : Fusion_seat_graph.t option;
       subject_key : string;
+      envelope : Patchbay_signal.trigger_envelope;
+      cable_id : string;
+      ends : Patchbay_signal.cable_ends;
+    }
+  | Trigger_patch_walk of {
+      patch_id : string;
+      authority : act_authority;
+      walk : Patchbay_walks.walk;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
@@ -294,7 +303,8 @@ let merge_wake_effects (effects : dispatched_effect list) =
       | Passed_on _
       | Trigger_addon_refresh _
       | Trigger_addon_act _
-      | Trigger_fusion_deliberate _ ->
+      | Trigger_fusion_deliberate _
+      | Trigger_patch_walk _ ->
           ())
     effects;
   let emitted : (string * string, unit) Hashtbl.t =
@@ -345,7 +355,8 @@ let merge_wake_effects (effects : dispatched_effect list) =
         | Passed_on _
         | Trigger_addon_refresh _
         | Trigger_addon_act _
-        | Trigger_fusion_deliberate _ ) as other ->
+        | Trigger_fusion_deliberate _
+        | Trigger_patch_walk _ ) as other ->
           Some other)
     effects
 
@@ -668,9 +679,9 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                Patchbay_signal.read_filter ~goal_links filter env <> Filter_stops
                && reaches path (Patchbay_first_class.Out_switch_branch branch)) branches
          | Some (_, `Fusion_seat _) | None -> false)
-    | Mod_addon _ | Mod_fusion _ -> Capacity.direct path
+    | Mod_addon _ | Mod_fusion _ | Mod_walk _ -> Capacity.direct path
     | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_board _ | Mod_schedule _
-    | Mod_tool _ | Mod_walk _ -> false
+    | Mod_tool _ -> false
   and could_leave path ~passed patch env utility port =
     let assumed = Capacity.source path in
     List.exists (fun next ->
@@ -1008,11 +1019,38 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_fusion_deliberate
         | Patchbay_first_class.In_walk_run ->
             [])
-    (* Placeholder: a walk delivers nothing until the walk owner and its
-       receipt store land (RFC a-patch-cable-runs-a-named-keeper-walk §6
-       layer 1). Until then [Patchbay_signal.validate_graph] refuses a cable
-       into a walk's in.run as [Walk_not_running]. *)
-    | Patchbay_first_class.Mod_walk _ -> []
+    (* The walk is this patch's own: an address to a walk the patch does not
+       declare is refused when the patch is read. *)
+    | Patchbay_first_class.Mod_walk walk_id -> (
+        match cable.to_jack.port with
+        | Patchbay_first_class.In_walk_run ->
+            if not patch.operator_authority then []
+            else
+              List.filter_map
+                (fun (walk : Patchbay_walks.walk) ->
+                  if Patchbay_first_class.equal_slug walk.id walk_id then
+                    Some
+                      (Trigger_patch_walk
+                         {
+                           patch_id = patch.id;
+                           authority = Operator_declared;
+                           walk;
+                           envelope = env;
+                           cable_id = cable.id;
+                           ends = Patchbay_signal.ends_of_cable cable;
+                         })
+                  else None)
+                patch.walks
+        | Patchbay_first_class.In_keeper_inbox
+        | Patchbay_first_class.In_group_dispatch_one
+        | Patchbay_first_class.In_group_route_owner
+        | Patchbay_first_class.In_group_broadcast
+        | Patchbay_first_class.In_group_quorum _
+        | Patchbay_first_class.In_addon_refresh
+        | Patchbay_first_class.In_addon_act _
+        | Patchbay_first_class.In_fusion_deliberate
+        | Patchbay_first_class.In_utility_trigger ->
+            [])
     (* Output-only modules: [validate_in_jack] refuses a cable into them. *)
     | Patchbay_first_class.Mod_goal _
     | Patchbay_first_class.Mod_tasks
@@ -1162,6 +1200,28 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                       cable_id;
                       ends;
                       held = Loop_refresh { run_id; installation_id };
+                      envelope;
+                    }
+                else effect_
+            | Trigger_patch_walk
+                {
+                  patch_id;
+                  authority = Operator_declared;
+                  walk;
+                  envelope;
+                  cable_id;
+                  ends;
+                } as effect_ ->
+                if
+                  leads_back ~patch_id ~cable_id
+                    (Patchbay_loop.Walk { patch_id; walk_id = walk.id })
+                then
+                  Withheld_loop
+                    {
+                      patch_id;
+                      cable_id;
+                      ends;
+                      held = Loop_walk { walk_id = walk.id };
                       envelope;
                     }
                 else effect_

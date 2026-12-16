@@ -2204,7 +2204,7 @@ exclude_actor = false
         | Patchbay_engine.Withheld_loop _
         | Patchbay_engine.Withheld_quorum_short _
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
-        | Patchbay_engine.Trigger_fusion_deliberate _
+        | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _
         | Patchbay_engine.Trigger_addon_refresh _ ->
             None)
       fx
@@ -3032,7 +3032,8 @@ let test_first_class_modules_parse_and_route () =
         | Patchbay_engine.Withheld_quorum_short _
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
         | Patchbay_engine.Trigger_addon_refresh _
-        | Patchbay_engine.Trigger_addon_act _ ->
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_patch_walk _ ->
             None)
       fx
   in
@@ -3137,7 +3138,7 @@ exclude_actor = false
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
         | Patchbay_engine.Trigger_addon_refresh _
         | Patchbay_engine.Trigger_addon_act _
-        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+        | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
             None)
       effects
   in
@@ -4077,7 +4078,7 @@ let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
 
 (* --- Walk declarations (RFC a-patch-cable-runs-a-named-keeper-walk §6
    layer 1): a patch declares walks, and a save runs the walk laws on them.
-   No walk runs yet. --- *)
+   --- *)
 
 let walk_slug raw =
   match Patchbay_first_class.validate_slug raw with
@@ -4195,78 +4196,51 @@ let test_a_declared_walk_is_placed () =
         (Patchbay_toml.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "a mounted walk the patch does not declare was accepted"
 
-(* No walk runs yet, so a cable into a declared walk's in.run would drop its
-   events. It is refused where a patch is read and where it is saved. *)
-let test_a_cable_into_a_declared_walk_is_refused () =
-  let head = walk_head ^ guest_walk in
-  let walk_not_running =
-    Patchbay_toml.parse_error_to_string
-      (Patchbay_toml.Invalid_graph
-         [ Patchbay_signal.Walk_not_running { cable_id = "c"; walk_id = "imp-guest" } ])
-  in
+(* A patch may carry cables into and out of a walk it declares. An event the
+   cable hears asks for the patch's own walk, with its declaration. *)
+let test_a_cable_asks_for_the_walk_its_patch_declares () =
   let toml =
-    head
-    ^ "[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
-       to = \"walk:imp-guest.in.run\"\n"
+    walk_head ^ guest_walk
+    ^ "[[cables]]\nid = \"ask\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"walk:imp-guest.in.run\"\n\
+       [[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+       to = \"keeper:ana.in.inbox\"\n"
   in
-  (match Patchbay_toml.parse_toml ~id:"p1" toml with
-  | Error (Patchbay_toml.Invalid_graph errs) ->
-      Alcotest.(check bool) "the cable is refused as a walk that does not run"
-        true
-        (errs
-        = [ Patchbay_signal.Walk_not_running { cable_id = "c"; walk_id = "imp-guest" } ])
-  | Error other ->
-      Alcotest.failf "a cable into a declared walk: got %s"
-        (Patchbay_toml.parse_error_to_string other)
-  | Ok _ -> Alcotest.fail "a cable into a declared walk was read");
+  let doc = must_parse_patch ~id:"p1" toml in
   with_temp_dir (fun config_root ->
-      Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
-      Out_channel.with_open_bin
-        (Patchbay_toml.patch_file_path ~config_root ~id:"p1")
-        (fun file -> output_string file toml);
-      let scan = Patchbay_toml.scan_dir ~config_root in
-      Alcotest.(check (list string)) "the file on disk is not loaded" []
-        (List.map (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
-           scan.active_patches);
-      Alcotest.(check (list (pair string string)))
-        "the file on disk is quarantined as a walk that does not run"
-        [ ("p1", walk_not_running) ]
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None
+           ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
+           ~is_operator_keeper:(String.equal "imp") doc
+       with
+      | Ok () -> ()
+      | Error error ->
+          Alcotest.failf "the patch was not saved: %s" (save_error_text error));
+      Alcotest.(check (list string)) "the saved patch is loaded" [ "p1" ]
         (List.map
-           (fun (row : Patchbay_toml.refused_patch) ->
-             Alcotest.(check bool) "a graph refusal" true
-               (row.reason = Patchbay_toml.Refused_invalid_graph);
-             (row.id_or_file, row.detail))
-           scan.refused_patches);
-      let doc =
-        {
-          (must_parse_patch ~id:"p2" head) with
-          cables =
-            [
-              make_cable ~id:"c" ~from_owner:Patchbay_first_class.Mod_tasks
-                ~from_port:Patchbay_first_class.Out_task_submitted
-                ~to_target:(Patchbay_first_class.Mod_walk (walk_slug "imp-guest"))
-                ~to_port:Patchbay_first_class.In_walk_run ();
-            ];
-        }
-      in
-      match
-        save_atomic ~config_root ~caller:Patchbay_toml.Operator ~existing:None doc
-      with
-      | Error (Patchbay_toml.Save_rejected reason) ->
-          Alcotest.(check string) "the save is refused as a walk that does not run"
-            walk_not_running reason;
-          Alcotest.(check bool) "the refused patch is not written" false
-            (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p2"))
-      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
-          Alcotest.failf "a walk-run cable came back as unproduced cables: %s"
-            (String.concat "; "
-               (List.map Patchbay_toml.unproduced_cable_to_string errs))
-      | Error (Patchbay_toml.Save_walk_refused refusals) ->
-          Alcotest.failf "a walk-run cable came back as a walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
-      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
-          Alcotest.failf "a walk-run cable came back as a storage failure: %s" detail
-      | Ok () -> Alcotest.fail "a cable into a declared walk was saved")
+           (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
+           (Patchbay_toml.scan_dir ~config_root).active_patches));
+  let asked patches =
+    Patchbay_engine.step_trigger ~patches ~rosters:[]
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~eval_gate:(fun ~assuming:_ (_ : Patchbay_signal.gate_condition) ->
+        Patchbay_engine.Gate_opens)
+      (envelope_with Patchbay_signal.Task_submitted)
+    |> List.map (function
+         | Patchbay_engine.Trigger_patch_walk
+             { patch_id; walk; cable_id; authority = Operator_declared; _ } ->
+             Printf.sprintf "%s by %s/%s"
+               (Patchbay_first_class.slug_to_string walk.id)
+               patch_id cable_id
+         | _ -> "another effect")
+  in
+  Alcotest.(check (list string)) "the event asks for the walk"
+    [ "imp-guest by p1/ask" ]
+    (asked [ doc ]);
+  Alcotest.(check (list string))
+    "a patch without operator authority runs no walk" []
+    (asked [ { doc with operator_authority = false } ])
 
 (* The walk laws refuse an enabled patch's walk. Each walk is the law's as
    (patch id, walk id), so a peer's walk of the same id is another walk, and
@@ -4660,8 +4634,8 @@ let () =
             `Quick test_a_walk_table_refuses_what_it_does_not_take;
           Alcotest.test_case "a declared walk is placed" `Quick
             test_a_declared_walk_is_placed;
-          Alcotest.test_case "a cable into a declared walk is refused" `Quick
-            test_a_cable_into_a_declared_walk_is_refused;
+          Alcotest.test_case "a cable asks for the walk its patch declares"
+            `Quick test_a_cable_asks_for_the_walk_its_patch_declares;
           Alcotest.test_case "saving runs the walk laws" `Quick
             test_saving_runs_the_walk_laws;
           Alcotest.test_case "a patch with walks is an Operator's" `Quick

@@ -292,10 +292,6 @@ type validation_error =
       filter_tool : string;
     }
   | Turnless_cycle of Patchbay_first_class.cycle_error
-  | Walk_not_running of { cable_id : string; walk_id : string }
-      (** The cable plugs into [walk:<walk_id>.in.run] of a walk the patch
-          declares. No walk runs yet, so nothing would deliver its events
-          (RFC a-patch-cable-runs-a-named-keeper-walk §6 layer 1). *)
 
 val validation_error_to_string : validation_error -> string
 

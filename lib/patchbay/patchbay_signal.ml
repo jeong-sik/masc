@@ -597,7 +597,6 @@ type validation_error =
       filter_tool : string;
     }
   | Turnless_cycle of FC.cycle_error
-  | Walk_not_running of { cable_id : string; walk_id : string }
 
 let validation_error_to_string = function
   | Empty_cable_id -> "cable id must not be empty"
@@ -627,11 +626,6 @@ let validation_error_to_string = function
         "cable '%s' originates at tool '%s' but filters for tool '%s'"
         cable_id source_tool filter_tool
   | Turnless_cycle error -> FC.cycle_error_to_string error
-  | Walk_not_running { cable_id; walk_id } ->
-      Printf.sprintf
-        "cable '%s' plugs into walk:%s.in.run, but walks do not run yet: \
-         nothing would deliver its events"
-        cable_id walk_id
 
 let is_blank s = String.equal (String.trim s) ""
 
@@ -693,29 +687,6 @@ let validate_tool_filter (cable : cable) =
       | Filter_has_ref _ ) ) ->
       []
 
-(* Nothing delivers to a walk until the walk owner lands, so a cable into a
-   declared walk's in.run would drop its events. The walk owner piece of RFC
-   a-patch-cable-runs-a-named-keeper-walk §6 layer 1 removes this refusal. An
-   undeclared walk is refused by [FC.validate_in_jack] as [Undeclared_walk],
-   and any other walk port as [Incompatible_module_port]. *)
-let validate_walk_run ~walks (cable : cable) =
-  match cable.to_jack.target with
-  | FC.Mod_walk walk_id when List.exists (FC.equal_slug walk_id) walks -> (
-      match cable.to_jack.port with
-      | FC.In_walk_run ->
-          [
-            Walk_not_running
-              { cable_id = cable.id; walk_id = FC.slug_to_string walk_id };
-          ]
-      | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
-      | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
-      | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger ->
-          [])
-  | FC.Mod_walk _ | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _
-  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _
-  | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
-      []
-
 let validate_cable ~utilities ~walks (cable : cable) =
   let jack_errors = function
     | Ok () -> []
@@ -729,7 +700,6 @@ let validate_cable ~utilities ~walks (cable : cable) =
   in
   jack_errors (FC.validate_out_jack ~utilities ~walks cable.from_jack)
   @ jack_errors (FC.validate_in_jack ~utilities ~walks cable.to_jack)
-  @ validate_walk_run ~walks cable
   @ payload_errors
   @ validate_filter_refs cable
   @ validate_tool_filter cable

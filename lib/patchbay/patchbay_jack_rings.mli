@@ -69,8 +69,10 @@ type place =
 val can_ring :
   installed:installed_addon list -> place -> Patchbay_first_class.out_jack -> bool
 (** [true] when the jack passes {!Patchbay_first_class.validate_out_jack}
-    with the place's utilities and its {!source} can send.
-    - {!Observer}: {!Patchbay_producer.produces}.
+    with the place's utilities and walks and its {!source} can send. No walk
+    is declared outside a patch.
+    - {!Observer}: {!Patchbay_producer.produces}. Whether a cable starts the
+      Fusion or the walk whose end the jack is, is not asked.
     - {!Utility_output}: a cable of the patch that rings brings the utility
       something on [in.trigger]. A Gate whose condition is shut by its
       constants never fires, and a cable whose gate is shut by its constants

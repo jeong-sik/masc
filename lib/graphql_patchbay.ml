@@ -4091,9 +4091,8 @@ let make_fields (type ctx)
                   None)
         ]
   in
-  (* A walk the patch declares. No walk runs yet (RFC
-     a-patch-cable-runs-a-named-keeper-walk §6 layer 1), so a walk has no
-     run state to read. *)
+  (* A walk the patch declares. What its runs did is not read here yet (RFC
+     a-patch-cable-runs-a-named-keeper-walk §6 layer 4). *)
   let walk_typ =
     Schema.obj "PatchbayWalk"
       ~fields:

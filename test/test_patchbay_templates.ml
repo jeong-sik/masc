@@ -461,7 +461,7 @@ let step producer =
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
-      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+      | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
           Alcotest.fail "make-and-review only wakes Keepers")
     (Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
        ~rosters
@@ -607,7 +607,7 @@ let wake_names effects = List.filter_map (function
   | Patchbay_engine.Wake_keeper {keeper_name; _} -> Some keeper_name
   | Withheld_from_keeper _ | Withheld_goal_links_unread _ | Withheld_delivery_unread _ | Withheld_no_member _
   | Withheld_loop _ | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
-  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> None) effects
+  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> None) effects
 let check_wakes label names effects = Alcotest.(check (list string)) label names (wake_names effects)
 let task ?(goals = []) ~actor task_id move =
   let move_name = match move with
@@ -672,7 +672,7 @@ let test_music_independent_tools_and_mix_task_verdict () =
       | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
       | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
       | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
-      | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
+      | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> false) fx)
 
 (* What a step delivers or keeps back. That the event went on through a
    Gate or a Switch is a line of its own on the cable into it. *)
@@ -681,7 +681,7 @@ let beyond_utilities effects = List.filter (function
   | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
   | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
   | Withheld_gate_unread _ | Withheld_gate_shut _
-  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> true) effects
+  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> true) effects
 
 let check_only_wake label keeper mode effects =
   match beyond_utilities effects with
@@ -770,7 +770,7 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
       | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
       | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
       | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
-      | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false)
+      | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> false)
       (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved)))
 
 let () =

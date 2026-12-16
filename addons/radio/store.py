@@ -717,6 +717,10 @@ class RadioStore:
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_start_seq ON segments(start_seq) "
                 "WHERE start_seq>0"
             )
+            self.db.execute(
+                """CREATE INDEX IF NOT EXISTS idx_segments_notice ON segments(channel, audio_file, start_seq, started_at)
+                   WHERE kind='spot' AND started_at IS NOT NULL"""
+            )
             if "standby_fill" not in segment_columns:
                 # No evidence identifies Auto DJ on older rows. A station
                 # credit alone can also belong to a deliberate insertion.
@@ -2091,12 +2095,17 @@ class RadioStore:
 
     def notice_order(self, channel: str, files: list[str]) -> dict[str, None]:
         """Recover the last real start per ordinary notice in the loaded reel."""
+        # Seek once per file on first use, even after years of promos.
         rows = self.db.execute(
-            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
-                WHERE p.channel=? AND p.category IN ('bumper','promo') AND s.started_at IS NOT NULL
-                  AND s.audio_file IN (SELECT value FROM json_each(?))
-                GROUP BY s.audio_file ORDER BY MAX(s.start_seq), MAX(s.rowid)""",
-            (channel, json.dumps(files)),
+            """SELECT last.audio_file FROM json_each(?) f
+                 JOIN segments last ON last.rowid=(
+                    SELECT s.rowid FROM segments s INDEXED BY idx_segments_notice
+                    CROSS JOIN station_plays p ON p.segment_id=s.id
+                     WHERE s.channel=? AND s.audio_file=f.value AND s.kind='spot' AND s.started_at IS NOT NULL
+                       AND p.category IN ('bumper','promo')
+                     ORDER BY s.start_seq DESC, s.started_at DESC, s.rowid DESC LIMIT 1)
+                ORDER BY last.start_seq, last.started_at, last.rowid""",
+            (json.dumps(files), channel),
         )
         return dict.fromkeys(row["audio_file"] for row in rows)
 

@@ -175,6 +175,7 @@ class StationBreaks:
         # One entry per ordinary notice, oldest start first. Timed slots
         # and music retain their own selection rules.
         self.notice_order: dict[str, dict[str, None]] = {}
+        self.restore_notices: Callable[[str], dict[str, None]] | None = None
         # A reel replacement also withdraws all its unplayed hints.
         self.upcoming: dict[str, PreparedBreak] = {}
         self.suspended = False
@@ -267,6 +268,12 @@ class StationBreaks:
             "expires_at": min((c.rotation.end for c in clips if c.rotation.end is not None), default=None),
         }
 
+    def _notices(self, channel: str) -> dict[str, None]:
+        # Pop-up channels may first appear long after a reel was loaded.
+        if channel not in self.notice_order:
+            self.notice_order[channel] = self.restore_notices(channel) if self.restore_notices else {}
+        return self.notice_order[channel]
+
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, timed: bool = False, last_slot: float | None = None,
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
@@ -307,7 +314,7 @@ class StationBreaks:
         if not valid:
             return None
         if not music and not timed:
-            order = self.notice_order.get(channel, {})
+            order = self._notices(channel)
             choices = [c for c in valid if c.filename not in order]
             if not choices:
                 # Keep variety after the first pass without immediately
@@ -381,7 +388,7 @@ class StationBreaks:
 
     def started(self, channel: str, clip: StationClip):
         if clip.music_after is None and clip.rotation.minute is None and clip.filename in self.by_filename:
-            order = self.notice_order.setdefault(channel, {})
+            order = self._notices(channel)
             order.pop(clip.filename, None)
             order[clip.filename] = None
         history = self.recent.setdefault((channel, clip.music_after is not None), [])

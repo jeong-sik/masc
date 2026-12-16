@@ -5303,8 +5303,10 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.cfg_path.write_text(self.cfg_path.read_text().replace(
             "[station]", "[station]\npanel_buffer_seconds = 180", 1))
         self.config.reload_strict()
+        self.assertEqual(self.air.breaks.notice_order, {})
         turn = await self.ask_without_track()
         self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        self.assertEqual(list(self.air.breaks.notice_order["main"]), ["station-notice.mp3"])
         self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
         reply = await self.answer_panel(turn)
         self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
@@ -6130,6 +6132,38 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertIsNone(choose(recent_notices=resting))
             self.assertEqual(choose(recent_notices=resting - {clips[-1].filename}), clips[-1])
 
+    async def test_pop_up_reopens_after_a_reel_change_with_its_own_notice_history(self):
+        from dataclasses import replace
+        from worker import reload_station_breaks
+        self._add_breaks()
+        first = self.air.breaks.short[0]
+        other = replace(first, filename="another-notice.mp3")
+        (self.store.audio_dir / other.filename).write_bytes(b"ID3ANOTHER")
+        clips = [first, other] + self.air.breaks.music
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        opening = dict(action="open_channel", channel_id="jazz-pop", name="Late Jazz Pop-up",
+                       frequency="FM 104.3", host="guest-c", title="Pop-up Jazz", start_hour=15, end_hour=20)
+        await self._call_op("radio_configure", opening)
+        channel = self.config.station.channel("jazz-pop")
+        with patch("station_breaks.secrets.choice", side_effect=lambda items: items[0]):
+            await self.air.tick()
+        self.assertEqual(self.store.current_segment(channel.id)["audio_file"], first.filename)
+        closed = await self._call_op("radio_configure", dict(action="close_channel", channel_id=channel.id))
+        self.assertEqual(closed["structuredContent"]["status"], "confirmed")
+        fresh = StationBreaks(self.store.audio_dir, clips)
+        (self.data_dir / "station-breaks.json").touch(mode=0o600)
+        with patch("worker.load_breaks", return_value=fresh):
+            await reload_station_breaks(self.air, self.data_dir, None)
+        self.assertIs(self.air.breaks, fresh)
+        opened = await self._call_op("radio_configure", opening)
+        self.assertEqual(opened["structuredContent"]["status"], "confirmed")
+        args = dict(music=False, remaining=10, now=self.now, tz=self.config.station.tz(), preferred=first)
+        with patch.object(self.store, "notice_order", wraps=self.store.notice_order) as recover:
+            for _ in range(2):
+                self.assertEqual(fresh.select(channel.id, **args), other)
+                self.assertEqual(fresh.select("other", **args), first)
+            self.assertEqual(recover.call_count, 2)
+
     def test_monthly_transition_music_keeps_choices_without_immediate_repeats(self):
         self._add_breaks()
         clips = [StationClip(str(i), "Our music", f"station-{i}.mp3", 37, 6,
@@ -6165,6 +6199,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now = self.store.current_segment("main")["ends_at"]
         await self.air.tick(self.now)
         self.assertEqual(self.store.current_segment("main")["title"], "Campaign")
+        self.assertFalse(self.air.breaks.notice_order.get("main"))
         self.assertIsNone(self.store.last_station_slot("cinema"))
         self.assertEqual(self.store.last_station_slot("main"), _kst_ts(16, 30))
         self._with_campaign()  # worker replacement must not reset slot deduplication

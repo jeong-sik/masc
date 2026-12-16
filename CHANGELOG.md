@@ -300,6 +300,8 @@
 - `PatchbayCheckRunEnded.progress` says how a failed run's steps compare with
   the earlier failures of the same Task, definition and paths: `FIRST`,
   `SHRUNK`, `NOT_SHRINKING` or `UNREAD` (#60268).
+- Radio: a long gap between on-air announcements is filled with one approved
+  instrumental track, which steps aside for the next spoken segment (#60233).
 
 ### Changed
 
@@ -761,6 +763,13 @@
 - The repository's review wake names the pull request's title and the login of who acted last, so a review Keeper's queue and the Dashboard receipt tell pull requests apart. The title is left out when the settled run lists more than one pull request (#60090).
 - Create compact cancellation evidence with the same extracted projection used for retries. Keep the operation, event, admission revision and both v1 commitments together (#60216).
 - Verify that a cancellation retry finds the same operation through outbox publication and repeated receipt displacement, even when the stimulus is admitted again (#60217).
+- The librarian's legacy cursor recovery and its delivery range share one
+  checkpoint check, backed by the Rocq librarian-width proof (#60234).
+- Rocq proofs and extracted laws cover the librarian read envelope and writer
+  questions (#60235).
+- A Rocq composition proof covers the adopted reading in writer progress (#60236).
+- A Rocq composition test chains a read response from its storage confirmation
+  to the memory cleanup request (#60237).
 
 ## [0.83.66] - 2026-12-14
 

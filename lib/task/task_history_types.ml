@@ -13,8 +13,6 @@ type cursor = { task : string; workspace : string; ceilings : ceiling list; inve
 type error = Invalid_request | Invalid_cursor | Source_changed
   | Invalid_event of { file : string; offset : int }
   | Invalid_layout of { entry : string } | Source_unavailable
-type page = { task_id : string; cursor : cursor option; sources : (source * availability) list;
-  events : Yojson.Safe.t list; next_cursor : cursor option }
 let hash text = Agent_core_sha256.(digest_string text |> to_hex)
 
 let dated_parts relative = match String.split_on_char '/' relative with

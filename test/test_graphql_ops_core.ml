@@ -2,15 +2,15 @@
     - [Query.memoryDiff]
     - [Query.goalConfirmation]
     - [Query.configSchema]
-    - [Query.taskHistoryPage]
     - [Query.taskInspection]
+    - [Task.history], read through the Task that [taskInspection] returns
 
     Verifies RBAC ([CanReadState] vs [CanAdmin], [FORBIDDEN] extensions vs
     plain [Failed] input/config errors), per-Keeper privacy on [memoryDiff],
     workspace precondition and transactional proof binding on
     [goalConfirmation], secret redaction and target validation on
-    [configSchema], typed cursor/limit/page responses on [taskHistoryPage],
-    and backlog/unobserved/invalid-id observations on [taskInspection]. *)
+    [configSchema], backlog/unobserved/invalid-id observations on
+    [taskInspection], and the Relay connection contract of [Task.history]. *)
 
 open Masc
 
@@ -372,56 +372,18 @@ let test_config_schema_authz_redaction_and_targets () =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 4. Query.taskHistoryPage & Query.taskInspection                           *)
+(* 4. Query.taskInspection                                                   *)
 (* ------------------------------------------------------------------------- *)
 
-let test_task_history_page_and_inspection () =
+let test_task_inspection () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller () in
   let player = make_player_caller () in
   (* Player lacks CanReadState -> FORBIDDEN *)
-  assert_forbidden "player on taskHistoryPage"
-    (exec_api ~config ~caller:player
-       "{ taskHistoryPage(taskId: \"t1\", limit: 10) { __typename } }");
   assert_forbidden "player on taskInspection"
     (exec_api ~config ~caller:player
        "{ taskInspection(taskId: \"t1\") { __typename } }");
-  (* Invalid request & invalid cursor on taskHistoryPage *)
-  let bad_limit =
-    exec_api ~config ~caller:worker
-      "{ taskHistoryPage(taskId: \"t1\", limit: 0) { __typename ... on TaskHistoryInvalidRequest { detail } } }"
-  in
-  Alcotest.(check string) "limit=0 typename" "TaskHistoryInvalidRequest"
-    (bad_limit |> member "data" |> member "taskHistoryPage" |> member "__typename" |> to_string);
-  let bad_cursor =
-    exec_api ~config ~caller:worker
-      "{ taskHistoryPage(taskId: \"t1\", limit: 10, cursor: \"not-a-valid-cursor\") { __typename ... on TaskHistoryInvalidCursor { detail } } }"
-  in
-  Alcotest.(check string) "bad cursor typename" "TaskHistoryInvalidCursor"
-    (bad_cursor |> member "data" |> member "taskHistoryPage" |> member "__typename" |> to_string);
-  (* A task audit event carries its dated store name, "events", on the wire.
-     Exercise a populated page so the row source agrees with its file. *)
-  let file = Filename.concat (Workspace.masc_dir config) "events/2026-11/05.jsonl" in
-  Fs_compat.mkdir_p (Filename.dirname file);
-  Out_channel.with_open_gen [ Open_creat; Open_append; Open_binary ] 0o600 file
-    (fun ch ->
-      output_string ch "{\"task_id\":\"audit-fixture\",\"seq\":1}\n";
-      output_string ch "{\"task_id\":\"audit-fixture\",\"seq\":2}\n");
-  let page =
-    exec_api ~config ~caller:worker
-      "{ taskHistoryPage(taskId: \"audit-fixture\", limit: 1) { ... on TaskHistoryPage { events { source file eventJson } nextCursor } } }"
-    |> member "data" |> member "taskHistoryPage"
-  in
-  (match page |> member "events" |> to_list with
-   | [ event ] ->
-     Alcotest.(check string) "audit store" "events/2026-11/05.jsonl" (event |> member "file" |> to_string);
-     Alcotest.(check string) "audit source" "AUDIT" (event |> member "source" |> to_string);
-     Alcotest.(check int) "newest row first" 2
-       (event |> member "eventJson" |> to_string |> Yojson.Safe.from_string |> member "seq" |> to_int)
-   | [] | _ :: _ :: _ -> Alcotest.fail "expected exactly one audit event");
-  Alcotest.(check bool) "a second audit row is available" true
-    (page |> member "nextCursor" |> to_string <> "");
   (* Task inspection: blank -> InvalidRequest, missing -> NotObserved *)
   let blank_ti =
     exec_api ~config ~caller:worker
@@ -470,6 +432,270 @@ let test_task_history_page_and_inspection () =
     (fti |> member "task" |> member "title" |> to_string)
 ;;
 
+(* ------------------------------------------------------------------------- *)
+(* 5. Task.history                                                           *)
+(* ------------------------------------------------------------------------- *)
+
+(* The connection contract a Relay client pages by
+   (relay.dev/graphql/connections.htm): every edge cursor continues after its
+   event, endCursor is the last edge's cursor, hasNextPage says whether
+   another event follows, and a store that changed under a cursor is the
+   connection's problem. *)
+let add_history_task config =
+  match
+    Workspace.add_task_with_result config ~title:"Task with history" ~priority:2
+      ~description:"read its history as a connection"
+  with
+  | Ok created -> created.task_id
+  | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
+;;
+
+(* Writes one dated file of a history store, one line per row. *)
+let write_history_file config relative lines =
+  let path = Filename.concat (Workspace.masc_dir config) relative in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_gen
+    [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600 path
+    (fun ch -> List.iter (fun line -> output_string ch (line ^ "\n")) lines)
+;;
+
+(* The file and first byte of each row [write_history_file] wrote there. *)
+let row_starts relative lines =
+  List.rev
+    (snd
+       (List.fold_left
+          (fun (at, starts) line -> at + String.length line + 1, (relative, at) :: starts)
+          (0, []) lines))
+;;
+
+let audit_row ~task_id seq =
+  Yojson.Safe.to_string (`Assoc [ "task_id", `String task_id; "seq", `Int seq ])
+;;
+
+let activity_row ~task_id seq =
+  Yojson.Safe.to_string
+    (`Assoc
+      [ "seq", `Int seq
+      ; "ts_ms", `Int 1_793_900_000_000
+      ; "ts_iso", `String "2026-11-06T00:00:00Z"
+      ; "kind", `String "task.started"
+      ; "actor", `Null
+      ; "subject", `Assoc [ "kind", `String "task"; "id", `String task_id ]
+      ; "payload", `Assoc [ "task_id", `String task_id ]
+      ; "tags", `List []
+      ])
+;;
+
+(* [Task.history] of a backlog Task, or the messages of its field errors. *)
+let read_history ~config ~task_id ?after first =
+  let open Yojson.Safe.Util in
+  let after_arg =
+    match after with
+    | None -> ""
+    | Some cursor -> ", after: " ^ Yojson.Safe.to_string (`String cursor)
+  in
+  let json =
+    exec_api ~config ~caller:(make_worker_caller ())
+      (Printf.sprintf
+         {|{ taskInspection(taskId: %s) { ... on TaskInspectionBacklog { task {
+              history(first: %d%s) {
+                edges { cursor node { source file offset eventJson } }
+                pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+                problem { __typename ... on TaskHistoryInvalidEvent { file offset } }
+              } } } } }|}
+         (Yojson.Safe.to_string (`String task_id))
+         first after_arg)
+  in
+  match error_list json with
+  | [] ->
+    Ok (json |> member "data" |> member "taskInspection" |> member "task" |> member "history")
+  | errors -> Error (List.map (fun error -> error |> member "message" |> to_string) errors)
+;;
+
+let history_page ~config ~task_id ?after first =
+  match read_history ~config ~task_id ?after first with
+  | Ok history -> history
+  | Error messages ->
+    Alcotest.failf "history(first: %d) answered: %s" first (String.concat "; " messages)
+;;
+
+let history_edges history = Yojson.Safe.Util.(history |> member "edges" |> to_list)
+
+let history_cursors history =
+  List.map (fun edge -> Yojson.Safe.Util.(edge |> member "cursor" |> to_string))
+    (history_edges history)
+;;
+
+(* Each event as its source and the [seq] of its row. *)
+let history_events history =
+  let open Yojson.Safe.Util in
+  List.map
+    (fun edge ->
+      let node = member "node" edge in
+      ( node |> member "source" |> to_string
+      , node |> member "eventJson" |> to_string |> Yojson.Safe.from_string
+        |> member "seq" |> to_int ))
+    (history_edges history)
+;;
+
+(* Each event as the file and byte its row starts at. *)
+let history_locations history =
+  let open Yojson.Safe.Util in
+  List.map
+    (fun edge ->
+      let node = member "node" edge in
+      node |> member "file" |> to_string, node |> member "offset" |> to_int)
+    (history_edges history)
+;;
+
+let history_page_info history field =
+  Yojson.Safe.Util.(history |> member "pageInfo" |> member field)
+;;
+
+let history_has_next history =
+  Yojson.Safe.Util.to_bool (history_page_info history "hasNextPage")
+;;
+
+let history_end_cursor history =
+  Yojson.Safe.Util.to_string_option (history_page_info history "endCursor")
+;;
+
+let history_problem history = Yojson.Safe.Util.member "problem" history
+
+let test_task_history_connection () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let task_id = add_history_task config in
+  (* Two stores on two days, so the cursors below cross from one file to the
+     other. *)
+  let newest_file = "activity-events/2026-11/06.jsonl" in
+  let newest_rows = List.map (activity_row ~task_id) [ 11; 12 ] in
+  let audit_file = "events/2026-11/05.jsonl" in
+  let audit_rows = List.map (audit_row ~task_id) [ 1; 2; 3 ] in
+  write_history_file config newest_file newest_rows;
+  write_history_file config audit_file audit_rows;
+  let page = history_page ~config ~task_id in
+  let all = page 100 in
+  let all_cursors = history_cursors all in
+  Alcotest.(check (list (pair string int))) "every event, newest file and row first"
+    [ "ACTIVITY", 12; "ACTIVITY", 11; "AUDIT", 3; "AUDIT", 2; "AUDIT", 1 ]
+    (history_events all);
+  Alcotest.(check (list (pair string int))) "each event names its file and row start"
+    (List.rev (row_starts newest_file newest_rows) @ List.rev (row_starts audit_file audit_rows))
+    (history_locations all);
+  Alcotest.(check bool) "one page holds every event" false (history_has_next all);
+  Alcotest.(check bool) "forward reads report no previous page" false
+    (history_page_info all "hasPreviousPage" |> to_bool);
+  Alcotest.(check bool) "a full read has no problem" true (history_problem all = `Null);
+  Alcotest.(check (option string)) "startCursor is the first edge's cursor"
+    (List.nth_opt all_cursors 0)
+    (history_page_info all "startCursor" |> to_string_option);
+  Alcotest.(check (option string)) "endCursor is the last edge's cursor"
+    (List.nth_opt (List.rev all_cursors) 0)
+    (history_end_cursor all);
+  (* Pages of one event: following endCursor visits every event once, and the
+     page that says there is no next page still holds the last event. *)
+  let rec walk after visited =
+    let p = page ?after 1 in
+    let visited = List.rev_append (history_cursors p) visited in
+    if history_has_next p
+    then walk (history_end_cursor p) visited
+    else List.rev visited, List.length (history_edges p)
+  in
+  let walked, last_page_edges = walk None [] in
+  Alcotest.(check (list string)) "endCursor walks every event" all_cursors walked;
+  Alcotest.(check int) "no empty page after the last event" 1 last_page_edges;
+  (* Every edge cursor, taken from one big page, continues after its event.
+     Nothing is older than the last one, and that is an empty page, not a
+     problem. *)
+  List.iteri
+    (fun i cursor ->
+      let next = page ~after:cursor 1 in
+      Alcotest.(check (list string))
+        (Printf.sprintf "after edge %d" i)
+        (Option.to_list (List.nth_opt all_cursors (i + 1)))
+        (history_cursors next);
+      Alcotest.(check bool) (Printf.sprintf "no problem after edge %d" i) true
+        (history_problem next = `Null);
+      Alcotest.(check bool) (Printf.sprintf "no previous page after edge %d" i) false
+        (history_page_info next "hasPreviousPage" |> to_bool))
+    all_cursors;
+  let none = page 0 in
+  Alcotest.(check int) "first: 0 has no edges" 0 (List.length (history_edges none));
+  Alcotest.(check bool) "first: 0 still sees the events" true (history_has_next none);
+  Alcotest.(check (option string)) "first: 0 has no endCursor" None (history_end_cursor none);
+  let refused label ?after first refusal =
+    match read_history ~config ~task_id ?after first with
+    | Ok _ -> Alcotest.failf "%s: expected a field error" label
+    | Error messages ->
+      Alcotest.(check (list string)) label
+        [ Graphql_task_history.refusal_message refusal ] messages
+  in
+  let foreign_cursor = "not-a-history-cursor" in
+  refused "negative first" (-1) Graphql_task_history.Negative_first;
+  refused "an after that is not a history cursor" ~after:foreign_cursor 1
+    Graphql_task_history.Not_a_history_cursor;
+  (* A page is charged by the size it asks for, before it is read: this one
+     is refused for its size and not for its cursor. *)
+  (match
+     read_history ~config ~task_id ~after:foreign_cursor (Int32.to_int Int32.max_int)
+   with
+   | Error [ message ]
+     when String.starts_with ~prefix:"GraphQL entity edge resolution limit exceeded"
+            message -> ()
+   | Error messages ->
+     Alcotest.failf "expected the edge limit, got: %s" (String.concat "; " messages)
+   | Ok _ -> Alcotest.fail "a page past the request's edge limit was read");
+  (* Truncating the file under a cursor: the next page is a problem with no
+     edges and no next page, not a field error. *)
+  let first_cursor =
+    match all_cursors with
+    | cursor :: _ -> cursor
+    | [] -> Alcotest.fail "the history has no events"
+  in
+  write_history_file config newest_file [];
+  let changed = page ~after:first_cursor 1 in
+  Alcotest.(check string) "a changed store is the problem" "TaskHistorySourceChanged"
+    (history_problem changed |> member "__typename" |> to_string);
+  Alcotest.(check int) "no edges next to the problem" 0 (List.length (history_edges changed));
+  Alcotest.(check bool) "no next page after the problem" false (history_has_next changed)
+;;
+
+(* A row that is not an event stops every page that reaches it. A full page
+   before it keeps its events and says there is more; a page it stops holds
+   only the problem. *)
+let test_task_history_damaged_row () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let task_id = add_history_task config in
+  let damaged_file = "events/2026-11/04.jsonl" in
+  write_history_file config damaged_file [ "{torn" ];
+  write_history_file config "events/2026-11/05.jsonl"
+    (List.map (audit_row ~task_id) [ 1; 2 ]);
+  let page = history_page ~config ~task_id in
+  let names_the_damaged_row label history =
+    Alcotest.(check string) label
+      (Yojson.Safe.to_string
+         (`Assoc
+           [ "__typename", `String "TaskHistoryInvalidEvent"
+           ; "file", `String damaged_file
+           ; "offset", `Int 0
+           ]))
+      (Yojson.Safe.to_string (history_problem history));
+    Alcotest.(check int) (label ^ ", with no edges") 0 (List.length (history_edges history));
+    Alcotest.(check bool) (label ^ ", with no next page") false (history_has_next history)
+  in
+  let sound = page 2 in
+  Alcotest.(check (list (pair string int))) "the page before the damaged row"
+    [ "AUDIT", 2; "AUDIT", 1 ] (history_events sound);
+  Alcotest.(check bool) "it has no problem of its own" true (history_problem sound = `Null);
+  Alcotest.(check bool) "it says there is more" true (history_has_next sound);
+  names_the_damaged_row "the next page" (page ?after:(history_end_cursor sound) 2);
+  (* Its two events were read, but a page of three cannot be filled. *)
+  names_the_damaged_row "a page past the damaged row" (page 3);
+  names_the_damaged_row "a page of no events that looks ahead at it"
+    (page ?after:(history_end_cursor sound) 0)
+;;
+
 let () =
   Alcotest.run "graphql_ops_core"
     [ ( "memory_diff"
@@ -484,9 +710,13 @@ let () =
       , [ Alcotest.test_case "authz, secret redaction, and targets" `Quick
             test_config_schema_authz_redaction_and_targets
         ] )
-    ; ( "task_history_and_inspection"
-      , [ Alcotest.test_case "history page validation and task inspection" `Quick
-            test_task_history_page_and_inspection
+    ; ( "task_inspection"
+      , [ Alcotest.test_case "validation and a backlog task" `Quick test_task_inspection ] )
+    ; ( "task_history"
+      , [ Alcotest.test_case "pages by edge cursors and reports a changed store" `Quick
+            test_task_history_connection
+        ; Alcotest.test_case "a damaged row fails only the page that needs it" `Quick
+            test_task_history_damaged_row
         ] )
     ]
 ;;

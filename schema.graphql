@@ -6231,7 +6231,6 @@ type Query {
   memoryDiff(fromRev: Int, keeper: String, scope: MemoryDiffScope!, toRev: Int, window: MemoryDiffWindow): MemoryDiffResult!
   goalConfirmation(expectedBasePath: String, expectedMascRoot: String, goalId: String!): GoalConfirmationResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
-  taskHistoryPage(cursor: String, limit: Int!, taskId: String!): TaskHistoryPageResult!
   taskInspection(taskId: String!): TaskInspectionResult!
   laneAddons(instanceId: String): LaneAddonsResult!
   laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean): LaneAddonAsksResult!
@@ -7838,6 +7837,7 @@ type Task implements Node {
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
   handoff: TaskHandoff
+  history(after: String, first: Int!): TaskHistoryConnection!
 }
 
 type TaskAwaitingVerification {
@@ -7913,15 +7913,22 @@ type TaskHandoffUnreadable {
   detail: String!
 }
 
+type TaskHistoryConnection {
+  edges: [TaskHistoryEdge!]!
+  pageInfo: PageInfo!
+  problem: TaskHistoryProblem
+}
+
+type TaskHistoryEdge {
+  cursor: String!
+  node: TaskHistoryEvent!
+}
+
 type TaskHistoryEvent {
   source: TaskHistorySource!
   file: String!
   offset: Int!
   eventJson: String!
-}
-
-type TaskHistoryInvalidCursor {
-  detail: String!
 }
 
 type TaskHistoryInvalidEvent {
@@ -7935,20 +7942,7 @@ type TaskHistoryInvalidLayout {
   entry: String!
 }
 
-type TaskHistoryInvalidRequest {
-  detail: String!
-}
-
-type TaskHistoryPage {
-  schema: String!
-  taskId: String!
-  cursor: String
-  sources: [TaskHistorySourceStatus!]!
-  events: [TaskHistoryEvent!]!
-  nextCursor: String
-}
-
-union TaskHistoryPageResult = TaskHistoryInvalidCursor | TaskHistoryInvalidEvent | TaskHistoryInvalidLayout | TaskHistoryInvalidRequest | TaskHistoryPage | TaskHistorySourceChanged | TaskHistoryUnavailable
+union TaskHistoryProblem = TaskHistoryInvalidEvent | TaskHistoryInvalidLayout | TaskHistorySourceChanged | TaskHistoryUnavailable
 
 enum TaskHistorySource {
   ACTIVITY
@@ -7957,16 +7951,6 @@ enum TaskHistorySource {
 
 type TaskHistorySourceChanged {
   detail: String!
-}
-
-enum TaskHistorySourceState {
-  OBSERVED
-  NOT_CREATED
-}
-
-type TaskHistorySourceStatus {
-  source: TaskHistorySource!
-  state: TaskHistorySourceState!
 }
 
 type TaskHistoryUnavailable {

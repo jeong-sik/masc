@@ -215,11 +215,13 @@ class Book:
             spoken.append([channel, at, until, seconds, person, row["words"], row["observation"], row["adjustment"]])
             if row["question"]:
                 start = self.when(row["question_at"], "%m.%d %H:%M:%S")
-                gap = round(row["started_at"] - row["question_end"], 3)
+                elapsed = row["started_at"] - row["question_end"]
+                gap = round(elapsed, 3) if elapsed >= 0 else ""
+                timing = f"답변까지 {gap:g}초" if elapsed >= 0 else "시계 보정으로 간격 미상"
                 body = (paragraph(f'{row["presenter"]} · {start}', row["question"])
                         + paragraph(f"{person} · {at}", row["words"]))
                 pairs.append(card(channel, at[:5], f'{row["presenter"]} × {person}',
-                                  f'{row["turn_index"]}번째 문답 · 답변까지 {gap:g}초', body))
+                                  f'{row["turn_index"]}번째 문답 · {timing}', body))
                 dialogue.append([channel, row["turn_index"], start, row["presenter"], row["question"], at, person,
                                  row["words"], gap])
         self.section("dialogue", "실제 대담", "질문과 답변이 모두 끝난 문답입니다. 답변이 나간 날짜에 기록합니다.",

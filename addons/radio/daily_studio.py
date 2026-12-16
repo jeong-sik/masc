@@ -95,7 +95,9 @@ async def capture(air, now: float) -> Edition:
     station = air.config.station
     tz = station.tz()
     start, end = station.broadcast_day(now)
-    midnight = datetime.fromtimestamp(start, tz)
+    # A midnight jump can put the first instant at 01:00. Schedule hours
+    # are relative to local 00:00, as in ChannelConfig.current_show().
+    midnight = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
     programmes, materials = [], []
     headlines = await asyncio.to_thread(front_page, station, air.config.data_dir, air.store.db_path, now)
     for ch in station.channels:
@@ -142,16 +144,8 @@ _AIR = """
            CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
                      AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
            c.artist, c.title song, t.source, t.url, s.track_id, p.category,
-           CASE WHEN v.status='finished' AND v.ends_at<=s.started_at AND v.channel=s.channel
-                     AND v.duration>0 AND v.ends_at>=v.started_at+v.duration
-                     AND v.kind='voice' THEN v.text END intro,
-           CASE WHEN v.status='finished' AND v.ends_at<=s.started_at AND v.channel=s.channel
-                     AND v.duration>0 AND v.ends_at>=v.started_at+v.duration
-                     AND v.kind='voice' THEN v.started_at END intro_at,
-           a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter,
-           CASE WHEN q.status='finished' AND q.channel=s.channel AND q.ends_at<=s.started_at
-                     AND q.duration>0 AND q.ends_at>=q.started_at+q.duration
-                     AND q.kind='voice' THEN q.text END question,
+           v.text intro, v.started_at intro_at,
+           a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter, q.text question,
            json_extract(r.copy_json, '$.panel_report') report,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
                 THEN json_extract(r.copy_json, '$.self_review.observation') END observation,
@@ -161,10 +155,18 @@ _AIR = """
       LEFT JOIN track_air_credits c ON c.segment_id=s.id
       LEFT JOIN tracks t ON t.id=s.track_id
       LEFT JOIN track_intros i ON i.track_segment_id=s.id
-      LEFT JOIN segments v ON v.id=i.intro_segment_id
+      -- Earlier speech must be complete at the read. A corrected clock
+      -- can put the following start before the end of the preceding line.
+      LEFT JOIN segments v ON v.id=i.intro_segment_id AND v.channel=s.channel AND v.kind='voice'
+           AND v.status='finished' AND v.duration>0 AND v.ends_at>=v.started_at+v.duration AND v.ends_at<=:cut
+           AND (CASE WHEN v.start_seq>0 AND s.start_seq>0 THEN v.start_seq<s.start_seq
+                     ELSE v.ends_at<=s.started_at END)
       LEFT JOIN station_plays p ON p.segment_id=s.id
       LEFT JOIN panel_asks a ON a.reply_segment_id=s.id AND a.channel=s.channel
-      LEFT JOIN segments q ON q.id=a.ask_segment_id
+      LEFT JOIN segments q ON q.id=a.ask_segment_id AND q.channel=s.channel AND q.kind='voice'
+           AND q.status='finished' AND q.duration>0 AND q.ends_at>=q.started_at+q.duration AND q.ends_at<=:cut
+           AND (CASE WHEN q.start_seq>0 AND s.start_seq>0 THEN q.start_seq<s.start_seq
+                     ELSE q.ends_at<=s.started_at END)
       LEFT JOIN radio_scripts d ON d.voice_segment_id=s.id AND d.channel=s.channel
       LEFT JOIN radio_script_versions r ON r.script_id=d.script_id AND r.revision=d.revision AND r.decision='approve'
      WHERE s.started_at>=:day AND s.started_at<:end AND s.started_at<=:cut
@@ -344,10 +346,14 @@ def _save_context(root, edition):
         except (ValueError, TypeError, KeyError):
             prior = None
         if prior and prior.start == edition.start and prior.end == edition.end:
-            closed = {(p["channel"], p["start"], p["end"]): p for p in prior.programmes
-                      if p["start"] <= prior.at and p["end"] <= edition.at}
-            programmes = [closed.get((p["channel"], p["start"], p["end"]), p) for p in edition.programmes]
-            edition = replace(edition, programmes=programmes)
+            # Keep the observed hours if a recurring show is moved or
+            # dropped. Active and future shows still use the new timetable.
+            finished = [p for p in prior.programmes if p["start"] <= prior.at and p["end"] <= edition.at]
+            programmes = [p for p in edition.programmes if p["end"] > edition.at or not any(
+                p["channel"] == old["channel"] and p["start"] < old["end"] and old["start"] < p["end"]
+                for old in finished
+            )]
+            edition = replace(edition, programmes=finished + programmes)
     # These are the station's schedule and reference data only. Every
     # publication resolves mutable briefs and on-air words from SQLite.
     _save(root, path.name, json.dumps(asdict(edition), ensure_ascii=False).encode())

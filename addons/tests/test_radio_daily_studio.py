@@ -124,6 +124,37 @@ class DailyTests(NewsDeskCase):
         self.assertNotIn("수정된 제목", playlist)
         self.assertNotIn("아직 비공개", (self.output / "index.html").read_text())
 
+    async def test_clock_correction_keeps_completed_dialogue_and_credited_intro(self):
+        self.enable()
+        thread = "c" * 64
+        question = self.start(thread_id=thread, text="첫 장면은 어땠나요?")
+        ask = self.store.create_panel_ask(ask_segment_id=question, guest="guest-c", prompt="질문", now=self.clock())
+        self.finish(question)
+        self.clock.advance(-18)
+        reply = self.start(thread_id=thread, is_panel=True, speaker="guest-c", text="눈이 내렸어요.")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=reply, now=self.clock())
+        self.finish(reply)
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 1)
+        self.clock.advance(10)
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 2)
+        pair = self.csv("dialogue")[1]
+        self.assertEqual((pair[4], pair[7], pair[8]), ("첫 장면은 어땠나요?", "눈이 내렸어요.", ""))
+
+        track = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="밴드",
+                                        title="겨울", seconds=161)
+        intro = self.start(text="겨울입니다.")
+        self.finish(intro)
+        self.clock.advance(-3)
+        song = self.start(kind=SegmentKind.TRACK, seconds=161, track_id=track["id"], title="선곡")
+        self.store.attach_intro(song, intro)
+        await self.refresh()
+        self.assertNotIn("겨울입니다.", str(self.csv("playlist")))
+        self.clock.advance(3)
+        await self.refresh()
+        self.assertIn("겨울입니다.", str(self.csv("playlist")))
+
     async def test_reply_is_not_dialogue_until_both_voices_finish(self):
         self.enable()
         thread = "a" * 64
@@ -221,6 +252,24 @@ class DailyTests(NewsDeskCase):
         self.assertIn(second.day, (self.output / "index.html").read_text())
         with ZipFile(self.output / (second.day + ".zip")) as archive:
             self.assertIn("programmes.csv", archive.namelist())
+
+    async def test_retiming_a_finished_show_preserves_observed_hours_and_brief(self):
+        self.enable()
+        await self.prepare("지난 방송의 메모")
+        await self.refresh()
+        self.clock.advance(3 * 3600)
+        self.station.write_text(self.schedule.replace("start_hour = 18", "start_hour = 19")
+                               .replace("end_hour = 20", "end_hour = 21").replace("Evening Talk", "New Show"))
+        self.cfg.reload_strict()
+        await self.refresh()
+        main, = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual(main[1:4], ["18:00", "20:00", "Evening Talk"])
+        self.assertEqual(main[16], "지난 방송의 메모")
+        self.clock.advance(86400)
+        tomorrow = await self.refresh()
+        main, = [r for r in self.csv("programmes", tomorrow.day) if r[0] == "main"]
+        self.assertEqual(main[1:4], ["19:00", "21:00", "New Show"])
+        self.assertFalse(main[16])
 
     async def test_completed_substitute_keeps_their_brief_after_restart(self):
         self.enable()
@@ -440,6 +489,23 @@ class DailyTests(NewsDeskCase):
                 await task
         self.assertNotIn("나중에 철회한 답변", str(self.csv("spoken")))
         self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+
+    async def test_skipped_midnight_keeps_the_programme_hour_and_its_brief(self):
+        from datetime import datetime
+
+        self.enable()
+        self.station.write_text(self.schedule.replace("Asia/Seoul", "America/Santiago"))
+        self.cfg.reload_strict()
+        station = self.cfg.station
+        tz = station.tz()
+        self.clock.now = datetime(2026, 9, 6, 18, 10, tzinfo=tz).timestamp()
+        _, start, end = station.channel("main").current_show(self.clock(), tz)
+        await self.prepare("오늘의 메모", slot={"channel": "main", "slot_start": start})
+        edition = await self.refresh()
+        self.assertEqual(datetime.fromtimestamp(edition.start, tz).hour, 1)
+        show = next(p for p in edition.programmes if p["channel"] == "main")
+        self.assertEqual((show["start"], show["end"], show["host"]), (start, end, "host-a"))
+        self.assertIn("오늘의 메모", str(self.csv("programmes", edition.day)))
 
     async def test_local_day_length_uses_station_timezone(self):
         self.enable()

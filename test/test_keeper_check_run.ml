@@ -281,17 +281,21 @@ let record_path ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
 ;;
 
-let blob_store ~base_path harness =
-  let blobs = Tool_blob_store.create ~base_path in
-  let stored = Tool_blob_store.put_durable blobs ~bytes:harness ~mime:"application/x-tar" in
-  blobs, stored.sha256
+let put_harness ~base_path harness =
+  match
+    Keeper_check_harness_store.put
+      ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
+      harness
+  with
+  | Ok sha256 -> sha256
+  | Error error -> fail (Keeper_check_harness_store.put_error_to_string error)
 ;;
 
 let service_fixture () =
   let base_path, box_root, ssh_bin = fixture () in
-  let blobs, harness_sha256 = blob_store ~base_path "HARNESS-BYTES" in
+  let harness_sha256 = put_harness ~base_path "HARNESS-BYTES" in
   let record = Record.replay (record_path ~base_path) in
-  let service = Service.create ~ssh_bin ~base_path ~record ~blobs () in
+  let service = Service.create ~ssh_bin ~base_path ~record () in
   base_path, box_root, harness_sha256, service
 ;;
 
@@ -424,8 +428,7 @@ let test_a_runs_end_wakes_its_keeper_once () =
   let written = read_file (record_path ~base_path) in
   Service.settle_owed service;
   Service.settle_owed
-    (Service.create ~base_path ~record:(Record.replay (record_path ~base_path))
-       ~blobs:(Tool_blob_store.create ~base_path) ());
+    (Service.create ~base_path ~record:(Record.replay (record_path ~base_path)) ());
   check_queued "after a pulse and a restart" ~base_path "keeper-a" told;
   check string "no row is added to the record" written (read_file (record_path ~base_path));
   let meta =
@@ -568,7 +571,7 @@ let test_a_notice_waits_for_a_shutdown () =
     (Record.complete record ~run_id:id (fun _ ->
        { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Owed }));
   let service =
-    Service.create ~ssh_bin ~base_path ~record ~blobs:(Tool_blob_store.create ~base_path) ()
+    Service.create ~ssh_bin ~base_path ~record ()
   in
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
   (match
@@ -600,7 +603,7 @@ let test_a_refused_start_writes_nothing () =
   @@ fun _ ->
   Eio.Switch.run
   @@ fun sw ->
-  let _, _, harness_sha256, service = service_fixture () in
+  let base_path, _, harness_sha256, service = service_fixture () in
   let refused (request : Service.request) =
     match Service.start service ~sw request with
     | Ok (_ : Keeper_check_box_run.run_id) -> "started"
@@ -613,11 +616,20 @@ let test_a_refused_start_writes_nothing () =
   let base = request ~harness_sha256 [ "true" ] in
   check string "no runner" (Service.unset_to_string Runner_unset)
     (refused { base with definition = definition ~runner:None [ "true" ] });
-  check string "a harness the blob store does not hold" "harness missing"
+  check string "a harness the config folder does not hold" "harness missing"
     (refused
        { base with
          definition = definition ~harness_sha256:(Some (String.make 64 'd')) [ "true" ]
        });
+  let altered = String.make 64 'e' in
+  save
+    (Keeper_check_harness_store.path
+       ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
+       ~sha256:altered)
+    "OTHER-BYTES";
+  check bool "a harness whose bytes are not the ones its name says" true
+    (String.starts_with ~prefix:"harness unreadable: the bundle's bytes hash to"
+       (refused { base with definition = definition ~harness_sha256:(Some altered) [ "true" ] }));
   check string "a box open to Keepers"
     (Keeper_check_box_run.refusal_to_string
        (Box_refused (Keeper_sandbox_ssh.Runner_open_to_keepers "open-box")))
@@ -651,8 +663,7 @@ let interrupted_run ~base_path ~box_root ~ssh_bin =
 ;;
 
 let restarted ~base_path ~ssh_bin path =
-  Service.create ~ssh_bin ~base_path ~record:(Record.replay path)
-    ~blobs:(Tool_blob_store.create ~base_path) ()
+  Service.create ~ssh_bin ~base_path ~record:(Record.replay path) ()
 ;;
 
 (* The server stopped while a run ran: the next server reads it back as

@@ -57,18 +57,18 @@ type t =
   { base_path : string
   ; ssh_bin : string option
   ; record : Record.t
-  ; blobs : Tool_blob_store.t
+  ; config_root : string
   ; held : (string, held) Hashtbl.t
   ; held_mutex : Stdlib.Mutex.t
   ; sweeping : bool Atomic.t
   ; settling : bool Atomic.t
   }
 
-let create ?ssh_bin ~base_path ~record ~blobs () =
+let create ?ssh_bin ~base_path ~record () =
   { base_path
   ; ssh_bin
   ; record
-  ; blobs
+  ; config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path
   ; held = Hashtbl.create 8
   ; held_mutex = Stdlib.Mutex.create ()
   ; sweeping = Atomic.make false
@@ -100,7 +100,8 @@ type start_refusal =
 let start_refusal_to_string = function
   | Definition_unset unset -> unset_to_string unset
   | Harness_missing sha256 ->
-    Printf.sprintf "Harness_missing: no harness bundle %s in the blob store" sha256
+    Printf.sprintf "Harness_missing: no harness bundle %s in the config folder's %s" sha256
+      Keeper_check_harness_store.dirname
   | Harness_unreadable detail -> "Harness_unreadable: " ^ detail
   | Box_refused refusal -> Keeper_check_box_run.refusal_to_string refusal
   | Record_unwritten detail -> "Record_unwritten: " ^ detail
@@ -202,10 +203,13 @@ let start t ~sw (request : request) =
     runnable request.definition |> Result.map_error (fun unset -> Definition_unset unset)
   in
   let* harness =
-    match Tool_blob_store.fetch t.blobs ~sha256:runnable.harness_sha256 with
+    match
+      Keeper_check_harness_store.read ~config_root:t.config_root
+        ~sha256:runnable.harness_sha256
+    with
     | Ok (Some bytes) -> Ok bytes
     | Ok None -> Error (Harness_missing runnable.harness_sha256)
-    | Error error -> Error (Harness_unreadable (Tool_blob_store.fetch_error_to_string error))
+    | Error error -> Error (Harness_unreadable (Keeper_check_harness_store.read_error_to_string error))
   in
   let run_id = Keeper_check_box_run.fresh_run_id () in
   let* box =
@@ -369,8 +373,7 @@ let boot ~base_path =
     Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
   in
   let service =
-    create ~base_path ~record:(Record.replay path)
-      ~blobs:(Tool_blob_store.create ~base_path) ()
+    create ~base_path ~record:(Record.replay path) ()
   in
   if Atomic.compare_and_set installed None (Some service)
   then Ok service

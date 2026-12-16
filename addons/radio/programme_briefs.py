@@ -54,10 +54,23 @@ class ProgrammeBriefs:
         self.store = air.store
 
     def _music_desk(self, st, ch, now):
-        if not any(show.music_editor for show in ch.shows):
-            return None
-        upcoming = ch.next_show(now, st.tz(), st.credits)
-        if not upcoming or not (slot := occurrence(self.air, st, ch, upcoming["start"])):
+        return next(self._music_desks(st, ch, now), None)
+
+    def _music_desks(self, st, ch, now):
+        if not ch.enabled or not any(show.music_editor for show in ch.shows):
+            return
+        # A clock correction does not rewind an observed handover. Keep
+        # looking at the next real slot, including on the first read after restart.
+        observed = self.store.db.execute(
+            "SELECT MAX(observed_at) FROM shift_airtime WHERE channel=? AND observed_at>?", (ch.id, now),
+        ).fetchone()[0]
+        at = observed if observed is not None else now
+        for show in ch.day_schedule(at, st.tz(), st.credits, future_only=True):
+            # Keep the position even when the earlier show has no desk.
+            yield self._desk_for_slot(st, ch, show["start"])
+
+    def _desk_for_slot(self, st, ch, start):
+        if not (slot := occurrence(self.air, st, ch, start)):
             return None
         editor = slot.music_editor
         # A dynamic schedule may outlive a roster change. Never redirect
@@ -86,21 +99,40 @@ class ProgrammeBriefs:
         if self.air.config.last_error or self.store.mode() != PlaybackMode.LIVE:
             return
         now = float(self.air.clock())
-        # Keep only the current assignments. Returning to the same desk
-        # after a transfer creates a new receipt, restarting does not.
+        # Only the next show can page a desk. An earlier insertion may
+        # temporarily move an unchanged commission further down the schedule.
         prior = self._assignments()
+        # A bare channel key is the active assignment used by _revision.
+        # Channel ids cannot contain a colon, so displaced slots can share
+        # the same durable map without becoming eligible for delivery.
+        by_channel = {}
+        for name, (key, edition) in prior.items():
+            by_channel.setdefault(name.partition(":")[0], {})[key] = edition
         active = {}
         requests = []
         for ch in st.channels:
-            if desk := self._music_desk(st, ch, now):
+            pending = by_channel.get(ch.id, {})
+            desks = self._music_desks(st, ch, now)
+            if desk := next(desks, None):
                 slot, binding, key = desk
-                previous = prior.get(ch.id)
-                edition = previous[1] if previous and previous[0] == key else secrets.token_hex(32)
+                edition = pending.pop(key, None) or secrets.token_hex(32)
                 active[ch.id] = [key, edition]
                 # The delivery loop can observe a passing roster change
                 # between planning passes. Recover only an unsent notice.
                 if self.store.needs_signal(binding, SignalKind.NEWSROOM_BRIEF, f"music_research:{edition}"):
                     requests.append((slot, binding, edition))
+            if not pending:
+                continue
+            # Keep existing receipts only while the same occurrence
+            # and editor are still eligible. Never page a later desk.
+            for later in desks:
+                if not later:
+                    continue
+                slot, _, key = later
+                if edition := pending.pop(key, None):
+                    active[f"{ch.id}:{slot.start}"] = [key, edition]
+                    if not pending:
+                        break
         if active == prior and not requests:
             return
         with self.store.transaction():

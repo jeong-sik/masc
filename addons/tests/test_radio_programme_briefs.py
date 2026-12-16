@@ -260,6 +260,55 @@ class PreparationTests(NewsDeskCase):
         self.air.config.reload_strict()
         self.assertFalse(self.air.signal_current(saved, json.loads(saved["payload_json"]), self.clock()))
 
+    async def test_clock_correction_does_not_reopen_a_started_music_commission(self):
+        self.clock.advance(-603)
+        self.air.wired_outputs = {"desk-news-cal"}
+        self.assign_music()
+        self.air.briefs.request_music()
+        original = await self.read()
+        first, = self.music_calls()
+        self.clock.advance(3)
+        await self.air.tick()
+        self.assertEqual(self.store.get_shift("main", self.slot["slot_start"])["status"], "on_air")
+        self.clock.advance(-3)
+        self.assertFalse(self.air.signal_current(first, json.loads(first["payload_json"]), self.clock()))
+        self.assertNotIn("music_editor", await self.read())
+        stale = await self.call("news-cal", args={"action": "prepare", **self.slot, "body": self.copy,
+                                                 "brief_revision": original["brief_revision"]})
+        self.assertEqual(stale["structuredContent"]["code"], "stale_brief")
+        self.air.briefs.request_music()
+        tomorrow = self.slot["slot_start"] + 86400
+        next_call, = [row for row in self.music_calls() if not row["terminal_error"]]
+        self.assertEqual(json.loads(next_call["payload_json"])["slot_start"], tomorrow)
+        self.clock.advance(4)
+        self.air.briefs.request_music()
+        self.assertEqual(len(self.music_calls()), 2)
+
+    async def test_earlier_show_does_not_repeat_a_delivered_commission(self):
+        self.clock.advance(-4800)
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed"}
+        self.assign_music()
+        self.air.briefs.request_music()
+        assignment = await self.read()
+        with patch("worker.deliver", return_value=("accepted", False)) as deliver:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            deliver.assert_awaited_once()
+            self.station.write_text(self.station.read_text().replace(
+                '[[channels]]\nid = "lounge"', '[[channels.shows]]\nindex = 1\nstart_hour = 17\n'
+                'end_hour = 18\ntitle = "Earlier"\nhost = "host-a"\nmusic_editor = "news-ed"\n'
+                '[[channels]]\nid = "lounge"'))
+            self.cfg.reload_strict()
+            self.air.briefs.request_music()
+            self.assertNotIn("music_editor", await self.read())
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(deliver.await_count, 2)
+            self.assertEqual(deliver.await_args.kwargs["context"]["slot_start"], self.slot["slot_start"] - 3600)
+            self.clock.advance(600)
+            self.air.briefs.request_music()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(deliver.await_count, 2)
+            self.assertEqual(await self.read(), assignment)
+
     async def test_sources_stay_with_the_occurrence_and_out_of_playout(self):
         self.clock.advance(-601)
         empty = await self.read()

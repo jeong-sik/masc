@@ -26,7 +26,7 @@ Extraction "keeper_memory_budget_laws.ml"
   Notices.remember Notices.deliver
   Binding.pick Binding.stable
   Revision.plan
-  Retirement.capture Retirement.notice Retirement.edit
+  Retirement.capture Retirement.edit
   Payload.join Payload.bytes Payload.retained
   Crossing.confirm
   Replacement.step Replacement.classify Replacement.publication.

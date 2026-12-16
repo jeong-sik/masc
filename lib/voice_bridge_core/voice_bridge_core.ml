@@ -454,9 +454,16 @@ let get_voice_for_agent agent_id =
 
 (** Ensure .masc/audio/ directory exists *)
 let resolved_base_path_opt () =
-  match Workspace_root.resolve_current ~flag:None with
-  | Ok { root; _ } -> Some root
-  | Error _ -> None
+  (* The workspace the process adopted comes first: an entry point chose it
+     with --base-path, and the current directory need not hold .masc/config.
+     Only a process that adopted none falls back to the directory it runs in
+     and the recorded default. *)
+  match Adopted_workspace.root () with
+  | Some root -> Some root
+  | None ->
+    (match Workspace_root.resolve_current ~flag:None with
+     | Ok { root; _ } -> Some root
+     | Error _ -> None)
 
 let masc_base_dir () =
   match resolved_base_path_opt () with

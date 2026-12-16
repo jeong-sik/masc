@@ -346,7 +346,11 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 방송 뒤 진행자는 `radio_status`의 `lines`에서 `self_review`와 `aired_text`, 검수자가 남긴
 `self_review_feedback`을 함께 봅니다. 새 답에 어떤 차이가 있었나요? 비공개 원고나 답변은 옮기지 않습니다.
 
-### 선곡하기 전에 원문부터
+### 내일 방송 준비
+
+작업 도중 끊겼거나 알림을 놓쳤다면 `radio_status()` 전체에서 `my_day_plans`를 봅니다.
+겸임한 채널마다 남은 회차 수가 `missing`에 있습니다. 각 `suggested_call`로 현재 목록을
+열고, 날짜가 넘어갔거나 시간대가 바뀌었다면 이전 알림의 시각을 빼고 다시 확인하세요.
 
 `reason="day_plan"`인 `radio_newsroom_brief`를 받으면 알림의 `channel`과
 `slot_start`로 `radio_newsroom(action="day_plan")`을 엽니다. 내일 편성 전체에서
@@ -361,6 +365,8 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 회차의 `slot_start`, 방금 읽은 `brief_revision`, 직접 쓴 `body`만 보냅니다.
 담당자가 바뀌거나 날짜가 지나면 멈춥니다. `stale_brief`가 오면 해당 날짜의 목록을
 다시 열어 남은 회차만 확인합니다. 저장한 회차와 남아 있는 회차를 나눠 보고하세요.
+
+### 선곡하기 전에 원문부터
 
 `reason="music_research"`인 `radio_newsroom_brief`를 받으면 알림의 `channel`과
 `slot_start`로 `radio_newsroom(action="brief")`를 엽니다. `music_editor`가 본인일 때만 맡습니다.

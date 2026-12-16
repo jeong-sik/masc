@@ -1654,9 +1654,17 @@ that channel, editor and next station day when a hosted show needs copy.
 Reading slots and withdrawn notes are excluded. A change of editor can notify
 the new assignee. A change of lineup alone does not repeat a delivered request.
 
+To resume after an interruption, open full `radio_status()` as the assigned
+editor. Each entry in `my_day_plans` gives the number of missing briefs
+(`missing`) and a `suggested_call` to reopen that channel's plan. This covers all
+assigned channels with a connected desk, even while inspecting a different
+channel. When no work remains the field disappears. Reading sends no notices.
+
 The assigned editor or operator opens `radio_newsroom(action="day_plan",
 channel=…, slot_start=…)`. Use the day's start from the notice or omit it for
-a fresh lookup. For each `missing` row, open `brief` using **the show's** start.
+a fresh lookup. After a time zone change, omit the old start and recheck dates
+in existing copy even when the show kept its start time.
+For each `missing` row, open `brief` using **the show's** start.
 Leave `prepared` and `withdrawn` rows alone. File a text-only `prepare` with
 that row's `edition`, channel, show start, fresh `brief_revision` and body.
 Reopen the plan on a stale response. This path checks the assignment, date

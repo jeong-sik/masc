@@ -97,3 +97,6 @@ Print Assumptions inline_previous_exact.
 Print Assumptions changed_previous_hidden.
 Print Assumptions reproject_previous_once.
 Print Assumptions read_proposal_exact.
+Print Assumptions retained_exact.
+Print Assumptions replacement_forgets.
+Print Assumptions unreadable_task_forgets.

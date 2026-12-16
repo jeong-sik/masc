@@ -191,7 +191,13 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
         in
         Error
           (Update.Refused
-             { code; message; cause = Update.Request_refused; audit = None; current = None })
+             { code
+             ; message
+             ; cause = Update.Request_refused
+             ; audit = None
+             ; current = None
+             ; previous = None
+             })
     in
     match editing with
     | Ok { Update.update = Updated_and_published { reference; snapshot_revision; kind; diagnostics }; audit; previous } ->
@@ -242,9 +248,9 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
         ~code:"skill_update_not_installed"
         ~message:"Skill editing is not installed in this process"
         identity
-    | Error (Update.Refused { code; message; cause; audit; current }) ->
+    | Error (Update.Refused { code; message; cause; audit; current; previous }) ->
       let class_, effect_disposition = refusal_class_and_effect cause in
       let audit_fields = match audit with None -> [] | Some value -> audit_fields value in
       failure ~class_ ~effect_disposition ~code ~message
-        (identity @ audit_fields @ current_fields current)
+        (identity @ audit_fields @ current_fields current @ previous_fields previous)
 ;;

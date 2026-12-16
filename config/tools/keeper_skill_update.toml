@@ -10,9 +10,13 @@ replacement SKILL.md as source_text. A normal keeper_skill read returns the body
 without frontmatter, so read the whole file with keeper_skill file=\"SKILL.md\" and \
 keep every frontmatter field you do not mean to change. That read does not show a \
 revision: take it from keeper_capability_search or from an earlier result of this \
-tool. A stale refusal returns current_source_text with current_content_revision; \
-redo the edit on that text. The overwritten text is kept in the workspace and \
-named by previous_body_path. A body identical to the file already on \
+tool. Use a body and a revision read in the same turn: a body from an earlier \
+read paired with the current revision passes the check and overwrites whatever \
+changed in between. A stale refusal returns current_source_text with \
+current_content_revision; redo the edit on that text. When it returns neither, \
+the file changed outside the published catalog and reading again will not fix \
+it; stop and tell the operator. The overwritten text is kept in the workspace \
+and named by previous_body_path, also when the write result is unknown. A body identical to the file already on \
 disk answers unchanged and writes nothing. This tool cannot create a package and \
 cannot delete one; keeper_skill_publish creates (and refuses an existing \
 package), and an operator deletes. After a write or an uncertain write, an audit \

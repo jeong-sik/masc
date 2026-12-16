@@ -16,7 +16,9 @@ let default_source_id = Update.default_source_id
 
 (* The editor's own error variant, grouped by what a Keeper should do next.
    [Revision_conflict] and [Reference_not_current] mean the text the Keeper
-   read is gone: re-read, redo the edit, do not retry the same arguments. *)
+   read is gone: redo the edit on the text the refusal returns, and do not
+   retry the same arguments. A refusal that returns no text means the file is
+   off the published catalog, where reading again does not help. *)
 let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
   function
   | Server_skill_editor.Revision_conflict _
@@ -44,7 +46,7 @@ let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
     Update.Write_outcome_unknown
 ;;
 
-let refusal_of_editor_error ?audit ?current error =
+let refusal_of_editor_error ?audit ?current ?previous error =
   (* A moved revision is the one refusal a Keeper acts on by reading again, so
      it keeps the tool's own name. Every other code is the editor's. The
      editor's conflict text names the current revision, so it is replaced: a
@@ -61,8 +63,12 @@ let refusal_of_editor_error ?audit ?current error =
             current_content_revision."
          | None ->
            "SKILL.md changed after the revision you named was read, and the \
-            current text could not be returned. Nothing was written. Read it \
-            again before editing.") )
+            current text could not be returned. Nothing was written. The usual \
+            cause is that the file was changed outside the published catalog, \
+            or an earlier write to it was not published, so keeper_skill \
+            still shows the catalog's older text and revision; reading it \
+            again will not give you a revision that matches the file. Do not retry the same edit. Tell \
+            the operator that this Skill needs to be republished first.") )
     | Server_skill_editor.Delete_revision_conflict _
     | Reference_not_current
     | Source_file_missing
@@ -84,7 +90,7 @@ let refusal_of_editor_error ?audit ?current error =
       Server_skill_editor.error_code error, Server_skill_editor.error_to_string error
   in
   Update.Refused
-    { code; message; cause = cause_of_editor_error error; audit; current }
+    { code; message; cause = cause_of_editor_error error; audit; current; previous }
 ;;
 
 let skill_kind preview =
@@ -248,7 +254,16 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
            ~outcome:(Audit_log.Failure (Server_skill_editor.error_to_string error))
            ()
        in
-       Error (refusal_of_editor_error ~audit error)
+       (* The write may have committed, and the copy kept before it is then
+          the only record of the old text. Name it to the Keeper and leave
+          the same Board line an applied update leaves. *)
+       Option.iter
+         (post_board_receipt
+            ~actor:request.actor
+            request.reference
+            ~status:"write_outcome_unknown")
+         previous;
+       Error (refusal_of_editor_error ~audit ?previous error)
      | Update.Reference_stale
      | Update.Request_refused
      | Update.Source_unavailable -> refuse config request error)
@@ -313,6 +328,30 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
 ;;
 
 let update ~refresh (config : Workspace.config) (request : Update.request) =
+  (* The tool refuses another source while it parses its arguments. The hook
+     is the authority, so it holds the same line for a caller that reaches it
+     without the tool: [config/runtime.toml] declares every source read-write,
+     and the editor alone would let this hook write into the operator's. *)
+  let source_id =
+    Skill_reference.identity_source_id_to_string
+      request.reference.Skill_reference.identity
+  in
+  if not (String.equal source_id default_source_id)
+  then
+    Error
+      (Update.Refused
+         { code = "source_not_permitted"
+         ; message =
+             Printf.sprintf
+               "A Keeper edits Skills in %s only; %s is the operator's"
+               default_source_id
+               source_id
+         ; cause = Update.Request_refused
+         ; audit = None
+         ; current = None
+         ; previous = None
+         })
+  else
   (* [load] succeeds only when the file is at the revision the request names,
      and [save] writes only then too, so the bytes kept here are the bytes a
      write replaces. *)
@@ -340,6 +379,7 @@ let update ~refresh (config : Workspace.config) (request : Update.request) =
              ; cause = Update.Source_unavailable
              ; audit = None
              ; current = None
+             ; previous = None
              }))
 ;;
 

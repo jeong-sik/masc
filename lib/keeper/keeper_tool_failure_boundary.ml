@@ -45,9 +45,14 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
      written, so the Keeper can say so instead of losing the turn. *)
   | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish -> Failure_returns_to_model
   (* A Skill update writes at most once and refuses a stale expected revision
-     before writing, so a failed call leaves the file as the Keeper read it.
-     A stale revision is the model's to fix: re-read the Skill and redo the
-     edit, not retry the same arguments. *)
+     before writing, so a refused call leaves the file as the Keeper read it,
+     with two results the exception: write_outcome_unknown, after which the
+     file may hold either text and the result names the kept copy; and
+     updated_but_unpublished, after which the file holds the new text. A
+     stale refusal that returns the current text is the model's to fix: redo
+     the edit on that text, not retry the same arguments. One that returns
+     none means the file no longer matches the published catalog, which
+     re-reading does not clear, so the model tells the operator. *)
   | Keeper_tool_descriptor.Tool_skill_update -> Failure_returns_to_model
   (* A code query starts a language server, but the pool owns it
      and the turn ends it either way, so a failed call leaves the

@@ -87,6 +87,7 @@ type error =
       ; cause : refusal_cause
       ; audit : audit_observation option
       ; current : current_document option
+      ; previous : previous_body option
       }
 
 let reference_of_parts ~source_id ~package_id ~name ~content_revision =

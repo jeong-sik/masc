@@ -828,6 +828,227 @@ let test_update_refuses_read_only_source () =
        check string "read-only source untouched" original (read_file path))
 ;;
 
+(* ---- the branches the first review round left without a test ---------- *)
+
+(* The Board line an update leaves, read back from a Board the test starts over
+   the fixture's own base path. *)
+let with_board ~base_path f =
+  let reset () =
+    Board.reset_global_for_test ();
+    Board_dispatch.reset_for_test ();
+    Board_curation.reset_for_test ()
+  in
+  reset ();
+  (match
+     Board_dispatch.init_jsonl ~base_path ~recipient_lookup:Recipient_lookup.none_declared ()
+   with
+   | Ok () -> ()
+   | Error _ -> fail "the fixture Board did not start");
+  Fun.protect ~finally:reset f
+;;
+
+let skill_update_receipts () =
+  Board_dispatch.list_posts_unchecked ~exclude_system:false ~exclude_automation:false ()
+  |> List.filter_map (fun (post : Board.post) ->
+    match post.meta_json with
+    | Some json
+      when Yojson.Safe.Util.member "kind" json = `String "skill_update_receipt" ->
+      Some json
+    | Some _ | None -> None)
+;;
+
+let with_update_hook ~refresh f =
+  Atomic.set Workspace_hooks.keeper_skill_publish_fn
+    (Server_keeper_skill_publish.publish ~refresh);
+  Atomic.set Workspace_hooks.keeper_skill_update_fn
+    (Server_keeper_skill_update.update ~refresh);
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.keeper_skill_update_fn default_update_hook)
+    f
+;;
+
+(* (f) An applied update leaves one Board receipt that names the file holding
+   the overwritten text, and the audit row names the same revision. *)
+let test_update_leaves_a_board_receipt () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  with_board ~base_path @@ fun () ->
+  with_update_hook ~refresh @@ fun () ->
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let corrected = instruction ~description:"Corrected." "proposed" in
+  let _, data = call_update config (update_args corrected (revision_of original)) in
+  check string "update status" "updated_and_published" (string_field "status" data);
+  match skill_update_receipts () with
+  | [ receipt ] ->
+    check string "receipt status" "updated_and_published"
+      (string_field "status" receipt);
+    check string "receipt names the overwritten revision" (revision_of original)
+      (string_field "previous_revision" receipt);
+    check string "receipt names the kept file" (string_field "previous_body_path" data)
+      (string_field "previous_body" receipt);
+    check string "receipt editor" keeper_name (string_field "editor" receipt)
+  | receipts ->
+    fail (Printf.sprintf "expected one receipt, got %d" (List.length receipts))
+;;
+
+(* (g) The write begins and fails. The old text is the one record that may be
+   all that is left, so the answer names it and the Board line points at it.
+   A directory that cannot be written stands in for a failing disk; a process
+   that ignores the mode (root) cannot make it fail, so the case is skipped
+   there. *)
+let test_update_unknown_write_names_the_kept_text () =
+  if Unix.geteuid () = 0
+  then ()
+  else
+    with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+    with_board ~base_path @@ fun () ->
+    with_update_hook ~refresh @@ fun () ->
+    let original = instruction "proposed" in
+    ignore (call config (args original));
+    let package_dir = Filename.concat base_path ".agents/skills/proposed" in
+    Unix.chmod package_dir 0o500;
+    Fun.protect
+      ~finally:(fun () -> Unix.chmod package_dir 0o700)
+      (fun () ->
+         let corrected = instruction ~description:"Will not land." "proposed" in
+         let ((_, data) as outcome) =
+           call_update config (update_args corrected (revision_of original))
+         in
+         failed_with
+           ~code:"write_failed"
+           ~class_:Tool_result.Runtime_failure
+           ~effect_disposition:Tool_result.Effect_outcome_unknown
+           outcome;
+         check string "answer names the overwritten revision" (revision_of original)
+           (string_field "previous_content_revision" data);
+         check string "the kept file holds the old text" original
+           (read_file (Filename.concat base_path (string_field "previous_body_path" data)));
+         match skill_update_receipts () with
+         | [ receipt ] ->
+           check string "receipt status" "write_outcome_unknown"
+             (string_field "status" receipt);
+           check string "receipt names the kept file"
+             (string_field "previous_body_path" data)
+             (string_field "previous_body" receipt)
+         | receipts ->
+           fail (Printf.sprintf "expected one receipt, got %d" (List.length receipts)))
+;;
+
+(* (h) The overwritten text cannot be kept, so nothing is written at all. *)
+let test_update_refuses_when_the_old_text_cannot_be_kept () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  with_update_hook ~refresh @@ fun () ->
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let masc_dir = Workspace.masc_dir config in
+  mkdir_if_missing masc_dir;
+  Out_channel.with_open_bin (Filename.concat masc_dir "skill-history") (fun channel ->
+    Out_channel.output_string channel "a file where the history folder belongs");
+  let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  failed_with
+    ~code:"previous_body_not_saved"
+    ~class_:Tool_result.Dependency_unavailable
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    (call_update
+       config
+       (update_args (instruction ~description:"Not written." "proposed") (revision_of original)));
+  check string "file untouched" original (read_file path)
+;;
+
+(* (i) The file was changed outside the catalog, so the catalog cannot return
+   the file's text. The refusal says reading again will not help instead of
+   sending the Keeper to read a revision the file no longer has. *)
+let test_update_stale_refusal_without_current_text () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  with_update_hook ~refresh @@ fun () ->
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  let outside = instruction ~description:"Edited on disk, never published." "proposed" in
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel outside);
+  let ((_, data) as outcome) =
+    call_update
+      config
+      (update_args (instruction ~description:"Built on the old copy." "proposed") (revision_of original))
+  in
+  failed_with
+    ~code:"stale_content_revision"
+    ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    outcome;
+  check bool "no current text is offered" true
+    (Yojson.Safe.Util.member "current_source_text" data = `Null);
+  let message = string_field "message" data in
+  let mentions needle =
+    let n = String.length needle and m = String.length message in
+    let rec go i = i + n <= m && (String.sub message i n = needle || go (i + 1)) in
+    go 0
+  in
+  check bool "says reading again will not match" true (mentions "will not give you a revision");
+  check bool "sends the Keeper to the operator" true (mentions "republished");
+  check string "the on-disk edit is untouched" outside (read_file path)
+;;
+
+(* (j) The hook holds the source line the tool holds. Called without the tool,
+   a request naming the operator's source is refused before the file is read. *)
+let test_update_hook_refuses_another_source () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  with_update_hook ~refresh @@ fun () ->
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  let request =
+    match
+      Workspace_skill_update.request_of_parts
+        ~actor:keeper_name
+        ~source_id:"project-masc"
+        ~package_id:"proposed"
+        ~name:"proposed"
+        ~expected_content_revision:(revision_of original)
+        ~source_text:(instruction ~description:"Elsewhere." "proposed")
+        ~evidence:[ "memory:fact-1" ]
+    with
+    | Ok request -> request
+    | Error message -> fail ("request did not build: " ^ message)
+  in
+  (match Server_keeper_skill_update.update ~refresh config request with
+   | Error (Workspace_skill_update.Refused { code; cause; previous; _ }) ->
+     check string "code" "source_not_permitted" code;
+     check bool "refused as a request" true
+       (cause = Workspace_skill_update.Request_refused);
+     check bool "nothing was kept" true (previous = None)
+   | Error Workspace_skill_update.Not_installed -> fail "hook reported not installed"
+   | Ok _ -> fail "the operator's source must not be edited through the hook");
+  check string "nothing written" original (read_file path)
+;;
+
+(* (k) SKILL.md replaced by a symlink to a file elsewhere: the update is
+   refused and neither the link nor its target is written. *)
+let test_update_refuses_a_symlinked_skill_file () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  with_update_hook ~refresh @@ fun () ->
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  let target = Filename.concat base_path "elsewhere.md" in
+  Out_channel.with_open_bin target (fun channel -> Out_channel.output_string channel original);
+  Sys.remove path;
+  Unix.symlink target path;
+  let result, data =
+    call_update
+      config
+      (update_args (instruction ~description:"Through a link." "proposed") (revision_of original))
+  in
+  check bool "refused" true
+    (result.Keeper_tool_execution.disposition <> Tool_result.Completed ());
+  check string "refusal is the editor's path rejection"
+    (Server_skill_editor.error_code
+       (Server_skill_editor.Source_path_rejected Server_skill_editor.Non_regular_file))
+    (string_field "error" data);
+  check string "link target untouched" original (read_file target);
+  check bool "still a link" true ((Unix.lstat path).Unix.st_kind = Unix.S_LNK)
+;;
+
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run
@@ -863,6 +1084,18 @@ let () =
             test_update_refuses_another_source
         ; test_case "read-only source is refused" `Quick
             test_update_refuses_read_only_source
+        ; test_case "an applied update leaves a Board receipt" `Quick
+            test_update_leaves_a_board_receipt
+        ; test_case "an unknown write names the kept text" `Quick
+            test_update_unknown_write_names_the_kept_text
+        ; test_case "old text that cannot be kept stops the write" `Quick
+            test_update_refuses_when_the_old_text_cannot_be_kept
+        ; test_case "stale refusal without the file's text" `Quick
+            test_update_stale_refusal_without_current_text
+        ; test_case "the hook refuses another source" `Quick
+            test_update_hook_refuses_another_source
+        ; test_case "a symlinked SKILL.md is refused" `Quick
+            test_update_refuses_a_symlinked_skill_file
         ] )
     ]
 ;;

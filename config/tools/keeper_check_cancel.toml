@@ -1,0 +1,13 @@
+name = "keeper_check_cancel"
+description = """
+Stop a group check run you started. The run ends as cancelled unless its own \
+result came first, and you are woken when it has ended. A run that has already \
+ended is left as it is."""
+defer_loading = true
+
+[[params]]
+name = "run_id"
+type = "string"
+min_length = 1
+required = true
+description = "Exact run_id from keeper_check_start."

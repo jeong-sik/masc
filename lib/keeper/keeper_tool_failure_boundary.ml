@@ -14,6 +14,7 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
   (* An unconfirmed owned-job launch may have started its process. A failed
      call cannot authorize issuing a replacement command in this turn. *)
   | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
+  | Keeper_tool_descriptor.Tool_keeper_check_dispatch
   | Keeper_tool_descriptor.Tool_keeper_job_dispatch ->
     Any_effect_ends_turn
   | Keeper_tool_descriptor.Tool_peer_artifact

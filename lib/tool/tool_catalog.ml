@@ -491,6 +491,10 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_fork", Own_keepers, keeper_shard_write);
     ("keeper_fork_status", Own_keepers, keeper_shard_read);
     ("keeper_fork_cancel", Own_keepers, keeper_shard_write);
+    (* Group check runs. Status only reads the run record. *)
+    ("keeper_check_start", Own_keepers, keeper_shard_write);
+    ("keeper_check_status", Own_keepers, keeper_shard_read);
+    ("keeper_check_cancel", Own_keepers, keeper_shard_write);
     (* Owned isolated jobs. [keeper_job_result] only reads stored records;
        start and cancel create or change a job, and status persists reconciled
        evidence, so those three are writes. *)

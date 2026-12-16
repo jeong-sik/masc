@@ -74,6 +74,7 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Tool_masc_agent_timeline_dispatch
   | Keeper_tool_descriptor.Tool_masc_schedule_dispatch
   | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
+  | Keeper_tool_descriptor.Tool_keeper_check_dispatch
   | Keeper_tool_descriptor.Tool_keeper_job_dispatch
   | Keeper_tool_descriptor.Tool_receipt_wait
   | Keeper_tool_descriptor.Tool_keeper_code_query_dispatch
@@ -225,6 +226,7 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_masc_agent_timeline_dispatch
   | Keeper_tool_descriptor.Tool_masc_schedule_dispatch
   | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
+  | Keeper_tool_descriptor.Tool_keeper_check_dispatch
   | Keeper_tool_descriptor.Tool_keeper_job_dispatch
   | Keeper_tool_descriptor.Tool_keeper_code_query_dispatch
   | Keeper_tool_descriptor.Tool_masc_keeper_dispatch

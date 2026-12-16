@@ -1,0 +1,32 @@
+name = "keeper_check_start"
+description = """
+Start one of your group's named checks on files you made, and return its run_id. \
+masc packs the listed files into deliverable.tar, by their paths, and runs the \
+check's fixed command on the group's checker box. You choose only which check \
+to run and which files it sees; the command and its harness are the group's. \
+The check runs in the background: you are woken with one sentence when it ends, \
+saying whether it passed, which steps failed, or why there is no verdict. Read \
+keeper_check_status with the run_id for the details."""
+defer_loading = true
+
+[[params]]
+name = "check"
+type = "string"
+min_length = 1
+required = true
+description = "The name of a check your group defines."
+
+[[params]]
+name = "task"
+type = "string"
+min_length = 1
+required = true
+description = "The id of the Task this check is for. It is kept in the run's record."
+
+[[params]]
+name = "artifacts"
+type = "array"
+items = { type = "string" }
+min_items = 1
+required = true
+description = "The files to check, each written as artifact:<path relative to your workspace root>, as in submission evidence."

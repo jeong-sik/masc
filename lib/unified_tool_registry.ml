@@ -125,6 +125,7 @@ let tag_of_runtime_handler
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_keeper_fork_dispatch
+  | Tool_keeper_check_dispatch
   | Tool_keeper_job_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> Mod_external
@@ -208,6 +209,7 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_keeper_code_query_dispatch
     | Keeper_tool_descriptor.Tool_receipt_wait
     | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
+    | Keeper_tool_descriptor.Tool_keeper_check_dispatch
     | Keeper_tool_descriptor.Tool_keeper_job_dispatch
     | Keeper_tool_descriptor.Tool_masc_keeper_dispatch
     | Keeper_tool_descriptor.Tool_masc_fusion_dispatch

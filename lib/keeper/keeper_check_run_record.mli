@@ -93,6 +93,12 @@ type run =
   ; status : status
   }
 
+val outcome_to_yojson : outcome -> Yojson.Safe.t
+(** The outcome as the record writes it. *)
+
+val cleanup_to_yojson : cleanup -> Yojson.Safe.t
+(** What became of the folder, as the record writes it. *)
+
 type t
 
 val storage_filename : string

@@ -1,0 +1,14 @@
+name = "keeper_check_status"
+description = """
+Read a group check run you started: which check, Task and files, when it \
+started, and whether it still runs. A run that ended says how: its verdict, \
+the failed steps, or why there is no verdict, and whether its folder on the \
+checker box was removed. Ending a run does not start another one."""
+defer_loading = true
+
+[[params]]
+name = "run_id"
+type = "string"
+min_length = 1
+required = true
+description = "Exact run_id from keeper_check_start."

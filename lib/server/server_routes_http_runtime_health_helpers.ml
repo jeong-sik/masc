@@ -7,9 +7,9 @@
     - [server_start_time] — captured at sibling module init via
       [Unix.gettimeofday]. Operators see process uptime against
       this constant (NDT-OK: no scheduler decision depends on it).
-    - [health_path_diagnostics] — resolves base-path inputs
-      ([Host_config.from_env]) against effective config to surface
-      mis-mapping in operator output. Falls back to
+    - [health_path_diagnostics] — resolves the operator's base-path
+      input ([Server_startup_state.input_base_path]) against effective
+      config to surface mis-mapping in operator output. Falls back to
       [Common.masc_dir_from_base_path] when no server state is
       live (boot path).
     - [health_uptime_secs] — process uptime in seconds (int).
@@ -35,7 +35,6 @@ let health_path_diagnostics () =
       let config = Mcp_server.workspace_config state in
       Server_base_path_diagnostics.detect
         ?input_base_path:(Server_startup_state.input_base_path ())
-        ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
         ~effective_base_path:config.base_path
         ~effective_masc_root:(Workspace.masc_dir config)
         ()
@@ -44,7 +43,6 @@ let health_path_diagnostics () =
       let effective_masc_root = Common.masc_dir_from_base_path ~base_path:effective_base_path in
       Server_base_path_diagnostics.detect
         ?input_base_path:(Server_startup_state.input_base_path ())
-        ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
         ~effective_base_path ~effective_masc_root ()
 
 let health_uptime_secs () =

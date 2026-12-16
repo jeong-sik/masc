@@ -709,9 +709,6 @@ let runtime_truth_json ~build ~path_diagnostics ~keeper_fibers ~fd_accountant =
     ; ( "input_base_path"
       , Option.fold ~none:`Null ~some:(fun value -> `String value) path_diagnostics.input_base_path
       )
-    ; ( "env_masc_base_path"
-      , Option.fold ~none:`Null ~some:(fun value -> `String value) path_diagnostics.env_masc_base_path
-      )
     ; "runtime_repo_root", Option.fold ~none:`Null ~some:(fun value -> `String value) build.Build_identity.repo_root
     ; "executable_path", `String build.executable_path
     ; "executable_dir", `String build.executable_dir

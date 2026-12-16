@@ -131,9 +131,16 @@ let publish_settled ~masc_dir ~exits (receipt : R.t)
   let patch_id = patch_id_of key in
   let envelope = end_envelope receipt settlement.result in
   let* patch = exits.wiring ~patch_id in
+  (* A cable waits only on the wiring it settled with. Once the patch is
+     edited the same cable may lead to another receiver, and a past answer
+     goes to no new one. *)
+  let allowed_now =
+    if String.equal (wiring_rev patch) settlement.wiring_rev then
+      end_cables patch envelope
+    else []
+  in
   let* { Rc.receipt = _; send_now } =
-    stored
-      (Rc.plan_sends ~masc_dir ~key ~allowed_now:(end_cables patch envelope))
+    stored (Rc.plan_sends ~masc_dir ~key ~allowed_now)
   in
   let* waiting =
     match send_now with
@@ -233,16 +240,17 @@ let record_call ~masc_dir ~key call =
         "patchbay_walk_host: tool call not recorded receipt=%s: %s"
         (K.receipt_id key) (Printexc.to_string exn)
 
-(* How the walk of [receipt] ended, with an answer stored. [Error] when an
-   answer could not be stored: the receipt stays claimed, and the next start
-   runs the walk again. *)
+(* How the walk of [receipt] ended. An answer that could not be stored ends
+   the walk failed: its text is lost, and the event still gets an end while
+   this server runs. *)
 let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
   let key = receipt.key and input = receipt.claim.input in
   let failed detail =
     Log.Keeper.warn "patchbay_walk_host: walk failed receipt=%s: %s"
       (K.receipt_id key) detail;
-    Ok (R.Failed Laws.Walk_error)
+    R.Failed Laws.Walk_error
   in
+  let not_stored detail = failed ("the answer was not stored: " ^ detail) in
   match
     ground.run ~patch_id:(patch_id_of key) walk ~event:input.text
       ~record_tool_call:(record_call ~masc_dir ~key)
@@ -260,20 +268,21 @@ let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
             (K.receipt_id key)
             (Keeper_isolated_walk.cleanup_failure_to_string left));
       match outcome with
-      | Laws.Answered body ->
-          let* answer_ref =
-            stored
-              (Patch_walk_answer_store.write ~masc_dir ~key
-                 ~input_rev:(R.input_rev input) ~policy:receipt.claim.policy
-                 ~body)
-          in
-          Ok (R.Answered answer_ref)
+      | Laws.Answered body -> (
+          match
+            Patch_walk_answer_store.write ~masc_dir ~key
+              ~input_rev:(R.input_rev input) ~policy:receipt.claim.policy ~body
+          with
+          | Ok answer_ref -> R.Answered answer_ref
+          | Error error -> not_stored (Patch_walk_store_error.to_string error)
+          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+          | exception exn -> not_stored (Printexc.to_string exn))
       (* No walk is reviewed yet, and the store has no place for a reviewed
          answer. *)
       | Laws.Answered_reviewed (_ : Run.answer) ->
           failed "the answer is a reviewed one"
-      | Laws.Blocked reason -> Ok (R.Blocked reason)
-      | Laws.Failed failure -> Ok (R.Failed failure))
+      | Laws.Blocked reason -> R.Blocked reason
+      | Laws.Failed failure -> R.Failed failure)
 
 (* The whole of one walk, from its claim to its result on the cables. It runs
    on a fiber of the server switch, where an escaping exception would end more
@@ -282,11 +291,9 @@ let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
 let run_claimed ~masc_dir ~exits ~ground ~walk (receipt : R.t) =
   let hex = K.hex receipt.key in
   try
-    match walked ~masc_dir ~ground ~walk receipt with
-    | Error (_ : string) as failed -> report ~hex failed
-    | Ok result ->
-        Unsettled.note ~masc_dir hex result;
-        publish_listed ~masc_dir ~exits [ hex ]
+    let result = walked ~masc_dir ~ground ~walk receipt in
+    Unsettled.note ~masc_dir hex result;
+    publish_listed ~masc_dir ~exits [ hex ]
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> report ~hex (Error (Printexc.to_string exn))

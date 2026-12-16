@@ -285,7 +285,8 @@ let test_one_event_runs_one_walk () =
 
 (* A walk that ends while the patches cannot be read keeps its result for the
    next tick. A cable that could not deliver waits and is sent again alone,
-   with the same event. One taken off the patch meanwhile gets nothing. *)
+   with the same event. Once the patch is edited a waiting cable gets
+   nothing. *)
 let test_only_waiting_cables_are_sent_again () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let cable id to_ = (id, "walk:lookup.out.answered", to_, "now") in
@@ -337,19 +338,27 @@ let test_only_waiting_cables_are_sent_again () =
   check_statuses "two cables wait"
     ("settled", [ ("a", "accepted"); ("b", "pending"); ("c", "pending") ])
     (receipt ~config ~walk ~event_id:"ev-1");
+  (answer :=
+     function
+     | "b" -> Laws.Send_accepted
+     | _ -> Laws.Send_retry_later);
+  Host.publish_owed ~config ~exits;
+  check_statuses "one more cable got it"
+    ("settled", [ ("a", "accepted"); ("b", "accepted"); ("c", "pending") ])
+    (receipt ~config ~walk ~event_id:"ev-1");
   wired := Ok without_c;
   answer := Fun.const Laws.Send_accepted;
   Host.publish_owed ~config ~exits;
   let ended = receipt ~config ~walk ~event_id:"ev-1" in
-  check_statuses "the one still on the patch got it"
+  check_statuses "an edited patch ends the waiting cable"
     ( "emitted"
     , [ ("a", "accepted"); ("b", "accepted"); ("c", "undeliverable") ] )
     ended;
   let event_id = K.output_event_id ended.key in
   Alcotest.(check (list (triple (list string) (option string) string)))
-    "the second send is for the waiting cable, with the same event"
+    "only waiting cables are sent again, with the same event"
     [ ([ "a"; "b"; "c" ], Some "ship it", event_id)
-    ; ([ "b" ], Some "ship it", event_id)
+    ; ([ "b"; "c" ], Some "ship it", event_id)
     ]
     (List.rev !sent);
   Host.publish_owed ~config ~exits;

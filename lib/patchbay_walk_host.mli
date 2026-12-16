@@ -7,7 +7,9 @@
     event's id. The receipt is written before any model is called, with the
     text the walk is given. The answer is stored, then the receipt settles
     with the cables the result goes out on, then the result is sent, then the
-    receipt is closed. Every tool call is written to
+    receipt is closed. An answer that cannot be stored ends the walk failed.
+    A cable that could not take the result is sent it again until the patch
+    is edited; then it gets nothing. Every tool call is written to
     [calls.jsonl] in the folder of the receipt's answers
     ([<masc_dir>/patchbay/walk-answers/<key-hex>]) and to no Keeper's record.
 

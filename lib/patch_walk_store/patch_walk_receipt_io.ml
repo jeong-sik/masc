@@ -2,6 +2,7 @@
    a step. The steps themselves are in [Patch_walk_receipt] and
    [Patch_walk_restart]; each runs these inside [Patch_walk_store_lock]. *)
 
+module A = Patch_walk_answer_store
 module R = Patch_walk_receipt_record
 module E = Patch_walk_store_error
 module J = Patch_walk_store_json
@@ -80,6 +81,26 @@ let current ~masc_dir key =
   match found with
   | Some r -> Ok r
   | None -> Error (E.Receipt_missing { receipt_id = K.receipt_id key })
+
+(* An answered result names an answer of this key, written for the claim's
+   input and policy, whose bytes still hash to the ref. *)
+let check_answer ~masc_dir ~receipt_id (current : R.t) result =
+  match R.answer_of result with
+  | None -> Ok ()
+  | Some r ->
+    if not (K.equal r.A.key current.key)
+    then
+      Error
+        (E.Identity_mismatch
+           { path = path_of ~masc_dir current.key
+           ; detail = "the answer ref names " ^ K.receipt_id r.A.key
+           })
+    else
+      let* answer = A.read ~masc_dir r in
+      if String.equal answer.A.input_rev current.claim.input_rev
+         && K.equal_policy answer.A.policy current.claim.policy
+      then Ok ()
+      else Error (E.Answer_off_claim { receipt_id })
 
 let replace ~masc_dir (r : R.t) =
   Patch_walk_store_write.replace ~path:(path_of ~masc_dir r.key) (encode r)

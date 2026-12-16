@@ -1,5 +1,4 @@
 module R = Patch_walk_receipt_record
-module A = Patch_walk_answer_store
 module E = Patch_walk_store_error
 module I = Patch_walk_incarnation
 module Io = Patch_walk_receipt_io
@@ -67,26 +66,6 @@ let check_recipients recipients =
   in
   go [] recipients
 
-(* An answered result names an answer of this key, written for the claim's
-   input and policy, whose bytes still hash to the ref. *)
-let check_answer ~masc_dir ~receipt_id (current : R.t) result =
-  match R.answer_of result with
-  | None -> Ok ()
-  | Some r ->
-    if not (K.equal r.A.key current.key)
-    then
-      Error
-        (E.Identity_mismatch
-           { path = Io.path_of ~masc_dir current.key
-           ; detail = "the answer ref names " ^ K.receipt_id r.A.key
-           })
-    else
-      let* answer = A.read ~masc_dir r in
-      if String.equal answer.A.input_rev current.claim.input_rev
-         && K.equal_policy answer.A.policy current.claim.policy
-      then Ok ()
-      else Error (E.Answer_off_claim { receipt_id })
-
 let settle ~masc_dir ~key ~result ~recipients ~wiring_rev ~now =
   let receipt_id = K.receipt_id key in
   let* () =
@@ -105,7 +84,7 @@ let settle ~masc_dir ~key ~result ~recipients ~wiring_rev ~now =
       | R.Settled _ | R.Emitted _ ->
         Io.disagrees ~receipt_id "a settled receipt was let settle again"
       | R.Claimed _ ->
-        let* () = check_answer ~masc_dir ~receipt_id current result in
+        let* () = Io.check_answer ~masc_dir ~receipt_id current result in
         let recipients =
           List.map
             (fun recipient -> { R.recipient; status = L.Recipient_pending })
@@ -180,7 +159,14 @@ let plan_sends ~masc_dir ~key ~allowed_now =
             | L.No_send status -> { r with R.status = status })
           decided
       in
+      (* A withdrawn route stays closed even if a different recipient
+         must wait for its stored answer to be restored. *)
       let* receipt = with_recipients ~masc_dir current settlement recipients old in
+      let* () =
+        match send_now with
+        | [] -> Ok ()
+        | _ :: _ -> Io.check_answer ~masc_dir ~receipt_id current settlement.result
+      in
       Ok { receipt; send_now })
 
 let record_send ~masc_dir ~key ~recipient result =

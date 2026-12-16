@@ -96,8 +96,35 @@ let test_tampered_answer () =
       expect_error "rewrite over other bytes" "answer_conflict"
         (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello"))
 
+let test_resend_checks_the_settled_answer () =
+  with_masc_dir (fun masc_dir ->
+      let k = key () in
+      let answer = answered ~masc_dir k [ "a"; "b" ] in
+      let path = answer_path ~masc_dir answer in
+      let original = read_raw path in
+      let refused reason =
+        expect_error "restart" reason (Rs.on_restart ~masc_dir k);
+        expect_error "send" reason (Rc.plan_sends ~masc_dir ~key:k ~allowed_now:[ "a" ])
+      in
+      let other = write_answer ~input_rev:"older" ~masc_dir k in
+      let point_to digest = edit_receipt ~masc_dir k [ "stage"; "result"; "digest" ] (`String digest) in
+      point_to other.digest;
+      refused "answer_off_claim";
+      point_to answer.digest;
+      let plan = ok "restore" (Rc.plan_sends ~masc_dir ~key:k ~allowed_now:[ "a"; "b" ]) in
+      Alcotest.(check (list string)) "a revoked route stays closed" [ "a" ] plan.send_now;
+      write_raw path (original ^ " ");
+      refused "digest_mismatch";
+      Unix.unlink path;
+      refused "answer_missing";
+      let plan = ok "revoke" (Rc.plan_sends ~masc_dir ~key:k ~allowed_now:[]) in
+      Alcotest.(check (list string)) "no delivery owed" [] plan.send_now;
+      ignore (ok "emit" (Rc.mark_emitted ~masc_dir ~key:k ~now));
+      Alcotest.(check string) "closed" "none" (restart_name (restart ~masc_dir k)))
+
 let cases =
   [ Alcotest.test_case "decisions per stage" `Quick test_restart_decisions
   ; Alcotest.test_case "a rerun is taken once" `Quick test_take_rerun
+  ; Alcotest.test_case "resend checks the settled answer" `Quick test_resend_checks_the_settled_answer
   ; Alcotest.test_case "tampered answer is an error" `Quick test_tampered_answer
   ]

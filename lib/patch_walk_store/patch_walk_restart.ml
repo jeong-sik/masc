@@ -74,6 +74,10 @@ let decide ~masc_dir ~receipt_id (r : R.t) =
   | L.Restart_resend -> (
     match r.stage with
     | R.Settled { settlement; recipients } ->
+      let* () =
+        if L.all_settled (R.statuses recipients) then Ok ()
+        else Io.check_answer ~masc_dir ~receipt_id r settlement.result
+      in
       Ok
         (Restart_resend
            { receipt = r

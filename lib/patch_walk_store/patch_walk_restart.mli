@@ -36,7 +36,8 @@ type restart =
       ; output_event_id : string
       }
       (** Settled: send the stored result again with the same output event
-          id. Do not run the walk. *)
+          id. With pending recipients the exact stored answer, if any,
+          must still match its digest and claim. Do not run the walk. *)
 
 (** Reads the key's receipt under the store lock and decides on what is
     stored then. A [Claimed] receipt of this process's incarnation is

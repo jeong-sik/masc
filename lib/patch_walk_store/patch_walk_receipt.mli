@@ -67,7 +67,9 @@ type send_plan =
 (** Asks [Patch_walk_laws.decide_send] for every settled recipient, with
     [allowed] = whether it is in [allowed_now]. A recipient that is not sent
     to takes the status the decision names, so one no longer allowed ends
-    undeliverable. Only recipients the receipt settled with are considered. *)
+    undeliverable. Only recipients the receipt settled with are considered.
+    A nonempty plan checks the stored answer against the claim again.
+    Closing revoked routes requires no answer read. *)
 val plan_sends :
   masc_dir:string ->
   key:Patch_walk_key.t ->

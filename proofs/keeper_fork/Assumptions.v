@@ -100,3 +100,7 @@ Print Assumptions read_proposal_exact.
 Print Assumptions retained_exact.
 Print Assumptions replacement_forgets.
 Print Assumptions unreadable_task_forgets.
+Print Assumptions retry_keeps_context.
+Print Assumptions first_request_keeps_context.
+Print Assumptions post_tool_requires_answer.
+Print Assumptions response_advances.

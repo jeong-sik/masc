@@ -511,3 +511,27 @@ let retained_basis same_task continuous expected observed source =
   | Some actual ->
     if (&&) continuous (same_task expected actual) then source else None
   | None -> None
+
+type round_observation =
+| Preparing
+| Received
+| Restored
+
+type round_position =
+| Before_response
+| After_response
+
+(** val observe_round :
+    round_position -> round_observation -> round_position **)
+
+let observe_round p = function
+| Preparing -> p
+| Received -> After_response
+| Restored -> After_response
+
+(** val tool_followup : round_position -> bool -> bool **)
+
+let tool_followup p ends_in_tool =
+  match p with
+  | Before_response -> false
+  | After_response -> ends_in_tool

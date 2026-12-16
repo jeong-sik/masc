@@ -4188,6 +4188,7 @@ class AirEngine:
         listen_for: str | None = None,
         break_note: str | None = None,
         self_review: dict | None = None,
+        excerpt_id: str | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -4203,7 +4204,7 @@ class AirEngine:
         async with self._host_turn(cid, track_id) as turn:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
-                delivery=delivery, approval=approval,
+                delivery=delivery, approval=approval, excerpt_id=excerpt_id,
                 self_review=self_review,
                 break_note=break_note, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
@@ -4291,6 +4292,7 @@ class AirEngine:
         listen_for: str | None = None,
         break_note: str | None = None,
         self_review: dict | None = None,
+        excerpt_id: str | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -4369,6 +4371,12 @@ class AirEngine:
             req_id = token(request_id)
             req_row = self.store.check_listener_request(req_id, ch.id, track_id)
 
+        if excerpt_id is not None:
+            if not actor or (delivery or st.script_delivery) != Delivery.SCRIPTED:
+                raise ValueError("An excerpt requires a scripted presenter introduction")
+            if not self.briefs.current_excerpt(ch.id, actor, excerpt_id, ts):
+                raise ValueError("Read the current programme excerpt before attaching it")
+
         if self.store.mode() == PlaybackMode.REHEARSAL:
             return {
                 "rehearsal": True,
@@ -4409,6 +4417,7 @@ class AirEngine:
                    if track and not request_id and allow_station_music is not None else {}),
                 **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
                 **({"self_review": self_review} if self_review is not None else {}),
+                **({"excerpt_id": excerpt_id} if excerpt_id is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
             if previous := self.scripts.previous_exchange(actor, current.id, copy, at):
@@ -5679,6 +5688,7 @@ class AirEngine:
         else:
             show_payload = None
 
+        report = self.briefs.on_air(ch, slot_start, eff_host, ts, cur) if show and state != "off" else None
         return {
             "channel": {
                 "id": ch.id,
@@ -5696,6 +5706,7 @@ class AirEngine:
             "show": show_payload,
             "next_show": next_show,
             "playing": playing,
+            **({"report_excerpt": report} if report else {}),
             "finished_voice_ids": self.store.finished_voice_ids(ch.id) if state != "off" else [],
             "up_next": [
                 {

@@ -1443,6 +1443,42 @@ before choosing the next question or recording. Each edit stays in the station l
 It creates no wake, booking, recording or queue entry. Consent and review still happen
 when someone proposes a line for air.
 
+### Checking a passage from a report
+
+Read the publisher's transcript first. Work out whose claim is being made, what
+qualifies it and whether the next speaker disputes it. Check a separate source,
+the publication date and subsequent corrections. Listen across both boundaries
+on the official player. When the context, timing or permission is unclear, leave
+the video out and explain what can be verified in the host's own words.
+
+An owner can pair transcript hosts with official YouTube uploaders in
+`report-sources.json` beside `station.toml`. Use the exact HTTPS `author_url`
+returned by YouTube oEmbed. Missing or invalid configuration disables the feature.
+
+```json
+{"publishers":{"news.example.org":{"credit":"News desk","channel_url":"https://www.youtube.com/@example"}},"listener_playback":false}
+```
+
+1. Check `excerpt_sources` and `listener_playback` on the private `brief`. Send
+   one optional `excerpt` with `prepare` and the complete body. Provide `video_id`,
+   `published_on` (YYYY-MM-DD), `transcript_url`, `corroboration_url` and three
+   short paraphrases (`before`, `passage`, `after`). Specify `start_ms`, `end_ms`
+   and the recording's `duration_ms` as integers. Round the playing video's full duration to milliseconds. The end is exclusive. Whole
+   uploads are rejected. The station checks the host and uploader and requires
+   a second host. The desk checks editorial independence, content and rights.
+2. The presenter reads `show.preparation.excerpt` and sends its `id` as
+   `excerpt_id` with a scripted `radio_speak`. Include the essential facts in
+   the introduction for audio listeners. The editor opens `radio_scripts`
+   with the review event, checks the same passage independently of both authors and supplies
+   `verified_excerpt_id` on approval. Changes require fresh review. Replacing
+   the brief without an excerpt removes the reference, as does withdrawal.
+3. Listener playback is off by default. Opt in before preparing a new
+   brief by setting `listener_playback` to true with a compatible receiver.
+   After the reviewed line starts, its button opens the passage on request in
+   the visible YouTube player. Closing it returns a tuned listener to the live
+   position. Timing depends on the provider and browser. The station never
+   copies the audio, adds the report to rotation or pauses the broadcast.
+
 ### Live news desk
 
 To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.

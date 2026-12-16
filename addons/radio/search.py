@@ -13,6 +13,7 @@ import asyncio
 import base64
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from itertools import islice
 import json
 import logging
@@ -232,8 +233,16 @@ def _http_get_json_sync(url: str, *, timeout: float = 6.0) -> dict | list | None
             if len(raw) > MAX_HTTP_BYTES:
                 return None
             return json.loads(raw.decode("utf-8", errors="replace"))
-    except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+    except (OSError, HTTPException, ValueError):
         return None
+
+
+def youtube_metadata(vid: str) -> dict | None:
+    if not VIDEO_RE.fullmatch(vid):
+        return None
+    query = urllib.parse.urlencode({"url": f"https://www.youtube.com/watch?v={vid}", "format": "json"})
+    data = _http_get_json_sync(f"https://www.youtube.com/oembed?{query}", timeout=5.0)
+    return data if isinstance(data, dict) else None
 
 
 class AutomaticFiles:
@@ -501,9 +510,8 @@ class TrackSearcher:
         return tracks
 
     def _verify_youtube_oembed_sync(self, vid: str) -> dict | None:
-        url = f"https://www.youtube.com/oembed?url={urllib.parse.quote(f'https://www.youtube.com/watch?v={vid}', safe='')}&format=json"
-        data = _http_get_json_sync(url, timeout=5.0)
-        if not isinstance(data, dict):
+        data = youtube_metadata(vid)
+        if data is None:
             return None
         raw_title = data.get("title")
         author = data.get("author_name") or ""

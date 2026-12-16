@@ -1201,7 +1201,7 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
         if node is None:
             self.skipTest("node is not installed")
         subprocess.run(
-            [node, "--test", str(TESTS_DIR / "radio_player.test.cjs")],
+            [node, "--test", str(TESTS_DIR / "radio_player.test.cjs"), str(TESTS_DIR / "radio_report.test.cjs")],
             check=True, timeout=15,
         )
 

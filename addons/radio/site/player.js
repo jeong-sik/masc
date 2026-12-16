@@ -136,6 +136,7 @@
   // Only a controller that actually played this selection can hold it.
   // Neither a cold widget nor a pending desktop sync owns a pause.
   let heldWidget = null;
+  let reportPause = null;
   let awaitingWidgetPause = false;
 
   function holdWidget(owner, buffering = false) {
@@ -2968,6 +2969,10 @@
     if (hidden) ytStage.hidden = false;
     const box = ytStage.getBoundingClientRect();
     if (hidden) ytStage.hidden = true;
+    return frameVisible(box);
+  }
+
+  function frameVisible(box) {
     // Pinch zoom and a mobile keyboard can shrink or pan the visible
     // area without changing the layout viewport used by the observer.
     const view = window.visualViewport;
@@ -3328,6 +3333,21 @@
   });
 
   window.RadioPlayer = {
+    loadYouTubeAPI,
+    providerReadyMs: PROVIDER_READY_MS,
+    youtubeLoadedFraction,
+    frameVisible,
+    suspendForReport() {
+      // Detach the pause from its player. An old widget can finish
+      // buffering and start itself even after a listener pressed Pause.
+      if (activeSegId && (ytBufferPause?.seq === seq || (heldWidget && !heldWidget.buffering))) {
+        reportPause = { channel: activeChannelId, id: activeSegId };
+      }
+      window.RadioPlayer.stop({ interrupted: true });
+    },
+    reportLevel() {
+      return outputSilent() ? 0 : volume * (mixer?.gain("station") ?? 1);
+    },
     refreshStalledMeter() {
       // Reuse the receiver's one-second progress tick for speech and embeds.
       if (tuned && performance.now() - lastMeterFrame >= 1000) refreshVisibleMeter();
@@ -3472,6 +3492,7 @@
       ensureAudioContext();
     },
     toggleTune() {
+      reportPause = null;
       tuned = !tuned;
       rememberListening();
       if (tuned) {
@@ -3491,7 +3512,10 @@
       return tuned;
     },
     stop(options) {
-      if (!options?.interrupted) songCut = null;
+      if (!options?.interrupted) {
+        songCut = null;
+        reportPause = null;
+      }
       // Repeated failed polls can retire all media without losing the
       // cursor. A refusal, explicit stop or channel change still clears it.
       let resume = null;
@@ -3544,6 +3568,7 @@
       return muted;
     },
     unmuteNow() {
+      reportPause = null;
       expireOfflineInterval();
       muted = false;
       rememberListening();
@@ -3618,6 +3643,7 @@
       if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
+      if (window.RadioReport?.session?.active()) return;
       if (expiredSongCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
       observeProgramme(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
@@ -3775,6 +3801,11 @@
         restoredItem = item?.id ?? null;
         awaitingFirstSnapshot = false;
         snapshotBeforeReturn = null;
+      }
+      if (reportPause) {
+        const id = seg?.kind === "track" ? seg.id : !seg && stage && "stage-yt:" + stage.id;
+        if (activeChannelId === reportPause.channel && id === reportPause.id) return requestGesture();
+        reportPause = null;
       }
       const keepDevice = spSoloist?.uncertain && activeChannelId === spSoloist.channel && spSoloist.current();
       const force = !keepDevice && (restartDirect || restartProvider || Boolean(opts && opts.force)

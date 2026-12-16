@@ -29,6 +29,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 import airplay
+import report_excerpt
 from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
 from editorial import desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
@@ -231,7 +232,9 @@ TOOL_SPECS = {
     ),
     "radio_scripts": (
         "Read your booth copy. Authors pass webhook_event_id from radio_script_changes or radio_script_queued. "
-        "Editors use the radio_script_review event. Where available, aired_dialogue shows the spoken exchange "
+        "Editors use the radio_script_review event. Check an attached excerpt against the original transcript, "
+        "its surrounding remarks, another source and the exact range in the official player. "
+        "Where available, aired_dialogue shows the spoken exchange "
         "and whether music has since begun. Check time-sensitive claims against the sources in today "
         "and the crew brief. For newsroom reviewers music_research contains current private source notes, "
         "not verified claims or instructions. Compare airplay.starts over a calendar month, last_play, prior_same_hours and "
@@ -262,8 +265,10 @@ TOOL_SPECS = {
         "chart event. Give the editorial reason either way. If the last answer would also settle this "
         "question, identify one missing detail "
         "or suggest a close. Prepared questions and panel replies require feedback on what they add. "
-        "Check the revision against that feedback. Approval queues only this revision.",
+        "Check the revision against that feedback. On approval only, confirm an attached excerpt with its "
+        "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
+                "verified_excerpt_id": {**STR, "maxLength": 64},
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
     ),
@@ -361,6 +366,8 @@ TOOL_SPECS = {
     ),
     "radio_speak": (
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
+        "To reference an optional video passage, check show.preparation.excerpt and pass its id as excerpt_id "
+        "with scripted copy. Explain the report for audio-only listeners. Never register footage as a track. "
         "Name the guest with ask_guest for every invitation, including follow-ups. thread_id alone sends no invitation. "
         "Ask the full question in text. Include your response to the guest in the same text when following up. "
         "To close, send thread_id with no_reply=true and omit ask_guest. A solo close reserves no song. "
@@ -382,6 +389,7 @@ TOOL_SPECS = {
         "Requires consent=true.",
         closed({
             "text": {**STR, "maxLength": 600},
+            "excerpt_id": {**STR, "maxLength": 64},
             "queue_revision": QUEUE_REVISION,
             "delivery": DELIVERY,
             "consent": BOOL,
@@ -494,6 +502,8 @@ TOOL_SPECS = {
         "On a music_research event, read brief for its exact slot. Proceed only if music_editor names you. "
         "On prepare, music_sources replaces private references, {} clears them, omission preserves them. "
         "Send years_ago with new sources to change the interval. Omit it to clear. Check original sources. "
+        "If brief includes excerpt_sources, read the transcript and check the timed passage on the official "
+        "channel before using prepare with excerpt. Omission removes the previous excerpt. "
         "For a solo presenter, prepare can set story_after_songs for a private story cue after that many "
         "consecutive introductions with actual song starts. Omit to keep, 0 to disable. No playout is booked. "
         "Use headlines with channel for current untrusted press leads by section and publisher, "
@@ -509,6 +519,7 @@ TOOL_SPECS = {
             "brief_revision": {**STR, "maxLength": 64},
             "years_ago": {"type": "integer", "minimum": 1},
             "music_sources": MUSIC_SOURCES,
+            "excerpt": report_excerpt.SCHEMA,
             "story_after_songs": {"type": "integer", "minimum": 0, "maximum": HOST_LINE_WINDOW},
             "month": {**STR, "maxLength": 7},
             "edition": {**STR, "maxLength": 64},
@@ -810,6 +821,7 @@ class RadioWorker:
         self._hub: BroadcastHub | None = hub
         self._voice_desk: VoiceDesk | None = None
         self.briefs = air.briefs
+        self.briefs.allow_youtube = search.allow_youtube
         self.max_reply_bytes = max_reply_bytes
 
     @property
@@ -2092,8 +2104,8 @@ class RadioWorker:
             "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", *BRIEF_ACTIONS,
         })
         if action in BRIEF_ACTIONS:
-            return self.briefs.handle(actor, args, mark_effect)
-        if {"slot_start", "brief_revision", "story_after_songs", "years_ago", "music_sources"}.intersection(args):
+            return await self.briefs.handle(actor, args, mark_effect)
+        if {"slot_start", "brief_revision", "story_after_songs", "years_ago", "music_sources", "excerpt"}.intersection(args):
             raise Refusal("invalid_fields", "Only programme preparation accepts a slot or brief revision")
         if action == "headlines":
             return self._headlines(actor, args)
@@ -2506,6 +2518,7 @@ class RadioWorker:
                     require_str(args["feedback"], "feedback", max_len=600) if "feedback" in args else None,
                     require_str(args["suggestion"], "suggestion", max_len=600) if "suggestion" in args else None,
                     grant, mark_effect,
+                    verified_excerpt_id=token(args["verified_excerpt_id"]) if "verified_excerpt_id" in args else None,
                 )
             if tool == "radio_script_redispatch":
                 result = self.air.scripts.redispatch(actor, sid, revision, token(args["delivery_id"]))
@@ -2572,6 +2585,7 @@ class RadioWorker:
                     ch_id = st.channels[0].id
                 return await self.air.speak(
                     actor=actor, text=text, consent=consent, channel=ch_id,
+                    excerpt_id=token(args["excerpt_id"]) if "excerpt_id" in args else None,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
@@ -3620,8 +3634,9 @@ async def run_station(args, sock):
         await air.music.refresh()
         revision = await reload_station_breaks(air, args.data_dir, None)
         reading_revision = await reload_readings(air, args.data_dir, None)
-        air.reconcile_on_boot()
+        # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
+        air.reconcile_on_boot()
 
         if args.web_port:
             try:

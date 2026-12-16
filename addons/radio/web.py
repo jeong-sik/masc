@@ -79,6 +79,7 @@ STATIC_FILES = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/dial.css": ("dial.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/report.js": ("report.js", "application/javascript; charset=utf-8"),
     "/listening.js": ("listening.js", "application/javascript; charset=utf-8"),
     "/mixer.js": ("mixer.js", "application/javascript; charset=utf-8"),
     "/weather.js": ("weather.js", "application/javascript; charset=utf-8"),

@@ -186,6 +186,38 @@
 
   const $ = (id) => document.getElementById(id);
 
+  const report = window.RadioReport && window.RadioPlayer && $("report-dialog")
+    ? window.RadioReport.create({
+        dialog: $("report-dialog"), frame: $("report-frame"), heading: $("report-heading"),
+        back: $("report-back"), replay: $("report-replay"), message: $("report-message"), load: window.RadioPlayer.loadYouTubeAPI,
+        readyMs: window.RadioPlayer.providerReadyMs, level: window.RadioPlayer.reportLevel,
+        frameVisible: window.RadioPlayer.frameVisible, loaded: window.RadioPlayer.youtubeLoadedFraction,
+        suspend() {
+          window.RadioListening?.closePanel();
+          $("report-back").textContent = window.RadioPlayer.isTuned() ? "생방송으로 돌아가기" : "영상 닫기";
+          window.RadioPlayer.suspendForReport();
+        },
+        resume() {
+          if (pageSuspended) return;
+          window.RadioPlayer.onVisible();
+          refreshOnAir();
+        },
+      }) : null;
+  if (report) window.RadioReport.session = report;
+
+  let reportRequest = 0;
+  async function openReport(cue) {
+    const request = ++reportRequest;
+    const seq = channelSeq;
+    const prior = latestSnapshot;
+    await refreshOnAir();
+    if (!report || request !== reportRequest || seq !== channelSeq || pageSuspended) return;
+    const current = latestSnapshot?.data.report_excerpt;
+    if (prior !== latestSnapshot && current && current.segment_id === cue?.segment_id) report.open(current);
+    else $("report-message").textContent = "현재 방송에서 이 구간을 확인할 수 없습니다.";
+  }
+  if (report) $("open-report").addEventListener("click", () => openReport(lastOnAir?.report_excerpt));
+
   function safeHttpsUrl(raw) {
     if (typeof raw !== "string") return null;
     try {
@@ -284,6 +316,12 @@
   }
 
   function forgetPlayback() {
+    reportRequest += 1;
+    report?.close({ rejoin: false });
+    if (report) {
+      $("open-report").hidden = true;
+      $("report-message").textContent = "";
+    }
     cancelHandover();
     latestSnapshot = null;
     lastOnAir = null;
@@ -613,6 +651,15 @@
 
         li.appendChild(meta);
         li.appendChild(body);
+        const cue = latestSnapshot?.data.report_excerpt;
+        if (report && cue?.segment_id === item.id && report.label(cue)) {
+          const view = document.createElement("button");
+          view.className = "btn-secondary";
+          view.type = "button";
+          view.textContent = report.label(cue);
+          view.addEventListener("click", () => openReport(cue));
+          li.appendChild(view);
+        }
         // The station stores only article links that match the publisher's
         // own pattern. The page checks just the scheme before linking.
         if (item.source && typeof item.source.url === "string" && item.source.url.startsWith("https://")
@@ -783,6 +830,13 @@
     if (handoffDrift === undefined && window.RadioPlayer
         && window.RadioPlayer.sync(data, 0, syncOptions) === "deferred") return;
     const firstObservation = lastOnAir === null;
+    if (report) {
+      const cue = data.report_excerpt;
+      const label = cue?.current ? report.label(cue) : "";
+      $("open-report").hidden = !label;
+      $("open-report").textContent = label;
+      if (lastOnAir?.report_excerpt?.segment_id !== cue?.segment_id) $("report-message").textContent = "";
+    }
     lastOnAir = data;
     // Keep the selected dial on the same snapshot as the audible segment.
     if (activeDial?.id === data.channel.id) activeDial.showState(data.state);
@@ -1092,7 +1146,12 @@
       // A newer reaction cue supersedes only the counters, not the playback snapshot.
       if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});
       if (window.RadioPlayer?.isTuned?.()) window.RadioWeather?.tune(data);
+      const previousReport = latestSnapshot?.data.report_excerpt;
       latestSnapshot = { data, receivedAt: Date.now() };
+      report?.update(data.report_excerpt);
+      if (report && previousReport?.segment_id !== data.report_excerpt?.segment_id && scriptItems.length) {
+        renderScripts();
+      }
       // Admission follows the station even while the player finishes an earlier voice.
       // A poll started before a refusal cannot reopen the form.
       if (read.seq > refusedThrough) closeRequestsForReading(data.show?.format === "reading");
@@ -1260,6 +1319,7 @@
 
   // Tune In / Stop toggle with live drift compensation
   function toggleListening() {
+    reportRequest += 1;
     if (!window.RadioPlayer) return;
     window.RadioListening?.closePanel();
     const isNowTuned = window.RadioPlayer.toggleTune();
@@ -1689,6 +1749,7 @@
   window.setInterval(updateProgress, 1000);
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
+      reportRequest += 1;
       if (document.visibilityState !== "visible" || pageSuspended || !window.RadioPlayer?.isTuned?.()) return;
       window.RadioPlayer.onVisible?.();
       refreshOnAir();

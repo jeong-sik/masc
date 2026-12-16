@@ -753,11 +753,18 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | 도구 목록 | `.masc/identity/catalogs/<keeper>/<서비스>.json` |
 | 떼어내기 영수증 | `.masc/identity/disconnects/<keeper>/<서비스>.json` |
 | 다른 계정의 것 | 위와 같되 `<서비스>.json` 앞에 `<계정>/` 이 붙습니다. 환경 항목 이름 끝에 `__<계정 대문자>`, refresh token 파일 끝에 `.<계정>` 이 붙습니다 |
+| 동기화된 제공자 선언 | `.masc/config/identity/` — 서버 부트마다 바이너리 최신본으로 자동 동기화됩니다(매니페스트 없는 구버전 복사본 덮어쓰기, 퇴역 파일 자동 삭제) |
+| 운영자 선언 오버라이드 | `.masc/config/identity-overrides/<서비스>.toml` — 기본 제공 선언보다 우선 적용되며 업그레이드 후에도 유지됩니다 |
 
 ## 서비스를 하나 더 넣으려면
 
-`config/identity/` 에 TOML 한 장을 놓고 다시 빌드하면 됩니다. OCaml 은 건드리지
-않습니다. 파일 이름과 `id` 는 같아야 합니다.
+바이너리에 기본 포함하려면 `config/identity/` 에 TOML 한 장을 놓고 다시 빌드합니다.
+재빌드 없이 기존 제공자를 수정하거나 로컬 전용 제공자를 추가하려면
+`.masc/config/identity-overrides/<id>.toml`(오버라이드) 또는
+`.masc/config/identity/<id>.toml`(커스텀)에 파일을 두세요.
+`.masc/config/identity/` 안의 관리 파일을 직접 수정한 경우 다음 서버 부트 때
+`.masc/config/identity-overrides/<id>.toml`로 자동 승격되고 관리 파일은 최신 배포본으로
+복원됩니다. 파일 이름과 `id` 는 같아야 합니다.
 
 | 항목 | |
 |---|---|

@@ -177,8 +177,19 @@ let test_seeds_admits_distribution_assets () =
     ; "prompts/keeper.md"
     ; "tools/masc_status.toml"
     ; "mcp/prompts.toml"
-    ; "identity/github.toml"
     ]
+
+let test_seeds_rejects_managed_identity_dirs () =
+  List.iter
+    (fun rel ->
+       check bool rel false (Common.seeds_into_fresh_config_root rel))
+    [ Common.identity_dirname
+    ; Common.identity_dirname ^ "/github.toml"
+    ; Common.identity_client_setup_dirname
+    ; Common.identity_client_setup_dirname ^ "/google.toml"
+    ];
+  check bool "whole-segment neighbor admitted" true
+    (Common.seeds_into_fresh_config_root "identity-archive/x.toml")
 
 let test_seeds_rejects_keeper_manifests () =
   List.iter
@@ -269,6 +280,8 @@ let () =
     "config_root_seed", [
       test_case "admits distribution assets" `Quick
         test_seeds_admits_distribution_assets;
+      test_case "rejects managed identity dirs" `Quick
+        test_seeds_rejects_managed_identity_dirs;
       test_case "rejects keeper manifests" `Quick
         test_seeds_rejects_keeper_manifests;
       test_case "rejects dune files" `Quick test_seeds_rejects_dune_files;

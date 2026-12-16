@@ -67,6 +67,22 @@ val patch_templates_dirname : string
     holds the patch templates the server offers. masc reads them from the
     binary in place and never seeds them. *)
 
+val identity_dirname : string
+(** ["identity"]: the directory of the embedded [config/] tree that holds
+    shipped Keeper OAuth provider declarations. Synced onto the runtime config
+    root on server boot by [Managed_asset_sync.Identity] (with a SHA-256
+    manifest), never blindly copied by fresh-root seeding. *)
+
+val identity_client_setup_dirname : string
+(** ["identity-client-setup"]: shared OAuth client setup guides referenced by
+    provider declarations. Synced on server boot by
+    [Managed_asset_sync.Identity_client_setup], never seeded verbatim. *)
+
+val identity_overrides_dirname : string
+(** ["identity-overrides"]: operator-owned per-provider declaration overrides
+    under the runtime config root. Takes precedence over shipped declarations
+    and is never overwritten by distribution upgrades. *)
+
 val seeds_into_fresh_config_root : string -> bool
 (** Whether a distribution config asset may be written into a fresh runtime
     config root {b verbatim}. Takes an asset path relative to the embedded
@@ -79,9 +95,11 @@ val seeds_into_fresh_config_root : string -> bool
     {!default_keepers_dirname}, which seeds under a different name and so is
     routed through {!fresh_config_root_keeper_seed_target}, for [dune], a
     build input rather than runtime config, for [keeper.env], the retired
-    deploy-time credential file, which must never seed fresh roots, and for the
-    top-level {!workspace_connection_file} and {!patch_templates_dirname},
-    which are read from the binary in place. *)
+    deploy-time credential file, which must never seed fresh roots, for
+    {!identity_dirname} and {!identity_client_setup_dirname}, which are owned
+    and converged by [Managed_asset_sync] on server boot rather than seeded
+    without a manifest, and for the top-level {!workspace_connection_file} and
+    {!patch_templates_dirname}, which are read from the binary in place. *)
 
 val fresh_config_root_keeper_seed_target : string -> string option
 (** Where a {!default_keepers_dirname} asset lands in a fresh config root:

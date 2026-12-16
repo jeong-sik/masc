@@ -186,10 +186,21 @@ type t = private {
 }
 
 val load : file_name:string -> contents:string -> (t, error) result
-(** [load ~file_name ~contents] reads one declaration.
+(** [load ~file_name ~contents] reads one declaration using the embedded
+    [identity-client-setup/] guides.
 
     [file_name] is the basename minus [.toml]; the file's own [id] must equal
     it, so a renamed file cannot quietly become a different provider. *)
+
+val load_with_setup_reader :
+  read_client_setup:(string -> (string option, string) result) ->
+  file_name:string ->
+  contents:string ->
+  (t, error) result
+(** Like {!load}, reading referenced [identity-client-setup/<group>.toml]
+    guides through [read_client_setup] so runtime declarations can honor synced
+    or overridden guides before falling back to embedded assets and surface
+    disk read errors explicitly. *)
 
 val registration_names : t -> string list
 (** Declared names in display order, default first. Empty when there is

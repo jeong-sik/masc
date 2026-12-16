@@ -107,6 +107,20 @@ val mcp_dir : unit -> string
     ([Managed_asset_sync.Mcp]). Created on demand by the asset sync, like
     {!tools_dir}, and deliberately absent from the diagnostics record for the
     same reason. *)
+
+val identity_dir : unit -> string
+(** [<config-root>/identity] — runtime home of the managed Keeper OAuth
+    provider declarations ([Managed_asset_sync.Identity]). Created on demand by
+    the asset sync and kept out of the boot-warning diagnostics record. *)
+
+val identity_overrides_dir : unit -> string
+(** [<config-root>/identity-overrides] — operator-owned Keeper OAuth provider
+    declaration overrides under the resolved config root. *)
+
+val identity_client_setup_dir : unit -> string
+(** [<config-root>/identity-client-setup] — runtime home of the managed shared
+    OAuth client setup guides ([Managed_asset_sync.Identity_client_setup]). *)
+
 val base_path_config_root : cwd:string -> string -> string
 (** [base_path_config_root ~cwd base_path] returns
     [<base_path>/.masc/config] after applying the same base-path normalization

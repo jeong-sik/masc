@@ -832,11 +832,18 @@ The message names the cause.
 | tool catalog | `.masc/identity/catalogs/<keeper>/<service>.json` |
 | detach receipt | `.masc/identity/disconnects/<keeper>/<service>.json` |
 | another account's | the same with `<account>/` before `<service>.json`; its env entries end in `__<ACCOUNT>` and its refresh token file in `.<account>` |
+| synced provider declarations | `.masc/config/identity/` — auto-converged from the binary on every boot (stale pre-manifest copies are overwritten; retired providers are removed) |
+| operator provider overrides | `.masc/config/identity-overrides/<service>.toml` — takes precedence over shipped declarations and survives upgrades without rebuilding |
 
 ## Adding one more service
 
-Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
-`id` must match.
+To ship a service in the binary, drop a TOML into `config/identity/` and
+rebuild. To override a shipped service or add a local custom service without
+rebuilding, place `<id>.toml` in `.masc/config/identity-overrides/` (override)
+or `.masc/config/identity/` (custom). If you edit a managed file in
+`.masc/config/identity/`, the next server boot validates and promotes your edit
+into `.masc/config/identity-overrides/<id>.toml` while resetting the managed
+file to the distribution copy. The file name and `id` must match.
 
 | Field | |
 |---|---|

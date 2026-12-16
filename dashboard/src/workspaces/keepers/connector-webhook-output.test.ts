@@ -138,6 +138,24 @@ describe('verified webhook receipt presentations', () => {
     expect(comment?.href).toBe('https://github.com/octo/repo/issues/9#issuecomment-5')
   })
 
+  it('links a PR conversation comment even when its parent has an issue API URL', () => {
+    const api = 'https://api.github.com/repos/octo/repo'
+    const pull = 'https://github.com/octo/repo/pull/9'
+    const href = (html_url: string) => {
+      const card = webhookResult({ protocol: 'github_v1', githubEvent: 'issue_comment', payload: {
+        action: 'created', repository: { full_name: 'octo/repo' },
+        issue: { number: 9, title: 'Header row', url: api + '/issues/9', html_url: pull,
+          pull_request: { url: api + '/pulls/9', html_url: pull } },
+        comment: { body: 'Ready', url: api + '/issues/comments/5', issue_url: api + '/issues/9', html_url },
+      } })
+      return card?.kind === 'list' && card.items[1]?.href
+    }
+    expect(href(pull + '#issuecomment-5')).toBe(pull + '#issuecomment-5')
+    expect(href('https://github.com/octo/repo/pull/8#issuecomment-5')).toBeNull()
+    expect(href('https://github.com/octo/other/pull/9#issuecomment-5')).toBeNull()
+    expect(href(pull + '#issuecomment-6')).toBeNull()
+  })
+
   it('shows a review with its state and its reviewer', () => {
     const card = webhookResult({ protocol: 'github_v1', githubEvent: 'pull_request_review', payload: {
       action: 'submitted', repository: { full_name: 'octo/repo' },

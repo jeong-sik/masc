@@ -78,7 +78,12 @@ export function githubWebhookResult(event: string, data: Row): ConnectorResult |
   const reply = (raw: unknown, field: 'issue' | 'pull_request', comment: Row | null) => {
     const parent = asRecord(raw)
     const item = parent && githubItem(parent, field, args)
-    const said = parent && comment && githubComment(comment, [parent], args)
+    // GitHub reports PR conversations as issues. Once githubItem has
+    // checked both sets of URLs, match the comment to the PR page. Its
+    // issue API URL still belongs to the same repository and number.
+    const thread = field === 'issue' && item?.kind === 'pull_request' && item.href
+      ? { number: parent?.number, html_url: item.href } : parent
+    const said = thread && comment && githubComment(comment, [thread], args)
     if (!item || !said) return []
     const { bodyFormat: _format, bodyText: _text, changes: _changes, ...header } = item
     return [header, said]

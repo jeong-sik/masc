@@ -4992,6 +4992,61 @@ type PatchbayCableWaiting {
   oldestAt: Float
 }
 
+type PatchbayCheckRun {
+  id: String!
+  check: String!
+  keeper: String!
+  task: String!
+  runner: String!
+  artifacts: [String!]!
+  startedAt: Float!
+  timeoutSec: Int!
+  status: PatchbayCheckRunStatus!
+}
+
+enum PatchbayCheckRunCanceller {
+  KEEPER
+  OPERATOR
+}
+
+type PatchbayCheckRunEnded {
+  endedAt: Float!
+  ending: PatchbayCheckRunEnding!
+  failedSteps: [String!]!
+  sentence: String!
+}
+
+enum PatchbayCheckRunEnding {
+  PASSED
+  FAILED
+  STOPPED
+  NO_VERDICT
+  TIMED_OUT
+  BOX_FAILED
+  COMMAND_UNREACHED
+  CANCELLED_BY_KEEPER
+  CANCELLED_BY_OPERATOR
+  INTERRUPTED
+  RUN_RAISED
+}
+
+type PatchbayCheckRunRunning {
+  stopRequestedBy: PatchbayCheckRunCanceller
+}
+
+union PatchbayCheckRunStatus = PatchbayCheckRunEnded | PatchbayCheckRunRunning
+
+union PatchbayCheckRuns = PatchbayCheckRunsListing | PatchbayCheckRunsUnavailable
+
+type PatchbayCheckRunsListing {
+  runs: [PatchbayCheckRun!]!
+  unreadableRows: Int!
+}
+
+type PatchbayCheckRunsUnavailable {
+  reason: String!
+}
+
 input PatchbayDockAnswerInput {
   fieldId: String!
   text: String
@@ -5160,6 +5215,7 @@ type PatchbayGroup {
   goals: [String!]!
   requiredIdentities: [String!]!
   checks: [PatchbayGroupCheck!]!
+  checkRuns: PatchbayCheckRuns!
   members: [PatchbayGroupMember!]!
   outJacks: [PatchbayOutJack!]!
 }

@@ -8362,13 +8362,99 @@ let test_check_harness_and_cancel_mutations () =
     (List.exists
        (fun message -> String.starts_with ~prefix:"check_runs_unavailable" message)
        (error_messages (cancel ~caller:admin)));
+  Alcotest.(check string) "a group to read runs of" "SaveKeeperGroupSuccess"
+    (exec_ok ~config ~caller:admin
+       {|mutation { saveKeeperGroup(id: "page-desk", name: "Page desk", description: "",
+           instructions: "", goals: []) { __typename } }|}
+     |> gql_member "data" |> gql_member "saveKeeperGroup" |> gql_member "__typename"
+     |> gql_string);
+  let check_runs () =
+    exec_ok ~config ~caller:admin
+      {|{ patchbay { groups { id checkRuns {
+          __typename
+          ... on PatchbayCheckRunsUnavailable { reason }
+          ... on PatchbayCheckRunsListing {
+            unreadableRows
+            runs { id status {
+              __typename
+              ... on PatchbayCheckRunRunning { stopRequestedBy }
+              ... on PatchbayCheckRunEnded { ending failedSteps sentence } } } } } } } }|}
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups" |> gql_list
+    |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
+    |> gql_member "checkRuns"
+  in
+  let unavailable = check_runs () in
+  Alcotest.(check string) "no check service, no runs to read" "PatchbayCheckRunsUnavailable"
+    (gql_string (gql_member "__typename" unavailable));
+  Alcotest.(check string) "it says why" Masc.Keeper_check_run_service.not_installed
+    (gql_string (gql_member "reason" unavailable));
   (* The server installs the service once per process; this test is the
      only one here that does. *)
-  (match Masc.Keeper_check_run_service.boot ~base_path with
-   | Ok (_ : Masc.Keeper_check_run_service.t) -> ()
-   | Error `Already_installed -> Alcotest.fail "a check service was already installed");
+  let service =
+    match Masc.Keeper_check_run_service.boot ~base_path ~on_change:ignore with
+    | Ok service -> service
+    | Error `Already_installed -> Alcotest.fail "a check service was already installed"
+  in
   Alcotest.(check string) "a run no one started" "UNKNOWN_RUN"
-    (gql_string (cancel ~caller:admin |> gql_member "data" |> gql_member "cancelCheckRun"))
+    (gql_string (cancel ~caller:admin |> gql_member "data" |> gql_member "cancelCheckRun"));
+  let record = Masc.Keeper_check_run_service.record service in
+  let channel =
+    match Keeper_continuation_channel.dashboard ~thread_id:"thread-1" with
+    | Ok channel -> channel
+    | Error error -> Alcotest.fail error
+  in
+  let written = function Ok () -> () | Error error -> Alcotest.fail error in
+  let register ~group started_at =
+    let run_id = Masc.Keeper_check_box_run.fresh_run_id () in
+    written
+      (Masc.Keeper_check_run_record.register record ~run_id ~started_at
+         { keeper = "keeper-a"
+         ; group
+         ; check = "page"
+         ; definition_sha256 = String.make 64 'b'
+         ; runner = "web-checker"
+         ; place = { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
+         ; timeout_sec = 10
+         ; task = "task-1"
+         ; artifacts = [ "index.html" ]
+         ; deliverable_sha256 = String.make 64 'c'
+         ; channel
+         });
+    Masc.Keeper_check_box_run.run_id_to_string run_id
+  in
+  let ended = register ~group:"page-desk" 2. in
+  written
+    (Masc.Keeper_check_run_record.complete record ~run_id:ended
+       (fun (_ : Masc.Keeper_check_run_record.completion option) ->
+         { ended_at = 3.
+         ; outcome = Judged { verdict = Failed [ "render" ]; status = Unix.WEXITED 1 }
+         ; cleanup = Removed
+         ; notice = Queued
+         }));
+  let running = register ~group:"page-desk" 4. in
+  let (_ : string) = register ~group:"other-desk" 5. in
+  let listing = check_runs () in
+  Alcotest.(check string) "the runs are read" "PatchbayCheckRunsListing"
+    (gql_string (gql_member "__typename" listing));
+  Alcotest.(check int) "every row read" 0 (gql_int (gql_member "unreadableRows" listing));
+  let runs = gql_list (gql_member "runs" listing) in
+  Alcotest.(check (list string)) "the group's runs, newest first" [ running; ended ]
+    (List.map (fun run -> gql_string (gql_member "id" run)) runs);
+  let status id =
+    gql_member "status" (List.find (fun run -> gql_string (gql_member "id" run) = id) runs)
+  in
+  Alcotest.(check string) "a running run" "PatchbayCheckRunRunning"
+    (gql_string (gql_member "__typename" (status running)));
+  Alcotest.(check bool) "that no one asked to stop" true
+    (gql_member "stopRequestedBy" (status running) = `Null);
+  Alcotest.(check string) "an ended run" "PatchbayCheckRunEnded"
+    (gql_string (gql_member "__typename" (status ended)));
+  Alcotest.(check string) "its ending" "FAILED" (gql_string (gql_member "ending" (status ended)));
+  Alcotest.(check (list string)) "its failed steps" [ "render" ]
+    (List.map gql_string (gql_list (gql_member "failedSteps" (status ended))));
+  Alcotest.(check bool) "the sentence its Keeper reads" true
+    (String.ends_with ~suffix:"failed at render."
+       (gql_string (gql_member "sentence" (status ended))))
 
 (* 16b. RFC keeper-group-is-a-config-file-that-names-its-goals D4: saving a
         group refuses a goal id the Goal store does not hold. A refused save
@@ -11636,7 +11722,7 @@ let () =
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"
             `Quick test_patchbay_keeper_group_mutations
-        ; test_case "uploadCheckHarness and cancelCheckRun are the operator's"
+        ; test_case "uploadCheckHarness, cancelCheckRun and a group's checkRuns"
             `Quick test_check_harness_and_cancel_mutations
         ; test_case "saveKeeperGroup refuses a goal id the Goal store does not hold"
             `Quick test_patchbay_save_keeper_group_refuses_unknown_goal

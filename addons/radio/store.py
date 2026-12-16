@@ -3631,6 +3631,7 @@ class RadioStore:
                            WHERE id = ?""",
                         (status.value, clean_note, roster_managed, ts, prior["id"]),
                     )
+                    self._observe_shift_change(prior, status, ts)
                     return self.get_shift_by_id(prior["id"])
             shift_id = identity("radio-shift-v2", cid, slot_start, clean_host, os.urandom(16).hex())
             self.db.execute(
@@ -3719,6 +3720,15 @@ class RadioStore:
             "SELECT programme_key FROM shift_airtime WHERE shift_id=? ORDER BY seq DESC LIMIT 1", (shift_id,),
         ).fetchone()
         return row[0] if row else None
+
+    def _observe_shift_change(self, row, status: ShiftStatus, now: float) -> None:
+        if status == ShiftStatus.COMPLETED:
+            self._end_shift_lines(row["id"])
+        elif status == ShiftStatus.ON_AIR and row["status"] != ShiftStatus.ON_AIR:
+            # Both booking confirmation and direct acceptance can resume
+            # an assignment whose ID and programme key remain cached.
+            if key := self.shift_programme(row["id"]):
+                self.record_shift_programme(row["id"], key, now)
 
     def _end_shift_lines(self, shift_id: str) -> None:
         # Both ends use the playout ledger. The timestamps on successive
@@ -3898,12 +3908,7 @@ class RadioStore:
                 """,
                 (status.value, clean_note, ts, shift_id),
             )
-            if status == ShiftStatus.COMPLETED:
-                self._end_shift_lines(shift_id)
-            elif status == ShiftStatus.ON_AIR and row["status"] != ShiftStatus.ON_AIR:
-                # A return via a commitment can also reuse the cached assignment and programme IDs.
-                if key := self.shift_programme(shift_id):
-                    self.record_shift_programme(shift_id, key, ts)
+            self._observe_shift_change(row, status, ts)
             updated = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
         return dict(updated)
 
@@ -4010,6 +4015,7 @@ class RadioStore:
                            AND state IN ('declined','expired')
                    ) earlier ON q.id=earlier.ask_segment_id
                    WHERE q.programme_key=:key AND q.started_at<:start
+                     AND (:ceiling IS NULL OR q.start_seq<=:ceiling)
                      AND (:last_other IS NULL OR q.started_at>:last_other)""", params,
             ).fetchone()[0]
             if prior is not None:
@@ -4034,11 +4040,12 @@ class RadioStore:
                         AND r.created_at >= :start AND r.created_at < :end)
                     OR (r.status IN ('playing', 'finished', 'skipped')
                         AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end
-                        AND (:floor IS NULL OR r.started_at<:start OR
-                             (r.start_seq>:floor AND r.start_seq<=:ceiling)))
+                        AND (:ceiling IS NULL OR r.start_seq<=:ceiling)
+                        AND (:floor IS NULL OR r.started_at<:start OR r.start_seq>:floor))
                 )
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
-                AND (:floor IS NULL OR q.started_at<:start OR (q.start_seq>:floor AND q.start_seq<=:ceiling))
+                AND (:ceiling IS NULL OR q.start_seq<=:ceiling)
+                AND (:floor IS NULL OR q.started_at<:start OR q.start_seq>:floor)
                 AND (:key IS NULL OR q.programme_key = :key)
                 AND q.started_at >= :first AND q.started_at < :end
                 AND (:last_other IS NULL OR q.started_at>:last_other)

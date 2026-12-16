@@ -395,6 +395,19 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(report["exchanges"][0]["question_from_earlier_slot"])
         self.assertEqual(report["exchanges"][0]["answer"], "Answer")
 
+    async def test_closing_sequence_also_excludes_later_starts_rolled_back_before_the_hour(self):
+        self.key = programme_identity("cinema", None, self.start, self.end, "host-b", None)
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(sid, self.key, self.start)
+        self.piece(10)
+        self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
+        self.question(-7, state=AskState.DECLINED, decision_delay=8)
+        self.piece(-1, duration=5)
+        report = await self.report()
+        self.assertEqual(report["exchanges"], [])
+        self.assertEqual(report["clock"]["unlogged_seconds"], self.end - self.start - 5)
+
     async def test_decline_at_cut_and_expiry_after_it_are_recovered_once(self):
         self.question(-6, state=AskState.DECLINED)
         self.question(-3)
@@ -591,13 +604,25 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
 
     async def test_return_via_commitment_refreshes_airtime_even_with_the_same_cached_key(self):
+        await self.resumed_assignment(rebook=False)
+
+    async def test_confirmation_of_a_returning_host_refreshes_the_airtime(self):
+        await self.resumed_assignment(rebook=True)
+
+    async def resumed_assignment(self, *, rebook):
         sid = self.shift["id"]
         self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
         self.store.record_shift_programme(sid, self.key, self.start)
         old = self.piece(5)
         self.store.transition_shift(sid, ShiftStatus.RELEASED, now=self.start + 20)
         self.store.transition_shift(sid, ShiftStatus.COMMITTED, now=self.start - 40)
-        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        if rebook:
+            current = self.store.upsert_shift(channel="cinema", slot_start=self.start, slot_end=self.end,
+                                              show_title="Old title", host="host-b", status=ShiftStatus.ON_AIR,
+                                              now=self.start)
+            self.assertEqual(current["id"], sid)
+        else:
+            self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
         resumed = self.piece(3)
         self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
         report = await self.report("host-b")

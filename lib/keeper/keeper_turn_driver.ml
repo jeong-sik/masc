@@ -4592,6 +4592,8 @@ let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_promp
 
 module For_testing = struct
   let model_retry_same_account = model_retry_same_account
+  let walk_input_pairing = walk_input_pairing
+  let patch_walk_owner ~patch_id ~walk_id ~host = Patch_walk { patch_id; walk_id; host }
   let model_retry_same_endpoint = model_retry_same_endpoint
   let model_retry_candidate_admitted = model_retry_candidate_admitted
 

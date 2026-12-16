@@ -840,6 +840,14 @@ val run_patch_walk :
 module For_testing : sig
   val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool
 
+  val walk_input_pairing :
+    walk_owner -> Keeper_request_source.t -> (unit, Agent_core.Error.t) result
+  (** The check {!run_named} makes before any candidate: [Ok ()] when the
+      owner may take the input. *)
+
+  val patch_walk_owner :
+    patch_id:string -> walk_id:Patchbay_first_class.slug -> host:string -> walk_owner
+
   val model_retry_candidate_admitted :
     tool_requirement:Keeper_required_tools.t ->
     Runtime_instance.t -> Llm_provider.Provider_config.t -> bool

@@ -94,7 +94,11 @@ class ProgrammeBriefs:
                 or self.air.config.last_error):
             return None
         start = st.broadcast_day(now)[1]
-        # A corrected clock must not describe an observed handover as tomorrow.
+        # A plan can roll over before any host takes the mic, or while
+        # every show is already prepared and no delivery is necessary.
+        if (start <= int(self.store.get_meta("production_day_start", "0"))
+                or start <= (self.air.heartbeat_summary(now)["heartbeat_at"] or 0)):
+            return None
         if self.store.db.execute("SELECT 1 FROM shift_airtime WHERE channel=? AND observed_at>=? LIMIT 1",
                                  (ch.id, start)).fetchone():
             return None
@@ -108,6 +112,16 @@ class ProgrammeBriefs:
         ).fetchone()
         if row and row["programme"] == slot.key:
             return {"status": "withdrawn" if row["withdrawn"] else "prepared"}
+        if row:
+            # Restoring an earlier production cannot bring its prose back.
+            # Its last explicit withdrawal still rules out a new commission.
+            previous = self.store.db.execute(
+                """SELECT body IS NULL AS withdrawn FROM programme_briefs
+                   WHERE channel=? AND slot_start=? AND programme=? ORDER BY version DESC LIMIT 1""",
+                (slot.channel, slot.start, slot.key),
+            ).fetchone()
+            if previous and previous["withdrawn"]:
+                return {"status": "withdrawn"}
         # A new shift can occupy this hour between consultation and filing.
         # Key each invitation to the seen production, never to the hour alone.
         return {"status": "missing", "edition": identity("radio-plan-entry", day[2], slot.key,
@@ -141,9 +155,15 @@ class ProgrammeBriefs:
     def request_day_plans(self):
         """One private call per editor, channel and next broadcast day. Never page per show."""
         st = self.air.config.station
-        if self.air.config.last_error or self.store.mode() != PlaybackMode.LIVE:
+        if (self.air.config.last_error or not any(ch.brief_editor for ch in st.channels)
+                or self.store.mode() != PlaybackMode.LIVE):
             return
         now = self.air.clock()
+        # Also retain the last completed tick if midnight fell between
+        # planning passes and the wall clock has since stepped back.
+        today = st.broadcast_day(max(now, self.air.heartbeat_summary(now)["heartbeat_at"] or now))[0]
+        if today > int(self.store.get_meta("production_day_start", "0")):
+            self.store.set_meta("production_day_start", str(today))
         for ch in st.channels:
             binding = desk_binding(self.air, ch.brief_editor)
             if not binding or not (day := self._next_day(st, ch, now)):

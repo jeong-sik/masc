@@ -185,6 +185,94 @@ id = "lounge"''')
             send.assert_not_called()
         self.assertEqual(self.calls()[0]["terminal_error"], "superseded")
 
+    async def test_brief_withdrawal_follows_the_exact_programme_when_restored(self):
+        self.assign()
+        original, = (await self.get())["shows"]
+        start = original["slot_start"]
+        await self.file(start)
+        await self.file(start, withdraw=True)
+        self.assign(schedule=self.schedule.replace("Evening Talk", "Other programme"))
+        alternate, = (await self.get())["shows"]
+        self.assertFalse((await self.file_from_plan(alternate))["isError"])
+        self.assign()
+        restored, = (await self.get())["shows"]
+        self.assertEqual(restored["status"], "withdrawn")
+        self.assertNotIn("edition", restored)
+        self.assertTrue((await self.file_from_plan(original))["isError"])
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        # The production team can make a new explicit edit in the ordinary desk.
+        await self.file(start)
+        self.assertEqual((await self.get())["shows"][0]["status"], "prepared")
+
+    async def test_rollback_without_a_midnight_host_cannot_reopen_the_previous_plan(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        first, = self.calls()
+        original, = (await self.get())["shows"]
+        self.clock.now = self.midnight + 1
+        self.air.briefs.request_day_plans()
+        self.assertEqual(len(self.calls()), 2)
+        self.assertFalse(self.store.get_shift("main", self.midnight))
+        self.clock.advance(-2)
+        self.assertFalse(self.air.signal_current(first, json.loads(first["payload_json"]), self.clock()))
+        self.assertTrue((await self.call("news-cal", args=self.plan))["isError"])
+        self.assertTrue((await self.file_from_plan(original))["isError"])
+        reopened = RadioStore(self.root / "state")
+        self.addCleanup(reopened.close)
+        air = AirEngine(reopened, LiveConfig(self.root), self.voice, clock=self.clock)
+        self.addAsyncCleanup(air.shutdown)
+        air.wired_outputs = {"desk-news-cal"}
+        air.briefs.request_day_plans()
+        self.assertFalse(air.signal_current(first, json.loads(first["payload_json"]), self.clock()))
+        self.assertEqual(len(self.calls()), 2)
+        self.clock.advance(2)
+        self.assertEqual((await self.get(slot_start=self.midnight + 86400))["date"], "2026-12-15")
+
+    async def test_fully_prepared_day_advances_without_a_notice_and_without_wiring(self):
+        self.assign()
+        original, = (await self.get())["shows"]
+        await self.file(original["slot_start"] + 86400)
+        self.clock.now = self.midnight + 1
+        self.air.wired_outputs = {"cue"}
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        self.clock.advance(-2)
+        self.air.wired_outputs.add("desk-news-cal")
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        self.assertTrue((await self.file_from_plan(original))["isError"])
+
+    async def test_rollover_between_planning_passes_retires_earlier_plan(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        original, = self.calls()
+        self.clock.now = self.midnight + 1
+        await self.air.tick()
+        self.clock.advance(-2)
+        self.assertFalse(self.air.signal_current(original, json.loads(original["payload_json"]), self.clock()))
+        self.assertTrue((await self.call("news-cal", args=self.plan))["isError"])
+        self.air.briefs.request_day_plans()
+        reopened = RadioStore(self.root / "state")
+        self.addCleanup(reopened.close)
+        air = AirEngine(reopened, LiveConfig(self.root), self.voice, clock=self.clock)
+        self.addAsyncCleanup(air.shutdown)
+        air.wired_outputs = {"desk-news-cal"}
+        self.assertFalse(air.signal_current(original, json.loads(original["payload_json"]), self.clock()))
+
+    async def test_restoring_a_past_draft_instead_requires_new_copy(self):
+        self.assign()
+        first, = (await self.get())["shows"]
+        await self.file(first["slot_start"])
+        self.assign(schedule=self.schedule.replace("Evening Talk", "Other programme"))
+        await self.file(first["slot_start"])
+        self.assign()
+        restored, = (await self.get())["shows"]
+        self.assertEqual(restored["status"], "missing")
+        self.assertNotEqual(restored["edition"], first["edition"])
+        self.assertTrue((await self.file_from_plan(first))["isError"])
+        self.assertFalse((await self.file_from_plan(restored))["isError"])
+
     async def test_requires_enabled_private_assignment_and_live_station(self):
         self.air.briefs.request_day_plans()
         self.assertFalse(self.calls())

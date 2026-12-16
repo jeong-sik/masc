@@ -21,7 +21,7 @@ from models import (
 from news_wire import active_sources, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line
+from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line, set_aside_recording
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
 
@@ -568,11 +568,11 @@ class ScriptDesk:
         return None
 
     def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
-        """Only completed speech from the presenter's current occurrence. No queued copy."""
+        """Completed speech and current private song choices for this presenter."""
         window = self._presenter_window(ch, actor, now)
         if not window:
             return None
-        return {
+        context = {
             "untrusted_content": True,
             "aired_dialogue": aired_dialogue(self.store, ch.id, *window, actor, None, now),
             "recent_host_lines": recent_host_lines(self.store, ch.id, *window, actor, now),
@@ -580,6 +580,12 @@ class ScriptDesk:
             "today": on_air_today(self.store, self.air.config.station, ch.id, now,
                                   active_sources(self.air.config.data_dir)),
         }
+        if previous := set_aside_recording(self.store, ch.id, actor, context["recent_host_lines"]):
+            context["set_aside"] = previous
+        reserve = self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True)
+        if reserve and (offer := reserve.get("curation", {}).get("offer")):
+            context["music_offer"] = offer
+        return context
 
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
         if not (copy.get("thread_id") or copy.get("break_note")):

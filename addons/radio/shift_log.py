@@ -188,6 +188,34 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
     return {"untrusted_content": True, "lines": lines} if lines else None
 
 
+def set_aside_recording(store, channel, host, recent):
+    """The author's last reviewed song removed from a completed link, until a song starts."""
+    if not recent:
+        return None
+    # Use the same completed lines and interruption boundary as the comparison.
+    # A later edit of the speech can separate the drop from final approval.
+    ids = [line["voice_segment_id"] for line in recent["lines"]]
+    row = store.db.execute(
+        """SELECT s.script_id, pick.revision, json_extract(pick.copy_json,'$.recording') AS recording
+           FROM json_each(?) ids
+           CROSS JOIN segments line ON line.id=ids.value
+           CROSS JOIN radio_scripts s ON s.voice_segment_id=line.id
+           JOIN radio_script_versions final ON final.script_id=s.script_id AND final.revision=s.revision
+           JOIN radio_script_versions pick ON pick.script_id=s.script_id AND pick.revision<s.revision
+           JOIN radio_script_versions edit ON edit.script_id=s.script_id AND edit.revision=pick.revision+1
+           WHERE s.channel=? AND s.author=? AND s.state='queued' AND s.track_segment_id IS NULL
+             AND final.decision='approve' AND pick.decision='revise'
+             AND json_extract(pick.copy_json,'$.track_id')=json_extract(pick.copy_json,'$.recording.id')
+             AND json_type(edit.copy_json,'$.track_id')='null'
+             AND NOT EXISTS (SELECT 1 FROM segments song WHERE song.channel=s.channel AND song.kind='track'
+                             AND song.start_seq>0 AND song.start_seq>line.start_seq)
+           ORDER BY line.start_seq DESC, pick.revision DESC LIMIT 1""", (json.dumps(ids), channel, host),
+    ).fetchone()
+    if row:
+        return {"script_id": row["script_id"], "revision": row["revision"], "recording": json.loads(row["recording"])}
+    return None
+
+
 def _observation(store, shift):
     return store.db.execute(
         """SELECT seq, programme_key, observed_at, after_start_seq, through_start_seq

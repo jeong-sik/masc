@@ -354,7 +354,10 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 두 후보를 견줄 때는 `radio_search`에 첫 곡의 가수와 제목을 `query`, 다른 곡을 `compare_with`로 넣으세요.
 검색어는 외부 서비스로 갈 수 있습니다. 비공개 사연이나 제작 메모는 넣지 않습니다.
 `tracks`와 `comparison.tracks`를 비교합니다. 현재 진행자는 `music_context`의 실제 문답과 최근 멘트를 다시 읽고,
-답변이나 신청이 바뀌었다면 지금 차례를 확인합니다. 앞말이 어떻게 그 곡의 소리로 이어지는지,
+답변이나 신청이 바뀌었다면 지금 차례를 확인합니다. `set_aside`에 있는 곡을 다시 고르려면
+`radio_scripts(script_id=…)`에서 해당 `revision`의 검수 의견을 먼저 읽으세요. 그때와 달라진
+대목을 설명할 수 있는지, 편성실 제안인 `music_offer`가 더 잘 어울리는지 살핍니다.
+편성 메모는 방송하거나 검색어에 넣지 않습니다. 앞말이 어떻게 그 곡의 소리로 이어지는지,
 혹은 왜 여기서 분위기를 바꾸는지 생각해 보세요. 선곡 이유는 `break_note`로 검수자에게 전합니다.
 검수자는 곡을 바꿔도 그대로 통하는 설명이면 어떤 대목이 빠졌는지 짚습니다. 고른 곡이 맞지 않으면
 일반 선곡은 `reselect`로 돌려보내고, 말만 다듬으면 될 때는 `revise`를 씁니다.

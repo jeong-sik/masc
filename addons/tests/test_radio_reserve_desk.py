@@ -78,6 +78,18 @@ class DeskStation(ReserveStation):
 
 
 class Curation(DeskStation):
+    async def test_only_the_presenter_gets_the_current_offer_with_the_song_comparison(self):
+        args = await self.ask()
+        await self.call("curator", "radio_newsroom", **args)
+        search = dict(channel="main", query="먼 바다", compare_with="계단", source="catalog")
+        found = await self.call("host-a", "radio_search", **search)
+        self.assertEqual(found["music_context"]["music_offer"], (await self.reserve_status())["curation"]["offer"])
+        self.assertNotIn("music_context", await self.call("curator", "radio_search", **search))
+        self.assertIsNone(self.store.next_queued())
+        await self.call("host-a", "radio_speak", channel="main", consent=True, delivery="scripted",
+                        track_id=args["track_id"], text="이어서 듣습니다. {song}")
+        self.assertNotIn("music_offer", (await self.call("host-a", "radio_search", **search))["music_context"])
+
     async def test_suggestion_review_first_play_and_later_reserve(self):
         args = await self.ask()
         results = await self.call("curator", "radio_search", channel="main", query="먼 바다", source="catalog")

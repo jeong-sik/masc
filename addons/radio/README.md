@@ -52,6 +52,10 @@ participating Keepers through Patchbay cables.
   both providers finish. Direct IDs keep their exact results. The active
   scheduled presenter also receives `music_context` with the completed exchange,
   recent host lines, today's on-air material and pending request count at return.
+  Until the next song starts, `set_aside` identifies the latest recording the
+  presenter removed from a recent aired link during review. Its script ID and
+  revision let the author consult the edit in `radio_scripts`. A current
+  proposal from the curator appears as `music_offer`. Neither reserves a song.
   Keep private notes out of provider queries. Check any new requests and the
   current queue before submitting a paired introduction for review.
 

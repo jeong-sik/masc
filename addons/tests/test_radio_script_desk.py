@@ -2250,6 +2250,42 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment()["text"], text)
         self.assertIsNone(self.store.next_queued())
 
+    async def test_comparison_recalls_a_dropped_recording_only_after_the_revised_story_airs(self):
+        args = dict(channel="main", query="먼 바다", compare_with="계단", source="catalog")
+
+        async def compare():
+            return (await self.call("host-a", "radio_search", **args))["music_context"]
+
+        ref = await self.draft(break_note="편성 메모")
+        await self.review(EDITOR, **ref, decision="revise", feedback="검수 메모")
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, drop_track=True,
+                        text="이제서야 잔잔해졌네요.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="revise", feedback="한 번 더")
+        await self.call("host-a", "radio_script_revise", script_id=ref["script_id"], revision=2,
+                        consent=True, text="파도가 잦아드니 이제야 사람들 목소리가 들려요.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=3, decision="approve")
+        await self.air.tick()
+        self.assertNotIn("set_aside", await compare())
+        self.now += 7
+        self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+        context = await compare()
+        note = context["set_aside"]
+        self.assertEqual((note["script_id"], note["revision"]), (ref["script_id"], 1))
+        self.assertEqual(note["recording"]["id"], self.track["id"])
+        self.assertNotIn("메모", json.dumps(context, ensure_ascii=False))
+        script = await self.call("host-a", "radio_scripts", script_id=note["script_id"])
+        self.assertEqual(script["history"][-1]["feedback"], "검수 메모")
+        self.assertNotIn("music_context", await self.call("host-b", "radio_search", **args))
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+        # A later song retires that transition, even while the line is still in recent history.
+        next_pick = await self.draft()
+        await self.review(EDITOR, **next_pick, decision="approve")
+        await self.air.tick()
+        self.now += 7
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+        self.assertNotIn("set_aside", await compare())
+
     async def test_drop_track_requires_the_author_consent_a_song_and_a_regular_rewrite(self):
         text = "문이 열리기 전 잠깐 앉아 봅니다."
         ref = await self.draft()

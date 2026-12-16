@@ -116,3 +116,65 @@ class OfferOrigin(DeskStation):
         self.assertEqual(self.store.current_segment()["id"], second["id"])
         self.assertEqual((await self.reserve_status())["curation"], new)
         self.assertFalse(self.air.receipt_current(self.signals()[-1]))
+
+    async def test_text_revisions_add_new_links_without_losing_an_earlier_proposer(self):
+        alias = self.other()
+        await self.propose()
+        draft = await self.call("host-a", "radio_speak", delivery="scripted", channel="main", consent=True,
+                                text="다음은 {song}", track_id=alias["id"])
+
+        def ref(revision):
+            script_id = draft["script_id"]
+            grant = self.store.db.execute(
+                "SELECT review_event_id FROM radio_script_versions WHERE script_id=? AND revision=?",
+                (script_id, revision),
+            ).fetchone()[0]
+            return {"script_id": script_id, "revision": revision, "grant": grant}
+
+        await self.call("editor", "radio_script_review", **ref(1), decision="revise", feedback="곡의 이유를 들려주세요.")
+        self.link(alias)
+        await self.call("host-a", "radio_script_revise", script_id=draft["script_id"], revision=1,
+                        text="파도 소리가 들리는 하늘의 먼 바다입니다.", consent=True)
+        await self.call("curator", "radio_script_review", **ref(2), decision="approve", rejected=True)
+        await self.call("editor", "radio_script_review", **ref(2), decision="revise", feedback="도입부를 짚어주세요.")
+        self.station.write_text(self.original)
+        self.config.reload_strict()
+        await self.call("host-a", "radio_script_revise", script_id=draft["script_id"], revision=2,
+                        text="도입부의 파도 소리부터 들어 보세요. 하늘의 먼 바다입니다.", consent=True)
+        await self.call("curator", "radio_script_review", **ref(3), decision="approve", rejected=True)
+        await self.call("editor", "radio_script_review", **ref(3), decision="approve")
+        await self.boundary()
+        self.assertEqual((await self.boundary())["track_id"], alias["id"])
+
+    async def test_alias_declared_during_voice_render_cannot_enable_self_approval(self):
+        alias = self.other()
+        await self.propose()
+        draft = await self.call("host-a", "radio_speak", delivery="scripted", channel="main", consent=True,
+                                text="첫 소절입니다. {song}", track_id=alias["id"])
+        signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
+        review = {"grant": event_id("radio", signal["binding"], signal["id"]), "decision": "approve",
+                  "script_id": draft["script_id"], "revision": 1}
+        self.voice.on_before_finish = lambda: self.link(alias)
+        await self.call("curator", "radio_script_review", rejected=True, **review)
+        self.assertTrue(self.voice.calls)
+        self.assertIsNone(self.store.next_queued())
+        self.voice.on_before_finish = None
+        await self.call("curator", "radio_script_review", rejected=True, **review)
+        await self.call("editor", "radio_script_review", **review)
+        await self.boundary()
+        self.assertEqual((await self.boundary())["track_id"], alias["id"])
+
+    async def test_repeating_the_same_submission_after_an_alias_edit_returns_the_same_receipt(self):
+        alias = self.other()
+        await self.propose()
+        await self.air.speak(actor="host-a", consent=True, delivery="ad_lib", text="기차가 들어오네요.")
+        line = await self.boundary()
+        await self.boundary()
+        note = {"voice_segment_id": line["id"], "observation": "어디로 갈지 빠졌네요.", "change": "목적지를 담았어요."}
+        args = {"channel": "main", "consent": True, "text": "바다로 갑니다. {song}", "track_id": alias["id"],
+                "delivery": "scripted", "self_review": note}
+        draft = await self.call("host-a", "radio_speak", **args)
+        self.link(alias)
+        retry = await self.call("host-a", "radio_speak", **args)
+        self.assertEqual(retry["script_id"], draft["script_id"])
+        self.assertEqual(retry["revision"], draft["revision"])

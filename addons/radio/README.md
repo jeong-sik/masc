@@ -1334,7 +1334,9 @@ Changing or removing the desk may retire a notification. It does not erase
 who recommended a recording. Within the same show, presenter and broadcast
 day, until another track actually starts, every curator who proposed that
 recording is excluded from reviewing it. This includes same-duration aliases
-explicitly linked by the station at proposal or submission time. A clock
+explicitly linked by the station. Each submission retains previous sources
+for the same recording and adds new matches. The desk checks reviewer
+independence again after synthesis, before committing the queue. A clock
 correction cannot bring an earlier song's offer back.
 
 Include `{artist}` and `{title}` in every template. Optional `{month}` and

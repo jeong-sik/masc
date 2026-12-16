@@ -78,6 +78,8 @@ def _submitted_copy(version: dict) -> dict:
     submitted.pop("repeat_of_ask_id", None)
     # A retry with a different private observation must not queue another take.
     submitted.pop("self_review", None)
+    # Attribution can change without changing what the author submitted.
+    submitted.pop("music_offer", None)
     # Older versions omitted false. Normalize only for retry comparison.
     submitted.setdefault("allow_station_music", False)
     return submitted
@@ -1041,6 +1043,16 @@ class ScriptDesk:
             (script_id, revision, json.dumps(copy, ensure_ascii=False), now, turn["id"] if turn else None),
         )
 
+    def _music_origin(self, row, copy, now):
+        if not (song := copy.get("recording")):
+            return None
+        ch = self.air.config.station.channel(row["channel"])
+        return reserve_desk.origin(self.air, ch, row["author"], song, now, prior=copy.get("music_offer"))
+
+    def _proposed_music(self, row, copy, actor, now):
+        origin = self._music_origin(row, copy, now)
+        return bool(origin and any(p["curator"] == actor for p in origin["proposals"]))
+
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
@@ -1103,10 +1115,10 @@ class ScriptDesk:
                 copy.pop("allow_station_music", None)
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
                 copy.pop("music_offer", None)
-                if proposal := reserve_desk.origin(self.air, ch, row["author"], track, now):
-                    copy["music_offer"] = proposal
             elif replacement_track_id is not None:
                 raise ValueError("Only an editorial reselect decision can change the song")
+            if proposal := self._music_origin(row, copy, now):
+                copy["music_offer"] = proposal
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
             if break_note is not None and not copy["track_id"]:
@@ -1599,10 +1611,9 @@ class ScriptDesk:
             reply = submitted.get("panel_reply")
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
-            proposals = submitted["music_offer"]["proposals"] if "music_offer" in submitted else ()
             if (not actor or actor == row["author"] or (source and actor == source["author"])
-                    or any(actor == proposal["curator"] for proposal in proposals)
-                    or not grant or grant != row["review_event_id"]):
+                    or not grant or grant != row["review_event_id"]
+                    or self._proposed_music(row, submitted, actor, now)):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
@@ -1688,7 +1699,8 @@ class ScriptDesk:
     def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None) -> dict:
         row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=admitted_voice)
         if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
-                or approval.reviewer == row["author"]):
+                or approval.reviewer == row["author"]
+                or self._proposed_music(row, json.loads(row["copy_json"]), approval.reviewer, now)):
             raise ValueError("The programme, recording or approved copy changed")
         return row
 

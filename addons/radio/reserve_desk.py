@@ -194,7 +194,7 @@ def offer_music(air, actor, args, mark_effect):
     return {"edition": assignment.edition, "host": assignment.host, "track_id": track_id, "offered": True}
 
 
-def origin(air, ch, host, track, now):
+def origin(air, ch, host, track, now, *, prior=None):
     """Keep the recommending desk separate from the author and the reviewer."""
     rows = air.store.db.execute(
         """SELECT edition, curator, deadline, recording_json, recording_ids_json
@@ -202,7 +202,7 @@ def origin(air, ch, host, track, now):
         (_opportunity(air, ch, host, now),),
     ).fetchall()
     if not rows:
-        return None
+        return prior
     # Preserve explicit, duration-checked links at either end of the handoff.
     # A shared artist or title alone never confers editorial attribution.
     ids = air.scripts.recording_ids({track["id"]})
@@ -216,8 +216,12 @@ def origin(air, ch, host, track, now):
             raise ValueError("The offered recording has changed")
         matched.append(row)
     if not matched:
-        return None
+        return prior
     if not air.reserve._playable(air, [track["id"]]):
         raise ValueError("The offered recording has changed")
-    return {"proposals": [{"edition": row["edition"], "curator": row["curator"]} for row in matched],
-            "deadline": min(row["deadline"] for row in matched)}
+    proposals = {p["edition"]: p for p in prior["proposals"]} if prior else {}
+    deadline = min(row["deadline"] for row in matched)
+    for row in matched:
+        proposals[row["edition"]] = {"edition": row["edition"], "curator": row["curator"]}
+    return {"proposals": list(proposals.values()),
+            "deadline": min(deadline, prior["deadline"]) if prior else deadline}

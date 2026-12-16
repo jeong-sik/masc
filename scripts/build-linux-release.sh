@@ -188,8 +188,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# shellcheck source=lib/net-retry.sh
+. "$repo_root/scripts/lib/net-retry.sh"
+
 echo "== builder image $image"
-docker pull "$image"
+docker_credential_report
+docker_pull_anonymous "$image"
 docker run --rm "$image" bash -lc 'ldd --version | sed -n 1p; ocaml -version'
 
 docker rm -f "$container" >/dev/null 2>&1 || true
@@ -205,11 +209,11 @@ docker run -d --name "$container" \
 # sandbox-images/ocaml/README.md records the same solve failing that way
 # (exit 20 out of the opam stage, measured 2026-08-26).
 echo "== system dependencies"
-docker exec -u root "$container" bash -c '
+docker exec -u root \
+  -e NET_RETRY_ATTEMPTS="${NET_RETRY_ATTEMPTS:-3}" -e NET_RETRY_WAIT_SEC="${NET_RETRY_WAIT_SEC:-20}" \
+  "$container" bash -c "$(declare -f apt_install_retry)"'
   set -e
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends \
+  apt_install_retry \
     pkg-config m4 git curl ca-certificates binutils python3 \
     ripgrep poppler-utils ffmpeg \
     libgmp-dev libssl-dev libzstd-dev libsqlite3-dev libpq-dev \

@@ -472,11 +472,16 @@ jobs:
       # A build runner has development libraries that a fresh user host lacks.
       - name: Fresh Ubuntu installation (no OCaml or checkout dependencies)
         if: runner.os == 'Linux'
+        # Only the image pull and the apt install retry (scripts/lib/net-retry.sh,
+        # 3 attempts each); install-smoke.sh runs once.
         run: |
+          . scripts/lib/net-retry.sh
+          docker_credential_report
+          docker_pull_anonymous ubuntu:24.04
           docker run --rm \
             -v "$PWD:/src:ro" -w /src ubuntu:24.04 bash -euc '
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends ca-certificates curl python3 libffi8 libgmp10 libpq5 libssl3t64 libzstd1 zlib1g libncurses6 libtinfo6
+              . scripts/lib/net-retry.sh
+              apt_install_retry ca-certificates curl python3 libffi8 libgmp10 libpq5 libssl3t64 libzstd1 zlib1g libncurses6 libtinfo6
               bash scripts/install-smoke.sh dist "${{ matrix.arch }}"
             '
 

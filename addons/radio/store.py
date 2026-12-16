@@ -224,6 +224,7 @@ CREATE TABLE IF NOT EXISTS station_plays (
     slot REAL,
     valid_until REAL,
     original_sha256 TEXT,
+    broadcast_sha256 TEXT,
     UNIQUE(channel, slot)
 );
 CREATE INDEX IF NOT EXISTS idx_station_signal ON station_plays(channel, segment_id) WHERE category='signal';
@@ -744,8 +745,11 @@ class RadioStore:
                      WHERE coalesce_key='script:'||NEW.reply_review_id
                        AND delivered_at IS NULL AND terminal_error IS NULL;
                 END""")
-            if "original_sha256" not in {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}:
+            play_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}
+            if "original_sha256" not in play_columns:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
+            if "broadcast_sha256" not in play_columns:
+                self.db.execute("ALTER TABLE station_plays ADD COLUMN broadcast_sha256 TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
             # Order actual starts. A reply can overtake a queued host line,
             # and the wall clock can go backwards. Zero keeps legacy clock order.
@@ -1051,10 +1055,10 @@ class RadioStore:
     def listener_originals_since(self, channel: str, since: float, until: float) -> set[str]:
         # Reserve from delivery through the end of the announcement, including
         # both station days if the first music crosses local midnight.
-        return {row[0] for row in self.db.execute(
-            """SELECT l.original_sha256 FROM listener_intervals l CROSS JOIN segments s ON s.id=l.segment_id
+        return {digest for row in self.db.execute(
+            """SELECT l.original_sha256,l.digest FROM listener_intervals l CROSS JOIN segments s ON s.id=l.segment_id
                WHERE l.music_at>=? AND l.issued_at<? AND s.channel=?""", (since, until, channel),
-        )}
+        ) for digest in row}
 
     def issue_listener_interval(self, segment_id: str, original: str, digest: str,
                                 now: float, music_after: float):
@@ -2160,7 +2164,7 @@ class RadioStore:
             """UPDATE segments SET ends_at=?
                  WHERE id=? AND status='playing' AND started_at<=? AND ends_at>?
                    AND id IN (SELECT segment_id FROM station_plays WHERE segment_id=?
-                               AND category IN ('opening','signal'))""",
+                               AND category IN ('opening','signal','gap'))""",
             (cut, segment_id, cut, cut, segment_id),
         ).rowcount == 1
 
@@ -2184,7 +2188,7 @@ class RadioStore:
         rows = self.db.execute(
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
                 LEFT JOIN interludes i ON i.segment_id=s.id
-                WHERE p.channel=? AND (p.category='original')=? AND s.started_at IS NOT NULL
+                WHERE p.channel=? AND (p.category IN ('original','gap'))=? AND s.started_at IS NOT NULL
                   AND p.category NOT IN ('handover','opening','signal')
                   AND (i.music_at IS NULL OR i.music_at<s.ends_at)
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
@@ -2363,30 +2367,38 @@ class RadioStore:
         # Start from the music indexes. A long-running station has many more
         # notices and voice segments than excerpts in either rotation window.
         rows = self.db.execute(
-            """SELECT s.audio_file, p.original_sha256 FROM interludes i
+            """SELECT s.audio_file, p.original_sha256, p.broadcast_sha256 FROM interludes i
                CROSS JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
                WHERE i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at AND s.channel=?
                  AND (s.status!='playing' OR i.music_at<=? OR s.id=(
                      SELECT json_extract(value,'$[0]') FROM meta WHERE key=?))
-                 AND p.category='original' AND s.started_at IS NOT NULL
+                 AND (p.category='gap' OR (p.category='original' AND i.music_at>=?))
+                 AND s.started_at IS NOT NULL
                UNION
-               SELECT s.audio_file, p.original_sha256 FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
+               SELECT s.audio_file, p.original_sha256, NULL FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
                WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
                  AND p.category='signal'""",
-            (since if excerpt_since is None else excerpt_since, until, channel, now,
-             f"heard_song:{channel}", channel, since, until),
+            (since, until, channel, now, f"heard_song:{channel}",
+             since if excerpt_since is None else excerpt_since, channel, since, until),
         )
-        return [(r[0], r[1]) for r in rows]
+        return self._rotation_masters(rows)
 
-    def announced_original(self, channel: str, now: float) -> tuple[str, str | None] | None:
+    @staticmethod
+    def _rotation_masters(rows) -> list[tuple[str, str | None]]:
+        # One airplay, two ways the same performance could return. Legacy
+        # excerpts without a known master still resolve by their verified file.
+        return [(name, master) for name, original, broadcast in rows
+                for master in ((original, broadcast) if broadcast else (original,))]
+
+    def announced_originals(self, channel: str, now: float) -> list[tuple[str, str | None]]:
         """An introduction holds its song until the music starts or the clip is cut."""
-        row = self.db.execute(
-            """SELECT s.audio_file, p.original_sha256 FROM segments s
+        rows = self.db.execute(
+            """SELECT s.audio_file, p.original_sha256, p.broadcast_sha256 FROM segments s
                JOIN interludes i ON i.segment_id=s.id JOIN station_plays p ON p.segment_id=s.id
-               WHERE s.channel=? AND s.status='playing' AND p.category='original'
+               WHERE s.channel=? AND s.status='playing' AND p.category IN ('original','gap')
                  AND i.music_at>? AND i.music_at<s.ends_at""", (channel, now),
-        ).fetchone()
-        return (row[0], row[1]) if row else None
+        )
+        return self._rotation_masters(rows)
 
     def credit_signal_masters(self, verified: dict[str, str]) -> None:
         """Recognise legacy plays by a verified cue filename, which includes its master hash."""
@@ -2405,11 +2417,12 @@ class RadioStore:
                 )
 
     def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None,
-                            *, original_sha256: str | None = None):
+                            *, original_sha256: str | None = None, broadcast_sha256: str | None = None):
         self.db.execute(
-            """INSERT INTO station_plays(segment_id, channel, category, slot, valid_until, original_sha256)
-               VALUES (?,?,?,?,?,?)""",
-            (seg["id"], seg["channel"], category, slot, expires, original_sha256),
+            """INSERT INTO station_plays(segment_id, channel, category, slot, valid_until,
+                                         original_sha256, broadcast_sha256)
+               VALUES (?,?,?,?,?,?,?)""",
+            (seg["id"], seg["channel"], category, slot, expires, original_sha256, broadcast_sha256),
         )
 
     def issued_music(self, segment_id: str) -> tuple[float, str | None] | None:
@@ -2418,7 +2431,7 @@ class RadioStore:
             """SELECT CASE p.category WHEN 'signal' THEN s.started_at ELSE i.music_at END, p.original_sha256
                FROM station_plays p JOIN segments s ON s.id=p.segment_id
                LEFT JOIN interludes i ON i.segment_id=p.segment_id
-               WHERE p.segment_id=? AND ((p.category='original' AND i.music_at IS NOT NULL)
+               WHERE p.segment_id=? AND ((p.category IN ('original','gap') AND i.music_at IS NOT NULL)
                                      OR (p.category='signal' AND s.started_at IS NOT NULL))""", (segment_id,),
         ).fetchone()
         return (row[0], row[1]) if row else None

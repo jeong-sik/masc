@@ -12,7 +12,7 @@ import sqlite3
 import tomllib
 
 from audio_files import AudioStamp, MAX_VOICE_BYTES
-from models import FillSource, LiveConfig, SegmentKind, identity, plain, read_private_file, slug
+from models import FillSource, LiveConfig, SegmentKind, identity, plain, read_private_file, slug, token
 from voice import _atomic_write_mp3, _mp3_frame_duration, voice_stamp
 
 LOG = logging.getLogger("radio.programme_music")
@@ -21,6 +21,7 @@ LOG = logging.getLogger("radio.programme_music")
 class MusicKind(StrEnum):
     OPENING = "opening"
     SIGNAL = "signal"
+    GAP = "gap"
 
 
 @dataclass(frozen=True)
@@ -36,23 +37,39 @@ class Signal:
 
 
 @dataclass(frozen=True)
+class GapSong:
+    """A separate station grant for the credited recording and its underlying master."""
+    beat: float
+    after_seconds: int
+    music_after: float
+    original_sha256: str
+
+
+@dataclass(frozen=True)
 class Cue:
     channel: str
     title: str
     filename: str
     stamp: AudioStamp
     seconds: float
-    timing: Opening | Signal
+    timing: Opening | Signal | GapSong
     sha256: str
 
     @property
     def kind(self) -> MusicKind:
+        if isinstance(self.timing, GapSong):
+            return MusicKind.GAP
         return MusicKind.OPENING if isinstance(self.timing, Opening) else MusicKind.SIGNAL
 
     def handoff(self, started: float, now: float) -> float:
         if isinstance(self.timing, Opening):
             return max(now, started + self.timing.talk_at)
         beat = self.timing.beat
+        if isinstance(self.timing, GapSong):
+            # Keep the spoken credit with the first beat. A ready turn can
+            # leave the rest of the recording unused.
+            started += self.timing.music_after
+            return max(now, started + max(1, math.ceil((now - started) / beat)) * beat)
         return max(now, started + math.ceil(max(0, now - started) / beat) * beat)
 
 
@@ -65,12 +82,12 @@ def _positive(value):
 def _recording(row, kind, directory, cache):
     keys = {"channel", "title", "sha256"}
     extra = {"start_hour", "programme", "talk_at"} if kind is MusicKind.OPENING else {"bpm"}
+    if kind is MusicKind.GAP:
+        extra.update(("after_seconds", "music_after", "original_sha256"))
     if not isinstance(row, dict) or set(row) != keys | extra:
         raise ValueError("Invalid programme music entry")
     channel, title = slug(row["channel"], "channel"), plain(row["title"], 160)
-    digest = row["sha256"]
-    if not isinstance(digest, str) or len(digest) != 64 or bytes.fromhex(digest).hex() != digest:
-        raise ValueError("Invalid programme music SHA-256")
+    digest = token(row["sha256"])
     audio = read_private_file(directory / (digest + ".mp3"), max_bytes=MAX_VOICE_BYTES)
     if hashlib.sha256(audio).hexdigest() != digest:
         raise ValueError("Programme recording does not match the approved master")
@@ -85,7 +102,13 @@ def _recording(row, kind, directory, cache):
         beat = _positive(60 / _positive(row["bpm"]))
         if beat > seconds or not math.isfinite(seconds / beat):
             raise ValueError("The signal must include a complete beat")
-        timing = Signal(beat)
+        if kind is MusicKind.GAP:
+            delay, lead, master = row["after_seconds"], _positive(row["music_after"]), token(row["original_sha256"])
+            if type(delay) is not int or delay <= 0 or lead + beat >= seconds or master == digest:
+                raise ValueError("Gap music requires an announcement window, a credit and a separate original")
+            timing = GapSong(beat, delay, lead, master)
+        else:
+            timing = Signal(beat)
     filename = "theme-" + identity(kind, row) + ".mp3"
     dest = cache / filename
     if not voice_stamp(cache, filename) or read_private_file(dest, max_bytes=MAX_VOICE_BYTES) != audio:
@@ -101,6 +124,7 @@ def _load(path: Path, cache: Path) -> dict[str, Cue]:
     if set(doc) - {"station_owned", *MusicKind} or doc.get("station_owned") is not True:
         raise ValueError("Only confirmed station-owned music may be published")
     keys = set()
+    assigned = set()
     library = {}
     for kind in MusicKind:
         rows = doc.get(kind, [])
@@ -110,6 +134,12 @@ def _load(path: Path, cache: Path) -> dict[str, Cue]:
             cue = _recording(row, kind, path.parent / "programme-music", cache)
             opening = cue.timing if isinstance(cue.timing, Opening) else None
             key = (cue.channel, kind, opening.hour if opening else cue.sha256)
+            # Entries are loaded in MusicKind order, openings and signals first.
+            if isinstance(cue.timing, GapSong):
+                if (cue.channel, cue.sha256) in assigned:
+                    raise ValueError("A credited gap recording must have one assignment per channel")
+                key = (cue.channel, kind, cue.timing.original_sha256)
+            assigned.add((cue.channel, cue.sha256))
             if key in keys:
                 raise ValueError("Ambiguous programme music assignment")
             keys.add(key)
@@ -152,7 +182,7 @@ class ProgrammeMusic:
         if not self.library or LiveConfig._stamp(self.path) != self.revision:
             return None
         for cue in self.library.values():
-            if cue.channel != channel:
+            if cue.channel != channel or isinstance(cue.timing, GapSong):
                 continue
             if isinstance(cue.timing, Opening):
                 if not show or (cue.timing.hour, cue.timing.programme) != (show.start_hour, show.title):
@@ -162,6 +192,20 @@ class ProgrammeMusic:
             if self.available(cue.filename):
                 return cue
         return None
+
+    def has_gap_songs(self, channel: str) -> bool:
+        return any(cue.channel == channel and isinstance(cue.timing, GapSong) for cue in self.library.values())
+
+    def gap_masters(self) -> set[str]:
+        return {cue.timing.original_sha256 for cue in self.library.values() if isinstance(cue.timing, GapSong)}
+
+    def gap_songs(self, channel: str, announcement_seconds: float):
+        if self.error or not self.library or LiveConfig._stamp(self.path) != self.revision:
+            return
+        for cue in self.library.values():
+            if (cue.channel == channel and isinstance(cue.timing, GapSong)
+                    and announcement_seconds >= cue.timing.after_seconds and self.available(cue.filename)):
+                yield cue
 
     def available(self, filename):
         cue = self.library.get(filename)
@@ -183,7 +227,7 @@ class ProgrammeMusic:
         if cue := self.library.get(segment.get("audio_file")):
             # The scheduled exit and the actual cut must agree even when
             # the clock returns to beat zero after sound already went out.
-            if cue.kind is MusicKind.SIGNAL and (heard := self.store.heard_song(segment["id"])) is not None:
+            if cue.kind is not MusicKind.OPENING and (heard := self.store.heard_song(segment["id"])) is not None:
                 now = max(now, heard)
             return min(end, cue.handoff(segment["started_at"], now))
         return end
@@ -205,6 +249,10 @@ class ProgrammeMusic:
         with store.transaction():
             if store.current_segment(cue.channel):
                 return None
+            if isinstance(cue.timing, GapSong) and (
+                    now + cue.seconds > until or store.next_queued(cue.channel)
+                    or LiveConfig._stamp(self.path) != self.revision):
+                return None
             # The real slot owns the opening, regardless of host substitution,
             # connection, catalogue edits, clock corrections or worker restart.
             sid = identity("programme-opening", cue.channel, opening_at) if opening_at is not None else None
@@ -219,6 +267,11 @@ class ProgrammeMusic:
                                           fill=FillSource.STATION)
             if not segment:
                 raise RuntimeError("The station could not start its instrumental recording")
-            store.record_station_play(segment, cue.kind.value, None, until,
-                                      original_sha256=cue.sha256 if cue.kind is MusicKind.SIGNAL else None)
+            if isinstance(cue.timing, GapSong):
+                store.record_station_play(segment, cue.kind.value, None, until,
+                                          original_sha256=cue.timing.original_sha256, broadcast_sha256=cue.sha256)
+                store.record_interlude(item["id"], now + cue.timing.music_after)
+            else:
+                store.record_station_play(segment, cue.kind.value, None, until,
+                                          original_sha256=cue.sha256 if cue.kind is MusicKind.SIGNAL else None)
             return segment

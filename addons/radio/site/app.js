@@ -578,6 +578,7 @@
   function speechLabel(seg, hostLabel, spotLabel) {
     if (seg.programme_music?.kind === "opening") return "OPENING";
     if (seg.programme_music?.kind === "signal") return "SIGNAL";
+    if (seg.programme_music?.kind === "gap") return "MUSIC";
     if (seg.kind === "spot") return seg.is_newsroom ? "NEWSROOM SPOT" : spotLabel;
     if (seg.is_standby) return "STANDBY RELIEF";
     if (seg.is_newsroom) return "NEWSROOM";

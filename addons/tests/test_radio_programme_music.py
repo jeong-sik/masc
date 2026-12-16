@@ -86,6 +86,167 @@ sha256 = "{self.signal}"
         ))
         self.config.reload_strict()
 
+    def gap(self, title, original, file, *, delay=18):
+        return f"""
+[[gap]]
+channel = "cinema"
+title = "{title}"
+sha256 = "{file}"
+original_sha256 = "{original}"
+after_seconds = {delay}
+music_after = 3.5
+bpm = 120
+"""
+
+    async def gap_reel(self):
+        self.limit_songs("one_play_per_day = true", "song_cooldown_hours = 30",
+                         "repeat_break_music = false")
+        self.first_master = self.master(800)
+        self.second_master = self.master(900)
+        self.listing.write_text('station_owned = true\n'
+                                + self.gap("First", self.first_master, self.master(1000))
+                                + self.gap("Second", self.second_master, self.master(1100)))
+        await self.air.music.refresh()
+        self.assertFalse(self.air.music.error)
+        self.assertIsNone(self.air.music.lookup("cinema"))
+        start = _kst_ts(16, 12)
+        for ts in (start, start + 9):
+            notice = await self.at(ts)
+            self.assertEqual(notice["title"], "Usual")
+        return start + 18
+
+    async def test_gap_requires_consecutive_notices_and_restarts_the_wait_after_each_master(self):
+        t = await self.gap_reel()
+        first = await self.at(t)
+        self.assertEqual(first["title"], "First")
+        live = self.air.public_on_air("cinema")["playing"]
+        self.assertEqual(live["programme_music"], {"kind": "gap", "beat_seconds": .5})
+        self.assertEqual(live["music_after"], 3.5)
+        self.assertEqual({key for _, key in self.store.announced_originals("cinema", t)},
+                         {self.first_master, self.master(1000)})
+        self.assertEqual(self.store.playlist("cinema", now=t + 1), [])
+        self.assertEqual(self.store.playlist("cinema", now=t + 4)[0]["title"], "First")
+        await self.boot()
+        self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(t + 4))["id"], first["id"])
+        end = first["ends_at"]
+        self.assertEqual((await self.at(end))["title"], "Usual")
+        self.assertEqual((await self.at(end + 9))["title"], "Usual")
+        second = await self.at(end + 18)
+        self.assertEqual(second["title"], "Second")
+        for delta in (0, 9, 18):
+            self.assertEqual((await self.at(second["ends_at"] + delta))["title"], "Usual")
+        # A full gap song is never eligible for the shorter station excerpt rest.
+        self.assertIn((first["audio_file"], self.first_master),
+                      self.store.station_music_since("cinema", t, t + 800, t + 700, excerpt_since=t + 100))
+
+    async def test_gap_rechecks_listener_plays_at_the_actual_cut(self):
+        t = _kst_ts(16, 12)
+        aired = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, duration=45, now=t - 90)
+        self.assertIsNotNone(self.store.start_segment(aired["id"], t - 90))
+        self.store.finish_segment(aired["id"], SegmentStatus.FINISHED, t - 45)
+        boundary = await self.gap_reel()
+        self.store.issue_listener_interval(aired["id"], self.first_master, "a" * 64, t - 75, 5)
+        self.assertEqual((await self.at(boundary))["title"], "Second")
+
+    async def test_pending_request_takes_priority_over_gap_music(self):
+        t = await self.gap_reel()
+        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First", now=t - 1)
+        self.assertEqual((await self.at(t))["title"], "Usual")
+
+    async def test_gap_observes_request_hold_and_preserves_the_inbox(self):
+        t = await self.gap_reel()
+        self.limit_songs("request_hold_seconds = 30")
+        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First", now=t - 24)
+        self.assertEqual((await self.at(t))["title"], "Usual")
+        self.assertEqual((await self.at(t + 9))["title"], "First")
+        self.assertEqual(self.store.count_pending_requests("cinema"), 1)
+
+    async def test_elapsed_request_hold_does_not_spend_the_requested_master(self):
+        t = await self.gap_reel()
+        self.limit_songs("request_hold_seconds = 30", "one_play_per_day = true")
+        self.store.upsert_track(track_id="vault:" + self.first_master, source=TrackSource.VAULT,
+                                artist="Station", title="First", seconds=21)
+        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First",
+                                        track_id="vault:" + self.first_master, now=t - 45)
+        self.assertEqual((await self.at(t))["title"], "Second")
+        self.assertEqual(self.store.count_pending_requests("cinema"), 1)
+
+    async def test_gap_master_released_elsewhere_is_still_station_music(self):
+        await self.gap_reel()
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML + f"""
+[[recordings]]
+tracks = ["vault:{self.first_master}", "ABCDEFGHIJK"]
+""")
+        self.config.reload_strict()
+        self.assertIn("ABCDEFGHIJK", self.air.reserve._station_tracks(self.air))
+
+    async def test_relabelled_gap_audio_cannot_repeat_as_a_signal(self):
+        t = await self.gap_reel()
+        first = await self.at(t)
+        await self.at(t + 5)
+        self.listing.write_text(self.plan.replace(self.signal, self.master(1000)))
+        await self.air.music.refresh()
+        self.assertFalse(self.air.music.error)
+        self.assertEqual((await self.at(first["ends_at"]))["title"], "Usual")
+        self.assertEqual(len(self.store.playlist("cinema", now=first["ends_at"])), 1)
+
+    async def test_gap_cannot_displace_a_booked_minute_or_extend_the_programme(self):
+        t = await self.gap_reel()
+        booked = StationClip("Booked", "C", "station-booked.mp3", 12, None,
+                             Rotation("campaign", channels=("cinema",), minute=13))
+        (self.store.audio_dir / booked.filename).write_bytes(b"ID3AUDIO")
+        previous = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*previous.short, *previous.music, booked])
+        # Let the programme clock progress right up to the next booked opening.
+        self.assertEqual((await self.at(t + 25))["title"], "Usual")
+        self.assertEqual((await self.at(_kst_ts(16, 13)))["title"], "Booked")
+        self.assertEqual((await self.at(_kst_ts(17, 59) + 46))["title"], "Usual")
+
+    async def test_gap_yields_to_a_ready_question_after_its_spoken_credit_and_first_beat(self):
+        t = await self.gap_reel()
+        song = await self.at(t)
+        self.assertEqual(song["title"], "First")
+        self.now = t + 1
+        await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], t + 4)
+        self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
+        self.assertTrue(self.store.count_open_panel_asks("cinema"))
+
+    async def test_gap_does_not_separate_an_open_question_and_answer(self):
+        t = await self.gap_reel()
+        self.now = t - 1
+        await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
+        question = await self.at(t)
+        self.assertEqual(question["speaker"], "host-b")
+        for delay in (0, 9, 18):
+            self.assertEqual((await self.at(question["ends_at"] + delay))["title"], "Usual")
+        self.assertTrue(self.store.count_open_panel_asks("cinema"))
+
+    async def test_skipping_during_credit_keeps_master_available(self):
+        t = await self.gap_reel()
+        first = await self.at(t)
+        self.store.finish_segment(first["id"], SegmentStatus.SKIPPED, t + 1)
+        for delay in (1, 10):
+            self.assertEqual((await self.at(t + delay))["title"], "Usual")
+        self.assertEqual((await self.at(t + 19))["title"], "First")
+
+    async def test_gap_withdrawal_or_invalid_credit_prevents_airplay(self):
+        t = await self.gap_reel()
+        plan = self.listing.read_text()
+        self.listing.unlink()
+        self.assertEqual((await self.at(t))["title"], "Usual")
+        for bad in ("music_after = 0", "music_after = 45", "music_after = true"):
+            self.listing.write_text(plan.replace("music_after = 3.5", bad))
+            await self.air.music.refresh()
+            self.assertTrue(self.air.music.error)
+            self.assertFalse(self.air.music.library)
+        for invalid in (plan.replace("after_seconds = 18", "after_seconds = false"),
+                        plan.replace(self.second_master, self.first_master)):
+            self.listing.write_text(invalid)
+            await self.air.music.refresh()
+            self.assertTrue(self.air.music.error)
+
     async def test_one_day_signal_does_not_restart_under_a_new_name_or_after_reopening(self):
         self.limit_songs("one_play_per_day = true")
         first = await self.at(_kst_ts(16, 12))

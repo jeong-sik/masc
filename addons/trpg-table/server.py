@@ -126,6 +126,13 @@ def tool_result(output: dict[str, object], summary: str) -> dict[str, object]:
     return {"content": [{"type": "text", "text": summary}], "structuredContent": output, "isError": False}
 
 
+def keeper_reply(view: dict[str, object]) -> dict[str, object]:
+    """A Keeper's answer. A Keeper reads the text of a tool result and nothing
+    else of it, so the table is that text. The structured content is the same
+    table, for a caller that reads it."""
+    return tool_result(view, encode_output(view))
+
+
 def reply(request_id: object, result: dict[str, object]) -> str:
     return encode_output({"jsonrpc": "2.0", "id": request_id, "result": result})
 
@@ -301,7 +308,7 @@ class Worker:
         after = fold((*self.flow.read_events(), *outcome))
         seen = exports.view(None if after is None else after, seat)
         # Measured before anything is written, as the operator's reply is.
-        if len((reply(WIDEST_ID, tool_result(seen, "the table")) + "\n").encode("utf-8")) > self.max_reply_bytes:
+        if len((reply(WIDEST_ID, keeper_reply(seen)) + "\n").encode("utf-8")) > self.max_reply_bytes:
             raise TooLarge()
         try:
             self.flow.log.append(list(outcome))
@@ -440,7 +447,7 @@ def keeper_tool(worker: Worker, arguments: object) -> dict[str, object]:
     """One exported tool for a Keeper. What the table refuses is an error the
     Keeper can act on; what the worker failed to do is one it cannot."""
     try:
-        return tool_result(worker.keeper_call(arguments), "the table")
+        return keeper_reply(worker.keeper_call(arguments))
     except (Refusal, InvalidInput) as error:
         return rejected(said(str(error)))
     except Unkept as error:

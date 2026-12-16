@@ -274,7 +274,12 @@ class OverStdio(unittest.TestCase):
         assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
         # The operator has no seat at a table a Keeper opened, so nobody is asked.
         self.assertEqual(self.worker.requests(), [])
-        seen = self.seen("trpg-kiri", "trpg_table", {})
+        read = self.worker.keeper("trpg-kiri", "trpg_table", {})
+        # A Keeper reads the text of a tool result and nothing else of it. The table is that
+        # text: with only a summary there, two production players saw no scene and did not act.
+        self.assertEqual((read["isError"], json.loads(read["content"][0]["text"]) == read["structuredContent"]),
+                         (False, True))
+        seen = read["structuredContent"]
         self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"], seen["scene"]["prompt"]),
                          (True, False, 1, "무엇을 합니까"))
         turned = self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
@@ -295,6 +300,8 @@ class OverStdio(unittest.TestCase):
         again = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "다시 찬다", "ability": "dex"})
         self.assertEqual((again["isError"], again["structuredContent"], again["_meta"]),
                          (True, {"code": "refused", "message": "trpg-kiri already declared this round"}, REFUSED))
+        # A refusal is read the same way: its reason is the text.
+        self.assertEqual(again["content"][0]["text"], "trpg-kiri already declared this round")
         # The game master closes the round, and the table that was dealt is dealt again after a restart.
         resolved = self.seen("trpg-gm", "trpg_resolve", {"round": 1})
         self.assertEqual((resolved["round_closed"], resolved["narration_pending"]), (True, True))

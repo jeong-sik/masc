@@ -1116,6 +1116,14 @@
     return Promise.race([fetchJson(`/on-air${qs ? "?" + qs : ""}`, read.ctrl.signal), deadline]);
   }
 
+  function speechId(data) {
+    if (!data || (activeChannel && data.channel?.id !== activeChannel)) return null;
+    const part = data.playing;
+    if (!part && data.state === "waiting" && !data.continuity) return data.ending_voice_id;
+    return part && part.music_after == null && !part.programme_music
+      && (part.kind === "voice" || part.kind === "spot") ? part.id : null;
+  }
+
   function currentCut(id) {
     return id && [...onAirReads].find(read => read.cut?.from === id)?.cut;
   }
@@ -1134,10 +1142,8 @@
     const pushSeqAtRequest = reactionPushSeq;
     // A second poll can share a station cut. The previous voice may end
     // locally between the two responses, even if its snapshot is refreshed.
-    const previous = latestSnapshot?.data.playing;
-    const speech = previous?.id && previous.music_after == null && !previous.programme_music
-      && (previous.kind === "voice" || previous.kind === "spot");
-    const cut = segmentCue && speech ? { from: previous.id } : currentCut(previous?.id);
+    const previous = speechId(latestSnapshot?.data);
+    const cut = segmentCue && previous ? { from: previous } : currentCut(previous);
     const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot, cut };
     const otherRead = () => [...onAirReads].some(r => r !== read && r.cut === cut);
     onAirReads.add(read);
@@ -1148,8 +1154,8 @@
       if (mySeq !== channelSeq || !onAirReads.has(read)) return;
       // Seeing the outgoing voice again cannot supersede a response that
       // might contain the next one or put the finished voice back on air.
-      if (cut && data.state === "live" && data.playing?.id === cut.from
-          && (otherRead() || latestSnapshot?.data.playing?.id !== cut.from)) return;
+      if (cut && speechId(data) === cut.from
+          && (otherRead() || speechId(latestSnapshot?.data) !== cut.from)) return;
       // The server may start the later request first. Compare overlapping
       // observations only, so a subsequent clock correction can still land.
       if (latestSnapshot && read.snapshot !== latestSnapshot
@@ -1211,7 +1217,7 @@
       }
     } finally {
       window.clearTimeout(read.timer);
-      const stillWaiting = cut?.finished && latestSnapshot?.data.playing?.id === cut.from && !otherRead();
+      const stillWaiting = cut?.finished && speechId(latestSnapshot?.data) === cut.from && !otherRead();
       if (onAirReads.delete(read) && (sseAirPending || stillWaiting)) {
         sseAirPending = false;
         refreshOnAir({ scheduled: true, cue: true });
@@ -1736,7 +1742,7 @@
         $("up-next-wrap").hidden = true;
         renderStage(null);
         updateProgress();
-      } else if (event?.finishedVoiceId && event.finishedVoiceId === latestSnapshot?.data.playing?.id) {
+      } else if (event?.finishedVoiceId && event.finishedVoiceId === speechId(latestSnapshot?.data)) {
         // The station has already cut. Let its read deliver the next line
         // even if the previous recording finishes late on this device.
         const cut = currentCut(event.finishedVoiceId);

@@ -1655,6 +1655,53 @@ test("buffer a short panel reply only while active and require the matching natu
   }
 });
 
+test("a short reply that is ending stays buffered until both voices have finished", async () => {
+  for (const outcome of ["ready", "local-first", "withdrawn", "timeout", "stop"]) {
+    let signal, reads = 0;
+    const r = timedReceiver({ fetch: async (url, opts) => {
+      if (url.includes("reply")) { signal = opts.signal; ++reads; }
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    } });
+    r.radio.sync(station(10, null));
+    r.radio.sync(station(14, voice(5, 4)));
+    await flush();
+    r.decodes.shift()(speech(5));
+    await flush();
+    r.advance(1);
+    const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2, ends_at: 17,
+                                is_panel: true, audio_url: "/voice/voice_reply002.mp3" }, "intro");
+    assert.equal(r.radio.sync(reply), "deferred");
+    await flush();
+    r.advance(2);
+    const gap = { ...station(17, null, "intro"), ending_voice_id: "reply" };
+    assert.equal(r.radio.sync(gap), "deferred");
+    assert.ok(!signal.aborted);
+    if (outcome !== "ready") {
+      r.starts[0].source.onended();
+      await flush();
+      assert.equal(r.decodes.length, 0, "no playback from an ending marker");
+      r.radio.sync(gap);
+    }
+    if (outcome === "timeout" || outcome === "stop") {
+      if (outcome === "timeout") r.fire(12000);
+      else r.radio.stop();
+      assert.ok(signal.aborted);
+    }
+    const allowed = outcome === "ready" || outcome === "local-first";
+    r.radio.sync(station(18, song(0), outcome === "withdrawn" ? [] : ["reply", "intro"]));
+    if (outcome === "ready") r.starts[0].source.onended();
+    await flush();
+    assert.equal(r.decodes.length, allowed ? 1 : 0, outcome);
+    if (allowed) {
+      r.decodes.shift()(speech(2));
+      await flush();
+      assert.ok(r.starts[1].offset < 1);
+      assert.equal(reads, 1);
+    } else assert.ok(signal.aborted);
+    r.radio.stop();
+  }
+});
+
 test("a failed attempt preserves the opening and a resumed decoder renews the tail timer", async () => {
   let requests = 0;
   const timers = new Map();

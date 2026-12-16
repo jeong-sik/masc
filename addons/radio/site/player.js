@@ -369,6 +369,23 @@
 
   function finishHandoff(turn) {
     if (!turn || turn !== continuousVoice) return false;
+    const pending = turn.next;
+    if (pending?.ending && tuned && !awaitingFirstSnapshot && turn.seq === seq) {
+      // The question ended locally before the station certified its answer.
+      // Keep the one download without starting it. Repeated polls or the
+      // source's ended callback must not extend this wait.
+      if (!pending.held) {
+        pending.held = true;
+        if (turn.timer) window.clearTimeout(turn.timer);
+        turn.timer = window.setTimeout(() => {
+          if (turn !== continuousVoice || turn.next !== pending) return;
+          pending.download.controller.abort();
+          releaseTurn(turn);
+          if (onTrackEndedCb) onTrackEndedCb();
+        }, VOICE_FETCH_TIMEOUT_MS);
+      }
+      return true;
+    }
     releaseTurn(turn);
     // A pending handoff belongs to the old poll until the return poll
     // confirms it. Do not publish its card or start a stale recording.
@@ -461,10 +478,19 @@
     const snapshot = { data, received: performance.now(), drift, observedDrift };
     const previous = turn.next;
     const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
+    if (previous?.download && last === turn.id && !previous.after
+        && data.state === "waiting" && !data.playing && previous.data.playing.kind === "voice"
+        && data.ending_voice_id === previous.data.playing.id
+        && Number.isFinite(data.now) && data.now >= previous.data.playing.ends_at) {
+      previous.ending = true;
+      return true;
+    }
     if (previous?.download && last === previous.data.playing.id) {
       // Both voices need fresh confirmation. Either participant can retract.
       if (before !== turn.id) return false;
       previous.after = snapshot;
+      previous.ending = false;
+      if (previous.held) return finishHandoff(turn);
       return true;
     }
     // A short reply may itself have finished during the relay. Both ends
@@ -485,6 +511,7 @@
             window.RadioWeather?.nationalFor(seg) ? null : updateVoiceBuffer(data, seg, snapshot.drift));
     }
     turn.next = snapshot;
+    if (previous?.held) return finishHandoff(turn);
     if (turn.confirm) turn.confirm(true);
     if (!turn.timer) armHandoff(turn);
     return true;

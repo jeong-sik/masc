@@ -5140,6 +5140,12 @@ async function run() {
     return new Promise(resolve => pending.push({
       signal: options.signal,
       fail() { resolve({ ok: false, status: 503 }); },
+      ending(id) {
+        resolve({ ok: true, json: async () => ({
+          channel: { id: "main", name: "Main" }, state: "waiting", show: { title: "Talk", start: 100 },
+          playing: null, ending_voice_id: id, reactions: {},
+        }) });
+      },
       reply(title) {
         resolve({ ok: true, json: async () => ({
           channel: { id: "main", name: "Main" }, state: "live", show: { title: "Talk", start: 100 },
@@ -5214,6 +5220,22 @@ async function run() {
   pending[early + 1].reply("End of break");
   await turn();
   assert.strictEqual(els.get("np-title").textContent, "End of break");
+
+  // The playout clock may close the old item after its airtime expires.
+  // A late response with that marker must not cancel the following voice.
+  const atEnd = pending.length;
+  cue("segment_end");
+  pending[atEnd].ending("End of break");
+  await turn();
+  cue("segment_start");
+  ctx.RadioPlayer.ended({ finishedVoiceId: "End of break" });
+  assert.ok(!pending[atEnd + 1].signal.aborted);
+  pending[atEnd + 2].ending("End of break");
+  await turn();
+  assert.ok(!pending[atEnd + 1].signal.aborted, "ending marker arrived before the reply");
+  pending[atEnd + 1].reply("After the tick");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "After the tick");
 
   // A faster poll does not disqualify an earlier read of the new item
   // if it only saw the old item or missed the server altogether.

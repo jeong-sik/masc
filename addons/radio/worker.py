@@ -1031,6 +1031,17 @@ class RadioWorker:
         # Explicit searches and direct IDs can skip the mixed shortlist.
         self.store.auto_sources(tracks, self.config.recording_access, file_ready=files.ready)
         missing = await files.verify()
+        if compare is not None:
+            lost = missing
+            while lost:
+                more = {row["id"]: row for pool in pools for row in pool.refill(lost)}
+                if not more:
+                    break
+                candidates.update(more)
+                self.store.auto_sources(list(more.values()), self.config.recording_access, file_ready=files.ready)
+                # A replacement may already have been checked as an alternate.
+                lost = (more.keys() & missing) | await files.verify()
+                missing.update(lost)
         # A provider lookup can outlive the caller's place on the roster.
         # Only disclose current recording choices to a current participant.
         station = self.config.station

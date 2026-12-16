@@ -4203,6 +4203,43 @@ frequency = "FM 98.7"
                                         query="하늘 - 먼 바다", compare_with="누리", limit=1)
         self.assertEqual(found["tracks"][0]["id"], self.track["id"])
 
+    async def test_compare_refills_beyond_the_first_local_shortlist(self):
+        self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_youtube=False,
+                                           allow_live_network=False)
+        paths = {}
+        for i in range(5):
+            path = self.root / f"take{i}.mp3"
+            path.write_bytes(b"demo")
+            path.chmod(0o600)
+            tid = "local:" + str(i + 1) * 64
+            paths[tid] = path
+            self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                    artist="너울가", title=f"첫날 {i}", seconds=181)
+        ranked = self.store.matching_tracks("너울가")
+        search = self.worker.search.search
+        ready = asyncio.Event()
+
+        async def lost(query, **kwargs):
+            if query == "너울가":
+                page = await search(query, **kwargs)
+                self.assertEqual(page[0]["id"], ranked[0]["id"])
+                ready.set()
+                return page
+            await ready.wait()
+            # The two shortlisted files and the first replacement have gone away.
+            for row in ranked[:3]:
+                paths[row["id"]].unlink()
+            return await search(query, **kwargs)
+
+        with patch.object(self.worker.search, "search", side_effect=lost) as lookup:
+            async with asyncio.timeout(5):
+                found = await self.call("host-a", "radio_search", channel="main",
+                                        query="너울가", compare_with="먼 바다", limit=1)
+        self.assertEqual(lookup.await_count, 2)
+        self.assertEqual([row["id"] for row in found["tracks"]], [ranked[3]["id"]])
+        self.assertEqual(found["tracks"][0]["auto_sources"], ["local"])
+        self.assertEqual(found["comparison"]["tracks"][0]["id"], self.track["id"])
+
     async def test_compare_refuses_a_relabelled_recording_and_changed_queue(self):
         args = dict(channel="main", query="먼 바다", compare_with="다른 곡", rejected=True)
         original = asyncio.Event()

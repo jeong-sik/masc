@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import islice
 import json
 import logging
 import math
@@ -131,6 +133,15 @@ class ComparisonPool:
 
     candidates: dict[str, dict] | None = None
     uploads: set[str] = field(default_factory=set)
+    file_tail: Iterator[dict] = field(default_factory=lambda: iter(()))
+
+    def refill(self, lost: set[str]) -> list[dict]:
+        """Replace lost files from this query without repeating provider lookups."""
+        if not self.candidates:
+            return []
+        rows = list(islice(self.file_tail, len(self.candidates.keys() & lost)))
+        self.candidates.update((row["id"], row) for row in rows)
+        return rows
 
     def select(self, query: str, page: list[dict], current: dict[str, dict], preferred: set[str] | None,
                missing: set[str], limit: int) -> list[dict]:
@@ -1130,14 +1141,18 @@ class TrackSearcher:
         annotated = annotate(by_id.values())
         if source == "all":
             if comparison is not None:
-                # The other lookup can still grant an alternate to a recording
-                # below this page. Keep service matches and the checked local
-                # shortlist, never unsaved uploads or every file on disk.
-                comparison.candidates = {t["id"]: t for t in annotated if t["id"] not in pending_uploads}
+                # Keep service matches for late grants. Probe further files
+                # only if a shortlisted file disappears during the other lookup.
+                retained = {t["id"]: t for t in annotated if t["id"] not in pending_uploads}
                 for match in matches:
                     if (match["id"] not in pending_uploads
                             and match["source"] not in (TrackSource.LOCAL, TrackSource.VAULT)):
-                        comparison.candidates.setdefault(match["id"], match)
+                        retained.setdefault(match["id"], match)
+                comparison.candidates = retained
+                comparison.file_tail = (
+                    row for row in available
+                    if row["source"] in (TrackSource.LOCAL, TrackSource.VAULT) and row["id"] not in retained
+                )
 
             # Both station policy and recording declarations can change during discovery.
             preferred = prefer_auto(annotated) if prefer_auto else None

@@ -1,6 +1,8 @@
 (** A workspace's read-only view of external traffic. The projection contains
-    routing labels and outcomes only. It is never a source of work or a reason
-    to acknowledge, retry, or fail an external effect. *)
+    routing labels and outcomes. A Keeper's Discord or Slack row may also keep
+    the address of the Keeper's own record of the message ({!chat_source}),
+    never its text. It is never a source of work or a reason to acknowledge,
+    retry, or fail an external effect. *)
 
 type owner = Installation | Keeper of { name : string; principal : string }
 
@@ -36,17 +38,29 @@ type event =
   | Chat of { channel : channel; room : string option; interaction : interaction }
   | Webhook of { installation : string; binding : string; delivery : webhook }
 
+(** Where the message behind a Keeper's Discord or Slack row can be read
+    again; see {!External_activity_chat_source}. *)
+type chat_source = External_activity_chat_source.t =
+  | Attention of { event_id : string }
+  | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
+  | Tool_call of { execution_id : string }
+
 val keeper : string -> owner option
 (** Freeze the active private owner before an asynchronous effect. Missing or
     uncertain principals are omitted, never promoted to installation access. *)
 
 val observe :
   base_path:string -> owner:owner -> key:string -> at:float ->
-  ?receipt_id:string -> ?detail:detail_code -> event -> unit
+  ?receipt_id:string -> ?detail:detail_code -> ?source:chat_source -> event -> unit
 (** Best effort after admission or an actual transport result. The key is
     hashed with its scope and direction, and retries retain the first row.
     [receipt_id] is accepted only on inbound webhook receipts and names the
-    RBAC-protected receipt event ID, never payload bytes or secrets. *)
+    RBAC-protected receipt event ID, never payload bytes or secrets.
+    [source] belongs only on a Keeper's Discord or Slack row of the matching
+    kind: [Attention] for a message or ambient observation, [Reply_span] for
+    a reply and [Tool_call] for a post. Any other source is logged and left
+    out, and the row is still recorded. A source is stored only with a new
+    row, so a retry never rebinds it. *)
 
 type error = Invalid_cursor | Unavailable
 type webhook_visibility = All | Problems | Hidden

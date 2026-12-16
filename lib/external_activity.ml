@@ -10,6 +10,10 @@ type channel =
   | Imessage
 type outcome = Confirmed | Not_sent | Unconfirmed
 type interaction = Message | Ambient | Reply of outcome | Post of outcome
+type chat_source = External_activity_chat_source.t =
+  | Attention of { event_id : string }
+  | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
+  | Tool_call of { execution_id : string }
 type detail_code =
   | Signature_invalid
   | Missing_credential
@@ -158,6 +162,9 @@ let indexes_v3 =
   ^ index "by_scope_hidden" Hidden
   ^ history_indexes ^ "PRAGMA user_version=3;"
 
+(* Renaming and dropping [activity] with foreign keys on would rewrite and
+   then cascade [chat_sources]. A v0 file never has that table: it is made
+   only by a write after the schema reached v3. *)
 let migrate_v0_to_v3 =
   "ALTER TABLE activity RENAME TO activity_v0;\n"
   ^ table_ddl "activity"
@@ -238,6 +245,15 @@ let with_store ~base_path ~write ~missing f =
               else
                 let* () = Sqlite_file.configure_lock_wait db |> Result.map_error (fun _ -> Unavailable) in
                 let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun _ -> Unavailable) in
+                (* A chat source belongs to its activity row and goes with it.
+                   SQLite ignores the pragma when it was built without
+                   foreign keys, so read it back. *)
+                let* () = exec db ~operation:"enforce chat source ownership" "PRAGMA foreign_keys=ON" in
+                let* enforced = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA foreign_keys" in
+                let* () = match Sqlite3.Data.to_int64 enforced with
+                  | Some 1L -> Ok ()
+                  | Some _ | None -> Error (storage_failure ~operation:"enforce chat source ownership"
+                      ~detail:"SQLite foreign keys are not enabled") in
                 ensure_schema db in
             f db))
   with
@@ -254,7 +270,12 @@ let is_webhook_receipt_id value =
     | Some d -> String.equal (Agent_core_sha256.to_hex d) hex
     | None -> false
 
-let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event =
+let source_fits source interaction = match source, interaction with
+  | Attention _, (Message | Ambient) | Reply_span _, Reply _ | Tool_call _, Post _ -> true
+  | Attention _, (Reply _ | Post _) | Reply_span _, (Message | Ambient | Post _)
+  | Tool_call _, (Message | Ambient | Reply _) -> false
+
+let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
   let service, kind, state, label, installation, http, tenant_id = fields event in
   let visibility = scope owner in
   (* Provider event ids can recur in different workspaces. The reader
@@ -270,22 +291,54 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event =
     | _, _ -> None
   in
   let detail_str = Option.map detail_code_to_string detail in
+  (* A source that does not belong to this row is left out with its reason.
+     The row itself is still evidence of the traffic. *)
+  let source = match source with
+    | None -> None
+    | Some source ->
+        let fits = match owner, event with
+          | Keeper _, Chat { channel = Discord _ | Slack _; interaction; room = _ } ->
+              source_fits source interaction
+          | Keeper _, (Chat { channel = Telegram | Imessage; _ } | Webhook _)
+          | Installation, (Chat _ | Webhook _) -> false in
+        if not (External_activity_chat_source.valid source) then
+          (Log.Keeper.warn "external activity chat source left out: empty or unordered identifiers"; None)
+        else if not fits then
+          (Log.Keeper.warn "external activity chat source left out: it does not belong to a %s %s row" service kind;
+           None)
+        else Some source in
   if not valid_scope || key = "" || not (Float.is_finite at) then Error Unavailable
   else
     with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
-      let operation = "record" in
-      statement db ~operation
-        {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,receipt_id,detail,tenant_id)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
-        let* () = bind db st [text event_key; text visibility; Sqlite3.Data.FLOAT at;
-          text service; text kind; text state; optional text label; optional text installation;
-          optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http;
-          optional text receipt_id; optional text detail_str; optional text tenant_id] in
-        Sql.done_ ~error:storage_failure db st ~operation))
+      let record () =
+        let operation = "record" in
+        let* () = statement db ~operation
+          {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,receipt_id,detail,tenant_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
+          let* () = bind db st [text event_key; text visibility; Sqlite3.Data.FLOAT at;
+            text service; text kind; text state; optional text label; optional text installation;
+            optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http;
+            optional text receipt_id; optional text detail_str; optional text tenant_id] in
+          Sql.done_ ~error:storage_failure db st ~operation) in
+        (* A retry keeps the first row, and with it the first row's source. *)
+        match source with
+        | Some source when Sqlite3.changes db = 1 ->
+            let* () = exec db ~operation:"prepare chat sources" External_activity_chat_source.ddl in
+            let operation = "record chat source" in
+            statement db ~operation External_activity_chat_source.insert (fun st ->
+              let* () = bind db st (External_activity_chat_source.bindings ~event_key source) in
+              Sql.done_ ~error:storage_failure db st ~operation)
+        | Some _ | None -> Ok () in
+      let* () = exec db ~operation:"begin record" "BEGIN IMMEDIATE" in
+      match record () with
+      | Ok () -> exec db ~operation:"commit record" "COMMIT"
+      | Error _ as err ->
+          ignore (exec db ~operation:"rollback record" "ROLLBACK" : (unit, error) result);
+          err)
 
-let observe ~base_path ~owner ~key ~at ?receipt_id ?detail event =
+let observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
   let warn () = Log.Keeper.warn "external activity observation unavailable" in
-  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event with
+  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event with
   | Ok () -> ()
   | Error (Unavailable | Invalid_cursor) -> warn ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

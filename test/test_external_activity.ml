@@ -490,6 +490,75 @@ let identity_history () = in_workspace @@ fun base_path _ ->
     (List.sort String.compare (Yojson.Safe.Util.keys row));
   check string "first service label" "addCommentToJiraIssue" (field "remote_name" row)
 
+(* A source is an address of the Keeper's own record, kept in a table of its
+   own. The first write that carries one leaves format 3 rows, cursors,
+   decisions, service names and latest times as they were. *)
+let chat_sources () =
+  in_workspace @@ fun base_path directory ->
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let values query =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+      let rows = ref [] in
+      let rc = Sqlite3.exec db ~cb:(fun row _ -> rows := Array.to_list row :: !rows)
+        ("PRAGMA foreign_keys=ON; " ^ query) in
+      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+      List.rev !rows) in
+  let sources () = values "SELECT kind,event_id,operation_id,first_seq,last_seq,execution_id FROM chat_sources ORDER BY kind" in
+  let has_table () =
+    values "SELECT name FROM sqlite_master WHERE name='chat_sources'" <> [] in
+  let discord interaction = A.Chat { channel = Discord { guild_id = Some "G" }; room = Some "general"; interaction } in
+  let add ?source ?(owner = keeper) key at event = A.observe ~base_path ~owner ~key ~at ?source event in
+  add "older" 2. (chat Message);
+  add "sent" 3. (discord (Reply Confirmed));
+  for i = 1 to 101 do add (Printf.sprintf "page-%d" i) (10. +. float_of_int i) (chat Ambient) done;
+  A.observe_settlement ~base_path ~owner:keeper ~approval_id:"approval" ~tool:"github_get_pr_info"
+    ~asked_at:1. ~at:4. Keeper_chat_events.Answered_approve;
+  ignore (A.observe_gate_identity ~base_path ~owner:keeper ~approval_id:"approval"
+    ~provider_id:"atlassian" ~remote_name:"addCommentToJiraIssue" : bool);
+  let first = read ~base_path ~readers:[keeper] None in
+  let rest = read ~base_path ~readers:[keeper] (next first) in
+  let decisions = A.settlements ~base_path ~readers:[keeper] ~before:None in
+  let services = A.gate_identities ~base_path [keeper, "approval"] in
+  let latest_before = latest ~base_path [keeper] in
+  check bool "reads and source-less writes leave no table" false (has_table ());
+  let attention = A.Attention { event_id = "evt-1" } in
+  add ~source:attention "evt-1" 1. (chat Message);
+  check bool "the first sourced write adds the table" true (has_table ());
+  check (list (list (option string))) "an inbound row keeps its attention item"
+    [[Some "attention"; Some "evt-1"; None; None; None; None]] (sources ());
+  check bool "the newest page is unchanged" true (read ~base_path ~readers:[keeper] None = first);
+  check bool "an older cursor still reads its rows" true
+    (List.length (entries (read ~base_path ~readers:[keeper] (next first))) = List.length (entries rest) + 1);
+  check bool "decisions stay" true (A.settlements ~base_path ~readers:[keeper] ~before:None = decisions);
+  check bool "service names stay" true (A.gate_identities ~base_path [keeper, "approval"] = services);
+  check bool "latest times stay" true (latest ~base_path [keeper] = latest_before);
+  let first_source = sources () in
+  add ~source:(A.Attention { event_id = "evt-other" }) "evt-1" 5. (chat Message);
+  check bool "a retry keeps the first source" true (sources () = first_source);
+  let rows () = List.length (values "SELECT id FROM activity") in
+  let before = rows () in
+  add ~source:attention "wrong-kind" 6. (chat (Reply Confirmed));
+  add ~source:attention "telegram" 6. (A.Chat { channel = Telegram; room = None; interaction = Message });
+  add ~source:(A.Attention { event_id = "" }) "empty" 6. (chat Message);
+  add ~source:(A.Reply_span { operation_id = "op"; first_seq = 4; last_seq = 3 }) "backwards" 6. (discord (Reply Confirmed));
+  add ~owner:Installation ~source:attention "public" 6. (webhook Received);
+  check int "a source that does not fit is left out, never its row" (before + 5) (rows ());
+  check bool "and nothing points at those rows" true (sources () = first_source);
+  (* The row and its source commit together or not at all. *)
+  ignore (values "ALTER TABLE chat_sources RENAME TO chat_sources_kept; CREATE TABLE chat_sources (x TEXT)");
+  add ~source:attention "rolled-back" 6. (chat Message);
+  check int "a failed source write takes its row back" (before + 5) (rows ());
+  ignore (values "DROP TABLE chat_sources; ALTER TABLE chat_sources_kept RENAME TO chat_sources");
+  add ~source:(A.Reply_span { operation_id = "op"; first_seq = 3; last_seq = 9 }) "reply" 7. (discord (Reply Confirmed));
+  add ~source:(A.Tool_call { execution_id = "call-1" }) "post" 8. (discord (Post Not_sent));
+  check (list (list (option string))) "replies and posts keep their own address"
+    [[Some "attention"; Some "evt-1"; None; None; None; None];
+     [Some "reply_span"; None; Some "op"; Some "3"; Some "9"; None];
+     [Some "tool_call"; None; None; None; None; Some "call-1"]] (sources ());
+  ignore (values "DELETE FROM activity WHERE id IN (SELECT activity_id FROM chat_sources WHERE kind='tool_call')");
+  check int "a source goes with its row" 2 (List.length (sources ()))
+
 let () =
   run "external activity" [
     "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
@@ -507,4 +576,5 @@ let () =
                  test_case "workspace cursor" `Quick workspace_cursor;
                  test_case "overlapping time windows" `Quick interleaved;
                  test_case "private cursor" `Quick continuation;
-                 test_case "webhook diagnostics and v0 migration" `Quick webhook_diagnostics_and_v0_migration]]
+                 test_case "webhook diagnostics and v0 migration" `Quick webhook_diagnostics_and_v0_migration;
+                 test_case "chat sources beside format 3" `Quick chat_sources]]

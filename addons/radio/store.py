@@ -2020,11 +2020,13 @@ class RadioStore:
         A segment admitted earlier can start later, and the wall clock can step
         back. Only `start_seq` orders starts.
         """
-        # Asked every tick while a break is open: read the starts since then, not the channel's history.
+        # Asked every tick while a break is open: read the starts since then, not the station's history.
+        # SQLite seeks to the first lower bound it meets, so the one from the segment comes first;
+        # `start_seq>0` only admits the partial index.
         rows = self.db.execute(
             """SELECT s.kind, s.speaker, s.ends_at, p.category, p.purpose
                  FROM segments s INDEXED BY idx_segments_start_seq LEFT JOIN station_plays p ON p.segment_id=s.id
-                WHERE s.start_seq>0 AND s.start_seq>(SELECT start_seq FROM segments WHERE id=?) AND s.channel=?
+                WHERE s.start_seq>(SELECT start_seq FROM segments WHERE id=?) AND s.start_seq>0 AND s.channel=?
                 ORDER BY s.start_seq""", (segment_id, slug(channel, "channel")),
         ).fetchall()
         return tuple(AiredSegment(SegmentKind(r["kind"]), r["speaker"], r["ends_at"], r["category"], r["purpose"])

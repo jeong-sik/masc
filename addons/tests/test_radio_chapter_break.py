@@ -386,6 +386,22 @@ class PlayoutHistoryTest(unittest.TestCase):
             AiredSegment(SPOT, "station", now - 50, "ad", "transition"), AiredSegment(SPOT, "station", now - 80, None, None),
         ))
 
+    def test_the_starts_after_a_piece_are_read_without_the_nights_before_it(self):
+        store = RadioStore(self.root)
+        self.addCleanup(store.close)
+        now = kst(DAY, 0)
+        with store.transaction():
+            for n in range(2000):
+                seg = store.enqueue_segment(channel="main", kind=SPOT, duration=1, speaker="station", title="x",
+                                            audio_file="x.mp3", now=now + n)
+                present(store.start_segment(seg["id"], now + n))
+                store.finish_segment(seg["id"], now=now + n + 1)
+        steps = []
+        store.db.set_progress_handler(lambda: steps.append(1), 100)
+        self.assertEqual(store.aired_after("main", seg["id"]), ())
+        store.db.set_progress_handler(None, 0)
+        self.assertLess(len(steps), 5)
+
     def test_an_earlier_database_gains_the_purpose_and_keeps_its_signals_as_transitions(self):
         store = RadioStore(self.root)
         now = kst(DAY, 0)

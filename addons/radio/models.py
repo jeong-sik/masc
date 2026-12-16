@@ -967,8 +967,6 @@ class StationConfig:
     # Seconds a finished guest reply keeps automatic songs and station originals off the air
     # while the presenter is away. 0 waits for the presenter without a limit.
     panel_pickup_hold_seconds: int = 0
-    # Body airtime a reading programme reads before one song (RFC #59600 §2.1).
-    reading_block_seconds: int = 900
     reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
@@ -1396,7 +1394,7 @@ class StationConfig:
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
-            "idle_spot_delay_seconds", "notice_repeat_seconds", "reading_block_seconds", "request_hold_seconds",
+            "idle_spot_delay_seconds", "notice_repeat_seconds", "request_hold_seconds",
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
@@ -1467,8 +1465,6 @@ class StationConfig:
         request_hold = _strict_int(
             st.get("request_hold_seconds", 0), "request_hold_seconds", minimum=0, maximum=3600,
         )
-        reading_block = _strict_int(st.get("reading_block_seconds", 900), "reading_block_seconds",
-                                    minimum=60, maximum=3600)
         reading_after_silence = _strict_int(st.get("reading_after_silence_seconds", READING_AFTER_SILENCE_SECONDS),
                                             "reading_after_silence_seconds", minimum=60, maximum=3600)
         panel_timeout = _strict_int(
@@ -1649,7 +1645,7 @@ class StationConfig:
             panel_start_seconds=panel_start,
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             panel_pickup_hold_seconds=pickup_hold,
-            notice_repeat_seconds=notice_repeat, reading_block_seconds=reading_block,
+            notice_repeat_seconds=notice_repeat,
             request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,

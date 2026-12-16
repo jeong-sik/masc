@@ -32,7 +32,7 @@ import stat
 import time
 
 from protocol import webhook_event_id
-from reading_clock import BlockBody, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
+from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
 from models import (
     APPLE_SONG_RE,
@@ -2003,7 +2003,7 @@ class RadioStore:
         ).fetchone()
         return row[0]
 
-    def reading_block(self, channel: str, programme: str, after: str | None) -> tuple[BlockBody, ...]:
+    def reading_block(self, channel: str, programme: str, after: str | None) -> tuple[ReadingPlay, ...]:
         """This programme's body plays since its last song, since anyone but the station
         last aired something, and since segment `after`, oldest first.
 
@@ -2012,7 +2012,7 @@ class RadioStore:
         """
         cid = slug(channel, "channel")
         rows = self.db.execute(
-            """SELECT rp.*, s.duration, s.programme_key, s.rowid AS seq
+            """SELECT rp.*, s.programme_key, s.rowid AS seq
                  FROM reading_plays rp JOIN segments s ON s.id = rp.segment_id
                 WHERE rp.channel = ? AND rp.role = ? ORDER BY rp.rowid DESC""",
             (cid, ReadingRole.BODY.value),
@@ -2034,8 +2034,7 @@ class RadioStore:
         if after is not None:
             row = self.db.execute("SELECT rowid FROM segments WHERE id = ?", (after,)).fetchone()
             marks = max(marks, row[0] if row else 0)
-        return tuple(BlockBody(self._reading_row(r), float(r["duration"]))
-                     for r in reversed(bodies) if r["seq"] > marks)
+        return tuple(self._reading_row(r) for r in reversed(bodies) if r["seq"] > marks)
 
     def hosted_tracks(self, channel: str, since: float, now: float) -> list[dict]:
         """Songs a presenter played to the end on this channel since `since`, least recently aired first.

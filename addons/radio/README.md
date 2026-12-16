@@ -855,16 +855,20 @@ null `host`. Booking or accepting that slot is refused, and listeners cannot
 send requests during it. A booking made before the slot became a reading no
 longer applies, even if the title and hours stayed the same.
 
-With books in `readings.json`, the reading programme reads them in list order.
-Each unit opens with the book's introduction, or its resume line after anything
-else aired, then reads one piece. A unit starts only if it ends before the
+With books in `readings.json`, the reading programme reads them in list order,
+chapter by chapter. A book opens with its introduction and its first chapter's
+opening line. Every later chapter opens with its own opening line. A piece
+inside a chapter follows the piece before it directly; after anything else
+aired, the book's resume line comes first. A piece cut off is read again
+without a preface when nothing else aired after it. A unit is these prefaces and one piece. A unit starts only if it ends before the
 programme and before any hourly ad or campaign that would air on its way; an ad
 resting since its last airing does not hold it back. Short station notices fill
 the rest. Between pieces the station airs no excerpt music and no weather.
 The bookmark follows what aired. A piece that finished, or that the operator
 skipped, is read. A piece cut by the end of the programme, a pause, a stop, a
-restart or its book leaving the list is read again, and so is an introduction
-or resume line cut the same way. A removed book stops at once, and so does the
+restart or its book leaving the list is read again, and so is an introduction,
+opening or resume line cut the same way. After the introduction, only the cut
+opening line is said again. A removed book stops at once, and so does the
 piece on air when the list file is removed or cannot be read. A piece whose
 audio fails twice in a row on air is passed. A new edition (other pieces or
 another order) starts that book again. Without a valid list the programme airs
@@ -873,9 +877,8 @@ listed recording has lost its playback copy, the piece waits and the worker
 reads the list again, which restores the copy from its master or refuses the
 book. The weekly audio cleanup keeps the playback copies of listed books.
 
-A block of pieces ends once the pieces that finished add up to
-`reading_block_seconds` (under `[station]`, default 900) or a book ends. Then
-the station plays one song: of the songs a presenter played to the end on that
+A block ends with the last piece of a chapter, which includes a book's last
+piece. A piece passed after failing twice counts as read. Then the station plays one song: of the songs a presenter played to the end on that
 channel in the last seven days, the one aired least recently. A song a script
 has reserved, or one blocked by either repeat rule, is left out.
 While the block's last piece airs, the station records one line, "책을 잠시 덮고
@@ -889,8 +892,8 @@ by at least a second is skipped. A fractional overrun at a programme change
 is cut at the scheduled time. If the service restarts during the introduction,
 the same recording can follow it. If the introduction was interrupted,
 its deadline passed during the restart, or the recording can no longer be
-confirmed, the station returns to the book. After a song it plays the resume
-line. On restart the block counts from the programme's last song.
+confirmed, the station returns to the book. After a song it opens the next
+chapter, or the next book with its introduction. On restart the block counts from the programme's last song.
 
 A presenter's programme can read from the same list after a quiet period.
 Set `reading_after_silence_seconds` under `[station]` to 60–3,600 seconds

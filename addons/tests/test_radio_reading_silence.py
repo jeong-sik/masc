@@ -2,7 +2,7 @@
 
 Nobody but the station airs anything for `reading_after_silence_seconds`: the
 station reads from the approved list. The presenter's next item takes over at
-the end of the piece on air, or at once when the block's song is playing.
+the end of the piece on air, or at once when the chapter's song is playing.
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ from voice import _atomic_write_mp3  # noqa: E402
 YEAR = 2026
 DAY = 15
 QUIET = 300
-BLOCK = 60
 INTRO = 8.0
 OPEN = kst(DAY, 18)
 BACK = "다시 돌아왔습니다."
@@ -58,10 +57,7 @@ class GatedVoice:
 class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.station = Station(self, None, OPEN)
-        path = self.station.data_dir / "station.toml"
-        path.write_text(path.read_text().replace("[station]\n", f"[station]\nreading_block_seconds = {BLOCK}\n", 1))
-        st = self.station.config.station
-        self.assertEqual((st.reading_after_silence_seconds, st.reading_block_seconds), (QUIET, BLOCK))
+        self.assertEqual(self.station.config.station.reading_after_silence_seconds, QUIET)
         self.voice = GatedVoice(self.station.store.audio_dir)
         self.station.air.voice = self.voice
         self.measurements: dict[str, float] = {}
@@ -79,9 +75,12 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         row = {
             "id": book_id, "title": book_id.title(), "author": "Hyeon Jin-geon", "author_died": 1943,
             "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
-            "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
+            # A one-second introduction and a four-second opening line: a book opens in five seconds.
+            "intro": self.recording(f"{book_id} intro", 1), "resume": self.recording(f"{book_id} resume", 4),
             "pieces": [self.recording(text, seconds) for text, seconds in pieces],
-            "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter", 4)}],
+            # Each piece is a chapter, so A closes the first block.
+            "chapters": [{"start": i, "opening": self.recording(f"{book_id} chapter {i + 1}", 4)}
+                         for i in range(len(pieces))],
         }
         return load_readings_document({"version": 2, "books": [row]}, self.station.data_dir,
                                       self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
@@ -120,7 +119,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.at(OPEN))
         self.assertIsNone(await self.at(OPEN + QUIET - 1))
         self.assertEqual(self.text(await self.at(OPEN + QUIET)), "unsu intro")
-        self.assertEqual(self.text(await self.next()), "A")
+        self.assertEqual([self.text(await self.next()) for _ in range(2)], ["unsu chapter 1", "A"])
 
     async def test_the_quiet_minutes_count_from_the_presenters_last_words(self):
         await self.at(OPEN + 180)
@@ -174,7 +173,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         signoff = await self._guest_signoff(f"panel_pickup_hold_seconds = {limit}")
         self.assertIsNone(await self.at(signoff + limit - 1))
         self.assertEqual(self.text(await self.at(signoff + limit)), "unsu intro")
-        self.assertEqual(self.text(await self.next()), "A")
+        self.assertEqual([self.text(await self.next()) for _ in range(2)], ["unsu chapter 1", "A"])
         await self.next()
         self.assertEqual((await self.next())["track_id"], "songaaaaaa1")
 
@@ -186,8 +185,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.at(OPEN + QUIET))
 
     async def test_the_presenter_takes_over_at_the_end_of_the_piece(self):
-        await self.at(OPEN + QUIET)
-        piece = await self.next()
+        piece = await self.first_piece()
         self.assertEqual(piece["text"], "A")
         await self.at(piece["started_at"] + 10)
         await self.speak()
@@ -197,17 +195,22 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((voice["speaker"], voice["text"]), ("host-a", BACK))
         play = present(self.station.store.reading_play(piece["id"]))
         self.assertIs(play.end, ReadingEnd.FINISHED)
-        # The presenter ended the block: five quiet minutes later a new one opens with the next piece.
+        # The presenter ended the block: five quiet minutes later the next chapter opens.
         self.assertEqual(self.station.store.reading_block("main", present(voice["programme_key"]), None), ())
         self.assertIsNone(await self.at(voice["ends_at"] + QUIET - 1))
         self.assertEqual([self.text(await self.at(voice["ends_at"] + QUIET)), self.text(await self.next())],
-                         ["unsu resume", "B"])
+                         ["unsu chapter 2", "B"])
+
+    async def first_piece(self) -> dict:
+        """After five quiet minutes: the introduction, the first chapter's opening line, then A."""
+        await self.at(OPEN + QUIET)
+        await self.next()
+        return await self.next()
 
     async def song(self) -> dict:
         """After piece A the block's introduction and song. Returns the playing song."""
         self.presenter_song()
-        await self.at(OPEN + QUIET)
-        self.assertEqual(self.text(await self.next()), "A")
+        self.assertEqual(self.text(await self.first_piece()), "A")
         intro = await self.next()
         self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"), intro["text"])
         return intro
@@ -236,13 +239,12 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((current["id"], current["started_at"]), (bulletin["id"], now))
         self.assertEqual(present(self.station.store.get_segment(song["id"]))["status"], SegmentStatus.SKIPPED)
         self.assertIsNone(await self.at(current["ends_at"] + QUIET - 0.01))
-        self.assertEqual(self.text(await self.at(current["ends_at"] + QUIET)), "unsu resume")
+        self.assertEqual(self.text(await self.at(current["ends_at"] + QUIET)), "unsu chapter 2")
 
     async def test_live_news_does_not_cut_a_piece_or_a_presenter_song(self):
         self.enable_newsroom()
         self.presenter_song()
-        await self.at(OPEN + QUIET)
-        piece = await self.next()
+        piece = await self.first_piece()
         await self.bulletin()
         self.assertEqual(present(self.station.store.current_segment("main"))["id"], piece["id"])
         self.assertEqual((await self.next())["speaker"], "news-ed")

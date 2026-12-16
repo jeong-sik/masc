@@ -45,7 +45,8 @@ class ReadingHandoverTest(unittest.IsolatedAsyncioTestCase):
         self.station.air.readings = load_readings_document({"version": 2, "books": [{
             "id": book_id, "title": book_id.title(), "author": "Hyeon Jin-geon", "author_died": 1943,
             "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
-            "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
+            # A one-second introduction and a four-second opening line: a book opens in five seconds.
+            "intro": self.recording(f"{book_id} intro", 1), "resume": self.recording(f"{book_id} resume", 4),
             "pieces": [self.recording(piece, seconds)],
             "chapters": [{"start": 0, "opening": self.recording(f"{book_id} chapter", 4)}],
         } for book_id, piece, seconds in (("unsu", "A", 60), ("kaeul", "B", 70))]},
@@ -98,8 +99,9 @@ class ReadingHandoverTest(unittest.IsolatedAsyncioTestCase):
         return handover
 
     async def read_two_books(self):
-        aired = [await self.at(kst(DAY, 0) + offset) for offset in (0, 5, 65, 70)]
-        self.assertEqual([seg and seg["text"] for seg in aired], ["unsu intro", "A", "kaeul intro", "B"])
+        aired = [await self.at(kst(DAY, 0) + offset) for offset in (0, 1, 5, 65, 66, 70)]
+        self.assertEqual([seg and seg["text"] for seg in aired],
+                         ["unsu intro", "unsu chapter", "A", "kaeul intro", "kaeul chapter", "B"])
         self.station.air.readings = None
         self.assertIsNone(await self.at(kst(DAY, 0, 30)))
 
@@ -151,8 +153,8 @@ class ReadingHandoverTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(present(await self.shift_start())["last_track"], "Final excerpt")
 
     async def test_a_reading_slot_that_read_nothing_tonight_hands_over_nothing(self):
-        self.assertEqual([(await self.at(kst(DAY - 1, 0) + offset) or {}).get("text") for offset in (0, 5)],
-                         ["unsu intro", "A"])
+        self.assertEqual([(await self.at(kst(DAY - 1, 0) + offset) or {}).get("text") for offset in (0, 1, 5)],
+                         ["unsu intro", "unsu chapter", "A"])
         self.station.air.readings = None
         self.assertIsNone(await self.at(kst(DAY - 1, 0, 30)))
         self.evening()

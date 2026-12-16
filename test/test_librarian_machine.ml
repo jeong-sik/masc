@@ -2381,19 +2381,59 @@ let restart place value ~observed = Machine.restart_reading place value ~at:400.
    writer's last position while the operator is looking at the stop. *)
 let test_adoption_history () =
   let exercise refused replace =
-    let place, first = asking_place () in
+    let place = started_place () in
     Fun.protect ~finally:(fun () ->
       Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
     @@ fun () ->
+    let module Chat = Masc.Keeper_chat_store in
+    let module Units = Masc.Librarian_question_units in
+    let base_dir = place.turns_dir in
+    let stores : Masc.Librarian_unit_content.stores =
+      { session_dir = (fun ~session:_ -> base_dir); base_path = base_dir; keeper_name = keeper_id }
+    in
+    let chat from content =
+      let speaker : Chat.speaker =
+        { speaker_id = Some "owner"; speaker_name = Some "Owner"; speaker_authority = Owner }
+      in
+      Chat.append_user_message ~base_dir ~keeper_name:keeper_id ~content ~speaker ();
+      let until = (Unix.stat (Chat.chat_path ~base_dir ~keeper_name:keeper_id)).st_size in
+      close_turn place ~from ~until;
+      until
+    in
+    let read machine =
+      let store = open_store machine in
+      let from = Store.tail store in
+      let lane =
+        match machine.state with
+        | Asking { asking; _ } -> asking.lane.value.question
+        | _ -> fail "no reading ask after adoption"
+      in
+      let rows =
+        match Units.units ~turns_path:(turns_path place) ~width:All from with
+        | Ok range -> range
+        | Error _ -> fail "expected unread turns"
+      in
+      let { Units.units; reach; trace; offered } =
+        match Units.contents stores ~width:All rows with
+        | Ok content -> content
+        | Error _ -> fail "the stored messages must be readable"
+      in
+      match Masc.Librarian_question.make ~lane ~from ~shows:(With_memory (Store.memory store))
+              ~reach ~trace ~offered units with
+      | Made { question; _ } -> question
+      | Nothing_readable _ -> fail "the chat must produce a question"
+    in
+    let boundary = chat 0 "first" in
+    let first = booted ~lane:(declared [ fast ]) place ~at:100.0 in
     let path = log_path place in
     let initial = file_bytes path in
-    let first_question = question place first in
-    close_turn place ~from:64 ~until:128;
+    let first_question = read first in
+    ignore (chat boundary "second!" : int);
     let second =
       Machine.decide place first ~at:300.0
         (ended first 1 (answered ~working_state:(Set "after first") first_question []))
     in
-    let next = question place second in
+    let next = read second in
     check bool "two distinct heads" true (next.reach.line > first_question.reach.line);
     let parked =
       if refused then (
@@ -2442,8 +2482,60 @@ let test_adoption_history () =
       (question place recovered).reach.line;
     check (list string) "only the exact predecessor can retain a verdict"
       (if same then prior else [ "W1" ]) (alarms_of recovered);
+    let fresh = read recovered in
+    (match replace with
+     | `Keep | `Same_size ->
+       check bool "unchanged input rows" true (fresh.reach = next.reach);
+       check bool "same snapshot" true (fresh.basis = next.basis);
+       check string "same content digest" next.id.back fresh.id.back;
+       check bool "only a different working state changes the front" same
+         (String.equal next.id.front fresh.id.front)
+     | `Missing | `Broken | `Earlier -> ());
     check int "only current size facts" (if same && refused then 1 else 0)
-      (facts_held recovered With_memory)
+      (List.length (Masc.Librarian_bottom.known recovered.bottom With_memory next.id));
+    let asking =
+      match Machine.fiber_change ~before:stopped ~after:recovered with
+      | Start ({ asked = Read (Read_range All); _ } as asking) -> asking
+      | _ -> fail "adoption must start a new full read of this fixture"
+    in
+    let calls id keys =
+      let known = Masc.Librarian_bottom.known asking.bottom With_memory id in
+      Masc.Librarian_bottom_laws.call_list Lane.equal_slot_key known keys
+      |> List.map (fun (k : Lane.slot_key) -> k.id)
+    in
+    check (list string) "only a matching row can suppress a call"
+      (if same && refused then [] else [ fast.id ]) (calls next.id asking.lane.value.cli);
+    check (list string) "the regenerated question uses the adopted row"
+      (if same && refused then [] else [ fast.id ]) (calls fresh.id asking.lane.value.cli);
+    check (list string) "a changed window is a different key" [ fast.id ]
+      (calls next.id [ { fast with window = fast.window + 1 } ]);
+    if same && refused then (
+      let chat_path = Chat.chat_path ~base_dir ~keeper_name:keeper_id in
+      let body = file_bytes chat_path in
+      (* The punctuation in the second message changes, leaving both
+         byte boundaries and the adopted snapshot unchanged. *)
+      write_file chat_path (String.map (function '!' -> '?' | c -> c) body);
+      let revised = read recovered in
+      check bool "the same byte range" true (revised.reach = fresh.reach);
+      check string "the same memory" fresh.id.front revised.id.front;
+      check bool "different message content" false (String.equal fresh.id.back revised.id.back);
+      check (list string) "a new message cannot inherit a size fact" [ fast.id ]
+        (calls revised.id asking.lane.value.cli));
+    let committed = file_bytes path, file_bytes (snapshot_path place) in
+    let another = Machine.Ticket.issue ~after:(Machine.Ticket.number asking.ask - 1) in
+    let late ask =
+      let result : Machine.ended =
+        Read_ended { asked = Read_range All; result = answered next [ Add (stated owner) ] }
+      in
+      let held = Machine.decide place recovered ~at:321.0 (Ask_ended { ask; result }) in
+      check (pair string string) "the new position is untouched" committed
+        (file_bytes path, file_bytes (snapshot_path place));
+      match Machine.fiber_change ~before:recovered ~after:held with
+      | Keep -> ()
+      | _ -> fail "a stale completion consumed the adopted read"
+    in
+    late (ticket second 2);
+    late another
   in
   List.iter (exercise false) [ `Earlier; `Same_size; `Broken; `Missing; `Keep ];
   List.iter (exercise true) [ `Earlier; `Same_size; `Broken; `Missing; `Keep ]

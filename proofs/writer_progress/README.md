@@ -27,6 +27,27 @@ Rocq.
 | Read-window marking, archive coverage and non-blocking turns | [WriterObservationLaws](../writer_observation/WriterObservationLaws.v) | [observation](../../lib/keeper/keeper_memory_observation.ml), [archive](../../lib/librarian/librarian_archive.ml), [inventory](../../lib/workspace_memory/workspace_memory_inventory.ml), [covered point](../../lib/keeper/keeper_covered_point.ml), [request start](../../lib/keeper/keeper_request_start.ml), [turn driver](../../lib/keeper/keeper_turn_driver_try_provider.ml) |
 | Alarms (E1–E5, W1–W3), pulse, completion, lane redirects, head history and composition | [WriterProgressLaws](WriterProgressLaws.v) + [Composition](Composition.v) | [level](../../lib/librarian/librarian_level.ml), [machine](../../lib/librarian/librarian_machine.ml), [writer](../../lib/librarian/librarian_writer.ml), [pending molt lattice](../../lib/librarian/pending_molt_lattice.ml) |
 
+## From adoption to the next read
+
+`AdoptedRead.withheld_identity` follows a stopped writer through
+[`Librarian_store.adopt`](../../lib/librarian/librarian_store.ml),
+[`Librarian_machine.adopt`](../../lib/librarian/librarian_machine.ml)
+and the read selected by `fiber_change`. The snapshot digest must match
+the operator's observation and the post-sync sample. The journal tip
+has a separate identity given by its end offset and last row digest.
+A replacement of the same length can require a fresh read.
+
+The theorem concerns the keys passed to [`Librarian_ask.to_call`](../../lib/librarian/librarian_ask.ml)
+on each side of the lane, before filtering resolved targets by id.
+It assumes faithful equality checks and the supplied storage outcomes.
+The read must be selected immediately on adoption and reach a `Made`
+question with Memory. The generated question id is an input. Earlier
+failures, `Nothing_readable`, solo reads and reads following a higher-priority
+room request are outside this claim. The call list does not guarantee
+a provider call or a successful answer.
+`AdoptedRead.previous_answer_late` assumes the new ticket differs from
+a previous ticket, independently of the displayed number.
+
 ## Safety and progress
 
 | Decision area | Checked claims |

@@ -2229,3 +2229,187 @@ Theorem replay_with_one_call :
     P.Resting None true false false).
 Proof. cbn; auto. Qed.
 End BottomAlarm.
+
+(** Adopting a snapshot while stopped. There are two independent
+    identities. The operator names the snapshot digest. Reusing any
+    prior judgement also needs the end offset and digest of the last
+    journal row. We project readable rows to those two fields only. *)
+Module AdoptedRead.
+Module Opening := R.Opening.
+Record sample (Hash : Type) := Sample
+  { reason : Opening.stop
+  ; wanted : Hash; actual : Hash; decoded : bool
+  ; synced : bool; checked : option Hash
+  ; journal : Opening.evidence (R.image Hash) (R.image Hash)
+  ; appended : bool }.
+Arguments Sample {Hash} _ _ _ _ _ _ _ _.
+
+Section Open.
+Context {Hash : Type}.
+Variable same : Hash -> Hash -> bool.
+Hypothesis exact : forall x y, same x y = true <-> x = y.
+
+Definition sealed (s : sample Hash) :=
+  match Opening.inspect same (wanted s) (actual s)
+      (fun _ => if decoded s then Some tt else None) with
+  | Opening.Checked _ =>
+    R.Snapshot.confirm same (wanted s) (synced s) (checked s)
+  | _ => false
+  end.
+
+(** [appended] includes preparation and the compare-and-append
+    result. A damaged row can authorise a fresh start but does not
+    supply a decodable predecessor. *)
+Definition keep (s : sample Hash) stopped :=
+  match Opening.attempt (Some (reason s)) (sealed s) (journal s) with
+  | Opening.No_write => None
+  | Opening.From_start _ => if appended s then Some false else None
+  | Opening.Continue previous =>
+    if appended s then Some (P.Head.retain (R.matches same) stopped (Some previous))
+    else None
+  end.
+
+Definition confirmed (s : sample Hash) :=
+  (reason s = Opening.Diverged \/ reason s = Opening.Lost) /\
+  actual s = wanted s /\ decoded s = true /\ synced s = true /\
+  checked s = Some (wanted s) /\ appended s = true.
+
+Lemma sealed_iff s :
+  sealed s = true <->
+  actual s = wanted s /\ decoded s = true /\ synced s = true /\
+  checked s = Some (wanted s).
+Proof.
+  unfold sealed, Opening.inspect.
+  rewrite <- (exact (actual s) (wanted s)).
+  pose proof (R.Snapshot.current_only same exact (wanted s) (synced s) (checked s)).
+  destruct (same _ _), (decoded s); cbn; intuition congruence.
+Qed.
+
+Theorem keep_iff s stopped :
+  keep s stopped = Some true <->
+  confirmed s /\
+  exists tip, stopped = Some tip /\ journal s = Opening.Readable tip.
+Proof.
+  unfold keep, confirmed, Opening.attempt.
+  rewrite <- (Opening.only_two_stops (reason s)).
+  pose proof (sealed_iff s) as F.
+  destruct (Opening.permitted (reason s)), (sealed s);
+    cbn; try (split; [discriminate|intuition congruence]).
+  destruct (journal s) as [|bad|last|]; cbn [Opening.adopt]; destruct (appended s);
+    try (split; [discriminate|intros [_ [? [_ J]]]; discriminate]);
+    try (split; [discriminate|intuition congruence]).
+  assert (I : forall b, Some b = Some true <-> b = true) by (intros; intuition congruence).
+  rewrite I, (P.Head.retains_exactly (R.matches same) (R.matches_iff same exact)).
+  split.
+  - intros [tip [T U]]. inversion U; subst. split; [tauto|eauto].
+  - intros [_ [tip [T U]]]. inversion U; subst. eauto.
+Qed.
+
+Section Reading.
+Context {Ticket Question Key Fact : Type}.
+Variable ticket : Ticket -> Ticket -> bool.
+Variable question : Question -> Question -> bool.
+Variable key : Key -> Key -> bool.
+Hypothesis key_ok : forall k k', key k k' = true <-> k = k'.
+Variable cache : @B.memory Key Fact Question.
+
+(** When next_ask selects a read, the asking record carries the
+    post-adoption cache. The stopped writer has no live ticket.
+    This is the read projection. [None] includes the cases where
+    the scheduler chooses a room request or no question.
+    A Start is the requested action, not a worker completion. *)
+Definition dispatch s stopped (next : option Ticket) :=
+  let request :=
+    match keep s stopped, next with
+    | Some reuse, Some id => Some (id, if reuse then cache else B.empty)
+    | _, _ => None
+    end in
+  Q.follow (fun a b => ticket (fst a) (fst b)) None request.
+
+Definition calls s stopped next q keys :=
+  match dispatch s stopped next with
+  | Q.Start (id, memory) =>
+    Some (id, B.call_list key (B.known question memory B.With_memory q) keys)
+  | _ => None
+  end.
+
+Theorem withheld_iff s stopped next q keys k :
+  In k keys ->
+  (exists id walk, calls s stopped next q keys = Some (id,walk) /\ ~ In k walk) <->
+  (exists id, next = Some id) /\ confirmed s /\
+  (exists tip, stopped = Some tip /\ journal s = Opening.Readable tip) /\
+  exists f, In (k,f) (B.known question cache B.With_memory q).
+Proof.
+  intros K.
+  assert (M : forall facts : @B.facts Key Fact,
+    ~ In k (B.call_list key facts keys) <-> exists f, In (k,f) facts).
+  { intros facts. rewrite B.call_exact.
+    destruct (B.find_fact key k facts) as [f|] eqn:F.
+    - split; [intros _; exists f; now apply (B.find_fact_source key key_ok)|intros _ [_ H]; discriminate].
+    - rewrite (B.absent_iff key key_ok) in F. firstorder congruence. }
+  assert (bridge : (confirmed s /\
+      (exists tip, stopped = Some tip /\ journal s = Opening.Readable tip) /\
+      exists f, In (k,f) (B.known question cache B.With_memory q)) <->
+    keep s stopped = Some true /\
+      exists f, In (k,f) (B.known question cache B.With_memory q)).
+  { rewrite keep_iff. tauto. }
+  rewrite bridge.
+  unfold calls, dispatch. destruct (keep s stopped) as [[|]|], next as [id|];
+    cbn [Q.follow]; try (split; [intros [? [? [E _]]]; discriminate|
+      intros [[? E] [H _]]; discriminate]).
+  - split.
+    + intros [i [walk [E N]]]. inversion E; subst. apply M in N. eauto.
+    + intros [_ [_ F]]. eexists; eexists. split; [reflexivity|]. now apply M.
+  - split; [|intuition congruence].
+    intros [i [walk [E N]]]. inversion E; subst. apply M in N.
+    rewrite B.cleared in N. destruct N as [? []].
+Qed.
+
+Theorem withheld_identity s stopped next q keys k :
+  (forall a b, question a b = true <-> a = b) -> In k keys ->
+  (exists id walk, calls s stopped next q keys = Some (id,walk) /\ ~ In k walk) <->
+  (exists id, next = Some id) /\ confirmed s /\
+  (exists tip, stopped = Some tip /\ journal s = Opening.Readable tip) /\
+  exists facts f, B.with_memory cache = Some (q,facts) /\ In (k,f) facts.
+Proof.
+  intros same_question member. rewrite (withheld_iff _ _ _ _ _ _ member).
+  assert (C : (exists f, In (k,f) (B.known question cache B.With_memory q)) <->
+    exists facts f, B.with_memory cache = Some (q,facts) /\ In (k,f) facts).
+  { unfold B.known. cbn [B.held].
+    destruct (B.with_memory cache) as [[other facts]|].
+    - destruct (question other q) eqn:E.
+      + apply same_question in E. subst. split.
+        * intros [f F]. eauto.
+        * intros [fs [f [H F]]]. inversion H; subst. eauto.
+      + split; [intros [? []]|]. intros [? [? [H _]]]. inversion H; subst.
+        rewrite (proj2 (same_question _ _) eq_refl) in E. discriminate.
+    - split; [intros [? []]|intros [? [? [H _]]]; discriminate]. }
+  now rewrite C.
+Qed.
+
+Theorem previous_answer_late s stopped next q keys id walk old valid :
+  (forall a b, ticket a b = true <-> a = b) ->
+  calls s stopped next q keys = Some (id,walk) ->
+  next <> Some old -> Q.Envelope.route ticket id old valid = Q.Envelope.Late.
+Proof.
+  intros eq_ticket H N. rewrite (Q.Envelope.ignore_old ticket eq_ticket).
+  unfold calls, dispatch in H.
+  destruct (keep s stopped) as [retain|], next; cbn [Q.follow] in H;
+    try discriminate. congruence.
+Qed.
+End Reading.
+End Open.
+
+Definition sample_at (j : Opening.evidence (R.image nat) (R.image nat)) :=
+  Sample Opening.Diverged 9 9 true true (Some 9) j true.
+
+Theorem same_length_other_row :
+  let cache := B.put B.empty B.With_memory (Some (3,[(5,true)])) in
+  let read j := calls Nat.eqb Nat.eqb Nat.eqb Nat.eqb cache
+    (sample_at j) (Some (10,7)) (Some 2) 3 [5;6] in
+  read (Opening.Readable (10,7)) = Some (2,[6]) /\
+  read (Opening.Readable (10,8)) = Some (2,[5;6]) /\
+  read (Opening.Damaged (10,7)) = Some (2,[5;6]) /\
+  read Opening.Unconfirmed = None.
+Proof. repeat split. Qed.
+End AdoptedRead.

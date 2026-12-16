@@ -288,14 +288,21 @@ class DailyTests(NewsDeskCase):
         self.assertEqual(main[16], "대체 진행자의 메모")
 
     async def test_late_retiming_never_charges_an_hour_to_two_shows(self):
+        await self.check_late_retiming(19)
+
+    async def test_backdated_replacement_lists_effective_hours_in_order(self):
+        await self.check_late_retiming(17)
+
+    async def check_late_retiming(self, planned_hour):
         self.enable()
         await self.prepare("먼저 진행한 회차")
         await self.refresh()
         self.clock.advance(7200)
-        self.station.write_text(self.schedule.replace("start_hour = 18", "start_hour = 19")
+        self.station.write_text(self.schedule.replace("start_hour = 18", f"start_hour = {planned_hour}")
                                .replace("end_hour = 20", "end_hour = 21").replace("Evening Talk", "New Show"))
         self.cfg.reload_strict()
-        await self.prepare("변경된 회차", slot={**self.slot, "slot_start": self.slot["slot_start"] + 3600})
+        start = self.slot["slot_start"] + (planned_hour - 18) * 3600
+        await self.prepare("변경된 회차", slot={**self.slot, "slot_start": start})
         await self.refresh()
         self.clock.advance(3600)
         day = await self.refresh()
@@ -304,7 +311,7 @@ class DailyTests(NewsDeskCase):
         main = [r for r in self.csv("programmes") if r[0] == "main"]
         self.assertEqual([(r[1], r[2], r[16]) for r in main],
                          [("18:00", "20:00", "먼저 진행한 회차"), ("20:00", "21:00", "변경된 회차")])
-        self.assertEqual(main[1][-1], "19:00")
+        self.assertEqual(main[1][-1], f"{planned_hour}:00")
         self.assertEqual(sum(float(r[4]) for r in self.csv("intervals") if r[0] == "main"), 3 * 3600)
 
     async def test_closure_waits_for_earlier_speech_across_a_midnight_clock_correction(self):
@@ -357,12 +364,29 @@ class DailyTests(NewsDeskCase):
         self.assertEqual(main[4], self.cfg.station.credits["relief-e"])
         self.assertEqual(main[16], "마감 직전 인계")
 
+    async def test_private_presenter_reflection_does_not_reach_any_output(self):
+        self.enable()
+        private = "진행자 개인 회고"
+        shift = self.store.upsert_shift(**self.slot, slot_end=self.slot["slot_start"] + 7200,
+                                        show_title="Evening Talk", host="host-a", now=self.clock())
+        line = self.start(text="이미 방송한 말")
+        self.finish(line)
+        self.store.db.execute(
+            """INSERT INTO shift_reflections(shift_id,host,revision,voice_segment_id,observation,change)
+               VALUES (?,?,1,?,?,?)""", (shift["id"], shift["host"], line, private, private))
+        await self.refresh()
+        self.assertIn("이미 방송한 말", (self.output / "index.html").read_text())
+        self.assert_private(private)
+
     async def test_private_listener_request_does_not_reach_any_output(self):
         self.enable()
         private = "비공개 청취자 메모"
         self.store.add_listener_request(channel="main", listener_name=private, query_text=private, note=private,
                                         now=self.clock())
         await self.refresh()
+        self.assert_private(private)
+
+    def assert_private(self, private):
         for path in self.output.rglob("*"):
             if path.suffix == ".zip":
                 with ZipFile(path) as z:

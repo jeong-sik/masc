@@ -116,7 +116,7 @@ class Book:
     def schedule(self):
         current, upcoming, past, rows = [], [], [], []
         at = self.edition.at
-        for row in sorted(self.edition.programmes, key=lambda r: (r["start"], r["channel"])):
+        for row in sorted(self.edition.programmes, key=lambda r: (r.get("from", r["start"]), r["channel"])):
             note = row["note"]
             channel = row["channel"]
             panel = " · ".join(self.credit(p) for p in row["panel"])

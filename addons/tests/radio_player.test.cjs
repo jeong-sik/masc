@@ -11027,3 +11027,186 @@ test("closing a short report during the same voice rejoins without replaying the
   assert.deepEqual(r.starts.map(s => s.offset), [0, 4]);
   r.radio.stop();
 });
+
+test("a report player belongs to the first live song even if another sync arrives before the next microtask", async t => {
+  for (const stop of [false, true]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const first = track("a", onScreenSong());
+    first.playing.elapsed = 14;
+    const next = track("b", { ...onScreenSong(), video: "Y".repeat(11) });
+    const loads = [];
+    let destroyed = 0;
+    const returned = { player: {
+      loadVideoById(args) { loads.push({ ...args }); },
+      destroy() { destroyed++; }, stopVideo() {}, getCurrentTime() { return 14; },
+    } };
+    let offered = true;
+    r.browser.RadioReport = { session: {
+      active: () => false,
+      takePlayer(id, snapshot) {
+        if (!offered) return null;
+        assert.equal(snapshot, first);
+        assert.equal(id, first.playing.track.video);
+        offered = false;
+        return returned;
+      },
+    } };
+    r.radio.sync(first);
+    if (stop) {
+      r.radio.toggleTune();
+      await flush();
+      r.radio.toggleTune();
+    }
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(loads, [{ videoId: first.playing.track.video, startSeconds: 14 }]);
+    assert.equal(destroyed, 1);
+    assert.deepEqual(r.loads, [2]);
+    returned.notify({ target: returned.player, data: 1 });
+    assert.notEqual(r.radio.youtubePlayback(), "playing");
+    r.playing(2);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+  }
+});
+
+test("a confirmed stall after the report can reopen the recording once at the live position", async t => {
+  const retries = ["stall", "late end", "playing", "ended", "error then end", "buffer after progress", "lagging status"];
+  for (const outcome of [...retries, "resume", "pause", "stop", "progress", "other", "blocked", "natural end"]) {
+    const r = timedVideoView(t);
+    const card = track("song", onScreenSong());
+    let at = 2, state = 1, reads = 0, taken = false;
+    const loads = [];
+    const live = { player: {
+      loadVideoById({ startSeconds }) { loads.push(startSeconds); }, stopVideo() {},
+      getCurrentTime: () => at, getPlayerState: () => state, getDuration: () => 120,
+      getVideoData: () => ({ video_id: card.playing.track.video }),
+    } };
+    r.browser.RadioReport = { session: {
+      active: () => false,
+      takePlayer() { if (!taken) { taken = true; return live; } },
+    } };
+    r.radio.setOnProviderRetry(() => { reads++; });
+    const change = data => { state = data; live.notify({ data, target: live.player }); };
+    r.radio.sync(card);
+    if (outcome === "blocked") {
+      change(3);
+      change(2);
+      assert.equal(r.elements.hear.hidden, true);
+      live.check(false, state);
+      assert.equal(r.elements.hear.hidden, false);
+      assert.deepEqual(loads, [2]);
+      assert.equal(reads, 0);
+      continue;
+    }
+    change(1);
+    at = 52;
+    r.advance(50);
+    if (outcome === "other") {
+      live.check(true);
+      assert.equal(reads, 1, "the borrowed player actually switched off the selected video");
+      continue;
+    }
+    if (["playing", "ended", "progress", "error then end", "natural end", "buffer after progress", "lagging status"].includes(outcome)) {
+      if (outcome === "natural end") at = 120;
+      if (["ended", "error then end", "natural end"].includes(outcome)) state = 0;
+      live.check(false, state);
+      if (outcome === "error then end" || outcome === "natural end") change(0);
+      if (outcome === "progress" || outcome === "buffer after progress") at++;
+      if (outcome === "buffer after progress") change(3);
+      if (outcome === "lagging status") {
+        at += 0.02;
+        change(-1);
+      }
+    } else change(-1);
+    const expire = r.until(r.radio.providerReadyMs);
+    if (outcome === "resume") change(1);
+    if (outcome === "pause") change(2);
+    if (outcome === "stop") r.radio.toggleTune();
+    assert.equal(reads, 0);
+    await expire();
+    assert.equal(reads, retries.includes(outcome) ? 1 : 0, outcome);
+    if (outcome !== "stall" && outcome !== "late end") continue;
+    r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 61 } });
+    await flush();
+    assert.deepEqual(loads, [2, 61]);
+    assert.deepEqual(r.loads, []);
+    at = 61;
+    if (outcome === "late end") change(0);
+    else change(1);
+    change(-1);
+    await r.until(r.radio.providerReadyMs)();
+    assert.equal(reads, 1);
+    assert.equal(r.elements.hear.hidden, false);
+  }
+});
+
+test("a transferred player pairs a warning with its own pause or early end in either order", async t => {
+  for (const order of [
+    "blocked during buffer", "blocked before pause callback", "pause only", "pause after playback",
+    "last tick", "buffer then error", "error then buffer", "finished", "recovered", "stop",
+  ]) {
+    const r = timedVideoView(t);
+    const card = track("song", onScreenSong());
+    let at = 2, state = -1, reads = 0;
+    const live = { player: {
+      loadVideoById() {}, stopVideo() {}, getCurrentTime: () => at,
+      getPlayerState: () => state, getDuration: () => 126,
+      getVideoData: () => ({ video_id: card.playing.track.video }),
+    } };
+    r.browser.RadioReport = { session: { active: () => false, takePlayer: () => live } };
+    r.radio.setOnProviderRetry(() => { reads++; });
+    function change(data) { state = data; live.notify({ data, target: live.player }); }
+    r.radio.sync(card);
+    change(3);
+    const blocked = order === "blocked during buffer" || order === "blocked before pause callback";
+    if (blocked || order === "pause only") {
+      if (order === "blocked before pause callback") state = 2;
+      if (blocked) live.check(false, state);
+      change(2);
+    } else {
+      change(1);
+      at = 52;
+      r.advance(50);
+      if (order === "buffer then error") change(3);
+      live.check(false, state);
+      if (order === "error then buffer") change(3);
+      at = order === "finished" ? 126 : 52.02;
+      if (order === "pause after playback") change(2);
+      else if (order === "stop") r.radio.toggleTune();
+      else if (order === "recovered") change(1);
+      else change(0);
+    }
+    await r.until(r.radio.providerReadyMs)();
+    assert.equal(reads, ["last tick", "buffer then error", "error then buffer"].includes(order) ? 1 : 0, order);
+    assert.equal(r.elements.hear.hidden, !blocked, order);
+  }
+});
+
+test("opening a report retires a pre-click song initialization including its late callbacks", async t => {
+  for (const phase of ["api", "creating", "already ready"]) {
+    const r = videoReceiver({ delayReady: true });
+    t.after(() => r.radio.stop());
+    const card = track("song", onScreenSong());
+    const loads = [];
+    const live = { player: {
+      loadVideoById({ startSeconds }) { loads.push(startSeconds); },
+      getCurrentTime: () => 14, stopVideo() {},
+    } };
+    r.radio.sync(card);
+    if (phase !== "api") await flush();
+    const old = r.events;
+    if (phase === "already ready") old.onReady();
+    r.radio.suspendForReport();
+    r.browser.RadioReport = { session: { active: () => false, takePlayer: () => live } };
+    r.radio.onVisible();
+    r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 14 } });
+    old?.onReady();
+    old?.onError({ data: 5 });
+    await flush();
+    assert.deepEqual(r.loads, [], phase);
+    assert.deepEqual(loads, [14], phase);
+    live.notify({ data: 1, target: live.player });
+    assert.equal(r.radio.youtubePlayback(), "playing", phase);
+  }
+});

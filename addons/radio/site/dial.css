@@ -706,7 +706,7 @@ body {
   margin-top: 10px;
 }
 
-.yt-stage {
+#video-booth::part(stage) {
   width: min(100%, 240px * 16 / 9);
   margin: 14px auto 0;
   border-radius: 10px;
@@ -717,7 +717,8 @@ body {
   max-height: 240px;
 }
 
-.yt-stage iframe {
+#yt-mount { display: contents; }
+#yt-mount iframe {
   display: block;
   width: 100%;
   height: 100%;
@@ -1103,7 +1104,8 @@ body {
 }
 
 #report-message:empty { display: none; }
-#report-dialog {
+#video-booth::part(dialog) {
+  box-sizing: border-box;
   width: min(720px, 96vw);
   max-width: 96vw;
   padding: 14px;
@@ -1113,7 +1115,7 @@ body {
   border-radius: var(--radius);
   box-shadow: 0 20px 90px #0009;
 }
-#report-dialog::backdrop { background: #05070bd9; }
+#video-booth::part(dialog)::backdrop { background: #05070bd9; }
 #report-heading { margin: 0 0 12px; font-size: 1rem; font-variant-numeric: tabular-nums; }
 #report-frame { width: 100%; aspect-ratio: 16 / 9; min-height: 200px; background: black; }
 #report-frame iframe { display: block; width: 100%; height: 100%; min-height: 200px; border: 0; }

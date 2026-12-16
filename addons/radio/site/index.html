@@ -66,8 +66,18 @@
           </div>
         </div>
 
-        <div id="yt-stage" class="yt-stage" hidden>
-          <div id="yt-player"></div>
+        <div id="video-booth">
+          <template shadowrootmode="open">
+            <div id="yt-stage" part="stage" hidden><slot></slot></div>
+            <dialog id="report-dialog" part="dialog" aria-label="보도 영상">
+              <slot name="report"></slot>
+            </dialog>
+          </template>
+          <div id="yt-mount"><div id="yt-player"></div></div>
+          <h3 slot="report" id="report-heading"></h3>
+          <div slot="report" id="report-frame"></div>
+          <button slot="report" type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
+          <button slot="report" type="button" id="report-back" class="btn-secondary">영상 닫기</button>
         </div>
 
         <div class="now-playing">
@@ -251,12 +261,6 @@
   <script src="/mixer.js" defer></script>
   <script src="/weather.js" defer></script>
   <script src="/player.js" defer></script>
-  <dialog id="report-dialog" aria-labelledby="report-heading">
-    <h3 id="report-heading"></h3>
-    <div id="report-frame"></div>
-    <button type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
-    <button type="button" id="report-back" class="btn-secondary">영상 닫기</button>
-  </dialog>
   <script src="/report.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

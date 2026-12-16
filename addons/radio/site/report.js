@@ -25,8 +25,39 @@
   function create({ dialog, frame, heading, back, replay, message, load, readyMs, level, frameVisible, loaded, suspend, resume }) {
     let current = null;
     let lastPrepared = null;
+    let channel;
+    let ended = null;
 
-    function close({ rejoin = true, failed = false } = {}) {
+    function discardReturn() {
+      if (!ended) return;
+      const run = ended;
+      ended = null;
+      try { run.player.destroy(); } catch (_) {}
+      frame.replaceChildren();
+    }
+
+    // An iframe loses the listener's playback permission on reparenting.
+    // Hand the stopped player to the live deck by changing only its slot.
+    function takePlayer(videoId, snapshot) {
+      if (!ended || !snapshot || ended.snapshot !== snapshot || document.hidden
+          || ended.cue.video_id === videoId) return null;
+      const mount = document.getElementById("yt-mount");
+      if (!mount || mount.parentElement !== frame.parentElement) return null;
+      const run = ended;
+      ended = null;
+      const next = frame.cloneNode(false);
+      frame.before(next);
+      mount.remove();
+      frame.id = "yt-mount";
+      frame.removeAttribute("slot");
+      frame = next;
+      run.snapshot = null;
+      run.live = { player: run.player, videoId, played: false };
+      return run.live;
+    }
+
+    function close({ rejoin = true, failed = false, finished = false } = {}) {
+      discardReturn();
       const run = current;
       if (!run) return;
       current = null;
@@ -35,11 +66,23 @@
       run.listeners?.abort();
       run.visibility?.disconnect();
       run.resize?.disconnect();
-      try { run.player?.destroy(); } catch (_) {}
-      frame.replaceChildren();
+      if (finished && rejoin && !failed && run.started && !run.paused && !document.hidden
+          && window.RadioPlayer?.isTuned?.()) {
+        try { run.player.stopVideo(); ended = run; } catch (_) {}
+      }
+      if (!ended) {
+        try { run.player?.destroy(); } catch (_) {}
+        frame.replaceChildren();
+      }
       if (dialog.open) dialog.close();
       if (failed) message.textContent = "영상 구간을 재생할 수 없습니다.";
-      if (run.opened && rejoin) resume();
+      if (!run.opened || !rejoin) return;
+      if (!ended) return resume();
+      // Only the fresh return poll may spend the handoff. A missed read,
+      // speech, or another playback service must release the stopped iframe.
+      const release = () => { if (ended === run) discardReturn(); };
+      try { Promise.resolve(resume()).then(release, release); }
+      catch (_) { release(); }
     }
 
     function unavailable(run) {
@@ -92,7 +135,7 @@
         // A publisher can trim a video without changing its ID. Verify the
         // player clock in the same milliseconds as the reviewed recording.
         if (Math.round(duration) !== cut.duration_ms) return unavailable(run);
-        if (at >= cut.end_ms / 1000) return close();
+        if (at >= cut.end_ms / 1000) return close({ finished: true });
         if (!Number.isFinite(at) || at < cut.start_ms / 1000) return unavailable(run);
         // PLAYING, BUFFERING and UNSTARTED can alternate without advancing.
         // Only actual progress or a listener pause extends the stall window.
@@ -121,9 +164,42 @@
       } catch (_) { unavailable(run); }
     }
 
+    // YouTube's error and autoplay notifications carry no load identity.
+    // After reuse, trust only state confirmed by this song. A genuine stall
+    // still reaches the live player's existing startup or buffering timer.
+    function observeSong(live, states, event) {
+      const p = live.player;
+      let id, state;
+      try {
+        id = p.getVideoData()?.video_id;
+        state = p.getPlayerState();
+      } catch (_) { return; }
+      if (id !== live.videoId) {
+        if (state === states.PLAYING) {
+          try { p.stopVideo(); } catch (_) {}
+          if (live.played) live.check?.(true);
+        }
+        return;
+      }
+      if (event && event.data !== state) return;
+      if (!event) {
+        // Preserve the warning even during a buffer. Its matching pause or
+        // end can arrive later, and only the deck knows the current load.
+        live.check?.(false, state);
+        if (state !== states.UNSTARTED && state !== states.BUFFERING) return;
+      }
+      if (state === states.ENDED) {
+        if (!live.played) return;
+        live.played = false;
+      }
+      if (state === states.PLAYING) live.played = true;
+      live.notify?.({ target: p, data: state });
+    }
+
     // The frame is empty until the listener opens the verified selection.
     // A ready frame lets browsers associate playback with the button press.
     async function prepare(cue) {
+      discardReturn();
       const run = { cue, opened: false, ready: false };
       current = run;
       lastPrepared = cue.segment_id;
@@ -143,10 +219,13 @@
               run.player = target;
               play(run);
             },
-            onStateChange({ data }) {
+            onStateChange(event) {
+              if (run.live) return observeSong(run.live, api.PlayerState, event);
+              const { data } = event;
+              if (ended === run && data === api.PlayerState.PLAYING) return discardReturn();
               if (current !== run || !run.opened) return;
               const state = api.PlayerState;
-              if (data === state.ENDED) return close();
+              if (data === state.ENDED) return close({ finished: true });
               run.paused = data === state.PAUSED;
               if (run.paused && !run.started) {
                 clearTimeout(run.wait);
@@ -168,8 +247,9 @@
                 }
               }
             },
-            onError: () => unavailable(run),
+            onError: () => run.live ? observeSong(run.live, api.PlayerState) : unavailable(run),
             onAutoplayBlocked() {
+              if (run.live) return observeSong(run.live, api.PlayerState);
               if (current !== run || !run.opened) return;
               clearTimeout(run.wait);
               replay.hidden = false;
@@ -212,9 +292,20 @@
     });
     window.addEventListener("pagehide", () => close({ rejoin: false }));
     return {
-      open, close, active: () => Boolean(current?.opened),
+      open, close, takePlayer, discardReturn, active: () => Boolean(current?.opened),
       label: cue => valid(cue) ? cue.credit + " · " + time(cue.start_ms) + "–" + time(cue.end_ms) + " 보기" : "",
-      update(cue) {
+      update(cue, snapshot) {
+        const previous = channel;
+        channel = snapshot?.channel?.id;
+        if (previous !== channel) {
+          close({ rejoin: false });
+          lastPrepared = null;
+        }
+        if (ended) {
+          if (snapshot?.state === "live" && snapshot.playing?.kind === "track" && same(ended.cue, cue)) {
+            ended.snapshot = snapshot;
+          } else discardReturn();
+        }
         if (current && !same(current.cue, cue)) close();
         if (valid(cue) && cue.current && !document.hidden && !window.RadioListening?.prefersStation
             && !current && lastPrepared !== cue.segment_id) prepare(cue);

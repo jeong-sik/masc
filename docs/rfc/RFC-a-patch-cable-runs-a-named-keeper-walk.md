@@ -135,17 +135,20 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - `Web_search` 의 처리기는 지금 Keeper 이름으로 검색 계정을 고르고(`keeper_tool_in_process_runtime.ml:403-407`), 네트워크 읽기 gate 를 지난다(`:395-398`). walk 디스패처는 검색 계정만 host Keeper 의 것을 쓴다.
 - walk 의 검색도 host Keeper 의 gate 에 묻는다(사용자 결정, 2026-12-16).
   - gate 가 사람이나 판정기에게 승인을 물을 답이면, 운영자가 저장한 walk 선언을 승인으로 보고 검색한다.
-  - gate 가 답하지 못하면(승인 저장소를 못 읽는 경우 같은 것) 그 호출 하나만 거절한다. walk 는 이어 간다.
+  - gate 가 답하지 못하면(워크스페이스 경로를 풀지 못하는 경우 같은 것) 그 호출 하나만 거절한다. walk 는 이어 간다. 승인 규칙 파일을 못 읽는 것은 여기에 들지 않는다. gate 가 모드의 답으로 넘어가고, 그 답이 승인을 묻는 것이면 walk 선언으로 검색한다.
   - gate 에는 아무것도 쓰지 않는 질의로 묻는다(`Keeper_gate.standing`). 승인 대기열에 줄을 넣지 않는다. 줄을 넣으면 나중에 승인될 때 host 의 레인에서 그 호출이 다시 돈다.
   - gate 를 건너뛰지 않는다. gate 의 답은 닫힌 합이고, 디스패처는 모든 갈래를 빠짐없이 가른다(`Keeper_patch_walk_tools.decide`).
   - 호출마다 보낸 인자, gate 의 답, 돌려받은 결과를 부른 쪽의 `record_tool_call` 에 넘긴다. 영수증 옆에 쓰는 일은 4b 가 한다.
 - `masc_web_fetch` 는 읽기 전용이어도 `Tool_blob_store` 에 쓴다(`keeper_tool_descriptor.ml:906-911`). 그래서 첫 버전 `walk_tool` 에 넣지 않았다.
+- 같은 까닭으로 walk 의 `Web_search` 는 결과 페이지를 열지 않는다. Keeper 의 `masc_web_search` 는 `includeContent` 로 페이지 본문까지 가져와 같은 저장소에 쓴다. walk 는 그 인자가 없는 정의(`config/tools/patch_walk_web_search.toml`)를 받고, 처리기도 검색만 부른다. 본문이 필요해지면 저장소에 쓰지 않는 가져오기를 먼저 만든다.
 
 ### 3.4 walk 한 번
 
 - `Keeper_turn_driver.run_named` 로 돈다. walk owner 는 새 갈래 `Patch_walk { patch_id; walk_id; host }` 다. `host` 는 풀어 둔 운영 호스트다. 개인 호스트와 운영 호스트를 가르는 판정과 계정 판정을 그대로 탄다(`keeper_turn_driver.ml:258-271, 313-336`).
 - 요청 출처는 `Sessionless Patch_walk` 를 새로 둔다. 일회용 Keeper 이름으로 돈다. ACP pool 의 Keeper 호스트를 가져가거나 내쫓지 않는다.
-- 런타임 자체 도구는 끈다(`Native_none`). 손님 walk 와 같이, 세션을 서버 HOME 에 두는 클라이언트(Kimi Code, Mistral Vibe)와 `Native_none` 을 거절하는 Codex 는 그 후보를 건너뛰고 레인의 다음 후보가 돈다(`keeper_turn_driver.ml:894-911, 921-930`, `runtime_acp_client.ml:46-61`). 후보가 다 거절하면 `out.failed`(`runtime_refused`)다.
+- 런타임 자체 도구는 끈다(`Native_none`). 손님 walk 와 같이, 세션을 서버 HOME 에 두는 클라이언트(Kimi Code, Mistral Vibe)와 `Native_none` 을 거절하는 Codex 는 그 후보를 건너뛰고 레인의 다음 후보가 돈다(`keeper_turn_driver.ml:894-911, 921-930`, `runtime_acp_client.ml:46-61`).
+- 조회 도구를 선언한 walk 는 그 도구를 받지 못하는 후보도 건너뛴다. 선언한 검색이 빠진 채 답하지 않는다.
+- 후보가 다 거절하면 `out.failed`(`runtime_refused`)다. 후보 하나라도 바쁘거나, 한도에 걸렸거나, 끊겼거나, 제공자가 말한 시각을 기다리는 중이면 `walk_error` 다. 그 walk 는 나중에는 돌 수 있었다. 마지막 후보의 오류만 보고 정하지 않는다(`Keeper_patch_walk_ending.of_failure`).
 - 계정 자리를 기다리는 동작은 지금 `run_named` 그대로다.
 - 임시 base 는 워크스페이스의 walk 폴더 아래에 둔다. Keeper 폴더가 아니다. 끝나면 지운다.
 - 한 번에 도는 walk 수는 `runtime.toml` `[patch_walks] max_concurrent` 로 묶는다. 다 차면 가져가기를 기다린다. 실패로 끝내지 않는다.

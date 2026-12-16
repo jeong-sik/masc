@@ -934,7 +934,14 @@ Set `station_music = false` separately to turn off listener substitutions
 during scheduled songs. The standalone receiver has its own emergency reel
 when the clock is unreachable.
 
-To space out ordinary IDs and promos, set `notice_repeat_seconds = 60` under
+Among eligible station IDs and promos that fit, the station tries files
+that have never started on this channel first. Once all have aired, it
+chooses between the two least recently started. With only two candidates
+it alternates them. A single eligible notice can still play. Only real
+starts affect this order, which the station restores from its playout log.
+Timed spots and music keep their own rotation.
+
+For a minimum gap between starts, set `notice_repeat_seconds = 60` under
 `[station]`. The interval is measured between starts of the same file on one
 channel. A preview consumes no time. A skipped start still counts across
 restarts. The default is 0 and the maximum is 3,600 seconds.

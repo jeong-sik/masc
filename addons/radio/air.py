@@ -3816,7 +3816,7 @@ class AirEngine:
                               programme: str, pending_request: bool, timed_only: bool = False,
                               playing_id: str | None = None,
                               preferred: StationClip | None = None, reading: bool = False,
-                              missed_answer: bool = False) -> StationClip | None:
+                              missed_answer: bool = False, for_start: bool = False) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
         # A late follow-up may use one announced song while the host still
@@ -3831,7 +3831,7 @@ class AirEngine:
                 if report := self._report(ch, now, left):
                     return report
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
-                               recent_notices=self._recent_notices(ch, st, now))
+                               recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
         opening = None
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
@@ -3860,7 +3860,7 @@ class AirEngine:
             if timed_only:
                 return None
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
-                               recent_notices=self._recent_notices(ch, st, now))
+                               recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -3888,7 +3888,7 @@ class AirEngine:
                         held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
                     clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),
-                                       played_at=played_at, held=held, opening=window)
+                                       played_at=played_at, held=held, opening=window, for_start=for_start)
                     if clip:
                         return clip
                     if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):
@@ -3948,19 +3948,19 @@ class AirEngine:
                     return started
             if not clip:
                 clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
-                                   recent_notices=self._recent_notices(ch, st, now))
+                                   recent_notices=self._recent_notices(ch, st, now), for_start=True)
             if clip and clip.duration > panel_lead:
                 clip = None
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now, for_fill=True),
                                               preferred=plan.clip if plan else None, reading=reading,
-                                              missed_answer=missed_answer)
+                                              missed_answer=missed_answer, for_start=True)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
                 if started := self._take_reserve(ch, key, now, clip, sid):
                     return started
-                clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
+                clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, for_start=True,
                                                   pending_request=self.listener_has_priority(ch, now, for_fill=True))
         if (not timed_only and not reading and self.music.library
                 and (clip is None or clip.rotation.kind in {"bumper", "promo"})):

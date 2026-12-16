@@ -172,6 +172,11 @@ class StationBreaks:
         if not self.short or not self.music:
             raise ValueError("Provide both station notices and announced music")
         self.recent: dict[tuple[str, bool], list[str]] = {}
+        # One entry per ordinary notice, oldest start first. Timed slots
+        # and music retain their own selection rules.
+        self.notice_order: dict[str, dict[str, None]] = {}
+        self.restore_notices: Callable[[str], tuple[dict[str, None], bool]] | None = None
+        self._retry_notices: set[str] = set()
         # A reel replacement also withdraws all its unplayed hints.
         self.upcoming: dict[str, PreparedBreak] = {}
         self.suspended = False
@@ -264,12 +269,25 @@ class StationBreaks:
             "expires_at": min((c.rotation.end for c in clips if c.rotation.end is not None), default=None),
         }
 
+    def _notices(self, channel: str, *, retry: bool = False) -> dict[str, None]:
+        # Pop-up channels may first appear long after a reel was loaded.
+        # Retry at the actual selection and start, never on each preview.
+        if self.restore_notices and (channel not in self.notice_order or (retry and channel in self._retry_notices)):
+            order, restored = self.restore_notices(channel)
+            if restored:
+                self._retry_notices.discard(channel)
+                self.notice_order[channel] = order
+            else:
+                self._retry_notices.add(channel)
+                self.notice_order.setdefault(channel, order)
+        return self.notice_order.setdefault(channel, {})
+
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, timed: bool = False, last_slot: float | None = None,
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
                recent_notices: set[str] | None = None,
                played_at: Callable[[float], frozenset[str]] | None = None, held: frozenset[str] | None = None,
-               opening: TimedOpening | None = None) -> StationClip | None:
+               opening: TimedOpening | None = None, for_start: bool = False) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
@@ -303,6 +321,16 @@ class StationBreaks:
             valid = fitting
         if not valid:
             return None
+        if not music and not timed:
+            order = self._notices(channel, retry=for_start)
+            choices = [c for c in valid if c.filename not in order]
+            if not choices:
+                # Keep variety after the first pass without immediately
+                # repeating either member of a two-clip reel.
+                by_name = {c.filename: c for c in valid}
+                oldest = [by_name[name] for name in order if name in by_name]
+                choices = oldest[:2] if len(oldest) > 2 else oldest[:1]
+            return preferred if preferred in choices else secrets.choice(choices)
         # Leaving a single candidate turns every small monthly selection
         # into the same repeating sequence. Keep two choices when possible.
         window = min(8, max(1, len(valid) - 2))
@@ -367,6 +395,10 @@ class StationBreaks:
         return StationClip(station, "", filename, cue.duration, None, Rotation("handover", end=end))
 
     def started(self, channel: str, clip: StationClip):
+        if clip.music_after is None and clip.rotation.minute is None and clip.filename in self.by_filename:
+            order = self._notices(channel, retry=True)
+            order.pop(clip.filename, None)
+            order[clip.filename] = None
         history = self.recent.setdefault((channel, clip.music_after is not None), [])
         history.append(clip.filename)
         del history[:-8]

@@ -4,10 +4,17 @@
 (** The sender's name for a delivery. A retry under the same name is the same
     delivery. A sender that names none sends a new delivery every time. *)
 type delivery = Named of string | Unnamed
+(** What a protocol carries outside its body. A CloudEvent's context, or the
+    event a GitHub-style sender names in [X-GitHub-Event]; nothing for the
+    other protocols. *)
+type context =
+  | Plain
+  | Cloud_event of Lane_webhook_cloudevent.t
+  | Github_event of Lane_webhook_github_event.t
 type accepted = {
   delivery : delivery;
   payload : Yojson.Safe.t;
-  cloud_event : Lane_webhook_cloudevent.t option;
+  context : context;
 }
 type request = Slack_ssl_check | Delivery of accepted
 type error = Invalid_authentication | Invalid_payload of string

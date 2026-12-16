@@ -104,6 +104,11 @@ _UMASK_LOCK = threading.Lock()
 # ── Signed MASC Webhook Ingress Client ──────────────────────────────────
 
 
+# A github_v1 receiver reads the event only from X-GitHub-Event and refuses a
+# delivery without one. The bridge names its own event, as masc's outbound
+# github_v1 deliveries name masc.patchbay.
+GITHUB_EVENT = "masc.signal-trigger"
+
 INBOUND_BRIDGE_PROTOCOLS = (
     "masc_v1",
     "standard_v1",
@@ -187,6 +192,7 @@ class MascWebhookSender:
             sig = hmac.new(self.secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
             headers["X-Hub-Signature-256"] = f"sha256={sig}"
             headers["X-GitHub-Delivery"] = deliv
+            headers["X-GitHub-Event"] = GITHUB_EVENT
         elif self.protocol == "stripe_v1":
             ts = str(int(time.time()))
             signed = f"{ts}.".encode("utf-8") + body

@@ -13,7 +13,7 @@ type source =
       (** An authenticated HTTP arrival, with the delivery ID it carried if any. *)
   | Test_signal  (** The operator's test signal from the Dashboard. *)
 type row = private {
-  cloud_event : Lane_webhook_cloudevent.t option;
+  context : Lane_webhook_wire.context;
   origin : origin; source : source; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
@@ -26,7 +26,7 @@ type error =
   | Storage_error of string
 val error_to_string : error -> string
 val admit : config:Workspace.config -> origin:origin -> observed_at:float -> source:source ->
-  cloud_event:Lane_webhook_cloudevent.t option -> body:string ->
+  context:Lane_webhook_wire.context -> body:string ->
   ((row * acceptance), error) result
 (** A repeated [Sender (Named _)] in the same binding names the first row and
     records an attempt without publishing work; different bytes, context or

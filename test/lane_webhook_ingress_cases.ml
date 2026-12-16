@@ -90,7 +90,7 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
       let signature = Digestif.SHA256.(to_raw_string (hmac_string ~key signed)) |> Base64.encode_string in
       ["webhook-id",delivery_id;"webhook-timestamp",time;"webhook-signature","v1," ^ signature]
   | Github_v1 ->
-      ["X-GitHub-Delivery",delivery_id;
+      ["X-GitHub-Delivery",delivery_id;"X-GitHub-Event","release";
        "X-Hub-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
   | Stripe_v1 ->
       let time = string_of_int timestamp in

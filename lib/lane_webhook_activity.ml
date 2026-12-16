@@ -16,9 +16,10 @@ let label value =
   then `Null else `String value
 
 let summary (row:Store.row) (latest:Store.attempt) =
-  let occurrence = match row.cloud_event with
-    | None -> []
-    | Some context ->
+  let occurrence = match row.context with
+    | Plain -> []
+    | Github_event event -> ["github_event", label (Lane_webhook_github_event.to_string event)]
+    | Cloud_event context ->
         let name = Cloud.source context in
         let key = Yojson.Safe.to_string (`List [`String row.origin.installation_id;
           `String row.origin.binding_id; `String name]) |> Patchbay_addon_chain.sha256_hex in

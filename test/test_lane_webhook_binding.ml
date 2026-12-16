@@ -902,12 +902,35 @@ let test_all_webhook_protocols_and_dynamic_ports () =
     let checked extra body = Lane_webhook_wire.authenticate ~inbound:cloud ~now ~headers:(auth @ extra) ~body in
     let headers = ["Content-Type","application/cloudevents+json"] in
     let event = checked headers body |> Result.get_ok in
-    check bool "CloudEvents signs the original structured bytes" true (Option.is_some event.cloud_event);
+    check bool "CloudEvents signs the original structured bytes" true
+      (match event.context with
+       | Lane_webhook_wire.Cloud_event _ -> true
+       | Plain | Github_event _ -> false);
     check bool "changed bytes" true (Result.is_error (checked headers (body ^ " ")));
     check bool "unsigned context cannot replace source" true
       (Result.is_error (checked (("ce-source","other")::headers) body));
     check bool "HMAC cannot authenticate binary headers" true
       (Result.is_error (checked ["ce-specversion","1.0";"ce-source","other";"ce-id","x";"ce-type","image"] body));
+    let github = inbound C.Github_v1 in
+    let opened = {|{"action":"opened"}|} in
+    let github_signed extra =
+      Lane_webhook_wire.authenticate ~inbound:github ~now ~body:opened
+        ~headers:(("X-Hub-Signature-256", "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:secret opened)))
+                  :: extra) in
+    check (option string) "a GitHub delivery keeps the event it names" (Some "pull_request")
+      (match github_signed ["X-GitHub-Event", "pull_request"] with
+       | Ok { Lane_webhook_wire.context = Github_event event; _ } ->
+           Some (Lane_webhook_github_event.to_string event)
+       | Ok { Lane_webhook_wire.context = (Plain | Cloud_event _); _ }
+       | Error (Lane_webhook_wire.Invalid_authentication | Invalid_payload _) -> None);
+    List.iter (fun (what, extra) ->
+      check bool what true
+        (match github_signed extra with
+         | Error (Lane_webhook_wire.Invalid_payload _) -> true
+         | Ok _ | Error Invalid_authentication -> false))
+      ["a GitHub delivery that names no event is refused", [];
+       "nor one that names two", ["X-GitHub-Event", "push"; "X-GitHub-Event", "release"];
+       "nor one whose event is not a header token", ["X-GitHub-Event", "pull request"]];
     let bearer_decl = with_protocol C.Bearer_v1 in
     let bearer_in = input ~base_path ~read_secret:reader bearer_decl |> bound in
     check bool "bearer_v1 accepts X-Gitlab-Token header" true

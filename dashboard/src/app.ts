@@ -370,15 +370,22 @@ function WorkspaceHost(): ReactElement {
   const mainRef = useRef<HTMLElement>(null)
   const route = currentRoute.value
   const session = authSession.value
+  const epoch = sessionEpoch.value
   // The router's address is a store, so React cannot draw a move to it as a Transition (react.dev,
   // useSyncExternalStore, Caveats). A screen whose code has not arrived would show the loading fallback,
   // and React reveals what replaces a fallback at most once every 300ms (react.dev, Suspense, Caveats):
   // the next screen, and every read its effects start, would wait for that. The deferred address is React
   // state. Drawing the next screen from it, React keeps the screen on display until the next one is ready.
   const deferredRoute = useDeferredValue(route)
+  const deferredEpoch = useDeferredValue(epoch)
   const decision = evaluateRouteAccess(route.access, session)
-  // A screen this session may not open is not drawn, not even while the next one loads.
-  const shown = decision.allowed && !drawnBySameScreen(deferredRoute, route)
+  const deferredAllowed = useDeferredValue(decision.allowed)
+  // The screen that is left is kept only if it is the one on display, and only if this session may still
+  // open it. A screen from another session epoch, or one a gate was drawn in place of, is not on display:
+  // keeping it would mount it, under a new key or for the first time, and send its reads only for the next
+  // one to replace it.
+  const shown = decision.allowed && deferredAllowed && deferredEpoch === epoch
+    && !drawnBySameScreen(deferredRoute, route)
     && evaluateRouteAccess(deferredRoute.access, session).allowed
     ? deferredRoute
     : route
@@ -387,7 +394,9 @@ function WorkspaceHost(): ReactElement {
   useLayoutEffect(() => {
     if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute, 'navigation')
   }, [mayPreload, route.workspace, route.subroute])
-  useEffect(() => {
+  // The next screen is drawn from the top. React may run the passive effects of a commit made from the
+  // deferred address after the browser paints it; a layout effect moves the scroll inside the commit.
+  useLayoutEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0
   }, [shown.workspace, shown.subroute])
   // The navigation marks the next screen at once. While the screen that is left stays on display, the main
@@ -402,17 +411,18 @@ function WorkspaceHost(): ReactElement {
       className=${isStale ? 'ap-main ap-main--stale' : 'ap-main'}
       aria-busy=${isStale ? 'true' : undefined}
     >
-      ${drawWorkspace(route, shown, decision, session)}
+      ${drawWorkspace(route, shown, decision, session, epoch)}
     </main>
   `
 }
 
-/** A gate when this session may not open the address, else the screen drawn for `shown`. */
+/** A gate when this session may not open the address, else the screen drawn for `shown` under the epoch's key. */
 function drawWorkspace(
   route: ResolvedRoute,
   shown: ResolvedRoute,
   decision: RouteGuardDecision,
   session: AuthSession,
+  epoch: number,
 ): ReactElement {
   if (!decision.allowed) {
     if (decision.reason === 'probing') {
@@ -509,7 +519,6 @@ function drawWorkspace(
     `
   }
 
-  const epoch = sessionEpoch.value
   const address = routeAddress(shown)
   const ActiveWorkspace = getWorkspaceComponent(shown.workspace)
   return html`

@@ -616,7 +616,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   // Resolve the optional timeline chunk on intent. The regular roster
   // remains interactive while the first navigation loads its component.
   const openTimeline = async () => {
-    const origin = route
+    const origin = currentRoute.peek()
     setOpeningTimeline(true)
     try {
       await connectorTimeline.preload()
@@ -625,8 +625,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     } finally {
       setOpeningTimeline(false)
     }
-    // The router, not this screen, says whether the address moved while the code loaded: a move away
-    // keeps this screen drawn with its own address until the next screen can be drawn.
+    // The last click wins. `origin` is the router's address at the click, not this screen's, so a click on a
+    // screen kept on display while the next one loads still opens the timeline; a move made while the code
+    // loaded cancels it.
     if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessMemberWorkspace(authSession.peek())) {
       props.onNavigate(KEEPER_TIMELINE.path)
     }

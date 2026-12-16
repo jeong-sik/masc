@@ -11,8 +11,9 @@ interface RoutedScreenProps {
 }
 
 /**
- * Draws a screen the way the workspace host draws the current one: `route` is the router's address, and the
- * screen is drawn again whenever the address moves. The other props go to the screen as the test gives them.
+ * Hands a screen the router's current address in `route` and draws it again whenever the address moves. The
+ * other props go to the screen as the test gives them. It does not keep a screen on display while the next
+ * one loads: the workspace host does that, and app.test.ts tests it.
  *
  * For templates: `<${RoutedScreen} screen=${ToolsTab} subroute="tools" />`. A template checks no props, and
  * neither does this. A typed `h()` call uses `routed` below.

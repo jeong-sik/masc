@@ -3028,7 +3028,7 @@ let check_input_arg =
             ~doc:"The checker box: an SSH endpoint name from runtime.toml. Omit it while no box is chosen; the check cannot run until one is."
             ~typ:string
         ; arg "harnessSha256"
-            ~doc:"The harness bundle's SHA-256 in the blob store. Omit it while there is none; the check cannot run until there is."
+            ~doc:"The SHA-256 of a harness bundle in the config folder's check-harnesses, as uploadCheckHarness returns it. Omit it while there is none; the check cannot run until there is."
             ~typ:string
         ; arg "timeoutSec"
             ~doc:"Seconds after which masc cuts the run, at least 1. Omit it while there is none; the check cannot run until there is."
@@ -3310,6 +3310,9 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_group_delete : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
+    ~(authorize_check_harness_upload :
+       ctx -> (Workspace_utils.config, Gql_field_error.t) result)
+    ~(authorize_check_run_cancel : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_keeper_group_assign :
        ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_cover_generate :
@@ -3434,7 +3437,7 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (c : Keeper_group_check.t) -> c.runner)
           ; Schema.field "harnessSha256"
-              ~doc:"The harness bundle's SHA-256 in the blob store. Null when the file names none, and then the check cannot run."
+              ~doc:"The SHA-256 of a harness bundle in the config folder's check-harnesses. Null when the file names none, and then the check cannot run."
               ~typ:Schema.string
               ~args:Arg.[]
               ~resolve:(fun _ (c : Keeper_group_check.t) -> c.harness_sha256)
@@ -4428,6 +4431,31 @@ let make_fields (type ctx)
     Schema.add_type delete_keeper_group_result_typ
       keeper_group_validation_failure_typ
   in
+  let check_harness_upload_typ =
+    Schema.obj "CheckHarnessUpload"
+      ~doc:"A harness bundle stored in the config folder, named by the SHA-256 of its bytes."
+      ~fields:
+        [ Schema.field "sha256"
+            ~doc:"The digest a check's harnessSha256 names the bundle by."
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((sha256 : string), (_ : int)) -> sha256)
+        ; Schema.field "bytes"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_ : string), (bytes : int)) -> bytes)
+        ]
+  in
+  let check_run_cancel_typ =
+    Schema.enum "CheckRunCancel"
+      ~values:
+        [ Schema.enum_value "STOP_REQUESTED" ~value:`Stop_requested
+            ~doc:"The run was going; masc asked its box to stop it."
+        ; Schema.enum_value "ALREADY_ENDED" ~value:`Already_ended
+        ; Schema.enum_value "UNKNOWN_RUN" ~value:`Unknown_run
+            ~doc:"No check run has this id."
+        ]
+  in
   let set_keeper_group_success_typ =
     Schema.obj "SetKeeperGroupSuccess"
       ~fields:
@@ -4904,6 +4932,55 @@ let make_fields (type ctx)
                     delete_group_as_has_members conflict
                 | Delete_group_validation_failure reason ->
                     delete_group_as_validation_failure reason))
+    ; Schema.io_field "uploadCheckHarness"
+        ~doc:
+          "Store a group check's harness bundle (a tar) in the config folder and return its digest, to put in the check's harnessSha256. The bundle comes as one line of base64 without line breaks (base64 -w0); the request body limit leaves room for a bundle of about 15 MiB."
+        ~typ:(Schema.non_null check_harness_upload_typ)
+        ~args:Arg.[ arg "contentBase64" ~typ:(non_null string) ]
+        ~resolve:(fun info () content_base64 ->
+          match authorize_check_harness_upload info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              (match Base64.decode content_base64 with
+              | Error (`Msg detail) ->
+                  Error (Gql_field_error.failed ("contentBase64 is not base64: " ^ detail))
+              | Ok bytes ->
+                  (match
+                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                       Keeper_check_harness_store.put ~config_root:(config_root_of config) bytes)
+                   with
+                  | Ok sha256 -> Ok (sha256, String.length bytes)
+                  | Error error ->
+                      Error
+                        (Gql_field_error.failed
+                           (Keeper_check_harness_store.put_error_to_string error)))))
+    ; Schema.io_field "cancelCheckRun"
+        ~doc:"Stop a group check run as the operator, whichever Keeper started it."
+        ~typ:(Schema.non_null check_run_cancel_typ)
+        ~args:Arg.[ arg "runId" ~typ:(non_null string) ]
+        ~resolve:(fun info () run_id ->
+          match authorize_check_run_cancel info.ctx with
+          | Error msg -> Error msg
+          | Ok (_ : Workspace_utils.config) ->
+              (match Keeper_check_run_service.global () with
+              | None ->
+                  Error
+                    (Gql_field_error.failed
+                       "check_runs_unavailable: this server has no check run service")
+              | Some service ->
+                  (match
+                     Keeper_check_run_service.cancel service ~run_id
+                       Keeper_check_run_service.Operator_cancel
+                   with
+                  | Stop_requested -> Ok `Stop_requested
+                  | Already_ended -> Ok `Already_ended
+                  | Unknown_run -> Ok `Unknown_run
+                  (* Only a Keeper's request is checked against the run's
+                     caller; the service never answers the operator so. *)
+                  | Not_callers_run ->
+                      Error
+                        (Gql_field_error.failed
+                           "check run service refused the operator as not the run's caller"))))
     ; Schema.io_field "setKeeperGroup"
         ~typ:(Schema.non_null set_keeper_group_result_typ)
         ~args:

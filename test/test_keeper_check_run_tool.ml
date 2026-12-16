@@ -85,9 +85,14 @@ let page_check ~harness_sha256 argv =
    Keeper, is in no group. *)
 let setup argv =
   let base_path, _box_root, ssh_bin = fixture () in
-  let blobs = Tool_blob_store.create ~base_path in
   let harness_sha256 =
-    (Tool_blob_store.put_durable blobs ~bytes:"HARNESS-BYTES" ~mime:"application/x-tar").sha256
+    match
+      Keeper_check_harness_store.put
+        ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
+        "HARNESS-BYTES"
+    with
+    | Ok sha256 -> sha256
+    | Error error -> fail (Keeper_check_harness_store.put_error_to_string error)
   in
   save_keeper ~base_path "keeper-d"
     "[keeper]\ninstructions = \"docker test keeper\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ngroup = \"pages\"\n";
@@ -122,7 +127,7 @@ let setup argv =
     Record.replay
       (Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename)
   in
-  let service = Service.create ~ssh_bin ~base_path ~record ~blobs () in
+  let service = Service.create ~ssh_bin ~base_path ~record () in
   config, service
 ;;
 

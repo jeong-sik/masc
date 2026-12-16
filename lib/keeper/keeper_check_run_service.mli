@@ -43,10 +43,10 @@ val create :
   ?ssh_bin:string ->
   base_path:string ->
   record:Keeper_check_run_record.t ->
-  blobs:Tool_blob_store.t ->
   unit ->
   t
-(** [blobs] holds the harness bundles a definition names by digest. *)
+(** A definition's harness bundle is read by its digest from
+    {!Keeper_check_harness_store}, in the config root of [base_path]. *)
 
 val record : t -> Keeper_check_run_record.t
 
@@ -65,7 +65,7 @@ type request =
 type start_refusal =
   | Definition_unset of unset
   | Harness_missing of string
-      (** No harness bundle has this digest in the blob store. *)
+      (** No harness bundle has this digest in {!Keeper_check_harness_store}. *)
   | Harness_unreadable of string
   | Box_refused of Keeper_check_box_run.refusal
   | Record_unwritten of string

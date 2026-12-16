@@ -540,6 +540,17 @@ enum CandleUnattributedReason {
   WINDOW_RELEASED
 }
 
+type CheckHarnessUpload {
+  sha256: String!
+  bytes: Int!
+}
+
+enum CheckRunCancel {
+  STOP_REQUESTED
+  ALREADY_ENDED
+  UNKNOWN_RUN
+}
+
 enum CheckpointErrorKind {
   NOT_FOUND
   SUPERSEDED_VERSION
@@ -4862,6 +4873,8 @@ type Mutation {
   deletePatch(id: String!): DeletePatchResult!
   saveKeeperGroup(checks: [PatchbayGroupCheckInput!], createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!, requiredIdentities: [String!]): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
+  uploadCheckHarness(contentBase64: String!): CheckHarnessUpload!
+  cancelCheckRun(runId: String!): CheckRunCancel!
   setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
   generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
   changeSharedStorageGrant(action: SharedStorageGrantAction!, expectedRevision: String!, keeperName: String!, keeperRevision: String, storage: String!): SharedStorageGrantOutcome!

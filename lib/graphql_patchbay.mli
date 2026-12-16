@@ -64,6 +64,9 @@ val make_fields :
     ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result) ->
   authorize_group_write:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_group_delete:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
+  authorize_check_harness_upload:
+    ('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
+  authorize_check_run_cancel:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_keeper_group_assign:
     ('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_cover_generate:

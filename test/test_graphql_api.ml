@@ -8303,6 +8303,73 @@ let test_patchbay_keeper_group_mutations () =
     "second delete returns KeeperGroupNotFound" "KeeperGroupNotFound"
     (gql_string (gql_member "__typename" missing))
 
+(* 16a. uploadCheckHarness and cancelCheckRun are the operator's. An upload
+        lands in the config folder under its digest, where the check service
+        reads it; a cancel needs a running check service. *)
+let test_check_harness_and_cancel_mutations () =
+  with_workspace @@ fun ~base_path ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let upload_mut =
+    {|mutation Upload($content: String!) {
+        uploadCheckHarness(contentBase64: $content) { sha256 bytes } }|}
+  in
+  let cancel_mut = {|mutation Cancel($runId: String!) { cancelCheckRun(runId: $runId) }|} in
+  let upload ~caller content =
+    exec_ok ~config ~caller ~variables_json:(`Assoc [ ("content", `String content) ]) upload_mut
+  in
+  let cancel ~caller =
+    exec_ok ~config ~caller ~variables_json:(`Assoc [ ("runId", `String "run-x") ]) cancel_mut
+  in
+  let error_messages json =
+    List.map (fun e -> gql_string (gql_member "message" e)) (gql_list (gql_member "errors" json))
+  in
+  let refused what json =
+    Alcotest.(check bool) what true (error_messages json <> [])
+  in
+  (* A field missing from the permission table fails for every caller, so
+     the worker's refusal must carry the code a CanAdmin denial gives. *)
+  let forbidden what json =
+    Alcotest.(check (list (option string))) what [ Some "FORBIDDEN" ]
+      (List.map
+         (fun e ->
+           match gql_member "extensions" e with
+           | `Null -> None
+           | ext -> Some (gql_string (gql_member "code" ext)))
+         (gql_list (gql_member "errors" json)))
+  in
+  let bundle = "HARNESS\000BYTES" in
+  forbidden "a worker cannot upload a harness" (upload ~caller:worker (Base64.encode_string bundle));
+  forbidden "a worker cannot cancel a check run" (cancel ~caller:worker);
+  let uploaded =
+    upload ~caller:admin (Base64.encode_string bundle)
+    |> gql_member "data" |> gql_member "uploadCheckHarness"
+  in
+  let sha256 = gql_string (gql_member "sha256" uploaded) in
+  Alcotest.(check int) "its size" (String.length bundle) (gql_int (gql_member "bytes" uploaded));
+  (* A read refuses bytes that hash to another name, so reading the bundle
+     back under the answered digest shows that the digest is its name. *)
+  Alcotest.(check (option string)) "the check service reads it back by its digest" (Some bundle)
+    (match
+       Masc.Keeper_check_harness_store.read
+         ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path) ~sha256
+     with
+     | Ok bytes -> bytes
+     | Error error -> Alcotest.fail (Masc.Keeper_check_harness_store.read_error_to_string error));
+  refused "text that is not base64 is refused" (upload ~caller:admin "not base64!");
+  refused "an empty bundle is refused" (upload ~caller:admin "");
+  Alcotest.(check bool) "no check service, no cancel" true
+    (List.exists
+       (fun message -> String.starts_with ~prefix:"check_runs_unavailable" message)
+       (error_messages (cancel ~caller:admin)));
+  (* The server installs the service once per process; this test is the
+     only one here that does. *)
+  (match Masc.Keeper_check_run_service.boot ~base_path with
+   | Ok (_ : Masc.Keeper_check_run_service.t) -> ()
+   | Error `Already_installed -> Alcotest.fail "a check service was already installed");
+  Alcotest.(check string) "a run no one started" "UNKNOWN_RUN"
+    (gql_string (cancel ~caller:admin |> gql_member "data" |> gql_member "cancelCheckRun"))
+
 (* 16b. RFC keeper-group-is-a-config-file-that-names-its-goals D4: saving a
         group refuses a goal id the Goal store does not hold. A refused save
         leaves the stored group as it was, so the rack never shows the
@@ -11569,6 +11636,8 @@ let () =
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"
             `Quick test_patchbay_keeper_group_mutations
+        ; test_case "uploadCheckHarness and cancelCheckRun are the operator's"
+            `Quick test_check_harness_and_cancel_mutations
         ; test_case "saveKeeperGroup refuses a goal id the Goal store does not hold"
             `Quick test_patchbay_save_keeper_group_refuses_unknown_goal
         ; test_case "saveKeeperGroup stores, refuses, keeps and clears requires"

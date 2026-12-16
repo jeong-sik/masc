@@ -269,10 +269,10 @@ class StationBreaks:
             "expires_at": min((c.rotation.end for c in clips if c.rotation.end is not None), default=None),
         }
 
-    def _notices(self, channel: str, *, started: bool = False) -> dict[str, None]:
+    def _notices(self, channel: str, *, retry: bool = False) -> dict[str, None]:
         # Pop-up channels may first appear long after a reel was loaded.
-        # Retry a failed read after a real start, never on each preview.
-        if self.restore_notices and (channel not in self.notice_order or (started and channel in self._retry_notices)):
+        # Retry at the actual selection and start, never on each preview.
+        if self.restore_notices and (channel not in self.notice_order or (retry and channel in self._retry_notices)):
             order, restored = self.restore_notices(channel)
             if restored:
                 self._retry_notices.discard(channel)
@@ -287,7 +287,7 @@ class StationBreaks:
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
                recent_notices: set[str] | None = None,
                played_at: Callable[[float], frozenset[str]] | None = None, held: frozenset[str] | None = None,
-               opening: TimedOpening | None = None) -> StationClip | None:
+               opening: TimedOpening | None = None, for_start: bool = False) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
@@ -322,7 +322,7 @@ class StationBreaks:
         if not valid:
             return None
         if not music and not timed:
-            order = self._notices(channel)
+            order = self._notices(channel, retry=for_start)
             choices = [c for c in valid if c.filename not in order]
             if not choices:
                 # Keep variety after the first pass without immediately
@@ -396,7 +396,7 @@ class StationBreaks:
 
     def started(self, channel: str, clip: StationClip):
         if clip.music_after is None and clip.rotation.minute is None and clip.filename in self.by_filename:
-            order = self._notices(channel, started=True)
+            order = self._notices(channel, retry=True)
             order.pop(clip.filename, None)
             order[clip.filename] = None
         history = self.recent.setdefault((channel, clip.music_after is not None), [])

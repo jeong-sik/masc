@@ -6132,6 +6132,39 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertIsNone(choose(recent_notices=resting))
             self.assertEqual(choose(recent_notices=resting - {clips[-1].filename}), clips[-1])
 
+    async def test_notice_preload_read_failure_rechecks_order_at_playout(self):
+        import sqlite3
+        from dataclasses import replace
+        from worker import reload_station_breaks
+
+        self._add_breaks()
+        first = self.air.breaks.short[0]
+        other = replace(first, filename="other-notice.mp3")
+        (self.store.audio_dir / other.filename).write_bytes(b"ID3OTHER")
+        song = replace(self.air.breaks.music[0], rotation=Rotation("original", channels=("cinema",)))
+        fresh = StationBreaks(self.store.audio_dir, [first, other, song])
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual(current["audio_file"], first.filename)
+        self.air.breaks = None
+        (self.data_dir / "station-breaks.json").touch(mode=0o600)
+        with patch("worker.load_breaks", return_value=fresh):
+            await reload_station_breaks(self.air, self.data_dir, None)
+        st = self.config.station
+        ch = st.channel("main")
+        end = ch.current_show(self.now, st.tz())[2]
+        key = current["programme_key"]
+        with patch.object(self.store, "notice_order", side_effect=sqlite3.OperationalError("temporary")), \
+             patch("station_breaks.secrets.choice", side_effect=lambda items: items[0]):
+            self.air._prepare_station_break(ch, st, current, self.now, key, end)
+        self.assertEqual(fresh.upcoming["main"].clip, first)
+        self.now = current["ends_at"]
+        self.store.finish_segment(current["id"], now=self.now)
+        with patch.object(self.store, "notice_order", wraps=self.store.notice_order) as restore:
+            actual = self.air._start_station_break(ch, st, self.now, key, end, ended=current)
+            self.assertEqual(actual["audio_file"], other.filename)
+            restore.assert_called_once()
+
     async def test_pop_up_reopens_after_a_reel_change_with_its_own_notice_history(self):
         from dataclasses import replace
         from worker import reload_station_breaks

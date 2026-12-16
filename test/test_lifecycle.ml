@@ -26,6 +26,42 @@ let () = test "shutdown hooks run registered cleanup hooks" (fun () ->
   Shutdown_hooks.run_all ();
   assert !called)
 
+(* The purge follows the workspace the process adopted: a regular file under
+   its .masc/tmp is removed, and a file beside the workspace root stays. *)
+let () = test "shutdown purges tmp files of the adopted workspace" (fun () ->
+  let base = Filename.temp_dir "masc-shutdown-tmp" "" in
+  let tmp_dir = Config_dir_resolver.tmp_dir ~base_path:base in
+  let rec mkdir_p dir =
+    if not (Sys.file_exists dir) then begin
+      mkdir_p (Filename.dirname dir);
+      Unix.mkdir dir 0o755
+    end
+  in
+  mkdir_p tmp_dir;
+  let write path = Out_channel.with_open_bin path (fun oc -> output_string oc "x") in
+  let leftover = Filename.concat tmp_dir "leftover" in
+  let kept = Filename.concat base "kept" in
+  write leftover;
+  write kept;
+  let remove_if_present path =
+    try Sys.remove path with Sys_error _ -> ()
+  in
+  let rmdir_if_present dir =
+    try Unix.rmdir dir with Unix.Unix_error _ -> ()
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      remove_if_present leftover;
+      remove_if_present kept;
+      rmdir_if_present tmp_dir;
+      rmdir_if_present (Filename.dirname tmp_dir);
+      rmdir_if_present base)
+    (fun () ->
+      Adopted_workspace.with_adopted (Some base) (fun () ->
+        Eio_main.run @@ fun _env -> Shutdown_hooks.run_all ());
+      assert (not (Sys.file_exists leftover));
+      assert (Sys.file_exists kept)))
+
 exception Simulated_switch_shutdown
 
 let rec waitpid_no_intr child_pid =

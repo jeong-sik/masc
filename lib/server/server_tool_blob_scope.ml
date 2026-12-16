@@ -172,8 +172,9 @@ let workspace =
     ; no_reference Verification_run_registry.storage_filename
     ; no_reference Exact_lane_run_registry.storage_filename
     ; no_reference Fusion_run_registry.storage_filename
-      (* A row names its deliverable by content address, but no bundle is put
-         in the blob store yet. The change that stores it counts the rows. *)
+      (* A row names its deliverable by content address only. The bundle goes
+         to the checker box and is never put in the blob store: a submission
+         is compared with it by packing its own snapshot again. *)
     ; no_reference Keeper_check_run_record.storage_filename
     ; no_reference Fusion_delivery_obligation.root_dirname
     ; attachment_only Artifact_draft_store.dirname

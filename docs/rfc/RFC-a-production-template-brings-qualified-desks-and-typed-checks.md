@@ -201,10 +201,13 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - 기록과 `check:` 증거에 정의 이름이 남는다. 맞는 검사였는지는 판정 권한이 읽는다.
 - masc 는 Task 와 검사 이름을 묶지 않는다(§5).
 
-**도는 곳.** 그룹에 검사 정의가 하나라도 있으면 구성원은 검사 도구(이름은 구현 PR 에서 정함)를 부를 수 있다.
+**도는 곳.** 그룹에 검사 정의가 하나라도 있으면 구성원은 검사 도구 `keeper_check_start` 를 부를 수 있다. 시작한 Keeper 는 `keeper_check_status` 로 읽고 `keeper_check_cancel` 로 끊는다.
 
 - 인자는 정의 이름, Task 하나, `artifact:<경로>` 목록이다. `artifact:` 는 제출 증거와 같은 문법이다.
-- masc 는 고른 파일들을 상대 경로 그대로 묶음 하나(`deliverable.tar`)로 만들어 블롭 저장소에 넣는다. 하네스 묶음은 `harness.tar` 다. 두 이름은 masc 가 정한다.
+- masc 는 고른 파일들을 상대 경로 그대로 묶음 하나(`deliverable.tar`)로 만들어 검사 상자로 보낸다. 하네스 묶음은 `harness.tar` 다. 두 이름은 masc 가 정한다.
+  - 기록에는 묶음의 내용 주소만 남는다. 묶음은 블롭 저장소에 넣지 않는다.
+  - 같은 파일인지는 주소로 견준다. 제출 증거가 잡아 둔 사본을 같은 방법으로 묶어 주소를 구한다(아래 `Same_as_checked`). 그래서 묶음 바이트를 읽는 곳이 없다.
+  - 넣으면 실행마다 64 MiB 까지 쌓이고, 기록 줄이 지워지지 않는 동안 블롭 정리가 그 바이트를 지우지 못한다.
 - 검사는 정의의 `runner` 가 이름 붙인 검사 상자에서 돈다. 부른 Keeper 의 샌드박스 프로필과 상관없다. masc 호스트에 Docker 가 없어도 된다.
   - `runner` 는 runtime.toml 의 `[exec.ssh.endpoints.<이름>]` 이름이다. 선언에 없으면 `Runner_unknown` 으로 거절한다.
   - 그 계정은 비공개(`private_home = true`)여야 한다. 아니면 `Runner_open_to_keepers` 로 거절한다.

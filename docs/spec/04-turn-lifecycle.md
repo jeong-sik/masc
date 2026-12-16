@@ -96,6 +96,10 @@ Long-running Tool, Connector, Scheduler, and Fusion activity becomes a Job.
 Keepers also own isolated Docker jobs (`keeper_job_start`, `keeper_job_status`,
 `keeper_job_result`, `keeper_job_cancel`) journaled under
 `.masc/keeper_msg_requests/owned_jobs/<job_id>`.
+A group's members run the group's checks on the checker box a check names
+(`keeper_check_start`, `keeper_check_status`, `keeper_check_cancel`), recorded
+in `.masc/keeper-check-runs.jsonl`. A run's end wakes the Keeper that started
+it with a `Check_run_finished` stimulus.
 Submitting a Job returns its durable handle, and owned-job waits yield back to
 the lane. Completion or failure appends a typed stimulus to the origin lane.
 Polling is allowed when the external system has no callback, but polling state

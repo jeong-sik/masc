@@ -3317,6 +3317,15 @@ status: reference
   → [Keeper_owned_job_store](../../lib/keeper/keeper_owned_job_store.mli) ·
   [도구 정의](../../lib/tool_schemas/tool_schemas_owned_job.mli)
 
+**Group Check (그룹 검사)**
+: 그룹 파일의 `[check.<이름>]` 이 정한 검사. 구성원 Keeper 가 `keeper_check_start` 에
+  검사 이름, Task, `artifact:<경로>` 목록을 주면 masc 가 그 파일들을 `deliverable.tar` 로
+  묶어 정의의 `runner` 가 이름 붙인 검사 상자(SSH endpoint)에서 돌린다. Keeper 의 샌드박스
+  프로필과 상관없다. `keeper_check_status`·`keeper_check_cancel` 은 시작한 Keeper 만 부른다.
+  실행이 끝나면 시작한 Keeper 가 `Check_run_finished` 로 깨어난다.
+  → [Keeper_check_run_service](../../lib/keeper/keeper_check_run_service.mli) ·
+  [도구](../../lib/keeper/keeper_check_run_tool.mli)
+
 **Skill Reference**
 : source, package, name으로 이뤄진 신원과 content revision의 조합
   (`Skill_reference.t`). 이름 하나가 아닌 이 참조로 읽을 내용을 지정한다.

@@ -11,8 +11,9 @@ type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice 
     waits; it ends with the worker. A check that only the attach makes can
     still refuse after the stop: the declaration then has an issue, and each
     pass tries again. The reply and a live instance carry the request as
-    [restart_request]. A worker without a declaration is refused: nothing
-    would attach it again.
+    [restart_request]. A live instance also carries [stopping]: a worker that
+    is stopping is refused, and its phase can still read [failed]. A worker
+    without a declaration is refused: nothing would attach it again.
 
     [Retain] is the operator's alone. It takes over the resources of a native
     instance that failed because its cleanup was not confirmed, once the host

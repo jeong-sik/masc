@@ -22,7 +22,7 @@
 (** How a turn that reached its end ended. A turn nothing closed is closed by
     the next admission or the next process start, with an outcome of its
     own. *)
-type ending =
+type ending = Keeper_turn_log_laws.Settlement.Label.outcome =
   | Completed
   | Errored
   | Cancelled

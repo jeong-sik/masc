@@ -63,7 +63,7 @@ the product.
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 51 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
-| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
+| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 117 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 42 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 41 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
@@ -591,6 +591,26 @@ reader samples the first row in the same window that supplies the end
 offset. External replacement between the separate locked reads and
 append with an identical end offset is outside this result, as is reuse
 of all three identifiers.
+
+`Keeper_agent_run` wraps the turn log in the run manifest. Both
+handlers use `Keeper_turn_fsm.interruption`. An owner stop, operator
+interruption or top-level Eio cancellation takes precedence over a failed
+closing save. Wrapped owner stops are recognized recursively. A finalizer
+wrapping only a non-owner cancellation is an ordinary failure. A turn
+switch can add a release failure after the log closed. A shutdown mixed
+with an unrelated exception at the outer handler can then leave the
+manifest without an interruption row. The extracted `Settlement.ending` also distinguishes
+a rollover, a stale save and a failed save.
+
+`Histories.first_interrupt` gives a pending run one finish permission
+and a matching log opening one cancellation. Log identity includes the
+file, trace, turn number and opening byte offset. Replacing the file
+can prevent the log closure while the manifest can still finish.
+Conversely a later interruption can close the log after a receipt was
+already recorded and the manifest finished. It preserves the recorded
+attempt and cannot issue a second finish. These are decisions on one
+exception and the observed opening. They assume accurate decoding and
+exception propagation. Each write can fail independently.
 
 The extracted bundle slicer preserves the ordered messages of every
 interval, including a split within one turn, under faithful decoding of

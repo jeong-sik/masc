@@ -1,4 +1,5 @@
 From MascTurnLog Require Import TurnLogLaws.
+From MascTurnLog Require Composition.
 
 Print Assumptions same_history.
 Print Assumptions unseen_shrink.
@@ -105,3 +106,15 @@ Print Assumptions Cases.withdrawn_by_count.
 Print Assumptions Cases.own_after_reset.
 Print Assumptions Origin.purge_split.
 Print Assumptions Origin.published_slices.
+Print Assumptions Settlement.cancelled_iff.
+Print Assumptions Settlement.completed_iff.
+Print Assumptions Settlement.rollover_iff.
+Print Assumptions Settlement.save_faults.
+Print Assumptions Settlement.interrupted_iff.
+Print Assumptions Composition.Histories.resumable_open.
+Print Assumptions Composition.Histories.names_own_turn.
+Print Assumptions Composition.Histories.paired_iff.
+Print Assumptions Composition.Histories.first_interrupt.
+Print Assumptions Composition.Histories.receipt_before_cut.
+Print Assumptions Composition.Histories.replaced_file.
+Print Assumptions Composition.Histories.release_changed.

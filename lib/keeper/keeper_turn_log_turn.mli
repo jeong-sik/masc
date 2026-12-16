@@ -76,7 +76,7 @@ type exit =
   | Returned_ok
   | Returned_error
   | Raised
-  | Cancelled (** Its fiber was cancelled, or the operator interrupted it. *)
+  | Cancelled (** The run was interrupted by the owner, operator or a fiber cancellation. *)
 
 (** The label of the turn's [Closed]. A cancelled turn is [Cancelled] whatever
     its save did. Otherwise a closing save that failed or was stale names the

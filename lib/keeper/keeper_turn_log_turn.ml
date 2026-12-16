@@ -4,7 +4,7 @@ module Writer = Keeper_turn_log_writer
 module Recorder = Keeper_turn_log_recorder
 module Closing = Keeper_turn_log_closing
 
-type closing_save =
+type closing_save = Laws.Settlement.closing_save =
   | Saved
   | Saved_leaving_last_round_open
   | Stale
@@ -50,21 +50,13 @@ let note_open_save turn =
 
 let note_resumable_operation turn = Atomic.set turn.resumable true
 
-type exit =
+type exit = Laws.Settlement.exit =
   | Returned_ok
   | Returned_error
   | Raised
   | Cancelled
 
-let ending exit closing_save : Writer.ending =
-  match exit, closing_save with
-  | Cancelled, (None | Some (Saved | Saved_leaving_last_round_open | Stale | Failed)) -> Cancelled
-  | (Returned_ok | Returned_error | Raised), Some Failed -> Save_failed
-  | (Returned_ok | Returned_error | Raised), Some Stale -> Stale_save
-  | Returned_ok, (None | Some Saved) -> Completed
-  | Returned_ok, Some Saved_leaving_last_round_open -> Rolled_over
-  | (Returned_error | Raised), (None | Some (Saved | Saved_leaving_last_round_open)) -> Errored
-;;
+let ending = Laws.Settlement.ending
 
 (* The same two values the Librarian question shows for a Goal. *)
 let goal_shown ~goal_id (goal : Goal_store.goal) : Turn_log.goal_shown =
@@ -319,9 +311,11 @@ let finish turn exit =
   | Seal_exit -> write_end turn exit (close_what_the_turn_left_open turn exit)
 ;;
 
-let exit_of_exception = function
-  | Eio.Cancel.Cancelled _ -> Cancelled
-  | exn -> if Keeper_registry_types.is_operator_interrupt exn then Cancelled else Raised
+(* Use the manifest's classification, including owner shutdown,
+   wrapped owner stops and top-level Eio cancellation. Preserve the exception
+   itself for the outer run and its caller. *)
+let exit_of_exception exn =
+  Laws.Settlement.of_exception (Keeper_turn_fsm.interruption exn)
 ;;
 
 let around ~place ~turn_ref ~runtime ~task ~stimuli ~succeeded body =

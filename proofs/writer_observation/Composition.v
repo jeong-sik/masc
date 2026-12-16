@@ -1,13 +1,17 @@
 (** A reader samples the writer on both sides of its read. The lookup
     that routes a write reads the same table entry as that sample, and
     [Librarian_writer.ask] returns only after the loop took the request
-    or the writer ended. Both facts are stated on the sampled value. *)
+    or the writer ended. Both facts are stated on the sampled value.
+    A turn also stands on one such read while it takes a rejected reply
+    back out of its history. *)
 From Coq Require Import List Bool Arith Lia.
+From MascTurnLog Require TurnLogLaws.
 From MascWriterRegistry Require WriterRegistryLaws.
 From MascWriterObservation Require WriterObservationLaws.
 Import ListNotations.
 Set Implicit Arguments.
 
+Module L := TurnLogLaws.
 Module W := WriterRegistryLaws.
 Module O := WriterObservationLaws.
 
@@ -380,3 +384,191 @@ Proof.
     now rewrite !Nat.eqb_refl.
 Qed.
 End Served.
+
+(** A reply the provider cut off at its output limit is taken back out
+    of the history, and the turn may ask again with thinking off
+    ([Keeper_turn_driver_try_provider.run_try_provider_with_truncation_recovery]).
+    The turn ran [send] once, when it began. Each of its requests
+    takes its working state from that read end and from the window the
+    last request held. A request here is that working state and the
+    messages sent after it, not the provider's parameters. A history is
+    the list of messages. [front] and the read end are the positions of
+    the messages that open their atoms. An assistant reply opens an
+    atom of its own ([Runtime_model_input_tail_window.annotate]), so
+    the cut splits no atom. *)
+Module Withdrawn.
+Module T := O.Turn.
+Module G := L.Ledger.
+
+Lemma within_closed {X} n (closed live : list X) :
+  n <= length closed -> firstn n (closed ++ live) = firstn n closed.
+Proof.
+  intro H. rewrite firstn_app. replace (n - length closed) with 0 by lia.
+  cbn. apply app_nil_r.
+Qed.
+
+Section Request.
+Variables (F P S Text A : Type).
+Variable render : nat * option S -> option Text.
+
+(** The read end a request stands on ([librarian_point_of]). *)
+Definition point (input : T.observed F P S) : option (nat * option S) :=
+  T.send (fun _ => None) (fun atom state => Some (atom, state)) input.
+
+(** The messages a working state stands in for. Without a read end it
+    stands in for none. *)
+Definition replaced (input : T.observed F P S) (history : list A) : list A :=
+  T.send (fun _ => []) (fun atom _ => firstn atom history) input.
+
+(** What a request sends: the working state ahead, then the messages
+    from [front]. The read end, a seed or the turn boundary names
+    [front]. [held] is what the window that stays last sent. *)
+Definition request input (held : option (option Text)) (front : nat)
+    (history : list A) :=
+  (T.working_state render (point input) held, skipn front history).
+
+(** With nothing stored between the request's history and the reply,
+    the retry is composed as the request was. The cut is the history
+    the request was composed from, and the held window returns what it
+    carried. The window is held when [Keeper_model_input_ledger]
+    recorded the rejected request and the retry opens no turn
+    ([held_window]). The agent core runs [after_turn], where the ledger
+    records, for every reply it collects, the rejected one included. A
+    retry opens no turn under the turn boundary the rejected request
+    ran under. Where the dispatch names no boundary, a retry that
+    carries the turn context opens one, and the window then stays only
+    while the size signal watches it. *)
+Theorem retry_is_the_request (assistant : A -> bool)
+    input held front history reply cut :
+  L.before_rejected assistant (history ++ [reply]) = Some cut ->
+  request input (Some (fst (request input held front history))) front cut =
+  request input held front history.
+Proof.
+  intro C. apply L.withdrawn_exact in C. destruct C as [x [E _]].
+  apply app_inj_tail in E. destruct E as [<- _].
+  unfold request. cbn [fst]. f_equal.
+  destruct (point input); reflexivity.
+Qed.
+
+(** The cut takes the reply alone. Rows the agent core stored ahead of
+    it stay: a signed Anthropic reply keeps the context rows its
+    request carried ([Pipeline.stage_collect]). The retry then carries
+    the request's working state. While the front lies inside the
+    request's history, the retry's range ends with those rows. *)
+Theorem retry_keeps_stored_context (assistant : A -> bool)
+    input held front history stored reply cut :
+  L.before_rejected assistant (history ++ stored ++ [reply]) = Some cut ->
+  front <= length history ->
+  request input (Some (fst (request input held front history))) front cut =
+  (fst (request input held front history),
+   snd (request input held front history) ++ stored).
+Proof.
+  intros C Front. apply L.withdrawn_exact in C. destruct C as [x [E _]].
+  rewrite app_assoc in E. apply app_inj_tail in E. destruct E as [<- _].
+  unfold request. cbn [fst snd]. f_equal.
+  - destruct (point input); reflexivity.
+  - rewrite skipn_app. replace (front - length history) with 0 by lia.
+    reflexivity.
+Qed.
+
+(** A withdrawal behind the read end and behind the front takes the
+    reply off the end of the range. The working state and the messages
+    it stands in for are those of the longer history. *)
+Theorem only_the_reply_leaves (assistant : A -> bool)
+    input held front history cut :
+  L.before_rejected assistant history = Some cut ->
+  (forall atom state, point input = Some (atom, state) -> atom <= length cut) ->
+  front <= length cut ->
+  exists reply, assistant reply = true /\
+    replaced input history = replaced input cut /\
+    request input held front history =
+      (fst (request input held front cut),
+       snd (request input held front cut) ++ [reply]).
+Proof.
+  intros C Within Front. apply L.withdrawn_exact in C.
+  destruct C as [reply [-> Role]]. exists reply. split; [exact Role|]. split.
+  - unfold replaced. destruct input as [why|[|why|atom] state]; cbn;
+      try reflexivity.
+    apply within_closed. exact (Within atom state eq_refl).
+  - unfold request. cbn [fst snd]. f_equal. rewrite skipn_app.
+    replace (front - length cut) with 0 by lia. reflexivity.
+Qed.
+End Request.
+
+(** The text comes back only through the held window. A request that
+    carried an older window's text is not repeated by a retry that lost
+    the window: the read end's own state takes the text's place. *)
+Theorem lost_window_changes_retry :
+  let render := fun place : nat * option nat => snd place in
+  let input := @T.View unit unit nat (T.Covered 2) (Some 9) in
+  let history := [1; 2; 3] in
+  L.before_rejected (Nat.eqb 4) (history ++ [4]) = Some history /\
+  request render input (Some (Some 5)) 2 history = (Some 5, [3]) /\
+  request render input None 2 history = (Some 9, [3]).
+Proof. repeat split. Qed.
+
+(** One stored row. The cut keeps it, and the retry sends it after the
+    range the request sent. *)
+Theorem stored_context_changes_retry :
+  let render := fun place : nat * option nat => snd place in
+  let input := @T.View unit unit nat (T.Covered 1) (Some 9) in
+  L.before_rejected (Nat.eqb 4) ([1; 2] ++ [7] ++ [4]) = Some [1; 2; 7] /\
+  request render input None 1 [1; 2] = (Some 9, [2]) /\
+  request render input (Some (Some 9)) 1 [1; 2; 7] = (Some 9, [2; 7]).
+Proof. repeat split. Qed.
+
+(** The turn log's ledger of message occurrences. The hypothesis is
+    that the read end lies within the closed messages:
+    the Librarian's view counts closed messages, and
+    [Keeper_covered_point] derives the read end from that count. A
+    rejected reply is still open, so the working state never stands in
+    for it, before the withdrawal or after it. *)
+Theorem open_reply_is_not_summarized {F P S}
+    (is_system is_assistant : nat -> bool) s t x (input : T.observed F P S) :
+  G.reachable is_system is_assistant s ->
+  G.transition is_system is_assistant (G.Rejected x) s t ->
+  (forall atom state,
+     point input = Some (atom, state) -> atom <= length (G.closed s)) ->
+  L.before_rejected is_assistant (G.live s) = Some (G.live t) /\
+  ~ In x (replaced input (G.head s)) /\
+  replaced input (G.head t) = replaced input (G.head s).
+Proof.
+  intros R Step Within.
+  destruct (G.only_temporary_reply_removed Step) as [Closed [Live [Cut _]]].
+  split; [exact Cut|]. split.
+  - unfold replaced. destruct input as [why|[|why|atom] state]; cbn;
+      try (intros []).
+    intro Summary. pose proof (Within atom state eq_refl) as Bound.
+    unfold G.head in Summary.
+    rewrite (@within_closed _ atom (G.closed s) (G.live s) Bound) in Summary.
+    assert (Old : In x (G.closed s)).
+    { rewrite <- (firstn_skipn atom (G.closed s)). apply in_or_app. now left. }
+    assert (Open : In x (G.live s)).
+    { rewrite Live. apply in_or_app. right. now left. }
+    pose proof (G.head_holds_each_once R) as N.
+    rewrite (NoDup_count_occ Nat.eq_dec) in N. specialize (N x).
+    unfold G.head in N. rewrite count_occ_app in N.
+    apply (count_occ_In Nat.eq_dec) in Old.
+    apply (count_occ_In Nat.eq_dec) in Open. lia.
+  - unfold replaced. destruct input as [why|[|why|atom] state]; cbn;
+      try reflexivity.
+    pose proof (Within atom state eq_refl) as Bound. unfold G.head.
+    rewrite Closed.
+    now rewrite (@within_closed _ atom (G.closed s) (G.live t) Bound),
+      (@within_closed _ atom (G.closed s) (G.live s) Bound).
+Qed.
+
+(** A read end past the cut is what that bound excludes. The working
+    state would go on standing in for the reply after the history gave
+    it up, and the request would lose nothing. *)
+Theorem summarized_reply_would_survive :
+  let render := fun place : nat * option nat => snd place in
+  let input := @T.View unit unit nat (T.Covered 4) (Some 9) in
+  let history := [1; 2; 3; 4] in
+  L.before_rejected (Nat.eqb 4) history = Some [1; 2; 3] /\
+  In 4 (replaced input history) /\
+  request render input None 4 history = request render input None 4 [1; 2; 3].
+Proof.
+  split; [reflexivity|]. split; [|reflexivity]. cbn. auto 8.
+Qed.
+End Withdrawn.

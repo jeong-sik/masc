@@ -114,3 +114,10 @@ Print Assumptions Composition.Served.ended_is_marked.
 Print Assumptions Composition.Served.committed_is_one_marked_append.
 Print Assumptions Composition.Served.committed_between_samples.
 Print Assumptions Composition.Served.take_must_close.
+Print Assumptions Composition.Withdrawn.retry_is_the_request.
+Print Assumptions Composition.Withdrawn.retry_keeps_stored_context.
+Print Assumptions Composition.Withdrawn.only_the_reply_leaves.
+Print Assumptions Composition.Withdrawn.lost_window_changes_retry.
+Print Assumptions Composition.Withdrawn.stored_context_changes_retry.
+Print Assumptions Composition.Withdrawn.open_reply_is_not_summarized.
+Print Assumptions Composition.Withdrawn.summarized_reply_would_survive.

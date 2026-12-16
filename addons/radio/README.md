@@ -1302,6 +1302,14 @@ source the public player can try without a connected service. Provider
 availability on any listener device still varies. With no suitable recording
 or new voice, the ordinary station rotation continues.
 
+For a configured channel, the presenter, newsroom and operator can read
+`radio_status.channel.music_reserve`. The assigned reviewer sees the same
+counts on the current song script. Each past approved and completed catalog
+ID counts once in `reviewed_and_aired`. The desk checks holds (rotation,
+reservations and station masters), minimum duration and playback sources
+in that order. The resulting `available` count precedes the separate check
+that the song and its new introduction fit the next opening.
+
 Include `{artist}` and `{title}` in every template. Optional `{month}` and
 `{day}` refer to the past airing. The optional `credits` object maps a
 catalog track ID to `{"match":"Artist - Title","artist":"Spoken artist","title":"Spoken title","note":"Listen for the bass."}`.

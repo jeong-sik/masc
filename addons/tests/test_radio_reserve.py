@@ -12,8 +12,10 @@ from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, SegmentStatus, TrackSource
 from script_desk import Verdict
+from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
+from worker import RadioWorker
 
 
 class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
@@ -81,6 +83,57 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
 
     async def prepare(self):
         await self.air.reserve.refresh(self.air, self.home)
+
+    async def reserve_status(self, actor="host-a", channel="main", *, discussion=False):
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        worker = RadioWorker(self.store, self.config, search, self.air)
+        reply = await worker.call("lane_call", {
+            "tool": "radio_status", "arguments": {"channel": channel, "discussion": discussion},
+            "caller": {"kind": "keeper", "name": actor},
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        return reply["structuredContent"]["channel"].get("music_reserve")
+
+    async def test_reserve_report_matches_the_clock_and_is_private(self):
+        self.assertIsNone(await self.reserve_status())
+        await self.history()
+        free = {"min_seconds": 180, "reviewed_and_aired": 1, "held": 0, "too_short": 0,
+                "unavailable_source": 0, "available": 1}
+        self.assertEqual(await self.reserve_status(), free)
+        self.assertEqual(await self.reserve_status(discussion=True), free)
+        self.assertIsNone(await self.reserve_status("guest-c"))
+        self.assertIsNone(await self.reserve_status("host-b", "cinema"))
+        self.assertNotIn("music_reserve", self.air.public_on_air("main"))
+        self.assertFalse(self.air.reserve.prepared)
+        self.configure(min_seconds=222)
+        self.assertEqual(await self.reserve_status(), {**free, "available": 0, "too_short": 1, "min_seconds": 222})
+        self.configure()
+        self.exclude_video()
+        self.assertEqual(await self.reserve_status(), {**free, "available": 0, "unavailable_source": 1})
+        await self.gap()
+        self.assertFalse(self.air.reserve.prepared)
+
+    async def test_report_excludes_todays_approved_airing(self):
+        await self.history(next_day=False)
+        self.assertEqual((await self.reserve_status())["reviewed_and_aired"], 0)
+
+    async def test_report_excludes_unreviewed_airing(self):
+        await self.history(reviewed=False)
+        self.assertEqual((await self.reserve_status())["reviewed_and_aired"], 0)
+
+    async def test_reviewer_sees_the_same_reservation_as_the_presenter(self):
+        await self.history()
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery="scripted",
+                                     text="오늘 다시 듣는 곡입니다. {song}", track_id=self.track["id"])
+        grant = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                      (draft["script_id"],)).fetchone()[0]
+        review = self.air.scripts.list("editor", script_id=draft["script_id"], grant=grant,
+                                       channel="main", file_ready=lambda *_: False)
+        inventory = await self.reserve_status()
+        self.assertEqual((inventory["held"], inventory["available"]), (1, 0))
+        self.assertEqual(review["music_reserve"], inventory)
+        await self.gap()
+        self.assertFalse(self.air.reserve.prepared)
 
     async def gap(self):
         for _ in range(2):

@@ -111,6 +111,30 @@ class Window:
 
 
 @dataclass(frozen=True)
+class Inventory:
+    """Distinct recordings before the clock checks the exact cut and intro."""
+
+    available: dict[str, Recording]
+    held: int
+    too_short: int
+    unavailable: int
+
+    def counts(self, minimum: int) -> dict:
+        return {
+            "min_seconds": minimum,
+            "reviewed_and_aired": self.held + self.too_short + self.unavailable + len(self.available),
+            "held": self.held,
+            "too_short": self.too_short,
+            "unavailable_source": self.unavailable,
+            "available": len(self.available),
+        }
+
+    def fitting(self, start: float, deadline: float) -> dict[str, Recording]:
+        return {k: song for k, song in self.available.items()
+                if start + song.seconds + AIR_TICK_SECONDS < deadline}
+
+
+@dataclass(frozen=True)
 class Pick:
     window: Window
     station_revision: str
@@ -253,15 +277,31 @@ class MusicReserve:
                                          file_ready=lambda *_: False)
         return {k for k, options in sources.items() if TrackSource.YOUTUBE in options}
 
-    def _choose(self, air, channel, now, day, deadline):
+    def inventory(self, air, channel, now, day) -> Inventory:
+        """Use the same reviewed takes, rotation and receiver checks as playout."""
         blocked = self._held(air, channel, now)
-        songs = {}
+        reviewed = {}
         for song in _approved(air.store, channel, day):
-            if (song.track_id not in blocked and self.plan.min_seconds <= song.seconds
-                    and now + song.seconds + AIR_TICK_SECONDS < deadline):
-                songs.setdefault(song.track_id, song)
-        choices = self._playable(air, songs)
-        return songs[secrets.choice(list(choices))] if choices else None
+            reviewed.setdefault(song.track_id, song)
+        free = {k: song for k, song in reviewed.items() if k not in blocked}
+        long_enough = {k: song for k, song in free.items() if song.seconds >= self.plan.min_seconds}
+        playable = self._playable(air, long_enough)
+        return Inventory({k: song for k, song in long_enough.items() if k in playable},
+                         len(reviewed) - len(free), len(free) - len(long_enough),
+                         len(long_enough) - len(playable))
+
+    def status(self, air, ch, now):
+        self._configure()
+        if not self.plan or ch.id not in self.plan.channels or air.config.last_error:
+            return None
+        st = air.config.station
+        day, _ = st.broadcast_day(now)
+        return self.inventory(air, ch.id, now, day).counts(self.plan.min_seconds)
+
+    def _choose(self, air, channel, now, day, deadline):
+        songs = self.inventory(air, channel, now, day).fitting(now, deadline)
+        choices = list(songs)
+        return songs[secrets.choice(choices)] if choices else None
 
     async def refresh(self, air, home):
         self.home = home

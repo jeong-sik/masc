@@ -696,6 +696,8 @@ class ScriptDesk:
                 if "panel_reply" not in copy and "newsroom" not in copy and row["state"] == State.REVIEW:
                     now = float(self.air.clock())
                     ch = station.channel(row["channel"])
+                    if copy.get("track_id") and (reserve := self.air.reserve.status(self.air, ch, now)):
+                        detail["music_reserve"] = reserve
                     if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now)):
                         detail["recent_host_lines"] = recent
                         if (not copy.get("request_id") and not copy.get("thread_id") and not copy.get("ask_guest")

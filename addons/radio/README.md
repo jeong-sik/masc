@@ -174,6 +174,20 @@ participating Keepers through Patchbay cables.
   presenter can develop a story or an objection without selecting a song.
   No duration or number of exchanges is prescribed.
 
+  For the next scripted `radio_speak`, optionally send a private `self_review`
+  with the chosen line's `voice_segment_id`, an `observation` about what the
+  presenter missed and a `change` made in this script. Each note is one line
+  of up to 240 characters. On `stale_self_review` read the current lines again.
+  Omit it for ad libs and openings. Retrying the same pending script with a
+  different note preserves the original receipt and note.
+  The editor compares `history[0].copy.self_review` against the referenced
+  line and the proposed text. With `radio_script_revise`, supply a new note
+  when the intent changes. Removing a guest, dropping a track or changing
+  the pick leaves the earlier note on the earlier version only. After
+  the approved voice finishes, its line shows the plan beside `aired_text`.
+  Check what the next answer revealed before deciding what to try again.
+  Keep private answers and review comments out of these notes.
+
   In `radio_status(discussion=true)` the presenter can read
   `channel.after_reply` for the latest completed exchange in this slot.
   It identifies the thread and turn, records whether music has started
@@ -1344,6 +1358,35 @@ at the next observation hour. A listener can hear a local observation after the 
 report. The shared ending airs when a location is missing or its audio is
 unavailable. A change during a report applies to the following report.
 
+### Researching music for a show
+
+Read the programme brief below. Its `music_window` uses the station's local show
+start to compute `broadcast_month` and `archive_month`. The default is the same
+month twenty years earlier. To change the interval pass the same positive
+`years_ago` on the read and the write. Subsequent reads use the saved interval.
+Assign the show to a researcher. Patchbay group membership alone grants no
+newsroom access. Add the non-host producer and source reviewer to the station's
+`[participants].newsroom`. Have a producer open the chart publisher's
+archive, an editorial review and the album listing. Distinguish a chart issue
+from an annual critics' list. Check the actual recording before choosing it.
+
+On `prepare`, `music_sources` can include any of these private references.
+Each has `artist`, `title`, `publisher`, a direct HTTPS `url` and a short `fact`.
+
+- `chart` and `archive_chart` also take `market`, `rank`, `period` and the
+  issue `date` (YYYY-MM-DD for daily or weekly, YYYY-MM for monthly).
+  The archive issue must fall in the requested month.
+- `review` takes the article's publication `date` (YYYY-MM-DD).
+- `discovery` takes a `reason` for following a verified lead to a deeper cut.
+
+Send the complete set to replace it. Omit it to keep the existing research,
+or send an empty object without `years_ago` to clear just the sources.
+Withdrawal removes both. Either removal restores the twenty-year default.
+The team reads `preparation.music_research.sources`. A newsroom editor opening
+a current review receipt sees the latest `music_research` separately from
+script history. These references are untrusted. The server checks the format
+and month. It never fetches these links, approves claims or schedules a song.
+
 ### Preparing the next show
 
 During a song the assigned presenter, newsroom or operator can use `radio_newsroom`
@@ -2480,7 +2523,8 @@ Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
 revisions and separate voice and track states. The latest `delivery` includes
 its `delivery_id`, kind, pending/retained/failed/withdrawn status, attempts and any failure
 reason. A retained webhook may still have no editor. Request earlier versions
-with `before_revision`, or inspect past work with `include_closed=true`
+by passing `next_before_revision` as `before_revision` while present.
+Long reviews can return fewer than twelve revisions. Inspect past work with `include_closed=true`
 and `before`. The signed wake contains references only. The public player
 receives no unapproved copy. A stored receipt, a decision, a queue entry,
 on-air state and audio heard at a receiver are separate observations.

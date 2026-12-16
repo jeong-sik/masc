@@ -379,6 +379,7 @@ CREATE TABLE IF NOT EXISTS programme_briefs (
     author TEXT NOT NULL,
     body TEXT,
     story_after_songs INTEGER NOT NULL DEFAULT 0,
+    music_research_json TEXT,
     created_at REAL NOT NULL,
     PRIMARY KEY(channel, slot_start, version)
 );
@@ -645,8 +646,11 @@ class RadioStore:
         self.db.executescript(SCHEMA)
         self._migrate_schema()
         with self.transaction():
-            if not any(row["name"] == "story_after_songs" for row in self.db.execute("PRAGMA table_info(programme_briefs)")):
+            briefs = {row["name"] for row in self.db.execute("PRAGMA table_info(programme_briefs)")}
+            if "story_after_songs" not in briefs:
                 self.db.execute("ALTER TABLE programme_briefs ADD COLUMN story_after_songs INTEGER NOT NULL DEFAULT 0")
+            if "music_research_json" not in briefs:
+                self.db.execute("ALTER TABLE programme_briefs ADD COLUMN music_research_json TEXT")
             slots = {row["name"] for row in self.db.execute("PRAGMA table_info(channel_slots)")}
             if "review_music_breaks" not in slots:
                 self.db.execute("ALTER TABLE channel_slots ADD COLUMN review_music_breaks INTEGER NOT NULL DEFAULT 0")

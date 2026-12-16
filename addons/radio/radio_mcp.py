@@ -49,27 +49,31 @@ def frame_bytes(reply) -> bytes:
     return (encode_output(reply) + "\n").encode("utf-8")
 
 
-def _inbox_page(envelope, result, args, *, operator, limit):
-    """Fit whole invitations to the actual MCP frame, including escaped text.
+def _read_page(envelope, result, args, *, operator, limit):
+    """Fit whole invitations or script revisions to the escaped MCP frame.
 
     Use the one authorized snapshot. Retrying the worker here could change
     ordering while an invitation goes live or a guest answers.
     """
     content = result["structuredContent"]
     page = content["result"] if operator else content
-    questions = page["questions"]
-    if len(questions) < 2 or len(frame_bytes({**envelope, "result": result})) <= limit:
+    scripts = args["tool"] == "radio_scripts"
+    rows = page.get("history", []) if scripts else page["questions"]
+    if len(rows) < 2 or len(frame_bytes({**envelope, "result": result})) <= limit:
         return result
-    offset = args["arguments"].get("question_offset", 0)
-    low, high = 1, len(questions) - 1
-    best = result  # Preserve the frame error if even the first question cannot fit.
+    low, high = 1, len(rows) - 1
+    best = result  # Preserve the frame error if even the first row cannot fit.
     while low <= high:
         count = (low + high) // 2
-        part = {**page, "questions": questions[:count], "next_question_offset": offset + count}
-        if "today_by_channel" in page:
-            part["today_by_channel"] = {
-                q["channel"]: page["today_by_channel"][q["channel"]] for q in part["questions"]
-            }
+        if scripts:
+            part = {**page, "history": rows[:count], "next_before_revision": rows[count - 1]["revision"]}
+        else:
+            offset = args["arguments"].get("question_offset", 0)
+            part = {**page, "questions": rows[:count], "next_question_offset": offset + count}
+            if "today_by_channel" in page:
+                part["today_by_channel"] = {
+                    q["channel"]: page["today_by_channel"][q["channel"]] for q in part["questions"]
+                }
         payload = {**content, "result": part} if operator else part
         candidate = {**result, **tool_result(payload)}
         if len(frame_bytes({**envelope, "result": candidate})) <= limit:
@@ -106,10 +110,12 @@ async def response(worker, raw, name, version, *, limit=None):
                 called = worker.call(tool, args)
                 result = await called if asyncio.iscoroutine(called) else called
                 if (limit is not None and tool in ("lane_call", "lane_operator")
-                        and isinstance(args, dict) and args.get("tool") == "radio_inbox"
-                        and "webhook_event_id" not in args and not result["isError"]
+                        and isinstance(args, dict)
+                        and (args.get("tool") == "radio_scripts" or
+                             (args.get("tool") == "radio_inbox" and "webhook_event_id" not in args))
+                        and result.get("isError") is False
                         and (tool == "lane_call" or result["structuredContent"]["status"] == "confirmed")):
-                    result = _inbox_page(envelope, result, args, operator=tool == "lane_operator", limit=limit)
+                    result = _read_page(envelope, result, args, operator=tool == "lane_operator", limit=limit)
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
         return {**envelope, "result": result}

@@ -221,7 +221,11 @@ participating Keepers through Patchbay cables.
   With `--prepare-panel` and separate presenter and guest outputs, a
   `radio_break_due` during music can include `prepare_panel=true`. This
   suggests an opportunity to prepare, without naming or inviting anyone.
-  A `check_requests=true` hint asks the presenter to read `radio_requests`.
+  A `check_requests=true` hint asks the presenter to read `radio_requests`,
+  including on solo shows and with panel preparation disabled. It travels
+  on the existing music cue and does not extend a request's hold on airtime.
+  If the last request was withdrawn or answered before the read, the
+  presenter can carry on with the show.
   The pending list on these panel shows puts unreserved requests from
   the current programme first in arrival order. If only older ones
   remain, both hints may arrive together. Use the matching `request_id`

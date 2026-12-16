@@ -95,7 +95,7 @@ the product.
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
-| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 44 |
+| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 53 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` scopes walk outputs by patch | 67 |
 
 ### Keeper fork
@@ -1297,6 +1297,37 @@ A normal completed turn has its own address and needs no paused request.
 Storage checks, the initial commit, clock equality and the publication
 result are supplied by the OCaml callbacks. No progress
 claim assumes that a failing filesystem will recover.
+
+### From an attempted turn ACK to schedule service
+
+[Terminal.serves_iff](queue_operation/Composition.v) connects the
+actual turn classification, the receipt batch and the schedule wake to
+the two routes through the queue. A fresh write needs one matching
+identity, the exact pending entry with the same finite clock readings,
+the same single source address and generation, and an operation that
+has not retired. A replay needs a matching stored receipt. Either
+route must complete ledger projection. A committed receipt with a
+failed follow-up releases that selection without proving service.
+
+`Terminal.gone_iff` distinguishes a withdrawn selection from a conflicting
+one. `Terminal.siblings` models a stale selection after the priority
+changes and returns to its original value. Only the generation has
+changed. A successful sibling keeps
+its receipt in either order, and the batch stays incomplete.
+`Terminal.displaced` covers absence without an operation receipt.
+The [schedule tests](../test/test_schedule_consumer_dispatch.ml)
+exercise both orders, then complete another wake and read all three
+receipts after displacement. `Terminal.committed_then_replayed`
+reuses the original key and event. Given a retained disposition,
+only an exact match followed by successful projection proves service.
+
+The observations are per owner-locked transaction. The proof assumes
+canonical admitted selections, honest counts, accurate comparisons of
+selection metadata, and faithful classification of prior operations,
+writes and follow-ups. The two counts cover the identity and encoded
+address separately. An absent continuation or an unreadable transaction
+cannot supply evidence. The model takes storage results as inputs.
+It makes no claim that several selections commit atomically.
 
 ### Matching event snapshots
 

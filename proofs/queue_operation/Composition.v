@@ -6,6 +6,7 @@ From Coq Require Import List Bool.
 From MascEventQueueTransition Require EventQueueTransitionLaws.
 From MascCompactCancellation Require CompactCancellationLaws.
 From MascQueueOperation Require QueueOperationLaws.
+From MascKeeperCycle Require KeeperCycleLaws Composition.
 Import ListNotations.
 Module Q := EventQueueTransitionLaws.
 Module C := CompactCancellationLaws.
@@ -245,3 +246,266 @@ Theorem digest_collision_control :
     (C.Build_request bool bool false false true false) = false.
 Proof. repeat split; reflexivity. Qed.
 End Cancellation.
+
+(** One attempted turn ACK, from the owner-locked read to the terminal
+    reported to the heartbeat. Each member has its own lock acquisition.
+    The two counts use the source identity and the encoded address
+    respectively. They need not be assumed equal. *)
+Module Terminal.
+Module S := MascKeeperCycle.Composition.Service.
+Module K := KeeperCycleLaws.
+Module R := K.Receipt.
+Inductive plan := Gone | Reject | Replay | Write.
+Inductive commit := No_receipt | Followup_failed | Projectable.
+
+Section Queue.
+Context {Id Event Stamp : Type}.
+Variable eqb : Id -> Id -> bool.
+Variable fields : Event -> Event -> bool.
+Variable clocks : Event -> list Stamp.
+Variable same : Stamp -> Stamp -> bool.
+Variable finite : Event -> bool.
+Hypothesis id_ok : forall x y, eqb x y = true <-> x = y.
+Hypothesis stamp_ok : forall x y, same x y = true <-> x = y.
+
+Record read := Read {
+  key : Id;
+  evicted : list Id;
+  prior : Q.prior_disposition_kind;
+  identities : Q.count_class;
+  actual : Event;
+  requested : Event;
+  (** Structural selection equality and comparison of first admission
+      clocks, in addition to the exact source checked by [matches]. *)
+  metadata_equal : bool;
+  addresses : Q.count_class;
+  same_generation : bool
+}.
+
+Definition matches r := O.Snapshot.exact fields clocks same finite (actual r) (requested r).
+Definition validate r :=
+  Q.validate_decide (identities r) (matches r && metadata_equal r) (matches r).
+Definition fresh r :=
+  match validate r with
+  | Q.PV_Not_present => Gone
+  | Q.PV_Exact =>
+      if O.retired eqb (key r) (evicted r) then Reject else
+      match Q.selection_decide (addresses r) (same_generation r) with
+      | Q.SEL_Exact => Write
+      | _ => Reject
+      end
+  | _ => Reject
+  end.
+
+(** A prior operation prevents the withdrawal shortcut. Both exact
+    kinds have already passed payload and receipt comparison. *)
+Definition prepare r :=
+  match Q.replay_decide Q.TK_Ack_terminal (prior r) with
+  | Q.RD_Fresh => fresh r
+  | Q.RD_Already => Replay
+  | Q.RD_Conflict => Reject
+  end.
+
+Definition eligible r :=
+  prior r = Q.PD_None /\ ~ In (key r) (evicted r) /\
+  identities r = Q.CC_One /\ metadata_equal r = true /\
+  finite (actual r) = true /\ finite (requested r) = true /\
+  fields (actual r) (requested r) = true /\ clocks (actual r) = clocks (requested r) /\
+  addresses r = Q.CC_One /\ same_generation r = true.
+
+Lemma valid r :
+  validate r = Q.PV_Exact <->
+  identities r = Q.CC_One /\ matches r = true /\ metadata_equal r = true.
+Proof.
+  unfold validate. destruct (identities r), (matches r), (metadata_equal r);
+    cbn; intuition discriminate.
+Qed.
+
+Theorem writes_iff r : prepare r = Write <-> eligible r.
+Proof.
+  assert (W : prepare r = Write <->
+    prior r = Q.PD_None /\ validate r = Q.PV_Exact /\
+    O.retired eqb (key r) (evicted r) = false /\
+    Q.selection_decide (addresses r) (same_generation r) = Q.SEL_Exact).
+  { unfold prepare, fresh. destruct (prior r); try (cbn; intuition discriminate).
+    destruct (validate r); try (cbn; intuition discriminate).
+    destruct (O.retired eqb (key r) (evicted r)),
+      (Q.selection_decide (addresses r) (same_generation r)); intuition discriminate. }
+  assert (A : Q.selection_decide (addresses r) (same_generation r) = Q.SEL_Exact <->
+              addresses r = Q.CC_One /\ same_generation r = true)
+    by (destruct (addresses r), (same_generation r); cbn; intuition discriminate).
+  unfold eligible. rewrite W, valid, A, <- not_true_iff_false, (O.retired_iff eqb id_ok).
+  unfold matches. rewrite (O.Snapshot.exact_iff fields clocks same finite stamp_ok). tauto.
+Qed.
+
+Theorem gone_iff r : prepare r = Gone <->
+  prior r = Q.PD_None /\ identities r = Q.CC_Zero.
+Proof.
+  unfold prepare, fresh, validate. destruct (prior r); try (cbn; intuition discriminate).
+  destruct (identities r); try (cbn; intuition discriminate).
+  destruct (matches r), (metadata_equal r); cbn; try (intuition discriminate).
+  destruct (O.retired eqb (key r) (evicted r)),
+    (Q.selection_decide (addresses r) (same_generation r)); intuition discriminate.
+Qed.
+
+Definition replayable r :=
+  prior r = Q.PD_Current_exact \/ prior r = Q.PD_Projected_exact.
+
+Theorem replay_iff r : prepare r = Replay <-> replayable r.
+Proof.
+  unfold prepare, replayable, fresh. destruct (prior r); try (cbn; intuition discriminate).
+  destruct (validate r); try (intuition discriminate).
+  destruct (O.retired eqb (key r) (evicted r)),
+    (Q.selection_decide (addresses r) (same_generation r)); intuition discriminate.
+Qed.
+
+(** [None] covers a missing continuation or an unavailable transaction.
+    A successful replay skips the WAL and still crosses ledger projection.
+    [persisted] describes the transition WAL and the initial follow-up.
+    [projected] covers the ledger append, checkpoint and WAL retirement.
+    Failure there does not undo a committed transition. *)
+Record attempt := Attempt {
+  inspected : option read;
+  persisted : commit;
+  projected : bool
+}.
+Definition visible a := if projected a then R.Confirmed else R.Followup_failed.
+Definition terminal a :=
+  match inspected a with
+  | None => R.Retained
+  | Some r =>
+    match prepare r with
+    | Gone => R.Withdrawn
+    | Reject => R.Retained
+    | Replay => visible a
+    | Write =>
+      match persisted a with
+      | No_receipt => R.Retained
+      | Followup_failed => R.Followup_failed
+      | Projectable => visible a
+      end
+    end
+  end.
+
+Definition evidence a :=
+  exists r, inspected a = Some r /\ projected a = true /\
+    (replayable r \/ (eligible r /\ persisted a = Projectable)).
+
+Theorem confirmed_iff a : terminal a = R.Confirmed <-> evidence a.
+Proof.
+  unfold terminal, visible, evidence.
+  destruct (inspected a) as [r|].
+  - assert (E : forall P : read -> Prop,
+       (exists q, Some r = Some q /\ P q) <-> P r).
+    { intro P. split; [intros [q [H Pq]]; now inversion H|eauto]. }
+    rewrite E.
+    rewrite <- replay_iff, <- writes_iff.
+    destruct (prepare r), (persisted a), (projected a); intuition discriminate.
+  - split; [discriminate|intros [r [E _]]; discriminate].
+Qed.
+
+Record row := Row {
+  family : S.family;
+  checkpoint_withdrawn : bool;
+  observed : attempt
+}.
+Definition project u :=
+  S.Member (family u) (checkpoint_withdrawn u) (terminal (observed u)).
+
+Theorem serves_iff {Meta Route} (x : K.Exit.outcome Meta Route) failed rows :
+  S.served x failed (map project rows) = true <->
+  (exists meta, x = K.Exit.Completed meta) /\ failed = false /\
+  (exists u, In u rows /\ family u = S.Schedule) /\
+  (forall u, In u rows -> evidence (observed u)).
+Proof.
+  rewrite S.service_iff.
+  assert (Due : forall u, S.scheduled (project u) = true <-> family u = S.Schedule)
+    by (intros [[]]; cbn; intuition discriminate).
+  split.
+  - intros [Done [Clean [[m [I D]] All]]]. apply in_map_iff in I as [u [<- I]].
+    split; [assumption|]. split; [assumption|]. split.
+    + exists u. now rewrite <- Due.
+    + intros v V. apply confirmed_iff. exact (All _ (in_map _ _ _ V)).
+  - intros [Done [Clean [[u [I D]] All]]].
+    split; [assumption|]. split; [assumption|]. split.
+    + exists (project u). rewrite Due. split; [now apply in_map|exact D].
+    + intros m M. apply in_map_iff in M as [v [<- V]].
+      now apply confirmed_iff, All.
+Qed.
+
+Theorem replaced_selection r persistence ledger :
+  prior r = Q.PD_None -> identities r = Q.CC_One -> metadata_equal r = false ->
+  prepare r = Reject /\
+  terminal (Attempt (Some r) persistence ledger) = R.Retained.
+Proof.
+  intros Empty One Changed.
+  assert (P : prepare r = Reject).
+  { unfold prepare. rewrite Empty. unfold fresh, validate.
+    rewrite One, Changed. destruct (matches r); reflexivity. }
+  split; [exact P|]. cbn [terminal inspected]. now rewrite P.
+Qed.
+
+(** A good sibling still has a receipt in either order. Treating the
+    stale member as withdrawn instead would wrongly release the batch. *)
+Theorem siblings r sibling :
+  prior r = Q.PD_None -> identities r = Q.CC_One -> metadata_equal r = false ->
+  evidence sibling ->
+  let stale := Row S.Schedule false (Attempt (Some r) Projectable true) in
+  let good := Row S.Schedule false sibling in
+  let x := @K.Exit.Completed unit unit tt in
+  let result rows := S.terminals x (map project rows) in
+  result [stale; good] = [R.Retained; R.Confirmed] /\
+  result [good; stale] = [R.Confirmed; R.Retained] /\
+  R.settled (R.summarize (result [good; stale])) = false /\
+  S.served x false (map project [stale; good]) = false /\
+  R.settled (R.summarize [R.Confirmed; R.Withdrawn]) = true.
+Proof.
+  intros Empty One Changed E. apply confirmed_iff in E.
+  pose proof (proj2 (replaced_selection r Projectable true Empty One Changed)) as T.
+  cbv zeta. unfold S.served, S.terminals.
+  cbn [map project observed family checkpoint_withdrawn K.Exit.batch S.settle S.attempted].
+  rewrite E, T. repeat split; reflexivity.
+Qed.
+
+(** A retry uses the same generation-bound operation key and event.
+    The storage lookup may find the current or the projected receipt,
+    or a conflicting disposition. Retention is an explicit premise. *)
+Definition retry original now (lookup : Id -> Event -> Q.prior_disposition_kind) :=
+  Read (key original) (evicted now) (lookup (key original) (requested original))
+       (identities now) (actual now) (requested original)
+       (metadata_equal now) (addresses now) (same_generation now).
+
+Theorem committed_then_replayed original now (lookup : Id -> Event -> Q.prior_disposition_kind) :
+  eligible original ->
+  lookup (key original) (requested original) <> Q.PD_None ->
+  let r := retry original now lookup in
+  terminal (Attempt (Some original) Followup_failed true) = R.Followup_failed /\
+  (terminal (Attempt (Some r) No_receipt true) = R.Confirmed <->
+     replayable r) /\
+  (terminal (Attempt (Some r) No_receipt false) = R.Followup_failed <->
+     replayable r) /\
+  (~replayable r -> prepare r = Reject).
+Proof.
+  intros Before Seen. apply writes_iff in Before.
+  cbn [terminal inspected]. rewrite Before. split; [reflexivity|].
+  unfold retry, replayable, prepare. cbn [prior].
+  destruct (lookup (key original) (requested original));
+    cbn [Q.replay_decide visible projected]; intuition discriminate.
+Qed.
+
+Theorem displaced r :
+  prior r = Q.PD_None -> identities r = Q.CC_Zero ->
+  let m := Row S.Schedule false (Attempt (Some r) Projectable true) in
+  let x := @K.Exit.Completed unit unit tt in
+  let rows := [project m] in
+  R.settled (R.summarize (S.terminals x rows)) = true /\
+  S.served x false rows = false.
+Proof.
+  intros Empty Absent.
+  assert (P : prepare r = Gone) by (apply gone_iff; auto).
+  cbv zeta. unfold S.served, S.terminals.
+  cbn [map project observed family checkpoint_withdrawn K.Exit.batch S.settle S.attempted
+       terminal inspected]. rewrite P. split; reflexivity.
+Qed.
+End Queue.
+End Terminal.

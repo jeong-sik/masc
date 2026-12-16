@@ -69,7 +69,7 @@ let without_table prefix text =
 
 let absent_workspace () =
   let observed = inspect ~base_path:None in
-  check bool "offers a workspace without requiring MASC_BASE_PATH" true
+  check bool "offers a workspace when none is chosen" true
     (condition Onboarding_status.Workspace observed = Onboarding_status.Needs_setup)
 
 let new_location_stays_untouched () = with_workspace @@ fun base ->

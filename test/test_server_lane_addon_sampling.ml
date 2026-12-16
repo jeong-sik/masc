@@ -93,7 +93,7 @@ default="snapshot.sample"
   | _ -> fail "expected one captured binding request"
 
 let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(primary_images=true) ?primary_error_bytes ?initial_pressure ?fixed_temperature ?(omit_temperature=false) ?(diagnostic_write_failure=false) () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -338,7 +338,7 @@ max_reply_bytes=4194304
     (List.length !requests)
 
 let test_invalid_sampling_route_is_stable_until_runtime_update () =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;

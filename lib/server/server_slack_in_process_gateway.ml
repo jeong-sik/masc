@@ -260,14 +260,39 @@ let slack_continuation ~matched ~conversation ~team_id ~channel_id ~thread_ts ~u
     | None ->
       channel ())
 
-let slack_delivery ~matched ~conversation ~team_id ~channel_id ~channel_name
-    ~reply_to_thread_ts ~user_id ~sender_team_id ~ts ~attachments
+let slack_delivery ~app ~bot_user_id ~matched ~conversation ~team_id ~channel_id ~channel_name
+    ~reply_to_thread_ts ~user_id ~sender_team_id ~ts ~source_has_attachments ~attachments
   : (Gate_keeper_backend.connector_delivery, string) result
   =
+  let open Result.Syntax in
+  let eligible =
+    (match matched, conversation with
+     | State.Direct_messages_binding _, _ -> false
+     | (State.Channel_binding _ | State.Keeper_app_binding _), Some Gw.Direct_message -> false
+     | (State.Channel_binding _ | State.Keeper_app_binding _), _ -> true)
+    && not source_has_attachments && attachments = []
+  in
+  let* fork_candidate =
+    if not eligible then Ok None
+    else
+      match team_id, bot_user_id with
+      | Some workspace, Some receiver ->
+        let app =
+          match app with
+          | Shared_gateway -> Keeper_fork_dialogue.Shared
+          | Keeper_gateway _ -> Keeper_fork_dialogue.Dedicated
+        in
+        Keeper_fork_dialogue.address
+          ~route:(Keeper_fork_dialogue.Slack
+                    { root = reply_to_thread_ts; sender_team = sender_team_id; app })
+          ~workspace ~channel:channel_id ~speaker:user_id ~receiver ~message:ts
+        |> Result.map Option.some
+      | Some _, None | None, _ -> Ok None
+  in
   Result.map
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
-       ; fork_candidate = None
+       ; fork_candidate
        ; surface =
            Surface_ref.Slack
              { team_id
@@ -760,7 +785,7 @@ let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
        in
        collect max_budget [] [] candidates)
 
-let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
     ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
@@ -890,10 +915,11 @@ let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
                download_and_persist_slack_images ~base_dir ~clock ~app
                  ~user_id:stored_user ~download_file files
              in
-             match slack_delivery ~matched:resolution.State.matched ~conversation
+             match slack_delivery ~app ~bot_user_id ~matched:resolution.State.matched ~conversation
                ~team_id:stored_team ~channel_id:stored_channel
                ~channel_name:stored_channel_name ~reply_to_thread_ts
-               ~user_id:stored_user ~sender_team_id ~ts:stored_message ~attachments with
+               ~user_id:stored_user ~sender_team_id ~ts:stored_message
+               ~source_has_attachments:(files <> []) ~attachments with
              | Error detail -> Error (Channel_gate.Internal detail)
              | Ok delivery -> Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg)
     in
@@ -981,7 +1007,7 @@ let mark_receipt ~app ~clock accepted =
       "slack receipt reaction failed (channel=%s keeper=%s operation=%s): %s"
       channel_id keeper_name operation_id detail
 
-let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~download_file ~clock ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
@@ -1002,7 +1028,7 @@ let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
     | None ->
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
-      accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+      accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
         ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~files ~ts ~mentions_bot
         ~is_app_mention:false ~conversation ~context_entities)
@@ -1012,7 +1038,7 @@ let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
-    accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+    accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
       ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
       ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~files ~ts ~mentions_bot:true
       ~is_app_mention:true
@@ -1708,7 +1734,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
             ~keeper_name:resolution.State.keeper_name (named ev)
       in
       match
-        accept_event ~app ~context_cache ~resolved_binding
+        accept_event ~app ~bot_user_id ~context_cache ~resolved_binding
           ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev
       with
       | None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
@@ -1787,7 +1813,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   match ev with
   | Gw.Message_create { bot_id = Some _; _ } ->
     ignore
-      (accept_event ~app ~context_cache ~resolved_binding:None
+      (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
          ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
@@ -1935,7 +1961,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore
-      (accept_event ~app ~context_cache ~resolved_binding:None
+      (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
          ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
@@ -2061,7 +2087,7 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id
         mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
         team_id=event_team_id; sender_team_id=recovered_sender_team_id;
         context_entities=recovered_context_entities} in
-      submit_event ~app ?binding ?team_id:surface.team_id ~context_cache ingress
+      submit_event ~app ?binding ?team_id:surface.team_id ?bot_user_id ~context_cache ingress
         ~dispatch_for_delivery ~clock ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->

@@ -132,12 +132,31 @@ let discord_conversation ~guild_id ~channel_id ~channel_name ~parent_channel_id 
 
 let discord_delivery ~(conversation : Keeper_external_attention.conversation_ref)
     ~guild_id ~channel_id ~parent_channel_id ~thread_id ~message_id ~author_id
-    ~attachments :
+    ~bot_user_id ~matched_by ~source_has_attachments ~attachments :
     (Gate_keeper_backend.connector_delivery, string) result =
+  let ( let* ) = Result.bind in
+  let binding =
+    match matched_by with
+    | Channel_gate_discord_binding.Exact -> Keeper_fork_dialogue.Exact
+    | Channel_gate_discord_binding.Parent -> Keeper_fork_dialogue.Parent
+    | Channel_gate_discord_binding.Server_binding -> Keeper_fork_dialogue.Server
+  in
+  let eligible = not source_has_attachments && attachments = [] in
+  let* fork_candidate =
+    if not eligible then Ok None
+    else
+      match guild_id, bot_user_id with
+      | Some workspace, Some receiver ->
+        Keeper_fork_dialogue.address
+          ~route:(Keeper_fork_dialogue.Discord { parent = parent_channel_id; binding })
+          ~workspace ~channel:channel_id ~speaker:author_id ~receiver ~message:message_id
+        |> Result.map Option.some
+      | Some _, None | None, _ -> Ok None
+  in
   Result.map
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
-       ; fork_candidate = None
+       ; fork_candidate
        ; surface = conversation.surface
        ; conversation_id = Some conversation.conversation_id
        ; external_message_id = Some message_id
@@ -871,7 +890,8 @@ let accept_message_create
     let outcome =
       match
         discord_delivery ~conversation ~guild_id ~channel_id ~parent_channel_id
-          ~thread_id ~message_id ~author_id
+          ~thread_id ~message_id ~author_id ~bot_user_id ~matched_by:resolution.State.matched_by
+          ~source_has_attachments:(attachments <> [])
           ~attachments:(List.map (fun attachment_id ->
             Keeper_chat_operation_payload.Discord_image { attachment_id }) image_ids)
       with

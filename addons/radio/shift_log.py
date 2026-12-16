@@ -134,8 +134,13 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
                   AND t.status IN ('playing','finished','skipped')
                 GROUP BY i.intro_segment_id HAVING COUNT(*)=1
            )
-           SELECT l.text AS aired_text, l.ends_at AS ended_at, l.duration AS seconds, s.artist, s.title
+           SELECT l.id AS voice_segment_id, l.text AS aired_text, l.ends_at AS ended_at, l.duration AS seconds,
+                  s.artist, s.title, json_extract(v.copy_json,'$.self_review') AS self_review
              FROM lines l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
+             LEFT JOIN radio_scripts r ON r.voice_segment_id=l.id AND r.author=:host
+                  AND r.channel=:channel AND r.state='queued'
+             LEFT JOIN radio_script_versions v ON v.script_id=r.script_id AND v.revision=r.revision
+                  AND v.decision='approve'
             WHERE l.start_seq > COALESCE((
                SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
                 -- Put the tight bound first. On an unanalyzed database
@@ -149,7 +154,9 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
             ORDER BY l.start_seq DESC""", params)
     lines = []
     for row in rows:
-        line = {key: row[key] for key in ("aired_text", "ended_at", "seconds")}
+        line = {key: row[key] for key in ("voice_segment_id", "aired_text", "ended_at", "seconds")}
+        if row["self_review"] is not None:
+            line["self_review"] = json.loads(row["self_review"])
         if row["title"] is not None:
             line["song_started"] = {"artist": row["artist"], "title": row["title"]}
         lines.append(line)

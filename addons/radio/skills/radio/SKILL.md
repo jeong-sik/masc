@@ -241,6 +241,15 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 `channel.show.review_music_breaks`가 켜져 있으면 진행자가 질문과 곡을 분리합니다. 덜 풀린 대목은 먼저 되묻습니다. 음악으로 넘어갈 때는 `break_note`에 대화에서 무엇이 달라졌고 무엇이 남았는지, 지금 곡이 필요한 이유를 씁니다. 검수자는 `history[0].copy.break_note`를 실제 대화와 비교하고 빈틈을 짚어 주세요. 이 제작 메모는 읽어 주지 않습니다. 검수 통과 알림을 받았으면 예약을 확인하고 다음 대담을 준비하세요.
 
+### 내 질문이 어디서 막혔나
+
+진행자는 `channel.recent_host_lines.lines`의 실제 발언과 돌아온 답을 같이 봅니다.
+듣고 싶은 대답을 질문에 미리 넣었나요? 차트만 말하고 정작 왜 그 노래를 다시 찾는지 놓쳤나요?
+다음 `radio_speak(delivery="scripted")`에 고른 발언의 `voice_segment_id`, 놓친 점 `observation`,
+이번 원고에서 바꾼 점 `change`를 `self_review`로 묶어 보냅니다. 첫 멘트와 즉흥 발언은 생략합니다.
+비공개 원고나 답변은 옮기지 마세요. 검수자는 `history[0].copy.self_review`를 보고 원고에서 바뀐 곳을 찾습니다.
+방송 뒤 `lines`의 `self_review`와 `aired_text`를 대조하고 답이 달라졌는지 봅니다. 이 과정은 방송에서 설명하지 않습니다.
+
 ### 선곡하기 전에 원문부터
 
 제작 담당은 회차에 어울리는 질문을 고르고 `radio_newsroom(action="brief", channel=…, slot_start=…)`의

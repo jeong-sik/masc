@@ -66,6 +66,8 @@ def _submitted_copy(version: dict) -> dict:
     # A later answer can finish while the editor still has this draft.
     submitted = version.copy()
     submitted.pop("repeat_of_ask_id", None)
+    # A retry with a different private observation must not queue another take.
+    submitted.pop("self_review", None)
     # Older versions omitted false. Normalize only for retry comparison.
     submitted.setdefault("allow_station_music", False)
     return submitted
@@ -584,6 +586,8 @@ class ScriptDesk:
                 history.append(item)
             detail = {**self._summary(row), "programme": json.loads(row["context_json"]),
                       "history": history, "untrusted_content": True}
+            if history and history[-1]["revision"] > 1:
+                detail["next_before_revision"] = history[-1]["revision"]
             # Show the current options beside the submitted recording. A
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
@@ -856,14 +860,19 @@ class ScriptDesk:
         """Compare outstanding copies, never earlier broadcasts or different callers."""
         story = (not version["track_id"] and not version["request_id"]
                  and "newsroom" not in version and "panel_reply" not in version)
-        if not story and (revising is not None or "repeat_of_ask_id" not in version):
+        if not story and revising is not None:
             return None
+        # Preserve reservation checks on ordinary picks. On a retry the
+        # optional observation may appear or disappear in either direction.
+        compare = story or "repeat_of_ask_id" in version or "self_review" in version
         submission = _submitted_copy(version)
         awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
             if pending["script_id"] == revising:
                 continue
             saved = json.loads(pending["copy_json"])
+            if not compare and "self_review" not in saved:
+                continue
             # The first answer may still have been playing at submission.
             if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
                 return dict(pending)
@@ -880,6 +889,11 @@ class ScriptDesk:
                              "and send radio_script_revise with drop_track=true and fresh consent.")
         return None
 
+    def _check_self_review(self, channel: str, author: str, note: dict, now: float) -> None:
+        recent = self.recent_host_lines(self.air.config.station.channel(channel), author, now)
+        if not recent or not any(line["voice_segment_id"] == note["voice_segment_id"] for line in recent["lines"]):
+            raise Refusal("stale_self_review", "Choose a completed line from your current recent_host_lines")
+
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
                *, delivery: Delivery = Delivery.SCRIPTED) -> dict:
         if author is None:
@@ -891,6 +905,8 @@ class ScriptDesk:
             if pending := self._matching_submission(channel, programme, author, version, now):
                 return self._summary(pending)
             station = self.air.config.station
+            if "self_review" in copy:
+                self._check_self_review(channel, author, copy["self_review"], now)
             if track:
                 # A retry above returns the existing receipt. Only a new
                 # submission needs the floor and a fresh song reservation.
@@ -960,7 +976,7 @@ class ScriptDesk:
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
-               allow_station_music: bool | None = None) -> dict:
+               allow_station_music: bool | None = None, self_review: dict | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -1044,6 +1060,14 @@ class ScriptDesk:
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note
+            if self_review is not None:
+                if "panel_reply" in copy or "newsroom" in copy:
+                    raise ValueError("Self-review is available on presenter scripts only")
+                self._check_self_review(row["channel"], row["author"], self_review, now)
+                copy["self_review"] = self_review
+            elif drop_track or replacing or drop_invitation:
+                # Keep the original intention on the version it described.
+                copy.pop("self_review", None)
             updated_copy = {**copy, "text": words, "listen_for": cue}
             if fallback != prior:
                 updated_copy["allow_station_music"] = fallback
@@ -1500,6 +1524,7 @@ class ScriptDesk:
         copy = json.loads(row["copy_json"])
         recording = copy.pop("recording")
         copy.pop("break_note", None)  # Private to the author and the reviewing desk.
+        copy.pop("self_review", None)
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:

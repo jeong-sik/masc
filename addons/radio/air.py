@@ -4172,6 +4172,7 @@ class AirEngine:
         track_id: str | None = None,
         listen_for: str | None = None,
         break_note: str | None = None,
+        self_review: dict | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -4188,6 +4189,7 @@ class AirEngine:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval,
+                self_review=self_review,
                 break_note=break_note, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, request_id=request_id,
@@ -4273,6 +4275,7 @@ class AirEngine:
         track_id: str | None = None,
         listen_for: str | None = None,
         break_note: str | None = None,
+        self_review: dict | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -4381,6 +4384,8 @@ class AirEngine:
                     )
             if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
                 raise ValueError("A private break_note belongs to a scripted song introduction")
+            if self_review is not None and delivery != Delivery.SCRIPTED:
+                raise ValueError("A private self_review belongs to a scripted presenter draft")
             copy = {
                 "text": words, "track_id": track_id, "listen_for": clean_listen_for,
                 "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
@@ -4388,6 +4393,7 @@ class AirEngine:
                 **({"allow_station_music": allow_station_music}
                    if track and not request_id and allow_station_music is not None else {}),
                 **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
+                **({"self_review": self_review} if self_review is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
             if previous := self.scripts.previous_exchange(actor, current.id, copy, at):

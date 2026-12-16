@@ -20,6 +20,7 @@ from models import (AskState, FillSource, LiveConfig, PlaybackMode, RequestStatu
                     SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from protocol import stable_id
+import radio_mcp
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -203,7 +204,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call(actor, "radio_status", channel="main", **options)
         return result["channel"]["next_break"]
 
-    async def test_music_references_follow_the_live_review_and_can_be_withdrawn(self):
+    async def prepare_music_review(self):
         self.cfg.write_text(STATION.replace("[participants]", '[participants]\nnewsroom = ["copy-editor"]'))
         self.cfg_live.reload_strict()
         slot = {"channel": "main", "slot_start": int(_kst_ts(0, 0))}
@@ -213,6 +214,10 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         change = await self.call("host-a", "radio_newsroom", action="prepare", **slot,
                                  brief_revision=brief["brief_revision"], body="비공개 방향",
                                  music_sources={"review": source})
+        return slot, source, change
+
+    async def test_music_references_follow_the_live_review_and_can_be_withdrawn(self):
+        slot, source, change = await self.prepare_music_review()
         ref = await self.draft()
         grant = self.event(ref)
         view = await self.call(EDITOR, "radio_scripts", grant=grant)
@@ -226,6 +231,66 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.review(EDITOR, **ref, decision="approve")
         await self.air.tick()
         self.assertNotIn(source["url"], str(self.air.public_on_air("main")))
+
+    async def test_short_review_frames_keep_current_sources_and_paginate_whole_drafts(self):
+        _, source, _ = await self.prepare_music_review()
+        await self.intro_and_song()
+        line, = (await self.host_lines())["lines"]
+        note = dict(voice_segment_id=line["voice_segment_id"], observation='“그때”가 언제였죠?',
+                    change='날짜를 밝혔어요.')
+        ref = await self.draft(text="그때요.", track_id=None, self_review=note)
+        for i in range(4):
+            await self.review(EDITOR, **ref, decision="revise", feedback="발표한 날인가요?")
+            await self.call("host-a", "radio_script_revise", **ref, text=f'12월 {i+1}일에 "선정"했어요.',
+                            consent=True)
+            ref["revision"] += 1
+        grant = self.event(ref)
+
+        async def read(operator, limit, **options):
+            args = {"tool": "radio_scripts", "arguments": {"script_id": ref["script_id"], **options}}
+            if not operator:
+                args.update(caller={"kind": "keeper", "name": EDITOR}, webhook_event_id=grant)
+                args["arguments"]["webhook_event_id"] = grant
+            params = {"name": "lane_operator" if operator else "lane_call", "arguments": args}
+            request = {"jsonrpc": "2.0", "id": "검수", "method": "tools/call", "params": params}
+            reader = asyncio.StreamReader()
+            reader.feed_data(radio_mcp.frame_bytes(request))
+            reader.feed_eof()
+            frames = []
+            async def send(frame):
+                frames.append(frame)
+            await radio_mcp.serve_frames(reader, send, self.worker, limit, "radio", "test")
+            frame, = frames
+            self.assertLessEqual(len(frame), limit)
+            reply = json.loads(frame)
+            if "error" in reply:
+                return reply["error"], len(frame)
+            result = reply["result"]
+            payload = result["structuredContent"]
+            self.assertEqual(json.loads(result["content"][0]["text"]), payload)
+            if operator:
+                self.assertEqual(payload["io.github.jeong-sik/masc.observation-effect"], "reads_only")
+                self.assertEqual(payload["status"], "confirmed")
+                payload = payload["result"]
+            return payload, len(frame)
+
+        for operator in (False, True):
+            full, size = await read(operator, 524288)
+            part, _ = await read(operator, size - 1)
+            self.assertEqual(part["history"][0]["copy"]["self_review"], note)
+            if not operator:
+                self.assertEqual(part["music_research"]["sources"]["review"], source)
+            seen = list(part["history"])
+            self.assertLess(len(seen), len(full["history"]))
+            while cursor := part.get("next_before_revision"):
+                self.assertEqual(cursor, seen[-1]["revision"])
+                part, _ = await read(operator, size - 1, before_revision=cursor)
+                self.assertNotIn("music_research", part)
+                self.assertLess(part["history"][0]["revision"], cursor)
+                seen.extend(part["history"])
+            self.assertEqual(seen, full["history"])
+            error, _ = await read(operator, 256)
+            self.assertEqual(error["code"], -32603)
 
     async def test_story_cue_reaches_the_current_host_and_the_editor_after_a_song_really_starts(self):
         slot = await self.solo_brief()
@@ -474,6 +539,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         heard = await self.host_lines()
         self.assertTrue(heard["untrusted_content"])
         self.assertEqual(heard["lines"], [{
+            "voice_segment_id": intro["id"],
             "aired_text": intro["text"], "ended_at": intro["ends_at"], "seconds": intro["duration"],
             "song_started": {"artist": "하늘", "title": "먼 바다"},
         }])
@@ -494,6 +560,99 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         for actor in ("host-a", None):
             self.assertNotIn("recent_host_lines", await self.call(actor, "radio_scripts", script_id=follow["script_id"]))
         self.assertNotIn("recent_host_lines", await self.call("host-a", "radio_scripts", channel="main"))
+
+    async def test_presenter_checks_the_change_against_the_line_that_actually_aired(self):
+        song = await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        note = {"voice_segment_id": earlier["voice_segment_id"],
+                "observation": "주파수를 넘긴다는 말로 정작 궁금했던 걸 덮었어요.",
+                "change": "편지를 보내지 못한 이유를 물었어요."}
+        draft = dict(track_id=None, text="그 편지를 왜 못 보냈는지에 대해서 궁금해요.")
+        ref = await self.draft(**draft, self_review=note)
+        retry = await self.draft(**draft, self_review=dict(note, change="다른 설명"))
+        self.assertEqual(ref, retry)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(detail["history"][0]["copy"]["self_review"], note)
+        self.assertEqual(detail["recent_host_lines"]["lines"], [earlier])
+        await self.call("guest-c", "radio_scripts", script_id=ref["script_id"], rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback="봉투를 들고 멈춘 순간을 물어봐요.")
+        revised = "봉투에 주소까지 적고도 왜 못 보냈을까요?"
+        result = await self.call("host-a", "radio_script_revise", **ref, text=revised, consent=True)
+        final = dict(ref, revision=result["revision"])
+        queued = await self.review(EDITOR, **final, decision="approve")
+        self.assertEqual(self.voice.calls[-1], ("host-a", revised))
+        self.assertEqual((await self.host_lines())["lines"], [earlier])
+        self.now = song["ends_at"]
+        await self.air.tick()
+        voice = self.store.current_segment()
+        self.assertEqual(voice["id"], queued["voice_segment_id"])
+        self.assertNotIn(note["observation"], str(self.air.public_on_air("main")))
+        self.assertEqual((await self.host_lines())["lines"], [earlier])
+        self.now = voice["ends_at"]
+        await self.air.tick()
+        current, prior = (await self.host_lines())["lines"]
+        self.assertEqual(current["self_review"], note)
+        self.assertEqual(current["aired_text"], revised)
+        self.assertEqual(current["voice_segment_id"], voice["id"])
+        self.assertEqual(prior, earlier)
+        self.assertNotIn(note["observation"], str(await self.worker.call("lane_observe", {})))
+        self.assertIsNone(await self.host_lines("guest-c"))
+
+    async def test_private_observation_cannot_duplicate_a_song_or_follow_a_dropped_pick(self):
+        await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        note = {"voice_segment_id": earlier["voice_segment_id"],
+                "observation": "바다 얘기를 안 했어요.", "change": "길 얘기로 다음 노래를 소개했어요."}
+        track = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="다음", title="새 길", seconds=181)
+        script = {"text": "바다에 가려면 어느 길이 편해요? 다음의 새 길.", "track_id": track["id"]}
+        ref = await self.draft(**script, self_review=note)
+        self.assertEqual(await self.draft(**script, self_review=dict(note, change="새 설명")), ref)
+        self.assertEqual(await self.draft(**script), ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback="길 얘기를 조금 더 합시다.")
+        changed = await self.call("host-a", "radio_script_revise", **ref, text="바다에 가려면 어느 길이 편해요?",
+                                  consent=True, drop_track=True)
+        current, original = (await self.call(EDITOR, "radio_scripts", grant=self.event(changed)))["history"]
+        self.assertNotIn("self_review", current["copy"])
+        self.assertEqual(original["copy"]["self_review"], note)
+
+    async def test_revised_observation_checks_its_own_reference_and_keeps_earlier_versions(self):
+        song = await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        self.daily_rotation()
+        track = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="다음", title="새 길", seconds=181)
+        draft = dict(track_id=track["id"], text="다음의 새 길입니다.")
+        note = dict(voice_segment_id=earlier["voice_segment_id"], observation="곡명만 댔어요.",
+                    change="길을 잘못 든 날 얘기를 했어요.")
+        ref = await self.draft(**draft)
+        self.assertEqual(await self.draft(**draft, self_review=note), ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback="어느 길에서 헤맸나요?")
+        revision = dict(**ref, text="버스에 탔는데 반대편이었어요. 다음의 새 길입니다.", consent=True)
+        stale = await self.call("host-a", "radio_script_revise", **revision, rejected=True,
+                                self_review=dict(note, voice_segment_id=song["id"]))
+        self.assertEqual(stale["code"], "stale_self_review")
+        pending = await self.call("host-a", "radio_script_revise", **revision, self_review=note)
+        current, prior = (await self.call(EDITOR, "radio_scripts", grant=self.event(pending)))["history"]
+        self.assertNotIn("self_review", prior["copy"])
+        self.assertEqual(current["copy"]["self_review"], note)
+
+    async def test_self_review_requires_a_recent_finished_host_line_and_a_script(self):
+        song = await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        note = {"voice_segment_id": earlier["voice_segment_id"],
+                "observation": "노래 제목만 읽었어요.", "change": "궁금했던 점을 물었어요."}
+        request = {"text": "그 편지에 뭐라고 썼을까요?", "consent": True, "channel": "main"}
+        before = self.store.db.execute("SELECT COUNT(*) AS n FROM radio_scripts").fetchone()["n"]
+        for invalid in (None, {}, dict(note, change=" "), dict(note, observation="긴\n말"),
+                        dict(note, voice_segment_id=song["id"]), dict(note, unchecked=True)):
+            with self.subTest(note=invalid):
+                await self.call("host-a", "radio_speak", **request, self_review=invalid, rejected=True)
+        await self.call("host-a", "radio_speak", **request, self_review=note, delivery="ad_lib", rejected=True)
+        self.now += 86400
+        await self.call("host-a", "radio_speak", **request, self_review=note, rejected=True)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) AS n FROM radio_scripts").fetchone()["n"], before)
+        self.assertEqual(len(self.voice.calls), 1)
 
     async def test_recent_host_lines_follow_actual_order_without_a_minimum_length_or_song(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))

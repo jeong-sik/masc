@@ -174,6 +174,20 @@ participating Keepers through Patchbay cables.
   presenter can develop a story or an objection without selecting a song.
   No duration or number of exchanges is prescribed.
 
+  For the next scripted `radio_speak`, optionally send a private `self_review`
+  with the chosen line's `voice_segment_id`, an `observation` about what the
+  presenter missed and a `change` made in this script. Each note is one line
+  of up to 240 characters. On `stale_self_review` read the current lines again.
+  Omit it for ad libs and openings. Retrying the same pending script with a
+  different note preserves the original receipt and note.
+  The editor compares `history[0].copy.self_review` against the referenced
+  line and the proposed text. With `radio_script_revise`, supply a new note
+  when the intent changes. Removing a guest, dropping a track or changing
+  the pick leaves the earlier note on the earlier version only. After
+  the approved voice finishes, its line shows the plan beside `aired_text`.
+  Check what the next answer revealed before deciding what to try again.
+  Keep private answers and review comments out of these notes.
+
   In `radio_status(discussion=true)` the presenter can read
   `channel.after_reply` for the latest completed exchange in this slot.
   It identifies the thread and turn, records whether music has started
@@ -2509,7 +2523,8 @@ Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
 revisions and separate voice and track states. The latest `delivery` includes
 its `delivery_id`, kind, pending/retained/failed/withdrawn status, attempts and any failure
 reason. A retained webhook may still have no editor. Request earlier versions
-with `before_revision`, or inspect past work with `include_closed=true`
+by passing `next_before_revision` as `before_revision` while present.
+Long reviews can return fewer than twelve revisions. Inspect past work with `include_closed=true`
 and `before`. The signed wake contains references only. The public player
 receives no unapproved copy. A stored receipt, a decision, a queue entry,
 on-air state and audio heard at a receiver are separate observations.

@@ -148,9 +148,27 @@ val pending_selections_result :
   base_path:string ->
   keeper_name:string ->
   (Keeper_event_queue_state.pending_selection list, string) result
-(** Read every pending entry with its exact immutable selection authority, in
-    queue order. This is the durable admission snapshot used when one Keeper
-    turn admits every ready source; it performs no mutation. *)
+(** All pending entries in queue order, including held occurrences.
+    Operator observations and repair can inspect the unfiltered queue. *)
+
+type delivery_view =
+  { state : Keeper_event_queue_state.t
+  ; deliverable : Keeper_event_queue_state.pending_selection list
+  ; held : (Keeper_event_queue_state.pending_selection * string) list
+  }
+
+val delivery_view_result :
+  base_path:string -> keeper_name:string -> order:[ `Queue | `Intake ] ->
+  (delivery_view, string) result
+(** One owner-locked read. Each schedule needs a unique pending generation
+    consistent with its projections and its own receipt. Other entries keep
+    their queue order or the heartbeat's intake order. Held rows remain on
+    disk and cannot participate in a turn. A duplicate of a proven
+    terminal remains visible only on [state]. *)
+
+val outstanding : delivery_view -> Keeper_event_queue_state.pending_selection list
+(** All live and uncertain selections. Retired duplicates cannot keep an
+    interval waiting or require a second cancellation. *)
 
 val confirm_pending_result :
   after_commit:(Keeper_event_queue.t -> unit) ->

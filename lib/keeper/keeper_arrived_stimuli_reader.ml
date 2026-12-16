@@ -10,5 +10,5 @@ let read ~(config : Workspace.config) ~keeper_name () =
       keeper_name
     |> Result.map
          (List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-            Reader.can_project reader selection.source))
+            Result.is_ok (Reader.check_selection reader selection)))
 ;;

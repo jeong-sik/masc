@@ -59,3 +59,9 @@ Print Assumptions Composition.Terminal.fresh_after_displacement.
 Print Assumptions Composition.Terminal.retained_after_ack.
 Print Assumptions Composition.Terminal.served_stays_closed.
 Print Assumptions Composition.Terminal.retirement_order_control.
+Print Assumptions Composition.Terminal.history_iff.
+Print Assumptions Composition.Terminal.fresh_service_iff.
+Print Assumptions Composition.Terminal.replay_without_pending.
+Print Assumptions Composition.Terminal.no_reopening.
+Print Assumptions Composition.Terminal.pocket_iff.
+Print Assumptions Composition.Terminal.held_member.

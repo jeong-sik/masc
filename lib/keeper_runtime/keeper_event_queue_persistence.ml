@@ -1496,14 +1496,56 @@ let commit_transform_for_owner
       ~strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
 ;;
 
-let commit_transform ?before_snapshot_write ?confirm_snapshot
-    ?strict_snapshot_durability ?schedule_changed ~base_path ~keeper_name ~after_commit transform =
-  Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
-    commit_transform_for_owner ?before_snapshot_write ?confirm_snapshot
-      ?strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
+(* Durable checks and pending transitions resolve the owner, take its
+   durable lock, load the state under the lock, and run [f] on it. An
+   exception other than a cancellation comes back as an [Error] that names
+   [what]. *)
+let with_locked_state ~base_path ~keeper_name ~what f =
+  match resolve_owner ~base_path ~keeper_name with
+  | Error _ as error -> error
+  | Ok owner ->
+    (try
+       Owner_lock.with_durable_lock owner (fun () ->
+         match load_state_unlocked owner with
+         | Error _ as error -> error
+         | Ok state -> f owner state)
+     with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn ->
+       Error
+         (Printf.sprintf
+            "event queue %s raised keeper=%s: %s"
+            what
+            (keeper_name_of_owner owner)
+            (Printexc.to_string exn)))
 ;;
 
-let confirm_pending_transform ~source_incarnation (source : Keeper_event_queue.stimulus) state =
+let schedule_standing owner state =
+  Keeper_schedule_generation.pending_checker ~state
+    ~receipt:(Keeper_queue_receipt_store.schedule ~base_path:(Owner_lock.base_path owner)
+                ~keeper_name:(keeper_name_of_owner owner))
+;;
+
+let schedule_checker owner state =
+  let classify = schedule_standing owner state in
+  fun source revision ->
+    match classify source revision with
+    | Keeper_schedule_generation.Deliverable -> Ok ()
+    | Retired_duplicate -> Error "scheduled occurrence is already terminal"
+    | Uncertain detail -> Error detail
+;;
+
+let standing check state (selection : State.pending_selection) =
+  let open Result.Syntax in
+  let* status = State.admitted_selection_standing ~selection state in
+  match status with
+  | State.Admitted_selection_withdrawn -> Ok status
+  | State.Admitted_selection_pending ->
+    let+ () = check selection.source selection.admitted_revision in
+    status
+;;
+
+let confirm_pending_transform owner ~source_incarnation (source : Keeper_event_queue.stimulus) state =
   let module Laws = Keeper_event_queue_transition_laws in
   let scheduled = is_scheduled_source source in
   let matching = State.pending_selections state
@@ -1521,7 +1563,8 @@ let confirm_pending_transform ~source_incarnation (source : Keeper_event_queue.s
     | _ :: _ :: _ -> Laws.CC_Many, false, false
   in
   match Laws.Occurrence.select count same_source same_generation with
-  | SEL_Exact -> Ok (state, ())
+  | SEL_Exact ->
+    Result.map (fun () -> state, ()) (schedule_checker owner state source source_incarnation)
   | SEL_Not_pending -> Error "pending source was withdrawn"
   | SEL_Ambiguous -> Error "ambiguous pending occurrence"
   | SEL_Incarnation_changed -> Error "pending source or its admission revision changed"
@@ -1532,7 +1575,7 @@ let confirm_pending_result ~after_commit ~refresh ~base_path ~keeper_name
   let open Result.Syntax in
   let* owner = resolve_owner ~base_path ~keeper_name in
   commit_transform_for_owner ~strict_snapshot_durability:true ~after_commit ~refresh owner
-    (confirm_pending_transform ~source_incarnation source)
+    (confirm_pending_transform owner ~source_incarnation source)
 ;;
 
 (* Called only on new ordinary admissions while holding this owner's
@@ -1597,7 +1640,10 @@ let reprioritize_pending_result
       ~urgency
       ()
   =
-  commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner owner ~after_commit (fun state ->
+    let* () = schedule_checker owner state selection.State.source selection.admitted_revision in
     State.reprioritize_pending ~selection ~urgency state)
 ;;
 
@@ -1609,11 +1655,13 @@ type checkpoint_retention =
 let retain_checkpoint_batch_report
       ?(after_commit = fun _ -> ())
       ~base_path ~keeper_name ~selections () =
-  commit_transform ~strict_snapshot_durability:true
-    ~base_path ~keeper_name ~after_commit (fun state ->
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit (fun state ->
+      let check = schedule_checker owner state in
       let state, retained, withdrawn, failures = List.fold_left
         (fun (current, retained, withdrawn, failures) selection ->
-          match State.admitted_selection_standing ~selection current with
+          match standing check current selection with
           | Ok State.Admitted_selection_withdrawn ->
             current, retained, selection :: withdrawn, failures
           | Error detail ->
@@ -1984,10 +2032,35 @@ let persist ~base_path ~keeper_name queue =
   update ~base_path ~keeper_name (fun _ -> queue)
 ;;
 
-let peek_when_result ~base_path ~keeper_name ~now ~ready =
-  match load_state_result ~base_path ~keeper_name with
-  | Error _ as error -> error
-  | Ok state -> Ok (State.peek_when ~now ~ready state)
+type delivery_view =
+  { state : State.t
+  ; deliverable : State.pending_selection list
+  ; held : (State.pending_selection * string) list
+  }
+
+let outstanding view = view.deliverable @ List.map fst view.held
+
+let delivery_view_result ~base_path ~keeper_name ~order =
+  with_locked_state ~base_path ~keeper_name ~what:"delivery history" (fun owner state ->
+    let classify = schedule_standing owner state in
+    let selections = match order with
+      | `Queue -> State.pending_selections state
+      | `Intake -> State.intake_ordered_selections state in
+    let ready, blocked = List.fold_left (fun (ready, blocked) (s : State.pending_selection) ->
+      match classify s.source s.admitted_revision with
+      | Keeper_schedule_generation.Deliverable -> s :: ready, blocked
+      | Retired_duplicate -> ready, blocked
+      | Uncertain detail -> ready, (s, detail) :: blocked) ([], []) selections in
+    Ok { state; deliverable = List.rev ready; held = List.rev blocked })
+;;
+
+(* The supplied predicate can do its own reads. It runs after the lock
+   has been released, in the same order the heartbeat uses for intake. *)
+let peek_when_result ~base_path ~keeper_name ~now:_ ~ready =
+  let open Result.Syntax in
+  let+ view = delivery_view_result ~base_path ~keeper_name ~order:`Intake in
+  List.find_map (fun (s : State.pending_selection) ->
+    if ready s.source then Some s.source else None) view.deliverable
 ;;
 
 let pending_selections_result ~base_path ~keeper_name =
@@ -1997,13 +2070,15 @@ let pending_selections_result ~base_path ~keeper_name =
 ;;
 
 let admitted_selection_standing_result ~base_path ~keeper_name ~selection =
-  match load_state_result ~base_path ~keeper_name with
-  | Error _ as error -> error
-  | Ok state -> State.admitted_selection_standing ~selection state
+  with_locked_state ~base_path ~keeper_name ~what:"selection standing" (fun owner state ->
+    standing (schedule_checker owner state) state selection)
 ;;
 
-let ack_selection ~selection state =
-  Result.map (fun next -> next, ()) (State.ack_pending ~selection state)
+let ack_selection owner ~selection state =
+  let open Result.Syntax in
+  let* next = State.ack_pending ~selection state in
+  let+ () = schedule_checker owner state selection.source selection.admitted_revision in
+  next, ()
 
 let ack_pending_with ~before_write
       ?(after_commit = fun _ -> ())
@@ -2012,8 +2087,10 @@ let ack_pending_with ~before_write
       ~selection
       ()
   =
-  commit_transform ~before_snapshot_write:before_write ~base_path ~keeper_name ~after_commit
-    (ack_selection ~selection)
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~before_snapshot_write:before_write owner ~after_commit
+    (ack_selection owner ~selection)
 ;;
 
 let ack_pending_result = ack_pending_with ~before_write:(fun () -> ())
@@ -2025,12 +2102,15 @@ type 'kept guarded_ack =
 
 let ack_pending_unless_result ?(after_commit = fun _ -> ()) ~base_path ~keeper_name ~selection
       ~withhold () =
-  commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner owner ~after_commit (fun state ->
     match withhold () with
     | Error _ as error -> error
     | Ok (Some kept) -> Ok (state, Ack_withheld kept)
     | Ok None ->
-      State.ack_pending ~selection state |> Result.map (fun state -> state, Ack_committed))
+      let+ state, () = ack_selection owner ~selection state in
+      state, Ack_committed)
 ;;
 
 (* A legacy snapshot may contain nonfinite numbers. They can survive
@@ -2064,6 +2144,13 @@ let commit_transition_unlocked_with
   | Ok (_, State.Transition_applied receipt) when not (ledger_compatible receipt) ->
     Error "nonfinite transition cannot enter the reaction ledger"
   | Ok (state, State.Transition_applied receipt) ->
+    (* Only a fresh transition can spend a pending occurrence. Check
+       the pre-state before appending the WAL. A replay above does not
+       require its already consumed source to be pending again. *)
+    let open Result.Syntax in
+    let* () = schedule_checker owner current
+        (State.transition_source receipt.transition)
+        (State.transition_source_incarnation receipt.transition) in
     (match
        List.find_opt
          (fun (entry : State.outbox_entry) ->
@@ -2168,30 +2255,6 @@ let commit_transition_unlocked =
        succeeds. *)
     ~save_checkpoint:(fun _owner _state -> Ok ())
     ~compact_wal:(fun _owner -> Ok ())
-;;
-
-(* The frame the pending transitions below share: resolve the owner, take its
-   durable lock, load the state under the lock, and run [f] on it. An
-   exception other than a cancellation comes back as an [Error] that names
-   [what]. *)
-let with_locked_state ~base_path ~keeper_name ~what f =
-  match resolve_owner ~base_path ~keeper_name with
-  | Error _ as error -> error
-  | Ok owner ->
-    (try
-       Owner_lock.with_durable_lock owner (fun () ->
-         match load_state_unlocked owner with
-         | Error _ as error -> error
-         | Ok state -> f owner state)
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       Error
-         (Printf.sprintf
-            "event queue %s raised keeper=%s: %s"
-            what
-            (keeper_name_of_owner owner)
-            (Printexc.to_string exn)))
 ;;
 
 let cancel_pending_accepted_result
@@ -2532,11 +2595,11 @@ module For_testing = struct
       match operation with
       | `Read -> Result.map ignore (load_state_unlocked ~sync owner)
       | `Ack selection ->
-        commit_transform_unlocked ~sync ~after_commit owner (ack_selection ~selection)
+        commit_transform_unlocked ~sync ~after_commit owner (ack_selection owner ~selection)
       | `Confirm (selection : State.pending_selection) ->
         commit_transform_unlocked ~sync ~strict_snapshot_durability:true
           ~after_commit ~refresh:after_commit owner
-          (confirm_pending_transform ~source_incarnation:selection.admitted_revision selection.source)
+          (confirm_pending_transform owner ~source_incarnation:selection.admitted_revision selection.source)
       | `Project id ->
         let* state = load_state_unlocked ~sync owner in
         project_selected_outbox_entry_unlocked ~sync

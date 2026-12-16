@@ -49,6 +49,7 @@ type transition =
   | Ack_source_terminal of accepted_source_terminal
 
 val transition_source : transition -> Keeper_event_queue.stimulus
+val transition_source_incarnation : transition -> int64
 
 type transition_receipt =
   { transition_id : string

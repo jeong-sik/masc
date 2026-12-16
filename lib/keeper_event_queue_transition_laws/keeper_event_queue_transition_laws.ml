@@ -532,6 +532,21 @@ module Generation =
     else if before right left
          then if (&&) forward_right (compatible ()) then Keep else Conflict
          else if identical () then Keep else Conflict
+
+  type 'a resolution =
+  | Selected of 'a
+  | Disputed of 'a * 'a
+
+  (** val walk :
+      ('a1 -> 'a1 -> choice) -> 'a1 -> 'a1 list -> 'a1 resolution **)
+
+  let rec walk step current = function
+  | [] -> Selected current
+  | next :: rest ->
+    (match step current next with
+     | Keep -> walk step current rest
+     | Replace -> walk step next rest
+     | Conflict -> Disputed (current, next))
  end
 
 module Observation =

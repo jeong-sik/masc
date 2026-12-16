@@ -93,8 +93,9 @@ val intake_selections_result :
   base_path:string ->
   string ->
   (Keeper_event_queue_state.pending_selection list, string) result
-(** Read every exact pending selection ordered under strict [Immediate]
-    priority and deterministic [Normal]/[Low] alternation without consuming it. *)
+(** Read deliverable pending entries under strict [Immediate] priority and
+    deterministic [Normal]/[Low] alternation. Schedules whose history
+    cannot authorize delivery remain available to {!pending_selections_result}. *)
 
 val admitted_selection_standing_result :
   base_path:string ->

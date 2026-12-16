@@ -5,6 +5,7 @@
 From Coq Require Import List Bool.
 From MascEventQueueTransition Require EventQueueTransitionLaws.
 From MascCompactCancellation Require CompactCancellationLaws.
+From MascKeeperWorkingContext Require WorkingContextLaws.
 From MascQueueOperation Require QueueOperationLaws.
 From MascKeeperCycle Require KeeperCycleLaws Composition.
 Import ListNotations.
@@ -586,5 +587,164 @@ Proof.
   cbn [map project observed family checkpoint_withdrawn K.Exit.batch S.settle S.attempted
        terminal inspected]. rewrite P. split; reflexivity.
 Qed.
+(** A fresh scheduled ACK also checks the history of the selected post.
+    The operation receipt path comes first, so exact replays need no
+    pending row. The adapter supplies the same target revision as the
+    pending selection, and the rows of this post at this owner. *)
+Section History.
+Context {Revision : Type}.
+Variable earlier rev_eq : Revision -> Revision -> bool.
+Hypothesis rev_ok : forall x y, rev_eq x y = true <-> x = y.
+Inductive phase := Pending | Moved | Finished | Cancelled.
+Record observation := Observed {
+  revision : Revision;
+  stimulus : Event;
+  status : phase
+}.
+Variable binding : observation -> observation -> bool.
+
+Definition before a b := earlier (revision a) (revision b).
+Definition forward a := match status a with Moved => true | _ => false end.
+
+Definition check r target first others :=
+  match Q.Generation.walk (Q.Generation.compare_rows before forward binding) first others with
+  | Q.Generation.Selected current =>
+    match status current with
+    | Pending =>
+      Q.Occurrence.select Q.CC_One
+        (O.Snapshot.exact fields clocks same finite (stimulus current) (requested r))
+        (rev_eq (revision current) target)
+    | _ => Q.SEL_Not_pending
+    end
+  | Q.Generation.Disputed _ _ => Q.SEL_Not_pending
+  end.
+
+Definition authorized r target first others :=
+  let current := Q.Generation.newest first others in
+  Q.Generation.transfers before forward binding first others /\
+  status current = Pending /\ revision current = target /\
+  finite (stimulus current) = true /\ finite (requested r) = true /\
+  fields (stimulus current) (requested r) = true /\
+  clocks (stimulus current) = clocks (requested r).
+
+Theorem history_iff r target first others :
+  Q.Generation.ordered before first others ->
+  check r target first others = Q.SEL_Exact <-> authorized r target first others.
+Proof.
+  intro Order. unfold check, authorized.
+  destruct (Q.Generation.walk _ _ _) as [current|x y] eqn:Walk.
+  - apply Q.Generation.selected_iff in Walk as [Links Tip]; [|exact Order].
+    rewrite Tip. destruct (status current); try (intuition discriminate).
+    rewrite Q.Occurrence.select_iff, O.Snapshot.exact_iff by exact stamp_ok.
+    rewrite rev_ok. intuition.
+  - split; [discriminate|]. intros [Links _].
+    pose proof (proj2 (Q.Generation.selected_iff before forward binding first others
+        (Q.Generation.newest first others) Order) (conj Links eq_refl)) as Chosen.
+    congruence.
+Qed.
+
+Definition guarded r permit write publish :=
+  Attempt (Some r)
+    (match permit with Q.SEL_Exact => write | _ => No_receipt end) publish.
+
+Definition single a :=
+  S.served (@K.Exit.Completed unit unit tt) false [project (Row S.Schedule false a)].
+
+Lemma single_iff a : single a = true <-> terminal a = R.Confirmed.
+Proof.
+  unfold single, project. cbn [observed family checkpoint_withdrawn].
+  destruct (terminal a); split; (reflexivity || discriminate).
+Qed.
+
+Theorem fresh_service_iff r target first others write publish :
+  prior r = Q.PD_None ->
+  Q.Generation.ordered before first others ->
+  single (guarded r (check r target first others) write publish) = true <->
+    eligible r /\ authorized r target first others /\
+    write = Projectable /\ publish = true.
+Proof.
+  intros Fresh Order. rewrite single_iff, <- writes_iff, <- history_iff by exact Order.
+  assert (NotReplayed : prepare r <> Replay).
+  { intro Replayed. apply replay_iff in Replayed.
+    unfold replayable in Replayed. intuition congruence. }
+  unfold guarded, terminal, visible. cbn [inspected persisted projected].
+  destruct (prepare r), (check r target first others), write, publish; intuition discriminate.
+Qed.
+
+Theorem replay_without_pending r permit write publish :
+  replayable r ->
+  single (guarded r permit write publish) = true <-> publish = true.
+Proof.
+  intro Old. apply replay_iff in Old. rewrite single_iff.
+  unfold guarded, terminal, visible. cbn [inspected projected].
+  rewrite Old. destruct publish; intuition discriminate.
+Qed.
+
+Theorem no_reopening r target old next rest write publish :
+  eligible r -> before next old = false ->
+  (status old = Finished \/ status old = Cancelled) ->
+  let attempt := guarded r (check r target old (next :: rest)) write publish in
+  terminal attempt = R.Retained /\ single attempt = false.
+Proof.
+  intros Valid Order Ended. apply writes_iff in Valid.
+  assert (No : forward old = false).
+  { unfold forward. destruct Ended as [F|C]; [now rewrite F|now rewrite C]. }
+  cbv zeta. unfold check.
+  rewrite Q.Generation.prior_terminal_blocks by assumption.
+  unfold single, project, terminal, guarded.
+  cbn [observed family checkpoint_withdrawn inspected persisted].
+  rewrite Valid. split; reflexivity.
+Qed.
+
+(** A working-context pocket may mix scheduled and other sources.
+    [slot] is the schedule reference, including the snapshot and its
+    generation. A storage failure hides that reference, not its peers. *)
+Section Pocket.
+Context {Key : Type}.
+Variable equal : Key -> Key -> bool.
+Hypothesis reflexive : forall key, equal key key = true.
+Variable slot : Key.
+Variable other : Key -> bool.
+Definition readable r target first others (available : bool) key :=
+  if equal key slot then
+    available &&
+    match check r target first others with Q.SEL_Exact => true | _ => false end
+  else other key.
+
+Theorem pocket_iff r target first others available complete members :
+  Q.Generation.ordered before first others -> In slot members ->
+  WorkingContextLaws.visible complete
+    (readable r target first others available) members = true <->
+  complete = true /\ available = true /\ authorized r target first others /\
+    (forall k, In k members -> equal k slot = false -> other k = true).
+Proof.
+  intros Order Member. rewrite WorkingContextLaws.visible_iff.
+  rewrite <- history_iff by exact Order.
+  unfold readable. split.
+  - intros [_ [Full All]]. pose proof (All _ Member) as Here.
+    rewrite reflexive, andb_true_iff in Here.
+    destruct Here as [Found Current].
+    split; [exact Full|]. split; [exact Found|]. split.
+    + destruct (check r target first others); congruence.
+    + intros k I Diff. specialize (All _ I). now rewrite Diff in All.
+  - intros [Full [Found [Current Rest]]].
+    split; [intro E; rewrite E in Member; inversion Member|].
+    split; [exact Full|]. intros k I.
+    destruct (equal k slot) eqn:E; [now rewrite Found, Current|now apply Rest].
+Qed.
+
+Theorem held_member r target first others complete members :
+  In slot members ->
+  WorkingContextLaws.visible complete (readable r target first others false) members = false /\
+  (forall k, equal k slot = false -> readable r target first others false k = other k).
+Proof.
+  intro Member. split.
+  - apply WorkingContextLaws.denied_member with (k := slot); [exact Member|].
+    unfold readable. now rewrite reflexive.
+  - intros k Diff. unfold readable. now rewrite Diff.
+Qed.
+End Pocket.
+End History.
+
 End Queue.
 End Terminal.

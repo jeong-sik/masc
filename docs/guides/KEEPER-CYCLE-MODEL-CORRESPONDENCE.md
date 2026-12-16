@@ -130,6 +130,25 @@ both orders of a mixed batch. Projection can retire an older turn receipt.
 The loop retains the outcome of each call as it completes this batch.
 A later replay can count a receipt only if the queue still confirms it.
 
+## Which scheduled inputs can run?
+
+An older snapshot can contain a pending occurrence alongside an earlier
+cancellation or completion for the same post. The queue keeps both for
+inspection. At intake the owner reads the occurrences and the receipt
+file, groups them by post and checks each schedule independently. The
+[extracted walk](../../proofs/event_queue_transition/EventQueueTransitionLaws.v)
+accepts a later revision only after a transfer with a matching receiving
+binding. Two pending priorities, incompatible sources and unreadable
+evidence withhold the affected post. Other work can still run.
+
+The dispatch check, checkpoint retention and the final write repeat
+the check under the queue lock. An exact operation replay uses its own
+receipt. The [working-context reader](../../lib/keeper/keeper_librarian_context_readership.ml)
+also checks that the reference identifies the current selection before
+showing a pocket. Failure to read the history does not authorize
+retiring a pocket. [Terminal.pocket_iff](../../proofs/queue_operation/Composition.v)
+assumes the stored reference encodes that selection correctly.
+
 ## Why can a checkpoint release the queue?
 
 Only delivered attention can receive a checkpoint ACK. The owner-locked

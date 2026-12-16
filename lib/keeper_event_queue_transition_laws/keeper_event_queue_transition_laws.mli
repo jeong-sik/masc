@@ -246,6 +246,12 @@ module Generation :
   val select :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> (unit -> bool) ->
     (unit -> bool) -> choice
+
+  type 'a resolution =
+  | Selected of 'a
+  | Disputed of 'a * 'a
+
+  val walk : ('a1 -> 'a1 -> choice) -> 'a1 -> 'a1 list -> 'a1 resolution
  end
 
 module Observation :

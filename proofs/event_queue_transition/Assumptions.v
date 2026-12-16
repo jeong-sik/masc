@@ -181,3 +181,6 @@ Print Assumptions Generation.fresh_iff.
 Print Assumptions Generation.occupied_or_archived.
 Print Assumptions Generation.archive_failure.
 Print Assumptions Generation.return_only.
+Print Assumptions Generation.selected_iff.
+Print Assumptions Generation.prior_terminal_blocks.
+Print Assumptions Generation.same_generation_blocks.

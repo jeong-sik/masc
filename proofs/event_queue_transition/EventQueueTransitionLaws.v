@@ -1371,6 +1371,82 @@ Proof.
   - unfold select. now rewrite Lt, Match.
 Qed.
 End Order.
+
+(** The consumer sorts observations of one occurrence by its local
+    revision. An identical copy in the archive is coalesced before this
+    walk. Every other predecessor must be a compatible transfer. *)
+Inductive resolution (A : Type) :=
+| Selected (current : A)
+| Disputed (prior incoming : A).
+Arguments Selected {A} _.
+Arguments Disputed {A} _ _.
+
+Fixpoint walk {A} (step : A -> A -> choice) (current : A) remaining :=
+  match remaining with
+  | [] => Selected current
+  | next :: rest =>
+    match step current next with
+    | Replace => walk step next rest
+    | Keep => walk step current rest
+    | Conflict => Disputed current next
+    end
+  end.
+
+Section Chain.
+Context {A : Type} (before : A -> A -> bool)
+  (forwarded : A -> bool) (compatible : A -> A -> bool).
+
+Definition compare_rows a b :=
+  select before a b (forwarded a) (forwarded b)
+         (fun _ => false) (fun _ => compatible a b).
+
+Fixpoint ordered (first : A) others :=
+  match others with
+  | [] => True
+  | next :: rest => before next first = false /\ ordered next rest
+  end.
+
+Fixpoint transfers (first : A) others :=
+  match others with
+  | [] => True
+  | next :: rest =>
+    before first next = true /\ forwarded first = true /\
+    compatible first next = true /\ transfers next rest
+  end.
+
+Fixpoint newest (first : A) others :=
+  match others with [] => first | next :: rest => newest next rest end.
+
+Theorem selected_iff first others result :
+  ordered first others ->
+  walk compare_rows first others = Selected result <->
+    transfers first others /\ newest first others = result.
+Proof.
+  revert first. induction others as [|next rest IH]; intros first Order.
+  - cbn; intuition congruence.
+  - cbn [ordered] in Order. destruct Order as [Not_earlier Order].
+    cbn [walk transfers]. unfold compare_rows at 1. unfold select.
+    cbn [newest]. rewrite Not_earlier.
+    destruct (before first next), (forwarded first), (compatible first next);
+      cbn [andb]; try (intuition discriminate).
+    rewrite IH by exact Order. intuition.
+Qed.
+
+Theorem prior_terminal_blocks first next rest :
+  before next first = false -> forwarded first = false ->
+  walk compare_rows first (next :: rest) = Disputed first next.
+Proof.
+  intros Order Stopped. cbn [walk]. unfold compare_rows, select.
+  rewrite Order, Stopped. now destruct (before first next).
+Qed.
+
+Theorem same_generation_blocks first next rest :
+  before first next = false -> before next first = false ->
+  walk compare_rows first (next :: rest) = Disputed first next.
+Proof.
+  intros L R. cbn [walk]. unfold compare_rows, select. now rewrite L, R.
+Qed.
+End Chain.
 End Generation.
 
 (** A request can reuse a target observation only when it followed the

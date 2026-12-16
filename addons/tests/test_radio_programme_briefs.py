@@ -233,6 +233,31 @@ class PreparationTests(NewsDeskCase):
         self.air.briefs.request_music()
         self.assertFalse(self.music_calls())
 
+    async def test_panel_source_policy_keeps_filed_research_and_declined_commission(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        self.assign_music()
+        ordinary = self.station.read_text()
+        sourced = ordinary.replace('title = "Evening Talk"', 'title = "Evening Talk"\nreview_panel_sources = true')
+        ref = {"publisher": "음악지", "artist": "여울", "title": "산", "fact": "필자의 추천",
+               "url": "https://press.example/article", "date": "2006-12-01"}
+        saved = await self.write((await self.read())["brief_revision"], music_sources={"review": ref})
+
+        async def switch_policy(config, expected):
+            self.station.write_text(config)
+            self.cfg.reload_strict()
+            self.air.briefs.request_music()
+            self.assertFalse(self.music_calls())
+            current = await self.read()
+            self.assertEqual(current["preparation"], expected["preparation"])
+            self.assertEqual(current["brief_revision"], expected["brief_revision"])
+            self.assertNotIn("music_editor", current)
+
+        await switch_policy(sourced, saved)
+        declined = await self.write(saved["brief_revision"], music_sources={})
+        await switch_policy(ordinary, declined)
+        await switch_policy(sourced, declined)
+
     async def test_scheduled_editor_requires_newsroom_membership_and_survives_reload(self):
         self.clock.advance(-1200)
         self.air.wired_outputs = {"desk-news-cal"}

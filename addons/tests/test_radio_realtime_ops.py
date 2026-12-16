@@ -5139,6 +5139,7 @@ async function run() {
     if (!path.startsWith("/on-air")) return oldFetch(path, options);
     return new Promise(resolve => pending.push({
       signal: options.signal,
+      fail() { resolve({ ok: false, status: 503 }); },
       reply(title) {
         resolve({ ok: true, json: async () => ({
           channel: { id: "main", name: "Main" }, state: "live", show: { title: "Talk", start: 100 },
@@ -5170,13 +5171,14 @@ async function run() {
   // to hear it. The old deck draining must not cancel it.
   const ended = ctx.RadioPlayer.ended({ finishedVoiceId: "On air" });
   assert.ok(!pending[3].signal.aborted, "keep the read started by the new segment");
-  assert.ok(pending.length <= 5);
+  assert.strictEqual(pending.length, 5, "do not wait for a stalled first read");
   pending[3].reply("New voice");
   await turn();
   assert.strictEqual(els.get("np-title").textContent, "New voice");
-  if (pending[4]) pending[4].reply("New voice");
+  pending[4].reply("On air");
   await ended;
   await turn();
+  assert.strictEqual(els.get("np-title").textContent, "New voice");
   assert.strictEqual(delays.size, 0);
 
   const atCut = pending.length;
@@ -5205,11 +5207,44 @@ async function run() {
   const early = pending.length;
   cue("segment_end");
   ctx.RadioPlayer.ended({ finishedVoiceId: "Next song" });
-  assert.strictEqual(pending.length, early + 1);
+  assert.strictEqual(pending.length, early + 2);
   pending[early].reply("Next song");
   await turn();
   assert.strictEqual(pending.length, early + 2);
   pending[early + 1].reply("End of break");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "End of break");
+
+  // A faster poll does not disqualify an earlier read of the new item
+  // if it only saw the old item or missed the server altogether.
+  for (const result of ["old", "503", "next"]) {
+    const i = pending.length;
+    const previous = els.get("np-title").textContent;
+    const next = "Voice after " + result;
+    cue("segment_start");
+    cue("station_buffer");
+    ctx.RadioPlayer.ended({ finishedVoiceId: previous });
+    if (result === "503") pending[i + 1].fail();
+    else pending[i + 1].reply(result === "old" ? previous : next);
+    await turn();
+    assert.strictEqual(pending[i].signal.aborted, result === "next");
+    pending[i].reply(result === "next" ? "stale" : next);
+    await turn();
+    assert.strictEqual(els.get("np-title").textContent, next);
+    assert.strictEqual(delays.size, 0);
+  }
+
+  const overlap = pending.length;
+  cue("segment_start");
+  cue("station_buffer");
+  pending[overlap].reply("Voice after next");
+  await turn();
+  ctx.RadioPlayer.ended({ finishedVoiceId: "Voice after next" });
+  assert.ok(!pending[overlap + 1].signal.aborted, "keep the other read of the same cut");
+  pending[overlap + 2].reply("End of break");
+  await turn();
+  assert.ok(pending[overlap + 1].signal.aborted);
+  pending[overlap + 1].reply("stale");
   await turn();
   assert.strictEqual(els.get("np-title").textContent, "End of break");
 
@@ -5231,6 +5266,21 @@ async function run() {
     assert.strictEqual(els.get("np-title").textContent, "End of break");
     assert.strictEqual(delays.size, 0);
   }
+  // Both polls failing still reaches the normal reconnect threshold.
+  const broken = pending.length;
+  cue("segment_start");
+  ctx.RadioPlayer.ended({ finishedVoiceId: "End of break" });
+  pending[broken + 1].fail();
+  await turn();
+  assert.ok(!pending[broken].signal.aborted);
+  pending[broken].fail();
+  await turn();
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  assert.strictEqual(delays.size, 0);
+  cue("segment_start");
+  pending[broken + 2].reply("On air");
+  await turn();
+  assert.strictEqual(els.get("np-title").textContent, "On air");
   ctx.fetch = oldFetch;
   ctx.setTimeout = setTimeout;
   ctx.clearTimeout = clearTimeout;

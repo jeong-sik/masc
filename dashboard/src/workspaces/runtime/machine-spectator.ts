@@ -91,6 +91,16 @@ async function readClip(source: MachineStreamSource, mark: Mark, signal: AbortSi
 
 type SoundSwitch = 'off' | 'on' | 'stalled'
 
+// One input to the machine: a key or letting the controller go. [ready] is
+// asked again when its turn comes; [settle] runs once it was answered or dropped.
+type Input = {
+  readonly path: string
+  readonly body: unknown
+  readonly sent: string
+  readonly ready: () => boolean
+  readonly settle: () => void
+}
+
 const SOUND_UNREADABLE = '소리 정보를 읽지 못했습니다.'
 const SOUND_FAILED = '소리를 받지 못했습니다.'
 const SOUND_UNSUPPORTED = '이 브라우저에서는 소리를 낼 수 없습니다.'
@@ -112,6 +122,10 @@ const namedKeys: Record<string, string> = {
 }
 const padKeys = [['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'],
   ['Enter', 'return'], ['Esc', 'esc'], ['Space', 'space']] as const
+// Menus and prompts ask for a number or a yes/no: 삼국지3's 「누구에게
+// 명령하겠습니까(1-4)?」 takes no arrow, Enter or Esc. Both machines take one
+// character as a key name, so the label is the key it sends.
+const choiceKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'y', 'n'] as const
 
 const UNAVAILABLE_STATUS = '현재 화면을 받아올 수 없습니다.'
 
@@ -131,9 +145,23 @@ function unavailableStatus(data: string): string {
   return UNAVAILABLE_STATUS
 }
 
-export function machineKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): string | null {
+type KeyDown = Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>
+
+// An input method hands keydown what it would type, not the key cap: with
+// the Korean 2-set on, the Y key arrives as 「ㅛ」 or "Process". The machines
+// read a US keyboard, so such a key is named by where it sits, as a scan code
+// is: KeyY is y, and Y with Shift. A shifted digit depends on the layout and
+// is left alone.
+function keyAtPosition(event: KeyDown): string | null {
+  const letter = /^Key([A-Z])$/.exec(event.code)?.[1]
+  if (letter !== undefined) return event.shiftKey ? letter : letter.toLowerCase()
+  const digit = /^Digit([0-9])$/.exec(event.code)?.[1]
+  return digit !== undefined && !event.shiftKey ? digit : null
+}
+
+export function machineKey(event: KeyDown): string | null {
   if (event.ctrlKey || event.metaKey || event.altKey) return null
-  return namedKeys[event.key] ?? (/^[!-~]$/.test(event.key) ? event.key : null)
+  return namedKeys[event.key] ?? (/^[!-~]$/.test(event.key) ? event.key : keyAtPosition(event))
 }
 
 export function MachineSpectator({ source, epoch }: { source: MachineStreamSource; epoch: number }) {
@@ -141,7 +169,6 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const [status, setStatus] = useState('화면 연결 중…')
   const displayedFrame = useSignal<DisplayedFrame>('empty')
   const [inputStatus, setInputStatus] = useState('')
-  const [sending, setSending] = useState(false)
   const [feed, setFeed] = useState<ActionFeed>({ kind: 'none' })
   const [seat, setSeat] = useState<Seat>({ kind: 'unread' })
   const [frameWidth, setFrameWidth] = useState<number | null>(null)
@@ -154,7 +181,6 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const mounted = useRef(true)
   // The width the frame is drawn at now; see [screenFit].
   const shownWidth = useRef(0)
-  const inFlight = useRef<string | null>(null)
   // Sound starts off and stays off until its button is pressed: with it off
   // there is no AudioContext and no clip is read.
   const [soundSwitch, setSoundSwitch] = useState<SoundSwitch>('off')
@@ -164,41 +190,73 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const clipTurn = useRef(0)
   const clipRead = useRef<AbortController | null>(null)
   const clipMark = useRef<string | null>(null)
-  const unsent = useRef<string[]>([])
-  const reportInput = (line: string) => setInputStatus(unsent.current.length === 0
+  // Inputs made and not yet answered, oldest first; the first one is on its
+  // way while [sendingInput] names it.
+  const waiting = useRef<Input[]>([])
+  const sendingInput = useRef<string | null>(null)
+  const nextInLine = () => waiting.current.map(input => input.sent).join(' ')
+  const reportInput = (line: string) => setInputStatus(waiting.current.length === 0
     ? line
-    : line + ' · 앞 입력 처리 중이라 보내지 않음: ' + unsent.current.join(' '))
+    : line + ' · 다음 차례: ' + nextInLine())
+  // The inputs behind one that did not go through are not sent: they were
+  // made for the screen that input was meant to leave. They are named.
+  const dropWaiting = (line: string) => {
+    const behind = nextInLine()
+    for (const input of waiting.current) input.settle()
+    waiting.current = []
+    setInputStatus(behind === '' ? line : line + ' · 보내지 않음: ' + behind)
+  }
 
-  // One input at a time: a machine call runs until the guest waits for the next key.
-  // An input made meanwhile is not queued, because it would reach a screen the
-  // person has not seen; it is named in the status line instead.
-  const sendInput = async (path: string, body: unknown, sent: string) => {
-    if (!isEpochCurrent(epoch)) return
-    if (inFlight.current !== null) {
-      unsent.current.push(sent)
-      reportInput(inFlight.current + ' 보내는 중…')
-      return
-    }
-    inFlight.current = sent
-    unsent.current = []
-    setSending(true)
-    reportInput(sent + ' 보내는 중…')
-    try {
-      const result = await apiMutate('POST', path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
-      if (!isEpochCurrent(epoch)) return
-      reportInput(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
-    } catch (error) {
-      if (isEpochCurrent(epoch)) {
-        reportInput(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
+  // Inputs go out one at a time, in the order they were made. A machine call
+  // runs until the guest waits for its next key, so a key sent before the
+  // call ahead of it answered would reach the guest first. A key made
+  // meanwhile waits its turn: 「1」 and then Enter pressed quickly both arrive,
+  // in that order, and no button is locked while a call runs.
+  const drain = async () => {
+    if (sendingInput.current !== null) return
+    for (let input = waiting.current.shift(); input !== undefined; input = waiting.current.shift()) {
+      if (!mounted.current || !isEpochCurrent(epoch)) {
+        for (const left of [input, ...waiting.current]) left.settle()
+        waiting.current = []
+        return
       }
-    } finally {
-      inFlight.current = null
-      setSending(false)
+      if (!input.ready()) {
+        waiting.current.unshift(input)
+        dropWaiting('화면이 끊겨 입력을 멈췄습니다.')
+        return
+      }
+      sendingInput.current = input.sent
+      reportInput(input.sent + ' 보내는 중…')
+      let failure: string | null = null
+      try {
+        const result = await apiMutate('POST', input.path, input.body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+        if (!result.ok) failure = result.error.message
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error)
+      } finally {
+        sendingInput.current = null
+        input.settle()
+      }
+      if (!mounted.current || !isEpochCurrent(epoch)) continue
+      if (failure === null) reportInput(input.sent + ' 전달됨')
+      else dropWaiting(input.sent + ' 실패: ' + failure)
     }
   }
+  // Resolves once this input was answered or dropped.
+  const sendInput = (path: string, body: unknown, sent: string, ready: () => boolean) => {
+    if (!isEpochCurrent(epoch)) return Promise.resolve()
+    return new Promise<void>((settle) => {
+      waiting.current.push({ path, body, sent, ready, settle })
+      if (sendingInput.current !== null) reportInput(sendingInput.current + ' 보내는 중…')
+      void drain()
+    })
+  }
+  // A key is sent only while the screen it answers is live, also when its
+  // turn comes after a wait.
+  const live = () => displayedFrame.peek() === 'live'
   const press = (key: string) => {
-    if (displayedFrame.peek() !== 'live') return
-    void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
+    if (!live()) return
+    void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key, live)
   }
 
   // Only DOS has a controller. Its holder is read again whenever the screen
@@ -315,9 +373,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   }
 
   const releaseController = () => {
-    if (displayedFrame.peek() !== 'empty') {
-      void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기').then(() => readSeat())
-    }
+    const shown = () => displayedFrame.peek() !== 'empty'
+    if (shown()) void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기', shown).then(() => readSeat())
   }
 
   useEffect(() => {
@@ -541,10 +598,15 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => html`
-            <button key=${key} type="button" className="btn-ghost" disabled=${sending || !canPress} onClick=${() => press(key)}>${label}</button>
+            <button key=${key} type="button" className="btn-ghost" disabled=${!canPress} onClick=${() => press(key)}>${label}</button>
           `)}
-          ${source.id === 'dos' && html`<button type="button" className="btn-ghost" disabled=${sending}
+          ${source.id === 'dos' && html`<button type="button" className="btn-ghost"
             onClick=${releaseController}>컨트롤러 놓기</button>`}
+        </div>
+        <div role="group" aria-label=${source.label + ' 숫자·선택 키'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+          ${choiceKeys.map(key => html`
+            <button key=${key} type="button" className="btn-ghost" disabled=${!canPress} onClick=${() => press(key)}>${key}</button>
+          `)}
         </div>
         ${canPress && html`
           <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>

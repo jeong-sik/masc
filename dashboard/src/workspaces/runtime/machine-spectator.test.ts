@@ -434,43 +434,94 @@ it.each(machineStreamSources)('sends $id input to the workspace showing the stre
   }
 })
 
-it('names the keys it did not send while an input is still pending', async () => {
+async function liveDos(answers: Array<Response | Promise<Response>>) {
   const machine = machineStreamSources[0]
   const stream = machineStream()
   setObserverSseInstanceId(fixtureInstance)
   stream.push('machine_frame', frame(machine, red, 1))
-  let answer!: (response: Response) => void
-  const fetchMock = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(stream.response)
-    .mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve }))
-    .mockResolvedValueOnce(Response.json({ ok: true }))
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(stream.response)
+  for (const answer of answers) fetchMock.mockReturnValueOnce(Promise.resolve(answer))
   stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면')
+  const pressed = () => fetchMock.mock.calls.slice(1).map(call => JSON.parse(String(call[1]?.body)).keys)
+  return { view, canvas, fetchMock, pressed, stream }
+}
 
-  fireEvent.keyDown(canvas, { key: 'ArrowUp' })
+it('sends keys made while an input is pending after it, in order, without locking a button', async () => {
+  let answer!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+    Response.json({ ok: true }),
+  ])
+
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.click(view.getByRole('button', { name: 'Enter' }))
   fireEvent.keyDown(canvas, { key: 'y' })
-  fireEvent.keyDown(canvas, { key: 'Enter' })
-  expect(fetchMock).toHaveBeenCalledTimes(2)
-  await waitFor(() => expect(view.container.textContent)
-    .toContain('up 보내는 중… · 앞 입력 처리 중이라 보내지 않음: y return'))
+  expect(pressed()).toEqual([['1']])
+  expect((view.getByRole('button', { name: 'Enter' }) as HTMLButtonElement).disabled).toBe(false)
+  await waitFor(() => expect(view.container.textContent).toContain('1 보내는 중… · 다음 차례: return y'))
+
   answer(Response.json({ ok: true }))
-  await waitFor(() => expect(view.container.textContent)
-    .toContain('up 전달됨 · 앞 입력 처리 중이라 보내지 않음: y return'))
-
-  fireEvent.keyDown(canvas, { key: 'y' })
   await waitFor(() => expect(view.container.textContent).toContain('y 전달됨'))
-  expect(view.container.textContent).not.toContain('보내지 않음')
+  expect(pressed()).toEqual([['1'], ['return'], ['y']])
+  expect(view.container.textContent).not.toContain('다음 차례')
+})
+
+it('does not send the keys behind one the machine refused, and names them', async () => {
+  const refused = new Response(JSON.stringify({ ok: false, message: 'sangsu holds the controller' }), {
+    status: 400, headers: { 'Content-Type': 'application/json' },
+  })
+  let answer!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+  ])
+
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  answer(refused)
+  await waitFor(() => expect(view.container.textContent).toContain('1 실패: '))
+  expect(view.container.textContent).toContain('보내지 않음: return')
+  expect(pressed()).toEqual([['1']])
+
+  fireEvent.click(view.getByRole('button', { name: '2' }))
+  await waitFor(() => expect(view.container.textContent).toContain('2 전달됨'))
+  expect(pressed()).toEqual([['1'], ['2']])
+})
+
+it('offers the digit and y/n keys a menu prompt asks for', async () => {
+  const { view, pressed } = await liveDos([Response.json({ ok: true }), Response.json({ ok: true })])
+  const choices = within(view.getByRole('group', { name: 'DOS 숫자·선택 키' }))
+  expect(choices.getAllByRole('button').map(button => button.textContent))
+    .toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'y', 'n'])
+  fireEvent.click(choices.getByRole('button', { name: '4' }))
+  await waitFor(() => expect(view.container.textContent).toContain('4 전달됨'))
+  fireEvent.click(choices.getByRole('button', { name: 'n' }))
+  await waitFor(() => expect(view.container.textContent).toContain('n 전달됨'))
+  expect(pressed()).toEqual([['4'], ['n']])
 })
 
 it('leaves browser shortcuts and unknown keys alone', () => {
-  const plain = { ctrlKey: false, metaKey: false, altKey: false }
+  const plain = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, code: '' }
   expect(machineKey({ ...plain, key: 'y' })).toBe('y')
   expect(machineKey({ ...plain, key: ' ' })).toBe('space')
   expect(machineKey({ ...plain, key: 'Tab' })).toBeNull()
   expect(machineKey({ ...plain, key: 'r', metaKey: true })).toBeNull()
+})
+
+it('names a key an input method composed by where it sits on a US keyboard', () => {
+  const plain = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }
+  expect(machineKey({ ...plain, key: 'ㅛ', code: 'KeyY' })).toBe('y')
+  expect(machineKey({ ...plain, key: 'ㅜ', code: 'KeyN' })).toBe('n')
+  expect(machineKey({ ...plain, key: 'Process', code: 'Digit3' })).toBe('3')
+  expect(machineKey({ ...plain, key: 'ㅃ', code: 'KeyQ', shiftKey: true })).toBe('Q')
+  expect(machineKey({ ...plain, key: 'Process', code: 'Digit1', shiftKey: true })).toBeNull()
+  expect(machineKey({ ...plain, key: 'ㅛ', code: 'KeyY', ctrlKey: true })).toBeNull()
+  expect(machineKey({ ...plain, key: 'Process', code: 'NumpadEnter' })).toBeNull()
 })
 
 it('names the DOS controller holder and lists the newest actions under the screen', async () => {

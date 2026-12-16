@@ -1,6 +1,5 @@
 type source =
   | Flag
-  | Environment
   | Current_directory
   | Recorded of { record : string }
 
@@ -16,7 +15,6 @@ type recorded =
 
 type observation =
   { flag : string option
-  ; environment : string option
   ; cwd : string option
   ; recorded : recorded
   ; is_workspace : string -> bool
@@ -79,10 +77,7 @@ let inferred observation =
 let resolve observation =
   match present observation.flag with
   | Some raw -> chosen observation Flag raw
-  | None ->
-    (match present observation.environment with
-     | Some raw -> chosen observation Environment raw
-     | None -> inferred observation)
+  | None -> inferred observation
 
 let directory_exists path =
   try Sys.is_directory path with
@@ -104,7 +99,6 @@ let recorded_now () =
 
 let observe ~flag () =
   { flag
-  ; environment = Env_config_core.raw_value_opt Env_config_core.base_path_env_key
   ; cwd = (try Some (Sys.getcwd ()) with Sys_error _ -> None)
   ; recorded = recorded_now ()
   ; is_workspace = holds_config
@@ -113,18 +107,26 @@ let observe ~flag () =
 
 let resolve_current ~flag = resolve (observe ~flag ())
 
-(* The first three keep the labels the server has always exported, so the
-   health diagnostics that read MASC_BASE_PATH_RESOLUTION_SOURCE are unchanged. *)
+(* Only an entry point adopts through here, so this is how the workspace the
+   process started in was found. A later [Adopted_workspace.adopt] of the
+   canonical spelling of the same root keeps it. *)
+let adopted_source_cell : source option Atomic.t = Atomic.make None
+
+let adopt workspace =
+  Atomic.set adopted_source_cell (Some workspace.source);
+  Adopted_workspace.adopt workspace.root
+
+let adopted_source () = Atomic.get adopted_source_cell
+
+(* The labels the server has always reported in its health diagnostics. *)
 let source_label = function
   | Flag -> "explicit_cli"
-  | Environment -> "explicit_env"
   | Recorded _ -> "persisted_default"
   | Current_directory -> "current_directory"
 
 let choices config =
   [ "Choose one:"
   ; "  masc <command> --base-path <workspace>"
-  ; "  MASC_BASE_PATH=<workspace> masc <command>"
   ; Printf.sprintf "  run the command inside a workspace (a directory holding %s)" config
   ; "`masc init --base-path <workspace> --record-default` makes that workspace the default."
   ]
@@ -135,7 +137,6 @@ let error_message = function
     let named =
       match source with
       | Flag -> "--base-path"
-      | Environment -> Env_config_core.base_path_env_key
       | Current_directory | Recorded _ -> "The workspace"
     in
     String.concat "\n"

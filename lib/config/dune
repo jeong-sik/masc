@@ -4,6 +4,7 @@
  (name masc_config)
  (public_name masc.config)
  (modules
+  adopted_workspace
   config_boot_overrides
   connection_toml
   env_config

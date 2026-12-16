@@ -7652,6 +7652,37 @@ frequency = "FM 98.7"
         item = await self.call("host-a", "radio_scripts", grant=receipt)
         self.assertEqual(item["voice_status"], "finished")
 
+    async def test_authored_list_is_not_a_review_inbox(self):
+        self.cfg.write_text(STATION.replace("[participants]", '[participants]\nnewsroom = ["copy-editor"]'))
+        self.cfg_live.reload_strict()
+        empty = await self.call(EDITOR, "radio_scripts", channel="main")
+        ref = await self.draft()
+        receipt = self.event(ref)
+        before = self.store.db.total_changes
+        listing = await self.call(EDITOR, "radio_scripts", channel="main")
+        self.assertEqual(listing, empty)
+        self.assertEqual((listing["scope"], listing["scripts"], listing["count"]), ("authored", [], 0))
+        self.assertIn("webhook_event_id", listing["guidance"])
+        self.assertIn("radio_script_review", listing["guidance"])
+        self.assertEqual(self.store.db.total_changes, before)
+        await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], rejected=True)
+        detail = await self.call(EDITOR, "radio_scripts", grant=receipt)
+        self.assertEqual((detail["script_id"], detail["revision"]), (ref["script_id"], ref["revision"]))
+        self.assertNotIn("scope", detail)
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(approved["state"], "queued")
+
+    async def test_authored_scope_covers_nonempty_history_but_not_the_operator(self):
+        ref = await self.draft()
+        await self.call("host-a", "radio_script_cancel", **ref)
+        own = await self.call("host-a", "radio_scripts", include_closed=True)
+        self.assertEqual((own["scope"], own["count"]), ("authored", 1))
+        self.assertEqual(own["scripts"][0]["script_id"], ref["script_id"])
+        self.assertEqual((await self.call("host-b", "radio_scripts", include_closed=True))["count"], 0)
+        operator = await self.call(None, "radio_scripts", include_closed=True)
+        self.assertEqual(set(operator), {"scripts", "count", "next_before"})
+        self.assertEqual(operator["scripts"], own["scripts"])
+
     async def test_authority_cancellation_and_incomplete_decisions(self):
         ref = await self.draft()
         for who in ("guest-c", "host-a", None):

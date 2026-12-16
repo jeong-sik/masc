@@ -83,7 +83,7 @@ from news_wire import (FEEDS, active_sources, article_for_sources, news_loop, no
 from patchbay_signal import NotSent, ReceiptMismatch, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
-from script_desk import Verdict
+from script_desk import AUTHORED_GUIDANCE, Verdict
 from studio_editor import MAX_WIRE_INT, ReviewMode, Verdict as StudioVerdict
 from studio_desk import (
     Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
@@ -232,8 +232,8 @@ TOOL_SPECS = {
                 }, ("text", "at_ms"))}, ("webhook_event_id", "decision", "continuation")),
     ),
     "radio_scripts": (
-        "Read your booth copy. Authors pass webhook_event_id from radio_script_changes or radio_script_queued. "
-        "Editors use the radio_script_review event. Check an attached excerpt against the original transcript, "
+        f"{AUTHORED_GUIDANCE} Authors pass webhook_event_id from radio_script_changes or radio_script_queued. "
+        "Check an attached excerpt against the original transcript, "
         "its surrounding remarks, another source and the exact range in the official player. "
         "Where available, aired_dialogue shows the spoken exchange "
         "and whether music has since begun. Check time-sensitive claims against the sources in today "

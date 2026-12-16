@@ -1800,7 +1800,10 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 패널에게 따로 보내는 `question`을 바꾸려면 기존 원고를 철회하고 새로 제출하세요.
 다시 물을 때도 승인된 질문이 나가면 패널이 새롭게 응답합니다.
 
-검수 요청이 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이에서 검수 케이블의 **통과 기록**을 확인하세요.
+Keeper가 `radio_scripts`에서 `scope="authored"`를 보면 본인이 쓴 원고만 조회한 것입니다.
+검수 요청은 이 목록의 `count`에 포함되지 않습니다. 검수자는 Work Events의 해당
+`script_review` 출력에서 `webhook_event_id` 전체를 복사해 `radio_scripts(webhook_event_id=...)`로 엽니다.
+작성자나 운영자는 검수가 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이에서 검수 케이블의 **통과 기록**을 확인하세요.
 `radio_status`의 전체 보기에서 `station.realtime.receipt_mismatches_pending`은
 현재 송출기가 다른 이벤트 ID의 접수증을 받은 뒤 아직 대기 중인 호출 수입니다.
 송출기는 해당 호출에 경고를 한 번 남기고 원래 ID와 케이블로 정해진 한도까지 재시도합니다.

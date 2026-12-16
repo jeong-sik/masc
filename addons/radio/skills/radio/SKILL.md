@@ -238,6 +238,10 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 ## 원고를 보내고 다시 읽는 방법
 
+검수 요청을 받으면 Work Events의 해당 `script_review` 출력에서 `webhook_event_id` 전체를
+복사해 `radio_scripts(webhook_event_id=…)`로 여세요. `scope="authored"`는 내가 쓴 원고 목록입니다.
+0건이어도 받은 검수 요청이 남아 있을 수 있습니다. 이 목록을 열었다면 해당 알림으로 돌아가세요.
+
 검수자는 문제가 되는 문장과 살릴 대목을 함께 짚어 주세요. 잘못 인용한 첫마디를
 고쳐도 그 뒤에 이어진 망설임, 농담이나 반론은 살아 있을 수 있습니다. 작성자는
 검수 의견을 반영하고도 자신의 입장이 들리는지 확인하세요.

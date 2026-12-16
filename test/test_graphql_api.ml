@@ -5853,6 +5853,22 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
       ~created_at:"2026-01-01T00:00:01Z" Masc_domain.Todo
   in
   write_test_tasks config [ t1 ];
+  (* A finished Task the archive pass moved out of the backlog. *)
+  let archived =
+    make_test_task ~id:"node-task-archived" ~title:"Archived Task"
+      ~created_at:"2026-01-01T00:00:00Z"
+      (Masc_domain.Done
+         { assignee = "worker"; completed_at = "2026-01-02T00:00:00Z"; notes = None })
+  in
+  (* An archive row that still names a backlog Task: the backlog copy answers. *)
+  let archived_copy =
+    make_test_task ~id:"node-task-1" ~title:"Archived copy"
+      ~created_at:"2026-01-01T00:00:01Z"
+      (Masc_domain.Done
+         { assignee = "worker"; completed_at = "2026-01-02T00:00:00Z"; notes = None })
+  in
+  ok_or_fail "archive a task"
+    (Workspace_task_id.append_archive_tasks config [ archived; archived_copy ]);
   let module Vrr = Masc.Verification_run_registry in
   let reg = Vrr.global () in
   Vrr.register_running reg ~verification_id:"node-vr-1" ~task_id:"node-task-1"
@@ -5867,6 +5883,9 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
   write_raw (Filename.concat keepers_dir "k-none.toml")
     "[keeper]\nname = \"k-none\"\n";
   let tid = Graphql_api.encode_global_id Graphql_api.Task_node "node-task-1" in
+  let archived_tid =
+    Graphql_api.encode_global_id Graphql_api.Task_node "node-task-archived"
+  in
   let vrid =
     Graphql_api.encode_global_id Graphql_api.Verification_run_node "node-vr-1"
   in
@@ -5906,15 +5925,22 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
           missingTask: node(id: %S) { id }
           missingVr: node(id: %S) { id }
           missingKg: node(id: %S) { id }
+          archivedTask: node(id: %S) { id ... on Task { taskId } }
         }|}
       tid vrid kg_alpha kg_lit kg_none missing_t missing_vr missing_kg
+      archived_tid
   in
   let open Yojson.Safe.Util in
-  let data = exec_ok ~config query |> member "data" in
+  let response = exec_ok ~config query in
+  Alcotest.(check string) "the nodes answer without errors" "null"
+    (Yojson.Safe.to_string (response |> member "errors"));
+  let data = response |> member "data" in
   Alcotest.(check string) "task node typename" "Task"
     (data |> member "task" |> member "__typename" |> to_string);
   Alcotest.(check string) "task node taskId" "node-task-1"
     (data |> member "task" |> member "taskId" |> to_string);
+  Alcotest.(check string) "the backlog copy answers, not the archived one" "Node Task"
+    (data |> member "task" |> member "title" |> to_string);
   Alcotest.(check string) "vr node typename" "VerificationRun"
     (data |> member "vr" |> member "__typename" |> to_string);
   Alcotest.(check string) "vr node verificationId" "node-vr-1"
@@ -5936,6 +5962,11 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
      |> List.map to_string);
   Alcotest.(check bool) "missingTask is null" true
     (data |> member "missingTask" = `Null);
+  Alcotest.(check (option string)) "an archived task answers to its own id"
+    (Some archived_tid)
+    (data |> member "archivedTask" |> member "id" |> to_string_option);
+  Alcotest.(check (option string)) "archived task taskId" (Some "node-task-archived")
+    (data |> member "archivedTask" |> member "taskId" |> to_string_option);
   Alcotest.(check bool) "missingVr is null" true
     (data |> member "missingVr" = `Null);
   Alcotest.(check bool) "missingKg is null" true
@@ -5968,7 +5999,22 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
       (Printf.sprintf "{ node(id: %S) { id } }" tid)
   in
   Alcotest.(check bool) "narrowed caller denied Task node" true
-    (List.length (denied_task_node |> member "errors" |> to_list) >= 1)
+    (List.length (denied_task_node |> member "errors" |> to_list) >= 1);
+  (* An archive that cannot be read: a Task the backlog does not hold is not
+     known to be absent, so its node is null with the reason in errors. A
+     backlog Task answers without reading the archive. *)
+  write_raw (Workspace_utils_paths_backend.archive_path config) "{not json";
+  let unreadable =
+    exec_ok ~config
+      (Printf.sprintf "{ task: node(id: %S) { id } missingTask: node(id: %S) { id } }"
+         tid missing_t)
+  in
+  Alcotest.(check (option string)) "a backlog Task still answers" (Some tid)
+    (unreadable |> member "data" |> member "task" |> member "id" |> to_string_option);
+  Alcotest.(check bool) "a Task the backlog lacks is null" true
+    (unreadable |> member "data" |> member "missingTask" = `Null);
+  Alcotest.(check int) "with one error" 1
+    (List.length (unreadable |> member "errors" |> to_list))
 
 let test_cross_entity_edges_and_per_request_memoization () =
   with_workspace @@ fun ~base_path ~config ->

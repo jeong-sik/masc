@@ -17175,9 +17175,32 @@ let schema : ctx Schema.schema =
                              (match load_tasks_memoized live with
                               | Error detail -> Error (Gql_field_error.Failed detail)
                               | Ok mt ->
-                                  Ok
-                                    (Option.map task_as_node
-                                       (StringMap.find_opt domain_id mt.mt_by_id)))
+                                  (match
+                                     StringMap.find_opt domain_id mt.mt_by_id
+                                   with
+                                   | Some task -> Ok (Some (task_as_node task))
+                                   | None ->
+                                       (* A finished Task moves from the
+                                          backlog to the archive and keeps
+                                          its id. The lookup taskInspection
+                                          uses reads the backlog again after
+                                          the archive misses: a Task restored
+                                          from the archive is written to the
+                                          backlog before its archive copy is
+                                          dropped. *)
+                                       Domain_pool_ref.submit_io_or_inline
+                                         ~name:"Graphql_api.node.task_lookup"
+                                         (fun () ->
+                                           Workspace_query.read_task_inspection_r
+                                             live.workspace_config
+                                             ~task_id:domain_id)
+                                       |> Result.map (function
+                                            | Workspace_query.Inspected_task { task; _ } ->
+                                                Some (task_as_node task)
+                                            | Workspace_query.Task_unobserved
+                                            | Workspace_query.Task_deletion_recorded _ ->
+                                                None)
+                                       |> Result.map_error Gql_field_error.failed))
                          | Verification_run_node ->
                              let vr = load_verification_runs_memoized live in
                              Ok

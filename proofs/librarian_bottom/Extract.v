@@ -11,4 +11,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_bottom_laws.ml"
-  judge silent learn known empty call_list find_fact select fits decision e4 fill to_votes.
+  judge silent learn known empty call_list find_fact select fits same_request
+  missing_offer decision e4 fill to_votes.

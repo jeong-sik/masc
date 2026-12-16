@@ -430,10 +430,10 @@ let memory_alone_moves_the_front_half () =
   check string "the back half" question.id.back revised.id.back
 ;;
 
-let all_missing_asks_nothing () =
+let with_missing_head items =
   let slice : Turn_log.slice = { bundle = Digest.digest_of_bytes "bundle"; skip = 0; take = 2 } in
   let lost_chat = Missing.Chat_bytes { from = 10; until = 90 } in
-  let lost : Read_unit.t list =
+  let rows : Read_unit.t list =
     [ { line = 120
       ; at = 1_763_600_000.0
       ; kind =
@@ -443,26 +443,46 @@ let all_missing_asks_nothing () =
       }
     ; { line = 300
       ; at = 1_763_600_060.0
-      ; kind = Read_unit.Reset { cause = Turn_log.Cleared; items = [] }
+      ; kind = Read_unit.Reset { cause = Turn_log.Cleared; items }
       ; missing = [ lost_chat ]
       }
     ]
   in
-  match
+  let missing : Missing.missing_at list =
+    [ { line = 120; parts = [ Missing.Bundle slice ] }; { line = 300; parts = [ lost_chat ] } ]
+  in
+  let offered : Masc.Librarian_width.offered = { units = 2; head_items = 0 } in
+  let result =
     Question.make ~lane ~from ~shows:(With_memory (memory (facts ()))) ~reach ~trace:"trace-1"
-      ~offered:{ units = 2; head_items = 0 } lost
-  with
-  | Question.Made _ -> fail "a range with no item made a question"
-  | Question.Nothing_readable { reach = through; missing } ->
+      ~offered rows
+  in
+  offered, missing, result
+;;
+
+let all_missing_asks_nothing () =
+  match with_missing_head [] with
+  | _, _, Question.Made _ -> fail "a range with no item made a question"
+  | _, expected, Question.Nothing_readable { reach = through; missing } ->
     check bool "the reader's reach" true (through = reach);
-    check
-      bool
-      "each unit's missing parts"
-      true
-      (missing
-       = [ { Missing.line = 120; parts = [ Missing.Bundle slice ] }
-         ; { Missing.line = 300; parts = [ lost_chat ] }
-         ])
+    check bool "each unit's missing parts" true (missing = expected)
+;;
+
+let readable_after_missing_head () =
+  let later : Read_unit.item =
+    { index = 0; name = { store = Agent_core; at = 2 }
+    ; body = Read_unit.Message (Agent.user_msg "still readable") }
+  in
+  match with_missing_head [ later ] with
+  | _, _, Question.Nothing_readable _ -> fail "a missing head hid the later message"
+  | offered, expected, Question.Made { question; _ } ->
+    check bool "same offer" true (question.offered = offered);
+    check bool "same reach" true (question.reach = reach);
+    check bool "all missing parts survive" true (question.missing = expected);
+    (match question.shown with
+     | Range { units; _ } ->
+       check (list (pair string int)) "the missing head keeps its position"
+         [ "u1", 120; "u2", 300 ] units
+     | Item_alone _ -> fail "expected both units in a range")
 ;;
 
 (* §7.4: the item alone shows neither Memory nor the working state, so its
@@ -612,6 +632,7 @@ let () =
             "a range whose items are all missing asks nothing"
             `Quick
             all_missing_asks_nothing
+        ; test_case "an empty head does not hide a later message" `Quick readable_after_missing_head
         ] )
     ]
 ;;

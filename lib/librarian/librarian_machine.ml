@@ -665,16 +665,12 @@ let verified (asking : asking) ended () =
        | Nothing_readable { offered; reach; _ } ->
          (* A missing item can leave an offer without readable content. *)
          let { Librarian_width.units; head_items } = offered in
-         let limit : Bottom_laws.request =
-           match issued with Read_item_alone -> Item_limit 1 | Read_range _ -> request issued
-         in
          let whole =
            match reach.within with Whole -> true | Item _ | Bound_item _ -> false
          in
          if units >= 0 && head_items >= 0 &&
-            Questions.Refusal.missing
-              (Bottom_laws.same_request (request issued) (request asked))
-              (Bottom_laws.within limit units head_items) units head_items whole
+            Bottom_laws.missing_offer Questions.Refusal.missing
+              (request issued) (request asked) units head_items whole
          then No_answer else Invalid
        | Nothing_to_ask | Span_unknown _ | Memory_diverged _ | Snapshot_fault _
        | Input_fault _ | Ask_failed _ ->

@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val fst : ('a1 * 'a2) -> 'a1
 
 val snd : ('a1 * 'a2) -> 'a2
@@ -44,6 +46,8 @@ module Envelope :
 
 module Refusal :
  sig
+  val empty_read : ('a1 -> bool) -> 'a1 list -> bool
+
   val missing : bool -> bool -> int -> int -> bool -> bool
 
   val room :

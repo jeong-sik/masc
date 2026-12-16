@@ -497,6 +497,24 @@ Definition fits r s shown u h :=
 Theorem echo_exact r s : same_request r s = true <-> r = s.
 Proof. destruct r,s; cbn; try rewrite Nat.eqb_eq; intuition congruence. Qed.
 
+(** A missing solo item was read as one item, but the receipt must
+    still name the solo request. Only the width check changes. The
+    caller supplies the question module's missing-content policy. *)
+Definition missing_offer
+    (accept : bool -> bool -> nat -> nat -> bool -> bool)
+    issued reported units items whole :=
+  let limit := match issued with Item_alone => Item_limit 1 | _ => issued end in
+  accept (same_request issued reported) (within limit units items) units items whole.
+
+Theorem missing_echo accept issued reported units items whole :
+  (forall same inside, accept same inside units items whole = true -> same = true) ->
+  missing_offer accept issued reported units items whole = true ->
+  issued = reported.
+Proof.
+  intros needs accepted. unfold missing_offer in accepted.
+  apply echo_exact. eapply needs. exact accepted.
+Qed.
+
 Theorem can_show u h :
   readable u h = true <-> 1 < u \/ (u = 1 /\ 0 < h).
 Proof.

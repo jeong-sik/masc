@@ -2001,6 +2001,59 @@ let test_e4_ends_on_an_unrelated_completion () =
   check (list string) "the completion replaces the previous refusal" [ "W1" ] (alarms_of retried)
 ;;
 
+let test_missing_solo_callback () =
+  let place, value = asking_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir;
+    Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let q = question place value in
+  let alone =
+    Machine.decide place value ~at:201.0
+      (ended value 1 (No_answer { question = q; slots = sized Input_too_large }))
+  in
+  let callback ask asked units head_items =
+    let result : Read_result.t =
+      Nothing_readable { reach = q.reach; missing = []; offered = { units; head_items } }
+    in
+    Machine.decide place alone ~at:202.0
+      (Ask_ended { ask; result = Read_ended { asked; result } })
+  in
+  let bytes () = file_bytes (log_path place), file_bytes (snapshot_path place) in
+  let old = bytes () in
+  let current = ticket alone 2 in
+  let stale = callback (ticket value 1) Read_item_alone 1 0 in
+  (match Machine.fiber_change ~before:alone ~after:stale with
+   | Keep -> ()
+   | _ -> fail "an old completion consumed the current ticket");
+  check (pair string string) "no write on late delivery" old (bytes ());
+  List.iter
+    (fun (reported, units, items) ->
+       let next = callback current reported units items in
+       check (pair string string) "rejected delivery cannot move the journal" old (bytes ());
+       match next.state, next.last_read with
+       | Resting _, Some (Ask_failed Read_failed) -> ()
+       | _ -> fail "a malformed callback must finish only the current ask")
+    [ Read_range Masc.Librarian_width.head_item, 1, 0
+    ; Read_item_alone, 2, 0
+    ; Read_item_alone, 0, 0
+    ; Read_item_alone, -1, 0
+    ; Read_item_alone, 1, -1
+    ; Read_item_alone, 1, 1
+    ];
+  let done_ = callback current Read_item_alone 1 0 in
+  let line = last_commit done_ in
+  (match line.cause with
+   | Skip { hole = Content_missing [] } ->
+     check int "only the issued unit passed" q.reach.turn_log_offset line.turn_log_offset
+   | _ -> fail "a whole missing solo item should have been passed once");
+  let saved = bytes () in
+  ignore (Machine.decide place done_ ~at:203.0
+    (ended alone 2 (Nothing_readable
+       { reach = q.reach; missing = []; offered = { units = 1; head_items = 0 } })) : Machine.t);
+  check (pair string string) "duplicate cannot pass another item" saved (bytes ())
+;;
+
 let test_spurious_alone_cannot_skip () =
   let place, value = asking_place () in
   let original = question place value in
@@ -3478,6 +3531,8 @@ let () =
         ; test_case "E4 with one replay and one new vote" `Quick test_e4_with_a_replayed_size
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
         ; test_case "E4 ends on an unrelated completion" `Quick test_e4_ends_on_an_unrelated_completion
+        ; test_case "missing solo item checks identity before physical width" `Quick
+            test_missing_solo_callback
         ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip
         ; test_case "one-item and sparse ranges" `Quick test_no_answer_shape
         ; test_case "E4 stands while the pulse asks the item again" `Quick

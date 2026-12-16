@@ -1,4 +1,5 @@
 From MascLibrarianBottom Require Import LibrarianBottomLaws.
+From MascLibrarianBottom Require Composition.
 
 Print Assumptions reported_once.
 Print Assumptions learned_exact.
@@ -96,3 +97,12 @@ Print Assumptions Controls.unadmitted_control.
 Print Assumptions Controls.transient_silence_control.
 Print Assumptions Controls.unanswered_without_visit.
 Print Assumptions Controls.unrelated_completion_ends_e4.
+Print Assumptions missing_echo.
+Print Assumptions Composition.Callback.answer_iff.
+Print Assumptions Composition.Callback.solo_answer.
+Print Assumptions Composition.Callback.missing_iff.
+Print Assumptions Composition.Callback.late_before_width.
+Print Assumptions Composition.Callback.same_width_different_ask.
+Print Assumptions Composition.Callback.missing_head_is_not_empty.
+Print Assumptions Composition.Callback.produced_iff.
+Print Assumptions Composition.Callback.later_item.

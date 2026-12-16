@@ -480,7 +480,7 @@ type shows =
 
 let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows ~reach ~trace ~offered units =
   let missing = Read_unit.missing_at units in
-  if not (List.exists has_item units)
+  if Librarian_question_laws.Refusal.empty_read has_item units
   then Nothing_readable { reach; missing }
   else (
     let units_line = json_line label_units (`List (List.mapi unit_json units)) in

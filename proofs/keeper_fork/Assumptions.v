@@ -151,3 +151,9 @@ Print Assumptions handoff_limit_live.
 Print Assumptions one_followup.
 Print Assumptions coalesce_release.
 Print Assumptions quiet_after_followup.
+Print Assumptions alias_new_iff.
+Print Assumptions two_receipts_refused.
+Print Assumptions unknown_alias_refused.
+Print Assumptions alias_migration.
+Print Assumptions unrelated_time_collision.
+Print Assumptions native_keys_converge.

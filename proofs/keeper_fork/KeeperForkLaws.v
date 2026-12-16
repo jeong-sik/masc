@@ -1623,3 +1623,62 @@ Proof. destruct s; simpl; congruence. Qed.
 Theorem quiet_after_followup s :
   finish_release (finish_release s) = Dormant.
 Proof. destruct s; reflexivity. Qed.
+
+(** A Slack receipt can use either the original timestamp key or its
+    scoped successor. Only an established different channel may be ignored.
+    Ambiguous identities cannot create a second acceptance in either lane. *)
+Inductive alias_evidence :=
+  | Absent_alias | Separate_channel | Same_event | Unknown_alias.
+Inductive turn_identity :=
+  | No_turn | Scoped_turn | Legacy_turn | Identity_conflict.
+
+Definition original_turn (scoped : bool) (alias : alias_evidence) : turn_identity :=
+  match alias with
+  | Unknown_alias => Identity_conflict
+  | Same_event => if scoped then Identity_conflict else Legacy_turn
+  | Absent_alias | Separate_channel => if scoped then Scoped_turn else No_turn
+  end.
+
+Definition turn_record (id : turn_identity) (exact : bool) :=
+  match id with
+  | No_turn => Unseen
+  | Scoped_turn | Legacy_turn => if exact then Matching else Conflict
+  | Identity_conflict => Conflict
+  end.
+
+Definition alias_route scoped alias exact f p pending :=
+  native_route (turn_record (original_turn scoped alias) exact) f p pending.
+
+Theorem alias_new_iff scoped alias exact f p pending :
+  let path := alias_route scoped alias exact f p pending in
+  (path = Start_dialogue \/ path = Queue_turn) <->
+  scoped = false /\ (alias = Absent_alias \/ alias = Separate_channel) /\ f = Unseen.
+Proof.
+  destruct scoped,alias,exact,f,p,pending; simpl; intuition discriminate.
+Qed.
+
+Theorem two_receipts_refused exact f p pending :
+  alias_route true Same_event exact f p pending = Refuse_operation.
+Proof. reflexivity. Qed.
+
+Theorem unknown_alias_refused scoped exact f p pending :
+  alias_route scoped Unknown_alias exact f p pending = Refuse_operation.
+Proof. reflexivity. Qed.
+
+Theorem alias_migration f p pending :
+  alias_route false Same_event true f p pending =
+  alias_route true Absent_alias true f p pending.
+Proof. reflexivity. Qed.
+
+Theorem unrelated_time_collision scoped exact f p pending :
+  alias_route scoped Separate_channel exact f p pending =
+  alias_route scoped Absent_alias exact f p pending.
+Proof. reflexivity. Qed.
+
+Definition new_turn_key {A : Type} (connector : bool) (wire scoped : A) :=
+  if connector then scoped else wire.
+
+Theorem native_keys_converge {A : Type} (older scoped : A) :
+  new_turn_key true older scoped = new_turn_key true scoped scoped /\
+  new_turn_key false older scoped = older.
+Proof. split; reflexivity. Qed.

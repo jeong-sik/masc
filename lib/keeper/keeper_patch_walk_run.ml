@@ -135,12 +135,16 @@ let walk_end_of_result ~patch_id ~walk = function
   | Ok None ->
     log_ending ~patch_id ~walk "ended without a complete visible answer";
     Laws.Walk_crashed
-  | Error error ->
+  | Error (failure : Keeper_turn_driver.patch_walk_failure) ->
     log_ending
       ~patch_id
       ~walk
-      ("model request failed (" ^ Agent_core.Error.(category_label (category error)) ^ ")");
-    Keeper_patch_walk_ending.of_error error
+      (Printf.sprintf
+         "model request failed (%s); %d candidate(s) tried, %d left waiting"
+         Agent_core.Error.(category_label (category failure.error))
+         (List.length failure.attempt_errors)
+         (List.length failure.held));
+    Keeper_patch_walk_ending.of_failure failure
 ;;
 
 (* [host] came from [resolve_host], or from a test standing in for it, so it
@@ -255,10 +259,15 @@ module For_testing = struct
 
   let pool = make_pool
 
-  let run ~drive ~pool ~base_path ~config_dir ~patch_id ~host walk ~event ~record_tool_call =
+  let run ?drive ~pool ~base_path ~config_dir ~patch_id ~host walk ~event ~record_tool_call =
+    let drive =
+      match drive with
+      | None -> drive_model ~patch_id ~walk
+      | Some drive -> fun ~host:(_ : host) -> drive
+    in
     run_with
       ~resolve:(fun () -> Ok (host ()))
-      ~drive:(fun ~host:(_ : host) -> drive)
+      ~drive
       ~pool
       ~base_path
       ~config_dir

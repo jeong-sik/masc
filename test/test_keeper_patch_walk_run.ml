@@ -4,7 +4,8 @@
     and how a refusal ends. The model run is a stand-in; the isolated base and
     the pool are the real ones. Real files in temporary directories. No
     network. The Gate decision over each lookup is in
-    test_keeper_patch_walk_tools. *)
+    test_keeper_patch_walk_tools, and the model run over a lane is in
+    test_keeper_patch_walk_lane. *)
 
 open Alcotest
 open Masc
@@ -64,9 +65,9 @@ let run_case ?(walk = walk ()) ?(event = "EVENT TEXT") ?(record = ignore)
 
 let answering text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Some text)
 
-(* Only the declared lookups, in the law's order, named by the Patchbay codec,
-   reach the run. A walk that declares none gets none. *)
-let test_only_declared_tools_in_law_order () =
+(* Only the declared lookups, named by the Patchbay codec, reach the run. A
+   walk that declares none gets none. *)
+let test_only_declared_tools () =
   with_temp_dir "patch-walk-tools-" (fun base_path ->
     Eio_main.run (fun _env ->
       let pool = Run.For_testing.pool ~max_concurrent:1 in
@@ -204,23 +205,62 @@ let test_the_run_base_is_removed () =
       check string "the slot came back" "answered again" (outcome_label again.Run.outcome)))
 ;;
 
+let required_tools_error reason =
+  Keeper_required_tools.to_core_error { Keeper_required_tools.runtime_id = "lane.candidate"; reason }
+;;
+
 let native_none_refused =
-  { Keeper_required_tools.runtime_id = "codex.primary"
-  ; reason = Keeper_required_tools.Native_tools_cannot_be_disabled
+  required_tools_error Keeper_required_tools.Native_tools_cannot_be_disabled
+;;
+
+(* The failure of a lane whose candidates ended with [attempts], returning the
+   last one's error. *)
+let lane_failure ?(held = []) attempts =
+  { Keeper_turn_driver.error = List.nth attempts (List.length attempts - 1)
+  ; attempt_errors = attempts
+  ; held
   }
 ;;
 
-(* A runtime that refuses the walk ends it as [Failed Runtime_refused]; any
-   other failure is a walk error. *)
-let test_refusals_end_as_runtime_refused () =
-  let ends error =
-    match Ending.of_error error with
-    | Laws.Walk_refused -> "refused"
-    | Laws.Walk_crashed -> "crashed"
-    | Laws.Walk_answer (_ : string) -> "answer"
+let ending_label failure =
+  match Ending.of_failure failure with
+  | Laws.Walk_refused -> "refused"
+  | Laws.Walk_crashed -> "crashed"
+  | Laws.Walk_answer (_ : string) -> "answer"
+;;
+
+(* A walk is refused only when every candidate refused it. One that failed
+   some other way, or still waits for its provider, could have run the walk,
+   whatever the last candidate said. *)
+let test_only_a_whole_lane_of_refusals_is_a_refusal () =
+  let down = Agent_core.Error.Internal "provider down" in
+  let sessions_at_home =
+    Keeper_official_client_session_refusal.(core_error Guest_sessions_in_server_home)
   in
-  check string "native tools that cannot be turned off" "refused"
-    (ends (Keeper_required_tools.to_core_error native_none_refused));
+  check string "every candidate refused" "refused"
+    (ending_label (lane_failure [ sessions_at_home; native_none_refused ]));
+  check string "one was down before the last refused" "crashed"
+    (ending_label (lane_failure [ down; native_none_refused ]));
+  check string "the last was down after one refused" "crashed"
+    (ending_label (lane_failure [ native_none_refused; down ]));
+  check string "one still waits for its provider" "crashed"
+    (ending_label
+       (lane_failure
+          ~held:[ { Keeper_runtime_walk_evidence.runtime_id = "busy.model"; until = 1.0 } ]
+          [ native_none_refused ]))
+;;
+
+(* Which error of one candidate is a refusal, and how each ends the run:
+   [Failed Runtime_refused] for a refusal, a walk error for any other. *)
+let test_refusals_end_as_runtime_refused () =
+  let ends error = ending_label (lane_failure [ error ]) in
+  check string "native tools that cannot be turned off" "refused" (ends native_none_refused);
+  check string "a model that carries no tools" "refused"
+    (ends (required_tools_error Keeper_required_tools.Model_tools_disabled));
+  check string "a binding that carries no tools" "refused"
+    (ends (required_tools_error Keeper_required_tools.Binding_tools_unsupported));
+  check string "a run given no tools" "crashed"
+    (ends (required_tools_error Keeper_required_tools.No_tools_supplied));
   check string "sessions kept in the server's home" "refused"
     (ends
        Keeper_official_client_session_refusal.(core_error Guest_sessions_in_server_home));
@@ -244,11 +284,11 @@ let test_refusals_end_as_runtime_refused () =
       let pool = Run.For_testing.pool ~max_concurrent:1 in
       let outcome drive = outcome_label (run_case ~drive ~pool ~base_path ()).Run.outcome in
       let refusing ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
-        Error (Keeper_required_tools.to_core_error native_none_refused)
+        Error (lane_failure [ native_none_refused ])
       in
       check string "every candidate refused" "failed runtime_refused" (outcome refusing);
       let failing ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
-        Error (Agent_core.Error.Internal "boom")
+        Error (lane_failure [ Agent_core.Error.Internal "boom" ])
       in
       check string "a failed request" "failed walk_error" (outcome failing);
       let unfinished ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None in
@@ -260,11 +300,13 @@ let test_refusals_end_as_runtime_refused () =
 let () =
   run "keeper_patch_walk_run"
     [ ( "run"
-      , [ test_case "only declared tools, in law order" `Quick test_only_declared_tools_in_law_order
+      , [ test_case "only declared tools" `Quick test_only_declared_tools
         ; test_case "system prompt order" `Quick test_system_prompt_order
         ; test_case "owner and input pair" `Quick test_owner_and_input_pair
         ; test_case "a full pool waits" `Quick test_a_full_pool_waits
         ; test_case "the run base is removed" `Quick test_the_run_base_is_removed
+        ; test_case "only a whole lane of refusals is a refusal" `Quick
+            test_only_a_whole_lane_of_refusals_is_a_refusal
         ; test_case "refusals end as runtime_refused" `Quick test_refusals_end_as_runtime_refused
         ] )
     ]

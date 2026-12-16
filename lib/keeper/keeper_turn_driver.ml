@@ -4577,17 +4577,37 @@ let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
       ~initial_messages:[] ~raw_trace:None ~sw ())
 ;;
 
+type patch_walk_failure =
+  { error : Agent_core.Error.t
+  ; attempt_errors : Agent_core.Error.t list
+  ; held : Keeper_runtime_walk_evidence.held list
+  }
+
 let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_prompt ~goal ~tools =
   let module Walk = Keeper_isolated_walk in
+  (* A candidate that cannot carry the declared lookups is passed over: the
+     walk never runs with them missing. *)
+  let tool_requirement =
+    match tools with
+    | [] -> Keeper_required_tools.Optional
+    | _ :: _ -> Keeper_required_tools.Required
+  in
+  let attempt_errors = ref [] in
+  let held = ref [] in
   let base_path = Walk.canonical_walk_base workspace in
   let keeper_name = Walk.throwaway_keeper_name Patch (Walk.resolved_walk_base workspace) in
   Eio.Switch.run ~name:"patch-walk" (fun sw ->
     run_named ~runtime_id ~keeper_name ~walk_owner:(Patch_walk { patch_id; walk_id; host })
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal ~input_source:Keeper_request_source.(Sessionless Patch_walk)
-      ~system_prompt ~cache_system_prompt:true ~tools ~agent_core_tools:tools
+      ~system_prompt ~cache_system_prompt:true ~tools ~agent_core_tools:tools ~tool_requirement
       ~required_native_posture:Runtime_native_tools.Native_none
+      ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ error ->
+        attempt_errors := error :: !attempt_errors)
+      ~on_runtime_lane_terminal_error:(fun (terminal : lane_terminal_error) -> held := terminal.held)
       ~initial_messages:[] ~raw_trace:None ~sw ())
+  |> Result.map_error (fun error ->
+    { error; attempt_errors = List.rev !attempt_errors; held = !held })
 ;;
 
 module For_testing = struct

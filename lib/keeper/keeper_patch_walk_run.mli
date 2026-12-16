@@ -49,11 +49,10 @@ val run :
     ending maps to
     {!Patch_walk_laws.walk_end}:
     - a complete, non-blank visible answer: [Walk_answer];
-    - a host that is not an operator Keeper or has no runtime, and a refusal
-      by the runtime itself (native tools that cannot be turned off, a
-      client that keeps sessions in the server's home, an account refused):
-      [Walk_refused], which {!Patch_walk_laws.after_walk} decides as
-      [Failed Runtime_refused];
+    - a host that is not an operator Keeper or has no runtime, and a lane
+      whose every candidate refused the walk
+      ({!Keeper_patch_walk_ending.of_failure}): [Walk_refused], which
+      {!Patch_walk_laws.after_walk} decides as [Failed Runtime_refused];
     - every other ending: [Walk_crashed], decided as [Failed Walk_error].
     Must run in an Eio fiber. *)
 
@@ -70,12 +69,12 @@ module For_testing : sig
   val pool : max_concurrent:int -> pool
 
   val run :
-    drive:
+    ?drive:
       (workspace:Keeper_isolated_walk.resolved_walk_base ->
        system_prompt:string ->
        goal:string ->
        tools:Agent_core.Tool.t list ->
-       (answer option, Agent_core.Error.t) result) ->
+       (answer option, Keeper_turn_driver.patch_walk_failure) result) ->
     pool:pool ->
     base_path:string ->
     config_dir:string option ->
@@ -86,7 +85,7 @@ module For_testing : sig
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     (finished, error) result
   (** {!run} with [host] in place of reading the walk's Keeper, called once
-      the run has its slot, and [drive] in place of the model run.
-      [drive] answers [Ok (Some text)] for a complete visible answer and
+      the run has its slot, and [drive], when given, in place of the model
+      run. [drive] answers [Ok (Some text)] for a complete visible answer and
       [Ok None] for a run that ended without one. *)
 end

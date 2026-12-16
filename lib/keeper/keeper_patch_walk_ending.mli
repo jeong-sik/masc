@@ -6,10 +6,17 @@ val answer : Keeper_turn_driver.named_run_result -> string option
     provider ended its turn and the visible text is not blank with no
     unreadable tool use; [None] otherwise. *)
 
-val of_error : Agent_core.Error.t -> string Patch_walk_laws.walk_end
-(** [Walk_refused] when the runtime or the account check refused the walk:
-    native tools that cannot be turned off, a client that keeps its sessions
-    in the server's home, or an account refusal that was decided. By then
-    {!Keeper_turn_driver.run_named} has tried the lane's other candidates.
-    [Walk_crashed] for every other error, among them a request too large for
-    the lane, a busy account and an account check that could not decide. *)
+val of_failure : Keeper_turn_driver.patch_walk_failure -> string Patch_walk_laws.walk_end
+(** [Walk_refused] when every candidate the lane reached refused the walk and
+    none was left waiting for a time its provider stated. Running the walk
+    again on the same setup then ends the same way. A refusal is:
+    - native tools that cannot be turned off;
+    - a model or a binding that cannot carry the walk's declared lookups;
+    - a client that keeps its sessions in the server's home;
+    - an account refusal that was decided. The lane stops at it and tries no
+      later candidate.
+
+    [Walk_crashed] for every other failure: one candidate that was busy, rate
+    limited, down or still inside a stated wait is enough, whatever the last
+    candidate said. So are a request too large for the lane and an account
+    check that could not decide. *)

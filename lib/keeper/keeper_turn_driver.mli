@@ -823,17 +823,30 @@ val run_fork :
     Recheck authority on each candidate and after transport admission waits.
     A refusal applies to all later attempts in this walk. *)
 
+(** How a patch walk's lane ended without an answer. *)
+type patch_walk_failure =
+  { error : Agent_core.Error.t  (** What {!run_named} returned. *)
+  ; attempt_errors : Agent_core.Error.t list
+      (** Every candidate's own failure, in walk order. [error] alone is one
+          candidate's, or the lane's. *)
+  ; held : Keeper_runtime_walk_evidence.held list
+      (** The candidates the walk did not call, each inside the time its
+          provider stated. *)
+  }
+
 val run_patch_walk :
   workspace:Keeper_isolated_walk.resolved_walk_base ->
   patch_id:string -> walk_id:Patchbay_first_class.slug -> host:string ->
   runtime_id:string -> system_prompt:string -> goal:string ->
   tools:Agent_core.Tool.t list ->
-  (named_run_result, Agent_core.Error.t) result
+  (named_run_result, patch_walk_failure) result
 (** One patch walk: a fresh session under the disposable name derived from
     [workspace], on [workspace] as its base path, with owner [Patch_walk] and
     input [Sessionless Patch_walk]. [tools] are its only tools, given to both
     the official-client and the Agent Core surface, and [Native_none] turns
-    the runtime's own tools off. The system prompt is cached
+    the runtime's own tools off. A walk with tools passes over a candidate
+    that cannot carry them ({!Keeper_required_tools.Required}), so it never
+    answers without the lookups it declares. The system prompt is cached
     ([~cache_system_prompt:true]): the walk's runs share it. No history,
     checkpoint or continuation. *)
 

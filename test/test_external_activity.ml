@@ -569,8 +569,9 @@ let chat_messages () =
   Unix.putenv Env_config_core.secret_dir_env_key "";
   let secrets = List.fold_left Filename.concat directory ["secrets"; "studio"; "env"] in
   Fs_compat.mkdir_p secrets;
-  Out_channel.with_open_bin (Filename.concat secrets "SERVICE_KEY")
-    (fun file -> output_string file "studio.private!");
+  let secret name value =
+    Out_channel.with_open_bin (Filename.concat secrets name) (fun file -> output_string file value) in
+  secret "SERVICE_KEY" "studio.private!";
   let record id content =
     let item : Attention.item =
       { event_id = id; dedupe_key = id; keeper_name = "studio";
@@ -582,7 +583,7 @@ let chat_messages () =
                   authority = Keeper_chat_store.External; account = None };
         urgency = Direct_message; content_preview = content; content_ref = None;
         received_at = 1.; metadata = [] } in
-    match Attention.For_testing.record_with_clock ~now:(fun () -> 1.) ~base_path item with
+    match Attention.record ~base_path item with
     | `Recorded -> ()
     | `Duplicate _ | `Error _ -> fail "attention item not recorded" in
   let add ?(guild = "G") ?source key at =
@@ -592,12 +593,15 @@ let chat_messages () =
   record "long" (String.concat "" (List.init 200 (fun _ -> "가")));
   record "secret" "  the key is studio.private!  ";
   record "attachment" "";
+  record "later" "and later.private!";
+  secret "LATER_KEY" "later.private!";
   add "before sources" 1.;
   add ~source:"long" "long" 2.;
   add ~source:"secret" "secret" 3.;
   add ~source:"attachment" "attachment" 4.;
   add ~source:"deleted" "deleted" 5.;
   add ~guild:"elsewhere" ~source:"long" "long" 6.;
+  add ~source:"later" "later" 7.;
   let page = read ~base_path ~readers:[keeper] None in
   let enrich () = External_activity_message.enrich_page ~base_path page in
   let shown text truncated =
@@ -606,7 +610,7 @@ let chat_messages () =
   let status value = Some (`Assoc ["status", `String value]) in
   let messages page = List.map (fun entry -> List.assoc_opt "message" (Yojson.Safe.Util.to_assoc entry)) (entries page) in
   let expected = [
-    status "withheld"; status "missing"; shown "" false; shown "the key is [REDACTED]" false;
+    shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false; shown "the key is [REDACTED]" false;
     shown (String.concat "" (List.init 160 (fun _ -> "가"))) true; None ] in
   check bool "each row says what its own record says" true (messages (enrich ()) = expected);
   let without_messages = function
@@ -616,6 +620,11 @@ let chat_messages () =
         | pair -> pair) fields)
     | json -> json in
   check bool "rows, order and cursor are unchanged" true (without_messages (enrich ()) = page);
+  check int "another owner of the same name has no row to read from" 0
+    (List.length (entries (External_activity_message.enrich_page ~base_path
+       (read ~base_path ~readers:[other] None))));
+  Sys.remove (Filename.concat secrets "SERVICE_KEY");
+  check bool "a secret taken away later stays masked" true (messages (enrich ()) = expected);
   (* A record that cannot be read now leaves the page as it was, and the next
      read tries again. *)
   let log = Attention.attention_path ~base_path ~keeper_name:"studio" in

@@ -31,24 +31,17 @@ let chat_row = function
   | _ -> None
 
 (* An attention id names a channel and a message but not the workspace, so one
-   id can stand for a message in each of two workspaces. A Slack row carries
-   the workspace of the event and the item that of the gateway's login; when
-   they differ, the text is not shown rather than guessed. *)
+   id can stand for a message in each of two workspaces. *)
 let same_place row (item : Attention.item) =
-  let surface = item.conversation.surface in
-  let place = match surface with
-    | Surface_ref.Discord { guild_id; _ } -> Some ("discord", guild_id)
-    | Slack { team_id; _ } -> Some ("slack", team_id)
-    | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> None in
   String.equal item.keeper_name row.keeper
-  && place = Some (row.service, row.tenant)
-  && External_activity_capture.room surface = row.room
+  && Option.map A.origin (Attention.activity_channel item) = Some (row.service, row.tenant)
+  && External_activity_capture.room item.conversation.surface = row.room
 
 let message ~redact row (item : Attention.item) =
   if not (same_place row item) then Withheld
   else
     (* Redact before cutting: half a secret no longer matches its pattern. *)
-    let whole = String.trim (redact item.content_preview) in
+    let whole = String.trim (redact (Attention.activity_text item)) in
     let text = String_util.utf8_prefix ~max_bytes:preview_bytes whole in
     Shown { author = Option.map redact item.actor.display_name; author_id = item.actor.actor_id;
             text; truncated = String.length text < String.length whole }
@@ -86,7 +79,12 @@ let messages ~base_path rows sources =
           (fun known -> Some ((row, event_id) :: Option.value known ~default:[])) groups
     (* No writer keeps a reply's or a post's source yet. *)
     | Some (A.Reply_span _ | A.Tool_call _) | None -> groups) By_keeper.empty rows in
-  By_keeper.fold (fun keeper wanted found -> of_keeper ~base_path keeper wanted @ found) inbound []
+  if By_keeper.is_empty inbound then []
+  else
+    (* A record grows with the Keeper's history and is decoded whole. The
+       redaction snapshot belongs to one domain, so it is taken there too. *)
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      By_keeper.fold (fun keeper wanted found -> of_keeper ~base_path keeper wanted @ found) inbound [])
 
 let enrich_page ~base_path page =
   match page with

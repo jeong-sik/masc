@@ -7,8 +7,9 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
     have limited the page to Keepers whose private record the reader may read.
 
     - [{"status":"shown", "author", "author_id", "text", "truncated"}]: the
-      text is redacted like the Keeper's conversation, then cut to a preview.
-      It is empty when the message had none, such as a lone attachment.
+      text is masked with the secrets the Keeper had when it arrived and with
+      those it has now, like its conversation, then cut to a preview. It is
+      empty when the message had none, such as a lone attachment.
     - [{"status":"missing"}]: the record no longer holds the message.
     - [{"status":"withheld"}]: the record names another Keeper, workspace or
       room than the row.

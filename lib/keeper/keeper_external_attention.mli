@@ -139,9 +139,11 @@ val dedup_window_bytes : int
     need to size input past the window. *)
 
 val record : ?slack_activity_team_id:string -> base_path:string -> item -> record_result
-(** [slack_activity_team_id] labels the Slack activity receipt only. If
-    omitted, the activity uses the item's workspace when known. The durable
-    item and its routing identity are unchanged.
+(** [slack_activity_team_id] labels the Slack activity receipt. If omitted,
+    the activity uses the item's workspace when known. The item's routing
+    identity and text are stored as received. Its metadata also keeps a
+    workspace that differs from the item's, and the masked text when the
+    message held a secret, for {!activity_channel} and {!activity_text}.
 
     Appends [Recorded item] unless [event_id] already appears within the
     last {!dedup_window_bytes} of the log or in the one row crossing its
@@ -153,6 +155,17 @@ val record : ?slack_activity_team_id:string -> base_path:string -> item -> recor
     that recent tail (gateway redelivery is typically recent), so a
     duplicate older than the window is re-appended rather than
     suppressed — a rare, harmless duplicate, never data loss. *)
+
+val activity_channel : item -> External_activity.channel option
+(** The server or workspace {!record} gave the item's activity row. A reader
+    compares it with a row to tell that the row is this item's. [None] for a
+    surface without an activity row. *)
+
+val activity_text : item -> string
+(** The message as the timeline may start from: masked with the secrets the
+    Keeper had when it arrived. A secret replaced since then is no longer
+    known to the redaction, so the text as received would show it. Secrets
+    added later still have to be masked by the reader. *)
 
 val attention_path : base_path:string -> keeper_name:string -> string
 

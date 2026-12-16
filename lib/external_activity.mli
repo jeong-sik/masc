@@ -45,6 +45,9 @@ type chat_source = External_activity_chat_source.t =
   | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
   | Tool_call of { execution_id : string }
 
+val origin : channel -> string * string option
+(** The [service] and [tenant_id] a row of this channel is stored with. *)
+
 val keeper : string -> owner option
 (** Freeze the active private owner before an asynchronous effect. Missing or
     uncertain principals are omitted, never promoted to installation access. *)

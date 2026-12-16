@@ -157,7 +157,8 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 ### 3.5 영수증과 답 저장
 
 - 키는 `(patch id, walk id, event id)` 다. 같은 사건을 꽂는 케이블이 여럿이어도 영수증을 하나만 만든다. 그래서 Fusion 과 달리 케이블은 키에 넣지 않는다.
-- 단계: `Claimed { policy; input_rev }` → `Settled of result` → `Emitted`.
+- 단계: `Claimed { policy; input }` → `Settled of result` → `Emitted`.
+  - `input`: walk 에 준 글과 사건의 주제. 가져갈 때 한 번 읽어 적는다. 답은 이 둘의 digest 에 묶인다. 다시 돌 때는 같은 글로 돈다. 그 사이 Task 나 글이 바뀌어도 다시 읽지 않는다.
   - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판(digest revision).
   - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
   - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.

@@ -46,6 +46,10 @@ val is_hex : string -> bool
 
 val sha256_hex : string -> string
 
+(** The sha256 of the fields, each after its length, so no two lists of
+    fields share one. *)
+val digest_fields : string list -> string
+
 (** The stems of the names of the form [<64-hex>.json], in the given order.
     Staging files of the atomic writer start with a dot and are left out,
     with every other name. *)

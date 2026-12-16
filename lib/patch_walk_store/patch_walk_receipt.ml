@@ -27,16 +27,16 @@ let classify (r : R.t) =
 
 (* Rename-noreplace is the compare-and-set of the claim: it publishes only
    where no receipt is, across processes too. *)
-let claim ~masc_dir ~key ~policy ~input_rev ~now =
+let claim ~masc_dir ~key ~policy ~(input : R.input) ~now =
   let* () =
-    if J.is_blank input_rev
-    then Error (E.Bad_input "walk input_rev must not be blank")
+    if J.is_blank input.subject_key || J.is_blank input.text
+    then Error (E.Bad_input "a walk's subject and input text must not be blank")
     else Io.check_time ~what:"claim time" now
   in
   let receipt_id = K.receipt_id key in
   let fresh =
     { R.key
-    ; claim = { R.policy; input_rev; claimed_at = now }
+    ; claim = { R.policy; input; claimed_at = now }
     ; stage = R.Claimed { incarnation = I.this_process () }
     }
   in

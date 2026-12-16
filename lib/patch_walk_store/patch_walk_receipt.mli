@@ -34,12 +34,13 @@ type admission =
 
 (** Takes the key. An existing receipt is never taken again, whatever
     policy or input the new claim brings. A receipt stored under the key's
-    file that names another key is [Identity_mismatch]. *)
+    file that names another key is [Identity_mismatch]. An input whose
+    subject or text is blank is [Bad_input]. *)
 val claim :
   masc_dir:string ->
   key:Patch_walk_key.t ->
   policy:Patch_walk_key.policy ->
-  input_rev:string ->
+  input:R.input ->
   now:float ->
   (admission, Patch_walk_store_error.t) result
 

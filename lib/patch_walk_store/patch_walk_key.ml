@@ -34,13 +34,14 @@ let len_prefixed parts =
     parts;
   Buffer.contents buf
 
+let digest_fields parts = sha256_hex (len_prefixed parts)
+
 let hex key =
-  sha256_hex
-    (len_prefixed
-       [ FC.slug_to_string key.patch_id
-       ; FC.slug_to_string key.walk_id
-       ; key.event_id
-       ])
+  digest_fields
+    [ FC.slug_to_string key.patch_id
+    ; FC.slug_to_string key.walk_id
+    ; key.event_id
+    ]
 
 let receipt_id_prefix = "patch-walk:"
 let receipt_id key = receipt_id_prefix ^ hex key

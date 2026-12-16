@@ -60,7 +60,7 @@ let decide ~masc_dir ~receipt_id (r : R.t) =
   let* stored =
     match r.stage with
     | R.Claimed _ ->
-      A.find_complete ~masc_dir ~key:r.key ~input_rev:r.claim.input_rev
+      A.find_complete ~masc_dir ~key:r.key ~input_rev:(R.input_rev r.claim.input)
         ~policy:r.claim.policy
     | R.Settled _ | R.Emitted _ -> Ok None
   in

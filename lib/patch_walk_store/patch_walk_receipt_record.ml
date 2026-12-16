@@ -9,9 +9,16 @@ let ( let* ) = Result.bind
 
 let schema_version = 1
 
+type input =
+  { subject_key : string
+  ; text : string
+  }
+
+let input_rev { subject_key; text } = K.digest_fields [ subject_key; text ]
+
 type claim =
   { policy : K.policy
-  ; input_rev : string
+  ; input : input
   ; claimed_at : float
   }
 
@@ -71,7 +78,11 @@ let path_of_hex ~masc_dir hex =
 let claim_to_yojson c =
   `Assoc
     [ ("policy", K.policy_to_yojson c.policy)
-    ; ("input_rev", `String c.input_rev)
+    ; ( "input"
+      , `Assoc
+          [ ("subject_key", `String c.input.subject_key)
+          ; ("text", `String c.input.text)
+          ] )
     ; ("claimed_at", `Float c.claimed_at)
     ]
 
@@ -121,16 +132,24 @@ let to_yojson r =
 
 (* Reading *)
 
+let input_of_yojson json =
+  let context = "input" in
+  let* fields = J.fields ~context ~allowed:[ "subject_key"; "text" ] json in
+  let* subject_key = J.req_non_blank ~context fields "subject_key" in
+  let* text = J.req_non_blank ~context fields "text" in
+  Ok { subject_key; text }
+
 let claim_of_yojson json =
   let context = "claim" in
   let* fields =
-    J.fields ~context ~allowed:[ "policy"; "input_rev"; "claimed_at" ] json
+    J.fields ~context ~allowed:[ "policy"; "input"; "claimed_at" ] json
   in
   let* policy_json = J.field ~context fields "policy" in
   let* policy = K.policy_of_yojson policy_json in
-  let* input_rev = J.req_non_blank ~context fields "input_rev" in
+  let* input_json = J.field ~context fields "input" in
+  let* input = input_of_yojson input_json in
   let* claimed_at = J.req_time ~context fields "claimed_at" in
-  Ok { policy; input_rev; claimed_at }
+  Ok { policy; input; claimed_at }
 
 let result_of_yojson ~key json =
   let context = "result" in

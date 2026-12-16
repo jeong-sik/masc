@@ -800,6 +800,7 @@ test("a transient relay cannot cut away from an audible station spot and restart
     r.advance(14);
     assert.equal(r.radio.sync(bridge(114)), "deferred");
     assert.equal(r.radio.sync({ ...station(115, null), continuity: true }), "deferred");
+    assert.ok(src.until <= 48, "do not extend the station spot while a relay is active");
     await flush();
     assert.ok(!src.stopped);
     assert.equal(r.decodes.length, 0);
@@ -820,6 +821,26 @@ test("a transient relay cannot cut away from an audible station spot and restart
     }
     r.radio.stop();
   }
+});
+
+test("a late decode cannot push a station spot beyond the live cut on a relay", async () => {
+  const r = receiver();
+  let reads = 0;
+  r.radio.setOnTrackEnded(() => { reads++; });
+  r.radio.sync(station(99, null));
+  r.radio.sync(station(100, { ...voice(48, 0), kind: "spot", ends_at: 148 }));
+  await flush();
+  r.advance(5);
+  r.decodes.shift()(speech(48));
+  await flush();
+  r.advance(42);
+  const src = r.starts[0].source;
+  assert.equal(r.radio.sync(bridge(147)), "deferred");
+  assert.equal(src.until, 48);
+  r.advance(1);
+  src.onended();
+  assert.equal(reads, 1);
+  r.radio.stop();
 });
 
 test("a station spot yields to signoff, another channel, the end of its slot or a relay song", async () => {
@@ -2456,12 +2477,12 @@ function timedVideoView(t) {
 }
 
 test("an unstarted original gets its single live retry after a whole short feature", async t => {
-  for (const change of ["same", "cut", "withdrawn", "hidden", "next"]) {
+  for (const change of ["same", "cut", "withdrawn", "hidden", "next", "error", "master", "select"]) {
     const r = timedVideoView(t);
     const item = { track: onScreenSong(), station_fallback: null };
     const song = remaining => withPromos(remaining, item);
     let reads = 0;
-    r.radio.setOnTrackEnded(() => { reads++; });
+    r.radio.setOnTrackEnded(event => { reads++; assert.equal(event?.discardSnapshot, true); });
     r.radio.sync(song(118));
     await flush();
     r.buffer();
@@ -2472,31 +2493,40 @@ test("an unstarted original gets its single live retry after a whole short featu
     r.audio.readyState = 4;
     r.advance(5);
     r.audio.currentTime = 5;
-    r.radio.sync(song(110));
+    const cached = song(110);
+    r.radio.sync(cached);
     await flush();
     assert.deepEqual(r.audio.plays, [0]);
     assert.deepEqual(r.loads, [2]);
     const late = r.audio.onended;
     r.advance(19);
     r.audio.currentTime = 24;
-    r.audio.ended = true;
-    r.audio.onended();
+    if (change === "error") r.audio.onerror();
+    else {
+      r.audio.ended = true;
+      r.audio.onended();
+    }
     await flush();
     assert.equal(reads, 1, change);
+    if (change === "select") r.listening.select("auto");
+    r.radio.sync(cached);
+    await flush();
     assert.deepEqual(r.loads, [2], "wait for the new programme");
     assert.deepEqual(r.audio.plays, [0]);
     const next = song(change === "cut" ? 0 : 90);
-    if (change === "withdrawn") next.playing.track = { source: "youtube" };
+    if (change === "withdrawn" || change === "select") next.playing.track = { source: "youtube" };
+    if (change === "master") next.playing.station_fallback = ordinary(90).playing.station_fallback;
     if (change === "hidden") r.hide();
     r.audio.ended = false;
     r.radio.sync(change === "next" ? station(130, voice(15, 1)) : next);
     await flush();
     late();
-    if (change === "same") {
+    if (["same", "error", "master"].includes(change)) {
       assert.deepEqual(r.loads, [2, 30]);
       r.failed(5);
       await flush();
-      assert.match(r.audio.src, /c{64}/, "do not repeat the previous station feature");
+      if (change === "master") assert.equal(r.audio.src, next.playing.station_fallback.audio_url);
+      else assert.match(r.audio.src, /c{64}/, "do not repeat the previous station feature");
       assert.deepEqual(r.loads, [2, 30], "no third attempt");
     } else {
       assert.deepEqual(r.loads, [2], change);

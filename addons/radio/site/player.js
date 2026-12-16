@@ -410,13 +410,22 @@
     // A relay notice can be revoked before the client even fetches it.
     // Keep only an audible station spot inside its confirmed airtime.
     const spot = lastSyncOnAir?.playing;
-    return data?.continuity && !lastSyncOnAir?.continuity && !awaitingFirstSnapshot
+    const holding = data?.continuity && !lastSyncOnAir?.continuity && !awaitingFirstSnapshot
       && data.channel?.id === activeChannelId && relayNotice(data)
       && spot?.kind === "spot" && spot.id === activeSegId && !spot.programme_music && spot.music_after == null
       && data.now >= spot.started_at && data.now + drift < spot.ends_at
       && voiceSource && voiceClock?.bus === "station" && audioCtx?.state === "running"
       && audioCtx.currentTime > voiceClock.first && audioCtx.currentTime < voiceClock.end
       && !outputSilent() && mixer?.gain("station") !== 0;
+    if (!holding) return false;
+    // A delayed decode can leave more audio than the slot permits. The
+    // source's ended handler requests a fresh poll even when JS timers lag.
+    const clock = playbackClock(spot);
+    const left = Math.min(spot.ends_at - data.now - drift, clock.end - clock.position());
+    if (left <= 0) return false;
+    voiceClock.end = Math.min(voiceClock.end, audioCtx.currentTime + left);
+    voiceSource.stop(voiceClock.end);
+    return true;
   }
 
   function holdThroughRelay(turn, data) {
@@ -2837,7 +2846,7 @@
       if (directStartup) window.clearTimeout(directStartup);
       directStartup = null;
     }
-    function finishInterval() {
+    function finishInterval(recheck = false) {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       if (!lastSyncOnAir) return retireExpiredTrack(null);
       rememberIntervalCut();
@@ -2847,7 +2856,17 @@
         gestureSeq = null;
         if (hearBtn) hearBtn.hidden = true;
       }
-      onTrackEndedCb?.();
+      if (recheck) {
+        expiredSongCards.add(lastSyncOnAir);
+        lastSyncOnAir = null;
+        onTrackEndedCb?.({ discardSnapshot: true });
+      } else onTrackEndedCb?.();
+    }
+    function finishFeature() {
+      listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
+      // Get the current song and position before spending the original retry.
+      if (route.promo && currentYouTubeRetry()?.idleBackup === route.key) return finishInterval(true);
+      if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
     }
     function missedNotice() {
       // Metadata or play() can arrive after the last complete notice would fit.
@@ -2867,6 +2886,10 @@
       }
       if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (repeat && clock.position() >= clock.end) return finishInterval();
+      if (route?.promo && directAudioPlaying && currentYouTubeRetry()?.idleBackup === route.key) {
+        listening.failed(clock.end - clock.position(), null, false, ytRetry.deferred);
+        return finishInterval(true);
+      }
       clearStartup();
       directAudioPlaying = false;
       if (directAudio !== directElement) releaseDirectMedia();
@@ -2900,11 +2923,7 @@
       // An announced interlude belongs to this listener. Always start with
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
-        if (route.once && directAnnounced.at >= directAudio.duration) {
-          listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
-          if (!retryPlayer(mySeq)) finishInterval();
-          return;
-        }
+        if (route.once && directAnnounced.at >= directAudio.duration) return finishFeature();
         const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
         if (clock.end - clock.position() <= Math.max(0, musicAfter - start)) return missedNotice();
         if (!route.promo && directAudio.duration <= musicAfter) return failed();
@@ -2950,13 +2969,7 @@
       if (directAudio !== directElement && directAudio.cutReached) return;
       directAudioPlaying = false;
       clearStartup();
-      if (directAnnounced && route.once) {
-        listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
-        // Get the current song and position before spending the original retry.
-        if (route.promo && currentYouTubeRetry()?.idleBackup === route.key) return finishInterval();
-        if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
-        return;
-      }
+      if (directAnnounced && route.once) return finishFeature();
       // A long slot may need another pass, but the spoken notice belongs
       // only at the start. A truncated file must not trigger a tight loop.
       if (directAnnounced && directAudio.currentTime >= directAudio.duration - 0.1

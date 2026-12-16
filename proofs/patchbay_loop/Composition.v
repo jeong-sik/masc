@@ -356,4 +356,53 @@ Proof.
                    = C.Heard) by reflexivity.
   rewrite Heard. cbn [C.route C.restrict]. rewrite Only. reflexivity.
 Qed.
+
+(** A missing declaration cannot both produce this event and provide
+    the idle member of a different group. Negation is evaluated under
+    the same source assumption, even inside a conjunction. *)
+Theorem idle_conflict {G K : Type} (equal : G -> G -> bool) (same : K -> K -> bool)
+    source gid sender other :
+  equal source gid = false -> same sender sender = true ->
+  let heard := group_origin H.SK_Tasks H.FK_Task_submitted true false true in
+  let reserved := A.reserve equal gid (Some (source, sender)) in
+  let test := A.idle same false reserved A.Listed [sender] in
+  C.route heard C.Matches (fun _ => C.both other (C.invert (C.invert test))) = C.Skip /\
+  C.route heard C.Matches (fun _ => C.invert test) = C.Check_source.
+Proof.
+  intros Different Refl. cbv zeta.
+  rewrite C.invert_twice, (A.single_sender_idle same equal source gid sender Different Refl).
+  destruct other; split; reflexivity.
+Qed.
+
+Theorem idle_repair {G K : Type} (equal : G -> G -> bool) (same : K -> K -> bool)
+    source gid sender other unread :
+  equal source gid = false -> same other sender = false -> In other unread ->
+  let heard := group_origin H.SK_Tasks H.FK_Task_submitted true false true in
+  let reserved := A.reserve equal gid (Some (source, sender)) in
+  let test := A.idle same false reserved A.Listed unread in
+  test = C.Gate_unread /\ C.route heard C.Matches (fun _ => test) = C.Check_source.
+Proof.
+  intros Different Free Member. cbv zeta.
+  assert (Wait : A.idle same false (A.reserve equal gid (Some (source, sender)))
+                   A.Listed unread = C.Gate_unread).
+  { apply A.idle_uncertain. split; [reflexivity|right]. exists other.
+    split; [exact Member|]. unfold A.reserve. rewrite Different. simpl. rewrite Free. reflexivity. }
+  rewrite Wait. split; reflexivity.
+Qed.
+
+Theorem missing_direct {B : Type} (why : B) source fact referenced known possible
+    condition read allowed uncertain absent :
+  absent tt = true ->
+  let origin := group_origin source fact referenced known possible in
+  report why (C.restrict (C.route origin condition read)
+                 (fun _ => C.direct allowed uncertain absent)) = [].
+Proof.
+  intro Missing. cbv zeta.
+  assert (No : C.direct allowed uncertain absent = false).
+  { unfold C.direct. rewrite Missing. destruct (allowed || uncertain tt); reflexivity. }
+  destruct (C.reject_impossible
+    (C.route (group_origin source fact referenced known possible) condition read)
+    (fun _ => C.direct allowed uncertain absent) No) as [-> | [-> | ->]];
+    reflexivity.
+Qed.
 End Listening.

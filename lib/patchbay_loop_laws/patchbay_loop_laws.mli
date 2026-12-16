@@ -199,6 +199,12 @@ module Cable :
   val route : origin -> condition -> (unit -> gate) -> decision
 
   val restrict : decision -> (unit -> bool) -> decision
+
+  val both : gate -> gate -> gate
+
+  val invert : gate -> gate
+
+  val direct : bool -> (unit -> bool) -> (unit -> bool) -> bool
  end
 
 module Roles :
@@ -207,6 +213,23 @@ module Roles :
 
   val capacity :
     ('a1 -> 'a1 -> bool) -> 'a1 option -> int -> int -> 'a1 list -> bool
+
+  type 'k roster =
+  | Absent
+  | Listed
+  | Pending of 'k list
+  | Unlisted
+
+  val hidden : 'a1 roster -> 'a1 list -> 'a1 list
+
+  val possible : 'a1 roster -> (unit -> bool) -> bool
+
+  val reserve :
+    ('a2 -> 'a2 -> bool) -> 'a2 -> ('a2 * 'a1) option -> 'a1 option
+
+  val idle :
+    ('a1 -> 'a1 -> bool) -> bool -> 'a1 option -> 'a1 roster -> 'a1 list ->
+    Cable.gate
 
   type 'k target =
   | Named of 'k

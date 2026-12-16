@@ -2796,6 +2796,98 @@ let test_indirect_membership stage () =
     Alcotest.(check int) "independent recipient still holds one" 1 (rows "gamma");
     Alcotest.(check int) "the recovered cable delivered" (if waits then 1 else 0) (rows port))
 
+(* An unread group file does not hide the files in the Keeper directory.
+   A Keeper with a declaration outside this group cannot add a seat. *)
+let test_group_capacity required () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let group = Filename.concat (Filename.concat config_root "groups") "reviewers.toml" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let names = ["rev-a"; "rev-b"] in
+  let declare name =
+    write_raw (Filename.concat keepers (name ^ ".toml")) (Printf.sprintf
+      "[keeper]\nname=\"%s\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n" name) in
+  List.iter declare names;
+  write_raw group "[group\n";
+  write_carry_patch ~config_root ~name:"capacity"
+    [carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted"
+       ~to_:(Printf.sprintf "group:reviewers.in.quorum:%d" required);
+     task_carry_cable];
+  let pending () = Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  let check_receipts count =
+    Alcotest.(check int) "other cable holds exactly one" 1
+      (List.length (queued_events ~config "gamma"));
+    List.iter (fun name -> Alcotest.(check int) "group receipt" count
+      (List.length (queued_events ~config name))) names in
+  with_installed_runtime ~config (fun () ->
+    publish_committed_move config
+      (submitted_move ~agent_name:"worker-1" ~task_id:"capacity" ()) ());
+  let enough = required = 2 in
+  Alcotest.(check bool) "hold only a recoverable quorum" enough (pending ());
+  check_receipts 0;
+  write_raw group "[group]\nname=\"Reviewers\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+  with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config);
+  Alcotest.(check bool) "recovery released the source" false (pending ());
+  check_receipts (if enough then 1 else 0)
+
+(* After reserving the only unread file for the sending group, it cannot
+   provide an idle member of another group. An independent unread file can. *)
+let test_idle_capacity stage () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let group id = Filename.concat (Filename.concat config_root "groups") (id ^ ".toml") in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let file name = Filename.concat keepers (name ^ ".toml") in
+  let declare name gid =
+    write_raw (file name) (Printf.sprintf
+      "[keeper]\nname=\"%s\"\ngroup=\"%s\"\ninstructions=\"work\"\n" name gid) in
+  let restore id =
+    write_raw (group id) (Printf.sprintf
+      "[group]\nname=\"%s\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n" id) in
+  restore "reviewers";
+  restore "builders";
+  let source, target, condition = match stage with
+    | `Sender | `Other | `Utility ->
+        write_raw (file "builder-a") "[keeper\n";
+        if stage = `Other then write_raw (file "rev-a") "[keeper\n";
+        "group:builders.out.task_submitted", "lead",
+        "all(true,not(not(group_has_idle:reviewers)))"
+    | `Empty | `Negative | `Absent ->
+        write_raw (group "reviewers") "[group\n";
+        if stage = `Absent then declare "rev-a" "reviewers";
+        "domain:tasks.out.task_submitted", (if stage = `Absent then "nobody" else "lead"),
+        (if stage = `Negative then "not(group_has_idle:reviewers)" else "group_has_idle:reviewers")
+  in
+  let to_ = "keeper:" ^ target ^ ".in.inbox" in
+  let gate = Printf.sprintf "gate=\"%s\"\n" condition in
+  let path = match stage with
+    | `Absent | `Utility ->
+        ["[[utilities]]\nid=\"check\"\nkind=\"gate\"\n" ^ gate;
+         carry_cable ~id:"enter" ~from:source ~to_:"utility:check.in.trigger";
+         carry_cable ~id:"leave" ~from:"utility:check.out.fire" ~to_]
+    | `Sender | `Other | `Empty | `Negative ->
+        [carry_cable ~id:"send" ~from:source ~to_ ^ gate] in
+  write_carry_patch ~config_root ~name:"possible-idle" (path @ [task_carry_cable]);
+  let pending () = Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  let count name = List.length (queued_events ~config name) in
+  Fun.protect ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ()) (fun () ->
+    register_running ~config "rev-a";
+    with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"builder-a" ~task_id:"possible-idle" ()) ());
+    Alcotest.(check int) "independent receiver has this submission" 1 (count "gamma");
+    Alcotest.(check bool) "a possible receiver can keep the source" (stage = `Other) (pending ());
+    Alcotest.(check int) "only the negated empty condition is open"
+      (if stage = `Negative then 1 else 0) (count target);
+    restore "reviewers";
+    declare "builder-a" "builders";
+    if stage = `Other then declare "rev-a" "reviewers";
+    with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config);
+    Alcotest.(check bool) "recovery released the source" false (pending ());
+    Alcotest.(check int) "still one delivery" 1 (count "gamma");
+    Alcotest.(check int) "an independent recovered member permits delivery"
+      (if stage = `Other || stage = `Negative then 1 else 0) (count target))
+
 let test_one_file_one_seat () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let group = Filename.concat (Filename.concat config_root "groups") "reviewers.toml" in
@@ -3095,6 +3187,22 @@ let () =
             `Quick (test_indirect_membership `Unrelated)
         ; Alcotest.test_case "an unread group gate keeps the submission"
             `Quick (test_indirect_membership `Idle)
+        ; Alcotest.test_case "a broken group cannot acquire a third member"
+            `Quick (test_group_capacity 3)
+        ; Alcotest.test_case "its two known declarations can still form a quorum"
+            `Quick (test_group_capacity 2)
+        ; Alcotest.test_case "a sender cannot supply an idle Keeper in another group"
+            `Quick (test_idle_capacity `Sender)
+        ; Alcotest.test_case "the same source reservation reaches utility gates"
+            `Quick (test_idle_capacity `Utility)
+        ; Alcotest.test_case "an independent unread declaration leaves the gate possible"
+            `Quick (test_idle_capacity `Other)
+        ; Alcotest.test_case "the unread group has no possible idle member"
+            `Quick (test_idle_capacity `Empty)
+        ; Alcotest.test_case "the negation of an empty idle test is open"
+            `Quick (test_idle_capacity `Negative)
+        ; Alcotest.test_case "a missing direct receiver cannot hold a utility gate"
+            `Quick (test_idle_capacity `Absent)
         ; Alcotest.test_case "a file with two names can only recover one seat"
             `Quick test_one_file_one_seat
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"

@@ -256,7 +256,7 @@ let rung_by producer =
     Patchbay_engine.step_trigger ~patches:[ patch ]
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+      ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
       (P.envelope producer)
   in
   List.map
@@ -476,7 +476,7 @@ let routed_through (doc : Patchbay_toml.patch_doc) producer =
     Patchbay_engine.step_trigger ~patches:[ doc ]
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+      ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
       ~goal_links:(P.goal_links producer)
       (P.envelope producer)
   in

@@ -45,7 +45,7 @@ let route ?(eval_gate = fun (_ : S.gate_condition) -> E.Gate_opens) ?prior_deliv
     ~rosters patches envelope =
   E.step_trigger ~patches ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> None)
-    ~eval_gate ?prior_delivery envelope
+    ~eval_gate:(fun ~assuming:_ -> eval_gate) ?prior_delivery envelope
 
 (* The Keepers an answer wakes, in name order, each with the cable that
    delivers to it. *)
@@ -290,9 +290,11 @@ let test_owner_declaration_on_first_pass () =
         to_jack={cable.to_jack with port=FC.In_group_route_owner}})
       hand_over_patch.cables in
     E.step_trigger ~patches:[{hand_over_patch with cables}]
-      ~rosters:(if exists then [roster] else []) ~group_unread:(fun _ -> failed)
+      ~rosters:(if exists then [roster] else []) ~group_scan:(fun _ ->
+        if failed then Patchbay_loop_laws.Roles.Unlisted
+        else if exists then Listed else Absent)
       ~unread_aliases ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
-      ~eval_gate:(fun _ -> E.Gate_opens) ~unread_members (submitted ~actor:owner "ev-kept") in
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens) ~unread_members (submitted ~actor:owner "ev-kept") in
   let absent ~failed =
     route ~exists:false ~failed ~unread_aliases:[owner] ~excluded:false ~unread_members:[] [] in
   (match absent ~failed:false, absent ~failed:true with
@@ -316,7 +318,7 @@ let test_unread_declaration () =
       if String.equal name "unknown" then fact
       else if List.mem name known then E.Receipt_found else E.Receipt_absent in
     E.step_trigger ~patches:[doc] ~rosters:[group]
-      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_opens)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
       ~unread_members:["unknown"] ~prior_delivery
       ~operator_patch_only:(fun name -> restricted && String.equal name "unknown")
       (submitted ~actor "ev-kept")
@@ -347,10 +349,11 @@ let test_incomplete_quorum () =
       ?(group_unread=false) visible n =
     E.step_trigger ~patches:[quorum_patch ~exclude_actor:true n]
       ~rosters:[group visible] ~owner_of_subject:(fun ~subject_key:_ -> None)
-      ~eval_gate:(fun _ -> E.Gate_opens)
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
       ~operator_patch_only:(fun name -> List.mem name restricted || List.mem name uncertain)
       ~owner_unread:(fun name -> List.mem name uncertain)
-      ~group_unread:(fun _ -> group_unread) ~unread_members:hidden
+      ~group_scan:(fun _ ->
+        if group_unread then Patchbay_loop_laws.Roles.Unlisted else Listed) ~unread_members:hidden
       (submitted ~actor "ev-possible") in
   let retry = function
     | [E.Withheld_delivery_unread { gap = E.Membership; _ }] -> ()
@@ -399,7 +402,7 @@ let test_roster_evidence () =
     fun (required,patch) ->
       let effects = E.step_trigger ~patches:[patch] ~rosters:[roster "reviewers" present]
         ~owner_of_subject:(fun ~subject_key:_ -> None)
-        ~eval_gate:(fun _ -> E.Gate_opens)
+        ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
         ~unread_members:possible ~prior_delivery:lookup (submitted "ev-roster") in
       let retry = match effects with [E.Withheld_delivery_unread _] -> true | _ -> false in
       let chosen = woken_names effects in
@@ -442,7 +445,7 @@ exclude_actor = false
     let cables = List.map (fun (cable : S.cable) ->
       {cable with filter; gate; exclude_actor=exclude}) doc.cables in
     E.step_trigger ~patches:[{doc with cables}] ~rosters ?goal_links
-      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_unread)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_unread)
       ~operator_patch_only:(fun _ -> restricted) ~owner_unread:(fun _ -> unknown)
       ~source_unread:(fun gid k -> FC.equal_slug gid group && String.equal k missing)
       envelope in
@@ -585,7 +588,7 @@ let test_owner_capacity () =
       ~operator_patch_only:(fun name -> name="rev-a" && restricted)
       ~owner_unread:(fun name -> name="rev-a" && unknown)
       ~unread_members:(if visible then [] else ["rev-a"])
-      ~eval_gate:(fun _ -> gate) (submitted ~actor:" rev-a " "ev-owner") in
+      ~eval_gate:(fun ~assuming:_ _ -> gate) (submitted ~actor:" rev-a " "ev-owner") in
   (match route E.Gate_unread, route E.Gate_opens with
    | [], [E.Withheld_from_keeper {keeper_name="rev-a"; _}] -> ()
    | _ -> Alcotest.fail "no fallback for a known restricted owner");
@@ -620,7 +623,7 @@ exclude_actor = true
       ~rosters:[roster "builders" []; roster "reviewers" ["rev-a", E.Member_idle]]
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       ~prior_delivery:(fun _ -> Alcotest.fail "no receipt probe on an uncertain source")
-      ~eval_gate:(fun _ -> E.Gate_opens) ~unread_members:hidden
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens) ~unread_members:hidden
       ~source_unread:(fun _ k -> k = "builder") subject in
   match issue ["builder"], issue ["builder";"rev-b"] with
   | [], [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
@@ -639,7 +642,7 @@ let test_unknown_utility_inputs () =
       gate_utility_patch.cables in
     let patch = {gate_utility_patch with cables; utilities} in
     E.step_trigger ~patches:[patch] ~rosters:[] ~goal_links:S.Goal_links_unread
-      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_unread)
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun ~assuming:_ _ -> E.Gate_unread)
       (submitted ~actor "ev-utility") in
   List.iter (fun (branch,outer) ->
     match route ~actor:"lead" ~branch ~outer, route ~actor:"other" ~branch ~outer with

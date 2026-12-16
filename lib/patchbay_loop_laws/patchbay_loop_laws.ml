@@ -453,8 +453,8 @@ module Recipients =
 
   (** val enough : int -> int -> int -> bool **)
 
-  let enough required present possible =
-    (<=) ((fun a b -> if a <= b then 0 else a - b) required present) possible
+  let enough required present possible0 =
+    (<=) ((fun a b -> if a <= b then 0 else a - b) required present) possible0
 
   type gap =
   | Delivery_history
@@ -476,27 +476,27 @@ module Recipients =
 
   (** val replaces : ('a1 -> receipt) -> 'a1 list -> 'a1 list -> bool **)
 
-  let replaces lookup possible chosen =
-    match possible with
+  let replaces lookup possible0 chosen =
+    match possible0 with
     | [] -> false
     | _ :: _ ->
       (&&) (existsb (absent lookup) chosen)
-        (existsb (fun x -> negb (absent lookup x)) possible)
+        (existsb (fun x -> negb (absent lookup x)) possible0)
 
   (** val allocate :
       ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> 'a1 list
       -> 'a1 list -> (unit -> 'a1 list) -> 'a1 allocation **)
 
-  let allocate equal lookup required names possible aliases rank =
+  let allocate equal lookup required names possible0 aliases rank =
     if (<=) required (Stdlib.List.length names)
     then (match assign equal lookup required names rank with
           | Some chosen ->
-            if replaces lookup (app aliases possible) chosen
+            if replaces lookup (app aliases possible0) chosen
             then Wait Delivery_history
             else Assigned chosen
           | None -> Wait Delivery_history)
     else if enough required (Stdlib.List.length names)
-              (Stdlib.List.length possible)
+              (Stdlib.List.length possible0)
          then Wait Membership
          else Insufficient
  end
@@ -569,8 +569,8 @@ module Cable =
 
   (** val hearing : bool -> (unit -> bool) -> origin **)
 
-  let hearing known possible =
-    if known then Heard else if possible () then Possible else Silent
+  let hearing known possible0 =
+    if known then Heard else if possible0 () then Possible else Silent
 
   (** val route : origin -> condition -> (unit -> gate) -> decision **)
 
@@ -614,6 +614,34 @@ module Cable =
     | Check_source -> if could_receive () then action else Skip
     | Check_gate -> if could_receive () then action else Skip
     | Check_links -> if could_receive () then action else Skip
+
+  (** val both : gate -> gate -> gate **)
+
+  let both left right =
+    match left with
+    | Gate_opens ->
+      (match right with
+       | Gate_opens -> Gate_opens
+       | Gate_shuts -> Gate_shuts
+       | Gate_unread -> Gate_unread)
+    | Gate_shuts -> Gate_shuts
+    | Gate_unread ->
+      (match right with
+       | Gate_opens -> Gate_unread
+       | Gate_shuts -> Gate_shuts
+       | Gate_unread -> Gate_unread)
+
+  (** val invert : gate -> gate **)
+
+  let invert = function
+  | Gate_opens -> Gate_shuts
+  | Gate_shuts -> Gate_opens
+  | Gate_unread -> Gate_unread
+
+  (** val direct : bool -> (unit -> bool) -> (unit -> bool) -> bool **)
+
+  let direct allowed0 uncertain absent0 =
+    if (||) allowed0 (uncertain ()) then negb (absent0 ()) else false
  end
 
 module Roles =
@@ -628,9 +656,55 @@ module Roles =
   (** val capacity :
       ('a1 -> 'a1 -> bool) -> 'a1 option -> int -> int -> 'a1 list -> bool **)
 
-  let capacity same reserved required present possible =
+  let capacity same reserved required present possible0 =
     Recipients.enough required present
-      (Stdlib.List.length (filter (free same reserved) possible))
+      (Stdlib.List.length (filter (free same reserved) possible0))
+
+  type 'k roster =
+  | Absent
+  | Listed
+  | Pending of 'k list
+  | Unlisted
+
+  (** val hidden : 'a1 roster -> 'a1 list -> 'a1 list **)
+
+  let hidden scan unread =
+    match scan with
+    | Absent -> []
+    | Listed -> unread
+    | Pending declared -> app declared unread
+    | Unlisted -> []
+
+  (** val possible : 'a1 roster -> (unit -> bool) -> bool **)
+
+  let possible scan test =
+    match scan with
+    | Absent -> false
+    | Listed -> test ()
+    | Pending _ -> test ()
+    | Unlisted -> true
+
+  (** val reserve :
+      ('a2 -> 'a2 -> bool) -> 'a2 -> ('a2 * 'a1) option -> 'a1 option **)
+
+  let reserve equal gid = function
+  | Some p ->
+    let (origin0, sender) = p in
+    if equal origin0 gid then None else Some sender
+  | None -> None
+
+  (** val idle :
+      ('a1 -> 'a1 -> bool) -> bool -> 'a1 option -> 'a1 roster -> 'a1 list ->
+      Cable.gate **)
+
+  let idle same visible reserved scan unread =
+    if visible
+    then Cable.Gate_opens
+    else if possible scan (fun _ ->
+              capacity same reserved (Stdlib.Int.succ 0) 0
+                (hidden scan unread))
+         then Cable.Gate_unread
+         else Cable.Gate_shuts
 
   type 'k target =
   | Named of 'k

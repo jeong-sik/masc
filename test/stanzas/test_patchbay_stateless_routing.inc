@@ -5,4 +5,4 @@
 (test
  (name test_patchbay_stateless_routing)
  (modules test_patchbay_stateless_routing)
- (libraries alcotest masc.patchbay masc.patchbay_stage))
+ (libraries alcotest masc.patchbay masc.patchbay_stage masc.patchbay_loop_laws))

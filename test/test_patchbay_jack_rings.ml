@@ -567,7 +567,7 @@ let rung_jacks () =
       Patchbay_engine.step_trigger ~patches:[ engine_patch; engine_asker ]
         ~rosters:[]
         ~owner_of_subject:(fun ~subject_key:_ -> None)
-        ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+        ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
         (P.envelope producer)
     in
     let woke =

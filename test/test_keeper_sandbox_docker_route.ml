@@ -1812,7 +1812,8 @@ let check_inspect_timeout_after_run ~inspect_timeouts () =
   Alcotest.(check int) "one post-run retry" 2 (List.length inspections);
   let runs = List.filter (String.starts_with ~prefix:"run ") lines in
   Alcotest.(check int) "container created once" 1 (List.length runs);
-  Alcotest.(check bool) "container preserved" false (docker_calls lines "rm");
+  let _, removed = ran_and_removed lines in
+  Alcotest.(check bool) "container preserved" false removed;
   match inspect_timeouts with
   | Once ->
     (match result with Ok _ -> () | Error detail -> Alcotest.fail detail);

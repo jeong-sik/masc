@@ -65,6 +65,11 @@ type snapshot = private
   ; next_before : int64 option
   }
 
+val inspect_active :
+  directory:string -> keeper:string -> (snapshot option, error) result
+(** The complete outstanding set with no history page, so damage to a
+    retired ticket cannot prevent inspection of a healthy active set. *)
+
 val inspect :
   directory:string -> keeper:string -> before:int64 option -> limit:int ->
   (snapshot option, error) result

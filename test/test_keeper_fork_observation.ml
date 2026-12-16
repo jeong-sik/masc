@@ -19,14 +19,18 @@ let submit db call =
   | Existing _ -> Alcotest.fail "expected a new fork"
 ;;
 
-let opening ~trace ~turn fork receipt =
+let opening ?(overflow=false) ~trace ~turn fork receipt =
   let baseline : L.mark =
     { trace; closed_messages=1; session="private-session"; history_bytes=0;
       internal_bytes=0; chat_bytes=0; external_rows=0 } in
   let turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn in
   L.Opened { at=10.; turn_ref; baseline; task=No_task; runtime="private-model";
              stimuli=[Fork {fork;receipt}] }
-  |> Keeper_turn_log_codec.to_json |> Yojson.Safe.to_string
+  |> Keeper_turn_log_codec.to_json
+  |> (fun row ->
+    if not overflow then row
+    else `Assoc (("at",`Intlit "1e999") :: List.remove_assoc "at" (J.to_assoc row)))
+  |> Yojson.Safe.to_string
 ;;
 
 let with_directory run () =
@@ -84,7 +88,14 @@ let evidence directory db =
   Out_channel.with_open_bin path (fun oc -> output_string oc ("broken\n" ^ line ^ "\n"));
   let corrupt = report directory in
   check "malformed rows reported" (J.member "turn_log" corrupt = `String "partial");
-  check "positive evidence survives a broken neighbor" (J.member "observed_turns" (only corrupt) = `Int 1)
+  check "positive evidence survives a broken neighbor" (J.member "observed_turns" (only corrupt) = `Int 1);
+  Out_channel.with_open_bin path (fun oc ->
+    output_string oc (String.concat "\n" [
+        opening ~trace ~turn:(-1) a.id receipt;
+        opening ~overflow:true ~trace ~turn:8 a.id receipt; ""]));
+  let invalid = report directory in
+  check "impossible openings are partial" (J.member "turn_log" invalid = `String "partial");
+  check "invalid evidence cannot reach the operator" (J.member "latest_opening" (only invalid) = `Null)
 ;;
 
 let older directory db =

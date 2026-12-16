@@ -26,12 +26,14 @@ let wake keeper expected =
 
 (* The journal is operator-only. A notification carries no ticket,
    conversation, count or receipt. Readers reauthorize the actual read. *)
-let changed ~keeper =
+let publish ~instance ~keeper =
   try
-    Sse.broadcast_to ~about:Sse_about.Operators Sse.Observers
+    Sse.broadcast_to ~about:Sse_about.Operators (Sse.Instance_observers instance)
       (`Assoc ["type",`String "keeper_forks_changed"; "name",`String keeper;
                "ts_unix",`Float (Time_compat.now ())])
-  with _ -> Log.Keeper.warn ~keeper_name:keeper "fork observer notification failed"
+  with
+  | Eio.Cancel.Cancelled _ as exn when Eio.Fiber.is_cancelled () -> raise exn
+  | _ -> Log.Keeper.warn ~keeper_name:keeper "fork observer notification failed"
 ;;
 
 type no_claim = |
@@ -102,7 +104,7 @@ let prepare ~base_path ~owner (row : Store.row) =
 (* Intake reads only local authority and the retained delivery. A slow
    station cannot hold the ordered webhook stream or the queue lock.
    Only the supervisor reads the question, after recording the event. *)
-let offer ~base_path ~(panel : panel) ~runner ~keeper ~event =
+let offer ~changed ~base_path ~(panel : panel) ~runner ~keeper ~event =
   let ordinary () = Ok None in
   let resume detail =
     Log.Keeper.warn ~keeper_name:keeper "panel fork unavailable, using ordinary intake: %s" detail;
@@ -127,7 +129,20 @@ let offer ~base_path ~(panel : panel) ~runner ~keeper ~event =
     | Thought _ | Panel _ | Panel_delivery _ -> resume "invitation owner mismatch"
 ;;
 
-let start ~sw ~base_path ~(panel : panel) =
+let start ~sw ~base_path ~instance ~(panel : panel) =
+  (* Panel admission holds the queue lock. Never run an observer or any
+     external subscriber there. Collapse consecutive hints per Keeper. *)
+  let module Names = Set_util.StringMap in
+  let pending = Atomic.make Names.empty and ready = Eio.Semaphore.make 0 in
+  let rec changed ~keeper =
+    let old = Atomic.get pending in
+    match instance () with
+    | None -> ()
+    | Some epoch when Names.find_opt keeper old = Some epoch -> ()
+    | Some epoch ->
+      if Atomic.compare_and_set pending old (Names.add keeper epoch old)
+      then (if Names.is_empty old then Eio.Semaphore.release ready)
+      else changed ~keeper in
   let error ~keeper detail =
     Log.Keeper.warn ?keeper_name:keeper "keeper fork: %s" detail in
   let io : Runner.io = {run = (fun f -> Systhread_host.run ~label:"keeper-fork-journal" f)} in
@@ -156,5 +171,13 @@ let start ~sw ~base_path ~(panel : panel) =
       |> Result.map_error Store.describe in
     let* () = Keeper_fork_walk.sweep ~base_path in
     Ok store in
-  Keeper_fork_workspace.start ~changed ~offer:(offer ~base_path ~panel) ~sw ~base_path ~prepare hooks
+  let* runner = Keeper_fork_workspace.start ~changed
+      ~offer:(offer ~changed ~base_path ~panel) ~sw ~base_path ~prepare hooks in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec loop () =
+      Eio.Semaphore.acquire ready;
+      Names.iter (fun keeper instance -> publish ~instance ~keeper) (Atomic.exchange pending Names.empty);
+      loop () in
+    loop ());
+  Ok runner
 ;;

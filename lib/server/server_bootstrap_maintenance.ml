@@ -475,7 +475,14 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     | None ->
       let start () =
         let panel = Server_keeper_fork_radio.panel ~sw ~config in
-        match Keeper_fork_service.start ~sw ~base_path ~panel with
+        (* The root stays fixed for this engine. Reinstalling the same
+           workspace still rotates its observer generation. Capture the
+           generation at invalidation, never when draining queued events. *)
+        let instance () =
+          let current = Mcp_server.workspace_scope state in
+          if String.equal current.config.base_path base_path
+          then Some (Server_observer_scope.instance_id current) else None in
+        match Keeper_fork_service.start ~sw ~base_path ~instance ~panel with
         | Ok _ -> ()
         | Error why -> failed why in
       let directory = Common.masc_dir_from_base_path ~base_path in

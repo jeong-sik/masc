@@ -148,7 +148,11 @@ let turn_index rows read =
 ;;
 
 let dashboard ~directory ~keeper ~enrollment ~before ~limit ~view ~trace ~evidence ~now =
-  S.inspect ~directory ~keeper ~before ~limit
+  (match view with
+   | Recent -> S.inspect ~directory ~keeper ~before ~limit
+   | Outstanding when limit <= 0 || Option.exists (fun n -> n <= 0L) before ->
+     Error (S.Invalid "invalid fork page")
+   | Outstanding -> S.inspect_active ~directory ~keeper)
   |> Result.map (fun snapshot ->
     let fields, pending, recent, next = overview keeper enrollment snapshot in
     let view_name, (rows, next) = match view with

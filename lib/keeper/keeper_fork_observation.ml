@@ -26,6 +26,9 @@ let evidence path =
       | all, Complete -> all,false in
     let collect (openings,partial) line =
       match Keeper_turn_log_decode.row line with
+      | Ok (Log.Opened {at;turn_ref;_})
+        when not (Float.is_finite at) || Ids.Turn_ref.absolute_turn turn_ref < 0 ->
+        openings,true
       | Ok (Log.Opened {at;turn_ref;stimuli;_}) ->
         List.fold_left (add_opening turn_ref at) openings stimuli, partial
       | Ok (Log.Log_started _ | Closed _ | Reset _) -> openings,partial
@@ -34,6 +37,8 @@ let evidence path =
     Report.Sample {openings; from_start=from_file_start; partial}
 ;;
 
+type error = Identity_changed | Journal_unavailable
+
 let read ~(config:Workspace.config) ~name ~view ~before ~limit =
   let keeper = Keeper_id.Keeper_name.to_string name in
   let base_path = config.base_path in
@@ -41,14 +46,20 @@ let read ~(config:Workspace.config) ~name ~view ~before ~limit =
   let keepers_dir = Workspace.keepers_runtime_dir config in
   let metadata = Filename.concat keepers_dir
       (Keeper_runtime_root_entry.keeper_basename ~keeper_name:keeper Metadata) in
-  let uid,trace = match Keeper_meta_store.read_meta_file_path_read_only
+  let identity () = match Keeper_meta_store.read_meta_file_path_read_only
       ~ownership_root:directory metadata with
     | Ok (Some meta) when String.equal meta.name keeper ->
       meta.keeper_id, Some (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     | Ok (Some _ | None) | Error _ -> None,None in
+  let uid,trace = identity () in
   let enrollment = Keeper_fork_policy.observe ~base_path ~keeper ~uid in
   let evidence () =
     Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper |> evidence in
-  Report.dashboard ~directory ~keeper ~view ~enrollment ~before ~limit ~trace
-    ~evidence ~now:Unix.gettimeofday
+  match Report.dashboard ~directory ~keeper ~view ~enrollment ~before ~limit ~trace
+          ~evidence ~now:Unix.gettimeofday with
+  | Error _ -> Error Journal_unavailable
+  | Ok report ->
+    let current_uid,current_trace = identity () in
+    if Option.equal Keeper_id.Uid.equal uid current_uid && Option.equal String.equal trace current_trace
+    then Ok report else Error Identity_changed
 ;;

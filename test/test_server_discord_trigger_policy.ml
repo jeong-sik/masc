@@ -1074,7 +1074,9 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
         |> List.filter_map (fun (stored : Keeper_chat_store.chat_message) ->
              match stored.disposition with
              | Keeper_chat_store.Passive_row -> stored.external_message_id
-             | Keeper_chat_store.Reaction_row _ | Keeper_chat_store.Conversation ->
+             | Keeper_chat_store.Reaction_row _
+             | Keeper_chat_store.Conversation
+             | Keeper_chat_store.Fork_exchange ->
                None)
       in
       let release, resolve_release = Eio.Promise.create () in
@@ -1241,7 +1243,10 @@ let test_a_trigger_retries_a_failed_passive_append () =
           |> List.filter_map (fun (stored : Keeper_chat_store.chat_message) ->
             match stored.disposition with
             | Keeper_chat_store.Passive_row -> stored.external_message_id
-            | Keeper_chat_store.Reaction_row _ | Keeper_chat_store.Conversation -> None)
+            | Keeper_chat_store.Reaction_row _
+            | Keeper_chat_store.Conversation
+            | Keeper_chat_store.Fork_exchange ->
+              None)
         in
         check (list string) "the retry commits exactly one passive row" [ "9300" ] passive_ids;
         let original_records =

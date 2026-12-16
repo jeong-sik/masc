@@ -1094,6 +1094,12 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
   | Patchbay_engine.Withheld_delivery_unread { patch_id; cable_id; ends; envelope; gap } ->
       let refusal = match gap with
         | Delivery_history -> Keeper_retryable "a group member's prior delivery is uncertain"
+        | Sending_group ->
+            Log.Keeper.warn
+              "patchbay_runtime: unknown sending membership at %s patch=%s cable=%s event=%s"
+              (Patchbay_first_class.out_jack_to_string ends.from_end)
+              patch_id cable_id envelope.event_id;
+            Await_members
         | Membership ->
             let detail = Option.bind (group_of_jack ends.to_end) members_unread
               |> Option.value ~default:"Keeper admission unknown" in

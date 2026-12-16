@@ -127,9 +127,12 @@ module Recipients :
     ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> (unit ->
     'a1 list) -> 'a1 list option
 
+  val enough : int -> int -> int -> bool
+
   type gap =
   | Delivery_history
   | Membership
+  | Sending_group
 
   type 'a allocation =
   | Assigned of 'a list
@@ -194,4 +197,6 @@ module Cable :
   val hearing : bool -> (unit -> bool) -> origin
 
   val route : origin -> condition -> (unit -> gate) -> decision
+
+  val restrict : decision -> (unit -> bool) -> decision
  end

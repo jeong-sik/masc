@@ -405,9 +405,9 @@ module Recipients =
       ('a1 -> bool) -> ('a1 -> bool) -> ('a1 list -> bool) -> 'a1 list -> 'a1
       list **)
 
-  let targets can_receive continues0 enough xs =
+  let targets can_receive continues0 enough0 xs =
     let ys = eligible can_receive continues0 xs in
-    if enough ys then ys else []
+    if enough0 ys then ys else []
 
   type receipt =
   | Receipt_found
@@ -451,9 +451,15 @@ module Recipients =
                       (Stdlib.List.length owners))
                     (remaining equal owners (rank ()))))
 
+  (** val enough : int -> int -> int -> bool **)
+
+  let enough required present possible =
+    (<=) ((fun a b -> if a <= b then 0 else a - b) required present) possible
+
   type gap =
   | Delivery_history
   | Membership
+  | Sending_group
 
   type 'a allocation =
   | Assigned of 'a list
@@ -489,9 +495,8 @@ module Recipients =
             then Wait Delivery_history
             else Assigned chosen
           | None -> Wait Delivery_history)
-    else if (<=)
-              ((fun a b -> if a <= b then 0 else a - b) required
-                (Stdlib.List.length names)) (Stdlib.List.length possible)
+    else if enough required (Stdlib.List.length names)
+              (Stdlib.List.length possible)
          then Wait Membership
          else Insufficient
  end
@@ -598,4 +603,15 @@ module Cable =
           | Gate_unread -> Check_source)
        | Filtered -> Skip)
     | Silent -> Skip
+
+  (** val restrict : decision -> (unit -> bool) -> decision **)
+
+  let restrict action could_receive =
+    match action with
+    | Pass -> action
+    | Skip -> action
+    | Shut -> action
+    | Check_source -> if could_receive () then action else Skip
+    | Check_gate -> if could_receive () then action else Skip
+    | Check_links -> if could_receive () then action else Skip
  end

@@ -2,7 +2,7 @@
     construction and routing. The graph conservatively includes group idle
     events and every possible group receiver. A presence in the graph is
     not a promise that a gate will open or a receiver will run. *)
-From Coq Require Import List Bool.
+From Coq Require Import List Bool Lia.
 From MascPatchbayHeardAt Require PatchbayHeardAtLaws.
 From MascPatchbayLoop Require PatchbayLoopLaws.
 Import ListNotations.
@@ -271,19 +271,20 @@ Proof.
 Qed.
 
 Theorem task_or_verdict {A : Type} (why : A) rule stop pre post
-    source fact condition read :
+    source fact condition read could :
+  could tt = true ->
   (source = H.SK_Tasks /\ (fact = H.FK_Task_submitted \/ fact = H.FK_Task_created)
    \/ source = H.SK_Verifier /\ fact = H.FK_Verification_verdict) ->
   condition <> C.Filtered -> read tt <> C.Gate_shuts ->
   let origin := group_origin source fact true false true in
-  C.route origin condition read = C.Check_source /\
-  P.run rule stop (pre ++ report why (C.route origin condition read) ++ post)
+  C.restrict (C.route origin condition read) could = C.Check_source /\
+  P.run rule stop (pre ++ report why (C.restrict (C.route origin condition read) could) ++ post)
     <> P.Advance.
 Proof.
-  intros Signal Pass Open.
+  intros Eligible Signal Pass Open.
   assert (Heard : group_origin source fact true false true = C.Possible).
   { apply possible_iff. intuition. }
-  rewrite Heard. split.
+  cbv zeta. rewrite Heard, C.keep_possible by exact Eligible. split.
   - unfold C.route. destruct condition, (read tt); intuition discriminate.
   - apply retained; intuition discriminate.
 Qed.
@@ -294,5 +295,24 @@ Theorem shut {A : Type} (why : A) source fact seen condition :
 Proof.
   destruct (C.shut_is_final (group_origin source fact seen false true) condition
     (fun _ => C.Gate_shuts) eq_refl) as [-> | ->]; reflexivity.
+Qed.
+
+(** Even an uncertain origin cannot block an impossible direct
+    delivery or a quorum too large for this collection of files. *)
+Theorem insufficient {A : Type} (why : A) source fact referenced known possible
+    condition read required eligible files :
+  eligible + files < required ->
+  let origin := group_origin source fact referenced known possible in
+  report why (C.restrict (C.route origin condition read)
+                (fun _ => L.Recipients.enough required eligible files)) = [].
+Proof.
+  intro Short. cbv zeta.
+  assert (No : L.Recipients.enough required eligible files = false).
+  { destruct (L.Recipients.enough required eligible files) eqn:Flag; [|reflexivity].
+    apply L.Recipients.enough_iff in Flag. lia. }
+  destruct (C.reject_impossible
+    (C.route (group_origin source fact referenced known possible) condition read)
+    (fun _ => L.Recipients.enough required eligible files) No) as [-> | [-> | ->]];
+    reflexivity.
 Qed.
 End Listening.

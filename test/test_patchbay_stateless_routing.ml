@@ -283,15 +283,21 @@ let test_group_receipts () =
 
 let test_owner_declaration_on_first_pass () =
   let owner = "rev-a" in
-  let route ~excluded ~unread_members members =
+  let route ?(exists=true) ?(failed=false) ?(unread_aliases=[]) ~excluded ~unread_members members =
     let roster = roster "reviewers" (List.map (fun name -> name,E.Member_idle) members) in
     let cables = List.map (fun (cable : S.cable) ->
       {cable with exclude_actor=excluded;
         to_jack={cable.to_jack with port=FC.In_group_route_owner}})
       hand_over_patch.cables in
-    E.step_trigger ~patches:[{hand_over_patch with cables}] ~rosters:[roster]
-      ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
+    E.step_trigger ~patches:[{hand_over_patch with cables}]
+      ~rosters:(if exists then [roster] else []) ~group_unread:(fun _ -> failed)
+      ~unread_aliases ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
       ~eval_gate:(fun _ -> E.Gate_opens) ~unread_members (submitted ~actor:owner "ev-kept") in
+  let absent ~failed =
+    route ~exists:false ~failed ~unread_aliases:[owner] ~excluded:false ~unread_members:[] [] in
+  (match absent ~failed:false, absent ~failed:true with
+   | [E.Withheld_no_member _], [E.Withheld_delivery_unread {gap=E.Membership; _}] -> ()
+   | _ -> Alcotest.fail "a disputed name cannot create a deleted group");
   (match route ~excluded:false ~unread_members:[owner] ["rev-b"] with
    | [E.Withheld_delivery_unread _] -> ()
    | _ -> Alcotest.fail "a temporary declaration error must not select a fallback");
@@ -432,25 +438,39 @@ exclude_actor = false
 |} in
   let group = slug "builders" in
   let issue ?(missing="builder") ?(rosters=[]) ?(exclude=false)
-      ?(filter=S.Filter_any) envelope =
+      ?(restricted=false) ?(unknown=false) ?gate ?goal_links ?(filter=S.Filter_any) envelope =
     let cables = List.map (fun (cable : S.cable) ->
-      {cable with filter; exclude_actor=exclude}) doc.cables in
-    E.step_trigger ~patches:[{doc with cables}] ~rosters
-      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_opens)
+      {cable with filter; gate; exclude_actor=exclude}) doc.cables in
+    E.step_trigger ~patches:[{doc with cables}] ~rosters ?goal_links
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_unread)
+      ~operator_patch_only:(fun _ -> restricted) ~owner_unread:(fun _ -> unknown)
       ~source_unread:(fun gid k -> FC.equal_slug gid group && String.equal k missing)
       envelope in
   let approved = verdict ~producer:" builder " S.Verdict_approved "kept" in
   (match issue approved with
-   | [E.Withheld_delivery_unread {gap=E.Membership; _}] -> ()
+   | [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
    | _ -> Alcotest.fail "the producer could be a member");
+  let known = [roster "builders" ["builder",E.Member_idle]] in
+  let self = { approved with actor=Some "lead" } in
+  (match issue ~restricted:true ~unknown:true approved with
+   | [E.Withheld_delivery_unread _] -> ()
+   | _ -> Alcotest.fail "temporary owner uncertainty keeps the submission");
+  (match issue ~rosters:known ~restricted:true approved with
+   | [E.Withheld_from_keeper _] -> ()
+   | _ -> Alcotest.fail "record the known restriction");
   List.iter (function [] -> () | _ -> Alcotest.fail "no possible delivery")
     [ issue ~missing:"verifier" approved
-    ; issue ~exclude:true {approved with actor=Some "lead"}
+    ; issue ~restricted:true approved
+    ; issue ~rosters:known ~restricted:true ~gate:(S.Gate_group_has_idle group) approved
+    ; issue ~exclude:true self
+    ; issue ~rosters:known ~exclude:true ~gate:(S.Gate_group_has_idle group) self
+    ; issue ~rosters:known ~exclude:true ~goal_links:S.Goal_links_unread
+        ~filter:(S.Filter_goal_id "goal-1") self
     ; issue ~filter:(S.Filter_verdict S.Verdict_rejected) approved
     ; issue (verdict ~producer:"builder" S.Verdict_rejected "other")
     ; issue (submitted ~actor:"builder" "submission") ];
   Alcotest.check names "a confirmed member rings its group" ["lead"]
-    (woken_names (issue ~rosters:[roster "builders" ["builder",E.Member_idle]] approved))
+    (woken_names (issue ~rosters:known approved))
 
 let gated_cable_patch =
   patch ~id:"gated"
@@ -548,6 +568,21 @@ wake = "now"
 when = "any"
 exclude_actor = false
 |}
+
+let test_excluded_utility_endpoint () =
+  let issue ~actor =
+    let cables = List.map (fun (cable : S.cable) ->
+      if String.equal cable.id "gate-to-lead"
+      then {cable with exclude_actor=true; gate=Some (S.Gate_group_has_idle (slug "g"))}
+      else cable) gate_utility_patch.cables in
+    route ~eval_gate:(function
+        | S.Gate_approval_clear -> E.Gate_opens
+        | _ -> if actor = "lead" then Alcotest.fail "excluded actor cannot need a gate"
+               else E.Gate_unread)
+      ~rosters:[] [{gate_utility_patch with cables}] (submitted ~actor "gate-actor") in
+  match issue ~actor:"lead", issue ~actor:"another" with
+  | [E.Passed_on _], [E.Passed_on _; E.Withheld_gate_unread _] -> ()
+  | _ -> Alcotest.fail "only a possible delivery waits for a reading"
 
 let test_a_gate_passes_the_event_on_when_its_condition_opens () =
   let route_with reading =
@@ -688,6 +723,7 @@ let () =
           Alcotest.test_case "only eligible missing members can close the quorum" `Quick test_incomplete_quorum;
           Alcotest.test_case "replay with incomplete rosters" `Quick test_roster_evidence;
           Alcotest.test_case "a verdict follows the producer's group" `Quick test_uncertain_producer;
+          Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;
           Alcotest.test_case "unread owner before fallback" `Quick test_owner_declaration_on_first_pass;
         ] );

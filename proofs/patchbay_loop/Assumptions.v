@@ -57,3 +57,7 @@ Print Assumptions Composition.Listening.possible_iff.
 Print Assumptions Composition.Listening.retained.
 Print Assumptions Composition.Listening.task_or_verdict.
 Print Assumptions Composition.Listening.shut.
+Print Assumptions Recipients.enough_iff.
+Print Assumptions Cable.keep_possible.
+Print Assumptions Cable.reject_impossible.
+Print Assumptions Composition.Listening.insufficient.

@@ -2806,10 +2806,11 @@ let test_one_file_one_seat () =
       (Printf.sprintf "[keeper]\nname=\"%s\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n" name) in
   write "rev-a" "alias-x";
   write "rev-b" "rev-b";
-  let issue n =
+  let issue ?(gated=false) n =
+    let gate = if gated then "gate=\"group_has_idle:reviewers\"\n" else "" in
     write_carry_patch ~config_root ~name:"same-file"
       [carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted"
-        ~to_:(Printf.sprintf "group:reviewers.in.quorum:%d" n)];
+        ~to_:(Printf.sprintf "group:reviewers.in.quorum:%d" n) ^ gate];
     Patchbay_runtime.emit_kept ~config ~now:t0 ~happened_at:t0
       (task_submitted ~event_id:"same-file" ~task_id:"test") in
   (match issue 3 with
@@ -2818,6 +2819,9 @@ let test_one_file_one_seat () =
   let retry = function
     | Error (`Receiver_refused _) -> ()
     | _ -> Alcotest.fail "this many recipients can be recovered" in
+  Alcotest.(check bool) "an undecided gate cannot supply a missing third seat"
+    true (Result.is_ok (issue ~gated:true 3));
+  retry (issue ~gated:true 2);
   retry (issue 2);
   write "alias-x" "alias-x";
   retry (issue 3)

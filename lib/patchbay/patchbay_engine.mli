@@ -51,7 +51,7 @@ type loop_delivery =
   | Loop_refresh of { run_id : string; installation_id : string }
 
 (** Why an assignment must wait for another reading. *)
-type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership
+type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership | Sending_group
 
 (** The durable receipt for one Keeper and the event being routed. *)
 type prior_delivery = Patchbay_loop_laws.Recipients.receipt =

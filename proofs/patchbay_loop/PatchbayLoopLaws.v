@@ -818,7 +818,13 @@ End Seats.
 (** [possible] names the additional recipients whose declarations or
     admission could not be determined. They have already passed the
     exclusions that are known. No such recipient can take a new seat. *)
-Inductive gap := Delivery_history | Membership.
+Definition enough required present possible :=
+  Nat.leb (required - present) possible.
+Theorem enough_iff required present possible :
+  enough required present possible = true <-> required <= present + possible.
+Proof. unfold enough. rewrite Nat.leb_le. lia. Qed.
+
+Inductive gap := Delivery_history | Membership | Sending_group.
 Inductive allocation (A : Type) :=
 | Assigned (chosen : list A) | Insufficient | Wait (reason : gap).
 Arguments Assigned {A} _.
@@ -847,7 +853,7 @@ Definition allocate required names possible aliases rank :=
     | Some chosen =>
         if replaces (aliases ++ possible) chosen then Wait Delivery_history else Assigned chosen
     end
-  else if Nat.leb (required - length names) (length possible)
+  else if enough required (length names) (length possible)
        then Wait Membership else Insufficient.
 
 Theorem replacement_iff possible chosen :
@@ -869,7 +875,7 @@ Theorem insufficient_iff required names possible aliases rank :
   allocate required names possible aliases rank = Insufficient <->
   length names + length possible < required.
 Proof.
-  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  unfold allocate, enough. destruct (Nat.leb_spec0 required (length names)).
   - split; [|lia]. destruct (assign _ _ _ _ _) as [chosen|]; [destruct (replaces _ chosen)|]; discriminate.
   - destruct (Nat.leb_spec0 (required - length names) (length possible)); intuition (try discriminate; lia).
 Qed.
@@ -878,7 +884,7 @@ Theorem recoverable_iff required names possible aliases rank :
   allocate required names possible aliases rank = Wait Membership <->
   length names < required <= length names + length possible.
 Proof.
-  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  unfold allocate, enough. destruct (Nat.leb_spec0 required (length names)).
   - split; [|lia]. destruct (assign _ _ _ _ _) as [chosen|]; [destruct (replaces _ chosen)|]; discriminate.
   - destruct (Nat.leb_spec0 (required - length names) (length possible)); intuition (try discriminate; lia).
 Qed.
@@ -889,7 +895,7 @@ Theorem assigned_iff required names possible aliases rank chosen :
   assign equal lookup required names rank = Some chosen /\
   replaces (aliases ++ possible) chosen = false.
 Proof.
-  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  unfold allocate, enough. destruct (Nat.leb_spec0 required (length names)).
   - destruct (assign _ _ _ _ _) as [picked|]; [|intuition discriminate].
     destruct (replaces (aliases ++ possible) picked) eqn:Guard; split; try discriminate;
       intros; intuition congruence.
@@ -1026,4 +1032,23 @@ Theorem shut_is_final from check read :
   read tt = Gate_shuts ->
   route from check read = Shut \/ route from check read = Skip.
 Proof. unfold route. intros ->. destruct from, check; auto. Qed.
+
+(** Conditions that could change on a reread only hold the source if
+    a recipient could take a delivery. For decided events the ordinary
+    interpreter can still report the actual refusal. *)
+Definition restrict (action : decision) (could_receive : unit -> bool) :=
+  match action with
+  | Check_source | Check_gate | Check_links => if could_receive tt then action else Skip
+  | Pass | Shut | Skip => action
+  end.
+
+Theorem keep_possible action possible :
+  possible tt = true -> restrict action possible = action.
+Proof. destruct action; simpl; intros H; try rewrite H; reflexivity. Qed.
+
+Theorem reject_impossible action possible :
+  possible tt = false ->
+  restrict action possible = Pass \/ restrict action possible = Shut \/
+  restrict action possible = Skip.
+Proof. destruct action; simpl; intros H; try rewrite H; auto. Qed.
 End Cable.

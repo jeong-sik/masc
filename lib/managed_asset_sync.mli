@@ -140,6 +140,9 @@ val sync
     differs from the embedded copy; identical files are left untouched.
     A differing file whose digest does not match the one recorded for it is
     an operator edit and goes to [edit_layer] instead.
+    After saving a current edit as an override or beside the file, the
+    pass rereads the file before resetting it. A changed or missing file
+    is reported in [failed] and left for the next pass.
     Deletion reaches only what masc owned: the runtime
     [managed-assets.json] the previous pass wrote lists the paths it placed
     there, and a listed path the embedded set no longer carries is removed.

@@ -782,6 +782,40 @@ let test_only_tools_and_mcp_skip_the_fsync () =
   check write "identity-client-setup" Managed_asset_sync.Rename_only
     (Managed_asset_sync.asset_write Managed_asset_sync.Identity_client_setup)
 
+(* A text editor saves a second draft while the first draft is being
+   promoted. The callback gives us a repeatable cut between read and reset. *)
+let test_second_save_during_file_promotion () =
+  with_temp_prompts_dir (fun dir ->
+      let module S = Managed_asset_sync in
+      let path = Filename.concat dir "example.toml" in
+      let run edit_layer assets =
+        S.sync ~domain:S.Identity ~edit_layer ~read:(fun rel -> List.assoc_opt rel assets)
+          ~files:(List.map fst assets) ~dest_dir:dir ()
+      in
+      let v1 = [ "identity/example.toml", "first"; "identity/old.toml", "retire later" ] in
+      let v2 = [ "identity/example.toml", "second" ] in
+      ignore (run S.No_edit_layer v1);
+      write_file path "first local edit";
+      let promote ~file:_ ~embedded:_ ~edited =
+        write_file (Filename.concat dir "saved-override") edited;
+        write_file path "newer local edit";
+        S.Override_promoted { key = "example" }
+      in
+      let result = run (S.File_overrides promote) v2 in
+      check string "first edit saved" "first local edit"
+        (read_file (Filename.concat dir "saved-override"));
+      check string "second edit remains" "newer local edit" (read_file path);
+      check bool "changed file is reported" true
+        (List.mem_assoc "identity/example.toml" result.failed);
+      check (list string) "retirement waits" [] result.removed;
+      let next = run (S.File_overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
+        S.Override_already_exists { key = "example" })) v2 in
+      check string "second edit preserved on retry" "newer local edit"
+        (read_file (Filename.concat dir (preserved_name "example.toml" "newer local edit")));
+      check string "new copy installed" "second" (read_file path);
+      check (list string) "retired on retry" [ "identity/old.toml" ] next.removed)
+;;
+
 let test_identity_domain_hard_cut_upgrade_and_file_overrides () =
   with_temp_prompts_dir (fun dir ->
       let v1 =
@@ -1325,6 +1359,8 @@ let () =
             (torn_tools_are_rebuilt ~drop_manifest:true);
           test_case "only tools and mcp skip the fsync" `Quick
             test_only_tools_and_mcp_skip_the_fsync;
+          test_case "a second edit survives file promotion" `Quick
+            test_second_save_during_file_promotion;
           test_case "identity domain hard-cut, upgrade, and File_overrides promotion" `Quick
             test_identity_domain_hard_cut_upgrade_and_file_overrides;
           test_case "an old-schema manifest reads as none" `Quick

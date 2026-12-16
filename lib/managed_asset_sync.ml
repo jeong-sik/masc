@@ -460,26 +460,36 @@ let sync_current_asset
                | Some current ->
                  (* The edit is written beside the file before the file is
                     reset, so the edit is never in no place. *)
+                 (* Saving the edit may take time. If an operator has
+                    since saved another draft, the first copy cannot
+                    stand in for it. Keep the old digest for the retry. *)
+                 let reset_if_unchanged saved reset =
+                   match read_file_opt dest with
+                   | Some latest when String.equal latest current -> reset ()
+                   | Some _ | None ->
+                     fail acc ("file changed while saving the edit to " ^ saved
+                               ^ "; skipping reset")
+                 in
+                 let promoted key =
+                   reset_if_unchanged ("override " ^ key) (fun () ->
+                     match Fs_compat.save_file_atomic dest content with
+                     | Ok () -> placed (with_edit (Promoted_to_override { key }) acc)
+                     | Error reason ->
+                       not_placed (with_edit (Promoted_reset_failed { key; reason }) acc))
+                 in
                  let preserve_then_install outcome =
                    match preserve_edit dest current with
                    | Error msg -> fail acc msg
                    | Ok preserved_at ->
-                     install ~written:(with_edit (outcome preserved_at) acc) ~unwritten:acc
+                     reset_if_unchanged preserved_at (fun () ->
+                       install ~written:(with_edit (outcome preserved_at) acc) ~unwritten:acc)
                  in
                  (match edit_layer with
                   | No_edit_layer ->
                     install ~written:(with_edit Discarded acc) ~unwritten:acc
                   | Prompt_overrides promote ->
                     (match promote ~file:runtime_rel ~embedded:content ~edited:current with
-                     | Prompt_registry.Promoted { key } ->
-                       (* The override is saved before the file is reset, so
-                          a failed reset leaves the edit in two places, never
-                          in none, and the next pass finds the same text
-                          saved and resets the file then. *)
-                       (match Fs_compat.save_file_atomic dest content with
-                        | Ok () -> placed (with_edit (Promoted_to_override { key }) acc)
-                        | Error reason ->
-                          not_placed (with_edit (Promoted_reset_failed { key; reason }) acc))
+                     | Prompt_registry.Promoted { key } -> promoted key
                      | Prompt_registry.Override_exists { key } ->
                        preserve_then_install (fun preserved_at ->
                          Preserved_override_exists { key; preserved_at })
@@ -488,11 +498,7 @@ let sync_current_asset
                          Preserved_not_promotable { reason; preserved_at }))
                   | File_overrides promote ->
                     (match promote ~file:runtime_rel ~embedded:content ~edited:current with
-                     | Override_promoted { key } ->
-                       (match Fs_compat.save_file_atomic dest content with
-                        | Ok () -> placed (with_edit (Promoted_to_override { key }) acc)
-                        | Error reason ->
-                          not_placed (with_edit (Promoted_reset_failed { key; reason }) acc))
+                     | Override_promoted { key } -> promoted key
                      | Override_already_exists { key } ->
                        preserve_then_install (fun preserved_at ->
                          Preserved_override_exists { key; preserved_at })

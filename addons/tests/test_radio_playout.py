@@ -47,6 +47,41 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
             self.now = info["playing"]["ends_at"]
             await self.air.tick()
 
+    async def test_an_expired_question_can_finish_locally_before_the_station_tick(self):
+        question = await self.air.speak(actor="host-a", text="어떤 소리였어요?", consent=True,
+                                        ask_guest="guest-c", question="어떤 소리였어요?")
+        prompt = self.air.public_on_air("main")
+        self.assertNotIn("ending_voice_id", prompt)
+        line = prompt["playing"]
+        guest = await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                           consent=True, decision=ReplyDecision.ACCEPT, text="종소리요.")
+        self.now = line["ends_at"]
+        waiting = self.air.public_on_air("main")
+        self.assertEqual((waiting["state"], waiting["playing"]), ("waiting", None))
+        self.assertEqual(waiting.get("ending_voice_id"), line["id"])
+        self.assertEqual(waiting["finished_voice_ids"], [])
+        self.assertNotIn(line["audio_url"], str(waiting))
+        self.assertNotIn("ending_voice_id", self.air.public_on_air("cinema"))
+        await self.air.tick()
+        active = self.air.public_on_air("main")
+        self.assertNotIn("ending_voice_id", active)
+        self.assertEqual(active["finished_voice_ids"], [line["id"]])
+        self.assertEqual(active["playing"]["id"], guest["segment"]["id"])
+        self.now = active["playing"]["ends_at"]
+        self.assertEqual(self.air.public_on_air("main").get("ending_voice_id"), guest["segment"]["id"])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=question["panel_ask"]["ask_id"])
+        self.assertNotIn("ending_voice_id", self.air.public_on_air("main"))
+
+    async def test_a_missing_file_or_stop_cannot_grant_time_for_a_late_voice(self):
+        await self.air.speak(actor="host-a", text="마지막 한마디입니다.", consent=True)
+        line = self.store.current_segment("main")
+        self.now = line["ends_at"]
+        self.assertEqual(self.air.public_on_air("main").get("ending_voice_id"), line["id"])
+        with patch.object(self.air, "_audio_ready", return_value=False):
+            self.assertNotIn("ending_voice_id", self.air.public_on_air("main"))
+        await self.air.control(actor="host-a", channel="main", command=ControlCommand.STOP)
+        self.assertNotIn("ending_voice_id", self.air.public_on_air("main"))
+
     async def test_only_a_naturally_finished_adjacent_voice_may_drain(self):
         pair = await self.air.speak(actor="host-a", text="오늘 첫 곡이에요.", track_id=self.first, consent=True)
         sid = pair["voice_segment"]["id"]

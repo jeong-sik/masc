@@ -5709,6 +5709,18 @@ class AirEngine:
             return None
         return ready.segment_id, ready.audio_file
 
+    def _ending_voice(self, ch: ChannelConfig, now: float) -> str | None:
+        # The public interval can end before the playout tick closes the
+        # row. Never label it finished, publish a URL, or advance the clock.
+        line = self.store.current_segment(ch.id)
+        if (line and line["kind"] == SegmentKind.VOICE
+                and line["started_at"] is not None and line["ends_at"] is not None
+                and line["started_at"] < line["ends_at"] <= now
+                and self._audio_ready(line)
+                and self._matches_programme(line, ch, self._programme_key(ch, now), now)):
+            return line["id"]
+        return None
+
     def public_on_air(self, channel_id: str, now: float | None = None) -> dict:
         ts = float(self.clock()) if now is None else now
         st = self.config.station
@@ -5797,6 +5809,7 @@ class AirEngine:
             show_payload = None
 
         report = self.briefs.on_air(ch, slot_start, eff_host, ts, cur) if show and state != "off" else None
+        ending = self._ending_voice(ch, ts) if state == "waiting" else None
         return {
             "channel": {
                 "id": ch.id,
@@ -5815,6 +5828,7 @@ class AirEngine:
             "next_show": next_show,
             "playing": playing,
             **({"report_excerpt": report} if report else {}),
+            **({"ending_voice_id": ending} if ending else {}),
             "finished_voice_ids": self.store.finished_voice_ids(ch.id) if state != "off" else [],
             "up_next": [
                 {

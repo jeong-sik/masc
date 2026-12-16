@@ -905,6 +905,59 @@ test("a run of station breaks cannot turn a tuned listener into a late join for 
   }
 });
 
+test("a station tick can be late while the device finishes a question or its answer", async () => {
+  for (const is_panel of [false, true]) {
+    const r = receiver();
+    r.radio.sync(station(99, null));
+    r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128, is_panel }));
+    await flush();
+    r.decodes.shift()(speech(28));
+    await flush();
+    r.advance(21);
+    const line = r.starts[0].source;
+    const gap = { ...station(129, null), ending_voice_id: "intro" };
+    assert.equal(r.radio.sync(gap), "deferred");
+    assert.equal(r.radio.sync({ ...gap, now: 130 }), "deferred");
+    assert.ok(!line.stopped);
+    const next = { ...voice(18, 3), id: "answer", audio_url: "/voice/answer001.mp3" };
+    assert.equal(r.radio.sync(station(133, next, "intro")), "deferred");
+    await flush();
+    assert.equal(r.starts.length, 1);
+    r.advance(6);
+    line.onended();
+    await flush();
+    r.decodes.shift()(speech(18));
+    await flush();
+    assert.ok(r.starts[1].offset < 1);
+    r.radio.stop();
+  }
+});
+
+test("a wrong, premature or withdrawn end marker still stops an audible line", async () => {
+  for (const reason of ["absent", "wrong", "early", "withdrawn", "off", "other channel"]) {
+    const r = receiver();
+    r.radio.sync(station(99, null));
+    r.radio.sync(station(108, { ...voice(28, 8), ends_at: 128 }));
+    await flush();
+    r.decodes.shift()(speech(28));
+    await flush();
+    r.advance(21);
+    const gap = { ...station(129, null), ending_voice_id: "intro" };
+    if (reason === "absent") delete gap.ending_voice_id;
+    if (reason === "wrong") gap.ending_voice_id = "other";
+    if (reason === "early") gap.now = 127;
+    if (reason === "off") gap.state = "off";
+    if (reason === "other channel") gap.channel.id = "second";
+    if (reason === "withdrawn") {
+      assert.equal(r.radio.sync(gap), "deferred");
+      delete gap.ending_voice_id;
+    }
+    assert.notEqual(r.radio.sync(gap), "deferred", reason);
+    assert.ok(r.starts[0].source.stopped, reason);
+    r.radio.stop();
+  }
+});
+
 test("a relay notice at the end of a delayed voice waits for the last words already playing", async () => {
   for (const is_panel of [false, true]) {
     const r = receiver();
@@ -1600,6 +1653,83 @@ test("buffer a short panel reply only while active and require the matching natu
     }
     assert.equal(urls.length, 2);
   }
+});
+
+test("a short reply that is ending stays buffered until both voices have finished", async () => {
+  for (const outcome of ["ready", "local-first", "withdrawn", "timeout", "stop"]) {
+    let signal, reads = 0;
+    const r = timedReceiver({ fetch: async (url, opts) => {
+      if (url.includes("reply")) { signal = opts.signal; ++reads; }
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    } });
+    r.radio.sync(station(10, null));
+    r.radio.sync(station(14, voice(5, 4)));
+    await flush();
+    r.decodes.shift()(speech(5));
+    await flush();
+    r.advance(1);
+    const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2, ends_at: 17,
+                                is_panel: true, audio_url: "/voice/voice_reply002.mp3" }, "intro");
+    assert.equal(r.radio.sync(reply), "deferred");
+    await flush();
+    r.advance(2);
+    const gap = { ...station(17, null, "intro"), ending_voice_id: "reply" };
+    assert.equal(r.radio.sync(gap), "deferred");
+    assert.ok(!signal.aborted);
+    if (outcome !== "ready") {
+      r.starts[0].source.onended();
+      await flush();
+      assert.equal(r.decodes.length, 0, "no playback from an ending marker");
+      r.radio.sync(gap);
+    }
+    if (outcome === "timeout" || outcome === "stop") {
+      if (outcome === "timeout") r.fire(12000);
+      else r.radio.stop();
+      assert.ok(signal.aborted);
+    }
+    const allowed = outcome === "ready" || outcome === "local-first";
+    r.radio.sync(station(18, song(0), outcome === "withdrawn" ? [] : ["reply", "intro"]));
+    if (outcome === "ready") r.starts[0].source.onended();
+    await flush();
+    assert.equal(r.decodes.length, allowed ? 1 : 0, outcome);
+    if (allowed) {
+      r.decodes.shift()(speech(2));
+      await flush();
+      assert.ok(r.starts[1].offset < 1);
+      assert.equal(reads, 1);
+    } else assert.ok(signal.aborted);
+    r.radio.stop();
+  }
+});
+
+test("a late question decode cannot rearm the deadline for an unconfirmed reply", async () => {
+  let signal;
+  const r = timedReceiver({ fetch: async (url, opts) => {
+    if (url.includes("reply")) signal = opts.signal;
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+  } });
+  r.radio.sync(station(10, null));
+  r.radio.sync(station(14, voice(5, 4)));
+  await flush();
+  const decode = r.decodes.shift();
+  r.advance(1);
+  const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2, ends_at: 17,
+                              is_panel: true, audio_url: "/voice/voice_reply002.mp3" }, "intro");
+  assert.equal(r.radio.sync(reply), "deferred");
+  await flush();
+  r.advance(2);
+  assert.equal(r.radio.sync({ ...station(17, null, "intro"), ending_voice_id: "reply" }), "deferred");
+  r.advance(10.1);
+  r.fire(12100);
+  const deadline = [...r.timers.keys()].find(fn => r.timers.get(fn) === 12000);
+  assert.ok(deadline);
+  decode(speech(5));
+  await flush();
+  assert.equal(r.starts.length, 0);
+  assert.ok(r.timers.has(deadline));
+  r.fire(12000);
+  assert.ok(signal.aborted);
+  r.radio.stop();
 });
 
 test("a failed attempt preserves the opening and a resumed decoder renews the tail timer", async () => {

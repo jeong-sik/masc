@@ -369,6 +369,23 @@
 
   function finishHandoff(turn) {
     if (!turn || turn !== continuousVoice) return false;
+    const pending = turn.next;
+    if (pending?.ending && tuned && !awaitingFirstSnapshot && turn.seq === seq) {
+      // The question ended locally before the station certified its answer.
+      // Keep the one download without starting it. Repeated polls or the
+      // source's ended callback must not extend this wait.
+      if (!pending.held) {
+        pending.held = true;
+        if (turn.timer) window.clearTimeout(turn.timer);
+        turn.timer = window.setTimeout(() => {
+          if (turn !== continuousVoice || turn.next !== pending) return;
+          pending.download.controller.abort();
+          releaseTurn(turn);
+          if (onTrackEndedCb) onTrackEndedCb();
+        }, VOICE_FETCH_TIMEOUT_MS);
+      }
+      return true;
+    }
     releaseTurn(turn);
     // A pending handoff belongs to the old poll until the return poll
     // confirms it. Do not publish its card or start a stale recording.
@@ -428,9 +445,9 @@
     return true;
   }
 
-  function holdThroughRelay(turn, data) {
-    // A timeout can bring a short notice instead of an authoritative poll.
-    // Only finish words already audible past their advertised slot.
+  function finishAudibleLine(turn, data) {
+    // A late tick or a brief relay may interrupt the last words. This
+    // exception protects only audio already audible past its slot.
     const line = lastSyncOnAir?.playing;
     if (!relayNotice(data) || awaitingFirstSnapshot || lastSyncOnAir?.continuity
         || line?.kind !== "voice" || line.id !== turn.id || !Number.isFinite(line.ends_at)
@@ -454,14 +471,26 @@
     if (!turn || !data || data.channel?.id !== turn.channel
         || !["live", "waiting", "off_schedule"].includes(data.state)
         || audioCtx?.state !== "running" || outputSilent()) return false;
-    if (data.continuity) return holdThroughRelay(turn, data);
+    if (data.continuity) return finishAudibleLine(turn, data);
+    if (data.state === "waiting" && !data.playing && data.ending_voice_id === turn.id) {
+      return finishAudibleLine(turn, data);
+    }
     const snapshot = { data, received: performance.now(), drift, observedDrift };
     const previous = turn.next;
     const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
+    if (previous?.download && last === turn.id && !previous.after
+        && data.state === "waiting" && !data.playing && previous.data.playing.kind === "voice"
+        && data.ending_voice_id === previous.data.playing.id
+        && Number.isFinite(data.now) && data.now >= previous.data.playing.ends_at) {
+      previous.ending = true;
+      return true;
+    }
     if (previous?.download && last === previous.data.playing.id) {
       // Both voices need fresh confirmation. Either participant can retract.
       if (before !== turn.id) return false;
       previous.after = snapshot;
+      previous.ending = false;
+      if (previous.held) return finishHandoff(turn);
       return true;
     }
     // A short reply may itself have finished during the relay. Both ends
@@ -482,6 +511,7 @@
             window.RadioWeather?.nationalFor(seg) ? null : updateVoiceBuffer(data, seg, snapshot.drift));
     }
     turn.next = snapshot;
+    if (previous?.held) return finishHandoff(turn);
     if (turn.confirm) turn.confirm(true);
     if (!turn.timer) armHandoff(turn);
     return true;
@@ -2434,7 +2464,10 @@
     let turn = !instrumental && (fromStart || checkLead)
       ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
     continuousVoice = turn;
-    const currentTurn = () => mySeq === seq && tuned && (!turn || turn === continuousVoice);
+    // Once the decode deadline has passed we are only waiting for proof
+    // of the following voice. The old decode cannot start or reset its timer.
+    const currentTurn = () => mySeq === seq && tuned
+      && (!turn || (turn === continuousVoice && !turn.next?.held));
     async function decode(source, pending, sealed) {
       const cacheKey = `${activeSegId}:${source}`;
       const cached = getCachedVoiceBuffer(cacheKey);
@@ -2458,7 +2491,8 @@
     try {
       decoded = await decode(url, prepared, national ? null : buffered);
     } catch (err) {
-      if (!national || !currentTurn() || awaitingFirstSnapshot || clock.position() >= clock.end) throw err;
+      if (!currentTurn()) return;
+      if (!national || awaitingFirstSnapshot || clock.position() >= clock.end) throw err;
       if (!national.restore()) throw err;
       // Keep the national download alive when the next poll sees its restored URL.
       activeDeckKey = `voice:${national.url}`;

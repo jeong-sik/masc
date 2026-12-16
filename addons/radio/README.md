@@ -288,9 +288,13 @@ participating Keepers through Patchbay cables.
   (1 second before speech and 0.9 seconds after). The macOS fallback selects
   an installed voice for the station language, preferring the specified locale.
   For an already tuned listener the receiver keeps the first word, even on a
-  delayed download. Only an immediately preceding voice that the server
-  reports as naturally finished can drain. The next song joins at its current
-  broadcast position. Skip, withdrawal and retuning cancel that handoff.
+  delayed download. The server confirms a completed voice before handoff.
+  When a voice reaches its scheduled end before the station records its
+  completion, a waiting snapshot can identify it in `ending_voice_id`.
+  This lets a listener finish words already audible on that channel. The
+  marker cannot start a download, play a voice or advance to a queued reply.
+  The next song joins at its current broadcast position. Skip, withdrawal
+  and retuning cancel that handoff.
   During a receiver break, repeated continuity updates preserve when the
   listener joined the channel. If the origin still lists a voice that began
   during that gap, a listener already tuned in hears its opening. Speech

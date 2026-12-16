@@ -721,7 +721,7 @@ sequenceDiagram
 |---------|--------|------|
 | `MASC_HOST` | `127.0.0.1` | 바인드 주소 |
 | `--port` / `-p` | `8935` | 리스닝 포트 |
-| `--base-path` | `$MASC_BASE_PATH` or `cwd` | workspace/base 경로. runtime root는 `<base-path>/.masc` |
+| `--base-path` | `.masc/config` 가 있는 지금 폴더, 그다음 기록해 둔 기본값 | workspace/base 경로. runtime root는 `<base-path>/.masc` |
 
 ### 13.2 트랜스포트 설정
 

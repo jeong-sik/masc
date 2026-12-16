@@ -55,7 +55,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | `--port <int>` | MASC server port (`1..65535`; default `8935`, falls back to `MASC_HTTP_PORT` / `MASC_PORT`) |
 | `--host <host>` | MASC server host (default `127.0.0.1`, falls back to `MASC_HOST`) |
 | `--url <http(s)://host[:port]>` | Full server base URL (no path or query) |
-| `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (falls back to `MASC_BASE_PATH`, then cwd) |
+| `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the current directory) |
 | `--workspace <name>` | Workspace display label (defaults to basename of `--base-path`) |
 | `--theme <midnight\|arcade\|paper\|mono\|muted\|muted_warm\|muted_green\|muted_dusk\|muted_graphite\|solarized_dark\|nord\|dracula\|gruvbox_dark\|catppuccin_mocha>` | Color theme preset (default `midnight`) |
 | `--themes-dir <path>` | Directory of `<preset>.toml` palette override files (default `<base-path>/.masc/config/themes`; see [TUI-THEMES.md](TUI-THEMES.md)) |

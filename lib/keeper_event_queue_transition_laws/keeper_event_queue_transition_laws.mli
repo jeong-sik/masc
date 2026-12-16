@@ -1,6 +1,10 @@
 
 val negb : bool -> bool
 
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
 
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
@@ -262,6 +266,25 @@ module Generation :
     ('a1 * 'a2) option) -> 'a3 list -> bool
 
   val retired : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> bool
+
+  val address : bool -> bool -> bool -> bool -> bool
+
+  val retained : ('a1 -> bool) -> 'a1 list -> bool
+
+  val reissue :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 * 'a2) ->
+    ('a1 * 'a2) -> 'a1 list -> bool
+
+  type reception =
+  | Inserted
+  | Attached
+
+  val evidence : reception -> 'a1 -> 'a1 option
+
+  val resume :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> bool) ->
+    reception -> reception -> ('a1 * 'a2) -> ('a1 * 'a2) -> (unit -> 'a1
+    list) -> bool
  end
 
 module Observation :

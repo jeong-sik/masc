@@ -67,7 +67,8 @@ let validate_replacement ~current ~next =
     Option.is_none (Q.fork_completion entry.source)
     || Option.exists (Q.admission_identity_equal entry.source)
          (Hashtbl.find_opt (Lazy.force previous) entry.arrival) in
-  if List.for_all preserves (State.pending_selections next) then Ok ()
+  if Keeper_event_queue_transition_laws.Generation.retained preserves (State.pending_selections next)
+  then Ok ()
   else Error "a fork must enter through exact, one-shot queue admission"
 ;;
 

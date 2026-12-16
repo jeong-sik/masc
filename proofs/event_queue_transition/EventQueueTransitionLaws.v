@@ -1510,6 +1510,105 @@ Theorem retired_iff previous current recorded same_source :
 Proof. unfold retired. rewrite !andb_true_iff. tauto. Qed.
 End Receiving.
 
+(** The enclosing post is the lookup key. An older unrouted wake can
+    omit its inner identifier. A nonempty disagreement is never an
+    omission. The adapter checks the same source at intake and recovery. *)
+Definition address (named agrees omitted routed : bool) :=
+  named && (agrees || (omitted && negb routed)).
+
+Theorem address_iff named agrees omitted routed :
+  address named agrees omitted routed = true <->
+    named = true /\ (agrees = true \/ (omitted = true /\ routed = false)).
+Proof.
+  unfold address. rewrite andb_true_iff, orb_true_iff, andb_true_iff, negb_true_iff.
+  reflexivity.
+Qed.
+
+Theorem renamed named routed :
+  address named false false routed = false.
+Proof. now destruct named. Qed.
+
+(** The queue callback has no disposition receipt. A write on that
+    path must retain every pending schedule arrival. Reconciliation
+    preserves an arrival only for the same immutable entry. *)
+Definition retained {A : Type} (present : A -> bool) (prior : list A) :=
+  forallb present prior.
+
+Theorem retained_iff {A : Type} (present : A -> bool) prior :
+  retained present prior = true <-> forall k, In k prior -> present k = true.
+Proof. apply forallb_forall. Qed.
+
+Theorem removal_refused {A : Type} (present : A -> bool) prior k :
+  In k prior -> present k = false -> retained present prior = false.
+Proof.
+  intros Member Missing. destruct (retained present prior) eqn:Kept; auto.
+  rewrite retained_iff in Kept. specialize (Kept k Member). congruence.
+Qed.
+
+
+(** A failed target commit can leave a stamp. A retry may see
+    unrelated arrivals, but the saved insertion must still follow
+    every earlier local disposition of this same occurrence. *)
+Definition reissue {A T : Type} (earlier : A -> A -> bool) (lt : T -> T -> bool)
+    (saved proposed : A * T) (previous : list A) :=
+  negb (earlier (fst proposed) (fst saved)) &&
+  negb (lt (snd proposed) (snd saved)) &&
+  forallb (fun old => earlier old (fst saved)) previous.
+
+Theorem reissue_iff {A T : Type} (earlier : A -> A -> bool) (lt : T -> T -> bool)
+    r a s b previous :
+  reissue earlier lt (r, a) (s, b) previous = true <->
+    earlier s r = false /\ lt b a = false /\
+    forall old, In old previous -> earlier old r = true.
+Proof.
+  unfold reissue. cbn. rewrite !andb_true_iff, !negb_true_iff, forallb_forall.
+  tauto.
+Qed.
+
+Theorem old_receiver_refused {A T : Type} (earlier : A -> A -> bool) (lt : T -> T -> bool)
+    r a s b previous old :
+  In old previous -> earlier old r = false ->
+  reissue earlier lt (r, a) (s, b) previous = false.
+Proof.
+  intros Member Stale. destruct (reissue earlier lt (r, a) (s, b) previous) eqn:Decision; auto.
+  apply reissue_iff in Decision as [_ [_ Prior]].
+  specialize (Prior old Member). congruence.
+Qed.
+
+
+(** The operation key is shared by insertion and attachment. Even if
+    the projection disappears, recovery must preserve the original
+    action. Only an insertion can witness a return. *)
+Inductive reception := Inserted | Attached.
+
+Definition evidence {A : Type} (kind : reception) (stamp : A) :=
+  match kind with Inserted => Some stamp | Attached => None end.
+
+Definition resume {R T : Type} (earlier : R -> R -> bool) (lt eqb : T -> T -> bool)
+    (old next : reception) (saved proposed : R * T) (previous : unit -> list R) :=
+  match old, next with
+  | Inserted, Inserted => reissue earlier lt saved proposed (previous tt)
+  | Attached, Attached => eqb (snd saved) (snd proposed)
+  | Inserted, Attached | Attached, Inserted => false
+  end.
+
+Theorem preserves_kind {R T : Type} (earlier : R -> R -> bool) (lt eqb : T -> T -> bool)
+    old next saved proposed previous :
+  resume earlier lt eqb old next saved proposed previous = true -> old = next.
+Proof. destruct old, next; cbn; congruence. Qed.
+
+Theorem attach_only {R T : Type} (earlier : R -> R -> bool) (lt eqb : T -> T -> bool)
+    next saved proposed previous :
+  evidence Attached saved = None /\
+  (resume earlier lt eqb Attached next saved proposed previous = true <->
+    next = Attached /\ eqb (snd saved) (snd proposed) = true).
+Proof. destruct next; cbn; intuition discriminate. Qed.
+
+Theorem attach_not_receiving {R T X : Type} (earlier : R -> R -> bool)
+    (stamp : X -> R * T) lower upper live receipts :
+  linked earlier lower upper live (fun x => evidence Attached (stamp x)) receipts = false.
+Proof. apply unbound. intros t r a Member Read. discriminate. Qed.
+
 End Generation.
 
 (** A request can reuse a target observation only when it followed the

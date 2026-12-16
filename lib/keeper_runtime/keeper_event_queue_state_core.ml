@@ -1426,7 +1426,14 @@ let pending_source_left ~operator_operation_id ~source state =
   Option.is_none (prior_disposition_by_operation_id operator_operation_id state)
   && not
        (List.exists
-          (fun entry -> Keeper_event_queue.stimulus_identity_equal source entry.source)
+          (fun entry ->
+             match Keeper_event_queue.scheduled_wake source with
+             | Some _ ->
+               (* A new priority changes the exact selection. The old
+                  turn or withdrawal must see that conflict, not absence. *)
+               String.equal source.post_id entry.source.post_id
+               && Option.is_some (Keeper_event_queue.scheduled_wake entry.source)
+             | None -> Keeper_event_queue.stimulus_identity_equal source entry.source)
           state.pending_entries)
 ;;
 

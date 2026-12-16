@@ -1593,7 +1593,9 @@ let check_schedule_admissions owner state = function
         Posts.empty (State.schedule_occurrences state) in
     let rec check posts = function
       | [] -> Ok ()
-      | occurrence_id :: rest ->
+      | (source : Keeper_event_queue.stimulus) :: rest ->
+        let* () = Keeper_schedule_generation.validate_address source in
+        let occurrence_id = source.post_id in
         let archive () = Keeper_queue_receipt_store.schedule ~base_path ~keeper_name ~occurrence_id in
         let* fresh = Keeper_event_queue_transition_laws.Generation.ordinary
             archive (Posts.mem occurrence_id posts) in
@@ -1605,16 +1607,22 @@ let check_schedule_admissions owner state = function
 
 (* The general update callback may add several entries at once.
    Reconciliation preserves the local arrival of every retained entry. *)
-let added_schedules current next =
+let check_schedule_update owner current next =
   let module Arrivals = Set.Make (Int64) in
-  let held = lazy (List.fold_left
-      (fun seen (entry : State.pending_selection) -> Arrivals.add entry.arrival seen)
-      Arrivals.empty (State.pending_selections current)) in
-  List.filter_map
-    (fun (entry : State.pending_selection) ->
-      if is_scheduled_source entry.source && not (Arrivals.mem entry.arrival (Lazy.force held))
-      then Some entry.source.post_id else None)
-    (State.pending_selections next)
+  let arrivals state = List.fold_left
+      (fun seen (entry : State.pending_selection) ->
+        if is_scheduled_source entry.source then Arrivals.add entry.arrival seen else seen)
+      Arrivals.empty (State.pending_selections state) in
+  let prior = arrivals current in
+  let present = lazy (arrivals next) in
+  if not (Keeper_event_queue_transition_laws.Generation.retained
+            (fun k -> Arrivals.mem k (Lazy.force present)) (Arrivals.elements prior))
+  then Error "removing a scheduled occurrence requires a disposition receipt"
+  else
+    let additions = List.filter_map (fun (entry : State.pending_selection) ->
+        if is_scheduled_source entry.source && not (Arrivals.mem entry.arrival prior)
+        then Some entry.source else None) (State.pending_selections next) in
+    check_schedule_admissions owner current additions
 ;;
 
 let update_checked_for_owner owner ~after_commit f =
@@ -1623,7 +1631,7 @@ let update_checked_for_owner owner ~after_commit f =
     let* pending = f (State.pending state) in
     let* next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state in
     let* () = Keeper_fork_receipt.validate_replacement ~current:state ~next in
-    let+ () = check_schedule_admissions owner state (added_schedules state next) in
+    let+ () = check_schedule_update owner state next in
     next, ())
 ;;
 
@@ -1705,15 +1713,9 @@ let recorded ~owner state source otherwise =
     ~source ~otherwise
 ;;
 
-let insert_ordinary owner state stimulus insert =
-  let open Result.Syntax in
-  let* () =
-    if is_scheduled_source stimulus then
-      check_schedule_admissions owner state [stimulus.post_id]
-    else Ok ()
-  in
-  let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-  next, Enqueued
+let check_ordinary owner state stimulus =
+  if is_scheduled_source stimulus then check_schedule_admissions owner state [stimulus]
+  else Ok ()
 ;;
 
 let enqueue_stimulus_if_absent_result
@@ -1725,6 +1727,7 @@ let enqueue_stimulus_if_absent_result
   let open Result.Syntax in
   let* owner = resolve_owner ~base_path ~keeper_name in
   commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit (fun state ->
+    let* () = Keeper_schedule_generation.validate_address stimulus in
     let identity = if Option.is_some (Keeper_event_queue.fork_completion stimulus)
       then State.Unique_post_id else State.By_event in
     let* plan = State.plan_admission identity stimulus state in
@@ -1733,11 +1736,15 @@ let enqueue_stimulus_if_absent_result
     | Admit insert ->
       let* seen = recorded ~owner state stimulus (fun () -> Ok false) in
       if seen then Ok (state,Already_present)
-      else insert_ordinary owner state stimulus insert)
+      else
+        let* () = check_ordinary owner state stimulus in
+        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        next, Enqueued)
 ;;
 
 let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
   let open Result.Syntax in
+  let* () = Keeper_schedule_generation.validate_address stimulus in
   let* plan = State.plan_admission Unique_post_id stimulus state in
   let present = state, queued Already_present in
   match plan with
@@ -1746,9 +1753,13 @@ let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
     let* delivered = recorded ~owner state stimulus already_delivered in
     if delivered then Ok present
     else
+      (* An alternate owner can commit in [absent] without calling
+         the insertion closure. Validate the schedule before either
+         owner can accept the work. *)
+      let* () = check_ordinary owner state stimulus in
       absent state (fun () ->
-        let+ next, result = insert_ordinary owner state stimulus insert in
-        next, queued result)
+        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        next, queued Enqueued)
 ;;
 
 let enqueue_once_transform ~owner ~already_delivered stimulus =
@@ -2067,11 +2078,12 @@ let admitted_selection_standing_result ~base_path ~keeper_name ~selection =
     standing (schedule_checker owner state) state selection)
 ;;
 
-let ack_selection owner ~selection state =
+let ack_selection ~selection state =
   let open Result.Syntax in
   let* next = State.ack_pending ~selection state in
-  let+ () = schedule_checker owner state selection.source selection.admitted_revision in
-  next, ()
+  if is_scheduled_source selection.source then
+    Error "acknowledging a scheduled occurrence requires a terminal receipt"
+  else Ok (next, ())
 
 let ack_pending_with ~before_write
       ?(after_commit = fun _ -> ())
@@ -2083,7 +2095,7 @@ let ack_pending_with ~before_write
   let open Result.Syntax in
   let* owner = resolve_owner ~base_path ~keeper_name in
   commit_transform_for_owner ~before_snapshot_write:before_write owner ~after_commit
-    (ack_selection owner ~selection)
+    (ack_selection ~selection)
 ;;
 
 let ack_pending_result = ack_pending_with ~before_write:(fun () -> ())
@@ -2102,7 +2114,7 @@ let ack_pending_unless_result ?(after_commit = fun _ -> ()) ~base_path ~keeper_n
     | Error _ as error -> error
     | Ok (Some kept) -> Ok (state, Ack_withheld kept)
     | Ok None ->
-      let+ state, () = ack_selection owner ~selection state in
+      let+ state, () = ack_selection ~selection state in
       state, Ack_committed)
 ;;
 
@@ -2588,7 +2600,7 @@ module For_testing = struct
       match operation with
       | `Read -> Result.map ignore (load_state_unlocked ~sync owner)
       | `Ack selection ->
-        commit_transform_unlocked ~sync ~after_commit owner (ack_selection owner ~selection)
+        commit_transform_unlocked ~sync ~after_commit owner (ack_selection ~selection)
       | `Confirm (selection : State.pending_selection) ->
         commit_transform_unlocked ~sync ~strict_snapshot_durability:true
           ~after_commit ~refresh:after_commit owner

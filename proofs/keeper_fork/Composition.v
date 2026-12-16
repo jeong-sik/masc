@@ -235,5 +235,84 @@ Proof.
   exact (Producer _ _ _ _ _ _ _ _ Delayed Ack).
 Qed.
 
+(** A callback replaces a queue while holding one owner lock. Project
+    fork rows to their arrival and immutable identity, and scheduled
+    rows to arrival numbers. [before] and [after] contain just fork
+    identities. A non-fork row always passes the fork inclusion test.
+    Schedule insertions are checked separately against their archive.
+    This trace covers a visible replacement. The adapter records a
+    removed fork before publishing the new snapshot. *)
+Section Replacement.
+Context {Token Arrival : Type}.
+Variable same_token : Token -> Token -> bool.
+Hypothesis reflects : forall a b, same_token a b = true <-> a = b.
+
+Definition contains t entries := existsb (same_token t) entries.
+
+Lemma contains_iff t entries : contains t entries = true <-> In t entries.
+Proof.
+  unfold contains. rewrite existsb_exists. split.
+  - intros [u [Member Same]]. apply reflects in Same. now subst.
+  - intro Member. exists t. split; [assumption|]. now apply reflects.
+Qed.
+
+Definition replaces (before after : list Token) (prior : list Arrival) still_pending :=
+  Q.Generation.retained (fun t => contains t before) after &&
+  Q.Generation.retained still_pending prior.
+
+Theorem replacement_iff before after prior still_pending :
+  replaces before after prior still_pending = true <->
+  (forall t, In t after -> In t before) /\
+  (forall a, In a prior -> still_pending a = true).
+Proof.
+  unfold replaces. rewrite andb_true_iff, !Q.Generation.retained_iff.
+  split; intros [A B]; split; try assumption; intros t Hin.
+  - apply contains_iff. now apply A.
+  - apply contains_iff. now apply A.
+Qed.
+
+Definition next_position q (present : bool) :=
+  match q with
+  | Enqueued => if present then Enqueued else Consumed
+  | _ => q
+  end.
+
+Definition next_count q (present : bool) m :=
+  match q with Enqueued => if present then m else S m | _ => m end.
+
+Theorem replacement_history q s grant n m t before after prior still_pending :
+  history q s grant n m ->
+  (In t before <-> q = Enqueued) ->
+  replaces before after prior still_pending = true ->
+  let present := contains t after in
+  let q' := next_position q present in
+  (forall a, In a prior -> still_pending a = true) /\
+  (In t after <-> q' = Enqueued) /\
+  history q' s grant n (next_count q present m).
+Proof.
+  intros Trace Before Passed. apply replacement_iff in Passed as [Subset Kept].
+  cbv zeta. split; [exact Kept|].
+  rewrite <- contains_iff. destruct (contains t after) eqn:Present.
+  - pose proof (Subset t (proj1 (contains_iff _ _) Present)) as Old.
+    apply Before in Old; subst q. cbn. split; [split; reflexivity | exact Trace].
+  - destruct q; cbn; split; try (split; discriminate); try assumption.
+    now apply Direct.
+Qed.
+
+Theorem replacement_preserves_answer q s grant n m t before after prior still_pending :
+  history q s grant n m ->
+  (In t before <-> q = Enqueued) ->
+  replaces before after prior still_pending = true ->
+  F.settled s = Some answer /\
+  next_count q (contains t after) m <= n /\ n <= 1 /\
+  (s = F.Joined answer -> n = 1) /\
+  (forall a, In a prior -> still_pending a = true).
+Proof.
+  intros H Member Valid.
+  destruct (replacement_history _ _ _ _ _ _ _ _ _ _ H Member Valid) as [Kept [_ Trace]].
+  pose proof (one_admission_one_consumption _ _ _ _ _ Trace). tauto.
+Qed.
+End Replacement.
+
 End Producer.
 End Handoff.

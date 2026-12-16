@@ -1,6 +1,10 @@
 (** Order a scheduled occurrence's admissions within one Keeper. *)
 type choice = Keep | Replace | Conflict
 
+val validate_address : Keeper_event_queue.stimulus -> (unit, string) result
+(** A scheduled post needs its own occurrence ID. Only an unrouted
+    schedule may omit the nested identifier. *)
+
 val retain :
   base_path:string -> keeper_name:string -> state:Keeper_event_queue_state.t ->
   previous:Keeper_event_queue_state.projected_disposition_witness ->

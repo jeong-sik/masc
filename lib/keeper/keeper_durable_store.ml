@@ -910,11 +910,10 @@ let audit_schedule_occurrences ~base_path ~aliases ~keeper_name report =
     (Ok report) (base_path :: aliases)
 ;;
 
-(* An incoming operation can survive in the snapshot after this Keeper
-   has forwarded the wake again. A missing local receipt is observable
-   only by walking the same generations as the dispatcher. Inspect each
-   represented receiving history once, without checkpointing the queue. *)
-let audit_schedule_returns ~base_path ~keeper_name report =
+(* Index the actual queue rows even if the list of incoming operations
+   is unreadable or missing a projection. A single remaining entry may
+   still disagree with the archived disposition at this Keeper. *)
+let audit_schedule_histories ~base_path ~keeper_name report =
   let module P = Keeper_event_queue_persistence in
   let module State = Keeper_event_queue_state in
   let module Posts = Map.Make (String) in
@@ -922,17 +921,11 @@ let audit_schedule_returns ~base_path ~keeper_name report =
     |> Result.map_error (fun errors ->
       keeper_name ^ ": " ^ String.concat ", " (List.map (fun (e : P.snapshot_read_error) ->
         e.message) errors)) in
-  let index = List.fold_left (fun index (t : State.accepted_transfer) ->
-    if Option.is_some (Keeper_event_queue.scheduled_wake t.source)
-    then Posts.add t.source.post_id [] index else index)
-      Posts.empty (State.accepted_transfer_projections state) in
   let index = List.fold_left (fun index (row : State.schedule_occurrence) ->
-    Posts.update row.occurrence_id (Option.map (List.cons row)) index)
-      index (State.schedule_occurrences state) in
+    Posts.update row.occurrence_id
+      (fun rows -> Some (row :: Option.value ~default:[] rows)) index)
+      Posts.empty (State.schedule_occurrences state) in
   Ok (Posts.fold (fun occurrence_id rows report ->
-    match rows with
-    | [] -> report
-    | _ :: _ ->
       let check =
         let* receipt = Keeper_queue_receipt_store.schedule ~base_path ~keeper_name ~occurrence_id in
         let+ _ = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt in
@@ -957,11 +950,20 @@ let keeper_reaction_ledger_store =
          let* base_path, aliases = Keeper_queue_receipt_store.owner_roots ~base_path in
          let ownership_root = Common.masc_dir_from_base_path ~base_path in
          let* owners = ledger_owners ~ownership_root (base_path :: aliases) in
+         let module P = Keeper_event_queue_persistence in
+         let module Names = Set.Make (String) in
+         let queues = P.discover_keeper_names_with_durable_state ~base_path in
+         let* queue_owners = match queues.read_error with
+           | None -> Ok (Names.of_list queues.keeper_names)
+           | Some detail -> Error detail in
          List.fold_left
            (fun report keeper_name ->
               let* report = report in
               let* report = audit_schedule_occurrences ~base_path ~aliases ~keeper_name report in
-              let* report = audit_schedule_returns ~base_path ~keeper_name report in
+              let* report =
+                if Names.mem keeper_name queue_owners
+                then audit_schedule_histories ~base_path ~keeper_name report
+                else Ok report in
               (* [0.] reads every day partition, as connector attention and
                  owned job completions do. *)
               let* snapshot =

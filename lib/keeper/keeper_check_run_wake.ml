@@ -19,7 +19,8 @@ let verdict_text : Record.verdict -> string = function
   | Passed -> "passed"
   | Failed { steps; progress = First } -> "failed at " ^ steps_text steps
   | Failed { steps; progress = Shrunk } ->
-    Printf.sprintf "failed at %s, fewer steps than before" (steps_text steps)
+    Printf.sprintf "failed at %s, only some of the steps of its last recorded failure"
+      (steps_text steps)
   | Failed { steps; progress = Unread } ->
     Printf.sprintf
       "failed at %s; the record of check runs did not read whole, so masc could not compare that with earlier failures"

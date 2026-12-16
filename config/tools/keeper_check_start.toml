@@ -6,10 +6,11 @@ check's fixed command on the group's checker box. You choose only which check \
 to run and which files it sees; the command and its harness are the group's. \
 The check runs in the background: you are woken with one sentence when it ends, \
 saying whether it passed, which steps failed, or why there is no verdict. Until \
-then the same check of the same paths for the same Task does not start again. A \
-run that fails again is recorded as stopped unless its failed steps are some, \
-and not all, of the steps the last failure had. Read keeper_check_status with \
-the run_id for the details."""
+then the same check of the same paths for the same Task does not start again. \
+When a run fails, its failed steps are compared with those of the last run \
+recorded as failed since the check last passed. Unless they are some, and not \
+all, of those steps, the run is recorded as stopped. Read keeper_check_status \
+with the run_id for the details."""
 defer_loading = true
 
 [[params]]

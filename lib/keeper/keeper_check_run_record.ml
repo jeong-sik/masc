@@ -268,7 +268,7 @@ let stop_of_yojson json =
   | "check" ->
     let* () = exactly [ "text" ] in
     let* text = Json.string_field "text" fields in
-    Ok (By_check text)
+    if String_util.is_blank text then Error "\"text\" is blank" else Ok (By_check text)
   | "not_shrinking" ->
     let* () = exactly [ "previous"; "current" ] in
     let* previous = failed_steps_field "previous" fields in

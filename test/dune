@@ -4399,6 +4399,7 @@
   check_box_fixture
   masc.failure_progress_laws
   masc.patchbay
+  masc.string_util
   eio_main))
 
 (test

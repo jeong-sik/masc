@@ -246,7 +246,12 @@ let test_the_record_reads_back_what_it_wrote () =
     outcomes;
   check string "a run left running"
     "interrupted; awaiting sweep" (run_status again "run-left-running");
-  check int "every row reads" 0 (Record.unreadable_rows again)
+  check int "every row reads" 0 (Record.unreadable_rows again);
+  save path
+    (String_util.replace_substring ~needle:{|"text":"key in page"|} ~by:{|"text":" "|}
+       (read_file path));
+  check int "a stop with a blank reason does not read" 1
+    (Record.unreadable_rows (Record.replay path))
 ;;
 
 (* Each way a run ends reads as one sentence that names the check, the Task
@@ -271,7 +276,7 @@ let test_each_ending_is_one_sentence () =
           { verdict = Failed { steps = failed_at "render" []; progress = Shrunk }
           ; status = Unix.WEXITED 1
           }
-      , "failed at render, fewer steps than before" )
+      , "failed at render, only some of the steps of its last recorded failure" )
     ; ( Judged
           { verdict = Failed { steps = failed_at "render" []; progress = Unread }
           ; status = Unix.WEXITED 1
@@ -527,6 +532,24 @@ let until_file env path =
   until env (fun () -> Sys.file_exists path)
 ;;
 
+(* Another run's end is being written while [f] runs, so nothing else is
+   written to the record. *)
+let while_the_record_is_taken ~sw record f =
+  let writing = "run-being-written" in
+  ok_or_fail
+    (Record.register record ~run_id:(run_id writing) ~started_at:1. (registration ()));
+  let taken, take = Eio.Promise.create () in
+  let let_go, release = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    ok_or_fail
+      (Record.complete record ~run_id:writing (fun (_ : Record.completion option) ->
+         Eio.Promise.resolve take ();
+         Eio.Promise.await let_go;
+         { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Queued })));
+  Eio.Promise.await taken;
+  Fun.protect ~finally:(Eio.Promise.resolve release) f
+;;
+
 let test_a_run_records_its_verdict () =
   with_eio_env
   @@ fun env ->
@@ -595,6 +618,67 @@ let test_the_caller_cancels_its_run () =
      | Stop_requested | Already_ended | Not_callers_run -> "found")
 ;;
 
+(* A cancelled run holds its chain until its end is written: its box may
+   still be running the command. *)
+let test_a_cancelled_run_holds_its_chain () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let base_path, box_root, harness_sha256, service = service_fixture () in
+  let started = Filename.concat base_path "command-started" in
+  let request =
+    request ~harness_sha256
+      [ "sh"; "-c"; Printf.sprintf "touch %s; exec sleep 10" (shell_quote started) ]
+  in
+  let id = start service ~sw request in
+  until_file env started;
+  while_the_record_is_taken ~sw (Service.record service) (fun () ->
+    check bool "the run is asked to stop" true
+      (match Service.cancel service ~run_id:id (Keeper_cancel "keeper-a") with
+       | Stop_requested -> true
+       | Already_ended | Not_callers_run | Unknown_run -> false);
+    until env (fun () -> not (Sys.file_exists (run_folder ~box_root id)));
+    match
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+        Service.start service ~sw request)
+    with
+    | Error (Check_running { run_id; keeper = (_ : string) }) ->
+      check string "the run in the way" id run_id
+    | Error refusal -> fail (Service.start_refusal_to_string refusal)
+    | Ok (_ : Keeper_check_box_run.run_id) -> fail "a second run of the chain started");
+  check string "the record" "cancelled by the keeper; removed" (until_ended env service id)
+;;
+
+(* Two starts of one chain meet while the record is taken: one waits to write
+   its row, and the other is refused. Its turn is then cancelled. No run came
+   of it, so the chain is free. *)
+let test_a_cancelled_start_frees_its_chain () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let _, _, harness_sha256, service = service_fixture () in
+  let request =
+    request ~harness_sha256 [ "sh"; "-c"; "echo '{\"result\":\"passed\"}'" ]
+  in
+  while_the_record_is_taken ~sw (Service.record service) (fun () ->
+    let refused, refuse = Eio.Promise.create () in
+    let start_or_be_refused () =
+      match Service.start service ~sw request with
+      | Error (Check_running { run_id = (_ : string); keeper = (_ : string) }) ->
+        Eio.Promise.resolve refuse ()
+      | Error refusal -> fail (Service.start_refusal_to_string refusal)
+      | Ok (_ : Keeper_check_box_run.run_id) -> fail "the start did not wait for the record"
+    in
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+      Eio.Fiber.first
+        (fun () -> Eio.Fiber.both start_or_be_refused start_or_be_refused)
+        (fun () -> Eio.Promise.await refused)));
+  check string "the next start of the chain runs" "judged passed (exit 0); removed"
+    (until_ended env service (start service ~sw request))
+;;
+
 (* The operator stops a run whichever Keeper started it. *)
 let test_the_operator_cancels_any_run () =
   with_eio_env
@@ -619,8 +703,8 @@ let test_the_operator_cancels_any_run () =
 ;;
 
 (* An operator reads the runs of a group that are running and the last
-   ended run of each check, newest first. Each start, first stop request and
-   written end is announced once. *)
+   ended run of each check, the newest start first whatever the clock said.
+   Each start, first stop request and written end is announced once. *)
 let test_an_operator_reads_a_groups_runs () =
   with_eio_env
   @@ fun env ->
@@ -648,7 +732,7 @@ let test_an_operator_reads_a_groups_runs () =
   let ids ?(checks = [ "page"; "links" ]) () =
     List.map (fun (run : Record.run) -> run.run_id) (Service.group_runs service ~group:"pages" ~checks)
   in
-  check (list string) "the last ended run of each check" [ last_page; links ] (ids ());
+  check (list string) "the last ended run of each check" [ links; last_page ] (ids ());
   check (list string) "a check the group no longer defines" [ last_page ] (ids ~checks:[ "page" ] ());
   let started = Filename.concat base_path "command-started" in
   let live =
@@ -657,7 +741,7 @@ let test_an_operator_reads_a_groups_runs () =
          [ "sh"; "-c"; Printf.sprintf "touch %s; exec sleep 10" (shell_quote started) ])
   in
   check int "a start is announced" 1 (Atomic.get changes);
-  check (list string) "a running run comes first" [ live; last_page; links ] (ids ());
+  check (list string) "a running run comes first" [ live; links; last_page ] (ids ());
   check (list string) "a running run is listed whatever its check is called now" [ live ]
     (ids ~checks:[] ());
   until_file env started;
@@ -839,7 +923,7 @@ let test_a_failure_that_does_not_shrink_stops_the_check () =
   in
   check_queued "the caller's queue" ~base_path "keeper-a"
     [ told first "failed at schema, render"
-    ; told second "failed at render, fewer steps than before"
+    ; told second "failed at render, only some of the steps of its last recorded failure"
     ; told third
         "stopped, because the steps it fails at did not shrink: they were render, and now they are render"
     ]
@@ -1255,6 +1339,10 @@ let () =
       ; ( "service"
         , [ test_case "a run records its verdict" `Quick test_a_run_records_its_verdict
           ; test_case "the caller cancels its run" `Quick test_the_caller_cancels_its_run
+          ; test_case "a cancelled run holds its chain" `Quick
+              test_a_cancelled_run_holds_its_chain
+          ; test_case "a cancelled start frees its chain" `Quick
+              test_a_cancelled_start_frees_its_chain
           ; test_case "the operator cancels any run" `Quick test_the_operator_cancels_any_run
           ; test_case "an operator reads a group's runs" `Quick
               test_an_operator_reads_a_groups_runs

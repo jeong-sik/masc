@@ -287,6 +287,12 @@ let start t ~sw (request : request) =
         Ok ())
   in
   match Record.register t.record ~run_id ~started_at:(Time_compat.now ()) registration with
+  | exception exn ->
+    (* The turn was cancelled while it waited to write, so there is no row and
+       no run. The chain must not stay taken by it. *)
+    let backtrace = Printexc.get_raw_backtrace () in
+    with_held t (fun held -> Hashtbl.remove held id);
+    Printexc.raise_with_backtrace exn backtrace
   | Error detail ->
     with_held t (fun held -> Hashtbl.remove held id);
     Error (Record_unwritten detail)
@@ -351,12 +357,7 @@ let stop_requested t ~run_id =
 ;;
 
 module String_map = Map.Make (String)
-
-let newest_first (a : Record.run) (b : Record.run) =
-  match Float.compare b.started_at a.started_at with
-  | 0 -> String.compare a.run_id b.run_id
-  | order -> order
-;;
+module String_set = Set.Make (String)
 
 let group_runs t ~group ~checks =
   let unwritten =
@@ -373,27 +374,25 @@ let group_runs t ~group ~checks =
     | Running, Some completion -> { run with status = Ended completion }
     | Running, None | Ended _, (Some _ | None) -> run
   in
-  let running, last_ended =
-    List.fold_left
-      (fun (running, last_ended) (run : Record.run) ->
+  (* From the newest start: the first ended run of a check met is its last. *)
+  let (_ : String_set.t), oldest_first =
+    List.fold_right
+      (fun (run : Record.run) (checks_seen, kept) ->
          if not (String.equal run.registration.group group)
-         then running, last_ended
+         then checks_seen, kept
          else (
            let run = as_known run in
+           let check = run.registration.check in
            match run.status with
-           | Running -> run :: running, last_ended
-           | Ended _ when not (List.mem run.registration.check checks) -> running, last_ended
+           | Running -> checks_seen, run :: kept
            | Ended _ ->
-             let later =
-               match String_map.find_opt run.registration.check last_ended with
-               | None -> true
-               | Some kept -> newest_first run kept < 0
-             in
-             running, if later then String_map.add run.registration.check run last_ended else last_ended))
-      ([], String_map.empty)
-      (Record.runs t.record)
+             if List.mem check checks && not (String_set.mem check checks_seen)
+             then String_set.add check checks_seen, run :: kept
+             else checks_seen, kept))
+      (Record.runs_in_start_order t.record)
+      (String_set.empty, [])
   in
-  List.sort newest_first (running @ List.map snd (String_map.bindings last_ended))
+  List.rev oldest_first
 ;;
 
 let sweep_one t (run : Record.run) (interrupted : Record.completion) =

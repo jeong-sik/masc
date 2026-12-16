@@ -121,7 +121,8 @@ val group_runs :
   t -> group:string -> checks:string list -> Keeper_check_run_record.run list
 (** What an operator reads about a group's checks: every running run of the
     group, and for each name in [checks] the run that started last among the
-    group's ended runs of that check. Newest first.
+    group's ended runs of that check. Newest first, in the order the runs were
+    started: a clock set back does not change it.
 
     A run is read as this server knows it. A run whose completion this server
     holds but could not write reads as ended with that completion, though the

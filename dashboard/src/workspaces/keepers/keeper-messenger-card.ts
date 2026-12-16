@@ -5,6 +5,8 @@
  * conversations directly to this Keeper, reusing the shared
  * `KeeperChannelBindingsQuery` resource cache (`useKeeperChannelBindings`) so
  * no duplicate network request is issued when the Keepers workspace is open.
+ *
+ * An Admin also manages the Keeper's own Slack bot here (`KeeperSlackBotSection`).
  */
 
 import type { ReactElement } from 'react'
@@ -25,6 +27,7 @@ import {
   type ChannelConnection,
   type KeeperChannel,
 } from './keeper-channel-bindings'
+import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import './keeper-config-sections.css'
 
 export interface KeeperMessengerCardProps {
@@ -210,6 +213,8 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
                 </a>
               </div>
             `}
+
+            ${canAdmin && html`<${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} />`}
 
             <div className="kp-lifecycle-bar kp-messenger-footer">
               <a className="btn-ghost btn-sm" href=${allConnectorsHref}>

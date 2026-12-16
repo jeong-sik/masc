@@ -88,11 +88,11 @@ class Screen(unittest.TestCase):
         assert member is not None
         scores = " ".join(f"{screen.KO.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
         self.assertEqual(text[2], f"  trpg-brin  HP {screen.health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
-                                  f"  {scores}  ")
+                                  f"  {scores}")
         self.assertIn("      도구: rope", text)
         # The scene being played, the question it asks and the round before it.
         self.assertEqual(text[8:10], ["", "  " + SECOND["narration"]])
-        self.assertIn("  라운드 1  " + wrap(OPENING["narration"], WIDTH - 6)[0], text)
+        self.assertIn(screen.fitting("  라운드 1  ", OPENING["narration"])[0], text)
         self.assertIn("  상황: " + SECOND["situation"], text)
         self.assertIn("  질문: " + SECOND["prompt"], text)
         # The dice of the round, with the table's word for how each went.
@@ -108,7 +108,7 @@ class Screen(unittest.TestCase):
             self.assertIn(expected, text)
             self.assertEqual(next(line for line in shown if line["text"] == expected)["ink"], "green" if roll.success else "red")
         # Nothing is owed and the round is open: no status line, but the seats that still owe one.
-        self.assertEqual(text[-2:], ["── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")), ""])
+        self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
         self.assertIn("  선언을 기다리는 자리: trpg-brin, trpg-kiri", text)
 
     def test_the_screen_says_what_the_table_waits_for(self):
@@ -116,7 +116,8 @@ class Screen(unittest.TestCase):
         flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", (), 1.0)))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
-        self.assertEqual(lines(flow.table())[-1]["text"], "")
+        # An open round with nothing owed says nothing: the closing rule is the last line.
+        self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
         flow.log.append(list(flow.sit("me", "나", SCORES, 3.5)))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 운영자의 답을 기다리는 중")
         # The round is closed with the operator's seat still owing: the screen keeps saying so.
@@ -137,7 +138,7 @@ class Screen(unittest.TestCase):
                 {"question_id": flow.listing()[0]["request_id"] + "intent", "response": {"kind": "skipped"}},
                 {"question_id": flow.listing()[0]["request_id"] + "ability", "response": {"kind": "skipped"}}]}, 6.0)
         # At a table opened with nobody, an answer closes nothing: the round waits to be told.
-        self.assertEqual(lines(flow.table())[-1]["text"], "")
+        self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
         flow.log.append(list(flow.resolve(6.5)))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 다음 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**SECOND, "effects": [], "ended": True}), 7.0)
@@ -164,7 +165,48 @@ class Screen(unittest.TestCase):
         self.assertIn(str(kiri["text"]).split("HP ")[1].split(" ")[0], (screen.EMPTY * 10,))
         text = [str(line["text"]) for line in shown]
         self.assertIn("  선언을 기다리는 자리: brin", text)
-        self.assertEqual(text[-1], "")
+        self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
+
+
+class Edges(unittest.TestCase):
+    """A line is never wider than the screen, whatever it has to hold."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+
+    def test_no_line_runs_off_the_screen_and_nothing_is_lost(self):
+        stout = Abilities(str=10, dex=10, con=18, int=10, wis=10, cha=10)
+        items = ("녹슨 단검", "금화 서른 닢", "밧줄 열 뼘", "기름 등불", "낡은 지도", "동그란 방패")
+        long_name = "trpg-" + "verylongkeepername" * 4
+        party = (*(Member(f"seat-{number}", f"도적{number}", False, stout) for number in range(5)),
+                 Member(long_name, "긴이름", False, stout))
+        flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", party, 1.0)))
+        # Scenes told without a space: one cannot be cut at a word.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "narration": "가" * 200}), 2.0)
+        for member in party:
+            outcome = flow.declare(member.seat, "문을 찬다", Ability.STR, 3.0)
+            assert not isinstance(outcome, Refused), outcome
+            flow.log.append(list(outcome))
+        # A scene told without a space, that hands every seat more than one line holds.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {
+            **OPENING, "narration": "나" * 300, "situation": "다" * 120, "prompt": "라" * 90,
+            "effects": [{"seat": member.seat, "hp_delta": 0, "item": item}
+                        for member, item in zip(party, items, strict=True)]}), 4.0)
+        table = flow.table()
+        self.assertIsNotNone(table)
+        self.assertIsNone(table.stall, table.stall.reason if table.stall else None)
+        shown = [str(line["text"]) for line in lines(table)]
+        # The fullest lines are the rules, which fill the screen exactly.
+        self.assertEqual(max(screen.width(text) for text in shown), WIDTH)
+        compact = "".join(shown).replace(" ", "")
+        for fact in (*items, "다" * 120, "라" * 90, long_name):
+            self.assertIn(fact.replace(" ", ""), compact)
+        # A line that tells what it is counts its own label: the history line is filled to the edge, not past it.
+        history = next(text for text in shown if text.startswith("  라운드 1  "))
+        self.assertEqual((screen.width(history), history), (WIDTH, "  라운드 1  " + "가" * 33))
 
 
 class Rows(unittest.TestCase):

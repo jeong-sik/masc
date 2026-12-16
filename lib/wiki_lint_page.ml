@@ -236,6 +236,25 @@ let finding_view finding =
     { view with page = Some page; missing_revision = Some missing }
 ;;
 
+let orphans_of_findings findings =
+  List.filter_map
+    (function
+      | Wiki_lint.Orphan { page } | Wiki_lint.Orphan_unconfirmed { page } -> Some page
+      | Wiki_lint.Broken_link _
+      | Wiki_lint.Unsupported_link _
+      | Wiki_lint.Broken_media_embed _
+      | Wiki_lint.Broken_wiki_embed _
+      | Wiki_lint.Broken_artifact_embed _
+      | Wiki_lint.Invalid_embed _
+      | Wiki_lint.Unsupported_embed _
+      | Wiki_lint.Missing_sources _
+      | Wiki_lint.Hearsay_only _
+      | Wiki_lint.Unreadable_page _
+      | Wiki_lint.Revision_log_gap _
+      | Wiki_lint.Revision_log_hole _ -> None)
+    findings
+;;
+
 type stored =
   { pages : loaded_page list
   ; log : Wiki_log.t

@@ -15720,7 +15720,16 @@ let wiki_duplicate_title_candidate_typ =
 let wiki_lint_typ =
   Schema.obj "WikiLint"
     ~fields:
-      [ Schema.field "pagesTotal"
+      [ Schema.field "totalFindings"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) -> List.length l.findings)
+      ; Schema.field "orphans"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_lint_page.t) ->
+            Wiki_lint_page.orphans_of_findings l.findings)
+      ; Schema.field "pagesTotal"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (l : Wiki_lint_page.t) -> l.pages_total)
@@ -15843,42 +15852,6 @@ let wiki_unreadable_page_typ =
           ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.reason)
       ]
 
-let wiki_index_lint_typ =
-  Schema.obj "WikiIndexLint"
-    ~fields:
-      [ Schema.field "totalFindings"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.total_findings)
-      ; Schema.field "counts"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null wiki_lint_count_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.counts)
-      ; Schema.field "logHoleSuppressed"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.log_hole_suppressed)
-      ; Schema.field "orphans"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Wiki_index_page.lint) -> l.orphans)
-      ; Schema.field "duplicateTitleCandidates"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null wiki_duplicate_title_candidate_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Wiki_index_page.lint) ->
-            l.duplicate_title_candidates)
-      ; Schema.field "findings"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null wiki_lint_finding_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Wiki_index_page.lint) ->
-            List.map Wiki_lint_page.finding_view l.findings)
-      ]
-
 let wiki_index_typ =
   Schema.obj "WikiIndex"
     ~fields:
@@ -15907,7 +15880,7 @@ let wiki_index_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (i : Wiki_index_page.t) -> i.unreadable_pages)
       ; Schema.field "lint"
-          ~typ:(Schema.non_null wiki_index_lint_typ)
+          ~typ:(Schema.non_null wiki_lint_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (i : Wiki_index_page.t) -> i.lint)
       ]

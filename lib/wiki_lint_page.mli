@@ -52,6 +52,9 @@ val finding_view : Wiki_lint.finding -> finding_view
 (** The fields of a finding that the TUI reads, flat: each is present for the
     kinds that carry it and absent for the others. *)
 
+val orphans_of_findings : Wiki_lint.finding list -> string list
+(** The pages of orphan findings, confirmed or not, in finding order. *)
+
 type stored =
   { pages : Wiki_pages.loaded_page list
   ; log : Wiki_log.t

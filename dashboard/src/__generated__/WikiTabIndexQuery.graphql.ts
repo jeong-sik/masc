@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c98fa525e08e8c74b25092efe0c222d3>>
+ * @generated SignedSource<<b00bd6bf8e1ad6fe0a641ef52bf32a59>>
  * @lightSyntaxTransform
  */
 
@@ -216,7 +216,7 @@ v1 = [
       {
         "alias": null,
         "args": null,
-        "concreteType": "WikiIndexLint",
+        "concreteType": "WikiLint",
         "kind": "LinkedField",
         "name": "lint",
         "plural": false,

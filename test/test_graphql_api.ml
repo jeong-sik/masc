@@ -11405,12 +11405,42 @@ let test_lane_runs_filters_page_and_detail () =
   Alcotest.(check string) "a new request sees the completion" "SUCCEEDED"
     (member "run" fresh |> member "status" |> to_string)
 
+let test_wiki_index_and_lint_share_wiki_lint_type () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let json =
+    exec_ok ~config
+      {|{
+        wikiIndex { lint { __typename totalFindings orphans } }
+        wikiLint { __typename totalFindings orphans }
+        oldIndexLintType: __type(name: "WikiIndexLint") { name }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let data = json |> member "data" in
+  let index_lint = data |> member "wikiIndex" |> member "lint" in
+  let lint = data |> member "wikiLint" in
+  Alcotest.(check string) "index uses the shared WikiLint object" "WikiLint"
+    (index_lint |> member "__typename" |> to_string);
+  Alcotest.(check string) "the root lint uses the same object" "WikiLint"
+    (lint |> member "__typename" |> to_string);
+  Alcotest.(check int) "both reads count the same findings" 0
+    (index_lint |> member "totalFindings" |> to_int);
+  Alcotest.(check int) "root total" 0 (lint |> member "totalFindings" |> to_int);
+  Alcotest.(check (list string)) "index orphans" []
+    (index_lint |> member "orphans" |> to_list |> List.map to_string);
+  Alcotest.(check (list string)) "root orphans" []
+    (lint |> member "orphans" |> to_list |> List.map to_string);
+  Alcotest.(check bool) "the duplicate index lint object is gone" true
+    (data |> member "oldIndexLintType" = `Null)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
     [ ( "schema"
       , [ test_case "sdl matches schema.graphql" `Quick
             test_sdl_matches_schema_file
+        ; test_case "wiki index and lint share WikiLint" `Quick
+            test_wiki_index_and_lint_share_wiki_lint_type
         ; test_case "all enum values are exhaustive uppercase" `Quick
             test_enum_exhaustiveness
         ; test_case "every Node type's global id round-trips" `Quick

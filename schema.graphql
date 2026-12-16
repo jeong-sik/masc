@@ -8629,16 +8629,7 @@ type WikiIndex {
   pagesUnreadable: Int!
   pages: [WikiPageSummary!]!
   unreadablePages: [WikiUnreadablePage!]!
-  lint: WikiIndexLint!
-}
-
-type WikiIndexLint {
-  totalFindings: Int!
-  counts: [WikiLintCount!]!
-  logHoleSuppressed: Boolean!
-  orphans: [String!]!
-  duplicateTitleCandidates: [WikiDuplicateTitleCandidate!]!
-  findings: [WikiLintFinding!]!
+  lint: WikiLint!
 }
 
 enum WikiLinkKind {
@@ -8650,6 +8641,8 @@ enum WikiLinkKind {
 }
 
 type WikiLint {
+  totalFindings: Int!
+  orphans: [String!]!
   pagesTotal: Int!
   pagesUnreadable: Int!
   logHoleSuppressed: Boolean!

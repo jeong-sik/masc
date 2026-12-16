@@ -15,7 +15,6 @@ val parse_gitdir_to_main_root : string -> string option
 val find_git_root : string -> string option
 val normalize_base_path : string -> string
 val running_under_test_executable : unit -> bool
-val cache_resolved_base_path : string -> unit
 val resolve_masc_base_path : string -> string
 val resolve_server_default_base_path : string -> string
 val is_temp_scratch_dir : string -> bool
@@ -29,11 +28,11 @@ val resolved_base_escapes_temp_request : string -> string -> bool
     workspace (2026-08-25 04:38:30Z incident). *)
 type base_path_source =
   | Explicit of string
-      (** A [--base] or [--base-path] value that [MASC_BASE_PATH] must not
-          replace. *)
+      (** A [--base] or [--base-path] value that the adopted workspace must
+          not replace. *)
   | Ambient of string
-      (** A path selected from the process environment or current working
-          directory. *)
+      (** A path the adopted workspace or the recorded default may replace,
+          such as the current working directory. *)
 
 val runtime_base_path : base_path_source -> string
 (** Resolve the workspace path used for runtime state. Linked worktrees share

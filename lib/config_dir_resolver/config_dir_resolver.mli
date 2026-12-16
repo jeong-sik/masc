@@ -1,11 +1,13 @@
 (** Config directory resolution — SSOT for locating MASC config files.
 
-    Resolution order: [MASC_CONFIG_DIR] env > [$MASC_BASE_PATH/.masc/config] >
+    Resolution order: [MASC_CONFIG_DIR] env > [<workspace>/.masc/config] for
+    the adopted workspace ({!Adopted_workspace}), else the recorded default >
     missing. Checked-in repo [config/] may be reported as a bootstrap seed, but
     it is never an active config-root fallback.
 
-    The module caches the result of the first [resolve] call; use [reset] to
-    force re-evaluation (e.g. after env var changes in tests). *)
+    The module caches the result of the first [resolve] call. Adopting another
+    workspace starts a new reading; use [reset] to force re-evaluation after
+    env var changes (e.g. [MASC_CONFIG_DIR] in tests). *)
 
 (** {1 Types} *)
 
@@ -38,7 +40,7 @@ type resolution = {
 type inputs = {
   cwd : string;
   executable_name : string;
-  env_base_path : string option;
+  base_path : string option;
   env_config_dir : string option;
 }
 
@@ -63,7 +65,8 @@ val pin_working_dir : string -> unit
     the pin; an empty [path] clears it. *)
 
 val base_path_or_cwd : unit -> string
-(** [MASC_BASE_PATH] from host config, or {!current_working_dir} when unset. *)
+(** The adopted workspace, else the recorded default ({!Host_config.host}), or
+    {!current_working_dir} when neither gives one. *)
 
 val initial_env_home : string option
 (** Process-start [HOME] snapshot after shared env trimming. [None] when unset
@@ -114,18 +117,19 @@ val base_path_config_root : cwd:string -> string -> string
 val environment_for_workspace :
   cwd:string -> base_path:string -> env:string array -> string array
 (** Environment for a child operating on a workspace whose own configuration
-    was selected by the caller. Replaces inherited [MASC_BASE_PATH] and
-    [MASC_CONFIG_DIR] with the normalized absolute workspace and its config
-    root, retaining all other entries without changing the parent environment.
-    This is an explicit child-launch boundary, not a change to resolver
-    precedence: use it after selecting or validating the local configuration. *)
+    was selected by the caller. Replaces inherited [MASC_CONFIG_DIR] with the
+    workspace's config root, retaining all other entries without changing the
+    parent environment. The environment names no workspace: the caller gives
+    the child [--base-path]. This is an explicit child-launch boundary, not a
+    change to resolver precedence: use it after selecting or validating the
+    local configuration. *)
 
 val resolve_for_base_path : base_path:string -> resolution
 (** Resolve the config root for an explicit workspace [base_path]. Explicit
     [MASC_CONFIG_DIR] overrides are still honored, but
-    ambient [MASC_BASE_PATH] and process cwd do not replace the caller's
+    the adopted workspace and process cwd do not replace the caller's
     workspace. A relative override is anchored to that workspace, matching
-    global resolution when MASC_BASE_PATH is configured. *)
+    global resolution of an adopted workspace. *)
 
 val config_root_path_for_base_path : base_path:string -> string
 (** [config_root_path_for_base_path ~base_path] is the path of
@@ -147,7 +151,7 @@ val keepers_dir_for_base_path : base_path:string -> string
 val prompts_dir_for_base_path : base_path:string -> string
 (** [prompts_dir_for_base_path ~base_path] returns the prompt markdown
     directory for an explicit workspace base path. Unlike {!prompts_dir} it
-    does not consult the process cwd or ambient [MASC_BASE_PATH], so a server
+    does not consult the process cwd or the adopted workspace, so a server
     given its base path gets that workspace's prompts and a test can name the
     workspace it is measuring. *)
 
@@ -269,13 +273,9 @@ val repositories_toml_path : base_path:string -> string
 (** {1 Env introspection}
 
     Sanitized env var readers that strip inherited test values when running
-    under a test executable. [MASC_BASE_PATH] is stripped unconditionally —
-    the only thing an opt-out buys is a test executable writing into a live
-    workspace. Config paths still honour
+    under a test executable. Config paths honour
     [MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE], which decides where settings are
     read from rather than where state is written. *)
-
-val current_env_base_path_opt : unit -> string option
 
 (** [absolute_path path] returns [path] as an absolute path, resolving
     relative [path] against the process cwd via [current_working_dir]. Prefer
@@ -306,17 +306,6 @@ val sanitize_inherited_test_env_opt :
   allow_inherited:bool ->
   initial:string option ->
   current:string option ->
-  string option
-
-(** Base-path-specific test env sanitization. Same captured test values are
-    stripped only when they resolve under the process HOME; temp roots supplied
-    at process start stay usable. *)
-val sanitize_inherited_test_base_path_opt :
-  running_under_test_executable:bool ->
-  allow_inherited:bool ->
-  initial:string option ->
-  current:string option ->
-  home:string option ->
   string option
 
 (** {1 Warnings and logging} *)

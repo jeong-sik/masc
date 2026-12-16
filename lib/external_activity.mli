@@ -90,6 +90,12 @@ val page :
     from a different workspace or a revoked scope cannot select a page.
     Reading a workspace with no traffic does not create the database. *)
 
+val chat_sources :
+  base_path:string -> string list -> ((string * chat_source) list, error) result
+(** The sources kept for these activity ids. The ids must come from a page the
+    reader was allowed to see; this read checks no scope of its own. A row
+    without a source, and a store without the table, have no entry. *)
+
 val latest : base_path:string -> readers:owner list -> (Yojson.Safe.t, error) result
 (** Last receipt for each (service, kind, state) across the authorized
     principals, newest first. Includes separate message, passive observation,

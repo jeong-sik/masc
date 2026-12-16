@@ -711,3 +711,26 @@ let page = page_with_visibility ~webhooks:All
 let from_receipt ~id = read_page ~view:(Linked id)
 let settlements = read_page ~view:Decisions
 let latest ~base_path ~readers = read_page ~view:Latest ~base_path ~readers ~before:None
+
+let chat_sources ~base_path = function
+  | [] -> Ok []
+  | ids ->
+      with_store ~base_path ~write:false ~missing:(Ok []) (fun db ->
+        let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
+          "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_sources'" in
+        match Sqlite3.Data.to_int64 exists with
+        | Some 0L -> Ok []
+        | Some 1L ->
+            let operation = "read chat sources" in
+            statement db ~operation (External_activity_chat_source.select (List.length ids)) (fun st ->
+              let* () = bind db st (List.map text ids) in
+              let rec collect found =
+                match Sql.step st with
+                | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+                | Done -> Ok found
+                | Row ->
+                    match External_activity_chat_source.of_row st with
+                    | Some source -> collect ((Sqlite3.column_text st 0, source) :: found)
+                    | None -> Error (storage_failure ~operation ~detail:"a stored chat source has an unknown shape") in
+              collect [])
+        | Some _ | None -> Error Unavailable)

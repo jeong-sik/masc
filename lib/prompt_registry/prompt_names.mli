@@ -154,6 +154,10 @@ val keeper_tags_group_close : string
 (** The tags wrapping the instructions of the group a keeper belongs to.
     Variable of the opening tag: [group_name]. *)
 
+val keeper_group_checks : string
+(** The line in the group block that names the group's checks and how a
+    member starts one. Variable: [check_names]. *)
+
 val keeper_capability_probe : string
 val lane_cli_probe_librarian_system : string
 val lane_cli_probe_librarian_user : string

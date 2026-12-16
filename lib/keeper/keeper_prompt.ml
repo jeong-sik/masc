@@ -105,16 +105,34 @@ let build_keeper_system_prompt
   in
   (* The group the keeper belongs to. Its instructions are the operator's text
      for every member, so they go between the group tags as written, behind
-     the keeper's own role. A keeper in no group renders nothing, and so does
-     a group whose instructions are blank: the tags alone would tell the
-     keeper nothing to do. *)
+     the keeper's own role. A group that defines checks adds one line naming
+     them, since a member starts a check by its name. A keeper in no group
+     renders nothing, and so does a group with blank instructions and no
+     checks: the tags alone would tell the keeper nothing to do. *)
   let group_block =
     match group with
     | None -> ""
     | Some (group : Keeper_group_config.t) ->
-      (match String.trim group.instructions with
-       | "" -> ""
-       | text ->
+      let checks =
+        match group.checks with
+        | [] -> []
+        | _ :: _ ->
+          let names =
+            List.map
+              (fun (check : Keeper_group_check.t) ->
+                 Patchbay_first_class.slug_to_string check.name)
+              group.checks
+          in
+          [ String.trim
+              (render_instruction Prompt_names.keeper_group_checks
+                 [ "check_names", String_util.escape_xml (String.concat ", " names) ])
+          ]
+      in
+      (match
+         List.filter (fun part -> not (String.equal part "")) (String.trim group.instructions :: checks)
+       with
+       | [] -> ""
+       | parts ->
          String.concat
            ""
            [ "\n"
@@ -122,7 +140,7 @@ let build_keeper_system_prompt
                (render_instruction Prompt_names.keeper_tags_group_open
                   [ "group_name", String_util.escape_xml group.name ])
            ; "\n"
-           ; text
+           ; String.concat "\n" parts
            ; "\n"
            ; String.trim (render_instruction Prompt_names.keeper_tags_group_close [])
            ])

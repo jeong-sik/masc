@@ -10958,3 +10958,72 @@ test("a second outage while loading metadata keeps the previous fallback positio
     assert.deepEqual(r.audio.plays, outcome === "refused" ? [0, 0] : [0, 9], outcome);
   }
 });
+
+test("watching a report retires a paused YouTube iframe and ignores late playback", async t => {
+  const r = viewReceiver(t);
+  const card = track("before", onScreenSong());
+  r.radio.sync(card);
+  await flush();
+  r.playing(2);
+  r.pause();
+  r.radio.suspendForReport();
+  r.playing(3);
+  assert.ok(r.stops.length);
+  assert.notEqual(r.radio.youtubePlayback(), "playing");
+  r.radio.onVisible();
+  const same = { ...card, playing: { ...card.playing, elapsed: 14 } };
+  r.radio.sync(same, 0, { force: true });
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  assert.equal(r.elements.hear.hidden, false);
+  r.radio.unmuteNow();
+  await flush();
+  assert.deepEqual(r.loads, [2, 14]);
+});
+
+test("report return distinguishes a paused Spotify widget from a buffering widget", async t => {
+  for (const paused of [true, false]) {
+    const r = deferredSpotify();
+    t.after(() => r.radio.stop());
+    const card = spotify("A");
+    r.radio.sync(card);
+    await flush();
+    r.activate();
+    await flush();
+    const data = { playingURI: "spotify:track:" + card.playing.track.spotify_id };
+    const start = r.handlers.playback_started;
+    start({ data });
+    r.handlers.playback_update({ data: { ...data, isPaused: paused, isBuffering: !paused } });
+    r.radio.suspendForReport();
+    start({ data });
+    assert.equal(r.events.at(-1)[0], "pause");
+    r.radio.onVisible();
+    r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 11 } });
+    await flush();
+    r.activate();
+    await flush();
+    assert.deepEqual(r.events.filter(([name]) => name === "seek").map(e => e[1]), paused ? [2] : [2, 11]);
+    r.radio.sync({ state: "live", playing: song(4) });
+    await flush();
+    assert.deepEqual(r.audio.plays, [4]);
+  }
+});
+
+test("closing a short report during the same voice rejoins without replaying the opening", async () => {
+  const r = receiver();
+  const now = elapsed => ({ state: "live", playing: voice(14, elapsed) });
+  r.radio.sync(now(0));
+  await flush();
+  r.decodes.shift()(speech(14));
+  await flush();
+  r.advance(3);
+  r.radio.suspendForReport();
+  r.advance(1);
+  r.radio.onVisible();
+  r.radio.sync(now(4));
+  await flush();
+  r.decodes.shift()?.(speech(14));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [0, 4]);
+  r.radio.stop();
+});

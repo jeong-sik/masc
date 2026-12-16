@@ -440,7 +440,7 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 
 1. `radio_newsroom`의 `brief`에서 `excerpt_sources`와 공개 설정을 확인합니다.
    `prepare`에 전체 본문과 함께 아래와 같은 `excerpt`를 넣습니다. 앞뒤까지 각자 말로 요약하세요.
-   시작과 끝, 영상 전체 길이는 밀리초입니다. 끝 시각은 포함하지 않습니다. 영상 전체를 고를 수 없습니다.
+   시작과 끝, 재생 중 확인한 영상 전체 길이는 밀리초 단위로 반올림합니다. 끝 시각은 포함하지 않습니다. 영상 전체를 고를 수 없습니다.
 
 ```json
 {
@@ -453,7 +453,7 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 ```
 
 2. 진행자는 소리만 듣는 청취자도 따라올 수 있게 쓴 원고에 `show.preparation.excerpt.id`를
-   `excerpt_id`로 붙여 `radio_speak(delivery="scripted")`에 보냅니다. 검수자는 알림으로
+   `excerpt_id`로 붙여 `radio_speak(delivery="scripted")`에 보냅니다. 구간을 고른 사람과 진행자 이외의 검수자가 알림으로
    `radio_scripts`를 열어 취재 원문, 별도 출처의 독립성, 맥락, 시간과 이용 허용 여부를 확인합니다.
    승인할 때만 `radio_script_review`에 동일한 `verified_excerpt_id`를 넣습니다.
    메모를 바꾸면 다시 검수합니다. `excerpt`를 빼거나 메모를 철회하면 연결이 사라집니다.

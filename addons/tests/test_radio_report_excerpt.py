@@ -127,6 +127,31 @@ class ReportTests(NewsDeskCase):
         self.assertIsNone(self.store.get_track(REPORT["video_id"]))
         self.assertNotIn(REPORT["video_id"], str(self.voice.calls))
 
+    async def test_producer_cannot_approve_their_own_cut_and_music_research_survives(self):
+        self.enable_listener()
+        music = {"discovery": {"artist": "여울", "title": "다음 마디", "publisher": "발매사",
+                               "url": "https://label.example/record", "fact": "같은 음반의 두 번째 곡",
+                               "reason": "달라진 동선처럼 같은 선율을 다른 악기가 받는다."}}
+        saved = await self.prepare(music_sources=music)
+        self.assertFalse(saved["isError"], saved)
+        excerpt = await self.ready()
+        self.assertEqual(excerpt["prepared_by"], "news-ed")
+        self.assertEqual((await self.brief())["preparation"]["music_research"]["sources"], music)
+        ref = await self.submit(excerpt)
+        event = ref["webhook_event_id"]
+        rejected = await self.worker.call("lane_call", {
+            "caller": {"kind": "keeper", "name": "news-ed"}, "webhook_event_id": event,
+            "tool": "radio_script_review",
+            "arguments": {**ref, "decision": "approve", "verified_excerpt_id": excerpt["id"]},
+        })
+        self.assertTrue(rejected["isError"])
+        self.assertFalse(self.voice.calls)
+        self.assertNotIn("report_excerpt", self.air.public_on_air("main"))
+        approved = await self.editor(ref, decision="approve", verified_excerpt_id=excerpt["id"])
+        self.assertFalse(approved["isError"], approved)
+        await self.air.tick()
+        self.assertNotIn("music_research", self.air.public_on_air("main"))
+
     async def test_a_replacement_even_with_the_same_words_retires_pending_review(self):
         old = await self.ready()
         ref = await self.submit(old)

@@ -87,7 +87,9 @@
         const at = p.getCurrentTime() * 1000;
         const duration = p.getDuration() * 1000;
         if (id && id !== cut.video_id) return close();
-        if (duration && (duration < cut.end_ms || duration <= cut.end_ms - cut.start_ms)) return unavailable(run);
+        // A publisher can trim a video without changing its ID. Verify the
+        // player clock in the same milliseconds as the reviewed recording.
+        if (Math.round(duration) !== cut.duration_ms) return unavailable(run);
         if (at >= cut.end_ms) return close();
         if (!Number.isFinite(at) || at < cut.start_ms) return unavailable(run);
         // PLAYING, BUFFERING and UNSTARTED can alternate without advancing.

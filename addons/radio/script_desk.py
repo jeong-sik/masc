@@ -1511,6 +1511,10 @@ class ScriptDesk:
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
             if verified_excerpt_id != expected:
                 raise ValueError("Confirm the reviewed excerpt ID only when approving its exact script")
+            if expected:
+                excerpt = self.air.briefs.current_excerpt(row["channel"], row["author"], expected, now)
+                if not excerpt or actor == excerpt["prepared_by"]:
+                    raise ValueError("The excerpt needs a reviewer independent of its producer")
             if verdict == Verdict.RESELECT and (
                     not submitted.get("recording") or submitted.get("request_id") or source or reply):
                 raise ValueError("Only a presenter song without a listener request can be reselected")

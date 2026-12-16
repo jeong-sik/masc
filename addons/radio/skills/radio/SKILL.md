@@ -80,7 +80,7 @@ If `standby_unfilled` is true, the first round of relief offers ended without a 
   `excerpt`를 넣을 수 있습니다. 대본과 별도 근거 링크, 게시일, 영상 ID, 앞뒤와 본문 요약,
   시작·끝·전체 길이(밀리초)를 채우세요. 메모를 교체하면서 생략하면 연결이 사라집니다.
 - 진행자는 화면 없이도 이해되는 질문을 쓰고 `radio_speak(delivery="scripted")`의
-  `excerpt_id`에 `show.preparation.excerpt.id`를 넣습니다. 검수자는 `radio_scripts.excerpt`의
+  `excerpt_id`에 `show.preparation.excerpt.id`를 넣습니다. 구간 선정자와 진행자 이외의 검수자는 `radio_scripts.excerpt`의
   대목을 다시 확인한 뒤 승인할 때만 같은 ID를 `verified_excerpt_id`로 보냅니다.
   영상은 선택 사항입니다. 청취자가 봤다고 전제하지 마세요. 패널의 실제 답을 들은 뒤 선곡합니다.
 

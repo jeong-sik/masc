@@ -130,6 +130,7 @@ test("return on a seek outside the cut, a different recording, a hidden page or 
     (r, p) => { p.time = 2; r.tick(17); },
     (r, p) => { p.id = "ZZZZZZZZZZZ"; r.tick(17); },
     (r, p) => { p.duration = 40; r.tick(17); },
+    (r, p) => { p.duration = 60; r.tick(17); },
     r => { r.browser.document.hidden = true; r.browser.document.visibilitychange(); },
     r => { r.browser.offScreen = true; r.browser.resize(); },
     r => r.back.click(),

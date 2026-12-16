@@ -198,16 +198,20 @@
           window.RadioPlayer.suspendForReport();
         },
         resume() {
-          if (!pageSuspended) refreshOnAir();
+          if (pageSuspended) return;
+          window.RadioPlayer.onVisible();
+          refreshOnAir();
         },
       }) : null;
   if (report) window.RadioReport.session = report;
 
+  let reportRequest = 0;
   async function openReport(cue) {
+    const request = ++reportRequest;
     const seq = channelSeq;
     const prior = latestSnapshot;
     await refreshOnAir();
-    if (!report || seq !== channelSeq || pageSuspended) return;
+    if (!report || request !== reportRequest || seq !== channelSeq || pageSuspended) return;
     const current = latestSnapshot?.data.report_excerpt;
     if (prior !== latestSnapshot && current && current.segment_id === cue?.segment_id) report.open(current);
     else $("report-message").textContent = "현재 방송에서 이 구간을 확인할 수 없습니다.";
@@ -312,6 +316,7 @@
   }
 
   function forgetPlayback() {
+    reportRequest += 1;
     report?.close({ rejoin: false });
     if (report) {
       $("open-report").hidden = true;
@@ -1314,6 +1319,7 @@
 
   // Tune In / Stop toggle with live drift compensation
   function toggleListening() {
+    reportRequest += 1;
     if (!window.RadioPlayer) return;
     window.RadioListening?.closePanel();
     const isNowTuned = window.RadioPlayer.toggleTune();
@@ -1743,6 +1749,7 @@
   window.setInterval(updateProgress, 1000);
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
+      reportRequest += 1;
       if (document.visibilityState !== "visible" || pageSuspended || !window.RadioPlayer?.isTuned?.()) return;
       window.RadioPlayer.onVisible?.();
       refreshOnAir();

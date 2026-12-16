@@ -1463,13 +1463,13 @@ returned by YouTube oEmbed. Missing or invalid configuration disables the featur
    one optional `excerpt` with `prepare` and the complete body. Provide `video_id`,
    `published_on` (YYYY-MM-DD), `transcript_url`, `corroboration_url` and three
    short paraphrases (`before`, `passage`, `after`). Specify `start_ms`, `end_ms`
-   and the recording's `duration_ms` as integers. The end is exclusive. Whole
+   and the recording's `duration_ms` as integers. Round the playing video's full duration to milliseconds. The end is exclusive. Whole
    uploads are rejected. The station checks the host and uploader and requires
    a second host. The desk checks editorial independence, content and rights.
 2. The presenter reads `show.preparation.excerpt` and sends its `id` as
    `excerpt_id` with a scripted `radio_speak`. Include the essential facts in
    the introduction for audio listeners. The editor opens `radio_scripts`
-   with the review event, checks the same passage and supplies
+   with the review event, checks the same passage independently of both authors and supplies
    `verified_excerpt_id` on approval. Changes require fresh review. Replacing
    the brief without an excerpt removes the reference, as does withdrawal.
 3. Listener playback is off by default. Opt in before preparing a new

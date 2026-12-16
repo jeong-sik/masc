@@ -136,6 +136,7 @@
   // Only a controller that actually played this selection can hold it.
   // Neither a cold widget nor a pending desktop sync owns a pause.
   let heldWidget = null;
+  let reportPause = null;
   let awaitingWidgetPause = false;
 
   function holdWidget(owner, buffering = false) {
@@ -3337,9 +3338,12 @@
     youtubeLoadedFraction,
     frameVisible,
     suspendForReport() {
-      // A pause in a provider belongs to the listener. Let the next
-      // snapshot either keep that pause or retire it with the song.
-      if (!heldWidget && ytBufferPause?.seq !== seq) window.RadioPlayer.stop({ interrupted: true });
+      // Detach the pause from its player. An old widget can finish
+      // buffering and start itself even after a listener pressed Pause.
+      if (activeSegId && (ytBufferPause?.seq === seq || (heldWidget && !heldWidget.buffering))) {
+        reportPause = { channel: activeChannelId, id: activeSegId };
+      }
+      window.RadioPlayer.stop({ interrupted: true });
     },
     reportLevel() {
       return outputSilent() ? 0 : volume * (mixer?.gain("station") ?? 1);
@@ -3488,6 +3492,7 @@
       ensureAudioContext();
     },
     toggleTune() {
+      reportPause = null;
       tuned = !tuned;
       rememberListening();
       if (tuned) {
@@ -3507,7 +3512,10 @@
       return tuned;
     },
     stop(options) {
-      if (!options?.interrupted) songCut = null;
+      if (!options?.interrupted) {
+        songCut = null;
+        reportPause = null;
+      }
       // Repeated failed polls can retire all media without losing the
       // cursor. A refusal, explicit stop or channel change still clears it.
       let resume = null;
@@ -3560,6 +3568,7 @@
       return muted;
     },
     unmuteNow() {
+      reportPause = null;
       expireOfflineInterval();
       muted = false;
       rememberListening();
@@ -3792,6 +3801,11 @@
         restoredItem = item?.id ?? null;
         awaitingFirstSnapshot = false;
         snapshotBeforeReturn = null;
+      }
+      if (reportPause) {
+        const id = seg?.kind === "track" ? seg.id : !seg && stage && "stage-yt:" + stage.id;
+        if (activeChannelId === reportPause.channel && id === reportPause.id) return requestGesture();
+        reportPause = null;
       }
       const keepDevice = spSoloist?.uncertain && activeChannelId === spSoloist.channel && spSoloist.current();
       const force = !keepDevice && (restartDirect || restartProvider || Boolean(opts && opts.force)

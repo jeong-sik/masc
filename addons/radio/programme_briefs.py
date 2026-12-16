@@ -147,7 +147,8 @@ class ProgrammeBriefs:
         if self.allow_youtube and row["excerpt_json"]:
             excerpt = json.loads(row["excerpt_json"])
             if report_excerpt.available(self.air.config.data_dir, excerpt):
-                note["excerpt"] = {**excerpt, "id": identity("radio-report", slot.key, version, excerpt)}
+                note["excerpt"] = {**excerpt, "prepared_by": row["author"],
+                                   "id": identity("radio-report", slot.key, version, excerpt)}
         return version, note
 
     def current_excerpt(self, channel, host, excerpt_id, now):
@@ -192,10 +193,10 @@ class ProgrammeBriefs:
                   AND seg.status IN ('playing','finished') AND seg.started_at<seg.ends_at
                   AND seg.start_seq>?
                   AND s.channel=seg.channel AND s.author=? AND s.state='queued'
-                  AND v.decision='approve' AND v.reviewer<>s.author
+                  AND v.decision='approve' AND v.reviewer<>s.author AND v.reviewer<>?
                   AND json_extract(v.copy_json,'$.excerpt_id')=?
                 ORDER BY seg.start_seq DESC LIMIT 1""",
-            (ch.id, start, now, int(self.store.get_meta(f"host_lines_through:{ch.id}", "0")), host, excerpt["id"]),
+            (ch.id, start, now, int(self.store.get_meta(f"host_lines_through:{ch.id}", "0")), host, excerpt["prepared_by"], excerpt["id"]),
         ).fetchone()
         if not row:
             return None

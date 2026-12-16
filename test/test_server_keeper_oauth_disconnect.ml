@@ -1617,9 +1617,9 @@ let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
   @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
   let provider = provider_or_fail "slack" in
   seed_attachment base_path provider;
-  let path = binding_path base_path provider in
+  let binding_file = binding_path base_path provider in
   (match
-     Store.save_binding ~path ~issuer:"https://auth.example.com"
+     Store.save_binding ~path:binding_file ~issuer:"https://auth.example.com"
        (Store.Bound_to_registered (registered ~secret:"s3cret" "bound-client"))
    with
    | Ok () -> ()
@@ -1666,7 +1666,7 @@ let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
   let revocation = member "revocation" receipt in
   check string "revocation is not_sent" "not_sent" (member "kind" revocation |> to_string);
   check bool "local binding was still removed" true
-    (Store.load_binding ~path = Ok None)
+    (Store.load_binding ~path:binding_file = Ok None)
 ;;
 
 let () =

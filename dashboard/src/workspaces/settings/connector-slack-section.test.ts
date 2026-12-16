@@ -47,11 +47,8 @@ import {
   SlackPolicyPreview,
 } from './connector-previews'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
-import {
-  isSlackDisabled,
-  SLACK_AGENT_MANIFEST_JSON,
-  SlackConnectorSection,
-} from './connector-slack-section'
+import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
+import { SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
 
 const originalFetch = globalThis.fetch
 
@@ -526,158 +523,7 @@ describe('SlackConnectorSection', () => {
     expect(parsed.oauth_config.scopes.bot).toContain('files:write')
   })
 
-  it('registers a dedicated Slack bot, validates prefixes, clears tokens on switch/submit, and never leaks tokens', async () => {
-    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push({
-        url: String(input),
-        method: init?.method ?? 'GET',
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      return jsonResponse({ channel: 'slack', status: 'connected' }, 200)
-    }) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna', 'sol']}
-          preselectedKeeper="sol"
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
-    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
-    expect(keeperSelect.value).toBe('sol')
-    expect(appInput.type).toBe('password')
-    expect(botInput.type).toBe('password')
-
-    const syntheticAppToken = ['xapp', '1', 'synthetic-secret'].join('-')
-    const syntheticBotToken = ['xoxb', 'synthetic-secret'].join('-')
-
-    // Bad prefix rejected before network call and never echoed.
-    fireEvent.change(appInput, { target: { value: 'invalid-secret-prefix' } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-    const errBanner = await view.findByTestId('slack-app-feedback')
-    expect(errBanner.getAttribute('role')).toBe('alert')
-    expect(errBanner.textContent).not.toContain('invalid-secret-prefix')
-    expect(requests).toHaveLength(0)
-
-    // Switching keeper clears tokens immediately.
-    fireEvent.change(keeperSelect, { target: { value: 'luna' } })
-    expect(appInput.value).toBe('')
-    expect(botInput.value).toBe('')
-
-    // Submitting valid tokens sends POST /api/v1/gate/connector/slack/apps and wipes inputs.
-    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
-    fireEvent.change(appInput, { target: { value: syntheticAppToken } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(requests).toEqual([
-      {
-        url: '/api/v1/gate/connector/slack/apps',
-        method: 'POST',
-        body: {
-          keeper_name: 'sol',
-          app_token: syntheticAppToken,
-          bot_token: syntheticBotToken,
-          unbind_shared: true,
-        },
-      },
-    ])
-    expect(appInput.value).toBe('')
-    expect(botInput.value).toBe('')
-    expect(view.container.textContent).not.toContain(syntheticAppToken)
-    expect(view.container.textContent).not.toContain(syntheticBotToken)
-  })
-
-  it('requires 2-step confirmation before deleting a dedicated app and resolves rows_remain overlaps in 1 click', async () => {
-    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push({
-        url: String(input),
-        method: init?.method ?? 'GET',
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      return jsonResponse({ ok: true }, 200)
-    }) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    // 2-step delete confirmation for sangsu
-    const deleteButtons = view.getAllByTestId('slack-app-delete-btn')
-    fireEvent.click(deleteButtons[0]!)
-    expect(requests).toHaveLength(0)
-
-    fireEvent.click(view.getByTestId('slack-app-delete-cancel'))
-    expect(view.queryByTestId('slack-app-delete-confirm')).toBeNull()
-
-    fireEvent.click(view.getAllByTestId('slack-app-delete-btn')[0]!)
-    fireEvent.click(view.getByTestId('slack-app-delete-confirm'))
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(requests[0]).toEqual({
-      url: '/api/v1/gate/connector/slack/apps',
-      method: 'DELETE',
-      body: { keeper_name: 'sangsu' },
-    })
-
-    // 1-click overlap resolution for luna (rows_remain: 1 channel + 1 DM)
-    requests.length = 0
-    const overlapBtn = view.getByTestId('slack-app-resolve-overlap-btn')
-    expect(overlapBtn.textContent).toBe('겹치는 공용 연결 해제')
-    fireEvent.click(overlapBtn)
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
-    expect(view.getByText('luna의 겹치는 공용 연결 2건을 해제했습니다. 전용 봇의 연결 상태를 다시 확인합니다.')).toBeTruthy()
-    expect(requests).toEqual([
-      {
-        url: '/api/v1/gate/connector/unbind?name=slack',
-        method: 'POST',
-        body: { channel_id: 'C045OPS99', keeper_name: 'luna' },
-      },
-      {
-        url: '/api/v1/gate/connector/unbind?name=slack',
-        method: 'POST',
-        body: { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'luna' },
-      },
-    ])
-  })
-
-  it('tolerates 404 on already-unbound overlap rows, wipes tokens on sub-tab switch, rejects bare prefixes, and hides redundant unbind previousKeeper', async () => {
-    let callIdx = 0
-    const requests: { readonly url: string; readonly body: unknown }[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      callIdx += 1
-      requests.push({
-        url: String(input),
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      // First unbind returns 404 (already unbound); loop MUST continue to the second DM row.
-      if (callIdx === 1) {
-        return jsonResponse({ ok: false, error: 'binding not found' }, 404)
-      }
-      return jsonResponse({ ok: true }, 200)
-    }) as typeof fetch
-
+  it('lists dedicated bots read-only, links each to its Keeper settings, and hides a redundant unbind previousKeeper', () => {
     mockUseConnectorAudit.mockReturnValue({
       status: 'ready',
       entries: [
@@ -693,7 +539,6 @@ describe('SlackConnectorSection', () => {
       error: null,
     })
 
-    const onMutated = vi.fn()
     const view = render(
       html`
         <${SlackConnectorSection}
@@ -701,42 +546,22 @@ describe('SlackConnectorSection', () => {
           canAdmin=${true}
           keeperNames=${['sangsu', 'luna', 'sol']}
           refreshNonce=${0}
-          onMutated=${onMutated}
+          onMutated=${vi.fn()}
         />
       `,
     )
 
-    // 404 tolerance on rows_remain overlap loop
-    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(requests).toHaveLength(2)
-    expect(requests[1]?.body).toEqual({
-      target_kind: 'direct_messages',
-      target_id: 'T0123ABC',
-      keeper_name: 'luna',
-    })
+    // No token field on the dedicated bot tab: the form lives in each Keeper's config tab.
+    expect(view.container.querySelector('input[type="password"]')).toBeNull()
+    expect(
+      view.getAllByTestId('slack-app-keeper-link').map((link) => [link.textContent?.trim(), link.getAttribute('href')]),
+    ).toEqual([
+      ['Keeper 설정에서 관리 →', '#/keepers/sangsu/config?section=slack-bot'],
+      ['Keeper 설정에서 관리 →', '#/keepers/luna/config?section=slack-bot'],
+    ])
+    expect(view.getByTestId('slack-overlap-hint').textContent).toContain('C045OPS99')
 
-    // Bare prefixes (`xapp-` / `xoxb-`) and spaces are rejected without hitting the network.
-    requests.length = 0
-    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
-    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
-    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
-    fireEvent.change(appInput, { target: { value: 'xapp-' } })
-    fireEvent.change(botInput, { target: { value: 'xoxb-valid' } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-    await view.findByTestId('slack-app-feedback')
-    expect(requests).toHaveLength(0)
-
-    // Switching away to Shared tab and back wipes entered raw tokens (secret hygiene).
-    fireEvent.change(appInput, { target: { value: 'xapp-1-secret' } })
-    fireEvent.change(botInput, { target: { value: 'xoxb-secret' } })
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-    fireEvent.click(view.getByTestId('slack-tab-apps'))
-    expect((view.getByTestId('slack-app-token-input') as HTMLInputElement).value).toBe('')
-    expect((view.getByTestId('slack-bot-token-input') as HTMLInputElement).value).toBe('')
-
-    // When live shared bindings are already cleared, rows_remain button offers honest re-apply guidance.
+    // When live shared bindings are already cleared, the hint points to re-applying the tokens in Keeper settings.
     const clearedRow = sampleSlackRow({
       bindings: { kind: 'read', rows: [] },
       directMessages: { workspaceId: 'T0123ABC', rows: { kind: 'read', rows: [] } },
@@ -748,11 +573,11 @@ describe('SlackConnectorSection', () => {
           canAdmin=${true}
           keeperNames=${['sangsu', 'luna', 'sol']}
           refreshNonce=${1}
-          onMutated=${onMutated}
+          onMutated=${vi.fn()}
         />
       `,
     )
-    expect(view.getByTestId('slack-app-resolve-overlap-btn').textContent).toBe('토큰 다시 적용해 지금 시작')
+    expect(view.getByTestId('slack-overlap-hint').textContent).toContain('Keeper 설정에서 토큰을 다시 적용하면')
 
     // Audit row hides redundant `(이전: luna)` when previousKeeper === keeperName.
     fireEvent.click(view.getByTestId('slack-tab-audit'))
@@ -761,7 +586,7 @@ describe('SlackConnectorSection', () => {
     expect(auditRow.textContent).not.toContain('이전: luna')
   })
 
-  it('flags Slack Connected_unavailable as warn and invalidates cache when unmounted during overlap resolution', async () => {
+  it('flags Slack Connected_unavailable as warn', () => {
     const unavailableRow = sampleSlackRow({
       status: 'offline',
       connected: true,
@@ -792,30 +617,6 @@ describe('SlackConnectorSection', () => {
     )
     expect(statusView.getByTestId('slack-status-pill').textContent?.trim()).toBe('확인 필요')
     expect(statusView.getByTestId('slack-status-pill').getAttribute('data-tone')).toBe('warn')
-    statusView.unmount()
-
-    let resolveFirst!: (res: Response) => void
-    globalThis.fetch = vi.fn(
-      () => new Promise<Response>((resolve) => { resolveFirst = resolve }),
-    ) as typeof fetch
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['luna']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
-    view.unmount()
-    await act(async () => {
-      resolveFirst(jsonResponse({ ok: true }, 200))
-    })
-    expect(onMutated).toHaveBeenCalledTimes(1)
   })
 
   it('binds/unbinds shared channels & DMs with directory name lookup and displays audit history', async () => {
@@ -897,10 +698,8 @@ describe('SlackConnectorSection', () => {
     expect(view.queryByTestId('connector-policy-save-btn')).toBeNull()
     expect(view.queryByTestId('slack-disable-btn')).toBeNull()
     expect(view.queryByTestId('slack-enable-btn')).toBeNull()
-    expect(view.queryByTestId('slack-app-upsert-form')).toBeNull()
-    expect(view.queryAllByTestId('slack-app-delete-btn')).toHaveLength(0)
-    expect(view.queryAllByTestId('slack-app-rotate-btn')).toHaveLength(0)
-    expect(view.queryByTestId('slack-app-resolve-overlap-btn')).toBeNull()
+    expect(view.getAllByTestId('slack-dedicated-app-row')).toHaveLength(2)
+    expect(view.queryAllByTestId('slack-app-keeper-link')).toHaveLength(0)
 
     fireEvent.click(view.getByTestId('slack-tab-shared'))
     expect(view.queryByTestId('slack-shared-bind-form')).toBeNull()
@@ -965,7 +764,7 @@ describe('SlackConnectorSection', () => {
     })
   })
 
-  it('shows friendly disabled callout, hides raw disabled error, disables bot submit, and enables Slack in 1 click', async () => {
+  it('shows friendly disabled callout, hides raw disabled error, and enables Slack in 1 click', async () => {
     const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       requests.push({
@@ -1034,15 +833,6 @@ describe('SlackConnectorSection', () => {
     expect(view.queryByTestId('slack-mode-visual')).toBeNull()
     expect(view.getByTestId('slack-mode-desc').textContent).toContain('별도 Slack 앱')
 
-    // Step 3 dedicated bot submit stays disabled with guidance note even when inputs are filled.
-    expect(view.getByTestId('slack-app-disabled-note').textContent).toContain(
-      '위 1단계에서 Slack 커넥터를 먼저 켜면 전용 봇을 바로 등록할 수 있어요.',
-    )
-    fireEvent.change(view.getByTestId('slack-app-keeper-select'), { target: { value: 'alpha' } })
-    fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: ['xapp', '1', 'test'].join('-') } })
-    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: ['xoxb', 'test'].join('-') } })
-    expect((view.getByTestId('slack-app-upsert-submit') as HTMLButtonElement).disabled).toBe(true)
-
     // 1-click enable sends POST /api/v1/gate/connector/slack/enabled with { enabled: true }.
     const enableBtn = view.getByTestId('slack-enable-btn')
     expect(enableBtn.textContent?.trim()).toBe('Slack 커넥터 켜기 (즉시 적용)')
@@ -1073,7 +863,7 @@ describe('SlackConnectorSection', () => {
     expect(view.getByTestId('slack-connector-error').textContent).toContain('invalid [slack] table in runtime.toml')
 
     // Invalid configuration (real server wire shape: enabled=false, config_state=invalid, tokens=false, closed shared row)
-    // shows "설정 오류" + reason, blocks dedicated bot submit, and keeps 1-click enable when enabled=false.
+    // shows "설정 오류" + reason and keeps 1-click enable when enabled=false.
     const invalidReason = 'slack.enabled must be a boolean'
     const invalidConfigRow: GateConnectorRow = {
       ...base,
@@ -1131,8 +921,6 @@ describe('SlackConnectorSection', () => {
     expect(invalidCallout.textContent).toContain('Slack 커넥터 설정 오류')
     expect(invalidCallout.textContent).toContain(invalidReason)
     expect(view.getByTestId('slack-enable-btn').textContent?.trim()).toBe('Slack 커넥터 켜기 (즉시 적용)')
-    expect(view.getByTestId('slack-app-config-invalid-note').textContent).toContain('설정 오류')
-    expect((view.getByTestId('slack-app-upsert-submit') as HTMLButtonElement).disabled).toBe(true)
 
     view.rerender(
       html`
@@ -1344,57 +1132,6 @@ describe('SlackConnectorSection', () => {
     await Promise.resolve()
     expect(onMutated).not.toHaveBeenCalled()
     expect(mockPushShellToast).not.toHaveBeenCalled()
-  })
-
-  it('wipes tokens and unlocks busy state when sessionEpoch changes mid-flight on SlackConnectorSection', async () => {
-    const pending: { resolve?: (res: Response) => void } = {}
-    globalThis.fetch = vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          pending.resolve = resolve
-        }),
-    ) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'sol']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
-    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
-    const syntheticAppToken = ['xapp', '1', 'inflight-epoch'].join('-')
-    const syntheticBotToken = ['xoxb', 'inflight-epoch'].join('-')
-
-    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
-    fireEvent.change(appInput, { target: { value: syntheticAppToken } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
-
-    await waitFor(() => expect(appInput.disabled).toBe(true))
-
-    act(() => {
-      bumpSessionEpoch()
-    })
-
-    await waitFor(() => {
-      expect(appInput.disabled).toBe(false)
-      expect(appInput.value).toBe('')
-      expect(botInput.value).toBe('')
-      expect(keeperSelect.value).toBe('')
-    })
-
-    pending.resolve?.(jsonResponse({ ok: true }, 200))
-    await Promise.resolve()
-    expect(onMutated).not.toHaveBeenCalled()
   })
 
   it('supports manual channel ID fallback and workspace direct_messages bind/unbind on shared tab', async () => {

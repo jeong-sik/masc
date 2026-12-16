@@ -226,6 +226,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "deletePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteKeeperGroup", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "uploadCheckHarness", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "cancelCheckRun", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "setKeeperGroup", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "generateLaneCover", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "changeSharedStorageGrant", Holds Masc_domain.CanAdmin)
@@ -15123,6 +15125,14 @@ let patchbay_query_fields, patchbay_mutation_fields =
       Result.map
         (fun live -> live.workspace_config)
         (authorize_entry ctx ~parent:"Mutation" ~field:"deleteKeeperGroup"))
+    ~authorize_check_harness_upload:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"uploadCheckHarness"))
+    ~authorize_check_run_cancel:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"cancelCheckRun"))
     ~authorize_keeper_group_assign:(fun ctx ->
       Result.map
         (fun live -> live.workspace_config)

@@ -822,10 +822,9 @@ class CodexExplicitRefresh(unittest.TestCase):
         self.assertEqual(rows[0]['supported_reasoning_efforts'], ['low', 'ultra', 'future-effort'])
         self.assertEqual(rows[0]['default_reasoning_effort'], 'future-effort')
         # The workspace decides whether the operator may start Codex on the
-        # account, so the refresh names it and drops the terminal's overrides.
+        # account, so the refresh names it.
         self.assertEqual(run.call_args.args[0], ['/owned/masc', 'runtime-codex-models', '--cli-path', '/owned/codex',
                                                  '--base-path', '/workspace'])
-        self.assertNotIn('MASC_CONFIG_DIR', run.call_args.kwargs['env'])
         self.assertIn('refreshed', origin)
 
     def test_private_inventory_account_reaches_terminal_refresh(self):
@@ -2040,7 +2039,6 @@ base_url = "https://voice.fixture.invalid/v1"
         with self.workspace(voice) as (base, runtime):
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-            env.update(MASC_CONFIG_DIR=str(runtime.parent))
             return subprocess.run([BINARY, 'voice-verify', '--base-path', str(base),
                                    '--json', '--message', 'check'],
                                   capture_output=True, text=True, env=env, check=False)
@@ -2221,80 +2219,7 @@ base_url = "https://voice.fixture.invalid/v1"
             self.assertEqual(runtime.read_bytes(), before)
 
 
-class WorkspaceChildEnvironment(unittest.TestCase):
-    TERMINAL = {'MASC_CONFIG_DIR': '/terminal/config',
-                'PATH': '/usr/bin', 'HOME': '/home/op'}
-
-    def test_the_boundary_removes_the_terminal_workspace_overrides(self):
-        with patch.dict(os.environ, self.TERMINAL, clear=True):
-            env = SETUP.workspace_child_env()
-        self.assertNotIn('MASC_CONFIG_DIR', env)
-        self.assertEqual(env, {'PATH': '/usr/bin', 'HOME': '/home/op'})
-
-    def test_a_workspace_prerequisite_catalog_runs_without_the_overrides(self):
-        catalog = {'schema': 'masc.prerequisite_actions.v1', 'actions': []}
-        completed = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=completed) as run:
-            SETUP.prerequisite_catalog('/bin/masc', 'presentation-tools',
-                                       workspace_args=('--base-path', '/workspace'))
-        env = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_CONFIG_DIR', env)
-        self.assertEqual(env['PATH'], '/usr/bin')
-
-    def test_a_non_workspace_prerequisite_keeps_the_inherited_environment(self):
-        catalog = {'schema': 'masc.prerequisite_actions.v1', 'actions': []}
-        completed = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=completed) as run:
-            SETUP.prerequisite_catalog('/bin/masc', 'pdf-tools')
-        self.assertIsNone(run.call_args.kwargs['env'])
-
-    def test_native_setup_command_strips_only_with_a_workspace(self):
-        rendered = subprocess.CompletedProcess([], 0, '{"toml": "x"}', '')
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=rendered) as run:
-            SETUP.native_setup_command('/bin/masc', 'runtime-setup-render',
-                                       arguments=('--base-path', '/workspace'))
-        env = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_CONFIG_DIR', env)
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=rendered) as run:
-            SETUP.native_setup_command('/bin/masc', 'runtime-setup-render')
-        self.assertIsNone(run.call_args.kwargs['env'])
-
-    def test_imp_github_login_runs_without_the_overrides(self):
-        from types import SimpleNamespace
-        completed = subprocess.CompletedProcess([], 0, '', '')
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=completed) as run:
-            SETUP.connect_imp_github('/bin/masc', '/workspace',
-                                     SimpleNamespace(host_login=None))
-        argv, kwargs = run.call_args.args[0], run.call_args.kwargs
-        self.assertIn('--base-path', argv)
-        self.assertNotIn('MASC_CONFIG_DIR', kwargs['env'])
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=completed) as run, \
-                patch.object(SETUP, 'read_host_github_token', return_value='token'):
-            SETUP.connect_imp_github('/bin/masc', '/workspace',
-                                     SimpleNamespace(host_login='octo'))
-        argv, kwargs = run.call_args.args[0], run.call_args.kwargs
-        self.assertIn('--base-path', argv)
-        self.assertNotIn('MASC_CONFIG_DIR', kwargs['env'])
-
-    def test_onboarding_status_strips_only_with_a_workspace(self):
-        state = {'schema': 'masc.onboarding_status.v1', 'scope': 'configuration_observation',
-                 'opening': 'needs_journey', 'checks': []}
-        completed = subprocess.CompletedProcess([], 0, json.dumps(state), '')
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=completed) as run:
-            SETUP.onboarding_status('/bin/masc', base_path='/workspace')
-        self.assertNotIn('MASC_CONFIG_DIR', run.call_args.kwargs['env'])
-        with patch.dict(os.environ, self.TERMINAL, clear=True), \
-                patch('subprocess.run', return_value=completed) as run:
-            SETUP.onboarding_status('/bin/masc')
-        self.assertIsNone(run.call_args.kwargs['env'])
-
+class NamedRenderValidation(unittest.TestCase):
     def test_named_render_validates_booleans_and_rejects_dual_credentials(self):
         base = named_spec('openai/gpt-5')
         for field, bad_value in [

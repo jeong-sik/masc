@@ -1825,21 +1825,6 @@ class ImpTools(unittest.TestCase):
         # The command's table goes where the wizard's own lines go.
         self.assertIs(run.call_args.kwargs['stdout'], buffer)
 
-    def test_the_check_is_run_in_the_environment_the_server_will_have(self):
-        # `masc setup` gives the server it starts the workspace's own
-        # MASC_CONFIG_DIR. The command resolves its file from it before the
-        # --base-path, so left in, it would make the check read another
-        # runtime.toml than the server does. Keys stay.
-        environment = {'PATH': '/usr/bin', 'MASC_CONFIG_DIR': '/elsewhere/config',
-                       'TAVILY_API_KEY': 'tvly-fixture'}
-        with patch.dict(os.environ, environment, clear=True), \
-                patch.object(SETUP.subprocess, 'run', return_value=completed()) as run, \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.check_web_search('/bin/masc', '/workspace')
-        given = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_CONFIG_DIR', given)
-        self.assertEqual((given['PATH'], given['TAVILY_API_KEY']), ('/usr/bin', 'tvly-fixture'))
-
     def test_an_unmarked_web_search_row_runs_nothing(self):
         # Only the GitHub row is marked, which waits for imp: nothing runs here.
         github_only = lambda title, labels, **kw: [i for i, label in enumerate(labels) if 'GitHub' in label]
@@ -2194,21 +2179,6 @@ class SearchChoices(unittest.TestCase):
         self.assertEqual([row.key for row in confirmed], ['zai'])
         self.assertIn('z.ai was not chosen', printed.getvalue())
         self.assertIn('masc web-search-setup --provider zai --base-path /workspace', printed.getvalue())
-
-    def test_the_writing_commands_run_in_the_environment_the_server_will_have(self):
-        # The same reason as the check's: `masc web-search-setup` resolves
-        # runtime.toml from MASC_CONFIG_DIR ahead of --base-path, so a shell
-        # that exports it would send the choice to another workspace's file.
-        environment = {'PATH': '/usr/bin', 'MASC_CONFIG_DIR': '/elsewhere/config',
-                       SETUP.ZAI_KEY_VARIABLE: self.KEY}
-        with patch.dict(os.environ, environment, clear=True), \
-                patch.object(SETUP.subprocess, 'run', return_value=completed()) as run, \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertTrue(SETUP.run_web_search_setup('/bin/masc', '/workspace', ['--provider', 'zai']))
-        given = run.call_args.kwargs['env']
-        self.assertNotIn('MASC_CONFIG_DIR', given)
-        # The key stays: it is what the command reports as found.
-        self.assertEqual(given[SETUP.ZAI_KEY_VARIABLE], self.KEY)
 
     def test_a_command_that_cannot_start_is_a_refusal_and_not_a_crash(self):
         with patch.object(SETUP.subprocess, 'run', side_effect=OSError('no such file')), \

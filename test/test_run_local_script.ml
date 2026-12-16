@@ -57,7 +57,7 @@ let with_temp_dir prefix f =
   Unix.mkdir dir 0o755;
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
 
-let env_array ~unset_env overrides =
+let env_array overrides =
   let table = Hashtbl.create 64 in
   Unix.environment ()
   |> Array.iter (fun entry ->
@@ -69,7 +69,6 @@ let env_array ~unset_env overrides =
                String.sub entry (idx + 1) (String.length entry - idx - 1)
              in
              Hashtbl.replace table key value);
-  List.iter (fun key -> Hashtbl.remove table key) unset_env;
   List.iter (fun (key, value) -> Hashtbl.replace table key value) overrides;
   Hashtbl.fold
     (fun key value acc -> Printf.sprintf "%s=%s" key value :: acc)
@@ -100,7 +99,7 @@ let dashboard_test_path () =
        []
   |> String.concat ":"
 
-let run_process ?(env = []) ?(unset_env = []) ~cwd prog argv =
+let run_process ?(env = []) ~cwd prog argv =
   let out = Filename.temp_file "run-local-out" ".txt" in
   let err = Filename.temp_file "run-local-err" ".txt" in
   let out_fd = Unix.openfile out [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
@@ -115,7 +114,7 @@ let run_process ?(env = []) ?(unset_env = []) ~cwd prog argv =
       (fun () ->
         Sys.chdir cwd;
         Unix.create_process_env prog argv
-          (env_array ~unset_env env)
+          (env_array env)
           Unix.stdin out_fd err_fd)
   in
   let _, status = Masc_test_deps.waitpid_nointr pid in
@@ -159,7 +158,6 @@ if [ "${1:-}" = "build-commit" ]; then
 fi
 capture="${FAKE_CAPTURE_FILE:?}"
 {
-  printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
 exit 0
@@ -261,7 +259,6 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
       let code, stdout, stderr =
         run_process ~cwd:repo_root script
           ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
-          ~unset_env:[ "MASC_CONFIG_DIR" ]
           [| script; "--target-dir"; target; "--port"; "9955" |]
       in
       if code <> 0 then
@@ -277,8 +274,6 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
            (Filename.concat target_abs ".masc/config/keepers/alpha.toml"));
       check bool "base path passed" true
         (String_util.contains_substring captured ("--base-path=" ^ target_abs));
-      check bool "config dir set" true
-        (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ Filename.concat target_abs ".masc/config"));
       check bool "port passed through" true
         (String_util.contains_substring captured "ARGS=--host=127.0.0.1 --port=9955");
       let private_root = Filename.concat repo_root ".git/masc-run-local-artifacts" in
@@ -322,7 +317,6 @@ let test_bootstrap_keepers_flag_is_opt_in () =
       let script = Filename.concat repo_root "scripts/run-local.sh" in
       let code, stdout, stderr =
         run_process ~cwd:repo_root script
-          ~unset_env:[ "MASC_CONFIG_DIR" ]
           [|
             script;
             "--target-dir";
@@ -613,33 +607,6 @@ let test_existing_target_config_is_not_overwritten () =
       let runtime = read_file (Filename.concat target_config "runtime.toml") in
       check string "target config preserved" "# preserved target runtime.toml\n" runtime)
 
-let test_explicit_config_env_is_preserved_without_bootstrap () =
-  with_temp_dir "run-local-script" (fun dir ->
-      let repo_root = setup_fake_repo dir in
-      let target = Filename.concat dir "target" in
-      let override_root = Filename.concat dir "override-config" in
-      mkdir_p target;
-      mkdir_p override_root;
-      let capture = Filename.concat dir "captured-env.txt" in
-      let script = Filename.concat repo_root "scripts/run-local.sh" in
-      let code, stdout, stderr =
-        run_process ~cwd:repo_root script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_CONFIG_DIR", override_root);
-            ]
-          [| script; "--target-dir"; target; "--port"; "9959" |]
-      in
-      if code <> 0 then
-        failf "run-local with explicit config env failed (%d)\nstdout:\n%s\nstderr:\n%s"
-          code stdout stderr;
-      let captured = read_file capture in
-      check bool "explicit config dir preserved" true
-        (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ override_root));
-      check bool "target config not bootstrapped" false
-        (Sys.file_exists (Filename.concat target ".masc/config/runtime.toml")))
-
 let test_bootstrap_only_materializes_state_without_exec () =
   with_temp_dir "run-local-script" (fun dir ->
       let repo_root = setup_fake_repo dir in
@@ -650,7 +617,6 @@ let test_bootstrap_only_materializes_state_without_exec () =
       let code, stdout, stderr =
         run_process ~cwd:repo_root script
           ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
-          ~unset_env:[ "MASC_CONFIG_DIR" ]
           [|
             script;
             "--target-dir";
@@ -1088,8 +1054,6 @@ let () =
             test_bootstrap_keepers_flag_is_opt_in;
           test_case "existing target config is not overwritten" `Quick
             test_existing_target_config_is_not_overwritten;
-          test_case "explicit config env is preserved without bootstrap" `Quick
-            test_explicit_config_env_is_preserved_without_bootstrap;
           test_case "bootstrap-only materializes state without exec" `Quick
             test_bootstrap_only_materializes_state_without_exec;
           test_case "common binary loses when worktree binary is absent" `Quick

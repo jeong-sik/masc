@@ -131,7 +131,7 @@ def print_verification_next_step(failure):
         print(paint('Next: ', style) + step, file=sys.stderr)
 
 
-def run_with_elapsed(argv, label, env=None):
+def run_with_elapsed(argv, label):
     """Run a child whose work can take a while, showing that it is alive.
 
     Provider checks wait on remote models; without a visible clock a slow or
@@ -140,9 +140,9 @@ def run_with_elapsed(argv, label, env=None):
     # NO_COLOR removes color, not the clock: the line is shown on any terminal
     # that can redraw it, and paint() alone decides on color.
     if not label or not sys.stderr.isatty() or os.environ.get('TERM') == 'dumb':
-        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     started = time.monotonic()
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) as process:
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
         try:
             while True:
                 try:
@@ -162,22 +162,6 @@ def run_with_elapsed(argv, label, env=None):
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
-# `masc setup` gives the server it starts the workspace's own value for this
-# one in place of the terminal's (Config_dir_resolver.environment_for_workspace).
-# Every wizard child given a workspace (--base-path on its argv) runs without
-# it, so it opens the same runtime.toml the server will and not one the
-# terminal's MASC_CONFIG_DIR names (#43144). Stripping (rather than setting
-# the workspace value) is enough because the child always receives --base-path,
-# and it avoids porting the resolver's path normalization into this script.
-# A child without --base-path keeps the inherited environment: its ambient
-# overrides are the operator's, not the wizard's to remove.
-WORKSPACE_OWNED_ENVIRONMENT = ('MASC_CONFIG_DIR',)
-
-
-def workspace_child_env():
-    return {key: value for key, value in os.environ.items() if key not in WORKSPACE_OWNED_ENVIRONMENT}
-
-
 def native_setup_command(binary, command, payload=None, arguments=(), progress=None):
     # The compiled renderer is the only identity authority. This helper handles
     # terminal interaction and private IPC; it never renders or edits TOML.
@@ -189,8 +173,7 @@ def native_setup_command(binary, command, payload=None, arguments=(), progress=N
             path = Path(directory) / 'request.json'
             atomic_write(path, json.dumps(payload, ensure_ascii=False, allow_nan=False).encode(), 0o600)
             argv += ['--spec' if command == 'runtime-setup-render' else '--request', str(path)]
-        child_env = workspace_child_env() if '--base-path' in list(arguments) else None
-        result = run_with_elapsed(argv, progress, env=child_env)
+        result = run_with_elapsed(argv, progress)
     try:
         receipt = json.loads(result.stdout)
     except (TypeError, ValueError):
@@ -925,7 +908,7 @@ def docker_account_action(binary, base_path, port, action):
     # its own typed outcome, never mixed with the child's interactive output.
     result = subprocess.run([str(binary), 'docker-account-access', '--execute', action,
                              '--base-path', str(base_path), '--port', str(port)],
-                            stdout=subprocess.PIPE, text=True, env=workspace_child_env())
+                            stdout=subprocess.PIPE, text=True)
     try:
         receipt = json.loads(result.stdout)
         if (receipt.get('schema') != 'masc.docker_account_action_result.v1'
@@ -1144,8 +1127,7 @@ def decode_searxng_readiness(value):
 
 def prerequisite_catalog(binary, dependency, workspace_args=()):
     result = subprocess.run([str(binary), 'prerequisite-actions', dependency] + list(workspace_args),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            env=workspace_child_env() if workspace_args else None)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         catalog = json.loads(result.stdout)
         if (result.returncode or not isinstance(catalog, dict)
@@ -1214,8 +1196,7 @@ def execute_prerequisite(binary, dependency, action_id, workspace_args=(), base_
     # The selected native action owns commands and privilege boundaries. Child
     # password prompts and vendor output keep the terminal, not a hidden pipe.
     result = subprocess.run([str(binary), 'prerequisite-actions', dependency, '--execute', action_id] + list(workspace_args),
-                            stdout=subprocess.PIPE, text=True,
-                            env=workspace_child_env() if workspace_args else None)
+                            stdout=subprocess.PIPE, text=True)
     try:
         receipt = json.loads(result.stdout)
         if not isinstance(receipt, dict) or receipt.get('schema') != 'masc.prerequisite_action_result.v1':
@@ -1432,8 +1413,7 @@ def refresh_codex_models(binary, source, base_path=None):
     if source.get('account_home'):
         arguments += ['--account-home', source['account_home']]
     result = subprocess.run(arguments,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            env=workspace_child_env() if base_path is not None else None)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode:
         raise SetupError('Codex online model refresh unavailable; using cached or bundled metadata.')
     try:
@@ -1947,8 +1927,7 @@ def workspace_check(binary, base_path):
     base = Path(base_path).expanduser().resolve()
     while True:
         result = subprocess.run([str(binary), 'setup-preflight', '--base-path', str(base)],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                env=workspace_child_env())
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             receipt = json.loads(result.stdout)
         except ValueError:
@@ -1990,8 +1969,7 @@ def onboarding_status(binary, base_path=None):
     argv = [str(binary), 'doctor', '--json']
     if base_path is not None:
         argv += ['--base-path', str(base_path)]
-    response = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              env=workspace_child_env() if base_path is not None else None)
+    response = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         state = json.loads(response.stdout)
     except ValueError:
@@ -2010,8 +1988,7 @@ def open_workspace(binary, base_path, port):
     tui = str(sibling) if os.access(str(sibling), os.X_OK) else shutil.which('masc-tui')
     if not tui:
         raise SetupError('The terminal UI is missing. Reinstall the complete MASC release, then run masc again.')
-    return subprocess.run([tui, '--base-path', str(base_path), '--port', str(port)],
-                         env=workspace_child_env()).returncode
+    return subprocess.run([tui, '--base-path', str(base_path), '--port', str(port)]).returncode
 
 
 def workspace_port(binary, base_path, requested=None, save=False):
@@ -2020,8 +1997,7 @@ def workspace_port(binary, base_path, requested=None, save=False):
         argv += ['--port', str(requested)]
     if save:
         argv += ['--save']
-    response = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              env=workspace_child_env())
+    response = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         observed = json.loads(response.stdout)
         if (response.returncode or observed.get('schema') != 'masc.workspace_connection.v1'
@@ -2055,8 +2031,7 @@ SERVER_OBSERVATION_ANSWER = ('same_workspace',)
 def setup_server_observation(binary, base_path, port):
     """One read of `masc setup-server`. ValueError when the answer is not its document."""
     response = subprocess.run([str(binary), 'setup-server', '--base-path', str(base_path), '--port', str(port)],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              env=workspace_child_env())
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     observed = json.loads(response.stdout)
     if not isinstance(observed, dict):
         raise ValueError('invalid server observation')
@@ -2209,8 +2184,7 @@ def select_setup_server(binary, base_path, port, require_new_owner=False, resume
                 raise SetupError('setup paused; the existing workspace server was preserved')
             result = subprocess.run([str(binary), 'setup-stop-previous-owner', '--base-path', str(base_path),
                                      '--port', str(port), '--expected-version', server_version],
-                                    stdout=subprocess.PIPE, text=True,
-                                    env=workspace_child_env())
+                                    stdout=subprocess.PIPE, text=True)
             try:
                 receipt = json.loads(result.stdout)
                 if not isinstance(receipt, dict):
@@ -2266,8 +2240,7 @@ def sandbox_catalog(binary, base_path, *, backend=None):
     if backend is not None:
         argv.extend(['--backend', backend])
     response = subprocess.run(argv,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              env=workspace_child_env())
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         catalog = json.loads(response.stdout)
     except (TypeError, ValueError):
@@ -2360,8 +2333,7 @@ def local_voices(binary, base):
     """
     # Give the native command the workspace chosen in this setup session.
     result = subprocess.run([str(binary), 'voice-local-setup', '--base-path', base, '--list-voices'],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            env=workspace_child_env())
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode != 0:
         lines = [line for line in (result.stderr or '').splitlines() if line.strip()]
         detail = lines[-1] if lines else 'exit {}'.format(result.returncode)
@@ -2476,7 +2448,7 @@ def ask_local_voice(binary, base, port):
         else:
             print('Listening needs both whisper-cli and a model file. To add listening later, run:\n  '
                   + terminal_text(shlex.join(command + ['--model'])) + ' <file>', file=sys.stderr)
-    result = subprocess.run(command + arguments, stdout=sys.stderr, env=workspace_child_env())
+    result = subprocess.run(command + arguments, stdout=sys.stderr)
     if result.returncode != 0:
         print('Voice settings could not be saved. Retry with:\n  '
               + terminal_text(shlex.join(command + arguments)), file=sys.stderr)
@@ -2867,7 +2839,7 @@ def prepare_browser_lane(binary, base, modes, port=None):
     argv = [str(binary), 'browser-lane-setup']
     for mode in modes:
         argv += ['--mode', mode]
-    env = workspace_child_env()
+    env = dict(os.environ)
     if port is not None:
         env['MASC_HTTP_PORT'] = str(port)
     while True:
@@ -2900,7 +2872,7 @@ def run_web_search_setup(binary, base, options=(), *, port=None):
     server must restart, so only a failure is added to."""
     try:
         return subprocess.run(web_search_argv(binary, base, *options, port=port),
-                              stdout=sys.stderr, env=workspace_child_env()).returncode == 0
+                              stdout=sys.stderr).returncode == 0
     except OSError as error:
         print(terminal_text(str(error)), file=sys.stderr)
         return False
@@ -2926,7 +2898,7 @@ def initialize_searxng_url(binary, base, port=None):
     """Read the address kept or saved by the conditional writer."""
     completed = subprocess.run(web_search_argv(binary, base, '--searxng-url-if-unset',
                                                SEARXNG_PROPOSED_URL, port=port),
-                               stdout=subprocess.PIPE, text=True, env=workspace_child_env())
+                               stdout=subprocess.PIPE, text=True)
     if completed.returncode != 0:
         return None
     try:
@@ -3000,7 +2972,7 @@ def start_searxng(binary, base, port=None):
 
 def check_searxng_connection(binary, base, port):
     completed = subprocess.run(web_search_argv(binary, base, '--check-searxng', port=port),
-                               stdout=subprocess.PIPE, text=True, env=workspace_child_env())
+                               stdout=subprocess.PIPE, text=True)
     if completed.returncode != 0:
         raise SetupError('Could not check the SearXNG address')
     try:
@@ -3084,12 +3056,10 @@ def connect_imp_github(binary, base, row):
     """
     options = ['--keeper', IMP_KEEPER, '--hostname', GITHUB_HOST, '--base-path', str(base)]
     if row.host_login is None:
-        result = subprocess.run([str(binary), 'keeper-github', 'login'] + options, stdout=sys.stderr,
-                                env=workspace_child_env())
+        result = subprocess.run([str(binary), 'keeper-github', 'login'] + options, stdout=sys.stderr)
     else:
         result = subprocess.run([str(binary), 'keeper-github', 'set-token'] + options,
-                                input=read_host_github_token(row.host_login), text=True, stdout=sys.stderr,
-                                env=workspace_child_env())
+                                input=read_host_github_token(row.host_login), text=True, stdout=sys.stderr)
     if result.returncode != 0:
         # The command already said why. GitHub is optional, so this does not end setup.
         print("imp's GitHub login was not saved. Everything else is. Run " + github_command(base, None)
@@ -3234,7 +3204,7 @@ def journey(binary, base_path, port, timeout, resume=False):
     # The workspace was chosen on this screen, so it becomes the default the next
     # bare `masc` finds, including when the operator finishes later.
     if subprocess.run([str(binary), 'init', '--base-path', base, '--record-default'],
-                      stdout=sys.stderr, env=workspace_child_env()).returncode != 0:
+                      stdout=sys.stderr).returncode != 0:
         raise SetupError('Workspace initialization stopped. Existing files were preserved; run masc setup to resume.')
     workspace_port(binary, base, port, save=True)
     print('\n2 · Connect a model\nA subscription or API credit may be required by your provider.', file=sys.stderr)
@@ -3299,8 +3269,7 @@ def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None,
         # Native setup owns staging, image preparation, server/operator login,
         # and imp boot. --no-tui avoids re-entering this interactive journey.
         code = subprocess.run([str(binary), 'setup', '--base-path', base, '--port', str(port),
-                               '--no-tui'] + sandbox_args, stdout=sys.stderr,
-                               env=workspace_child_env()).returncode
+                               '--no-tui'] + sandbox_args, stdout=sys.stderr).returncode
         if code == 0:
             # imp exists now, which the GitHub login needs.
             finish_imp_tools(binary, base, confirmed)

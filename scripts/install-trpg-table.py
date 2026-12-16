@@ -64,15 +64,10 @@ def player_name(value: str) -> str:
     return value
 
 
-def config_dir(base_path: Path, workspace: Path, explicit: Path | None) -> Path:
+def config_dir(workspace: Path, explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit.expanduser().resolve()
-    raw = os.environ.get("MASC_CONFIG_DIR", "").strip()
-    if not raw:
-        return workspace / "config"
-    candidate = Path(raw).expanduser()
-    base = base_path.expanduser().resolve()
-    return candidate if candidate.is_absolute() else base / candidate
+    return workspace / "config"
 
 
 def find_declaration(directory: Path) -> tuple[Path, str, dict[str, object]] | None:
@@ -177,7 +172,7 @@ def write_atomic(target: Path, content: str) -> bool:
 
 def keeper_create(base_path: Path, config_from_flag: bool) -> str:
     """How to declare a player. The command goes through the running server, which reads the
-    workspace's config dir or MASC_CONFIG_DIR and never this script's --config-dir."""
+    workspace's config dir and never this script's --config-dir."""
     if config_from_flag:
         return KEEPER_CREATE_OTHER_CONFIG_DIR
     # A path through a symlink followed by ".." must reach the same workspace as install().
@@ -196,7 +191,7 @@ def install(args: argparse.Namespace, addons: Path) -> int:
     workspace = (args.base_path.expanduser() / ".masc").resolve()
     if not workspace.is_dir():
         raise ValueError(f"No MASC workspace at {workspace}")
-    config = config_dir(args.base_path, workspace, args.config_dir)
+    config = config_dir(workspace, args.config_dir)
     directory, patch_path = config / "lane-addons", config / "patches" / f"{INSTALLATION}.toml"
     packages = workspace / "packages" / INSTALLATION
     existing = find_declaration(directory)

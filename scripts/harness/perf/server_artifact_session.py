@@ -75,7 +75,6 @@ def run(args):
             # base path: give it a config home of its own instead of the
             # caller's HOME.
             env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8",
-                   "MASC_CONFIG_DIR": str(config),
                    "XDG_CONFIG_HOME": str(Path(config_home).resolve()),
                    "MASC_CONFIG_BOOTSTRAP": "skip", "MASC_KEEPER_AUTONOMOUS_ENABLED": "false"}
             write_json(out / "identity.json", {

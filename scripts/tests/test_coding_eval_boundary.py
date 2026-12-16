@@ -727,7 +727,7 @@ if [ "$1" = login ]; then
   exit 0
 fi
 [ "$1" = --port ] && [ "$3" = --base-path ] && [ "$#" = 4 ] || exit 2
-printf '%s\\n' "$0" "$@" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
+printf '%s\\n' "$0" "$@" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
   "${MCP_TOKEN-unset}" "${SLACK_BOT_TOKEN-unset}" "${OLLAMA_CLOUD_API_KEY-unset}" > "$4/launched"
 exec sleep 15
 ''')
@@ -764,8 +764,7 @@ printf '%s' "$PORT"
             self.assertEqual(result.returncode, 0, result.stderr)
             launched = (root / "target/launched").read_text().splitlines()
             self.assertEqual(launched, [str(server), "--port", result.stdout, "--base-path",
-                             str(root / "target"), str(root / "config"),
-                             "0", "unset", "unset", "unset"])
+                             str(root / "target"), "0", "unset", "unset", "unset"])
 
     def test_build_directory_and_frozen_binaries_share_one_owner(self):
         for relative in (False, True):
@@ -834,16 +833,16 @@ prepare_live_environment
             with self.subTest(case_ids=case_ids), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 server = root / "server"
-                server.write_text('#!/bin/sh\nprintf \'%s %s\\n\' "$MASC_CONFIG_DIR" "$*" >> "$MASC_CALLS"\n')
+                server.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$MASC_CALLS"\n')
                 server.chmod(0o755)
                 script = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:test --out "$2/out" ${3:+--case-ids "$3"}
 SERVER_EXE="$2/server"; CLI_EXE=/bin/sh
 docker() { printf '%s\\n' sha256:fixture; }
 export MASC_CALLS="$2/calls"
 prepare_live_environment
-printf '%s config set --base-path %s transport.https_port=0\\n' "$CONFIG_DIR" "$TARGET_DIR" > "$2/expected-https"
-printf '%s config set --base-path %s memory_os.recall=true memory_os.librarian=false\\n' \\
-  "$CONFIG_DIR" "$TARGET_DIR" > "$2/expected"
+printf 'config set --base-path %s transport.https_port=0\\n' "$TARGET_DIR" > "$2/expected-https"
+printf 'config set --base-path %s memory_os.recall=true memory_os.librarian=false\\n' \\
+  "$TARGET_DIR" > "$2/expected"
 '''
                 result = subprocess.run(["bash", "-c", script, "fixture", str(ROOT), str(root), case_ids],
                                         cwd=root, capture_output=True, text=True)

@@ -754,16 +754,8 @@ def _render_manifest(
     return "\n".join(lines) + "\n" + extra_outputs
 
 
-def _resolve_config_dir(base_path: Path, workspace: Path, explicit: Path | None) -> Path:
-    if explicit is not None:
-        raw = explicit.expanduser()
-    else:
-        env_val = os.environ.get("MASC_CONFIG_DIR", "").strip()
-        if env_val:
-            env_path = Path(env_val).expanduser()
-            raw = env_path if env_path.is_absolute() else (base_path / env_path)
-        else:
-            raw = workspace / "config"
+def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
+    raw = explicit.expanduser() if explicit is not None else workspace / "config"
     if raw.is_symlink():
         raise ValueError("config directory must not be a symlink")
     if raw.exists():
@@ -859,7 +851,7 @@ def install_radio(args) -> dict:
 
     base_path = Path(args.base_path).resolve(strict=True)
     workspace = workspace_root(base_path)
-    config_dir = _resolve_config_dir(base_path, workspace, args.config_dir)
+    config_dir = _resolve_config_dir(workspace, args.config_dir)
 
     station_toml_path = (data_dir / "station.toml") if data_dir is not None else None
     station = StationConfig.load(station_toml_path)

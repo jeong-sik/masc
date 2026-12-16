@@ -9,8 +9,6 @@ cd "${repo_root}"
 if [ -z "${CI_TEST_LOG_FILE:-}" ]; then
   CI_TEST_LOG_FILE=$(mktemp "${TMPDIR:-/tmp}/masc-targeted-tests.XXXXXX")
 fi
-# Deployment-local roots must not override a suite's declared fixture roots.
-unset MASC_CONFIG_DIR
 log() { printf '%s\n' "$*" | tee -a "${CI_TEST_LOG_FILE}"; }
 DUNE_SOURCEROOT="${repo_root}"
 export DUNE_SOURCEROOT

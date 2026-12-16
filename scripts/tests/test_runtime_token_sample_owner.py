@@ -104,7 +104,6 @@ class WorkspaceSampling(unittest.TestCase):
                 port = free.getsockname()[1]
             origin = f"http://127.0.0.1:{port}"
             env = {"HOME": str(home), "PATH": os.defpath, "TMPDIR": str(home),
-                   "MASC_CONFIG_DIR": str(config),
                    "MASC_CONFIG_BOOTSTRAP": "skip", "MASC_KEEPER_AUTONOMOUS_ENABLED": "0",
                    "MASC_OTEL_ENABLED": "0"}
             common = ["--port", str(port), "--base-path", str(base)]

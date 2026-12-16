@@ -232,7 +232,7 @@ freeze_executables() {
 # invocation's config copy before experiment_inputs freezes it.
 declare_context_recovery_memory() {
   context_recovery_cases_selected || return 0
-  if ! MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
+  if ! "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
     memory_os.recall=true memory_os.librarian=false >/dev/null; then
     echo "coding eval failed: could not set [memory_os] recall and librarian in ${CONFIG_DIR}/runtime.toml" >&2
     exit 1
@@ -243,7 +243,7 @@ declare_context_recovery_memory() {
 # already holds. The server reads that port from runtime.toml only, so the
 # isolated server turns its TLS listener off in this copy.
 turn_off_https_listener() {
-  if ! MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
+  if ! "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
     transport.https_port=0 >/dev/null; then
     echo "coding eval failed: could not set [transport] https_port in ${CONFIG_DIR}/runtime.toml" >&2
     exit 1
@@ -335,7 +335,6 @@ start_live_server() {
   # and may replace that binary after the experiment inputs have been frozen.
   SERVER_PID="$(
     unset OLLAMA_CLOUD_API_KEY
-    export MASC_CONFIG_DIR="${CONFIG_DIR}"
     export MASC_HARNESS_KEEPER_AUTONOMOUS_ENABLED=0
     harness_start_server "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}" "${SERVER_LOG}"
   )" || return 1
@@ -347,7 +346,7 @@ start_live_server() {
   fi
 
   local session_file
-  if ! session_file="$(MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" login --base-path "${TARGET_DIR}" \
+  if ! session_file="$("${SERVER_EXE}" login --base-path "${TARGET_DIR}" \
         --port "${PORT}" --json | jq -er '.session_file | strings | select(length > 0)')"; then
     echo "coding eval failed: could not sign in to the workspace server" >&2
     return 1

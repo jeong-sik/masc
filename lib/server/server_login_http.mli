@@ -104,6 +104,17 @@ val cookie_transport_of_authority
   :  Server_request_authority.authority
   -> Authz_browser_request.cookie_transport_status
 
+(** The position of the observer stream a request may open, which a signed-in
+    who-am-I answer carries for the dashboard's first stream
+    ({!Server_account_dashboard_bridge.observer_cursor}). [None] when the
+    request may not open that stream, or there is none. *)
+type observer_position =
+  Authz_zone.trusted
+  -> now_ms:int
+  -> request_authority:Server_request_authority.authority
+  -> Httpun.Request.t
+  -> Sse_wire.observer_cursor option
+
 (** The pages and the routes of a person (plan, preview scope P3, and
     S1a-3b), on top of {!add_routes}:
     - [GET /], [GET /accounts/invite] and [GET /auth/local], the pages of
@@ -171,11 +182,14 @@ val cookie_transport_of_authority
 
     The account server ({!Server_accounts}) and the preview command
     register them. [env] is the environment of the process, from which a
-    turn starts the client. *)
+    turn starts the client. A signed-in who-am-I answer carries the
+    position [observer_cursor] gives for its request, in the headers of
+    {!Sse_wire.observer_cursor_headers}. *)
 val add_person_routes
   :  Login_routes.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
+  -> observer_cursor:observer_position
   -> Http_server_eio.Router.t
   -> Http_server_eio.Router.t
 

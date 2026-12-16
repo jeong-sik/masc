@@ -15,6 +15,7 @@ import { batch, signal, type ReadonlySignal } from '@preact/signals-react'
 import {
   authSession,
   canAccessMemberWorkspace,
+  consumeBootstrapObserverCursor,
   currentSessionEpoch,
   isEpochCurrent,
   resolveWorkspaceUrl,
@@ -23,7 +24,12 @@ import {
 } from './auth'
 import { transientReadStatus } from '../lib/http-read'
 import { isSseResponse, readSse, scheduleSseRetry } from '../lib/sse-reader'
-import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout, readObserverHandshake } from '../lib/observer-protocol'
+import {
+  OBSERVER_INSTANCE_HEADER,
+  OBSERVER_LAST_EVENT_ID_HEADER,
+  readObserverIdleTimeout,
+  readObserverHandshake,
+} from '../lib/observer-protocol'
 import { resourceCache } from './resource-cache'
 
 export type ViewProvenance = 'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'
@@ -448,12 +454,22 @@ export async function startObserverStream(
   })
 
   const headers: Record<string, string> = { ...endpoint.headers }
+  // The first stream of an epoch continues from the position the sign-in
+  // answer carried. The epoch's views read after that answer, so the replay
+  // holds every change their reads could miss and they keep what they read.
+  // Without it the stream starts fresh and every view reads again. A live
+  // cursor is newer and wins.
+  const bootCursor = consumeBootstrapObserverCursor(startEpoch)
+  if (bootCursor !== null && lastEventIdSignal.peek() === null && cursorInstance === null) {
+    cursorInstance = bootCursor.instance
+    lastEventIdSignal.value = bootCursor.id
+  }
   const resumeId = lastEventIdSignal.peek()
   const cursor = resumeId && /^\d+$/.test(resumeId) && cursorInstance
     ? { id: resumeId, instance: cursorInstance } : null
   if (cursor) {
     headers[OBSERVER_INSTANCE_HEADER] = cursor.instance
-    headers['Last-Event-ID'] = cursor.id
+    headers[OBSERVER_LAST_EVENT_ID_HEADER] = cursor.id
   }
 
   let shouldReconnect = false
@@ -491,8 +507,8 @@ export async function startObserverStream(
         const resetCursor = handshake.replay === 'reset-cursor-ahead' || handshake.replay === 'reset-instance-changed'
         // A view that read before this stream went live may have missed a
         // change, unless the server resumed the stream from our cursor with
-        // nothing lost. A fresh stream (the first one, or the first after a
-        // session change) starts after the views that mounted with it read.
+        // nothing lost. A stream that started without a position starts
+        // after the views that mounted with it read.
         const readersMayBeBehind =
           handshake.replay !== 'resumed'
           || provenanceSignal.peek() === 'STREAM_GAP' || reconnectAttempt > 0

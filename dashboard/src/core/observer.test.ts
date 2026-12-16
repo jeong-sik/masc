@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals-react'
 import { observerHeaders } from '../../fixtures/observer/headers'
 import { ok } from '../lib/result'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from './auth'
+import { authSession, bootstrapAuthSession, bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import {
   extractObserverTopics,
   observerLastEventId,
@@ -604,5 +604,67 @@ describe('core/observer Lane Add-on dataset invalidation (#56892)', () => {
     resourceCache.invalidateTopics(extractObserverTopics(frame))
     await read()
     expect(loader).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('core/observer first stream after sign-in', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+    resourceCache.clearAll()
+    setVisibility('visible')
+  })
+
+  afterEach(() => {
+    resetObserverStateForTests()
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    vi.restoreAllMocks()
+  })
+
+  it('continues from the position the sign-in answer carried and keeps what views read after it', async () => {
+    const json = (body: unknown, headers: Record<string, string> = {}) =>
+      new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json', ...headers } })
+    const signIn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/health') return json({ account_mode: 'Multi_account' })
+      if (url === '/auth/session') return json({ user_id: 'usr-boot', csrf_token: 'csrf-boot' })
+      if (url === '/api/v1/auth/whoami') {
+        return json(
+          { principal: { kind: 'human', id: 'usr-boot' }, role: 'admin' },
+          { 'x-masc-sse-instance-id': 'boot-observer', 'last-event-id': '41' },
+        )
+      }
+      throw new Error(`unexpected url: ${url}`)
+    })
+    expect(await bootstrapAuthSession({ fetchImpl: signIn as unknown as typeof fetch }))
+      .toMatchObject({ kind: 'signed_in' })
+    // A view reads once the session is committed, before the stream answers.
+    const load = vi.fn(async () => ok('read'))
+    await resourceCache.fetch('boot-read', load, { topics: ['schedules'], reason: 'mount' })
+    const invalidateAll = vi.spyOn(resourceCache, 'invalidateAll')
+    const sent: Record<string, string>[] = []
+    const stream = new ReadableStream<Uint8Array>({ start() {} })
+    const running = startObserverStream({
+      fetchImpl: async (_input, init) => {
+        sent.push({ ...(init?.headers as Record<string, string>) })
+        return new Response(stream, {
+          headers: { ...observerHeaders, 'x-masc-sse-instance-id': 'boot-observer', 'x-masc-sse-replay': 'resumed' },
+        })
+      },
+      autoReconnect: false,
+    })
+    try {
+      await flushMicrotasks()
+      expect(sent).toEqual([
+        expect.objectContaining({ 'x-masc-sse-instance-id': 'boot-observer', 'last-event-id': '41' }),
+      ])
+      expect(invalidateAll).not.toHaveBeenCalled()
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(viewProvenance.value).toBe('LIVE SSE')
+    } finally {
+      stopObserverStream()
+      await running
+    }
   })
 })

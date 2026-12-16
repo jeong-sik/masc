@@ -223,6 +223,9 @@ let exchange router ~meth ~path ~headers ~body =
 type browser = { mutable cookies : (string * string) list }
 
 let fresh_browser () = { cookies = [] }
+
+(* The person routes outside the account server have no observer stream. *)
+let no_observer_position _ ~now_ms:_ ~request_authority:_ _ = None
 let all name reply = List.filter_map (fun (key, value) -> if String.equal key name then Some value else None) reply.headers
 
 let one name reply =
@@ -913,7 +916,8 @@ disable-parallel-tool-use = true
 
 [claude_code.claude-thinking-policy]
 |});
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins" 200
@@ -998,7 +1002,8 @@ let spoil_receipt login_id =
 
 let the_preview_follows_a_login () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     let home = send admin router ~meth:"GET" ~path:"/" in
     Alcotest.(check int) "the home page" 200 home.status;
@@ -1069,6 +1074,7 @@ let the_preview_follows_a_login () =
          { t.routes with Login_routes.github = None }
          ~env:t.env
          ~base_path:t.base
+         ~observer_cursor:no_observer_position
          (Http.Router.create ())
      in
      List.iter
@@ -1430,7 +1436,8 @@ let the_preview_follows_a_login () =
    so a PAT issues no other PAT. *)
 let a_pat_acts_until_it_is_revoked () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins"
@@ -1533,7 +1540,8 @@ let call_whoami ?(arguments = `Assoc []) ~id () =
 
 let a_person_calls_mcp () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins"
@@ -1749,7 +1757,8 @@ let route_error ~code text =
 
 let a_person_keeps_keepers_over_mcp () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins"
@@ -2107,7 +2116,8 @@ let told (reply : reply) =
    log is tested in test_server_key_account_purge. *)
 let a_person_removes_a_key_account () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins"
@@ -2180,7 +2190,8 @@ let a_person_removes_a_key_account () =
 let a_person_registers_a_key () =
   with_installation (fun t ->
     declare_providers t;
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins"
@@ -2360,7 +2371,8 @@ streaming = true
 
 [custom_http.custom-notools]
 |});
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
       "the Admin joins"
@@ -2513,7 +2525,8 @@ streaming = true
    keeps its cookie for when the files are read again. *)
 let a_stopped_zone_answers_no_person () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     let back = sign_in t admin ~user_id:583231 ~fields:[ "invite", admin_token; "return_to", "/" ] in
     Alcotest.(check int) ("signed in: " ^ back.body) 200 back.status;
@@ -2952,6 +2965,9 @@ let with_unified_router ~t ~sw ?state f =
                   ~login:t.routes)
           |> Server_login_http.add_routes t.routes
           |> Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+               ~observer_cursor:
+                 (Server_account_dashboard_bridge.observer_cursor
+                    ~engine_state:(fun () -> state))
           |> Server_account_dashboard_bridge.add_routes
                ~sw
                ~clock:(Eio.Stdenv.clock t.env)
@@ -4096,6 +4112,101 @@ let account_observer_retires_with_workspace () =
       await_close close_changed))
 ;;
 
+(* The dashboard resumes its first observer stream from the position a
+   signed-in who-am-I answer carries. A change published between that answer
+   and the stream reaches the stream as a replay, so the reads the dashboard
+   sends after the answer need not run again. *)
+let whoami_carries_the_observer_position () =
+  with_installation (fun t ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      let clock = Eio.Stdenv.clock t.env in
+      let engine_state () = Some state in
+      let router =
+        t.router
+        |> Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+             ~observer_cursor:(Server_account_dashboard_bridge.observer_cursor ~engine_state)
+        |> Server_account_dashboard_bridge.add_routes ~sw ~clock ~login:t.routes ~engine_state
+      in
+      let header name (reply : reply) = List.assoc_opt name reply.headers in
+      let refused = send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/auth/whoami" in
+      Alcotest.(check int) "a signed-out who-am-I is refused" 401 refused.status;
+      Alcotest.(check (option string)) "a refused answer carries no position" None
+        (header Sse_wire.instance_header refused);
+      let admin = fresh_browser () in
+      Alcotest.(check int) "Admin signs in" 200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:503).status;
+      let answer = send admin router ~meth:"GET" ~path:"/api/v1/auth/whoami" in
+      Alcotest.(check int) "who-am-I" 200 answer.status;
+      let cursor : Sse_wire.observer_cursor =
+        match header Sse_wire.instance_header answer, header "last-event-id" answer with
+        | Some instance_id, Some event_id ->
+          (match int_of_string_opt event_id with
+           | Some event_id -> { instance_id; event_id }
+           | None -> Alcotest.failf "the event id %S is not a number" event_id)
+        | None, (Some _ | None) | Some _, None ->
+          Alcotest.failf "who-am-I carries no position: %S" answer.body
+      in
+      (* A token cannot open the stream, so its answer carries no position. *)
+      let issued =
+        send admin router ~meth:"POST" ~path:"/api/v1/auth/pats"
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf:(csrf_of t admin) ())
+          ~body:
+            {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
+      in
+      Alcotest.(check int) ("issue a PAT: " ^ issued.body) 200 issued.status;
+      let token =
+        match member "token" issued with
+        | Some (`String token) -> token
+        | Some _ | None -> Alcotest.failf "no PAT token in %S" issued.body
+      in
+      let by_token =
+        send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/auth/whoami"
+          ~headers:[ "Authorization", "Bearer " ^ token ]
+      in
+      Alcotest.(check int) "who-am-I by token" 200 by_token.status;
+      Alcotest.(check (option string)) "a token's answer carries no position" None
+        (header Sse_wire.instance_header by_token);
+      let marker = "whoami-position-replayed-event" in
+      Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace
+        (Masc.Sse.Instance_observers cursor.instance_id)
+        (`Assoc
+           [ "type", `String "workspace_dataset_changed"
+           ; "dataset", `String "goals"
+           ; "marker", `String marker
+           ]);
+      let headers =
+        ("Origin", same_origin) :: cookie_headers admin
+        @ Sse_wire.observer_cursor_headers (Some cursor)
+      in
+      let output, drain =
+        open_exchange ~authority router ~meth:"GET" ~path:"/api/v1/auth/events" ~headers
+          ~body:""
+      in
+      Alcotest.(check bool) "the stream stays open" false (drain ());
+      let reply = parse (Buffer.contents output) in
+      Alcotest.(check int) "the stream is admitted" 200 reply.status;
+      (match Sse_wire.decode_observer_response reply.headers with
+       | Ok handshake ->
+         Alcotest.(check bool) "the stream resumes from the position" true
+           (handshake.replay = Sse_wire.Resumed)
+       | Error detail -> Alcotest.fail detail);
+      Eio.Time.with_timeout_exn clock 2. (fun () ->
+        let rec wait () =
+          ignore (drain () : bool);
+          if not (contains ~sub:marker (Buffer.contents output)) then
+            (Eio.Fiber.yield (); wait ())
+        in
+        wait ());
+      (* Replacing the workspace retires the stream, so the switch can end. *)
+      (match Masc.Mcp_server.set_workspace_config state (Masc.Mcp_server.workspace_config state) with
+       | Ok () -> ()
+       | Error _ -> Alcotest.fail "same-path workspace replacement failed");
+      Eio.Time.with_timeout_exn clock 2. (fun () ->
+        let rec wait () = if not (drain ()) then (Eio.Fiber.yield (); wait ()) in
+        wait ())))
+;;
+
 (* The account observer stream carries a Keeper's events to that Keeper's
    readers, Operators events and run registry changes to Admins, live and
    again after a reconnect with the stream's cursor. Each event comes from the
@@ -5027,7 +5138,8 @@ let a_member_keeper_receives_a_direct_post () =
 
 let preview_return_to_and_http_diagnostic () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router in
+    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
     let browser = fresh_browser () in
     let dashboard_home = send browser router ~meth:"GET" ~path:"/?return_to=%2Fdashboard" in
     Alcotest.(check int) "GET /?return_to=/dashboard" 200 dashboard_home.status;
@@ -6586,6 +6698,8 @@ let () =
             `Quick browser_operator_broadcast_provenance
         ; Alcotest.test_case "account observer closes on same-path replacement" `Quick
             account_observer_retires_with_workspace
+        ; Alcotest.test_case "who-am-I carries the observer position" `Quick
+            whoami_carries_the_observer_position
         ; Alcotest.test_case
             "account observer events reach only the people who may read them"
             `Quick

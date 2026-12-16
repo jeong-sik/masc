@@ -97,8 +97,9 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeWorkSubroute(props.subroute)
   const tasksSelected = activeTab === 'tasks'
   const epoch = sessionEpoch.value
-  // A fresh Observer handshake invalidates reads that preceded it. Choose one
-  // owner for this visit. The tab still reads on mount when the stream is offline.
+  // An Observer stream that starts without a sign-in position invalidates the
+  // reads that preceded it. Choose one owner for this visit. The tab still
+  // reads on mount when the stream is offline.
   const readsOwnedByWorkspace = useMemo(
     () => tasksSelected && observerConnected.peek(),
     [tasksSelected, epoch],

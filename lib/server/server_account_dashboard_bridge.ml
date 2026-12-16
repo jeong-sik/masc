@@ -206,6 +206,28 @@ let with_engine_after_auth ~engine_state reqd f =
   | Some state -> f state
 ;;
 
+(* See the interface. The request is judged as the stream judges it, so only
+   a caller that can open the stream learns its position. The instance and the
+   event number are two reads, in an order OCaml leaves open, and either order
+   is safe. A workspace replaced after the instance was read makes the stream
+   reset. A scope that started after the number was read numbers all of its
+   events above it, so the resume replays them. *)
+let observer_cursor ~engine_state trusted ~now_ms ~request_authority request =
+  let gate_req =
+    Server_auth_gate_wrappers.gate_request ~forbid_query_token:true ~request_authority request
+  in
+  match authorize trusted ~now_ms Browser_observer_sse gate_req with
+  | Error (_ : Login_routes.answer) -> None
+  | Ok (_ : authorized) ->
+    Option.map
+      (fun state ->
+         { Sse_wire.instance_id =
+             Server_observer_scope.stream_instance (Server_observer_scope.capture_stream ~state)
+         ; event_id = Sse.current_id ()
+         })
+      (engine_state ())
+;;
+
 (* ---- Cookie-authenticated Observer SSE (GET /api/v1/auth/events) ---- *)
 
 let resync_gap_frame ~last_event_id ~missed_through =

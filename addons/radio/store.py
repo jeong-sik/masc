@@ -539,13 +539,17 @@ END;
 -- Off-air suggestions. An offer neither reserves a recording nor grants consent.
 CREATE TABLE IF NOT EXISTS radio_music_offers (
     edition TEXT PRIMARY KEY,
+    opportunity TEXT NOT NULL,
     channel TEXT NOT NULL,
     curator TEXT NOT NULL,
     host TEXT NOT NULL,
+    deadline INTEGER NOT NULL,
     recording_json TEXT NOT NULL,
+    recording_ids_json TEXT NOT NULL,
     note TEXT NOT NULL,
     offered_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_music_offers_opportunity ON radio_music_offers(opportunity);
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,

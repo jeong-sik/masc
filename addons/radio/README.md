@@ -1330,6 +1330,13 @@ introduction. The suggestion books no airtime and carries no consent. It can
 qualify for the reserve only after independent review, a complete airing,
 a new broadcast day and the applicable rotation interval.
 
+Changing or removing the desk may retire a notification. It does not erase
+who recommended a recording. Within the same show, presenter and broadcast
+day, until another track actually starts, every curator who proposed that
+recording is excluded from reviewing it. This includes same-duration aliases
+explicitly linked by the station at proposal or submission time. A clock
+correction cannot bring an earlier song's offer back.
+
 Include `{artist}` and `{title}` in every template. Optional `{month}` and
 `{day}` refer to the past airing. The optional `credits` object maps a
 catalog track ID to `{"match":"Artist - Title","artist":"Spoken artist","title":"Spoken title","note":"Listen for the bass."}`.

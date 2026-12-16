@@ -22,6 +22,7 @@ class Reason(StrEnum):
 
 @dataclass(frozen=True)
 class Assignment:
+    opportunity: str
     edition: str
     channel: str
     host: str
@@ -37,16 +38,11 @@ class Assignment:
         return self.minimum <= seconds and self.start + seconds + AIR_TICK_SECONDS < self.deadline
 
 
-def _edition(air, ch, host, now, plan):
-    # One opportunity per real programme and song start, including across a
-    # process restart. A bumper, a retry and a clock tick cannot renew it.
-    last = air.store.db.execute(
-        """SELECT id FROM segments WHERE channel=? AND kind='track' AND started_at IS NOT NULL
-           AND started_at<=? ORDER BY started_at DESC, start_seq DESC LIMIT 1""", (ch.id, now),
-    ).fetchone()
+def _opportunity(air, ch, host, now):
+    # Only a real track start advances this marker, even across a clock correction.
+    # Changing who may propose next must not erase who proposed a song already.
     return identity("radio-reserve", ch.id, air._programme_key(ch, now), host,
-                    air.config.station.broadcast_day(now)[0], last[0] if last else None,
-                    plan.curator, plan.min_seconds)
+                    air.config.station.broadcast_day(now)[0], air.store.get_meta(f"last_track:{ch.id}"))
 
 
 def _window(st, ch, now):
@@ -83,7 +79,9 @@ def _assignment(air, ch, now, plan, *, empty=False):
             or air.store.count_open_panel_asks(ch.id)
             or air.store.panel_pickup_pending(ch.id, air._programme_key(ch, now))
             or air.story_due(ch, host, now))
-    assignment = Assignment(_edition(air, ch, host, now, plan), ch.id, host, plan.curator, desk, mic,
+    opportunity = _opportunity(air, ch, host, now)
+    edition = identity(opportunity, plan.curator, plan.min_seconds)
+    assignment = Assignment(opportunity, edition, ch.id, host, plan.curator, desk, mic,
                             playing["ends_at"], deadline, plan.min_seconds, mic_ready=not busy)
     if not assignment.fits(plan.min_seconds):
         return None
@@ -183,11 +181,14 @@ def offer_music(air, actor, args, mark_effect):
         if prior and prior != {"recording": recording, "note": note}:
             raise Refusal("offer_exists", "This edition already has a different offer")
         if not prior:
+            ids = air.scripts.recording_ids({track_id})
             mark_effect()
             air.store.db.execute(
-                """INSERT INTO radio_music_offers(edition, channel, curator, host, recording_json, note, offered_at)
-                   VALUES(?,?,?,?,?,?,?)""",
-                (assignment.edition, ch.id, actor, assignment.host, json.dumps(recording), note, now),
+                """INSERT INTO radio_music_offers(edition, opportunity, channel, curator, host, deadline,
+                                                  recording_json, recording_ids_json, note, offered_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (assignment.edition, assignment.opportunity, ch.id, actor, assignment.host, assignment.deadline,
+                 json.dumps(recording), json.dumps(sorted(ids)), note, now),
             )
             _notify(air, assignment, Reason.OFFER, now)
     return {"edition": assignment.edition, "host": assignment.host, "track_id": track_id, "offered": True}
@@ -195,17 +196,28 @@ def offer_music(air, actor, args, mark_effect):
 
 def origin(air, ch, host, track, now):
     """Keep the recommending desk separate from the author and the reviewer."""
-    plan = air.reserve._read_policy()
-    if not plan or not plan.curator or ch.id not in plan.channels:
+    rows = air.store.db.execute(
+        """SELECT edition, curator, deadline, recording_json, recording_ids_json
+           FROM radio_music_offers WHERE opportunity=? ORDER BY rowid""",
+        (_opportunity(air, ch, host, now),),
+    ).fetchall()
+    if not rows:
         return None
-    edition = _edition(air, ch, host, now, plan)
-    offer = _saved(air, edition)
-    if not offer or offer["recording"]["id"] != track["id"]:
+    # Preserve explicit, duration-checked links at either end of the handoff.
+    # A shared artist or title alone never confers editorial attribution.
+    ids = air.scripts.recording_ids({track["id"]})
+    matched = []
+    for row in rows:
+        song = json.loads(row["recording_json"])
+        if song["id"] not in ids and track["id"] not in json.loads(row["recording_ids_json"]):
+            continue
+        if (song["seconds"] != track["seconds"] or
+                (song["id"] == track["id"] and any(track[k] != value for k, value in song.items()))):
+            raise ValueError("The offered recording has changed")
+        matched.append(row)
+    if not matched:
         return None
-    if (any(track[key] != value for key, value in offer["recording"].items())
-            or not air.reserve._playable(air, [track["id"]])):
+    if not air.reserve._playable(air, [track["id"]]):
         raise ValueError("The offered recording has changed")
-    # The same presenter can stay on the microphone across midnight.
-    # Keep this offer's original broadcast-day boundary through review.
-    _, _, deadline = _window(air.config.station, ch, now)
-    return {"edition": edition, "curator": plan.curator, "deadline": deadline}
+    return {"proposals": [{"edition": row["edition"], "curator": row["curator"]} for row in matched],
+            "deadline": min(row["deadline"] for row in matched)}

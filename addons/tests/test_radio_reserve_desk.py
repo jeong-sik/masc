@@ -12,7 +12,7 @@ from store import RadioStore
 from worker import RadioWorker, deliver_signal
 
 
-class Curation(ReserveStation):
+class DeskStation(ReserveStation):
     def setUp(self):
         super().setUp()
         self.station = self.home / "station.toml"
@@ -63,6 +63,21 @@ class Curation(ReserveStation):
         return {"action": "offer_music", "channel": "main", "edition": status["curation"]["edition"],
                 "track_id": self.track["id"], "body": "편성실 전용 기록"}
 
+    async def restart(self):
+        outputs = self.air.wired_outputs
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.home / "state")
+        self.addCleanup(self.store.close)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now, wired_outputs=outputs)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.connect()
+        self.reel()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+
+
+class Curation(DeskStation):
     async def test_suggestion_review_first_play_and_later_reserve(self):
         args = await self.ask()
         results = await self.call("curator", "radio_search", channel="main", query="먼 바다", source="catalog")
@@ -235,17 +250,7 @@ class Curation(ReserveStation):
         await self.call("curator", "radio_newsroom", rejected=True, **{**args, "body": "바뀐 제안"})
         _, offer = self.signals()
         await self.deliver(offer, "mic-host-a", "reserve_offer")
-        outputs = self.air.wired_outputs
-        await self.air.shutdown()
-        self.store.close()
-        self.store = RadioStore(self.home / "state")
-        self.addCleanup(self.store.close)
-        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now, wired_outputs=outputs)
-        self.addAsyncCleanup(self.air.shutdown)
-        self.connect()
-        self.reel()
-        self.air.reconcile_on_boot()
-        await self.air.tick()
+        await self.restart()
         await self.prepare()
         self.assertEqual(len(self.signals()), 2)
         self.assertFalse(any(self.store.signal_pending(s["id"]) for s in self.signals()))

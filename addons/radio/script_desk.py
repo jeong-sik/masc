@@ -1599,8 +1599,9 @@ class ScriptDesk:
             reply = submitted.get("panel_reply")
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
+            proposals = submitted["music_offer"]["proposals"] if "music_offer" in submitted else ()
             if (not actor or actor == row["author"] or (source and actor == source["author"])
-                    or actor == submitted.get("music_offer", {}).get("curator")
+                    or any(actor == proposal["curator"] for proposal in proposals)
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None

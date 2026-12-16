@@ -13,11 +13,9 @@ type t = {
   current_task_path : string;
   current_task_shape : string;
   current_task_error : string option;
-  env_masc_base_path : string option;
   resolution_source : string option;
   effective_has_masc_dir : bool;
   roots_diverge : bool;
-  strict_mode_requested : bool;
   startup_rejected : bool;
   startup_abort_eligible : bool;
   warning : string option;
@@ -45,18 +43,10 @@ let normalize_path ~cwd path =
 let dir_exists path =
   Fs_compat.is_directory path
 
-let strict_mode_env_enabled () =
-  match Sys.getenv_opt "MASC_BASE_PATH_STRICT" with
-  | Some raw -> (
-      match String.lowercase_ascii (String.trim raw) with
-      | "1" | "true" | "yes" -> true
-      | _ -> false)
-  | None -> false
-
 let resolution_source_opt ?resolution_source () =
   match resolution_source with
   | Some raw -> trim_opt (Some raw)
-  | None -> trim_opt (Sys.getenv_opt Env_config_core.base_path_resolution_source_env_key)
+  | None -> Option.map Workspace_root.source_label (Workspace_root.adopted_source ())
 
 let unix_error_to_string err op arg =
   let target =
@@ -97,7 +87,7 @@ let current_task_warning ~path ~shape ~error =
 let served_paths ~cwd ~effective_base_path ~effective_masc_root =
   normalize_path ~cwd effective_base_path, normalize_path ~cwd effective_masc_root
 
-let detect ?cwd ?env_masc_base_path ?strict ?input_base_path ?resolution_source
+let detect ?cwd ?input_base_path ?resolution_source
     ~effective_base_path ~effective_masc_root () =
   let cwd =
     match cwd with
@@ -114,11 +104,6 @@ let detect ?cwd ?env_masc_base_path ?strict ?input_base_path ?resolution_source
   let effective_has_masc_dir = dir_exists effective_masc_norm in
   let roots_diverge = not (String.equal cwd_norm effective_base_norm) in
   let resolution_source = resolution_source_opt ?resolution_source () in
-  let strict_mode_requested =
-    match strict with
-    | Some enabled -> enabled
-    | None -> strict_mode_env_enabled ()
-  in
   let warning =
     current_task_warning ~path:current_task_path ~shape:current_task_shape
       ~error:current_task_error
@@ -133,11 +118,9 @@ let detect ?cwd ?env_masc_base_path ?strict ?input_base_path ?resolution_source
     current_task_path;
     current_task_shape;
     current_task_error;
-    env_masc_base_path = trim_opt env_masc_base_path;
     resolution_source;
     effective_has_masc_dir;
     roots_diverge;
-    strict_mode_requested;
     startup_rejected;
     startup_abort_eligible;
     warning;
@@ -154,19 +137,12 @@ let startup_lines (diag : t) =
        | Some path when not (String.equal path diag.effective_base_path) ->
            Some (Printf.sprintf "   Base path (input): %s" path)
        | _ -> None);
-      (match diag.env_masc_base_path with
-       | Some path -> Some (Printf.sprintf "   MASC_BASE_PATH(env): %s" path)
-       | None -> None);
       (match diag.resolution_source with
        | Some source -> Some (Printf.sprintf "   Base path source: %s" source)
        | None -> None);
       (match diag.warning with
        | Some message -> Some (Printf.sprintf "   Path warning: %s" message)
        | None -> None);
-      (if diag.strict_mode_requested then
-         Some "   Path strict mode: enabled"
-       else
-         None);
       (if diag.startup_rejected then
          Some "   Path startup rejection: enabled"
        else
@@ -186,11 +162,9 @@ let logged_once = Atomic.make false
 let log_startup_warning (diag : t) =
   match diag.warning with
   | Some message when Atomic.compare_and_set logged_once false true ->
-      Log.Server.warn "%s%s" message
-        (if diag.strict_mode_requested then " (strict mode enabled)" else "")
+      Log.Server.warn "%s" message
   | Some message ->
-      Log.Server.debug "%s%s" message
-        (if diag.strict_mode_requested then " (strict mode enabled)" else "")
+      Log.Server.debug "%s" message
   | None -> ()
 
 let option_field name = function
@@ -207,14 +181,12 @@ let to_yojson (diag : t) =
        ("current_task_shape", `String diag.current_task_shape);
        ("effective_has_masc_dir", `Bool diag.effective_has_masc_dir);
        ("roots_diverge", `Bool diag.roots_diverge);
-       ("strict_mode_requested", `Bool diag.strict_mode_requested);
        ("startup_rejected", `Bool diag.startup_rejected);
        ("startup_abort_eligible", `Bool diag.startup_abort_eligible);
      ]
     @ List.filter_map (fun item -> item)
         [
           option_field "input_base_path" diag.input_base_path;
-          option_field "env_masc_base_path" diag.env_masc_base_path;
           option_field "resolution_source" diag.resolution_source;
           option_field "current_task_error" diag.current_task_error;
           option_field "warning" diag.warning;

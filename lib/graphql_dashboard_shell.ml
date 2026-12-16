@@ -154,11 +154,9 @@ type shell_paths =
   ; sp_current_task_shape : string
   ; sp_current_task_error : string option
   ; sp_input_base_path : string option
-  ; sp_env_masc_base_path : string option
   ; sp_resolution_source : string option
   ; sp_effective_has_masc_dir : bool
   ; sp_roots_diverge : bool
-  ; sp_strict_mode_requested : bool
   ; sp_startup_rejected : bool
   ; sp_startup_abort_eligible : bool
   ; sp_warning : string option
@@ -464,11 +462,9 @@ let default_paths ~(config : Workspace.config) =
   ; sp_current_task_shape = "absent"
   ; sp_current_task_error = None
   ; sp_input_base_path = None
-  ; sp_env_masc_base_path = None
   ; sp_resolution_source = None
   ; sp_effective_has_masc_dir = false
   ; sp_roots_diverge = false
-  ; sp_strict_mode_requested = false
   ; sp_startup_rejected = false
   ; sp_startup_abort_eligible = false
   ; sp_warning = None
@@ -496,16 +492,12 @@ let decode_paths ~(config : Workspace.config) json =
             (opt_nonblank_string p "current_task_shape")
       ; sp_current_task_error = opt_nonblank_string p "current_task_error"
       ; sp_input_base_path = opt_nonblank_string p "input_base_path"
-      ; sp_env_masc_base_path = opt_nonblank_string p "env_masc_base_path"
       ; sp_resolution_source = opt_nonblank_string p "resolution_source"
       ; sp_effective_has_masc_dir =
           Option.value ~default:false
             (Json_util.get_bool p "effective_has_masc_dir")
       ; sp_roots_diverge =
           Option.value ~default:false (Json_util.get_bool p "roots_diverge")
-      ; sp_strict_mode_requested =
-          Option.value ~default:false
-            (Json_util.get_bool p "strict_mode_requested")
       ; sp_startup_rejected =
           Option.value ~default:false (Json_util.get_bool p "startup_rejected")
       ; sp_startup_abort_eligible =
@@ -858,11 +850,9 @@ let paths_of_diagnostics (d : Server_base_path_diagnostics.t) : shell_paths =
   ; sp_current_task_shape = d.current_task_shape
   ; sp_current_task_error = d.current_task_error
   ; sp_input_base_path = d.input_base_path
-  ; sp_env_masc_base_path = d.env_masc_base_path
   ; sp_resolution_source = d.resolution_source
   ; sp_effective_has_masc_dir = d.effective_has_masc_dir
   ; sp_roots_diverge = d.roots_diverge
-  ; sp_strict_mode_requested = d.strict_mode_requested
   ; sp_startup_rejected = d.startup_rejected
   ; sp_startup_abort_eligible = d.startup_abort_eligible
   ; sp_warning = d.warning
@@ -893,7 +883,6 @@ let read_live_fallback ~light (config : Workspace.config) : snapshot =
   let path_diag =
     Server_base_path_diagnostics.detect
       ?input_base_path:(Server_startup_state.input_base_path ())
-      ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
       ~effective_base_path:config.base_path
       ~effective_masc_root:masc_root
       ()
@@ -1089,10 +1078,6 @@ let shell_paths_typ () =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (p : shell_paths) -> p.sp_input_base_path)
-      ; Schema.field "envMascBasePath"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : shell_paths) -> p.sp_env_masc_base_path)
       ; Schema.field "resolutionSource"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -1105,10 +1090,6 @@ let shell_paths_typ () =
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (p : shell_paths) -> p.sp_roots_diverge)
-      ; Schema.field "strictModeRequested"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : shell_paths) -> p.sp_strict_mode_requested)
       ; Schema.field "startupRejected"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]

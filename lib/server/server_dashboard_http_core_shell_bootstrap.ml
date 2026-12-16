@@ -8,7 +8,7 @@
     - [dashboard_shell_paths_json config] — discovers the resolution of
       the operator's base path through
       [Server_base_path_diagnostics.detect], threading both the
-      env-resolved [Host_config.from_env ()] inputs and the
+      operator's input ([Server_startup_state.input_base_path]) and the
       effective config-derived paths. Returns the canonical
       diagnostics record as JSON.
 
@@ -24,7 +24,6 @@
 let dashboard_shell_paths_json (config : Workspace.config) : Yojson.Safe.t =
   Server_base_path_diagnostics.detect
     ?input_base_path:(Server_startup_state.input_base_path ())
-    ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
     ~effective_base_path:config.base_path
     ~effective_masc_root:(Workspace.masc_dir config)
     ()

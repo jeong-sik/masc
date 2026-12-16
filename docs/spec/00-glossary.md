@@ -3325,6 +3325,8 @@ status: reference
   실행이 끝나면 시작한 Keeper 가 `Check_run_finished` 로 깨어난다. 정의의 `harness_sha256` 은
   운영자가 GraphQL `uploadCheckHarness` 로 올린 하네스 묶음이다. 묶음은 운영자 설정 폴더의
   `check-harnesses/<sha256>.tar` 에 있다. 운영자는 `cancelCheckRun` 으로 어느 실행이든 끊는다.
+  `PatchbayGroup.checkRuns` 는 그룹의 돌고 있는 실행과 검사마다 마지막으로 끝난 실행을 준다.
+  돌고 있는 실행에는 누가 멈춤을 청했는지가 실린다.
   → [Keeper_check_run_service](../../lib/keeper/keeper_check_run_service.mli) ·
   [도구](../../lib/keeper/keeper_check_run_tool.mli) ·
   [하네스 저장](../../lib/keeper/keeper_check_harness_store.mli)

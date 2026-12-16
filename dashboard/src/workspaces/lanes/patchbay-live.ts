@@ -6,8 +6,10 @@
  * after a routing pass that rang a cable, after a patchbay mutation saves
  * or removes a patch or a Keeper group, and after every server write that
  * invalidates the Keeper declaration snapshots: a Keeper's settings, group
- * seat, creation or removal, or a group file. The frame carries no rows: the
- * reader takes them from `Query.patchbay`.
+ * seat, creation or removal, or a group file. It also announces it when a
+ * group check run starts, is asked to stop, or has its end written, since a
+ * group's `checkRuns` are part of the patchbay. The frame carries no rows:
+ * the reader takes them from `Query.patchbay`.
  */
 
 import { useEffect, useMemo, useRef } from 'react'

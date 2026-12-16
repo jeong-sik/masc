@@ -3452,6 +3452,199 @@ let make_fields (type ctx)
     in
     Schema.non_null (Schema.list (Schema.non_null check_typ))
   in
+  (* A group's check runs as the check run record holds them, with the stop
+     request this server holds for a run still going. *)
+  let check_runs_typ =
+    let module Record = Keeper_check_run_record in
+    let canceller_typ =
+      Schema.enum "PatchbayCheckRunCanceller"
+        ~values:
+          [ Schema.enum_value "KEEPER" ~value:Record.By_keeper
+              ~doc:"The Keeper that started the run."
+          ; Schema.enum_value "OPERATOR" ~value:Record.By_operator
+          ]
+    in
+    let ending_typ =
+      Schema.enum "PatchbayCheckRunEnding"
+        ~values:
+          [ Schema.enum_value "PASSED" ~value:`Passed
+          ; Schema.enum_value "FAILED" ~value:`Failed
+              ~doc:"The verdict named failed steps; fixing the work may mend them."
+          ; Schema.enum_value "STOPPED" ~value:`Stopped
+              ~doc:"The verdict stopped the work for a reason that fixing it will not mend."
+          ; Schema.enum_value "NO_VERDICT" ~value:`No_verdict
+              ~doc:"The command ended, and its last line was not a verdict."
+          ; Schema.enum_value "TIMED_OUT" ~value:`Timed_out
+          ; Schema.enum_value "BOX_FAILED" ~value:`Box_failed
+          ; Schema.enum_value "COMMAND_UNREACHED" ~value:`Command_unreached
+              ~doc:"The command's result did not come back from the box."
+          ; Schema.enum_value "CANCELLED_BY_KEEPER" ~value:`Cancelled_by_keeper
+          ; Schema.enum_value "CANCELLED_BY_OPERATOR" ~value:`Cancelled_by_operator
+          ; Schema.enum_value "INTERRUPTED" ~value:`Interrupted
+              ~doc:"The record has no end for the run: the server stopped while it ran, or its end was lost."
+          ; Schema.enum_value "RUN_RAISED" ~value:`Run_raised
+              ~doc:"masc failed while running it, so the command's result is unknown."
+          ]
+    in
+    let ending_of : Record.outcome -> _ = function
+      | Judged { verdict = Passed; status = (_ : Unix.process_status) } -> `Passed
+      | Judged { verdict = Failed (_ : string list); status = (_ : Unix.process_status) } ->
+          `Failed
+      | Judged { verdict = Stopped (_ : string); status = (_ : Unix.process_status) } ->
+          `Stopped
+      | Not_judged { reason = (_ : string); status = (_ : Unix.process_status) } ->
+          `No_verdict
+      | Timed_out -> `Timed_out
+      | Box_failed { step = (_ : Keeper_check_box_run.step); reason = (_ : string) } ->
+          `Box_failed
+      | Command_unreached (_ : string) -> `Command_unreached
+      | Cancelled By_keeper -> `Cancelled_by_keeper
+      | Cancelled By_operator -> `Cancelled_by_operator
+      | Interrupted -> `Interrupted
+      | Run_raised (_ : string) -> `Run_raised
+    in
+    let failed_steps : Record.outcome -> string list = function
+      | Judged { verdict = Failed steps; status = (_ : Unix.process_status) } -> steps
+      | Judged { verdict = Passed | Stopped (_ : string); status = (_ : Unix.process_status) }
+      | Not_judged { reason = (_ : string); status = (_ : Unix.process_status) }
+      | Timed_out
+      | Box_failed { step = (_ : Keeper_check_box_run.step); reason = (_ : string) }
+      | Command_unreached (_ : string)
+      | Cancelled (By_keeper | By_operator)
+      | Interrupted
+      | Run_raised (_ : string) -> []
+    in
+    let running_typ =
+      Schema.obj "PatchbayCheckRunRunning"
+        ~fields:
+          [ Schema.field "stopRequestedBy"
+              ~doc:"Who asked the run to stop. Null when no one has. A run asked to stop runs until its box stops it."
+              ~typ:canceller_typ
+              ~args:Arg.[]
+              ~resolve:(fun _ (stop : Record.canceller option) -> stop)
+          ]
+    in
+    let ended_typ =
+      Schema.obj "PatchbayCheckRunEnded"
+        ~fields:
+          [ Schema.field "endedAt"
+              ~typ:(Schema.non_null Schema.float)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
+                completion.ended_at)
+          ; Schema.field "ending"
+              ~typ:(Schema.non_null ending_typ)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
+                ending_of completion.outcome)
+          ; Schema.field "failedSteps"
+              ~doc:"The steps a FAILED verdict named. Empty for every other ending."
+              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+              ~args:Arg.[]
+              ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
+                failed_steps completion.outcome)
+          ; Schema.field "sentence"
+              ~doc:"The sentence the Keeper that started the run reads when it ends."
+              ~typ:(Schema.non_null Schema.string)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((run : Record.run), (completion : Record.completion)) ->
+                Keeper_check_run_wake.sentence run completion)
+          ]
+    in
+    let status_typ : (ctx, [ `PatchbayCheckRunStatus ]) Schema.abstract_typ =
+      Schema.union "PatchbayCheckRunStatus"
+    in
+    let as_running = Schema.add_type status_typ running_typ in
+    let as_ended = Schema.add_type status_typ ended_typ in
+    let text name ~doc get =
+      Schema.field name ~doc
+        ~typ:(Schema.non_null Schema.string)
+        ~args:Arg.[]
+        ~resolve:(fun _ (((run : Record.run), (_ : Record.canceller option))) -> get run)
+    in
+    let run_typ =
+      Schema.obj "PatchbayCheckRun"
+        ~doc:"One run of a group check, as the check run record holds it."
+        ~fields:
+          [ text "id" ~doc:"The run id the check tools and cancelCheckRun take." (fun run ->
+                run.run_id)
+          ; text "check" ~doc:"The definition's name in the group." (fun run ->
+                run.registration.check)
+          ; text "keeper" ~doc:"The Keeper that started the run." (fun run ->
+                run.registration.keeper)
+          ; text "task" ~doc:"The Task the run checks work for." (fun run ->
+                run.registration.task)
+          ; text "runner" ~doc:"The checker box the run went to." (fun run ->
+                run.registration.runner)
+          ; Schema.field "artifacts"
+              ~doc:"The submitted paths, sorted."
+              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+              ~args:Arg.[]
+              ~resolve:(fun _ ((run : Record.run), (_ : Record.canceller option)) ->
+                run.registration.artifacts)
+          ; Schema.field "startedAt"
+              ~typ:(Schema.non_null Schema.float)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((run : Record.run), (_ : Record.canceller option)) ->
+                run.started_at)
+          ; Schema.field "timeoutSec"
+              ~typ:(Schema.non_null Schema.int)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((run : Record.run), (_ : Record.canceller option)) ->
+                run.registration.timeout_sec)
+          ; Schema.field "status"
+              ~typ:(Schema.non_null status_typ)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((run : Record.run), (stop : Record.canceller option)) ->
+                match run.status with
+                | Running -> as_running stop
+                | Ended completion -> as_ended (run, completion))
+          ]
+    in
+    let runs_typ : (ctx, [ `PatchbayCheckRuns ]) Schema.abstract_typ =
+      Schema.union "PatchbayCheckRuns"
+    in
+    let as_listing =
+      Schema.add_type runs_typ
+        (Schema.obj "PatchbayCheckRunsListing"
+           ~fields:
+             [ Schema.field "runs"
+                 ~typ:(Schema.non_null (Schema.list (Schema.non_null run_typ)))
+                 ~args:Arg.[]
+                 ~resolve:(fun _ ((runs : (Record.run * Record.canceller option) list), (_ : int)) ->
+                   runs)
+             ; Schema.field "unreadableRows"
+                 ~doc:"Rows of the check run record that did not read when the server started. A run among them is missing from runs."
+                 ~typ:(Schema.non_null Schema.int)
+                 ~args:Arg.[]
+                 ~resolve:(fun _ ((_ : (Record.run * Record.canceller option) list), (rows : int)) ->
+                   rows)
+             ])
+    in
+    let as_unavailable =
+      Schema.add_type runs_typ
+        (Schema.obj "PatchbayCheckRunsUnavailable"
+           ~fields:
+             [ Schema.field "reason"
+                 ~typ:(Schema.non_null Schema.string)
+                 ~args:Arg.[]
+                 ~resolve:(fun _ (reason : string) -> reason)
+             ])
+    in
+    let of_group group =
+      match Keeper_check_run_service.global () with
+      | None -> as_unavailable Keeper_check_run_service.not_installed
+      | Some service ->
+          let runs =
+            List.map
+              (fun (run : Record.run) ->
+                (run, Keeper_check_run_service.stop_requested service ~run_id:run.run_id))
+              (Keeper_check_run_service.group_runs service ~group)
+          in
+          as_listing (runs, Record.unreadable_rows (Keeper_check_run_service.record service))
+    in
+    (Schema.non_null runs_typ, of_group)
+  in
   let group_typ =
     Schema.obj "PatchbayGroup"
       ~fields:
@@ -3486,6 +3679,11 @@ let make_fields (type ctx)
             ~typ:group_check_list_typ
             ~args:Arg.[]
             ~resolve:(fun _ (g : group_view) -> g.group_checks)
+        ; Schema.field "checkRuns"
+            ~doc:"The group's check runs that are running, and the last ended run of each check, newest first."
+            ~typ:(fst check_runs_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> snd check_runs_typ g.group_id)
         ; Schema.field "members"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null group_member_typ)))
@@ -4966,7 +5164,7 @@ let make_fields (type ctx)
               | None ->
                   Error
                     (Gql_field_error.failed
-                       "check_runs_unavailable: this server has no check run service")
+                       Keeper_check_run_service.not_installed)
               | Some service ->
                   (match
                      Keeper_check_run_service.cancel service ~run_id

@@ -197,6 +197,9 @@ function decodeHistory(raw: Record<string, unknown>, protocol: string) {
 
 // A name made only of fillers or zero-width characters would show as nothing.
 const invisible = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]/gu
+// The colour codes of a Discord ansi block: escape, '[', digits and ';', then
+// 'm'. Only such a whole code is removed; any other escape is dropped alone.
+const colour = /\u001b\[[0-9;]*m/g
 
 function sender(value: unknown) {
   if (value === null) return null
@@ -214,7 +217,8 @@ function decodeMessage(raw: unknown, service: Channel): ChatMessage {
   const authorId = sender(raw.author_id)
   const plain = service === 'slack' ? slackText({ text: raw.text }, false).excerpt ?? raw.text : raw.text
   // A line break is a control character too: turn it into a space first.
-  const text = sanitizeConnectorText(plain.replaceAll(/\s+/g, ' ')).trim()
+  const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
+  const text = line.replaceAll(invisible, '') ? line : ''
   return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated }
 }
 

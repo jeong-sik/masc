@@ -2888,6 +2888,59 @@ let test_idle_capacity stage () =
     Alcotest.(check int) "an independent recovered member permits delivery"
       (if stage = `Other || stage = `Negative then 1 else 0) (count target))
 
+(* Losing the directory hides a declared receiver, both before and after
+   a cable becomes decidable. A retained Task must survive until repair. *)
+let test_receiver_directory ~fault path () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let group = Filename.concat (Filename.concat config_root "groups") "builders.toml" in
+  write_raw group "[group]\nname=\"Builders\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+  write_raw (Filename.concat keepers "builder-a.toml")
+    "[keeper]\nname=\"builder-a\"\ngroup=\"builders\"\ninstructions=\"build\"\n";
+  let from = match path with
+    | `Group -> "group:builders.out.task_submitted"
+    | `Direct | `Gate -> "domain:tasks.out.task_submitted" in
+  let gate = if path = `Gate then "gate=\"group_has_idle:builders\"\n" else "" in
+  write_carry_patch ~config_root ~name:"missing-directory"
+    [carry_cable ~id:"to-lead" ~from ~to_:"keeper:lead.in.inbox" ^ gate];
+  let pending () = Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  let queued () = List.length (queued_events ~config "lead") in
+  Fun.protect ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ()) (fun () ->
+    register_running ~config "builder-a";
+    let restore =
+      match fault with
+      | `Unsearchable ->
+          let mode = (Unix.stat keepers).Unix.st_perm in
+          Unix.chmod keepers 0o600;
+          fun () -> Unix.chmod keepers mode
+      | `Missing | `Replaced ->
+          let saved = keepers ^ ".saved" in
+          Unix.rename keepers saved;
+          fun () ->
+            if fault = `Replaced then Unix.unlink keepers;
+            Unix.rename saved keepers
+    in
+    Fun.protect ~finally:restore (fun () ->
+        (match fault with
+         | `Unsearchable ->
+             (* Privileged runners can still reach this file. *)
+             (match Unix.stat (Filename.concat keepers "lead.toml") with
+              | (_ : Unix.stats) -> Alcotest.skip ()
+              | exception Unix.Unix_error (Unix.EACCES, _, _) -> ())
+         | `Missing -> ()
+         | `Replaced -> write_raw keepers "");
+        with_installed_runtime ~config (fun () ->
+          publish_committed_move config
+            (submitted_move ~agent_name:"builder-a" ~task_id:"directory" ()) ());
+        Alcotest.(check bool) "the directory cannot prove absence" true (pending ());
+        Alcotest.(check int) "no speculative queue" 0 (queued ()));
+    with_installed_runtime ~config (fun () ->
+      Patchbay_runtime.recover_sources ~config;
+      Patchbay_runtime.recover_sources ~config);
+    Alcotest.(check bool) "source passed after repair" false (pending ());
+    Alcotest.(check int) "one recovered event" 1 (queued ()))
+
 let test_one_file_one_seat () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let group = Filename.concat (Filename.concat config_root "groups") "reviewers.toml" in
@@ -3203,6 +3256,20 @@ let () =
             `Quick (test_idle_capacity `Negative)
         ; Alcotest.test_case "a missing direct receiver cannot hold a utility gate"
             `Quick (test_idle_capacity `Absent)
+        ; Alcotest.test_case "Direct receiver with a missing Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Missing `Direct)
+        ; Alcotest.test_case "Gate receiver with a missing Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Missing `Gate)
+        ; Alcotest.test_case "Group receiver with a missing Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Missing `Group)
+        ; Alcotest.test_case "Direct receiver with a blocked Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Replaced `Direct)
+        ; Alcotest.test_case "Gate receiver with a blocked Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Replaced `Gate)
+        ; Alcotest.test_case "Group receiver with a blocked Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Replaced `Group)
+        ; Alcotest.test_case "Direct receiver behind an unsearchable Keeper directory"
+            `Quick (test_receiver_directory ~fault:`Unsearchable `Direct)
         ; Alcotest.test_case "a file with two names can only recover one seat"
             `Quick test_one_file_one_seat
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"

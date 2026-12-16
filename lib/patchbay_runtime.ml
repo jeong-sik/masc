@@ -690,35 +690,36 @@ let operator_patch_only (owner : Runtime_account_access.engine_keeper_admission)
   | Runtime_account_access.Unregistered_keeper ->
       false
 
-(* Whether a Keeper has the name. A Keeper is its declaration
-   ([keepers/<name>.toml]), and only the missing file says none has. One that
-   is declared and was never started has no meta file yet: its queue keeps
-   the row for the turn it starts with. A declaration that does not load
-   still names a Keeper, so the row waits there until the file is mended. *)
-type keeper_declaration =
-  | Declared
-  | Undeclared
-  | Declaration_unread of string
-      (* The path could not be looked at, so whether the file is there is not
-         known. *)
+(* A Keeper is its declaration. A failed lookup for its name settles
+   absence only if the parent can still be searched. The declaration
+   itself may be unreadable even though this Keeper has a durable queue. *)
+module Declaration = Patchbay_loop_laws.Declaration
 
 let keeper_declaration ~(config : Workspace.config) keeper_name =
   let path =
     Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path:config.base_path keeper_name
   in
-  match Unix.stat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } -> Undeclared
-  | {
-   Unix.st_kind =
-     Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK;
-   _;
-  } ->
-      Declared
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Undeclared
-  | exception Unix.Unix_error (code, _, _) ->
-      Declaration_unread
-        (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
+  let detail path code =
+    Printf.sprintf "stat %s: %s" path (Unix.error_message code) in
+  let parent_error () =
+    let dir = Filename.dirname path in
+    (* Looking up the directory itself only checks its own parent.
+       Resolve an entry inside it to verify search access as well. *)
+    match Unix.stat (Filename.concat dir ".") with
+    | (_ : Unix.stats) -> None
+    | exception Unix.Unix_error (code, _, _) -> Some (detail dir code)
+  in
+  let file =
+    match Unix.stat path with
+    | stat ->
+        if stat.Unix.st_kind = Unix.S_DIR then Declaration.Missing else Declaration.Found
+    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Declaration.Missing
+    | exception Unix.Unix_error (code, _, _) -> Declaration.Unread (detail path code)
+  in
+  Declaration.classify file parent_error
+
+let keeper_absent ~config name = Declaration.absent (keeper_declaration ~config name)
 
 (* Whether a receiver's refusal holds an ordered source row for the next pass,
    or leaves a line on the passage record and lets the store move on so one
@@ -819,27 +820,22 @@ let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
       keeper_name cable_id event_id (refusal_detail refusal);
     answered (Delivery_refused refusal)
   in
-  let declared =
-    match keeper_declaration ~config keeper_name with
-    | Declared -> true
-    | Undeclared -> false
-    | Declaration_unread detail ->
-        (* Not knowing is not the file missing: the row is queued, and it
-           waits there if no Keeper turns out to have the name. *)
+  match keeper_declaration ~config keeper_name with
+  | Declaration.Retry detail -> refused (Keeper_retryable detail)
+  | Declaration.Absent ->
+      Log.Keeper.warn
+        "patchbay_runtime: event not delivered, no keeper has the name \
+         keeper=%s cable=%s event=%s"
+        keeper_name cable_id event_id;
+      answered (Delivery_not_delivered Patchbay_passage.Keeper_absent)
+  | Declaration.Enqueue warning ->
+    Option.iter
+      (fun detail ->
         Log.Keeper.warn
           "patchbay_runtime: keeper declaration not read, the row is queued \
            keeper=%s cable=%s event=%s: %s"
-          keeper_name cable_id event_id detail;
-        true
-  in
-  if not declared then (
-    (* A row for a name no Keeper has would wait in a queue nobody reads. *)
-    Log.Keeper.warn
-      "patchbay_runtime: event not delivered, no keeper has the name \
-       keeper=%s cable=%s event=%s"
-      keeper_name cable_id event_id;
-    answered (Delivery_not_delivered Patchbay_passage.Keeper_absent))
-  else
+          keeper_name cable_id event_id detail)
+      warning;
     match give_webhook_body ~config ~keeper_name envelope with
     | Error refusal ->
         Log.Keeper.warn
@@ -1074,6 +1070,8 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       { keeper_name; patch_id; cable_id; ends; wake; envelope } ->
       let decision =
         match owner_of keeper_name with
+        | Runtime_account_access.Authz_uncertain when keeper_absent ~config keeper_name ->
+            Delivery_not_delivered Patchbay_passage.Keeper_absent
         | Runtime_account_access.Authz_uncertain ->
             Log.Keeper.warn
               "patchbay_runtime: event withheld, whose keeper it is could not \
@@ -1582,10 +1580,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~unread_aliases:unread.aliases
           ~source_unread:(source_unread ~owner_of unread)
           ~group_scan
-          ~keeper_absent:(fun name ->
-            match keeper_declaration ~config name with
-            | Undeclared -> true
-            | Declared | Declaration_unread _ -> false)
+          ~keeper_absent:(keeper_absent ~config)
           ~owner_unread:(fun name ->
             match owner_of name with
             | Runtime_account_access.Authz_uncertain -> true
@@ -2402,12 +2397,17 @@ let observe_approval_moment ~base_path ~keeper_name ~approval_id ~tool_name
   | None -> ()
   | Some config -> (
       match keeper_declaration ~config keeper_name with
-      | Undeclared ->
+      | Declaration.Absent ->
           Log.Keeper.info
             "patchbay_runtime: approval moment not routed, no keeper has the \
              name keeper=%s approval=%s"
             keeper_name approval_id
-      | Declared | Declaration_unread (_ : string) ->
+      | Declaration.Retry detail ->
+          (* Approval moments have no retained source row. *)
+          Log.Keeper.warn
+            "patchbay_runtime: approval source directory not read keeper=%s approval=%s: %s"
+            keeper_name approval_id detail
+      | Declaration.Enqueue _ ->
           let moment =
             match moment with
             | Keeper_approval_queue.Approval_requested ->

@@ -629,6 +629,37 @@ exclude_actor = true
   | [], [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
   | _ -> Alcotest.fail "one missing declaration cannot join two groups"
 
+(* Hearing the verdict here requires its producer to belong to the
+   target group. A failed listing cannot create a fallback for its owner. *)
+let test_unlisted_owner () =
+  let doc = patch ~id:"unlisted-owner"
+    {|[patch]
+name = "owner"
+enabled = true
+operator_authority = false
+[[cables]]
+id = "self"
+from = "group:builders.out.verdict_approved"
+to = "group:builders.in.route_owner"
+wake = "carry"
+when = "any"
+exclude_actor = true
+|} in
+  let route ~uncertain owner =
+    E.step_trigger ~patches:[doc] ~rosters:[]
+      ~group_scan:(fun _ -> Patchbay_loop_laws.Roles.Unlisted)
+      ~source_unread:(fun _ name -> name = "builder-a")
+      ~operator_patch_only:(fun name -> name = "builder-a")
+      ~owner_unread:(fun _ -> uncertain)
+      ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
+      (verdict ~producer:"builder-a" S.Verdict_approved "ev-unlisted") in
+  match route ~uncertain:false "builder-a", route ~uncertain:true "builder-a",
+        route ~uncertain:false "someone-else" with
+  | [], [E.Withheld_delivery_unread {gap=E.Sending_group; _}],
+    [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
+  | _ -> Alcotest.fail "only the designated sender with known restrictions is impossible"
+
 let test_unknown_utility_inputs () =
   let route ~actor ~branch ~outer =
     let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
@@ -807,6 +838,7 @@ let () =
           Alcotest.test_case "a verdict follows the producer's group" `Quick test_uncertain_producer;
           Alcotest.test_case "the owner controls capacity" `Quick test_owner_capacity;
           Alcotest.test_case "one producer cannot join two groups" `Quick test_disjoint_groups;
+          Alcotest.test_case "an unlisted group still respects a required owner" `Quick test_unlisted_owner;
           Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;

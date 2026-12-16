@@ -1241,3 +1241,62 @@ Theorem fallback k eligible denied missing seat unknown :
 Proof. intros Without Allowed Absent. unfold owner. rewrite Without, Allowed, Absent. auto. Qed.
 End Names.
 End Roles.
+
+(** A file lookup can settle absence only inside a known directory.
+    A file with unreadable contents is different from an unreadable
+    directory. The former can have a durable queue, the latter needs a
+    source retry. *)
+Module Declaration.
+Section Evidence.
+Context {D : Type}.
+Inductive file := Found | Missing | Unread (warning : D).
+Inductive decision := Enqueue (warning : option D) | Absent | Retry (reason : D).
+
+Definition classify (leaf : file) (parent_error : unit -> option D) :=
+  let when_listed answer :=
+    match parent_error tt with
+    | Some reason => Retry reason
+    | None => answer
+    end in
+  match leaf with
+  | Found => Enqueue None
+  | Missing => when_listed Absent
+  | Unread warning => when_listed (Enqueue (Some warning))
+  end.
+
+Definition absent (result : decision) :=
+  match result with Absent => true | Enqueue _ | Retry _ => false end.
+
+Theorem absent_iff leaf parent :
+  absent (classify leaf parent) = true <-> leaf = Missing /\ parent tt = None.
+Proof. destruct leaf; simpl; destruct (parent tt); intuition discriminate. Qed.
+
+Theorem retry_iff leaf parent reason :
+  classify leaf parent = Retry reason <-> leaf <> Found /\ parent tt = Some reason.
+Proof.
+  destruct leaf; simpl; destruct (parent tt); intuition congruence.
+Qed.
+
+Theorem reads_file leaf parent warning :
+  classify leaf parent = Enqueue warning <->
+  (leaf = Found /\ warning = None) \/
+  (exists detail, leaf = Unread detail /\ warning = Some detail /\ parent tt = None).
+Proof.
+  split.
+  - destruct leaf; simpl; intros E.
+    + inversion E. auto.
+    + destruct (parent tt); discriminate.
+    + destruct (parent tt); inversion E. right. eauto.
+  - intros [[-> ->]|[detail [-> [-> Ready]]]]; [reflexivity|].
+    simpl. rewrite Ready. reflexivity.
+Qed.
+
+Theorem missing_keeps_access (parent : unit -> option D) detail allowed uncertain :
+  parent tt = Some detail ->
+  Cable.direct allowed uncertain (fun _ => absent (classify Missing parent)) =
+  (allowed || uncertain tt).
+Proof.
+  intro Error. unfold Cable.direct. simpl. rewrite Error. destruct allowed, (uncertain tt); reflexivity.
+Qed.
+End Evidence.
+End Declaration.

@@ -558,17 +558,20 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
       candidates.possible
   in
   let possible_group ~assumed patch (cable : Patchbay_signal.cable) env gid candidates =
-    Roles.possible candidates.scan (fun () ->
-      let enough = seats assumed gid candidates in
-      match cable.to_jack.port with
-      | In_group_route_owner ->
-          let seat = enough 1 in
-          Roles.viable owner_unread seat
-            (owner_target patch cable env gid assumed candidates seat)
-      | In_group_quorum required -> enough required
-      | In_group_dispatch_one | In_group_broadcast -> enough 1
-      | In_keeper_inbox | In_addon_refresh | In_addon_act _
-      | In_fusion_deliberate | In_utility_trigger | In_walk_run -> false)
+    (* Even an unbounded roster cannot replace a restricted owner who
+       must be present for this group output to be heard. *)
+    let enough required =
+      Roles.possible candidates.scan (fun () -> seats assumed gid candidates required)
+    in
+    match cable.to_jack.port with
+    | In_group_route_owner ->
+        let seat = enough 1 in
+        Roles.viable owner_unread seat
+          (owner_target patch cable env gid assumed candidates seat)
+    | In_group_quorum required -> enough required
+    | In_group_dispatch_one | In_group_broadcast -> enough 1
+    | In_keeper_inbox | In_addon_refresh | In_addon_act _
+    | In_fusion_deliberate | In_utility_trigger | In_walk_run -> false
   in
   let outgoing (patch : Patchbay_toml.patch_doc) utility port =
     List.filter (fun (next : Patchbay_signal.cable) ->

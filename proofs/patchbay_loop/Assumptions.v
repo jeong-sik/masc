@@ -79,3 +79,10 @@ Print Assumptions Roles.single_sender_idle.
 Print Assumptions Composition.Listening.idle_conflict.
 Print Assumptions Composition.Listening.idle_repair.
 Print Assumptions Composition.Listening.missing_direct.
+Print Assumptions Declaration.absent_iff.
+Print Assumptions Declaration.retry_iff.
+Print Assumptions Declaration.reads_file.
+Print Assumptions Declaration.missing_keeps_access.
+Print Assumptions Composition.Listening.lost_directory.
+Print Assumptions Composition.Listening.known_absence.
+Print Assumptions Composition.Listening.unlisted_producer.

@@ -258,7 +258,7 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 
 진행자는 `radio_status`의 `my_active_shift.last_script_edit`를, 패널은
 `radio_inbox`의 해당 질문에 붙은 `last_script_edit`를 봅니다. 따로 요청할 필요가 없습니다.
-패널이 `include_history=false`를 선택하면 생략합니다.
+패널이 `include_history=false`를 선택하거나 `webhook_event_id`로 한 초대만 조회할 때는 생략합니다.
 
 1. `feedback`에서 왜 고쳤는지 확인하고 `aired_text`에서 실제로 어떻게 말했는지 봅니다.
    예를 들어 누구 말인지 모호했다면 이번에도 답만 듣고 말한 사람을 알 수 있는지 살핍니다.

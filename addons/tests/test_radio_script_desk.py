@@ -8893,20 +8893,29 @@ frequency = "FM 98.7"
         review = self.air.scripts.last_reply_review
         self.assertEqual(review(ask, "guest-c", self.now)["voice_segment_id"], second["id"])
         self.assertIsNone(review(ask, "guest-c", second["started_at"]))
+        self.assertEqual(review(ask, "guest-c", self.now)["voice_segment_id"], second["id"])
         await self.call("guest-c", "radio_panel_withdraw", ask_id=current["ask_id"])
         self.assertIsNone(review(ask, "guest-c", second["started_at"]))
         self.assertIsNone(review(ask, "guest-c", self.now))
 
     async def test_finishing_a_clean_reply_keeps_the_fork_on_the_same_invitation(self):
-        ask, _ = await self.early_followup(submitted=False)
+        await self.check_fork_at_reply_end(revised=False)
+
+    async def test_finishing_an_edited_reply_keeps_the_fork_on_the_same_invitation(self):
+        await self.check_fork_at_reply_end(revised=True)
+
+    async def check_fork_at_reply_end(self, *, revised):
+        ask, _ = await self.early_followup(submitted=False, revised=revised)
         _, grant = self.reserve_invitation(ask)
         before = await self.call("guest-c", "radio_inbox", grant=grant)
         self.now = self.store.current_segment("main")["ends_at"]
         self.store.finish_segment(self.store.current_segment("main")["id"], SegmentStatus.FINISHED, self.now)
         normal, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.assertIn("last_reply_review", normal)
+        self.assertEqual("last_script_edit" in normal, revised)
         after = await self.call("guest-c", "radio_inbox", grant=grant)
         self.assertNotIn("last_reply_review", after["question"])
+        self.assertNotIn("last_script_edit", after["question"])
         self.assertEqual(before["question_revision"], after["question_revision"])
         await self.call("guest-c", "radio_panel_reply", grant=grant, ask_id=ask["ask_id"], decision="accept",
                         question_revision=before["question_revision"], text="만날 사람이 있으면 서둘러요.",
@@ -8952,14 +8961,16 @@ frequency = "FM 98.7"
         # Once a clean take airs, withdrawing it must not resurrect the older edit.
         await self.review(EDITOR, **second_ref, decision="approve", feedback="그 순간 할 말이 들립니다.")
         self.assertEqual((await self.next_daily_item())["text"], second["host_text"])
-        self.assertEqual((await self.next_daily_item())["text"], "조금만 조용히 해 달라고 하겠죠.")
+        second_line = await self.next_daily_item()
+        self.assertEqual(second_line["text"], "조금만 조용히 해 달라고 하겠죠.")
         await self.next_daily_item()
         for withdrawn in (False, True):
             if withdrawn:
                 await self.call("guest-c", "radio_panel_withdraw", ask_id=second["ask_id"])
-            self.assertIsNone(self.air.scripts.last_script_edit(
-                "main", "guest-c", programme, self.now, guest_thread=first["thread_id"],
-            ))
+            for when in (self.now, second_line["started_at"]):
+                self.assertIsNone(self.air.scripts.last_script_edit(
+                    "main", "guest-c", programme, when, guest_thread=first["thread_id"],
+                ))
 
     async def test_listener_comment_can_be_answered_in_a_revised_followup_without_a_song(self):
         speech, _, _ = await self.aired_panel_pair(finish=False)
@@ -9430,10 +9441,15 @@ frequency = "FM 98.7"
         self.assertEqual(copy["cancellation_reason"], "reply_not_ready")
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], RequestStatus.PENDING)
 
-    async def early_followup(self, *, review=240, followup=180, submitted=True):
+    async def early_followup(self, *, review=240, followup=180, submitted=True, revised=False):
         first = await self.review_invitation()
         self.review_window(followup=followup, review=review)
-        reply = await self.answer_draft(first, text="퇴근해도 갈 데가 없거든요.")
+        line = "퇴근해도 갈 데가 없거든요."
+        reply = await self.answer_draft(first, text="갈 데가 없거든요." if revised else line)
+        if revised:
+            await self.review(EDITOR, **reply, decision="revise", feedback="언제 갈 곳이 없나요?")
+            await self.call("guest-c", "radio_script_revise", **reply, consent=True, text=line)
+            reply["revision"] += 1
         await self.review(EDITOR, **reply, decision="approve", feedback="퇴근길에 대한 답입니다.")
         # Queue the follow-up during the song. Its answer reaches the desk
         # before either voice of the first pair has aired.

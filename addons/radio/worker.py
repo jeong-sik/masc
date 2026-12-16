@@ -1681,13 +1681,13 @@ class RadioWorker:
             if include_history:
                 # A delivery-scoped fork can only accept or decline. A new
                 # editorial note must not invalidate the same question at air cut.
-                if (ask_id is None and actor == ask["guest"]
-                        and (prior := self.air.scripts.last_reply_review(ask, actor, now))):
-                    entry["last_reply_review"] = prior
-                if actor == ask["guest"] and (edit := self.air.scripts.last_script_edit(
-                    ask["channel"], actor, source["programme_key"], now, guest_thread=ask["thread_id"],
-                )):
-                    entry["last_script_edit"] = edit
+                if ask_id is None and actor == ask["guest"]:
+                    if prior := self.air.scripts.last_reply_review(ask, actor, now):
+                        entry["last_reply_review"] = prior
+                    if edit := self.air.scripts.last_script_edit(
+                        ask["channel"], actor, source["programme_key"], now, guest_thread=ask["thread_id"],
+                    ):
+                        entry["last_script_edit"] = edit
                 history = self.air.inbox_history(ask, now, preparing=preparing, voices_only=ask_id is not None)
                 entry["thread_history"] = [keeper_segment(s) for s in history]
                 # A just-finished pair must not enter this invitation twice as

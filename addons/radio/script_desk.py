@@ -230,20 +230,21 @@ class ScriptDesk:
         # A clean take or a later withdrawal retires an earlier note.
         # Select the latest finished line before checking for visible feedback.
         row = self.db.execute(
-            f"""SELECT s.script_id, s.revision, line.text AS aired_text, prior.feedback
+            f"""SELECT s.script_id, s.revision, line.text AS aired_text,
+                      CASE WHEN line.ends_at<=? THEN prior.feedback END AS feedback
                FROM segments line INDEXED BY {index}
                CROSS JOIN radio_scripts s ON s.voice_segment_id=line.id
                JOIN radio_script_versions final ON final.script_id=s.script_id AND final.revision=s.revision
                LEFT JOIN radio_script_versions prior
                  ON prior.script_id=s.script_id AND prior.revision=s.revision-1 AND prior.decision=? AND s.state=?
-               WHERE line.channel=? AND line.kind=? AND {scope} AND line.started_at<?
-                 AND line.status=? AND line.ends_at>line.started_at AND line.ends_at<=?
+               WHERE line.channel=? AND line.kind=? AND {scope}
+                 AND line.status=? AND line.ends_at>line.started_at
                  AND line.programme_key=? AND line.speaker=? AND line.is_panel=?
                  AND s.author=line.speaker AND s.channel=line.channel AND final.decision=?
                  AND json_type(final.copy_json, '$.newsroom') IS NULL
-               ORDER BY line.started_at DESC, line.rowid DESC LIMIT 1""",
-            (Verdict.REVISE, State.QUEUED, channel, SegmentKind.VOICE, guest_thread if guest else since, now,
-             SegmentStatus.FINISHED, now, programme, author, guest, Verdict.APPROVE),
+               ORDER BY line.start_seq DESC, line.started_at DESC, line.rowid DESC LIMIT 1""",
+            (now, Verdict.REVISE, State.QUEUED, channel, SegmentKind.VOICE, guest_thread if guest else since,
+             SegmentStatus.FINISHED, programme, author, guest, Verdict.APPROVE),
         ).fetchone()
         return {**row, "untrusted_content": True} if row and row["aired_text"] and row["feedback"] else None
 

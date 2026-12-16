@@ -677,11 +677,11 @@ module Roles =
 
   (** val possible : 'a1 roster -> (unit -> bool) -> bool **)
 
-  let possible scan test =
+  let possible scan test0 =
     match scan with
     | Absent -> false
-    | Listed -> test ()
-    | Pending _ -> test ()
+    | Listed -> test0 ()
+    | Pending _ -> test0 ()
     | Unlisted -> true
 
   (** val reserve :
@@ -766,4 +766,78 @@ module Declaration =
   | Enqueue _ -> false
   | Absent -> true
   | Retry _ -> false
+ end
+
+module Joint =
+ struct
+  type 'g test =
+  | Other
+  | Idle of 'g
+  | Invert of 'g test
+  | Both of 'g test * 'g test
+
+  type 'g claims = { yes : 'g list; no : 'g list }
+
+  (** val yes : 'a1 claims -> 'a1 list **)
+
+  let yes c =
+    c.yes
+
+  (** val no : 'a1 claims -> 'a1 list **)
+
+  let no c =
+    c.no
+
+  (** val empty : 'a1 claims **)
+
+  let empty =
+    { yes = []; no = [] }
+
+  (** val add : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list **)
+
+  let add same g xs =
+    if mem same g xs then xs else g :: xs
+
+  (** val require :
+      ('a1 -> 'a1 -> bool) -> 'a1 test -> bool -> 'a1 claims -> 'a1 claims **)
+
+  let require same =
+    let rec require0 t truth prior =
+      match t with
+      | Other -> prior
+      | Idle g ->
+        if truth
+        then { yes = (add same g prior.yes); no = prior.no }
+        else { yes = prior.yes; no = (add same g prior.no) }
+      | Invert part -> require0 part (negb truth) prior
+      | Both (a, b) ->
+        if truth then require0 b true (require0 a true prior) else prior
+    in require0
+
+  (** val separate : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool **)
+
+  let separate same target0 g =
+    match target0 with
+    | Some k -> negb (same g k)
+    | None -> true
+
+  (** val fits :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> int -> 'a1
+      option -> int -> bool **)
+
+  let fits same needs_file d slots target0 missing =
+    let groups = filter needs_file d.yes in
+    (&&)
+      ((&&) (negb (existsb (fun g -> mem same g d.no) d.yes))
+        ((<=) (Stdlib.List.length groups) slots))
+      ((<=) missing
+        ((fun a b -> if a <= b then 0 else a - b) slots
+          (Stdlib.List.length (filter (separate same target0) groups))))
+
+  (** val deficit : ('a1 -> bool) -> int -> int -> 'a1 list -> int **)
+
+  let deficit flexible required confirmed possible0 =
+    (fun a b -> if a <= b then 0 else a - b)
+      ((fun a b -> if a <= b then 0 else a - b) required confirmed)
+      (Stdlib.List.length (filter (fun k -> negb (flexible k)) possible0))
  end

@@ -2941,6 +2941,68 @@ let test_receiver_directory ~fault path () =
     Alcotest.(check bool) "source passed after repair" false (pending ());
     Alcotest.(check int) "one recovered event" 1 (queued ()))
 
+(* A declaration can fill an idle condition and a receiving seat in
+   its own group. It cannot do both for different groups on one path. *)
+let test_joint_capacity kind two_files () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups = Filename.concat config_root "groups" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  List.iter (fun id ->
+    write_raw (Filename.concat groups (id ^ ".toml")) (Printf.sprintf
+      "[group]\nname=\"%s\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n" id))
+    ["builders"; "reviewers"];
+  let path name = Filename.concat keepers (name ^ ".toml") in
+  let declare name group =
+    write_raw (path name) (Printf.sprintf
+      "[keeper]\nname=\"%s\"\ngroup=\"%s\"\ninstructions=\"work\"\n" name group) in
+  write_raw (path "builder-a") "[keeper\n";
+  if two_files then write_raw (path "rev-a") "[keeper\n";
+  if kind = `Quorum then declare "rev-b" "reviewers";
+  let from = "domain:tasks.out.task_submitted" in
+  let one = "group:reviewers.in.dispatch_one" in
+  let fire to_ gate =
+    carry_cable ~id:"review" ~from ~to_ ^ Printf.sprintf "gate=\"%s\"\n" gate in
+  let idle = "group_has_idle:builders" in
+  let cables, receivers = match kind with
+    | `Dispatch -> [fire one idle], ["rev-a"]
+    | `Quorum -> [fire "group:reviewers.in.quorum:2" idle], ["rev-a";"rev-b"]
+    | `Reuse -> [fire "group:builders.in.dispatch_one" ("all(" ^ idle ^ "," ^ idle ^ ")")],
+                ["builder-a"]
+    | `Conflict -> [fire "keeper:lead.in.inbox" ("all(" ^ idle ^ ",not(" ^ idle ^ "))")],
+                   ["lead"]
+    | `Utility ->
+        ["[[utilities]]\nid=\"other\"\nkind=\"gate\"\ngate=\"group_has_idle:reviewers\"\n";
+         fire "utility:other.in.trigger" idle;
+         carry_cable ~id:"after" ~from:"utility:other.out.fire" ~to_:"keeper:lead.in.inbox"],
+        ["lead"]
+    | `Inner ->
+        ["[[utilities]]\nid=\"first\"\nkind=\"gate\"\ngate=\"group_has_idle:builders\"\n";
+         carry_cable ~id:"before" ~from ~to_:"utility:first.in.trigger";
+         carry_cable ~id:"after" ~from:"utility:first.out.fire" ~to_:one],
+        ["rev-a"] in
+  write_carry_patch ~config_root ~name:"joint" (cables @ [task_carry_cable]);
+  let pending () = Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  let count name = List.length (queued_events ~config name) in
+  let expected = kind = `Reuse || (kind <> `Conflict && two_files) in
+  Fun.protect ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ()) (fun () ->
+    List.iter (register_running ~config) ["builder-a";"rev-a"];
+    with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"worker-1" ~task_id:"joint" ()) ());
+    Alcotest.(check int) "other cable delivered" 1 (count "gamma");
+    List.iter (fun name -> Alcotest.(check int) "no premature delivery" 0 (count name)) receivers;
+    Alcotest.(check bool) "only jointly satisfiable seats wait" expected (pending ());
+    declare "builder-a" "builders";
+    if two_files then declare "rev-a" "reviewers";
+    with_installed_runtime ~config (fun () ->
+      Patchbay_runtime.recover_sources ~config;
+      Patchbay_runtime.recover_sources ~config);
+    Alcotest.(check bool) "source settled after recovery" false (pending ());
+    Alcotest.(check int) "other cable still holds one" 1 (count "gamma");
+    List.iter (fun name -> Alcotest.(check int) "each receiver holds one or none"
+      (if expected then 1 else 0) (count name)) receivers)
+
 let test_one_file_one_seat () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let group = Filename.concat (Filename.concat config_root "groups") "reviewers.toml" in
@@ -3270,6 +3332,26 @@ let () =
             `Quick (test_receiver_directory ~fault:`Replaced `Group)
         ; Alcotest.test_case "Direct receiver behind an unsearchable Keeper directory"
             `Quick (test_receiver_directory ~fault:`Unsearchable `Direct)
+        ; Alcotest.test_case "idle gate and dispatch with one unread file"
+            `Quick (test_joint_capacity `Dispatch false)
+        ; Alcotest.test_case "idle gate and dispatch with two unread files"
+            `Quick (test_joint_capacity `Dispatch true)
+        ; Alcotest.test_case "idle gate and quorum with one unread file"
+            `Quick (test_joint_capacity `Quorum false)
+        ; Alcotest.test_case "idle gate and quorum with two unread files"
+            `Quick (test_joint_capacity `Quorum true)
+        ; Alcotest.test_case "cable and utility idle conditions with one unread file"
+            `Quick (test_joint_capacity `Utility false)
+        ; Alcotest.test_case "cable and utility idle conditions with two unread files"
+            `Quick (test_joint_capacity `Utility true)
+        ; Alcotest.test_case "an unread utility and its group output with one unread file"
+            `Quick (test_joint_capacity `Inner false)
+        ; Alcotest.test_case "an unread utility and its group output with two unread files"
+            `Quick (test_joint_capacity `Inner true)
+        ; Alcotest.test_case "opposite idle conditions with two unread files"
+            `Quick (test_joint_capacity `Conflict true)
+        ; Alcotest.test_case "same group idle and receiving seat with one unread file"
+            `Quick (test_joint_capacity `Reuse false)
         ; Alcotest.test_case "a file with two names can only recover one seat"
             `Quick test_one_file_one_seat
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"

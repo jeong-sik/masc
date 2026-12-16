@@ -29,4 +29,5 @@ Extraction "patchbay_loop_laws.ml"
   Cable.both Cable.invert Cable.direct
   Roles.hidden Roles.reserve Roles.possible Roles.idle
   Roles.capacity Roles.owner Roles.viable
-  Declaration.classify Declaration.absent.
+  Declaration.classify Declaration.absent
+  Joint.empty Joint.require Joint.fits Joint.deficit.

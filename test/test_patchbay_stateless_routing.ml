@@ -660,6 +660,55 @@ exclude_actor = true
     [E.Withheld_delivery_unread {gap=E.Sending_group; _}] -> ()
   | _ -> Alcotest.fail "only the designated sender with known restrictions is impossible"
 
+(* Compare the size check to all assignments of these unread files.
+   Any one of them can be idle in its own group, including a member
+   excluded from receiving. Confirmed members are busy in this fixture. *)
+let test_joint_assignments () =
+  let module C = Patchbay_capacity in
+  let groups = List.map slug ["builders"; "reviewers"; "editors"] in
+  let gid = slug "reviewers" in
+  let unread = ["a"; "b"; "c"] in
+  let choices values f = List.iter f values in
+  let rec subsets = function
+    | [] -> [[]]
+    | k :: tail ->
+        let rest = subsets tail in
+        rest @ List.map (List.cons k) rest in
+  let rec assignments = function
+    | [] -> [[]]
+    | k :: tail ->
+        let rest = assignments tail in
+        List.concat_map (fun g -> List.map (List.cons (k,g)) rest) groups in
+  let all = assignments unread in
+  let sources = None :: List.map (fun g -> Some (g,"a")) groups in
+  let same = FC.equal_slug in
+  choices sources @@ fun source ->
+  let initial = C.start ~source ~scan:(fun _ -> Patchbay_loop_laws.Roles.Listed)
+      ~idle:(fun _ -> false) ~unread in
+  choices (subsets groups) @@ fun wants ->
+  let path = List.fold_left (fun acc g -> C.require acc (S.Gate_group_has_idle g))
+      initial wants in
+  let feasible roster =
+    (match source with None -> true | Some (g,k) -> same g (List.assoc k roster))
+    && List.for_all (fun g -> List.exists (fun (_,v) -> same g v) roster) wants in
+  let suitable = List.filter feasible all in
+  Alcotest.(check bool) "direct receiver" (suitable <> []) (C.direct path);
+  choices (subsets unread) @@ fun possible ->
+  choices [0;1] @@ fun eligible ->
+  choices [1;2;3;4] @@ fun required ->
+  let admits roster =
+    let recipients = List.filter (fun (k,v) ->
+      same gid v && List.mem k possible) roster in
+    eligible + List.length recipients >= required in
+  let expected = List.exists admits suitable in
+  let actual = C.group path ~scan:Patchbay_loop_laws.Roles.Listed
+      ~gid ~required ~eligible ~possible in
+  if actual <> expected then
+    Alcotest.failf "source %s wants %s possible %s confirmed %d required %d expected %b"
+      (match source with None -> "-" | Some (g,_) -> FC.slug_to_string g)
+      (String.concat "," (List.map FC.slug_to_string wants))
+      (String.concat "," possible) eligible required expected
+
 let test_unknown_utility_inputs () =
   let route ~actor ~branch ~outer =
     let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
@@ -839,6 +888,7 @@ let () =
           Alcotest.test_case "the owner controls capacity" `Quick test_owner_capacity;
           Alcotest.test_case "one producer cannot join two groups" `Quick test_disjoint_groups;
           Alcotest.test_case "an unlisted group still respects a required owner" `Quick test_unlisted_owner;
+          Alcotest.test_case "shared declarations across groups" `Quick test_joint_assignments;
           Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;

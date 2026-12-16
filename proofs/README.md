@@ -79,7 +79,7 @@ the product.
 | `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` | 11 |
 | `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 130 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
-| `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 82 |
+| `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 93 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 206 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
@@ -912,13 +912,35 @@ sender into `group_has_idle`, including negation and conjunction.
 A separate unread file can still supply an idle member. If the group
 definition is unread, `Roles.hidden` admits only its own declarations
 and unread files as possible members. A failed Keeper directory listing
-leaves their number unknown. [Listening.lost_directory](patchbay_loop/Composition.v) distinguishes a
+leaves their number unknown.
+
+[Listening.lost_directory](patchbay_loop/Composition.v) distinguishes a
 missing file from a missing directory. `Declaration.classify` checks the
-parent when the lookup fails. A missing file in an existing directory
+parent's search access on a failed lookup. A missing file in a searchable directory
 settles absence. A parent error preserves a kept source both while a
 gate is undecided and at direct intake. An unreadable file in a known
 directory can still have a durable queue. Approval events have no retained
 source row and only log a failed source lookup.
+
+[Listening.keep_assignment](patchbay_loop/Composition.v) checks the joint
+budget on one path. `Patchbay_capacity` translates a group idle test,
+negation and conjunction into `Joint.test`. An unrelated condition
+becomes `Other`. A branch inherits only its prefix. `Joint.require`
+keeps the positive and negative idle conditions that must hold, once
+per group. A negated conjunction does not tell which operand fails,
+so that case adds no obligation. `Joint.fits` can disprove a retry.
+It does not decide every Boolean formula or grant a wake.
+
+For a listed directory, remove the possible sender from the pool of
+unresolved declarations. Each required idle group with no independent
+witness needs one remaining file. The target can use its own idle
+member for a receiving seat. `Joint.deficit` subtracts confirmed seats
+and candidates whose group is fixed. `Joint.assignment_fits` shows
+that a concrete assignment of files meeting the idle requirements and
+providing these missing seats cannot be lost to the size check. The
+separate eligibility check still applies. `test_joint_assignments`
+compares positive conjunctions with assignments of three unresolved
+names to three groups, including sender and receiver exclusions.
 
 Task submissions awaiting their Goal links use the same authoritative
 primary index as admission. The proof takes the cable,

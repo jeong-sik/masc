@@ -86,3 +86,14 @@ Print Assumptions Declaration.missing_keeps_access.
 Print Assumptions Composition.Listening.lost_directory.
 Print Assumptions Composition.Listening.known_absence.
 Print Assumptions Composition.Listening.unlisted_producer.
+Print Assumptions Joint.add_in.
+Print Assumptions Joint.demand_sound.
+Print Assumptions Joint.add_unique.
+Print Assumptions Joint.demand_unique.
+Print Assumptions Joint.fits_iff.
+Print Assumptions Joint.split_count.
+Print Assumptions Joint.assignment_fits.
+Print Assumptions Joint.deficit_iff.
+Print Assumptions Composition.Listening.idle_seat.
+Print Assumptions Composition.Listening.impossible_gate.
+Print Assumptions Composition.Listening.keep_assignment.

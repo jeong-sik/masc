@@ -483,4 +483,70 @@ Proof.
       C.Matches (fun _ => C.Gate_opens) = C.Check_source) by reflexivity.
   rewrite Pending. cbn [C.restrict]. rewrite Only, Known. reflexivity.
 Qed.
+
+Module J := L.Joint.
+
+(** A single declaration may supply an idle witness and the missing
+    seat in that group. Two different groups require two files even
+    when all but one of the receiving seats are already confirmed. *)
+Theorem idle_seat {G K : Type} (same : G -> G -> bool) (key : K -> K -> bool)
+    gate target candidate present :
+  same gate gate = true -> same gate target = false ->
+  let from := group_origin H.SK_Tasks H.FK_Task_submitted true true false in
+  let read := A.idle key false None A.Listed [candidate] in
+  let action := C.route from C.Matches (fun _ => read) in
+  let claims := J.require same (J.Idle gate) true J.empty in
+  let seats := J.deficit (fun _ => true) (S present) present [candidate] in
+  let check := fun gid files => C.restrict action
+    (fun _ => J.fits same (fun _ => true) claims files (Some gid) seats) in
+  check target 1 = C.Skip /\ check target 2 = C.Check_gate /\ check gate 1 = C.Check_gate.
+Proof.
+  intros Refl Other. cbv zeta.
+  assert (One : J.deficit (fun _ => true) (S present) present [candidate] = 1).
+  { change (S present - present - 0 = 1). lia. }
+  rewrite One. simpl. unfold J.fits, J.add. simpl. rewrite Refl, Other. auto.
+Qed.
+
+Theorem impossible_gate {G : Type} (same : G -> G -> bool) gate slots known
+    possible condition read needs target seats :
+  same gate gate = true ->
+  let from := group_origin H.SK_Tasks H.FK_Task_submitted true known possible in
+  let d := J.require same (J.Both (J.Idle gate) (J.Invert (J.Idle gate))) true J.empty in
+  let action := C.restrict (C.route from condition read)
+    (fun _ => J.fits same needs d slots target seats) in
+  action = C.Pass \/ action = C.Shut \/ action = C.Skip.
+Proof.
+  intro Refl. cbv zeta. apply C.reject_impossible.
+  unfold J.fits. simpl. unfold J.add. simpl. rewrite Refl. reflexivity.
+Qed.
+
+(** Composing a realised assignment with [Cable.restrict] cannot
+    silently drop this source. The other checks (filter, owner and
+    eligible recipient capacity) are taken as successful here. *)
+Theorem keep_assignment {G K B : Type} (same : G -> G -> bool)
+    (assign : K -> G) names needs part holds target seats
+    known condition read (why : B) rule stop pre post :
+  (forall a b, same a b = true <-> a = b) ->
+  J.allows holds part true ->
+  let d := J.require same part true J.empty in
+  (forall g, In g (J.yes d) -> needs g = true ->
+     exists k, In k names /\ assign k = g) ->
+  seats <= length (filter (fun k => negb (J.separate same target (assign k))) names) ->
+  condition <> C.Filtered -> read tt <> C.Gate_shuts ->
+  (known = false \/ condition = C.Needs_links \/ read tt = C.Gate_unread) ->
+  let origin := group_origin H.SK_Tasks H.FK_Task_submitted true known true in
+  let pending := C.restrict (C.route origin condition read)
+    (fun _ => J.fits same needs d (length names) target seats) in
+  P.run rule stop (pre ++ report why pending ++ post) <> P.Advance.
+Proof.
+  intros Exact Allowed d Members Count Filter Open Gap. cbv zeta.
+  rewrite C.keep_possible.
+  - apply retained; try assumption.
+    + destruct known; discriminate.
+    + destruct Gap as [->|Other]; [left; reflexivity|right; exact Other].
+  - eapply (J.assignment_fits same Exact assign names needs d target seats holds);
+      try assumption.
+    + apply J.demand_unique; [exact Exact|constructor].
+    + eapply J.demand_sound; [exact Allowed|]. split; simpl; tauto.
+Qed.
 End Listening.

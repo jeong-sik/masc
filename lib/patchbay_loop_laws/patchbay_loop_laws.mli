@@ -260,3 +260,33 @@ module Declaration :
 
   val absent : 'a1 decision -> bool
  end
+
+module Joint :
+ sig
+  type 'g test =
+  | Other
+  | Idle of 'g
+  | Invert of 'g test
+  | Both of 'g test * 'g test
+
+  type 'g claims = { yes : 'g list; no : 'g list }
+
+  val yes : 'a1 claims -> 'a1 list
+
+  val no : 'a1 claims -> 'a1 list
+
+  val empty : 'a1 claims
+
+  val add : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list
+
+  val require :
+    ('a1 -> 'a1 -> bool) -> 'a1 test -> bool -> 'a1 claims -> 'a1 claims
+
+  val separate : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool
+
+  val fits :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> int -> 'a1 option
+    -> int -> bool
+
+  val deficit : ('a1 -> bool) -> int -> int -> 'a1 list -> int
+ end

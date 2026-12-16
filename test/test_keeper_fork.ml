@@ -40,7 +40,7 @@ let create db i =
   | Existing _ -> Alcotest.fail "unexpected duplicate"
 ;;
 
-let claim ?(slots = 1) db = ok (S.claim db ~trace:"lifetime" ~keeper ~slots ~now:101.)
+let claim ?(slots = 1) db = ok (S.claim ~uid:"u" db ~trace:"lifetime" ~keeper ~slots ~now:101.)
 let step db row change = ok (S.change db ~now:102. row change)
 let ack db r = step db r (S.Acknowledge (some (S.receipt r)))
 let find db id = some (ok (S.get db ~keeper ~id))
@@ -75,7 +75,7 @@ let conversations db reopen path =
   let follow = post (dialogue "3") in
   let another = post (dialogue ~root:"21" "21") in
   let discord = post (dialogue ~discord:true "4") in
-  let running = ok (S.claim_pass db ~keeper ~trace:"lifetime" ~now:101. ~blocked:[] ~slots:4
+  let running = ok (S.claim_pass ~uid:"u" db ~keeper ~trace:"lifetime" ~now:101. ~blocked:[] ~slots:4
     ~prepared:[a;stranger;follow;another;discord]) in
   check "one speaker at a time per thread, other threads and Discord can proceed"
     (List.map (fun (r:S.row) -> r.id) running = [a.id;another.id;discord.id]);
@@ -270,7 +270,7 @@ let damage db reopen path =
 module Runner = Keeper_fork_runner
 module Promise = Eio.Promise
 
-let owner trace : Runner.owner = {trace;current=(fun () -> true)}
+let owner trace : Runner.owner = {trace;uid=Some "u";current=(fun () -> true)}
 
 let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };

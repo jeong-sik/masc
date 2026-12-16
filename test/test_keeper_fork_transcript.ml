@@ -113,6 +113,7 @@ let exercise env sw base_path work =
   Masc_test_deps.ensure_rng_initialized ();
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper));
   let uid = Keeper_id.Uid.generate () in
@@ -138,7 +139,7 @@ let transcript ~uid ~base_path ~database =
     let confirmed = outcome = `Confirmed in
     let input,d,surface,conversation_id = envelope ~uid ~network ~event () in
     ignore (ok (S.submit db ~now:1. input));
-    let current = ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
+    let current = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
     let answer = if confirmed then "confirmed answer" else "private unsent" in
     let draft : F.draft = {text=answer;runtime="test";input_tokens=None;output_tokens=None} in
     let begin_send () = ok (S.change db ~now:3. current (Begin_effect (draft, Authorized))) in
@@ -247,7 +248,7 @@ let order ~uid ~base_path ~database =
   take after;
   let private_reply,_,_,_ = envelope ~uid ~network:`Discord ~event:"101" () in
   ignore (ok (S.submit db ~now:5. private_reply));
-  let running = ok (S.claim db ~now:6. ~keeper ~trace ~slots:2) |> Option.get in
+  let running = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~now:6. ~keeper ~trace ~slots:2) |> Option.get in
   let draft : F.draft = {text="unconfirmed";runtime="local";input_tokens=None;output_tokens=None} in
   let issuing = ok (S.change db ~now:7. running (Begin_effect (draft,Authorized))) in
   let unknown = ok (S.change db ~now:8. issuing (Outcome_unknown "interrupted")) in
@@ -286,10 +287,67 @@ let enrollment ~uid ~base_path ~database:_ =
   check "completed operations no longer own this conversation" (not (pending same) && pending second)
 ;;
 
+let replacement ~uid ~base_path ~database =
+  let module Owner = Keeper_owner in
+  let result r = require (Result.map_error Owner.error_to_string r) in
+  let owner = Keeper_owner_registry.get ~base_path ~keeper_name:keeper
+    |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> require in
+  let db = database () in
+  let old_uid = Keeper_id.Uid.generate () in
+  let previous event uid =
+    let input,_,_,_ = envelope ~uid ~network:`Slack ~event () in
+    let request = if Keeper_id.Uid.equal uid old_uid then input else {input with trace="retired"} in
+    match ok (S.submit db ~now:1. request) with Created row | Existing row -> row in
+  let submit root =
+    let _,next,_,_ = envelope ~uid ~network:`Slack ~event:(root ^ "1") ~root () in
+    let operation_id,source,input = ordinary next in
+    ignore (result (Owner.submit_operation owner ~operation_id ~source ~input));
+    let active = result (Owner.claim_next_operation owner) |> Option.get in
+    check "no inherited claim obstruction" (Keeper_chat_operation.Operation_id.equal active.operation_id operation_id);
+    ignore (result (Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"ordinary")) in
+  List.iter (fun (n,prior_uid) ->
+    ignore (previous (n ^ ".0") prior_uid);
+    submit (n ^ ".0");
+    let stale = previous (n ^ ".2") prior_uid in
+    ignore (ok (S.request_cancel db ~now:2. stale));
+    submit (n ^ ".2")) ["1",uid;"2",old_uid];
+  let fresh,_,_,_ = envelope ~uid ~network:`Slack ~event:"2.04" ~root:"2.0" () in
+  ignore (ok (S.submit db ~now:3. fresh));
+  check "no channel admission with missing owner UID"
+    (ok (S.claim db ~now:4. ~keeper ~trace ~slots:1) = None);
+  let chosen = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~now:4. ~keeper ~trace ~slots:1)
+    |> Option.get in
+  check "a reused trace cannot let a retired ticket hide this owner" (chosen.id=F.id fresh)
+;;
+
+let transient ~uid ~base_path ~database:_ =
+  let module Owner = Keeper_owner in
+  let owner = Keeper_owner_registry.get ~base_path ~keeper_name:keeper
+    |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> require in
+  let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper-forks.sqlite3" in
+  Unix.mkdir path 0o700;
+  let _,d,_,_ = envelope ~uid ~network:`Discord ~event:"111" () in
+  let operation_id,source,input = ordinary d in
+  ignore (Owner.submit_operation owner ~operation_id ~source ~input
+    |> Result.map_error Owner.error_to_string |> require);
+  let blocked = Owner.operation_projection owner in
+  check "failed room read is not a permission or an operation store fault"
+    (blocked.channel_observation_due && not blocked.has_claimable_queued && not blocked.store_unavailable);
+  Unix.rmdir path;
+  let clock = Eio_context.get_clock_opt () |> Option.get in
+  let rec observe () =
+    let fresh = Owner.operation_projection owner in
+    if fresh.channel_observation_due then (Eio.Time.sleep clock 0.02; observe ())
+    else check "readiness recovered without another mailbox command" fresh.has_claimable_queued in
+  Eio.Time.with_timeout_exn clock 12. observe
+;;
+
 let () =
   let case label f = Alcotest.test_case label `Quick (with_fixture f) in
   Alcotest.run "channel handoff"
     ["delivery",[case "settlement, partial replay and parent isolation" transcript;
                  case "the owner orders ordinary work behind the right room" order;
-                 case "earlier queued and running turns stay serial" enrollment]]
+                 case "earlier queued and running turns stay serial" enrollment;
+                 case "new lifetime bypasses retired wait and undeliverable handoff" replacement;
+                 case "transient journal read failure rearms observation" transient]]
 ;;

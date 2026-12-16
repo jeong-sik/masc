@@ -54,6 +54,7 @@ type operation_projection =
   { queued_count : int
   ; oldest_queued_created_at : float option
   ; has_claimable_queued : bool
+  ; channel_observation_due : bool
   ; next_runtime_retry_wake : float option
   ; running_operation_id : Operation_id.t option
   ; terminal_count : int
@@ -617,6 +618,7 @@ let operation_projection_equal
   Int.equal left.queued_count right.queued_count
   && Option.equal Float.equal left.oldest_queued_created_at right.oldest_queued_created_at
   && Bool.equal left.has_claimable_queued right.has_claimable_queued
+  && Bool.equal left.channel_observation_due right.channel_observation_due
   && Option.equal Float.equal left.next_runtime_retry_wake right.next_runtime_retry_wake
   && Option.equal Operation_id.equal left.running_operation_id right.running_operation_id
   && Int.equal left.terminal_count right.terminal_count
@@ -1086,10 +1088,11 @@ let run_operation_store ~label f =
          (Printf.sprintf "%s raised: %s" label (Printexc.to_string exn)))
 ;;
 
-let operation_projection_of_inventory ~has_claimable_queued ~next_runtime_retry_wake inventory =
+let operation_projection_of_inventory ~channel_observation_due ~has_claimable_queued ~next_runtime_retry_wake inventory =
   { queued_count = inventory.Chat_operation_store.queued_count
   ; oldest_queued_created_at = inventory.oldest_queued_created_at
   ; has_claimable_queued
+  ; channel_observation_due
   ; next_runtime_retry_wake
   ; running_operation_id = inventory.running_operation_id
   ; terminal_count = inventory.terminal_count
@@ -1098,14 +1101,16 @@ let operation_projection_of_inventory ~has_claimable_queued ~next_runtime_retry_
   }
 ;;
 
-let read_operation_projection ~base_path ~keeper operation_store ~now =
+let read_operation_projection ~meta ~base_path ~keeper operation_store ~now =
   run_operation_store ~label:"keeper chat operation projection" (fun () ->
     let open Result.Syntax in
     let* inventory = Chat_operation_store.inventory operation_store in
+    let stale = ref false in
     let* has_claimable_queued =
       if inventory.Chat_operation_store.queued_count = 0 then Ok false
       else Chat_operation_store.has_claimable_queued
-        ~may_start:(Keeper_fork_order.may_start ~base_path ~keeper) operation_store ~now
+        ~may_start:(Keeper_fork_order.may_start ~base_path ~keeper ~meta
+          ~unavailable:(fun () -> stale := true)) operation_store ~now
     in
     (* Read eligibility and its next time transition using the same instant.
        If the deadline passes before the sleeper is armed, the cached deadline
@@ -1114,7 +1119,11 @@ let read_operation_projection ~base_path ~keeper operation_store ~now =
       Chat_operation_store.next_runtime_retry_wake operation_store ~now
     in
     Ok (operation_projection_of_inventory
-          ~has_claimable_queued ~next_runtime_retry_wake inventory))
+          ~channel_observation_due:!stale ~has_claimable_queued ~next_runtime_retry_wake inventory))
+;;
+
+let read_current_projection t store =
+  read_operation_projection ~meta:(projection t).meta ~base_path:t.base_path ~keeper:t.keeper_name store
 ;;
 
 let reopen_operation_store_if_missing t =
@@ -1156,7 +1165,7 @@ let reopen_operation_store_if_missing t =
            with
            | Error error -> Error (owner_error_of_operation_error error)
            | Ok operation_store ->
-             (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name operation_store ~now:(t.now ())
+             (match read_current_projection t operation_store ~now:(t.now ())
                      |> Result.map_error owner_error_of_operation_error with
               | Error error ->
                 ignore (Chat_operation_store.close operation_store : (unit, _) result);
@@ -1325,7 +1334,7 @@ let recover_operation_availability t =
         with
         | Error error -> Error (fenced_by_recovery t error)
         | Ok settled ->
-       (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name operation_store ~now:(t.now ()) with
+       (match read_current_projection t operation_store ~now:(t.now ()) with
         | Error error -> Error (fenced_by_recovery t error)
         | Ok projection ->
           (match projection.running_operation_id with
@@ -1422,7 +1431,7 @@ let run_operation_command t ~label f =
     (match result with
      | Error error -> Error (record_operation_error t error)
      | Ok value ->
-       (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name t.operation_store ~now:(t.now ()) with
+       (match read_current_projection t t.operation_store ~now:(t.now ()) with
         | Error error -> Error (record_operation_error t error)
         | Ok projection ->
           publish_operation_projection t projection;
@@ -1577,7 +1586,8 @@ let start_impl
            "restart interrupted %d running chat operation(s)"
            (List.length interrupted));
       Result.bind
-        (read_operation_projection ~base_path ~keeper:keeper_name operation_store ~now:startup_now
+        (read_operation_projection ~meta:(Keeper_owner_reducer.projection initial_state).meta
+           ~base_path ~keeper:keeper_name operation_store ~now:startup_now
          |> Result.map_error owner_error_of_operation_error)
         (fun projection ->
         run_operation_store ~label:"read restart recovery operations" (fun () ->
@@ -2093,7 +2103,7 @@ let start_impl
            (match !(t.operation_error) with
             | Some (Operation_availability_failure _) -> t.operation_error := None
             | Some (Operation_integrity_failure _) | None -> ());
-           (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name t.operation_store ~now:(t.now ()) with
+           (match read_current_projection t t.operation_store ~now:(t.now ()) with
             | Error error -> Error (record_operation_error t error)
             | Ok projection -> publish_operation_projection t projection; Ok ())
          | Ok None ->
@@ -2357,6 +2367,8 @@ let start_impl
            now has a recovery wake armed before the mailbox waits again; no
            client command is needed to lift it (#36205). *)
         arm_store_recovery_wake ();
+        if (Atomic.get t.operation_projection).channel_observation_due then
+          schedule_cooling_retry_wake ~delay:store_recovery_retry_sec;
         (* The drain is the only writer; decisions and external observers
            read the same published shutdown reservation. *)
         let shutdown_operation_id = Atomic.get t.shutdown_operation_id in
@@ -2492,7 +2504,7 @@ let start_impl
                    | Ok interrupted ->
                      release_committed_checkpoints ~keeper_name:t.keeper_name
                        ~session_root:t.session_root t.operation_store;
-                     (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name t.operation_store ~now:(t.now ()) with
+                     (match read_current_projection t t.operation_store ~now:(t.now ()) with
                       | Error error -> Error (record_operation_error t error)
                       | Ok projection ->
                         (match run_operation_store ~label:"read committed restart failures" (fun () ->
@@ -2604,14 +2616,18 @@ let start_impl
                 Eio.Promise.resolve resolve (Error (Reducer_rejected error));
                 loop state
               | Ok transition ->
+                let previous = (Keeper_owner_reducer.projection state).meta in
                 (match apply_transition t store state transition with
                  | Error (state, error) ->
                    Eio.Promise.resolve resolve (Error error);
                    loop state
                  | Ok state ->
-                   Eio.Promise.resolve
-                     resolve
-                   (Ok (Keeper_owner_reducer.projection state).meta);
+                   let current = (Keeper_owner_reducer.projection state).meta in
+                   Eio.Promise.resolve resolve (Ok current);
+                   if Keeper_fork_order.lifetime_changed previous current
+                      && (Atomic.get t.operation_projection).queued_count > 0 then
+                     ignore (run_operation_command t ~label:"recheck channel predecessors"
+                       (fun () -> Ok ()) : (unit * operation_projection, error) result);
                    start_next_turn state shutdown_operation_id;
                    loop state))))
         | Command (Exact_operation operation_id, resolve) ->
@@ -3326,7 +3342,8 @@ let start_impl
                     ~label:"claim next Keeper chat operation"
                     (fun () ->
                        Chat_operation_store.claim_next
-                         ~may_start:(Keeper_fork_order.may_start ~base_path:t.base_path ~keeper:t.keeper_name)
+                         ~may_start:(Keeper_fork_order.may_start ~base_path:t.base_path ~keeper:t.keeper_name
+                           ~meta:(Keeper_owner_reducer.projection state).meta ~unavailable:ignore)
                          ~batch:Keeper_chat_operation_batch.select
                          t.operation_store
                          ~now:claim_at)
@@ -3368,7 +3385,8 @@ let start_impl
                 instead of calling [notify t Wake_operation_drain], which
                 blocks inside this sole consumer loop under [Eio.Cancel.protect]
                 if the bounded mailbox is full. *)
-             if changed || due || projection.has_claimable_queued then (
+             if Keeper_fork_laws.retry_observation projection.channel_observation_due due changed
+                 projection.has_claimable_queued then (
                let refresh =
                  run_operation_command t ~label:"refresh Keeper operation readiness"
                    (fun () -> Ok ())

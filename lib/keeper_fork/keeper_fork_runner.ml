@@ -42,7 +42,7 @@ type preflight = Wait_for_station | Prepared of (Store.row -> plan)
 
 type io = { run : 'a. (unit -> 'a) -> 'a }
 
-type owner = { trace : string; current : unit -> bool }
+type owner = { trace : string; uid : string option; current : unit -> bool }
 
 type hooks =
   { now : unit -> float
@@ -120,9 +120,30 @@ let submit t input =
   result
 ;;
 
+let released t (r:Store.row) =
+  match r.input.source with
+  | Dialogue _ ->
+    (match t.released ~keeper:r.input.keeper with
+     | () -> ()
+     | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+     | exception _ -> t.hooks.error ~keeper:(Some r.input.keeper) "channel release notification failed")
+  | Thought _ | Panel _ | Panel_delivery _ -> ()
+;;
+
 let change t row c =
   let now = t.hooks.now () in
-  t.hooks.io.run (fun () -> Store.change t.store ~now row c) |> committed t
+  let result = t.hooks.io.run (fun () -> Store.change t.store ~now row c) |> committed t in
+  (match result with
+   | Ok next when Laws.writer_left_room row.phase next.phase ->
+     (* A retired writer will never join the new owner's transcript. *)
+     (match row.input.source with
+      | Dialogue _ ->
+        (match t.hooks.active_owner ~keeper:row.input.keeper with
+         | Some owner when Keeper_fork.owned ~trace:owner.trace ~uid:owner.uid row.input -> ()
+         | Some _ | None -> released t row)
+      | Thought _ | Panel _ | Panel_delivery _ -> ())
+   | Ok _ | Error _ -> ());
+  result
 ;;
 
 let cancel t row =
@@ -265,7 +286,7 @@ let recover t live (r : Store.row) reason =
 ;;
 
 let current t (r : Store.row) =
-  Option.exists (fun o -> String.equal o.trace r.input.trace && o.current ())
+  Option.exists (fun o -> Keeper_fork.owned ~trace:o.trace ~uid:o.uid r.input && o.current ())
     (t.hooks.active_owner ~keeper:r.input.keeper)
 ;;
 
@@ -355,10 +376,7 @@ let deliver t (r : Store.row) =
        let now = t.hooks.now () in
        (match t.hooks.io.run (fun () -> Store.accept_receipt t.store ~now r proof) |> committed t with
         | Ok joined ->
-          (match joined.input.source with
-           | Dialogue _ when not (Store.held joined) ->
-             protect t ~keeper:r.input.keeper (fun () -> t.released ~keeper:r.input.keeper)
-           | Dialogue _ | Thought _ | Panel _ | Panel_delivery _ -> ());
+          if not (Store.held joined) then released t joined;
           true
         | Error error -> write_error t r error)
      | Ok _ | Error _ ->
@@ -428,7 +446,7 @@ let fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots ~blocked candidate
   List.iter (fun ((r : Store.row),job) -> Hashtbl.add jobs r.id job) candidates;
   let now = t.hooks.now () in
   match t.hooks.io.run (fun () ->
-      Store.claim_pass t.store ~keeper ~trace ~slots ~now ~blocked ~prepared) with
+      Store.claim_pass ?uid:window.owner.uid t.store ~keeper ~trace ~slots ~now ~blocked ~prepared) with
   | Error error ->
     Hashtbl.remove live.windows (keeper,trace);
     List.iter (fun (r:Store.row) -> Hashtbl.remove live.prepared r.id) mine;
@@ -553,7 +571,7 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
       protect t ~keeper (fun () -> reconcile t live ~absent r)) rows;
     let current = t.hooks.active_owner ~keeper in
     let visible (row : Store.row) =
-      Option.exists (fun o -> String.equal o.trace row.input.trace) current in
+      Option.exists (fun o -> Keeper_fork.owned ~trace:o.trace ~uid:o.uid row.input) current in
     let mine = List.filter visible rows in
     (* Prepared closures hold a private snapshot and the original live
        export. Never retain them on a pause or across a lifetime change. *)
@@ -576,7 +594,7 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
       Hashtbl.replace traces (keeper,trace) ();
       let slots = t.hooks.slots ~keeper in
       let window = match Hashtbl.find_opt live.windows (keeper,trace) with
-        | Some w when w.owner.current () -> w
+        | Some w when w.owner.uid = owner.uid && w.owner.current () -> w
         | Some _ | None ->
           List.iter (fun (r:Store.row) -> Hashtbl.remove live.prepared r.id) mine;
           let w = {owner;batch=0;preference=Preference.create ()} in

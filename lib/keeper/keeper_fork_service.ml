@@ -165,7 +165,8 @@ let start ~sw ~base_path ~instance ~(panel : panel) =
     match Access.observe_owner ~base_path ~keeper with
     | Error _ -> None
     | Ok (entry,current) ->
-      Some Runner.{trace=Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id;current} in
+      Some Runner.{trace=Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id;
+                   uid=Option.map Keeper_id.Uid.to_string entry.meta.keeper_id;current} in
   let hooks : Runner.hooks =
     { now=Time_compat.now; io; slots; active_owner; capture=panel.capture
     ; panel=(fun ~owner ~same_station row -> panel.prepare row

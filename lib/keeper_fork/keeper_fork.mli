@@ -52,6 +52,7 @@ type outcome = (draft, string, string) Laws.outcome
 type resource
 val same_resource : resource -> resource -> bool
 val resource : input -> resource
+val owned : trace:string -> uid:string option -> input -> bool
 val scope : input -> Laws.scope
 val thought_id : keeper:string -> trace:string -> turn:string -> call:string -> string
 val panel_id : keeper:string -> event:string -> string

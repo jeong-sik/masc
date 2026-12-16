@@ -96,6 +96,13 @@ let resource i =
   | Panel p -> Conversation (p.installation, p.channel_id, p.thread)
 ;;
 
+let owned ~trace ~uid i =
+  let same_trace = String.equal trace i.trace in
+  match i.source with
+  | Dialogue d -> Laws.same_dialogue_owner String.equal same_trace d.uid uid
+  | Thought _ | Panel _ | Panel_delivery _ -> same_trace
+;;
+
 let scope i = match i.source with Thought _ -> Laws.Private | Panel _ | Panel_delivery _ | Dialogue _ -> Laws.Scoped
 
 let ( let* ) = Result.bind

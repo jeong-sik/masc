@@ -530,7 +530,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.review(EDITOR, **draft, decision="revise", feedback=NOTE)
         change = await self.call("host-a", "radio_script_revise", **draft, text=REVISION, consent=True)
         ref = {"script_id": draft["script_id"], "revision": change["revision"]}
-        await self.review(EDITOR, **ref, decision="approve")
+        await self.review(EDITOR, **ref, decision="approve", feedback="곡과 잘 어울리는 첫마디예요.")
         await self.air.tick()
         intro = self.store.current_segment()
         self.assertIsNone(await self.host_lines())
@@ -608,7 +608,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         ref = await self.draft(text=text, track_id=None, self_review=note)
         correction = "그건 초안입니다. 앞서 실제로 방송한 문장을 다시 보세요."
         await self.review(EDITOR, **ref, decision="revise", feedback=correction)
-        fixed = dict(note, observation="방금 한 곡을 다 들었으니 편지 얘기로 돌아갈 수 있어요.")
+        fixed = dict(note, observation="주파수를 넘긴다는 말만 하고 편지 얘기는 꺼내지 않았어요.")
         result = await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True,
                                  self_review=fixed)
         final = dict(ref, revision=result["revision"])
@@ -629,6 +629,11 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.host_lines(discussion=False), heard)
         for actor in (None, "guest-c", "host-b"):
             self.assertIsNone(await self.host_lines(actor))
+        search = await self.call("host-a", "radio_search", channel="main", source="catalog",
+                                 query="먼 바다", compare_with="새 길")
+        context = search["music_context"]["recent_host_lines"]["lines"][0]
+        self.assertEqual(context["self_review"], fixed)
+        self.assertNotIn("self_review_feedback", context)
         follow = await self.draft(text="우체통까지는 가셨어요?", track_id=None)
         detail = await self.call(EDITOR, "radio_scripts", grant=self.event(follow))
         self.assertEqual(detail["recent_host_lines"]["lines"][0]["self_review"], fixed)

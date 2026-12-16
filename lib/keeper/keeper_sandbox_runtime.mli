@@ -301,10 +301,13 @@ val stop_containers
 
 (** Query a named container through Docker's machine-oriented state and name
     inventory projections. Human-readable stderr is retained only as
-    diagnostics and never determines the returned state. *)
+    diagnostics and never determines the returned state. When
+    [retry_present_timeout] is set, a timed-out inspect is tried once more
+    if the inventory confirms the exact name is still present. *)
 val probe_container_state_optional
   :  container_name:string
   -> ?timeout_sec:float
+  -> ?retry_present_timeout:bool
   -> unit
   -> (docker_container_state, string) result
 

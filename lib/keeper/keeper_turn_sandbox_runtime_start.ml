@@ -34,10 +34,11 @@ let start_container ?timeout_sec (t : t) =
   | Error error -> sandbox_failed (image_unresolved_message error)
   | Ok image ->
   let container_name = docker_container_name_for_image t ~image in
-  let probe_state () =
+  let probe_state ?retry_present_timeout () =
     Keeper_sandbox_runtime.probe_container_state_optional
       ~container_name
       ?timeout_sec
+      ?retry_present_timeout
       ()
   in
   let adopt_running () =
@@ -170,7 +171,7 @@ let start_container ?timeout_sec (t : t) =
                 (* The same probe the start began with. A run that exits 0
                    made the container; only this probe says whether its
                    process is still up. *)
-                (match probe_state () with
+                (match probe_state ~retry_present_timeout:true () with
                  | Ok Keeper_sandbox_runtime.Docker_container_running ->
                    set_state t (Running { container_name });
                    Ok container_name

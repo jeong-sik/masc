@@ -500,6 +500,16 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     PRIMARY KEY(script_id, revision)
 );
 
+-- Private to the presenter. Never put a reflection in the shared booking note.
+CREATE TABLE IF NOT EXISTS shift_reflections (
+    shift_id TEXT PRIMARY KEY,
+    host TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    voice_segment_id TEXT NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
+    observation TEXT NOT NULL,
+    change TEXT NOT NULL
+);
+
 -- Keep clock observations even when the booking is replaced before its first line.
 CREATE TABLE IF NOT EXISTS shift_airtime (
     seq INTEGER PRIMARY KEY, shift_id TEXT NOT NULL, channel TEXT NOT NULL,

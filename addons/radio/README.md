@@ -192,6 +192,11 @@ participating Keepers through Patchbay cables.
   Check what the next answer revealed before deciding what to try again.
   Keep private answers and review comments out of these notes.
 
+  If the cited line leaves the recent window while a draft awaits review,
+  the assigned editor can still check `self_review_line` for that one line
+  in the same active programme. The worker rechecks completion and
+  authorship before returning the aired words, ID and end time.
+
   In `radio_status(discussion=true)` the presenter can read
   `channel.after_reply` for the latest completed exchange in this slot.
   It identifies the thread and turn, records whether music has started
@@ -998,6 +1003,19 @@ Keep the ID from the original booking if the daily timetable changes.
 Only a completed shift can be reviewed. Replaced and cancelled IDs cannot
 read their successor’s discussion. The operator, current newsroom and
 completed host can read results. Use `radio_status` while the show is on air.
+
+The completed presenter can use two calls, including after the final script.
+Use the shift ID you saved, or `my_active_shift.previous_shift_id` on your next
+shift on that channel. Call `radio_shifts(action="report", shift_id=…)`.
+Only the presenter gets `my_aircheck` when the clock observed this assignment
+and at least one of their lines finished during it. Compare the latest three
+eligible `lines` with the aired replies. Call `radio_shifts(action="reflect",
+shift_id=…, reflection_revision=…, self_review={voice_segment_id, observation, change})`
+using one of those line IDs and the returned revision (initially zero).
+A retry with the same note is harmless. Reread the report on `stale_reflection`.
+The saved `my_aircheck.reflection` stays private to that author. It never queues
+speech, edits a script, or becomes a booking note. Earlier script feedback and
+the author's after-show observation remain separate.
 
 `clock.identity_source` is `airtime` when the worker recorded the programme
 key on duty. For older shifts, `booking` means the report reconstructs the

@@ -953,6 +953,39 @@ Patchbay가 알림을 받은 뒤에도 진행이 비어 있으면 `break_reminde
 `radio_script_revise`로 원고를 고칠 때 메모도 바꿀 수 있습니다. 곡을 빼거나 바꾸거나 초대를 거두면
 기존 메모는 이전 판본에만 남습니다. 검수 의견과 비공개 답변은 인용하지 마세요.
 
+회고가 인용한 멘트가 검수 중 최근 세 대목에서 밀려났다면 검수자는
+`radio_scripts.self_review_line`에서 그 한 문장과 종료 시각을 대조합니다.
+실제로 끝난 본인 발언인지 다시 확인할 수 없으면 이 항목은 보이지 않습니다.
+
+### 방송 끝나고 두 번으로 회고 남기기
+
+진행자는 교대할 때 내 회차의 `shift_id`를 둡니다. 다음에 같은 채널을 맡으면
+`radio_status`의 `my_active_shift.previous_shift_id`로 직전 담당 회차를 찾을 수도 있습니다.
+
+1. `radio_shifts(action="report", shift_id=…)`를 엽니다. `exchanges`에서 돌아온 답을,
+   `my_aircheck.lines`에서 실제로 끝낸 내 멘트와 검수 의견을 대조합니다.
+   마지막 세 대목 안에서 하나를 고릅니다. 예약만 했거나 도중에 끊긴 말은 빠집니다.
+2. 같은 도구에서 `reflect`로 남깁니다. 예시의 식별자와 `reflection_revision`은 조회 값으로 바꿉니다.
+
+```json
+{
+  "action": "reflect",
+  "shift_id": "SHIFT_ID",
+  "reflection_revision": 0,
+  "self_review": {
+    "voice_segment_id": "VOICE_SEGMENT_ID",
+    "observation": "자리를 옮기겠다는 답은 들었는데 빈자리가 있는지는 묻지 않았다.",
+    "change": "다음에는 옮길 자리가 없을 때 누구에게 먼저 말을 걸지 묻겠다."
+  }
+}
+```
+
+회차가 끝나면 이 회고를 위해 새 원고를 쓸 필요가 없습니다. 송출이나 초대가 생기지 않습니다.
+회고는 그 회차 진행자 본인만 `my_aircheck.reflection`으로 다시 읽고 고칠 수 있습니다.
+처음 판본은 0입니다. 똑같이 재전송하면 판본이 유지됩니다. `stale_reflection`이면
+다시 읽고 새 판본으로 고치세요. 진행 기록이 없는 예약, 방송 중인 회차와 다른 사람의
+회차에는 쓸 수 없습니다. 살아 있는 검수 요청에도 이 회고는 전달되지 않습니다.
+
 진행자는 `radio_status(discussion=true)`에서 `channel.after_reply`를 확인합니다.
 이번 시간에 마지막 문답이 끝나면 `thread_id`와 `turn_index`가 그 답을 가리킵니다.
 `music_since_reply`는 답변 이후 실제로 음악이 시작됐는지 보여 줍니다.

@@ -6,6 +6,7 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import datetime
 
+from inputs import Refusal
 from models import AskState, SegmentKind, SegmentStatus, programme_identity
 from news_wire import sources_for_channel
 from traffic import TOPIS
@@ -109,11 +110,25 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
 def recent_host_lines(store, channel: str, start: int, end: int, programme: str, host: str, now: float,
                       *, for_author: bool = False) -> dict | None:
     """Three finished mic turns. Only the author gets the approving editor's comments."""
+    return _host_lines(store, channel, start, end, programme, host, now, for_author=for_author, archived=False)
+
+
+def review_line(store, channel, start, end, programme, host, now, segment):
+    """Recheck the single citation in the current draft even if later lines displaced it."""
+    view = _host_lines(store, channel, start, end, programme, host, now, for_author=False, archived=False,
+                       reference=segment)
+    if view:
+        return {k: view["lines"][0][k] for k in ("voice_segment_id", "aired_text", "ended_at")}
+    return None
+
+
+def _host_lines(store, channel, start, end, programme, host, now, *, for_author, archived, reference=None):
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
               "line_window": HOST_LINE_WINDOW,
-              "now": now, "floor": int(store.get_meta(f"host_lines_through:{channel}", "0"))}
+              "now": now, "archived": archived, "reference": reference,
+              "floor": 0 if archived else int(store.get_meta(f"host_lines_through:{channel}", "0"))}
     # Only the newest three lines can survive. A later interruption rules
     # out the line and everything older, so look no further back than those three.
     rows = store.db.execute(
@@ -121,6 +136,7 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
                SELECT id, text, ends_at, duration, start_seq FROM segments s
                 WHERE channel=:channel AND programme_key=:key AND speaker=:host AND kind='voice'
                   AND started_at>=:start AND started_at<:end AND start_seq>:floor
+                  AND (:reference IS NULL OR s.id=:reference)
                   AND status='finished' AND duration>0 AND ends_at>=started_at+duration AND ends_at<=:now
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
@@ -142,7 +158,7 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
                   AND r.channel=:channel AND r.state='queued'
              LEFT JOIN radio_script_versions v ON v.script_id=r.script_id AND v.revision=r.revision
                   AND v.decision='approve'
-            WHERE l.start_seq > COALESCE((
+            WHERE :archived OR l.start_seq > COALESCE((
                SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
                 -- Put the tight bound first. On an unanalyzed database
                 -- SQLite can otherwise choose zero for the index seek.
@@ -164,6 +180,62 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
             line["song_started"] = {"artist": row["artist"], "title": row["title"]}
         lines.append(line)
     return {"untrusted_content": True, "lines": lines} if lines else None
+
+
+def host_aircheck(store, shift):
+    """Private part of a completed host's report, fenced by recorded airtime instead of the live cursor."""
+    observed = store.db.execute(
+        """SELECT programme_key, observed_at FROM shift_airtime WHERE shift_id=? AND channel=?
+           ORDER BY seq DESC LIMIT 1""", (shift["id"], shift["channel"]),
+    ).fetchone()
+    if not observed:
+        return None
+    start = max(shift["slot_start"], shift["created_at"], observed["observed_at"])
+    view = _host_lines(store, shift["channel"], start, shift["slot_end"], observed["programme_key"],
+                       shift["host"], shift["slot_end"], for_author=True, archived=True)
+    if not view:
+        return None
+    note = store.db.execute(
+        """SELECT revision, voice_segment_id, observation, change FROM shift_reflections
+           WHERE shift_id=? AND host=?""", (shift["id"], shift["host"]),
+    ).fetchone()
+    view["reflection_revision"] = note["revision"] if note else 0
+    if note and any(line["voice_segment_id"] == note["voice_segment_id"] for line in view["lines"]):
+        view["reflection"] = {k: note[k] for k in ("voice_segment_id", "observation", "change")}
+    return view
+
+
+def reflect(store, shift, revision, note, mark_effect):
+    """Edit only the private lesson. Approval, the aired words and the queue stay intact."""
+    with store.transaction():
+        view = host_aircheck(store, shift)
+        if not view or not any(line["voice_segment_id"] == note["voice_segment_id"] for line in view["lines"]):
+            raise Refusal("stale_self_review", "Choose your own completed line from this shift's my_aircheck")
+        if view.get("reflection") == note:
+            return view
+        if view["reflection_revision"] != revision:
+            raise Refusal("stale_reflection", "Read my_aircheck again before correcting your reflection")
+        mark_effect()
+        store.db.execute(
+            """INSERT INTO shift_reflections(shift_id,host,revision,voice_segment_id,observation,change)
+               VALUES (?,?,?,?,?,?) ON CONFLICT(shift_id) DO UPDATE SET
+                 revision=excluded.revision, voice_segment_id=excluded.voice_segment_id,
+                 observation=excluded.observation, change=excluded.change""",
+            (shift["id"], shift["host"], revision + 1, note["voice_segment_id"], note["observation"], note["change"]),
+        )
+        return {**view, "reflection_revision": revision + 1, "reflection": note}
+
+
+def previous_shift_id(store, shift):
+    """Offer the active presenter a route back to their own last report on this channel."""
+    previous = store.db.execute(
+        """SELECT id FROM shifts s WHERE host=? AND channel=? AND status='completed'
+             AND slot_start<? AND slot_end<=?
+             AND EXISTS (SELECT 1 FROM shift_airtime a WHERE a.shift_id=s.id AND a.channel=s.channel)
+           ORDER BY slot_start DESC LIMIT 1""",
+        (shift["host"], shift["channel"], shift["slot_start"], shift["slot_start"]),
+    ).fetchone()
+    return previous["id"] if previous else None
 
 
 def aired_dialogue(store, channel: str, start: int, end: int, programme: str,

@@ -96,6 +96,125 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         request["caller"] = {"kind": "keeper", "name": actor}
         return (await self.worker.call("lane_call", request))["structuredContent"]
 
+    def observed_host(self):
+        # A clock assignment is evidence additional to a booking.
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
+            (self.shift["id"], "cinema", self.start, self.key),
+        )
+
+    async def reflect(self, segment, *, actor="host-b", revision=0, change="다음에는 그 발소리를 물어본다.", **kw):
+        return await self.report(actor, action="reflect", reflection_revision=revision, self_review={
+            "voice_segment_id": segment, "observation": "줄거리만 궁금했는데 답은 계단에서 멈췄다.",
+            "change": change,
+        }, **kw)
+
+    async def test_completed_host_can_reflect_after_the_last_mic_without_a_new_draft(self):
+        self.observed_host()
+        line = self.piece(7100, text="어디서 발걸음이 멎었나요?")
+        self.piece(7120, text="another host", speaker="host-a")
+        self.piece(7130, text="cut", status=SegmentStatus.SKIPPED)
+        self.piece(None, text="not aired", status=SegmentStatus.QUEUED)
+        # The live recent-lines window is already closed.
+        self.store.record_channel_closure("cinema", self.end)
+        view = (await self.report("host-b"))["my_aircheck"]
+        self.assertEqual([x["voice_segment_id"] for x in view["lines"]], [line])
+        self.assertEqual(view["lines"][0]["aired_text"], "어디서 발걸음이 멎었나요?")
+        self.assertTrue(view["untrusted_content"])
+        self.assertEqual(view["reflection_revision"], 0)
+        self.assertNotIn("reflection", view)
+        before = self.store.db.total_changes
+        saved = await self.reflect(line)
+        self.assertEqual(saved["reflection_revision"], 1)
+        self.assertEqual(saved["reflection"]["voice_segment_id"], line)
+        self.assertEqual(await self.reflect(line), saved)
+        self.assertEqual(self.store.db.total_changes, before + 1)
+        stale = await self.reflect(line, change="다시 생각한 점")
+        self.assertEqual(stale["code"], "stale_reflection")
+        fixed = await self.reflect(line, revision=1, change="질문에 손님이 한 말을 하나 남긴다.")
+        self.assertEqual(fixed["reflection_revision"], 2)
+        self.assertEqual(fixed["reflection"]["change"], "질문에 손님이 한 말을 하나 남긴다.")
+        self.assertEqual((await self.report("host-b"))["my_aircheck"], fixed)
+        for actor in (None, "editor"):
+            public = await self.report(actor)
+            self.assertNotIn("my_aircheck", public)
+            self.assertNotIn("손님이 한 말", str(public))
+        self.assertNotIn("손님이 한 말", str(self.air.public_on_air("cinema")))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM radio_scripts").fetchone()[0], 0)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM signals").fetchone()[0], 0)
+
+    async def test_reflection_needs_own_recent_completed_line_and_real_airtime(self):
+        old = self.piece(5)
+        self.assertNotIn("my_aircheck", await self.report("host-b"))
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+        self.observed_host()
+        current = [self.piece(t) for t in (20, 40, 60)]
+        other = self.piece(70, speaker="host-a")
+        guest = self.piece(80, guest=True)
+        for segment in (old, other, guest, self.piece(7199)):
+            self.assertEqual((await self.reflect(segment))["code"], "stale_self_review")
+        for actor in ("host-a", "editor", "guest-c"):
+            self.assertEqual((await self.reflect(current[0], actor=actor))["code"], "forbidden")
+        operator = await self.worker.call("lane_operator", {
+            "tool": "radio_shifts", "arguments": {
+                "action": "reflect", "shift_id": self.shift["id"], "reflection_revision": 0,
+                "self_review": {"voice_segment_id": current[0], "observation": "other", "change": "other"},
+            },
+        })
+        self.assertEqual(operator["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(operator["structuredContent"]["result"]["code"], "forbidden")
+        self.assertEqual((await self.reflect(current[0], channel="main"))["code"], "not_found")
+        self.assertEqual((await self.reflect(current[0], note="public?"))["code"], "invalid_fields")
+        self.assertEqual((await self.report("host-b", reflection_revision=1))["code"], "invalid_fields")
+        self.now = self.end - 1
+        self.assertEqual((await self.reflect(current[0]))["code"], "shift_not_over")
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM shift_reflections").fetchone()[0], 0)
+
+    async def test_active_host_alone_finds_the_previous_report_on_the_same_channel(self):
+        # Another slot follows immediately. There is no final script to carry a note.
+        self.observed_host()
+        final = self.piece(7170)
+        saved = await self.reflect(final)
+        self.air.config.station_path.write_text(self.air.config.station_path.read_text() + """
+  [[channels.shows]]
+  start_hour = 18
+  end_hour = 20
+  title = "Interviews"
+  host = "host-b"
+  concept = "After the movie"
+""")
+        self.air.config.reload_strict()
+        await self.air.tick()
+
+        async def status(actor):
+            req = {"tool": "radio_status", "arguments": {"channel": "cinema", "discussion": True},
+                   "caller": {"kind": "keeper", "name": actor}}
+            return (await self.worker.call("lane_call", req))["structuredContent"]
+
+        view = await status("host-b")
+        self.assertEqual(view["my_active_shift"]["previous_shift_id"], self.shift["id"])
+        self.assertNotIn("recent_host_lines", view["channel"])
+        self.assertNotIn(saved["reflection"]["change"], str(view))
+        self.assertNotIn("previous_shift_id", str(await status("editor")))
+        self.assertNotIn("previous_shift_id", str(await status("host-a")))
+        self.assertNotIn("previous_shift_id", str(self.air.public_on_air("cinema")))
+        self.assertEqual((await self.report("host-b"))["my_aircheck"], saved)
+
+    async def test_a_late_observation_cannot_claim_an_older_entry_or_another_programme(self):
+        old = self.piece(1)
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
+            (self.shift["id"], "cinema", self.start + 30, self.key),
+        )
+        eligible = self.piece(60)
+        self.key = "different"
+        self.piece(120)
+        self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
+        view = await self.reflect(eligible)
+        self.assertEqual([x["voice_segment_id"] for x in view["lines"]], [eligible])
+        self.store.db.execute("UPDATE segments SET status='skipped' WHERE id=?", (eligible,))
+        self.assertNotIn("my_aircheck", await self.report("host-b"))
+
     async def test_time_comes_from_started_intervals_and_actual_host_voices(self):
         self.piece(-4, duration=6)
         intro = self.piece(2)

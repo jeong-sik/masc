@@ -21,7 +21,7 @@ from models import (
 from news_wire import active_sources, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import aired_dialogue, on_air_today, recent_host_lines
+from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
 
@@ -778,6 +778,13 @@ class ScriptDesk:
                         detail["music_reserve"] = reserve
                     if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now)):
                         detail["recent_host_lines"] = recent
+                        note = copy.get("self_review")
+                        if note and all(x["voice_segment_id"] != note["voice_segment_id"] for x in recent["lines"]):
+                            window = self._presenter_window(ch, host, now)
+                            if window and (line := review_line(
+                                self.store, ch.id, *window, host, now, note["voice_segment_id"],
+                            )):
+                                detail["self_review_line"] = line
                         if (not copy.get("request_id") and not copy.get("thread_id") and not copy.get("ask_guest")
                                 and self.air.story_due(ch, host, now, recent=recent, reviewing=True)):
                             detail["prepare_story"] = True

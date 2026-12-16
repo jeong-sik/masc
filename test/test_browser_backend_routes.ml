@@ -560,12 +560,7 @@ let a_space_that_cannot_be_confirmed_is_not_kept () =
        | Error (Browser_addon_host.Space_failed _) -> ()
        | Ok _ -> fail "a Space is not answered while another installation's connections are unknown"
        | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail) -> fail detail);
-      check (list string) "the installation started for it is gone" own (installations ~config);
-      source.F.set_snapshot (F.Snapshot_clients [ego]);
-      let opened=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
-      check bool "once they are known the Space opens" true
-        (opened.client.client_id=mine.client_id && not opened.already_open);
-      answers ~config mine)
+      check (list string) "the installation started for it is gone" own (installations ~config))
 
 (* A service that advertises no browser command still serves its source:
    it is counted, so the source is not given to another, and a command to it

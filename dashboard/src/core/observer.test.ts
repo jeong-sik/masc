@@ -696,26 +696,31 @@ describe('core/observer session change while a stream is live', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps the stream the app starts for the changed session open, from that sign-in position', async () => {
+  it.each([
+    { change: 'role', role: 'worker', workspace: 'default' },
+    { change: 'workspace', role: 'admin', workspace: 'ws-next' },
+  ] as const)('resumes the app stream when the $change changes', async ({ role, workspace }) => {
     const json = (body: unknown, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json', ...headers } })
-    const signInAs = (role: 'admin' | 'worker', eventId: string) => (async (input: RequestInfo | URL) => {
+    const signInAs = (role: 'admin' | 'worker', eventId: string, workspaceId?: string) => (async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/health') return json({ account_mode: 'Multi_account' })
       if (url === '/auth/session') return json({ user_id: 'usr-switch', csrf_token: 'csrf-switch' })
       if (url === '/api/v1/auth/whoami') {
         return json(
-          { principal: { kind: 'human', id: 'usr-switch' }, role },
+          { principal: { kind: 'human', id: 'usr-switch' }, role, workspace_id: workspaceId },
           { 'x-masc-sse-instance-id': 'switch-observer', 'last-event-id': eventId },
         )
       }
       throw new Error(`unexpected url: ${url}`)
     }) as unknown as typeof fetch
     const opened: { readonly headers: Record<string, string>; readonly signal: AbortSignal }[] = []
+    const invalidateAll = vi.spyOn(resourceCache, 'invalidateAll')
     const streamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       opened.push({ headers: { ...(init?.headers as Record<string, string>) }, signal: init?.signal as AbortSignal })
+      const replay = opened.at(-1)!.headers['last-event-id'] ? 'resumed' : 'fresh'
       return new Response(new ReadableStream<Uint8Array>({ start() {} }), {
-        headers: { ...observerHeaders, 'x-masc-sse-instance-id': 'switch-observer', 'x-masc-sse-replay': 'resumed' },
+        headers: { ...observerHeaders, 'x-masc-sse-instance-id': 'switch-observer', 'x-masc-sse-replay': replay },
       })
     }) as unknown as typeof fetch
     const running: Promise<void>[] = []
@@ -736,9 +741,9 @@ describe('core/observer session change while a stream is live', () => {
       await flushMicrotasks()
       expect(observerConnected.value).toBe(true)
 
-      // A changed role starts a new epoch, whose views read again.
-      expect(await bootstrapAuthSession({ fetchImpl: signInAs('worker', '57') }))
-        .toMatchObject({ kind: 'signed_in', role: 'worker' })
+      // The new epoch starts its stream inside the app's subscriber.
+      expect(await bootstrapAuthSession({ fetchImpl: signInAs(role, '57', workspace) }))
+        .toMatchObject({ kind: 'signed_in', role, workspaceId: workspace })
       await flushMicrotasks()
 
       expect(opened).toHaveLength(2)
@@ -746,6 +751,7 @@ describe('core/observer session change while a stream is live', () => {
       expect(opened[1]!.signal.aborted).toBe(false)
       expect(opened[1]!.headers).toMatchObject({ 'x-masc-sse-instance-id': 'switch-observer', 'last-event-id': '57' })
       expect(observerConnected.value).toBe(true)
+      expect(invalidateAll).not.toHaveBeenCalled()
     } finally {
       unsubscribe()
       stopObserverStream()

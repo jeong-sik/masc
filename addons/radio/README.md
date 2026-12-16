@@ -199,8 +199,10 @@ participating Keepers through Patchbay cables.
   `host_comment` in that thread when available. A newer on-air question
   supersedes this cue. When station spots finished since the reply,
   `reply_interval` gives their count (`finished_spots`) and whole `seconds`
-  from the end of the reply to this read. Elapsed time includes other
-  speech and music. Both the presenter and the assigned reviewer can
+  from the end of the reply to this read on the station clock. Count
+  completed bumpers, promos, weather and traffic by playout order.
+  Instrumental openings and signals count as music. Elapsed time
+  includes other speech and music. Both the presenter and the assigned reviewer can
   check whether the next question still makes sense after a break.
   The presenter decides whether to continue.
   The station uses actual playout order. It omits the comment if the

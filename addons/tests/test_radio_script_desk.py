@@ -905,7 +905,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         seen = await self.after_reply()
         self.assertNotIn("reply_interval", seen)
 
-        def spot(n, start, *, channel="main", status="finished", fill=1, legacy=False):
+        def spot(n, start, *, channel="main", status="finished", fill=1, legacy=False, category="promo"):
             self.store.db.execute(
                 """INSERT INTO segments(id, channel, kind, status, speaker, station_fill, created_at,
                                         started_at, ends_at, duration, start_seq, programme_key, text, audio_file)
@@ -913,14 +913,19 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 (f"notice-{n}", channel, status, fill, start, start, start + 10,
                  0 if legacy else reply["start_seq"] + n, reply["programme_key"]),
             )
+            if category:
+                self.store.db.execute(
+                    "INSERT INTO station_plays(segment_id,channel,category) VALUES (?,?,?)",
+                    (f"notice-{n}", channel, category),
+                )
 
         spot(1, end)
         spot(2, end + 10, channel="cinema")
         spot(3, end + 20, status="skipped")
         spot(4, end + 30, fill=0)
         spot(5, end + 40, legacy=True)
-        spot(6, end + 50)
-        spot(7, end + 60)
+        spot(6, end + 50, category="weather")
+        spot(7, end + 60, category="original")
         self.store.db.execute("INSERT INTO interludes VALUES ('notice-7', ?)", (end + 63,))
         self.now = end + 9
         self.assertEqual(await self.after_reply(), seen)
@@ -941,6 +946,29 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         with_music = await self.after_reply()
         self.assertTrue(with_music["music_since_reply"])
         self.assertEqual(with_music["reply_interval"], {"seconds": 70, "finished_spots": 2})
+
+        spot(8, end + 70, category="handover")
+        spot(9, end + 80, category=None)
+        # A later completed notice survives the wall clock moving backwards.
+        spot(10, end - 20, category="traffic")
+        self.now = end + 90
+        self.assertEqual((await self.after_reply())["reply_interval"], {"seconds": 90, "finished_spots": 3})
+
+    async def test_after_reply_recognizes_an_instrumental_station_signal_as_music(self):
+        _, ask_id, _ = await self.aired_panel_pair(implicit=True)
+        reply = self.store.get_segment(self.store.get_panel_ask(ask_id)["reply_segment_id"])
+        segment = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.SPOT, duration=10, programme_key=reply["programme_key"],
+            speaker="station", audio_file="signal.mp3", now=self.now,
+        )
+        started = self.store.start_segment(segment["id"], self.now, fill=FillSource.STATION)
+        self.store.record_station_play(started, "signal", None, self.now + 10)
+        self.assertTrue((await self.after_reply())["music_since_reply"])
+        self.now += 10
+        await self.air.tick()
+        result = await self.after_reply()
+        self.assertTrue(result["music_since_reply"])
+        self.assertNotIn("reply_interval", result)
 
     async def test_after_reply_distinguishes_a_finished_answer_from_the_host_return(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false\nexplicit_panel_turns = true", 1))

@@ -15,10 +15,13 @@ module Publish = Workspace_skill_publish
 let default_source_id = Update.default_source_id
 
 (* The editor's own error variant, grouped by what a Keeper should do next.
-   [Revision_conflict] and [Reference_not_current] mean the text the Keeper
-   read is gone: redo the edit on the text the refusal returns, and do not
-   retry the same arguments. A refusal that returns no text means the file is
-   off the published catalog, where reading again does not help. *)
+   [Revision_conflict] means the text the Keeper read is gone. The refusal
+   returns the file's current text when the catalog still describes the file,
+   and the Keeper redoes the edit on that text, not on the same arguments.
+   Without it the file is off the published catalog, where reading again does
+   not help. [Reference_not_current] means the catalog does not hold the
+   reference's identity at all: it was removed or renamed, or the name is
+   wrong. Nothing is returned and the Keeper looks the Skill up again. *)
 let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
   function
   | Server_skill_editor.Revision_conflict _
@@ -67,8 +70,9 @@ let refusal_of_editor_error ?audit ?current ?previous error =
             cause is that the file was changed outside the published catalog, \
             or an earlier write to it was not published, so keeper_skill \
             still shows the catalog's older text and revision; reading it \
-            again will not give you a revision that matches the file. Do not retry the same edit. Tell \
-            the operator that this Skill needs to be republished first.") )
+            again will not give you a revision that matches the file. Do not \
+            retry the same edit. Tell the operator that this Skill needs to be \
+            republished first.") )
     | Server_skill_editor.Delete_revision_conflict _
     | Reference_not_current
     | Source_file_missing

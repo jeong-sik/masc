@@ -21,10 +21,12 @@ type walk = {
 }
 
 val walk_tool_name : Patch_walk_laws.walk_tool -> string
-(** The name a [tools] entry gives the tool. *)
+(** The name a [tools] entry gives the tool: [Patch_walk_names.walk_tool_name],
+    the name the walk store writes too. *)
 
 val walk_tool_of_name : string -> Patch_walk_laws.walk_tool option
-(** The tool {!walk_tool_name} gives this name; [None] for every other name. *)
+(** [Patch_walk_names.walk_tool_of_name]: the tool {!walk_tool_name} gives
+    this name; [None] for every other name. *)
 
 (** Why one [[[walks]]] table was refused. *)
 type parse_error =

@@ -8,15 +8,10 @@ type walk = {
   instructions : string;
 }
 
-(* The walk dispatcher binds each tool to its handler under this name
-   (RFC a-patch-cable-runs-a-named-keeper-walk §3.2). *)
-let walk_tool_name = function
-  | Laws.Web_search -> "masc_web_search"
-
-let walk_tool_of_name name =
-  List.find_opt
-    (fun tool -> String.equal (walk_tool_name tool) name)
-    Laws.all_walk_tools
+(* The walk store writes the same names, so both read them through one
+   codec (RFC a-patch-cable-runs-a-named-keeper-walk §3.2). *)
+let walk_tool_name = Patch_walk_names.walk_tool_name
+let walk_tool_of_name = Patch_walk_names.walk_tool_of_name
 
 type parse_error =
   | Unknown_key of string

@@ -67,6 +67,7 @@ type t =
   | Process_memory_log  (** the server's periodic memory log line *)
   | Official_clients  (** what MASC writes into an official client host's own home *)
   | Slack_guests  (** what a Slack guest walk carries and how many run at once *)
+  | Patch_walks  (** how many patch walks run at once and how long their answers stay *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

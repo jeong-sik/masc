@@ -250,11 +250,27 @@ let decide_after_observation request ~observe =
        defer request Judge_requested)
 ;;
 
-let decide_from_selected_mode ~intent ?shell_ir ?observe request = function
-  | Error detail -> defer request (Mode_state_invalid detail)
-  | Ok Keeper_gate_mode.Manual -> defer request Human_requested
+(* What the Gate's configuration answers for a request before anything is
+   written: no audit receipt, approval row or Auto Judge start. [decide]
+   acts on it; [standing] reports it to a caller that must not leave a
+   pending approval behind. [Plan_observe] is an Auto Judge request that
+   only a run in the executor's box, or the judge, can settle. *)
+type plan =
+  | Plan_allow of authorization_source * Keeper_approval_queue_rules_types.rule_match option
+  | Plan_defer of deferred_reason
+  | Plan_observe
+
+(* What the exact-rule lookup saw on the way to a plan. [decide] writes it
+   to the approval audit; [standing] writes nothing. *)
+type rule_note =
+  | Rule_store_degraded of Keeper_approval_queue_rules_types.rule_store_error
+  | Rule_expired of Keeper_approval_queue_rules_types.rule_match
+
+let plan_from_selected_mode ~intent ?shell_ir request = function
+  | Error detail -> Plan_defer (Mode_state_invalid detail)
+  | Ok Keeper_gate_mode.Manual -> Plan_defer Human_requested
   | Ok Keeper_gate_mode.Auto_judge when intent = Keeper_tool_execute_typed_input.Request_effect ->
-    defer request Judge_requested
+    Plan_defer Judge_requested
   | Ok Keeper_gate_mode.Auto_judge ->
     (* Observation-only requests have a deterministic safety answer —
        read-only argv dispatched into a disposable guest (the typed
@@ -269,24 +285,8 @@ let decide_from_selected_mode ~intent ?shell_ir ?observe request = function
        paid ([classify_before_judge]): its effect lands on the operator's
        own outputs, so it is allowed as [Local_output]. *)
     (match classify_before_judge ?shell_ir request with
-     | Local_output_only ->
-       let source = Local_output in
-       let audit_receipt =
-         audit_allow
-           request
-           ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-           source
-       in
-       allow request source [ audit_receipt ]
-     | Observation Keeper_gate_readonly.Static_observation ->
-      let source = Readonly_sandbox in
-      let audit_receipt =
-        audit_allow
-          request
-          ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-          source
-      in
-      allow request source [ audit_receipt ]
+     | Local_output_only -> Plan_allow (Local_output, None)
+     | Observation Keeper_gate_readonly.Static_observation -> Plan_allow (Readonly_sandbox, None)
      | Observation (Keeper_gate_readonly.Needs_judgment _ as classification) ->
        Log.Keeper.emit
          Log.Info
@@ -301,7 +301,7 @@ let decide_from_selected_mode ~intent ?shell_ir ?observe request = function
                   | Some turn_id -> [ "turn_id", `Int turn_id ]
                   | None -> [])))
          "Command requires judgment before observation";
-       defer request Judge_requested
+       Plan_defer Judge_requested
      | Observation (Keeper_gate_readonly.Needs_observation reason as classification) ->
        (match reason with
         | Keeper_gate_readonly.Unproven_request -> ()
@@ -320,41 +320,17 @@ let decide_from_selected_mode ~intent ?shell_ir ?observe request = function
                      | Some turn_id -> [ "turn_id", `Int turn_id ]
                      | None -> [])))
             "Git effects require execution evidence");
-       decide_after_observation request ~observe)
-  | Ok Keeper_gate_mode.Always_allow ->
-    let source = Workspace_always_allow in
-    let audit_receipt =
-      audit_allow
-        request
-        ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-        source
-    in
-    allow request source [ audit_receipt ]
+       Plan_observe)
+  | Ok Keeper_gate_mode.Always_allow -> Plan_allow (Workspace_always_allow, None)
 ;;
 
-let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
+let plan_without_cycle_grant ~intent ~read_mode ?shell_ir ~keeper_always_allow request =
   if keeper_always_allow
-  then (
-    let source = Keeper_always_allow in
-    let audit_receipt =
-      audit_allow
-        request
-        ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-        source
-    in
-    allow request source [ audit_receipt ])
+  then [], Plan_allow (Keeper_always_allow, None)
   else
     let mode = read_mode ~base_path:request.base_path in
     (match mode with
-     | Ok Keeper_gate_mode.Always_allow ->
-       let source = Workspace_always_allow in
-       let audit_receipt =
-         audit_allow
-           request
-           ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-           source
-       in
-       allow request source [ audit_receipt ]
+     | Ok Keeper_gate_mode.Always_allow -> [], Plan_allow (Workspace_always_allow, None)
      | Error _ | Ok (Keeper_gate_mode.Manual | Keeper_gate_mode.Auto_judge) ->
        (match
           Keeper_approval_queue_rules.find_matching_rule
@@ -365,23 +341,37 @@ let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_alw
             ()
         with
         | Error error ->
-          observe_exact_rule_store_degraded request error;
-          decide_from_selected_mode ~intent ?shell_ir ?observe request mode
+          [ Rule_store_degraded error ], plan_from_selected_mode ~intent ?shell_ir request mode
         | Ok (Keeper_approval_queue_rules_types.Rule_match_active rule_match) ->
-          let source = Exact_always_rule rule_match.rule_id in
-          let audit_receipt =
-            audit_allow
-              request
-              ~rule_match
-              ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-              source
-          in
-          allow request source [ audit_receipt ]
+          [], Plan_allow (Exact_always_rule rule_match.rule_id, Some rule_match)
         | Ok (Keeper_approval_queue_rules_types.Rule_match_expired rule_match) ->
-          observe_exact_rule_expired request rule_match;
-          decide_from_selected_mode ~intent ?shell_ir ?observe request mode
+          [ Rule_expired rule_match ], plan_from_selected_mode ~intent ?shell_ir request mode
         | Ok Keeper_approval_queue_rules_types.Rule_match_absent ->
-          decide_from_selected_mode ~intent ?shell_ir ?observe request mode))
+          [], plan_from_selected_mode ~intent ?shell_ir request mode))
+;;
+
+let observe_rule_note request = function
+  | Rule_store_degraded error -> observe_exact_rule_store_degraded request error
+  | Rule_expired rule_match -> observe_exact_rule_expired request rule_match
+;;
+
+let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
+  let notes, plan =
+    plan_without_cycle_grant ~intent ~read_mode ?shell_ir ~keeper_always_allow request
+  in
+  List.iter (observe_rule_note request) notes;
+  match plan with
+  | Plan_allow (source, rule_match) ->
+    let audit_receipt =
+      audit_allow
+        request
+        ?rule_match
+        ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
+        source
+    in
+    allow request source [ audit_receipt ]
+  | Plan_defer reason -> defer request reason
+  | Plan_observe -> decide_after_observation request ~observe
 ;;
 
 let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =
@@ -446,6 +436,32 @@ let decide_external_service ?cycle_grant ~keeper_always_allow request =
     ?cycle_grant
     ~keeper_always_allow
     request
+;;
+
+type standing =
+  | Would_allow of authorization_source
+  | Would_ask of deferred_reason
+  | Would_be_unavailable of unavailable_reason
+
+let standing ~keeper_always_allow request =
+  match canonical_base_path request.base_path with
+  | Error reason ->
+    Would_be_unavailable (Queue_storage_unavailable { path = request.base_path; reason })
+  | Ok base_path ->
+    let request = { request with base_path } in
+    let (_ : rule_note list), plan =
+      plan_without_cycle_grant
+        ~intent:Keeper_tool_execute_typed_input.Auto
+        ~read_mode:Keeper_gate_mode.read
+        ~keeper_always_allow
+        request
+    in
+    (match plan with
+     | Plan_allow (source, (_ : Keeper_approval_queue_rules_types.rule_match option)) ->
+       Would_allow source
+     | Plan_defer reason -> Would_ask reason
+     (* No box is offered, so [decide] would defer this to the judge. *)
+     | Plan_observe -> Would_ask Judge_requested)
 ;;
 
 module For_testing = struct

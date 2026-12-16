@@ -212,6 +212,16 @@ history_bytes = 32768
 # for the same account slot as its Keeper's own turns.
 max_concurrent_walks = 2
 
+[patch_walks]
+# A patch cable runs a walk its patch names: a sessionless model request on the
+# walk's host Keeper's runtime, with the walk's instructions and lookup tools.
+# Walks that run at once in this server, at least 1. One more waits for a
+# running walk to finish; it does not fail.
+max_concurrent = 2
+# Days a walk's stored answer is kept, at least 1. An answer still waiting to
+# be delivered is kept past this.
+answer_retention_days = 7
+
 [sandbox]
 # Docker --pids-limit for a hardened Keeper container, 32 or more.
 pids_limit = 128

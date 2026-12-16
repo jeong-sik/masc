@@ -504,9 +504,19 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     | Error `Already_installed ->
       Log.Server.warn "check run service was already installed; no sweep at this start"
   in
+  (* A patch walk's base outlives its run only when the server stopped in
+     the middle of it; no walk of this server has started yet. *)
+  let sweep_patch_walks () =
+    match Keeper_patch_walk_run.sweep ~base_path:config.Workspace.base_path with
+    | Ok () -> ()
+    | Error why -> Log.Server.warn "patch walk bases left from a previous server: %s" why
+  in
   Server_bootstrap_loops_fiber.run_steps
     ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
-    ["keeper_forks", reconcile_forks; "check_runs", start_check_runs];
+    [ "keeper_forks", reconcile_forks
+    ; "check_runs", start_check_runs
+    ; "patch_walk_runs", sweep_patch_walks
+    ];
   Lane_addon_runtime.start_configuration_service ~config ~sw ~clock;
   Lane_addon_runtime.start_fleet_service ~config ~sw ~clock;
   (* A receipt left open by the previous server names a request no worker of

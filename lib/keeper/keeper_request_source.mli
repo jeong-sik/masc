@@ -15,6 +15,10 @@ type sessionless =
   | Fork_snapshot
       (** A single sealed snapshot. Only a disposable [Fork_walk] may take
           this input, with neither native tools nor the parent session. *)
+  | Patch_walk
+      (** The event a patch cable plugged into a walk's [in.run]. Only a
+          [Patch_walk] owner may take this input, with no native tools and
+          only the lookup tools its walk declares. *)
   | Slack_guest
       (** A Slack guest's message, answered without the Keeper's session. *)
 

@@ -83,6 +83,15 @@ val law_cable :
       [k]: [To_host_inbox]. The inbox of any other Keeper, and every other
       target: [To_other]. *)
 
+val law_decl :
+  is_operator_keeper:(string -> bool) ->
+  patch_id:string ->
+  walk ->
+  law_walk Patch_walk_laws.walk_decl
+(** The walk [walk] of the patch [patch_id] as the law reads it: no memory
+    and no reviewer until §6 layer 2. {!check} and a walk's run read the
+    same declaration through this. *)
+
 val check :
   is_operator_keeper:(string -> bool) ->
   (string * walk list * Patchbay_signal.cable list) list ->

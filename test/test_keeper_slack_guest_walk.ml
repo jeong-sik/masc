@@ -705,7 +705,8 @@ let test_cancellation_during_workspace_acquisition () =
          | _ -> fail "workspace id was not reusable")
       in
       exercise Guest (Slack_guests {base_path;keeper_name=host_name});
-      exercise Fork (Forks {base_path})))
+      exercise Fork (Forks {base_path});
+      exercise Patch (Patch_walks {base_path})))
 ;;
 
 let test_a_failed_walk_still_removes_what_it_made () =

@@ -270,10 +270,20 @@ type guest_host =
 
 type fork_owner = fleet_turn
 
+(* The walk a patch declares, run once for one event. [host] is the
+   operator Keeper whose persona, lane and accounts the walk borrows; the
+   walk itself runs under a throwaway name. *)
+type patch_walk_owner =
+  { patch_id : string
+  ; walk_id : Patchbay_first_class.slug
+  ; host : string
+  }
+
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
   | Fork_walk of fork_owner
+  | Patch_walk of patch_walk_owner
   | Guest_walk of guest_host
   | One_shot_walk
 
@@ -298,7 +308,8 @@ let fresh_walk_of = function
     Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name)
   (* A guest walk is no cycle of its host Keeper: it records no failed
      attempt, so no mark of its own waits for it to come back. *)
-  | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> Every_mark_demotes
+  | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk ->
+    Every_mark_demotes
 
 let keeper_name_of_walk_start = function
   | Fresh_walk_by recorder ->
@@ -310,6 +321,7 @@ let keeper_name_of_walk_owner = function
   | Person_keeper_turn { engine_name; _ } -> Some engine_name
   | Guest_walk (Person_host { engine_name; owner = _; keeper_id = _ }) -> Some engine_name
   | Fork_walk { keeper_name } | Guest_walk (Operator_host { keeper_name }) -> Some keeper_name
+  | Patch_walk { host; patch_id = _; walk_id = _ } -> Some host
   | One_shot_walk -> None
 
 let account_request walk_owner ~runtime_id =
@@ -325,16 +337,21 @@ let account_request walk_owner ~runtime_id =
     Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
   | Fork_walk { keeper_name } | Guest_walk (Operator_host { keeper_name }) ->
     Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
+  (* A patch walk asks for its accounts as its host's turn would, never by
+     the throwaway name it runs under. *)
+  | Patch_walk { host; patch_id = _; walk_id = _ } ->
+    Runtime_account_access.Operator_keeper_turn { keeper_name = host; runtime_id = Some runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
 (* Only an operator Keeper's own turn goes on into the spare lane. A person's
-   Keeper runs only on its owner's runtimes, a fork walk and a guest walk are
-   walks of their own that record no failed attempt, and a one-shot walk
+   Keeper runs only on its owner's runtimes, a fork walk, a patch walk and a
+   guest walk are walks of their own that record no failed attempt, and a
+   one-shot walk
    belongs to no Keeper
    (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told). *)
 let spill_of_walk_owner = function
   | Fleet_keeper_turn _ -> Runtime.Operator_keeper_spill
-  | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _)
+  | Person_keeper_turn _ | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _)
   | One_shot_walk ->
     Runtime.Own_assignment_only
 
@@ -363,7 +380,8 @@ let reading_account_request walk_owner ~keeper_name ~runtime_id =
   | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
     Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
   | Fork_walk { keeper_name = host_keeper_name }
-  | Guest_walk (Operator_host { keeper_name = host_keeper_name }) ->
+  | Guest_walk (Operator_host { keeper_name = host_keeper_name })
+  | Patch_walk { host = host_keeper_name; patch_id = _; walk_id = _ } ->
     Runtime_account_access.keeper_tool_request ~keeper_name:host_keeper_name
   | One_shot_walk -> Runtime_account_access.Operator_call
 
@@ -1326,7 +1344,8 @@ let attempt_runtime_candidates
              attempt_candidate_backpressure
          (* A guest walk never walks again either: a mark naming its host
             would hold the candidate behind the host's turns. *)
-         | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ()
+         | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _)
+         | One_shot_walk -> ()
        in
        (* The evidence follows the failure route, the one classification of
           this error that the keeper's failure handling reads, rather than a
@@ -2429,8 +2448,9 @@ let canonical_input_speaker goal_metadata =
 ;;
 
 (* An isolated walk never joins a Keeper's request history or borrows an
-   unrelated account. Conversely, a snapshot cannot select a tool-bearing
-   Keeper turn or a completion review. *)
+   unrelated account. Conversely, a snapshot or a patch walk's event cannot
+   select a tool-bearing Keeper turn or a completion review. The patch walk's
+   input is written qualified: [Patch_walk] alone names the walk owner. *)
 let walk_input_pairing walk_owner (input_source : Keeper_request_source.t) =
   let refused detail =
     Error
@@ -2439,15 +2459,24 @@ let walk_input_pairing walk_owner (input_source : Keeper_request_source.t) =
   in
   match walk_owner, input_source with
   | Fork_walk _, Sessionless Fork_snapshot
-  | Guest_walk _, Sessionless Slack_guest -> Ok ()
-  | Fork_walk _, (Keeper_history _ | Sessionless (Slack_guest | Completion_review)) ->
+  | Guest_walk _, Sessionless Slack_guest
+  | Patch_walk _, Keeper_request_source.(Sessionless Patch_walk) -> Ok ()
+  | Fork_walk _,
+    Keeper_request_source.(Keeper_history _ | Sessionless (Slack_guest | Completion_review | Patch_walk)) ->
     refused "A fork takes only its private snapshot"
-  | Guest_walk _, (Keeper_history _ | Sessionless (Fork_snapshot | Completion_review)) ->
+  | Guest_walk _,
+    Keeper_request_source.(Keeper_history _ | Sessionless (Fork_snapshot | Completion_review | Patch_walk)) ->
     refused "A guest walk takes only the Slack guest input"
+  | Patch_walk _,
+    Keeper_request_source.(Keeper_history _ | Sessionless (Fork_snapshot | Completion_review | Slack_guest)) ->
+    refused "A patch walk takes only the event its cable plugged in"
   | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk), Sessionless Slack_guest ->
     refused "Only a guest walk takes the Slack guest input"
   | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk), Sessionless Fork_snapshot ->
     refused "Only a fork takes its private snapshot"
+  | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk),
+    Keeper_request_source.(Sessionless Patch_walk) ->
+    refused "Only a patch walk takes a patch walk's event"
   | (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk),
     (Keeper_history _ | Sessionless Completion_review) -> Ok ()
 ;;
@@ -2567,7 +2596,7 @@ let run_named
   in
   let required_native_posture =
     match walk_owner with
-    | Fork_walk _ -> Some Runtime_native_tools.Native_none
+    | Fork_walk _ | Patch_walk _ -> Some Runtime_native_tools.Native_none
     | Fleet_keeper_turn _ | Person_keeper_turn _ | Guest_walk _ | One_shot_walk ->
       required_native_posture
   in
@@ -2580,7 +2609,9 @@ let run_named
        Keeper (RFC guest walk §3.7) must change the [Operator_host] arm
        here. *)
     | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) -> false
-    | Fleet_keeper_turn _ | One_shot_walk -> true
+    (* A patch walk's tools are the closures [run_patch_walk] builds from its
+       walk's declaration, the only way a [Patch_walk] owner is made. *)
+    | Fleet_keeper_turn _ | Patch_walk _ | One_shot_walk -> true
   in
   let tools = if masc_tools_enabled then tools else [] in
   let agent_core_tools = if masc_tools_enabled then agent_core_tools else [] in
@@ -2662,7 +2693,8 @@ let run_named
         | Keeper_request_source.Sessionless sessionless -> Keeper_turn_driver_try_provider.Sessionless sessionless
         | Keeper_request_source.Keeper_history { trace_id } ->
           (match walk_owner with
-           | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) ->
+           | Person_keeper_turn _ | Fork_walk _ | Patch_walk _
+           | Guest_walk (Person_host _ | Operator_host _) ->
              Keeper_turn_driver_try_provider.Keeper_history
                { trace_id; continuity = No_read_end }
            | Fleet_keeper_turn _ | One_shot_walk ->
@@ -3328,9 +3360,9 @@ let run_named
       in
       let verifier_ready =
         let admission = match input_source, output_contract with
-          | Keeper_request_source.(Keeper_history _ | Sessionless (Slack_guest | Fork_snapshot)), Provider_default -> Ok ()
+          | Keeper_request_source.(Keeper_history _ | Sessionless (Slack_guest | Fork_snapshot | Patch_walk)), Provider_default -> Ok ()
           | Keeper_request_source.(Sessionless Completion_review), Provider_default -> complete_media ()
-          | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Slack_guest | Fork_snapshot)), Tool_verdict ->
+          | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Slack_guest | Fork_snapshot | Patch_walk)), Tool_verdict ->
             Result.bind (Runtime.verifier_runtime_admission runtime) complete_media
         in
         admission |> Result.map_error (fun detail -> Agent_core.Error.Config
@@ -4545,8 +4577,43 @@ let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
       ~initial_messages:[] ~raw_trace:None ~sw ())
 ;;
 
+type patch_walk_failure =
+  { error : Agent_core.Error.t
+  ; attempt_errors : Agent_core.Error.t list
+  ; held : Keeper_runtime_walk_evidence.held list
+  }
+
+let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_prompt ~goal ~tools =
+  let module Walk = Keeper_isolated_walk in
+  (* A candidate that cannot carry the declared lookups is passed over: the
+     walk never runs with them missing. *)
+  let tool_requirement =
+    match tools with
+    | [] -> Keeper_required_tools.Optional
+    | _ :: _ -> Keeper_required_tools.Required
+  in
+  let attempt_errors = ref [] in
+  let held = ref [] in
+  let base_path = Walk.canonical_walk_base workspace in
+  let keeper_name = Walk.throwaway_keeper_name Patch (Walk.resolved_walk_base workspace) in
+  Eio.Switch.run ~name:"patch-walk" (fun sw ->
+    run_named ~runtime_id ~keeper_name ~walk_owner:(Patch_walk { patch_id; walk_id; host })
+      ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~goal ~input_source:Keeper_request_source.(Sessionless Patch_walk)
+      ~system_prompt ~cache_system_prompt:true ~tools ~agent_core_tools:tools ~tool_requirement
+      ~required_native_posture:Runtime_native_tools.Native_none
+      ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ error ->
+        attempt_errors := error :: !attempt_errors)
+      ~on_runtime_lane_terminal_error:(fun (terminal : lane_terminal_error) -> held := terminal.held)
+      ~initial_messages:[] ~raw_trace:None ~sw ())
+  |> Result.map_error (fun error ->
+    { error; attempt_errors = List.rev !attempt_errors; held = !held })
+;;
+
 module For_testing = struct
   let model_retry_same_account = model_retry_same_account
+  let walk_input_pairing = walk_input_pairing
+  let patch_walk_owner ~patch_id ~walk_id ~host = Patch_walk { patch_id; walk_id; host }
   let model_retry_same_endpoint = model_retry_same_endpoint
   let model_retry_candidate_admitted = model_retry_candidate_admitted
 

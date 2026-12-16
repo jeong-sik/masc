@@ -706,9 +706,10 @@ let run_turn
     | Error _ as err -> err
     | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
     | Ok (Keeper_turn_driver.One_shot_walk as walk_owner) -> Ok walk_owner
-    (* A guest walk never runs as a Keeper turn: a turn reads and writes its
-       host's session, turn log and Memory. *)
+    (* A guest, fork or patch walk never runs as a Keeper turn: a turn reads
+       and writes its host's session, turn log and Memory. *)
     | Ok (Keeper_turn_driver.Fork_walk _)
+    | Ok (Keeper_turn_driver.Patch_walk _)
     | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) ->
       Error
         (Keeper_turn_driver.account_refused
@@ -992,7 +993,8 @@ let run_turn
   (match walk_owner with
    | Keeper_turn_driver.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
    (* The walk owner check above refused a guest walk, so none reaches here. *)
-   | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ());
+   | Person_keeper_turn _ | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _)
+   | One_shot_walk -> ());
   let seq_ref = Atomic.make 0 in
   let runtime_manifest_context =
     Turn_helpers.runtime_manifest_context

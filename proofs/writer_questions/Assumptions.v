@@ -58,3 +58,4 @@ Print Assumptions Settlement.clear_input.
 Print Assumptions Settlement.retry_progress.
 Print Assumptions Settlement.finite_settlement.
 Print Assumptions Settlement.changed_materialization.
+Print Assumptions Refusal.empty_read_iff.

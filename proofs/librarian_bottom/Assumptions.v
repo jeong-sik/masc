@@ -104,3 +104,5 @@ Print Assumptions Composition.Callback.missing_iff.
 Print Assumptions Composition.Callback.late_before_width.
 Print Assumptions Composition.Callback.same_width_different_ask.
 Print Assumptions Composition.Callback.missing_head_is_not_empty.
+Print Assumptions Composition.Callback.produced_iff.
+Print Assumptions Composition.Callback.later_item.

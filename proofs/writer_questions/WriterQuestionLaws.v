@@ -285,6 +285,21 @@ End Verify.
 End Envelope.
 
 Module Refusal.
+(** The producer chooses the callback shape over all decoded units.
+    The first unit's readable count alone cannot decide this. *)
+Definition empty_read {A} (has_item : A -> bool) (units : list A) :=
+  negb (existsb has_item units).
+
+Theorem empty_read_iff {A} (has_item : A -> bool) units :
+  empty_read has_item units = true <->
+  Forall (fun x => has_item x = false) units.
+Proof.
+  unfold empty_read. rewrite negb_true_iff.
+  induction units as [|x xs IH].
+  - split; [constructor|reflexivity].
+  - cbn. rewrite orb_false_iff, Forall_cons_iff, IH. reflexivity.
+Qed.
+
 (** Only a complete unit with no visible item in the head can end a
     range as Nothing_readable. A single legitimate hole may span several
     units. The missing-parts list itself need not be nonempty. *)

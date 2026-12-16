@@ -79,6 +79,37 @@ Proof.
     rewrite ?Nat.leb_le, ?Nat.eqb_eq; intuition lia.
 Qed.
 
+(** Question.make tests the content of all decoded units. The offered
+    width counts declared nonempty spans only, so we keep it separate
+    from the list length. On a made question the slot walk, not the
+    missing-content branch, determines the callback. *)
+Definition produced_missing {A} (has : A -> bool) rows
+    held returned sent units items whole :=
+  if F.empty_read has rows
+  then Some (missing held returned sent sent units items whole)
+  else None.
+
+Theorem produced_iff {A} (has : A -> bool) rows held returned sent units items whole :
+  produced_missing has rows held returned sent units items whole = Some E.Deliver <->
+  Forall (fun x => has x = false) rows /\ held = returned /\ 0 < units /\
+  items = 0 /\ whole = true /\ fits_empty sent units.
+Proof.
+  unfold produced_missing. rewrite <- F.empty_read_iff.
+  destruct (F.empty_read has rows); [|intuition discriminate].
+  assert (I : forall v, Some v = Some E.Deliver <-> v = E.Deliver)
+    by (intros; split; congruence).
+  rewrite I, missing_iff. tauto.
+Qed.
+
+Theorem later_item {A} (has : A -> bool) prefix x rest
+    held returned sent units items whole :
+  has x = true ->
+  produced_missing has (prefix ++ x :: rest) held returned sent units items whole = None.
+Proof.
+  intro H. unfold produced_missing, F.empty_read.
+  rewrite existsb_app. cbn [existsb]. now rewrite H, orb_true_r.
+Qed.
+
 Theorem late_before_width held returned sent reported units items whole :
   held <> returned ->
   missing held returned sent reported units items whole = E.Late.
@@ -96,7 +127,11 @@ Proof. repeat split. Qed.
 
 Theorem missing_head_is_not_empty :
   let ask := B.Unit_limit 2 in
+  let missing_case rows :=
+    produced_missing Nat.eqb Nat.eqb Nat.eqb [5] (fun x => x) rows 7 7 ask 2 0 true in
+  missing_case [false;false] = Some E.Deliver /\
+  missing_case [false;true] = None /\
   answer Nat.eqb Nat.eqb Nat.eqb [5] 7 7 ask ask B.With_memory 2 0 3 3 5 = E.Deliver /\
   missing Nat.eqb Nat.eqb Nat.eqb [5] 7 7 ask ask 2 0 true = E.Deliver.
-Proof. split; reflexivity. Qed.
+Proof. repeat split. Qed.
 End Callback.

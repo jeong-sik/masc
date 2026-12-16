@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val fst : ('a1 * 'a2) -> 'a1 **)
 
 let fst = function
@@ -85,6 +91,11 @@ module Envelope =
 
 module Refusal =
  struct
+  (** val empty_read : ('a1 -> bool) -> 'a1 list -> bool **)
+
+  let empty_read has_item units =
+    negb (existsb has_item units)
+
   (** val missing : bool -> bool -> int -> int -> bool -> bool **)
 
   let missing same within units items whole =

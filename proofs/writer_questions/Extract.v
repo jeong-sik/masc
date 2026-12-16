@@ -19,7 +19,7 @@ Extraction Language OCaml.
 Extraction "librarian_question_laws.ml"
   number current follow
   Envelope.route Envelope.verified
-  Refusal.missing Refusal.room
+  Refusal.empty_read Refusal.missing Refusal.room
   Withdrawal.record Withdrawal.chronological Withdrawal.fresh Withdrawal.after_alone
   Withdrawal.index Withdrawal.first_conflict
   Personal.collect Personal.judge Personal.publish

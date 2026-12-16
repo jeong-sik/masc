@@ -10,6 +10,10 @@ Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant Init.Nat.sub => "(fun x y -> if x <= y then 0 else x - y)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
+Extract Inlined Constant List.map => "Stdlib.List.map".
+Extract Inlined Constant List.filter => "Stdlib.List.filter".
+Extract Inlined Constant List.existsb => "Stdlib.List.exists".
+Extract Inlined Constant List.length => "Stdlib.List.length".
 Extract Inlined Constant List.rev => "Stdlib.List.rev".
 Extract Inlined Constant Init.Nat.add => "(+)".
 Unset Extraction Optimize.
@@ -22,6 +26,7 @@ Extraction "keeper_memory_budget_laws.ml"
   Notices.remember Notices.deliver
   Binding.pick Binding.stable
   Revision.plan
+  Retirement.capture Retirement.edit
   Payload.join Payload.bytes Payload.retained
   Crossing.confirm
   Replacement.step Replacement.classify Replacement.publication.

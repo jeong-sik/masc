@@ -367,6 +367,33 @@ let read_for_keepers_dir ~keepers_dir ~keeper_id =
   | Error detail -> Error ("source-bound memory read failed path=" ^ detail)
 ;;
 
+module Retirement = Keeper_memory_budget_laws.Retirement
+type delivered_invalidation = (string, invalidation) Retirement.receipt
+
+let delivered_notice (issued : delivered_invalidation) = Retirement.notice issued
+
+let capture ~keepers_dir ~keeper_id (snapshot : t) =
+  Retirement.capture (path_for_keepers_dir ~keepers_dir ~keeper_id)
+    snapshot.revision snapshot.invalidations
+;;
+
+let read_for_recall ~keepers_dir ~keeper_id =
+  (* Resolve before sampling. A link may point elsewhere by settlement.
+     On a fresh tree keep the normal absence/error classification. If a
+     snapshot appears in the gap, show it without issuing a receipt. *)
+  let pinned =
+    Systhread_host.run ~label:"pin-source-recall" (fun () ->
+      try Some (Unix.realpath keepers_dir) with Unix.Unix_error _ -> None)
+  in
+  let+ read = read_for_keepers_dir ~keepers_dir:(Option.value pinned ~default:keepers_dir) ~keeper_id in
+  Option.map (fun snapshot ->
+    let delivered = match pinned with
+      | None -> []
+      | Some keepers_dir -> capture ~keepers_dir ~keeper_id snapshot
+    in
+    snapshot, delivered) read
+;;
+
 let read_budget_lines ~keepers_dir ~keeper_id =
   Result.map budget_lines (read_for_keepers_dir ~keepers_dir ~keeper_id)
 ;;
@@ -807,7 +834,7 @@ let keep_unverified step fact =
   }
 ;;
 
-let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () =
+let revalidate_at ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () =
   let identities = match scope with
     | All_sources -> None
     | Selected_sources sources -> Some (Source_identity_set.of_list sources) in
@@ -819,10 +846,10 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
     Error
       "source-bound memory timestamp must be non-negative and in the RFC 3339 range"
   else
-    let+ snapshot, (unverified_paths, invalidated_sources) =
+    let+ keepers_dir, (snapshot, (unverified_paths, invalidated_sources)) =
       with_commit_notification ?clock ~lock_error:Fun.id
         ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun ~keepers_dir on_commit ->
-      update_locked ~store_error:Fun.id
+      let+ observed = update_locked ~store_error:Fun.id
         ~keepers_dir
         ~keeper_id:meta.Keeper_meta_contract.name
         ~on_commit
@@ -919,8 +946,11 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
                   ; facts
                   ; invalidations = retained_invalidations @ pending
                   })
-              , (unverified, newly_invalidated) )))
+              , (unverified, newly_invalidated) ))
+      in
+      keepers_dir, observed)
     in
+    keepers_dir,
     if snapshot.facts = [] && snapshot.invalidations = []
     then { snapshot = None; facts = []; invalidations = []; invalidated_sources = []; unverified_paths = [] }
     else
@@ -930,6 +960,19 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
       ; invalidated_sources
       ; unverified_paths
       }
+;;
+
+let revalidate ?scope ?clock ~config ~meta ~keepers_dir ~now () =
+  Result.map snd (revalidate_at ?scope ?clock ~config ~meta ~keepers_dir ~now ())
+;;
+
+let revalidate_for_recall ~config ~meta ~keepers_dir ~now () =
+  let+ keepers_dir, projection = revalidate_at ~config ~meta ~keepers_dir ~now () in
+  let delivered = match projection.snapshot with
+    | None -> []
+    | Some snapshot -> capture ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name snapshot
+  in
+  projection, delivered
 ;;
 
 let invalidation_reason_equal a b =
@@ -969,22 +1012,11 @@ let retire_delivered_invalidations ?clock ~keepers_dir ~keeper_id ~delivered () 
                    { revision = 1; updated_at = 0.0; trace_id = ""; facts = []; invalidations = [] }
                , 0 )
            | Some previous ->
-             let remaining_rev, retired_count =
-               List.fold_left
-                 (fun (kept_rev, retired) inv ->
-                    if List.exists (invalidation_matches inv) delivered
-                    then kept_rev, retired + 1
-                    else inv :: kept_rev, retired)
-                 ([], 0)
-                 previous.invalidations
-             in
-             if retired_count = 0
-             then Ok (Revision.Preserve previous, 0)
-             else
-               Ok
-                 ( Revision.Replace (fun revision ->
-                     { previous with revision; invalidations = List.rev remaining_rev })
-                 , retired_count )))
+             Ok
+               (Retirement.edit String.equal invalidation_matches
+                  (path_for_keepers_dir ~keepers_dir ~keeper_id)
+                  previous.revision delivered previous.invalidations previous
+                  (fun revision invalidations -> { previous with revision; invalidations }))))
     in
     retired_count
 ;;

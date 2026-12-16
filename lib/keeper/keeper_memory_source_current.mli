@@ -156,6 +156,16 @@ val list_keeper_ids_for_keepers_dir : keepers_dir:string -> string list
 val read_for_keepers_dir :
   keepers_dir:string -> keeper_id:string -> (t option, string) result
 
+(** A receipt for one rendered notice, bound to the source path of the
+    store and the revision actually sampled. Never serialized. *)
+type delivered_invalidation
+
+val delivered_notice : delivered_invalidation -> invalidation
+
+(** Pins the directory before reading. An unpinned read has no receipts. *)
+val read_for_recall :
+  keepers_dir:string -> keeper_id:string -> ((t * delivered_invalidation list) option, string) result
+
 (** Upsert the single current claim for [source_path]. Read and hash the
     source under this Keeper's source-store lock. [now] must meet the same
     calendar constraint as [first_seen], even when refreshing an unchanged
@@ -234,19 +244,27 @@ val revalidate :
   -> unit
   -> (projection, string) result
 
-(** Retire pending invalidations that were rendered into a turn prompt, after
-    that turn and its receipt have committed. Matches each stored invalidation
-    strictly on [(source_path, reason)] and the canonical JSON representation of
-    [invalidated_at], so a concurrently added newer invalidation for the same
-    [source_path] is never removed. Returns the number of retired rows. When
-    [delivered] is empty or matches zero stored invalidations, performs no
-    snapshot write and does not bump [revision]. Removing invalidations only
-    shrinks {!budget_lines}, so only the source-store lock is taken. *)
+(** Revalidate all sources and bind delivery to the actual locked store. *)
+val revalidate_for_recall :
+  config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> keepers_dir:string
+  -> now:float
+  -> unit
+  -> (projection * delivered_invalidation list, string) result
+
+(** After a committed turn, retire only delivered rows from this store at
+    this revision with matching path, reason and canonical JSON timestamp.
+    Any intervening save, even on another source, defers removal until a
+    later delivery. This assumes one monotone store history per canonical
+    path, excluding external deletion or rollback. Empty or stale receipts
+    cause no write or revision bump. Returns the number removed under the
+    source lock. Removing notices only shrinks {!budget_lines}. *)
 val retire_delivered_invalidations :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> keepers_dir:string
   -> keeper_id:string
-  -> delivered:invalidation list
+  -> delivered:delivered_invalidation list
   -> unit
   -> (int, string) result
 

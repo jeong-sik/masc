@@ -14,7 +14,7 @@ open Keeper_agent_result
 
 type delivered_source_invalidations =
   { keepers_dir : string
-  ; invalidations : Keeper_memory_source_current.invalidation list
+  ; invalidations : Keeper_memory_source_current.delivered_invalidation list
   }
 
 type hook_accumulator =

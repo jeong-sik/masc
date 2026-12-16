@@ -40,9 +40,9 @@ type rendered_recall =
     (** Present for a demand-path digest with ordinary fact lines: the facts of
         [inline_memory_ids] with their versions, from the same read as
         [snapshot_digest]. *)
-  ; delivered_invalidations : Keeper_memory_source_current.invalidation list
-    (** Exact source-bound invalidation records rendered into [text] on this
-        turn. Empty when recall is disabled, the source store is absent or
+  ; delivered_invalidations : Keeper_memory_source_current.delivered_invalidation list
+    (** Receipts for source-bound invalidations rendered into [text].
+        Empty when recall is disabled, the store is absent, unpinned or
         unavailable, or no invalidations were rendered. Callers retire these
         only after the turn and its receipt have committed via
         {!retire_after_turn_settlement}. *)
@@ -115,11 +115,12 @@ val render_if_enabled
   -> unit
   -> string option
 
-(** Post-commit retirement gate preserving [failure_keeps_evidence]. Retires
+(** Post-commit retirement gate. Retires
     [delivered] invalidations via
     {!Keeper_memory_source_current.retire_delivered_invalidations} strictly when
     [settlement = Turn_committed]; leaves the store untouched and returns
-    [Ok 0] on [Turn_not_committed]. Non-reserved filesystem/lock exceptions
+    [Ok 0] on [Turn_not_committed]. An [Error] after a rename can mean
+    notices have already been removed. Non-reserved filesystem/lock exceptions
     are caught and returned as [Error] so post-commit retirement cannot abort
     an already-committed turn; reserved exceptions (including wrapped or
     combined [Eio.Cancel.Cancelled]) propagate unchanged. *)
@@ -128,7 +129,7 @@ val retire_after_turn_settlement
   -> keepers_dir:string
   -> keeper_id:string
   -> settlement:turn_settlement_status
-  -> delivered:Keeper_memory_source_current.invalidation list
+  -> delivered:Keeper_memory_source_current.delivered_invalidation list
   -> unit
   -> (int, string) result
 

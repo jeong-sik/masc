@@ -89,7 +89,7 @@ the product.
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
 | `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 152 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` | 97 |
-| `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 85 |
+| `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 97 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` | 51 |
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
@@ -1129,6 +1129,47 @@ visits supply silence. `replay_with_one_call` shows a two-slot refusal
 with only one new visit. The proof assumes that the adapter passes
 the matching question's facts and faithfully records each visit.
 
+### Removing a delivered source notice
+
+[CommittedNotices.fresh_iff](writer_budget/Composition.v) connects the
+turn and receipt result to the source store's next revision. Demand
+recall pins a directory before reading. Revalidation uses the directory
+already resolved by the source lock. Both carry the store path, revision
+and rendered notices through the turn's hooks. An unpinned read issues
+no receipts. These receipts live only in memory.
+
+`Keeper_agent_run_receipt` checks the original result and the result after
+append. Under the source lock, `Retirement.edit` compares delivered rows
+with the current path, revision, source name, reason and JSON timestamp.
+`Revision.plan` either preserves the snapshot, proposes a save or reports
+exhaustion. A proposed save can still fail. The proof assumes faithful
+comparison, the same success bit before and after attaching metadata to
+the answer, and one serialized revision history per canonical store path.
+External deletion, rollback and replacement of the store are outside it.
+
+[CommittedNotices.recorded_retirement_iff](writer_budget/Composition.v)
+assumes a confirmed receipt, the matching recorded opening and either
+an ordinary save or a failure before saving. For a nonempty delivery
+with stable contents in the absence of writes, a proposal to clear
+the notices corresponds to a completed close, no intervening source
+save and room for the new revision.
+
+The driver first settles the execution receipt. It attempts a separate
+best-effort turn record, then tries retirement before returning to the
+turn log wrapper. The wrapper only then decides how to close the log.
+`CommittedNotices.proposal_without_log` shows why the close cannot be a
+prerequisite. If the opening was never recorded, even a successful turn
+can propose retirement without a named close. A later interruption can
+also change the exit seen by the wrapper. These decisions establish
+neither durable log writes nor delivery to a remote model.
+
+`CommittedNotices.intervening_save` covers any number of successful edits
+between delivery and retirement. One save suffices to invalidate the
+receipt, even if the same source fails again at the same clock reading.
+An edit to a different source can therefore cause another delivery. A
+later successful turn can clear the notice once the revision stays
+unchanged. Continuous writes need not allow a quiet interval.
+
 ### Memory growth through writer handover
 
 [Growth.committed_source](writer_budget/Composition.v) connects a saved
@@ -2097,9 +2138,10 @@ round on exit is a separate operation.
 
 This assumes the same run, accurate classification, a normally
 returning tail and a receipt encoder and link that describe this
-turn. Actual retirement also requires delivered evidence and
-successful I/O. The memory write test observes the persisted revision
-after failed and confirmed attempts.
+turn. Actual retirement requires delivered evidence and a replacement
+of the source snapshot. A failure reported after the rename can leave
+the new revision installed. The memory write test observes the persisted
+revision after failed and confirmed attempts.
 
 The statements concern a nonrotating store at callback entry, before
 pruning or another write. `premature_callback` shows the stale value

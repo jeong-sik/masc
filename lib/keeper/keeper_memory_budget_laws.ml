@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val fst : ('a1 * 'a2) -> 'a1 **)
 
 let fst = function
@@ -171,6 +177,67 @@ module Revision =
   | Preserve row -> Unchanged row
   | Replace make ->
     if (<) prior limit then Save (make (Stdlib.Int.succ prior)) else Exhausted
+ end
+
+module Retirement =
+ struct
+  type ('store, 'item) receipt = { location : 'store; revision : int;
+                                   notice : 'item }
+
+  (** val location : ('a1, 'a2) receipt -> 'a1 **)
+
+  let location r =
+    r.location
+
+  (** val revision : ('a1, 'a2) receipt -> int **)
+
+  let revision r =
+    r.revision
+
+  (** val notice : ('a1, 'a2) receipt -> 'a2 **)
+
+  let notice r =
+    r.notice
+
+  (** val capture : 'a1 -> int -> 'a2 list -> ('a1, 'a2) receipt list **)
+
+  let capture store version pending =
+    Stdlib.List.map (fun x -> { location = store; revision = version;
+      notice = x }) pending
+
+  (** val acknowledged :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1,
+      'a2) receipt list -> 'a2 -> bool **)
+
+  let acknowledged same matches store current delivered item =
+    Stdlib.List.exists (fun r ->
+      (&&) ((&&) (same store r.location) ((=) current r.revision))
+        (matches item r.notice)) delivered
+
+  (** val remaining :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1,
+      'a2) receipt list -> 'a2 list -> 'a2 list **)
+
+  let remaining same matches store current delivered pending =
+    Stdlib.List.filter (fun item ->
+      negb (acknowledged same matches store current delivered item)) pending
+
+  (** val edit :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1,
+      'a2) receipt list -> 'a2 list -> 'a3 -> (int -> 'a2 list -> 'a3) -> 'a3
+      Revision.edit * int **)
+
+  let edit same matches store current delivered pending previous rebuild =
+    let rest = remaining same matches store current delivered pending in
+    let count =
+      (fun x y -> if x <= y then 0 else x - y) (Stdlib.List.length pending)
+        (Stdlib.List.length rest)
+    in
+    ((fun z s n -> if n = 0 then z () else s (n - 1))
+       (fun _ -> ((Revision.Preserve previous), 0))
+       (fun _ -> ((Revision.Replace (fun next -> rebuild next rest)),
+       count))
+       count)
  end
 
 module Payload =

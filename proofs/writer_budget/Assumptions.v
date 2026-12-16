@@ -86,3 +86,15 @@ Print Assumptions Composition.Growth.missed_confirmation_mutant.
 Print Assumptions Composition.Growth.unstable_threshold.
 Print Assumptions Composition.Growth.saved_iff.
 Print Assumptions Composition.Growth.observer_reentry.
+Print Assumptions Retirement.acknowledged_iff.
+Print Assumptions Retirement.captured_iff.
+Print Assumptions Retirement.kept_iff.
+Print Assumptions Retirement.stale.
+Print Assumptions Retirement.delivered.
+Print Assumptions Composition.CommittedNotices.failed.
+Print Assumptions Composition.CommittedNotices.stale.
+Print Assumptions Composition.CommittedNotices.intervening_save.
+Print Assumptions Composition.CommittedNotices.fresh_iff.
+Print Assumptions Composition.CommittedNotices.exhausted.
+Print Assumptions Composition.CommittedNotices.recorded_retirement_iff.
+Print Assumptions Composition.CommittedNotices.proposal_without_log.

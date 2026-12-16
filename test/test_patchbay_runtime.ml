@@ -2626,7 +2626,7 @@ let test_group_replay stage () =
       in
       (match stage with
        | `Queued -> ()
-       | `Unread -> restart ()
+       | `Unread | `Unread_declaration -> restart ()
        | `Outbox | `Ledger | `Unread_after_ledger ->
          let selection = List.hd (State.pending_selections (state ())) in
          ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path
@@ -2643,6 +2643,17 @@ let test_group_replay stage () =
              (List.length (State.transition_outbox (state ())))));
       (match stage with
        | `Queued | `Outbox | `Ledger -> ()
+       | `Unread_declaration ->
+         let path = Filename.concat keepers_dir (first ^ ".toml") in
+         let contents = In_channel.with_open_bin path In_channel.input_all in
+         write_raw path "[keeper\n";
+         Fun.protect ~finally:(fun () -> write_raw path contents) (fun () ->
+           let result = replay () in
+           no_second ();
+           match result with
+           | Error (`Receiver_refused _) -> ()
+           | Ok _ | Error (`Server_stopping | `Patches_unread _) ->
+             Alcotest.fail "keep the source until the holder's declaration is readable")
        | `Unread | `Unread_after_ledger ->
          write_carry_patch ~config_root ~name:"independent" [task_carry_cable];
          let path = Filename.concat
@@ -2673,7 +2684,7 @@ let test_group_replay stage () =
       Alcotest.(check (list string)) "the original queue membership is unchanged"
         (match stage with
          | `Outbox | `Ledger | `Unread_after_ledger -> []
-         | `Queued | `Unread -> [first])
+         | `Queued | `Unread | `Unread_declaration -> [first])
         (holders ()))
 
 (* A queue storage failure keeps the Task outbox row so the next recovery pass
@@ -2921,6 +2932,8 @@ let () =
             `Quick (test_group_replay `Outbox)
         ; Alcotest.test_case "a published receipt holds the member across a day boundary"
             `Quick (test_group_replay `Ledger)
+        ; Alcotest.test_case "an unread declaration cannot redirect a retry to another member"
+            `Quick (test_group_replay `Unread_declaration)
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"
             `Quick (test_group_replay `Unread)
         ; Alcotest.test_case "an unread queue cannot redirect an already projected event"

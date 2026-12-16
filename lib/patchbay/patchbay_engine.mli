@@ -247,6 +247,7 @@ val step_trigger :
   eval_gate:(Patchbay_signal.gate_condition -> gate_reading) ->
   ?operator_patch_only:(string -> bool) ->
   ?prior_delivery:(string -> prior_delivery) ->
+  ?unread_members:string list ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   dispatched_effect list
@@ -302,7 +303,12 @@ val step_trigger :
     reports no prior delivery. A previously chosen member keeps its seat
     across changes in standing. If a receipt is unread and confirmed
     holders cannot fill the request, [Withheld_delivery_unread] leaves
-    the cable for a retry. [route_owner] delivers to the subject's owner when the owner is a
+    the cable for a retry. [unread_members] lists admitted Keepers whose
+    declarations could not be read. They cannot receive this pass. A
+    possible prior receipt from one of them also prevents a new assignment.
+    [route_owner] waits for the named owner's missing declaration before
+    falling back, unless [exclude_actor] rules that owner out. It delivers
+    to the subject's owner when the owner is a
     member that takes rows from the patch, and picks as [dispatch_one] does
     when the subject has no owner in the group or [exclude_actor] left the
     owner out.

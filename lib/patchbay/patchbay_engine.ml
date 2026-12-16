@@ -408,6 +408,7 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~event_id =
 let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(operator_patch_only = fun (_ : string) -> false)
     ?(prior_delivery = fun (_ : string) -> Receipt_absent)
+    ?(unread_members = [])
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
   let can_wake (patch : Patchbay_toml.patch_doc) name =
@@ -543,17 +544,40 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
           eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
             withheld
         in
+        let retry () =
+          [ Withheld_delivery_unread
+              { patch_id = patch.id; cable_id = cable.id;
+                ends = Patchbay_signal.ends_of_cable cable; envelope = env } ]
+        in
+        (* A declaration that failed to load is not a departure. It cannot
+           receive this pass, but may still hold the event. Only a new seat
+           needs this check. Known recipients can keep their seats. *)
+        let incomplete =
+          unread_members <> []
+          && List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
+        in
+        let excluded name = cable.exclude_actor && env.actor = Some name in
+        let missing_holder = lazy (
+          incomplete && List.exists (fun name ->
+              not (excluded name)
+              && can_wake patch name
+              && match prior_delivery name with
+                 | Receipt_found | Receipt_unread -> true
+                 | Receipt_absent -> false)
+            unread_members)
+        in
         let hand_to_group required =
           match recipients ~event_id:env.event_id ~prior_delivery ~required eligible with
+          | Some names when incomplete
+                            && List.exists (fun name -> prior_delivery name = Receipt_absent) names
+                            && Lazy.force missing_holder -> retry ()
           | Some names -> List.map wake_for names
-          | None ->
-              [ Withheld_delivery_unread
-                  { patch_id = patch.id; cable_id = cable.id;
-                    ends = Patchbay_signal.ends_of_cable cable; envelope = env } ]
+          | None -> retry ()
         in
         let hand_to_one () =
           match eligible with
           | _ :: _ -> hand_to_group 1
+          | [] when Lazy.force missing_holder -> retry ()
           | [] ->
             (* A refusal may name a restricted member but cannot send
                it work or wait for its queue to become readable. *)
@@ -574,6 +598,10 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 (* The event is the owner's. The owner takes no row from this
                    patch, and no other member is told in its place. *)
                 [ withheld_from owner ]
+            | Some owner when incomplete && not (excluded owner) && List.mem owner unread_members ->
+                (* If this is the first attempt, guessing a fallback would
+                   deliver twice once the owner's declaration loads. *)
+                retry ()
             | Some _ | None -> hand_to_one ())
         | Patchbay_first_class.In_group_broadcast -> (
             match members with
@@ -583,6 +611,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 @ List.map
                     (fun (keeper_name, _) -> withheld_from keeper_name)
                     withheld_eligible)
+        | Patchbay_first_class.In_group_quorum required
+          when List.length eligible < required && Lazy.force missing_holder -> retry ()
         | Patchbay_first_class.In_group_quorum required -> (
             match members with
             | [] -> [ no_member ]

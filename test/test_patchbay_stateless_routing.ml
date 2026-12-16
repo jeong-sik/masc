@@ -281,6 +281,58 @@ let test_group_receipts () =
   List.iter (fun request -> List.iter (check request) combinations)
     [1,hand_over_patch; 2,quorum_patch 2; 3,quorum_patch 3; 4,quorum_patch 4]
 
+let test_owner_declaration_on_first_pass () =
+  let owner = "rev-a" in
+  let route ~excluded ~unread_members members =
+    let roster = roster "reviewers" (List.map (fun name -> name,E.Member_idle) members) in
+    let cables = List.map (fun (cable : S.cable) ->
+      {cable with exclude_actor=excluded;
+        to_jack={cable.to_jack with port=FC.In_group_route_owner}})
+      hand_over_patch.cables in
+    E.step_trigger ~patches:[{hand_over_patch with cables}] ~rosters:[roster]
+      ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
+      ~eval_gate:(fun _ -> E.Gate_opens) ~unread_members (submitted ~actor:owner "ev-kept") in
+  (match route ~excluded:false ~unread_members:[owner] ["rev-b"] with
+   | [E.Withheld_delivery_unread _] -> ()
+   | _ -> Alcotest.fail "a temporary declaration error must not select a fallback");
+  Alcotest.check names "the owner receives it after recovery" [owner]
+    (woken_names (route ~excluded:false ~unread_members:[] [owner;"rev-b"]));
+  Alcotest.check names "a declared departure allows a fallback" ["rev-b"]
+    (woken_names (route ~excluded:false ~unread_members:[] ["rev-b"]));
+  Alcotest.check names "the actor is excluded even when its declaration is missing" ["rev-b"]
+    (woken_names (route ~excluded:true ~unread_members:[owner] ["rev-b"]))
+
+let test_unread_declaration () =
+  let route ?(restricted=false) ?(known=[]) ?(actor="author") ?(visible=["rev-a"; "rev-b"])
+      fact doc =
+    let group = roster "reviewers" (List.map (fun name -> name,E.Member_idle) visible) in
+    let prior_delivery name =
+      if String.equal name "unknown" then fact
+      else if List.mem name known then E.Receipt_found else E.Receipt_absent in
+    E.step_trigger ~patches:[doc] ~rosters:[group]
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_opens)
+      ~unread_members:["unknown"] ~prior_delivery
+      ~operator_patch_only:(fun name -> restricted && String.equal name "unknown")
+      (submitted ~actor "ev-kept")
+  in
+  let retry = function
+    | [E.Withheld_delivery_unread _] -> ()
+    | _ -> Alcotest.fail "an omitted holder cannot be replaced" in
+  List.iter (fun fact ->
+    retry (route fact hand_over_patch);
+    retry (route ~visible:[] fact hand_over_patch);
+    retry (route ~known:["rev-a"] fact (quorum_patch 2));
+    retry (route ~visible:["rev-a"] fact (quorum_patch 2));
+    Alcotest.check names "both known seats stay occupied" ["rev-a";"rev-b"]
+      (woken_names (route ~known:["rev-a";"rev-b"] fact (quorum_patch 2)));
+    Alcotest.check names "the excluded actor cannot have a seat" ["rev-a";"rev-b"]
+      (woken_names (route ~actor:"unknown" fact (quorum_patch ~exclude_actor:true 2)));
+    Alcotest.check names "an ineligible declaration does not block" ["rev-a";"rev-b"]
+      (woken_names (route ~restricted:true fact (quorum_patch 2))))
+    [E.Receipt_found; E.Receipt_unread];
+  Alcotest.check names "a proven absence does not block" ["rev-a";"rev-b"]
+    (woken_names (route E.Receipt_absent (quorum_patch 2)))
+
 let gated_cable_patch =
   patch ~id:"gated"
     {|[patch]
@@ -514,6 +566,8 @@ let () =
             "an event routed again names the members that took it" `Quick
             test_an_event_routed_again_names_the_members_that_took_it;
           Alcotest.test_case "group receipt combinations" `Quick test_group_receipts;
+          Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;
+          Alcotest.test_case "unread owner before fallback" `Quick test_owner_declaration_on_first_pass;
         ] );
       ( "conditions",
         [

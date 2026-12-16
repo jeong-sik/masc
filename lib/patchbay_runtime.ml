@@ -1561,6 +1561,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~eval_gate:(gate_reader ~config ~rosters ~members_unread)
           ~operator_patch_only:(fun keeper_name ->
             operator_patch_only (owner_of keeper_name))
+          ~unread_members:(List.map fst unread.declarations)
           ~prior_delivery:
             (prior_delivery ~config
                ~not_before:(Option.value happened_at ~default:now)

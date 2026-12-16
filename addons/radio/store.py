@@ -392,6 +392,8 @@ CREATE TABLE IF NOT EXISTS programme_briefs (
     PRIMARY KEY(channel, slot_start, version)
 );
 
+CREATE INDEX IF NOT EXISTS idx_programme_brief_day ON programme_briefs(slot_start);
+
 CREATE TABLE IF NOT EXISTS newsroom_items (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',

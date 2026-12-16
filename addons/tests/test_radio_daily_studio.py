@@ -247,6 +247,26 @@ class DailyTests(NewsDeskCase):
         await self.refresh()
         self.assertEqual([row[5] for row in self.csv("spoken")[1:]], ["그 뒤에 한 말", "먼저 한 말"])
 
+    async def test_substitute_between_last_refresh_and_midnight_owns_the_completed_slot(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        end = self.cfg.station.broadcast_day(self.clock())[1]
+        self.clock.advance(end - self.clock() - 90)
+        await self.refresh()
+        self.clock.advance(30)
+        result = await self.worker.call("lane_operator", {"tool": "radio_shifts", "arguments": {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "relief-e"}})
+        self.assertEqual(result["structuredContent"]["status"], "confirmed")
+        await self.prepare("마감 직전 인계")
+        await self.air.tick()
+        self.clock.advance(61)
+        await self.air.tick()
+        await self.refresh()
+        main, = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual(main[4], self.cfg.station.credits["relief-e"])
+        self.assertEqual(main[16], "마감 직전 인계")
+
     async def test_private_listener_request_does_not_reach_any_output(self):
         self.enable()
         private = "비공개 청취자 메모"
@@ -311,6 +331,56 @@ class DailyTests(NewsDeskCase):
             for filename in archive.namelist():
                 self.assertNotIn("나중에 철회한 답변", archive.read(filename).decode("utf-8"))
         self.assertNotIn("나중에 철회한 답변", (self.output / ".editions" / (yesterday.day + ".json")).read_text())
+
+    async def test_reopen_after_clock_correction_rechecks_last_start_and_withdrawal(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        note = await self.prepare("자정 전에 거둔 메모")
+        earlier = await self.refresh()
+        self.clock.advance(earlier.end - self.clock() + 1)
+        await self.refresh()
+        self.clock.advance(-7)
+        voice = self.start(text="시계가 돌아간 뒤 시작한 말")
+        await self.refresh()
+        result = await self.call(args={"action": "withdraw_brief", **self.slot,
+                                       "brief_revision": note["brief_revision"]})
+        self.assertFalse(result["isError"], result)
+        self.finish(voice)
+        await self.refresh()
+        self.assertNotIn("자정 전에 거둔 메모", str(self.csv("programmes")))
+        self.assertIn("시계가 돌아간 뒤 시작한 말", str(self.csv("spoken")))
+        self.assertEqual(self.csv("air")[1][5], "finished")
+
+    async def test_missing_close_receipts_are_safe_to_rebuild(self):
+        self.enable()
+        ask = self.guest_line()
+        yesterday = await self.refresh()
+        self.clock.advance(yesterday.end - self.clock() + 10)
+        await self.refresh()
+        await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+        (self.output / ".editions" / "closed.json").write_text("{")
+        with self.assertLogs("radio.daily", level="WARNING"):
+            await self.refresh()
+        self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+
+    async def test_clock_correction_entirely_between_refreshes(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        note = await self.prepare("시계 보정 후 철회")
+        earlier = await self.refresh()
+        self.clock.advance(earlier.end - self.clock() + 1)
+        await self.refresh()
+        self.clock.advance(-20)
+        result = await self.call(args={"action": "withdraw_brief", **self.slot,
+                                       "brief_revision": note["brief_revision"]})
+        self.assertFalse(result["isError"], result)
+        self.finish(self.start(text="마감 뒤 새로 확인한 멘트"))
+        self.clock.advance(20)
+        await self.refresh()
+        self.assertNotIn("시계 보정 후 철회", str(self.csv("programmes")))
+        self.assertIn("마감 뒤 새로 확인한 멘트", str(self.csv("spoken")))
 
     async def test_guest_withdrawal_during_compression_is_rechecked(self):
         self.enable()

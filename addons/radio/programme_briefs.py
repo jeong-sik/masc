@@ -12,8 +12,7 @@ import report_excerpt
 
 from editorial import desk_binding
 from inputs import Refusal, fields, require_int, require_str
-from models import (ChannelConfig, PlaybackMode, SegmentKind, ShiftStatus, SignalKind, SlotFormat,
-                    StationConfig, identity, plain, slug)
+from models import ChannelConfig, PlaybackMode, SegmentKind, SignalKind, SlotFormat, StationConfig, identity, plain, slug
 from music_research import DEFAULT_LOOKBACK, music_window, references, research_check
 from shift_log import HOST_LINE_WINDOW
 
@@ -36,31 +35,28 @@ class Occurrence:
     music_editor: str | None
 
 
-def occurrence(air: AirEngine, st: StationConfig, ch: ChannelConfig, start: int,
-               *, report_at: float | None = None) -> Occurrence | None:
+def occurrence(air: AirEngine, st: StationConfig, ch: ChannelConfig, start: int) -> Occurrence | None:
     if not ch.enabled or air.config.last_error:
         return None
     show, left, end = ch.current_show(start, st.tz())
     if not show or show.format is SlotFormat.READING or left != start:
         return None
     host, shift, _, _ = air.effective_host(ch, start, st.tz())
-    if report_at is not None and report_at >= end:
-        # Only historical reporting can use the completed assignment. It
-        # confers no right to read or edit a brief through the live tools.
-        past = air.store.get_shift(ch.id, start)
-        if past and past["status"] == ShiftStatus.COMPLETED and air._shift_matches_roster(ch, past, st.tz()):
-            host, shift = past["host"], past
     if not host:
         return None
     # Inviting or confirming the scheduled presenter doesn't change the team.
     # For a substitute, bind the copy to that specific accepted assignment.
     booking = shift["programme_booking_id"] if shift and host != ch.active_host(start, st.tz()) else None
-    programme = show.to_keeper(start, end, st.credits)
+    key = brief_key(ch.id, show.to_keeper(start, end, st.credits), st.language, host, booking)
+    return Occurrence(ch.id, start, end, show.title, host, show.panelists, key, show.music_editor)
+
+
+def brief_key(channel, programme, language, host, booking):
     # A stricter review can retire a pending question. It must not erase
     # the team's working copy or repeat a completed or declined commission.
+    programme = dict(programme)
     programme.pop("review_panel_sources", None)
-    key = identity("radio-brief-v1", ch.id, programme, st.language, host, booking)
-    return Occurrence(ch.id, start, end, show.title, host, show.panelists, key, show.music_editor)
+    return identity("radio-brief-v1", channel, programme, language, host, booking)
 
 
 def latest_brief(db, channel, start, key, *, excerpts_at=None):

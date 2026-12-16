@@ -173,10 +173,10 @@ class Book:
             report = json.loads(row["report"])
             channel, at = row["channel"], self.when(row["started_at"])
             url = source(report.get("url"))
-            body = paragraph("송출한 질문", row["words"]) + paragraph("검수한 보도 요지", report.get("fact"))
+            body = paragraph("송출한 발언", row["words"]) + paragraph("검수한 보도 요지", report.get("fact"))
             body += link(url, "근거 보기")
-            cards.append(card(channel, at[:5], report.get("publisher"), "질문 송출 · " + report.get("published_on", ""), body))
-            rows.append([channel, "질문 송출", at, report.get("publisher"), report.get("published_on"), report.get("fact"), url])
+            cards.append(card(channel, at[:5], report.get("publisher"), "보도 관련 발언 송출 · " + report.get("published_on", ""), body))
+            rows.append([channel, "발언 송출", at, report.get("publisher"), report.get("published_on"), report.get("fact"), url])
         for row in self.edition.headlines:
             channel = row["channel"]
             section = sections.get(row["section"], row["section"])
@@ -187,7 +187,7 @@ class Book:
             cards.append(card(channel, section, row["title"], f'{row["publisher"]} · {date} · {state}', body))
             rows.append([channel, state, "", row["publisher"], date, row["title"], url])
         self.section("news", "오늘의 안건", "원문과 취재 날짜를 대조하세요. 취재 후보와 추천 기사에는 아직 방송하지 않은 자료가 포함됩니다.",
-                     cards, ("채널", "구분", "질문 시각", "매체", "보도일", "제목 또는 요지", "출처"), rows)
+                     cards, ("채널", "구분", "발언 시각", "매체", "보도일", "제목 또는 요지", "출처"), rows)
 
     def playback(self, air):
         songs, tracks, pairs, dialogue, voices, spoken = [], [], [], [], [], []

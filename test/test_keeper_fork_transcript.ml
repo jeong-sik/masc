@@ -118,7 +118,7 @@ let exercise env sw base_path work =
   ignore (Workspace.init config ~agent_name:(Some keeper));
   let uid = Keeper_id.Uid.generate () in
   let meta = require (Masc_test_deps.meta_of_json_fixture
-    (`Assoc ["name",`String keeper; "trace_id",`String trace;
+    (`Assoc ["name",`String keeper; "trace_id",`String trace; "instructions",`String "host";
               "keeper_id",`String (Keeper_id.Uid.to_string uid)])) in
   ignore (Keeper_registry.For_testing.register ~base_path keeper meta);
   Eio.Switch.on_release sw Keeper_registry.For_testing.clear;
@@ -327,7 +327,10 @@ let transient ~uid ~base_path ~database:_ =
   let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper-forks.sqlite3" in
   Unix.mkdir path 0o700;
   let _,d,_,_ = envelope ~uid ~network:`Discord ~event:"111" () in
-  let operation_id,source,input = ordinary d in
+  let native_id,source,input = ordinary d in
+  check "a missing journal cannot be captured with a native id"
+    (Result.is_error (Owner.submit_operation owner ~operation_id:native_id ~source ~input));
+  let operation_id = require (Keeper_operation_id.of_string "ordinary-turn") in
   ignore (Owner.submit_operation owner ~operation_id ~source ~input
     |> Result.map_error Owner.error_to_string |> require);
   let blocked = Owner.operation_projection owner in
@@ -342,6 +345,131 @@ let transient ~uid ~base_path ~database:_ =
   Eio.Time.with_timeout_exn clock 12. observe
 ;;
 
+module Owner = Keeper_owner
+module Registry = Keeper_owner_registry
+module A = Keeper_fork_admission
+module Id = Keeper_operation_id
+
+let owner_for ~base_path =
+  Registry.get ~base_path ~keeper_name:keeper
+  |> Result.map_error Registry.lookup_error_to_string |> require
+;;
+
+let accepted result = require (Result.map_error Registry.command_error_to_string result)
+let owned result = require (Result.map_error Owner.error_to_string result)
+
+(* Park execution so a replay sees precisely the durable admission.
+   The installed supervisor is removed again before the final replay. *)
+let with_intake ~uid ~base_path ~database f =
+  let hooks : Keeper_fork_runner.hooks =
+    { now=Unix.gettimeofday; io={run=(fun read -> read ())}; slots=(fun ~keeper:_ -> 0)
+    ; active_owner=(fun ~keeper:_ -> Some {trace;uid=Some (Keeper_id.Uid.to_string uid);current=(fun () -> true)})
+    ; capture=(fun _ -> Alcotest.fail "unexpected radio event")
+    ; panel=(fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "unexpected panel")
+    ; prepare=(fun ~owner:_ _ -> Alcotest.fail "paused computation")
+    ; deliver=(fun _ ~receipt:_ -> Alcotest.fail "paused delivery")
+    ; observe=(fun _ -> None); error=(fun ~keeper:_ detail -> Alcotest.fail detail) } in
+  let owner = owner_for ~base_path in
+  let meta = Option.get (Owner.projection owner).meta in
+  Eio.Switch.run @@ fun sw ->
+  let runner = Keeper_fork_workspace.start ~sw ~base_path ~prepare:(fun () -> Ok (database ())) hooks |> require in
+  let offer ?(current=fun () -> true) (d:D.t) =
+    A.offer ~runner ~current ~meta ~route:"test" ~address:d.address ~source:d.source ~message
+    |> require in
+  f owner offer
+;;
+
+let native ~base_path ?offer d =
+  let operation_id,source,input = ordinary d in
+  Registry.submit_connector_operation ~base_path ~keeper_name:keeper ~operation_id ~source ~input ~offer
+;;
+
+let expect_fork = function
+  | Owner.Channel_fork receipt -> receipt
+  | Ordinary_turn _ -> Alcotest.fail "unexpected ordinary turn"
+;;
+
+let expect_turn = function
+  | Owner.Ordinary_turn acceptance -> acceptance
+  | Channel_fork _ -> Alcotest.fail "unexpected channel fork"
+;;
+
+let simultaneous ~uid ~base_path ~database =
+  let _,d,_,_ = envelope ~uid ~network:`Discord ~event:"111" () in
+  let operation_id,source,input = ordinary d in
+  let expected = F.dialogue_id ~keeper ~operation:(D.operation d.address) in
+  with_intake ~uid ~base_path ~database (fun owner offer ->
+    let candidate = offer d in
+    let responses = Eio.Fiber.List.map (fun _ ->
+      native ~base_path ~offer:candidate d |> accepted |> expect_fork) (List.init 16 Fun.id) in
+    check "one new acknowledgement across a concurrent burst"
+      (List.length (List.filter (fun r -> not r.A.existing) responses) = 1);
+    check "all retries refer to the same pending receipt"
+      (List.for_all (fun (r:A.receipt) -> String.equal r.id expected && r.state=A.Queued) responses);
+    check "a disabled offer reuses the original receipt"
+      (native ~base_path d |> accepted |> expect_fork).existing;
+    let changed = Keeper_chat_operation_payload.input_to_json ~message:"other" ~user_blocks:[]
+      ~turn_instructions:None ~surface_context:None ~attachments:[] in
+    check "a changed message cannot reuse or replace the fork"
+      (Result.is_error (Owner.submit_connector_operation owner ~operation_id ~source ~input:changed ~offer:None));
+    check "a generic caller cannot create a duplicate operation"
+      (Result.is_error (Owner.submit_operation owner ~operation_id ~source ~input));
+    check "no chat row" (owned (Owner.exact_operation owner operation_id)=None);
+    let _,next,_,_ = envelope ~uid ~network:`Discord ~event:"112" () in
+    check "authority lost while waiting for intake"
+      (Result.is_error (native ~base_path ~offer:(offer ~current:(fun () -> false) next) next)));
+  check "uninstalled supervisor cannot transfer a previous event to chat"
+    (native ~base_path d |> accepted |> expect_fork).existing;
+  check "one durable snapshot" (match ok (S.pending_for (database ()) ~keeper) with
+    | [row] -> String.equal row.id expected
+    | _ -> false)
+;;
+
+let race ~uid ~base_path ~database =
+  with_intake ~uid ~base_path ~database @@ fun owner offer ->
+  for round = 1 to 10 do
+    let event = string_of_int (1000 + round) in
+    let _,d,_,_ = envelope ~uid ~network:`Discord ~channel:event ~event () in
+    let operation_id,source,input = ordinary d in
+    let contender () = Owner.submit_operation owner ~operation_id ~source ~input in
+    let connector () = native ~base_path ~offer:(offer d) d |> accepted in
+    let turn,admission =
+      if round mod 2 = 0 then Eio.Fiber.pair contender connector
+      else let a,b = Eio.Fiber.pair connector contender in b,a in
+    let chat = owned (Owner.exact_operation owner operation_id) in
+    let id = F.dialogue_id ~keeper ~operation:(D.operation d.address) in
+    let fork = ok (S.get (database ()) ~keeper ~id) in
+    check "exactly one owner when two producers race"
+      (match admission,turn,chat,fork with
+       | Owner.Ordinary_turn {existing=true;_},Ok _,Some _,None
+       | Channel_fork {existing=false;_},Error (Operation_rejected (Idempotency_conflict _)),None,Some _ -> true
+       | _ -> false)
+  done
+;;
+
+let mixed ~uid ~base_path ~database =
+  let slack ?channel ?root event =
+    let _,d,_,_ = envelope ?channel ?root ~uid ~network:`Slack ~event () in d in
+  with_intake ~uid ~base_path ~database @@ fun owner offer ->
+  let first = slack "1.0" in
+  let _,source,input = ordinary first in
+  let legacy = require (Id.of_string (D.legacy_slack_operation ~message:first.address.message)) in
+  ignore (owned (Owner.submit_operation owner ~operation_id:legacy ~source ~input));
+  let submit d = native ~base_path ~offer:(offer d) d |> accepted in
+  let seen = expect_turn (submit first) in
+  check "an older receipt survives an upgrade" (seen.existing && Id.equal legacy seen.operation.operation_id);
+  let other = slack ~channel:"111" "1.0" in
+  check "same time, different channel" (not (expect_fork (submit other)).existing);
+  let queued = slack ~root:"1.0" "1.1" in
+  check "a queued ordinary turn cannot be overtaken" (not (expect_turn (submit queued)).existing);
+  ignore (Option.get (owned (Owner.claim_next_operation owner)));
+  check "an ordinary replay stays in the original lane" (expect_turn (submit queued)).existing;
+  let busy = slack ~root:"1.0" "1.2" in
+  check "a running turn retains the conversation" (not (expect_turn (submit busy)).existing);
+  check "independent thread still enters the journal" (not (expect_fork (submit (slack "2.0"))).existing);
+  check "exact destinations only" (List.length (ok (S.pending_for (database ()) ~keeper))=2)
+;;
+
 let () =
   let case label f = Alcotest.test_case label `Quick (with_fixture f) in
   Alcotest.run "channel handoff"
@@ -349,5 +477,8 @@ let () =
                  case "the owner orders ordinary work behind the right room" order;
                  case "earlier queued and running turns stay serial" enrollment;
                  case "new lifetime bypasses retired wait and undeliverable handoff" replacement;
-                 case "transient journal read failure rearms observation" transient]]
+                 case "transient journal read failure rearms observation" transient;
+                 case "simultaneous admissions and lost acknowledgements" simultaneous;
+                 case "racing a generic operation with a native receipt" race;
+                 case "legacy Slack receipts and mixed-order admission" mixed]]
 ;;

@@ -207,6 +207,10 @@ type operation_acceptance =
   ; queued_count : int
   }
 
+type connector_acceptance =
+  | Ordinary_turn of operation_acceptance
+  | Channel_fork of Keeper_fork_admission.receipt
+
 type operation_error_kind =
   | Invalid_operation_input
   | Unknown_operation
@@ -670,6 +674,10 @@ val run_next_operation : ?priority_predecessors:Chat_operation.Operation_id.t li
     An applied run-next gives the chat line the next turn the two lines
     contend for, ahead of a parked {!run_autonomous_turn} offer (see
     {!turn_in_flight}). *)
+
+val submit_connector_operation :
+  t -> operation_id:Chat_operation.Operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t ->
+  offer:Keeper_fork_admission.offer option -> (connector_acceptance, error) result
 
 val submit_operation
   :  t

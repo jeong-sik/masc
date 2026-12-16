@@ -148,6 +148,10 @@ type operation_acceptance =
   ; queued_count : int
   }
 
+type connector_acceptance =
+  | Ordinary_turn of operation_acceptance
+  | Channel_fork of Keeper_fork_admission.receipt
+
 type operation_error_kind =
   | Invalid_operation_input
   | Unknown_operation
@@ -384,6 +388,10 @@ type _ command =
       ; input : Yojson.Safe.t
       }
       -> (operation_acceptance, error) result command
+  | Submit_connector_operation :
+      { operation_id : Operation_id.t; source : Yojson.Safe.t; input : Yojson.Safe.t
+      ; offer : Keeper_fork_admission.offer option }
+      -> (connector_acceptance, error) result command
   | Submit_interactive_operation :
       { operation_id : Operation_id.t; source : Yojson.Safe.t; input : Yojson.Safe.t
       ; intent : interactive_intent }
@@ -790,6 +798,7 @@ let answer : type response. response command -> answer = function
   | Pause_and_interrupt _ -> In_its_drain_step
   | Run_next_operation _ -> In_its_drain_step
   | Submit_operation _ -> In_its_drain_step
+  | Submit_connector_operation _ -> In_its_drain_step
   | Submit_interactive_operation _ -> In_its_drain_step
   | List_queued_operations _ -> In_its_drain_step
   | Edit_queued_operation _ -> In_its_drain_step
@@ -1463,6 +1472,39 @@ let run_operation_read t ~label f =
   | Some _ | None ->
     run_operation_store ~label f
     |> Result.map_error (record_operation_error t)
+;;
+
+let submit_turn t ~operation_id ~source ~input =
+  let open Result.Syntax in
+  let* admission, projection = run_operation_command t ~label:"submit Keeper chat operation" (fun () ->
+    let* () = Keeper_fork_admission.guard_ordinary
+      ~base_path:t.base_path ~keeper:t.keeper_name ~operation_id ~source in
+    Chat_operation_store.submit t.operation_store ~now:(t.now ()) ~operation_id ~source ~input) in
+  let operation, existing = match admission with
+    | Chat_operation_store.Accepted operation -> operation, false
+    | Existing operation -> operation, true in
+  Ok {operation; existing; queued_count = projection.queued_count}
+;;
+
+(* Both stores have a single intake writer, this mailbox. Neither the
+   journal lookup nor the commit calls back into the Owner. *)
+let submit_connector t ~operation_id ~source ~input ~offer =
+  let open Result.Syntax in
+  let* () = recover_operation_availability t in
+  let* route = run_operation_read t ~label:"locate original channel operation" (fun () ->
+    Keeper_fork_admission.choose ~base_path:t.base_path ~keeper:t.keeper_name
+      ~offer ~operation_id ~source ~input t.operation_store) in
+  match route with
+  | Queue ->
+    let* accepted = submit_turn t ~operation_id ~source ~input in
+    Ok (Ordinary_turn accepted)
+  | Existing operation ->
+    Ok (Ordinary_turn {operation; existing=true; queued_count=(operation_projection t).queued_count})
+  | Reuse receipt -> Ok (Channel_fork receipt)
+  | Start candidate ->
+    let* receipt = Keeper_fork_admission.submit ~base_path:t.base_path ~meta:(projection t).meta candidate
+      |> Result.map_error owner_error_of_operation_error in
+    Ok (Channel_fork receipt)
 ;;
 
 let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
@@ -3219,45 +3261,28 @@ let start_impl
              start_next_turn state shutdown_operation_id;
              loop state)
         | Command (Submit_operation { operation_id; source; input }, resolve) ->
-          let response =
-            reject_if_shutdown shutdown_operation_id (fun () ->
-              reject_if_stopping state (fun () ->
-                match
-                  run_operation_command t ~label:"submit Keeper chat operation" (fun () ->
-                    Chat_operation_store.submit
-                      t.operation_store
-                      ~now:(t.now ())
-                      ~operation_id
-                      ~source
-                      ~input)
-                with
-                | Error _ as error -> error
-                | Ok (admission, projection) ->
-                  let operation, existing =
-                    match admission with
-                    | Chat_operation_store.Accepted operation -> operation, false
-                    | Existing operation -> operation, true
-                  in
-                  Ok { operation; existing; queued_count = projection.queued_count }))
-          in
+          let response = reject_if_shutdown shutdown_operation_id (fun () ->
+            reject_if_stopping state (fun () -> submit_turn t ~operation_id ~source ~input)) in
           Eio.Promise.resolve resolve response;
           start_next_turn state shutdown_operation_id;
+          loop state
+        | Command (Submit_connector_operation {operation_id; source; input; offer}, resolve) ->
+          let response = reject_if_shutdown shutdown_operation_id (fun () ->
+            reject_if_stopping state (fun () -> submit_connector t ~operation_id ~source ~input ~offer)) in
+          Eio.Promise.resolve resolve response;
+          (match response with
+           | Ok (Ordinary_turn _) -> start_next_turn state shutdown_operation_id
+           | Ok (Channel_fork _) | Error _ -> ());
           loop state
         | Command (Submit_interactive_operation {operation_id; source; input; intent}, resolve) ->
           let current = String.equal intent.control_token (chat_control_token t) in
           let permitted = current && turn_admission_open state in
           let result = reject_if_shutdown shutdown_operation_id (fun () ->
-            reject_if_stopping state (fun () ->
-              run_operation_command t ~label:"admit interactive Keeper message" (fun () ->
-                Chat_operation_store.submit
-                  t.operation_store ~now:(t.now ()) ~operation_id ~source ~input))) in
+            reject_if_stopping state (fun () -> submit_turn t ~operation_id ~source ~input)) in
           (match result with
            | Error error -> Eio.Promise.resolve resolve (Error error); loop state
-           | Ok (admission, projection) ->
-             let operation, existing = match admission with
-               | Chat_operation_store.Accepted operation -> operation, false
-               | Existing operation -> operation, true in
-             let acceptance = {operation; existing; queued_count = projection.queued_count} in
+           | Ok acceptance ->
+             let existing = acceptance.existing in
              let outcome = if existing then Replayed else if not current then Stale_control else if not permitted then Paused else Applied in
              let interrupt = match outcome with
                | Applied -> signal_exact intent.target
@@ -3865,6 +3890,10 @@ let wake_operation_drain t = request t Wake_operation_drain
 
 let submit_interactive_operation t ~operation_id ~source ~input ~intent =
   request t (Submit_interactive_operation {operation_id; source; input; intent})
+
+let submit_connector_operation t ~operation_id ~source ~input ~offer =
+  request t (Submit_connector_operation {operation_id;source;input;offer})
+;;
 
 let submit_operation t ~operation_id ~source ~input =
   request t (Submit_operation { operation_id; source; input })

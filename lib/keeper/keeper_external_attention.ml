@@ -663,7 +663,8 @@ let record ?slack_activity_team_id ~base_path item =
   let surface = item.conversation.surface in
   let capture channel =
     External_activity_capture.chat ~base_path ~keeper:item.keeper_name
-      ?room:(External_activity_capture.room surface) ~key:item.event_id channel in
+      ?room:(External_activity_capture.room surface) ~key:item.event_id
+      ~source:(External_activity.Attention { event_id = item.event_id }) channel in
   let notify = match surface with
     | Discord { guild_id; _ } -> capture (Discord { guild_id })
     | Slack { team_id; _ } ->

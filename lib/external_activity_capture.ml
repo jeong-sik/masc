@@ -1,7 +1,7 @@
 module A = External_activity
 
 type payload =
-  | Traffic of A.event
+  | Traffic of { event : A.event; source : A.chat_source option }
   | Gate_identity of { provider_id : string; remote_name : string }
   | Settlement of {
       tool : string;
@@ -21,7 +21,7 @@ type observation = {
 
 let write { base_path; owner; key; at; receipt_id; detail; event } =
   match event with
-  | Traffic event -> A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail event
+  | Traffic { event; source } -> A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event
   | Gate_identity { provider_id; remote_name } ->
     (* Auto-resolution may already have published its Gate event. Refresh
        that same projection once its service label is actually readable. *)
@@ -117,7 +117,7 @@ let decision ~base_path ~keeper ~approval_id ~tool =
         { base_path; owner; key = approval_id; at; receipt_id = None; detail = None;
           event = Settlement { tool; asked_at; outcome } })) owner
 
-let chat ~base_path ~keeper ?room ?key channel =
+let chat ~base_path ~keeper ?room ?key ?source channel =
   let owner = owner_of keeper in
   fun interaction ->
     Option.iter (fun owner ->
@@ -125,7 +125,7 @@ let chat ~base_path ~keeper ?room ?key channel =
         let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in
         { base_path; owner; key; at = Time_compat.now ();
           receipt_id = None; detail = None;
-          event = Traffic (A.Chat { channel; room; interaction }) })) owner
+          event = Traffic { event = A.Chat { channel; room; interaction }; source } })) owner
 
 let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
     ?receipt_id ?detail delivery =
@@ -136,4 +136,4 @@ let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
     let installation = connection.installation_id and binding = connection.binding_id in
     let key = Yojson.Safe.to_string (`List [`String installation; `String binding; `String key]) in
     { base_path; owner; key; at; receipt_id; detail;
-      event = Traffic (A.Webhook { installation; binding; delivery }) })
+      event = Traffic { event = A.Webhook { installation; binding; delivery }; source = None } })

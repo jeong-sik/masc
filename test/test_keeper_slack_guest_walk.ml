@@ -655,6 +655,10 @@ let test_fork_replay_and_delivery () =
           check string "lost producer ACK after consumption" receipt (deliver ());
           check int "no second parent turn" 0 (List.length (queue ()));
           enroll 2;
+          let observation_token = Keeper_turn_observation_token.fresh () in
+          Keeper_registry.mark_turn_started ~turn_id:2 ~observation_token ~base_path
+            ~wake:Keeper_registry.Proactive_tick keeper;
+          let executing = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
           let work = success (call ~invocation:"old-proposal" "keeper_fork" original) in
           let id = J.member "fork_id" work in
           let include_prior = `Assoc ["fork_id",id; "include_proposal",`Bool true] in
@@ -665,6 +669,30 @@ let test_fork_replay_and_delivery () =
           let prior = stored (Store.change store ~now:4. running
              (Propose {text="the earlier answer"; runtime="test"; input_tokens=None; output_tokens=None})) in
           ignore (stored (Store.change store ~now:5. prior (Acknowledge (Option.get (Store.receipt prior)))));
+          Keeper_registry.record_turn_tool_inflight ~observation_token ~base_path keeper ~count:1;
+          ignore (success (call ~invocation:"following-proposal" "keeper_fork" original));
+          Keeper_registry.mark_turn_finished ~observation_token ~base_path keeper;
+          check bool "turn progress really changed" true
+            (Option.is_some executing && executing <> Keeper_execution_basis.capture ~base_path ~keeper_name:keeper);
+          let running = stored (Store.claim store ~keeper ~trace ~slots:1 ~now:6.) |> Option.get in
+          let following = stored (Store.change store ~now:7. running
+             (Propose {text="later answer";runtime="test";input_tokens=None;output_tokens=None})) in
+          let event = require (Keeper_fork_join.stimulus following ~receipt:(Option.get (Store.receipt following))) in
+          let source = Option.get (Keeper_event_queue.fork_completion event) in
+          let receive () =
+            require (Keeper_fork_workspace.read_pocket ~config ~keeper ~trace ~post_id:event.post_id source) in
+          let same = receive () in
+          check string "the answer survives the actual turn boundary" "the earlier answer"
+            J.(same |> member "previous_proposal" |> member "result" |> member "answer" |> member "text" |> to_string);
+          let set_task task_id =
+            ignore (Owners.apply_meta ~base_path ~keeper_name:keeper
+              (Set_current_task {task_id;updated_at="2026-12-15T12:00:00Z"})
+              |> Result.map_error Owners.command_error_to_string |> require) in
+          set_task (Some (Result.get_ok (Keeper_id.Task_id.of_string "task-new-owner")));
+          let changed = receive () in
+          check string "live task changed" "historical" J.(changed |> member "basis" |> to_string);
+          check bool "no stale proposal after switching tasks" false
+            (contains ~sub:"the earlier answer" (Yojson.Safe.to_string changed));
           refused (call ~channel:(route "two") "keeper_fork_status" include_prior);
           refused (call ~origin:"retired" "keeper_fork_status" include_prior);
           let ordinary = success (call "keeper_fork_status" (`Assoc ["fork_id",id])) in
@@ -673,6 +701,12 @@ let test_fork_replay_and_delivery () =
           let recalled = success (call "keeper_fork_status" include_prior) in
           check string "explicit read returns the prior proposal" "the earlier answer"
             J.(recalled |> member "proposal" |> member "result" |> member "answer" |> member "text" |> to_string);
+          check string "opening a different task's historical proposal preserves its age" "historical"
+            J.(recalled |> member "proposal" |> member "basis" |> to_string);
+          set_task None;
+          let reopened = success (call "keeper_fork_status" include_prior) in
+          check string "an explicit archive read remains historical" "historical"
+            J.(reopened |> member "proposal" |> member "basis" |> to_string);
           check bool "explicit read omits the working context" false
             (contains ~sub:"chosen context only" (Yojson.Safe.to_string recalled));
           let entry, refresh = Option.get (Keeper_registry.observe_current_owner ~base_path keeper) in

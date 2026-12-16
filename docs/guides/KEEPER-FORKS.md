@@ -150,12 +150,29 @@ during synthesis. A confirmed draft at the desk, a recording and an on-air
 appearance are separate observations. Check the station's playout history
 before counting an appearance.
 
-The projection compares a digest of the parent's observed execution
-progress at capture and readback. Missing or changed evidence yields
-`historical`. An unchanged digest yields `current`. Neither classification
-makes a claim true or completes a Goal. The snapshot stays in the private
-journal. The visible answer can still quote supplied material, so select
-only information appropriate for the destination.
+For a thought, the Keeper compares its registered identity, lifetime,
+parent turn and observed task at capture and readback. An assigned task
+includes its saved content and linked Goal records. An observed absence of
+a task is distinct from an unreadable assignment. Finishing a model turn
+or using another tool does not by itself change these facts. Station
+receipts continue to compare the parent's execution progress.
+
+The current event always carries its own result. When a previous proposal
+exists from the same parent and exact reply route, the next event can
+also carry that one proposal in settlement order. A missing or changed
+basis, including a legacy thought digest, leaves an opaque historical
+reference. If a typed capacity refusal permits reprojection, the earlier
+answer can give way to its reference. An unreadable prior is marked
+`unavailable`. It cannot substitute an older value or suppress a valid
+current receipt. The preceding answer never embeds another predecessor.
+
+Use `keeper_fork_status` with the full `fork_id` and `include_proposal: true`
+to inspect an earlier settled thought on its original route in the same
+lifetime. The returned proposal is explicitly historical. An ordinary
+status read returns metadata. A `current` label only describes matching
+evidence. Verify facts, actions and Goal completion independently. The
+visible answer can still quote supplied material, so select only information
+appropriate for the destination.
 
 ## Recovery and liveness
 

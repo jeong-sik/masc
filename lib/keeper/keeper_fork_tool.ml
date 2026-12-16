@@ -110,7 +110,8 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
     let* runner = match Keeper_fork_workspace.find ~base_path with
       | None -> refuse "fork supervisor unavailable"
       | Some value -> Ok value in
-    let* trace = policy (Access.current_trace ~base_path ~keeper) in
+    let* entry,same_owner = policy (Access.observe_owner ~base_path ~keeper) in
+    let trace = Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id in
     let* () =
       if String.equal trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
          && Option.fold ~none:true ~some:(String.equal trace) trace_id
@@ -164,7 +165,10 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
               if not (String.equal host.trace trace) then refuse "Keeper changed during capture"
               else
                 let input = Access.input host ~subject ~context ~source ~parent:turn in
-                stored ~mutation:id (Runner.submit runner {input with task})
+                let input = {input with task} in
+                let basis = Keeper_fork_basis.capture ~config input in
+                if not (same_owner () && host.same_owner ()) then refuse "Keeper changed during capture"
+                else stored ~mutation:id (Runner.submit runner {input with basis})
           in
           let row, replay = match result with
             | Created row -> row, false | Existing row -> row, true in
@@ -190,12 +194,11 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
               (* The storage read yields. Require the original live owner
                  again before disclosing an explicitly requested draft. *)
               let* live = policy (Access.current_trace ~base_path ~keeper) in
-              let authorized = String.equal trace live && visible row in
+              let authorized = String.equal trace live && visible row && same_owner () in
               match F.Laws.read_proposal include_proposal authorized row.phase, row.settled with
               | Some draft, Some (sequence,_) ->
-                let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
                 Ok (`Assoc ["status", summary row;
-                            "proposal", F.pocket row.input ~sequence ~basis (Proposed draft)])
+                            "proposal", F.pocket row.input ~sequence ~basis:None (Proposed draft)])
               | None, _ | Some _, None -> refuse "no readable settled proposal")
           | Cancel -> write ~base_path ~keeper ~trace (fun () ->
               let* updated = stored ~mutation:id (Runner.cancel runner row) in

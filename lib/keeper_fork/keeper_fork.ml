@@ -230,7 +230,8 @@ let pocket i ~sequence ~basis result =
 ;;
 
 let previous_pocket ~target prior ~sequence ~basis result =
-  let same_task = Option.equal String.equal target.task prior.task in
+  let same_task = Option.equal String.equal target.task prior.task
+                  && basis_for target basis = Laws.Same_basis in
   match Laws.project_previous (basis_for prior basis) same_task true with
   | Inline_proposal -> pocket prior ~sequence ~basis result
   | Historical_link | Capacity_link ->

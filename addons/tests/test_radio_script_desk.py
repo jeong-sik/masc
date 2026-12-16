@@ -530,7 +530,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.review(EDITOR, **draft, decision="revise", feedback=NOTE)
         change = await self.call("host-a", "radio_script_revise", **draft, text=REVISION, consent=True)
         ref = {"script_id": draft["script_id"], "revision": change["revision"]}
-        await self.review(EDITOR, **ref, decision="approve")
+        await self.review(EDITOR, **ref, decision="approve", feedback="곡과 잘 어울리는 첫마디예요.")
         await self.air.tick()
         intro = self.store.current_segment()
         self.assertIsNone(await self.host_lines())
@@ -597,6 +597,48 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prior, earlier)
         self.assertNotIn(note["observation"], str(await self.worker.call("lane_observe", {})))
         self.assertIsNone(await self.host_lines("guest-c"))
+
+    async def test_only_the_author_gets_final_feedback_beside_their_completed_experiment(self):
+        song = await self.intro_and_song()
+        previous, = (await self.host_lines())["lines"]
+        text = "편지를 쓰고도 끝내 보내지 않은 이유가 뭐였어요?"
+        note = {"voice_segment_id": previous["voice_segment_id"],
+                "observation": "편지를 보내지 않았다고 단정했어요.",
+                "change": "보내지 않은 이유부터 물었어요."}
+        ref = await self.draft(text=text, track_id=None, self_review=note)
+        correction = "그건 초안입니다. 앞서 실제로 방송한 문장을 다시 보세요."
+        await self.review(EDITOR, **ref, decision="revise", feedback=correction)
+        fixed = dict(note, observation="주파수를 넘긴다는 말만 하고 편지 얘기는 꺼내지 않았어요.")
+        result = await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True,
+                                 self_review=fixed)
+        final = dict(ref, revision=result["revision"])
+        feedback = "편지를 쓰기까지와 부치기까지 사이의 망설임을 더 들어 봐요."
+        await self.review(EDITOR, **final, decision="approve", feedback=feedback)
+        self.now = song["ends_at"]
+        await self.air.tick()
+        self.assertEqual((await self.host_lines())["lines"], [previous])
+        self.assertEqual(self.voice.calls[-1], ("host-a", text))
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        heard = await self.host_lines()
+        current, older = heard["lines"]
+        self.assertEqual((current["aired_text"], current["self_review"], current["self_review_feedback"]),
+                         (text, fixed, feedback))
+        self.assertEqual(older, previous)
+        self.assertNotIn(correction, str(heard))
+        self.assertEqual(await self.host_lines(discussion=False), heard)
+        for actor in (None, "guest-c", "host-b"):
+            self.assertIsNone(await self.host_lines(actor))
+        search = await self.call("host-a", "radio_search", channel="main", source="catalog",
+                                 query="먼 바다", compare_with="새 길")
+        context = search["music_context"]["recent_host_lines"]["lines"][0]
+        self.assertEqual(context["self_review"], fixed)
+        self.assertNotIn("self_review_feedback", context)
+        follow = await self.draft(text="우체통까지는 가셨어요?", track_id=None)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(follow))
+        self.assertEqual(detail["recent_host_lines"]["lines"][0]["self_review"], fixed)
+        for view in (detail, self.air.public_on_air("main"), await self.worker.call("lane_observe", {})):
+            self.assertNotIn(feedback, str(view))
 
     async def test_private_observation_cannot_duplicate_a_song_or_follow_a_dropped_pick(self):
         await self.intro_and_song()

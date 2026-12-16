@@ -254,14 +254,18 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 `channel.show.review_music_breaks`가 켜져 있으면 진행자가 질문과 곡을 분리합니다. 덜 풀린 대목은 먼저 되묻습니다. 음악으로 넘어갈 때는 `break_note`에 대화에서 무엇이 달라졌고 무엇이 남았는지, 지금 곡이 필요한 이유를 씁니다. 검수자는 `history[0].copy.break_note`를 실제 대화와 비교하고 빈틈을 짚어 주세요. 이 제작 메모는 읽어 주지 않습니다. 검수 통과 알림을 받았으면 예약을 확인하고 다음 대담을 준비하세요.
 
-### 내 질문이 어디서 막혔나
+### 내 질문에 어떤 답이 돌아왔나
 
 진행자는 `channel.recent_host_lines.lines`의 실제 발언과 돌아온 답을 같이 봅니다.
 듣고 싶은 대답을 질문에 미리 넣었나요? 차트만 말하고 정작 왜 그 노래를 다시 찾는지 놓쳤나요?
-다음 `radio_speak(delivery="scripted")`에 고른 발언의 `voice_segment_id`, 놓친 점 `observation`,
-이번 원고에서 바꾼 점 `change`를 `self_review`로 묶어 보냅니다. 첫 멘트와 즉흥 발언은 생략합니다.
-비공개 원고나 답변은 옮기지 마세요. 검수자는 `history[0].copy.self_review`를 보고 원고에서 바뀐 곳을 찾습니다.
-방송 뒤 `lines`의 `self_review`와 `aired_text`를 대조하고 답이 달라졌는지 봅니다. 이 과정은 방송에서 설명하지 않습니다.
+다음 `radio_speak(delivery="scripted")`에 고른 발언의 `voice_segment_id`, 실제 말과 답에서 알게 된 점
+`observation`, 이번에 살리거나 바꾼 점 `change`를 `self_review`로 묶어 보냅니다.
+잘 통한 질문도 이유가 있으면 살리세요. 첫 멘트와 즉흥 발언에서는 생략합니다.
+검수자는 `history[0].copy.self_review`와 같은 ID의 방송 문장을 대조합니다. 묻고도 안 물었다고 하거나
+버린 초안을 방송한 말로 기억하면 그 대목을 짚어 `revise`로 돌려보내세요. 문장이 좋으면 그대로 두고
+`radio_script_revise`에 수정한 회고와 새 동의를 담습니다. 승인 때 다음에 확인할 한 가지를 짚어 줍니다.
+방송 뒤 진행자는 `radio_status`의 `lines`에서 `self_review`와 `aired_text`, 검수자가 남긴
+`self_review_feedback`을 함께 봅니다. 새 답에 어떤 차이가 있었나요? 비공개 원고나 답변은 옮기지 않습니다.
 
 ### 선곡하기 전에 원문부터
 

@@ -142,8 +142,9 @@ BREAK_NOTE = {
 }
 SELF_REVIEW = closed({
     "voice_segment_id": {**STR, "description": "Choose one of your completed recent_host_lines.lines."},
-    "observation": {**STR, "maxLength": 240, "description": "What did you overlook in that line?"},
-    "change": {**STR, "maxLength": 240, "description": "What did you change in the new script?"},
+    "observation": {**STR, "maxLength": 240, "description": "What did the actual aired line or reply reveal? "
+                    "A strength counts. Do not confuse a draft with what you said."},
+    "change": {**STR, "maxLength": 240, "description": "What will you keep or change in the new script and why?"},
 }, ("voice_segment_id", "observation", "change"))
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
 STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn", "radio_studio_review"}
@@ -1449,7 +1450,9 @@ class RadioWorker:
                 "suggested_tracks": suggestions,
             },
         }
-        if actor and actor == active_host and (recent := self.air.scripts.recent_host_lines(ch, actor, now)):
+        if actor and actor == active_host and (
+            recent := self.air.scripts.recent_host_lines(ch, actor, now, for_author=True)
+        ):
             status["channel"]["recent_host_lines"] = recent
             if self.air.story_due(ch, actor, now, recent=recent):
                 channel_break["prepare_story"] = True

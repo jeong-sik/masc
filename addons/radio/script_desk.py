@@ -1049,9 +1049,11 @@ class ScriptDesk:
         ch = self.air.config.station.channel(row["channel"])
         return reserve_desk.origin(self.air, ch, row["author"], song, now, prior=copy.get("music_offer"))
 
-    def _proposed_music(self, row, copy, actor, now):
+    def _reviewed_origin(self, row, copy, actor, now):
         origin = self._music_origin(row, copy, now)
-        return bool(origin and any(p["curator"] == actor for p in origin["proposals"]))
+        if origin and any(p["curator"] == actor for p in origin["proposals"]):
+            raise ValueError("A curator cannot review their own selection")
+        return origin
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
@@ -1612,9 +1614,9 @@ class ScriptDesk:
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
             if (not actor or actor == row["author"] or (source and actor == source["author"])
-                    or not grant or grant != row["review_event_id"]
-                    or self._proposed_music(row, submitted, actor, now)):
+                    or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
+            self._reviewed_origin(row, submitted, actor, now)
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
@@ -1699,14 +1701,19 @@ class ScriptDesk:
     def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None) -> dict:
         row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=admitted_voice)
         if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
-                or approval.reviewer == row["author"]
-                or self._proposed_music(row, json.loads(row["copy_json"]), approval.reviewer, now)):
+                or approval.reviewer == row["author"]):
             raise ValueError("The programme, recording or approved copy changed")
+        row["music_offer"] = self._reviewed_origin(row, json.loads(row["copy_json"]), approval.reviewer, now)
         return row
 
     def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
         row = self.check_approval(approval, now, admitted_voice=voice["id"])
         copy = json.loads(row["copy_json"])
+        # A newly declared recording link during synthesis belongs to the
+        # approval, including both later cuts. Keep the spoken copy unchanged.
+        if row["music_offer"] != copy.get("music_offer"):
+            copy["music_offer"] = row["music_offer"]
+            row["copy_json"] = json.dumps(copy, ensure_ascii=False)
         # The station can enable review while the presenter is recording.
         self._check_panel_feedback(copy, approval.feedback)
         if (voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
@@ -1723,9 +1730,10 @@ class ScriptDesk:
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         self.db.execute(
-            """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?
+            """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?, copy_json=?
                WHERE script_id=? AND revision=?""",
-            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, approval.script_id, approval.revision),
+            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, row["copy_json"],
+             approval.script_id, approval.revision),
         )
         self.db.execute(
             "UPDATE radio_scripts SET state=?, voice_segment_id=?, track_segment_id=? WHERE script_id=?",

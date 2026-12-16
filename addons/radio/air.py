@@ -4468,6 +4468,8 @@ class AirEngine:
             if approval is not None:
                 self.scripts.check_approval(approval, at)
             else:
+                if actor and track and reserve_desk.origin(self, current, actor, track, at):
+                    raise ValueError("An offered recording requires a scripted introduction and independent review")
                 if track_id:
                     self.scripts.check_unreserved(ch.id, track_id, at)
                 if req_row:

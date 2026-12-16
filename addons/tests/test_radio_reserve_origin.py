@@ -178,3 +178,29 @@ class OfferOrigin(DeskStation):
         retry = await self.call("host-a", "radio_speak", **args)
         self.assertEqual(retry["script_id"], draft["script_id"])
         self.assertEqual(retry["revision"], draft["revision"])
+
+    async def test_alias_during_ad_lib_render_requires_a_script_before_admission(self):
+        alias = self.other()
+        await self.propose()
+        self.voice.on_before_finish = lambda: self.link(alias)
+        await self.call("host-a", "radio_speak", delivery="ad_lib", channel="main", consent=True,
+                        text="도입부를 들어 보세요. {song}", track_id=alias["id"], rejected=True)
+        self.assertTrue(self.voice.calls)
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_independent_approval_keeps_the_render_time_link_through_playout(self):
+        alias = self.other()
+        await self.propose()
+        draft = await self.call("host-a", "radio_speak", delivery="scripted", channel="main", consent=True,
+                                text="도입부를 들어 보세요. {song}", track_id=alias["id"])
+        signal, = (s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW)
+        self.voice.on_before_finish = lambda: self.link(alias)
+        await self.call("editor", "radio_script_review", grant=event_id("radio", signal["binding"], signal["id"]),
+                        decision="approve", script_id=draft["script_id"], revision=1)
+        intro, song = self.store.queued_segments()
+        self.station.write_text(self.original.replace(
+            "[station]", f'[station]\nunavailable_youtube_embeds = ["{alias["id"]}"]', 1))
+        self.config.reload_strict()
+        await self.boundary()
+        for item in (intro, song):
+            self.assertEqual(self.store.get_segment(item["id"])["status"], SegmentStatus.CANCELLED)

@@ -1,0 +1,457 @@
+"""Owner-only station editions. Never use listener HTTP routes or the playout writer for reporting."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import tempfile
+from zoneinfo import ZoneInfo
+
+from daily_page import Publication, render
+from models import StationConfig, directory, identity, programme_window, read_private_file
+from news_wire import FEEDS, active_sources
+from programme_briefs import brief_key, latest_brief, occurrence
+from store import latest_by_feed
+
+LOG = logging.getLogger("radio.daily")
+OUTPUT = "daily-studio"
+CONFIG = OUTPUT + ".json"
+REFRESH = 120
+
+
+@dataclass(frozen=True)
+class Desk:
+    name: str
+    motto: str
+    timezone: str
+    credits: dict[str, str]
+    channels: dict[str, str]
+
+    def tz(self):
+        return ZoneInfo(self.timezone)
+
+
+@dataclass(frozen=True)
+class Edition:
+    station: Desk
+    start: int
+    end: int
+    at: float
+    programmes: list[dict]
+    headlines: list[dict]
+    materials: list[dict]
+    excerpts: bool
+    carry: tuple = ()
+
+    @property
+    def day(self):
+        return datetime.fromtimestamp(self.start, self.station.tz()).date().isoformat()
+
+
+def enabled(home: Path) -> bool:
+    try:
+        doc = json.loads(read_private_file(home / CONFIG, max_bytes=1024, secret=True))
+    except FileNotFoundError:
+        return False
+    return (isinstance(doc, dict) and set(doc) == {"version", "enabled"} and type(doc["version"]) is int
+            and doc["version"] == 1 and doc["enabled"] is True)
+
+
+@contextmanager
+def reader(database: Path):
+    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        yield db
+
+
+def front_page(station: StationConfig, home: Path, database: Path, now: float) -> list[dict]:
+    # Selecting a cross-post can require scanning several hundred sources.
+    # Never hold the playout loop while reading the newsroom.
+    feeds = active_sources(home) or {}
+    headlines = []
+    with reader(database) as db:
+        for ch in station.channels:
+            if ch.enabled:
+                for lead in latest_by_feed(db, ch.id, now, feeds.get(ch.id, ())):
+                    source = lead["source"]
+                    headlines.append({"channel": ch.id, "section": FEEDS[source["source_id"]].section,
+                                      "title": lead["title"], "status": lead["status"], **source})
+    return headlines
+
+
+async def capture(air, now: float) -> Edition:
+    """Take the same occurrence, assignment and source views available to the newsroom."""
+    station = air.config.station
+    tz = station.tz()
+    start, end = station.broadcast_day(now)
+    # A midnight jump can put the first instant at 01:00. Schedule hours
+    # are relative to local 00:00, as in ChannelConfig.current_show().
+    midnight = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    programmes, materials = [], []
+    headlines = await asyncio.to_thread(front_page, station, air.config.data_dir, air.store.db_path, now)
+    for ch in station.channels:
+        if not ch.enabled:
+            continue
+        for show in sorted(ch.shows, key=lambda s: s.start_hour):
+            left, right = programme_window(midnight, show.start_hour, show.end_hour)
+            if left >= right:
+                continue
+            slot = occurrence(air, station, ch, left)
+            programmes.append({
+                "channel": ch.id, "title": show.title, "start": left, "end": right,
+                "host": slot.host if slot else None, "panel": show.panelists, "format": show.format.value,
+                "concept": show.concept, "topic": show.topic, "audience": show.audience, "aim": show.aim,
+                "direction": show.direction, "sound": show.sound, "lens": show.lens,
+                "key": slot.key if slot else None,
+                "language": station.language, "scheduled": ch.active_host(left, tz),
+                "programme": show.to_keeper(left, right, station.credits),
+            })
+            await asyncio.sleep(0)
+    if air.breaks and not air.breaks.suspended and not air.breaks_error:
+        for clip in air.breaks.by_filename.values():
+            rule = clip.rotation
+            at = max(start, rule.start if rule.start is not None else start)
+            if at + clip.duration > end:
+                continue
+            channels = [ch.id for ch in station.channels if ch.enabled
+                        and rule.eligible(ch.id, at, tz, clip.duration)]
+            if channels:
+                materials.append({"title": clip.title, "text": clip.notice, "seconds": clip.duration,
+                                  "file": clip.filename, "channels": channels, "kind": rule.kind,
+                                  "minute": rule.minute, "from": rule.start, "until": rule.end})
+    if air.config.last_error or station.revision != air.config.station.revision:
+        raise ValueError("Roster changed during the desk read")
+    desk = Desk(station.name, station.motto, station.timezone, dict(station.credits),
+                {ch.id: ch.name for ch in station.channels if ch.enabled})
+    return Edition(desk, start, end, now, programmes, headlines, materials, air.briefs.allow_youtube)
+
+
+# Only airtime credits describe what played. Do not recover a missing credit
+# from mutable search metadata or export private paths, requests or receipts.
+_AIR = """
+    SELECT s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill,
+           CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
+                     AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
+           c.artist, c.title song, t.source, t.url, s.track_id, p.category,
+           CASE WHEN v.ends_at<=:cut THEN v.text END intro,
+           CASE WHEN v.ends_at<=:cut THEN v.started_at END intro_at,
+           a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter,
+           CASE WHEN q.ends_at<=:cut THEN q.text END question,
+           max(coalesce(q.ends_at, s.ends_at), coalesce(v.ends_at, s.ends_at), s.ends_at) AS complete_at,
+           json_extract(r.copy_json, '$.panel_report') report,
+           CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
+                THEN json_extract(r.copy_json, '$.self_review.observation') END observation,
+           CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
+                THEN json_extract(r.copy_json, '$.self_review.change') END adjustment
+      FROM segments s
+      LEFT JOIN track_air_credits c ON c.segment_id=s.id
+      LEFT JOIN tracks t ON t.id=s.track_id
+      LEFT JOIN track_intros i ON i.track_segment_id=s.id
+      -- Earlier speech must be complete at the read. A corrected clock
+      -- can put the following start before the end of the preceding line.
+      LEFT JOIN segments v ON v.id=i.intro_segment_id AND v.channel=s.channel AND v.kind='voice'
+           AND v.status='finished' AND v.duration>0 AND v.ends_at>=v.started_at+v.duration
+           AND (CASE WHEN v.start_seq>0 AND s.start_seq>0 THEN v.start_seq<s.start_seq
+                     ELSE v.ends_at<=s.started_at END)
+      LEFT JOIN station_plays p ON p.segment_id=s.id
+      LEFT JOIN panel_asks a ON a.reply_segment_id=s.id AND a.channel=s.channel
+      LEFT JOIN segments q ON q.id=a.ask_segment_id AND q.channel=s.channel AND q.kind='voice'
+           AND q.status='finished' AND q.duration>0 AND q.ends_at>=q.started_at+q.duration
+           AND (CASE WHEN q.start_seq>0 AND s.start_seq>0 THEN q.start_seq<s.start_seq
+                     ELSE q.ends_at<=s.started_at END)
+      LEFT JOIN radio_scripts d ON d.voice_segment_id=s.id AND d.channel=s.channel
+      LEFT JOIN radio_script_versions r ON r.script_id=d.script_id AND r.revision=d.revision AND r.decision='approve'
+     WHERE s.started_at>=:day AND s.started_at<:end AND s.started_at<=:cut
+       AND s.status IN ('finished','playing','skipped')
+     ORDER BY s.start_seq DESC, s.started_at DESC, s.rowid DESC
+"""
+
+# A decision can follow submission across midnight. Do not project that later
+# verdict into yesterday. Exclude guest drafts, reader mail, and newsroom copy.
+_REVIEWS = """
+    SELECT d.channel, d.author, v.submitted_at, v.revision, v.reviewed_at, v.reviewer, v.decision, v.feedback,
+           d.state='in_review' AND d.revision=v.revision AS awaiting
+      FROM radio_script_versions v JOIN radio_scripts d USING(script_id)
+     WHERE ((v.submitted_at>=:day AND v.submitted_at<:end AND v.submitted_at<=:cut)
+         OR (v.reviewed_at>=:day AND v.reviewed_at<:end AND v.reviewed_at<=:cut))
+       AND json_extract(v.copy_json, '$.request_id') IS NULL
+       AND json_extract(v.copy_json, '$.panel_reply') IS NULL
+       AND json_extract(v.copy_json, '$.newsroom') IS NULL
+     ORDER BY v.submitted_at DESC, v.rowid DESC
+"""
+
+
+def ledger(db, edition: Edition, *, observed=None) -> tuple[list[dict], list[dict]]:
+    bounds = {"day": edition.start, "end": edition.end, "cut": observed or edition.at}
+    air = [dict(row) for row in db.execute(_AIR, bounds)]
+    # A line belongs to its start date even if its voice ends after midnight.
+    # A review received the following day is shown on that following day.
+    reviews = [dict(row) for row in db.execute(_REVIEWS, bounds)]
+    for item in reviews:
+        if item["reviewed_at"] is not None and item["reviewed_at"] >= edition.end:
+            item["awaiting"] = True
+        if item["reviewed_at"] is None or item["reviewed_at"] > edition.at or item["reviewed_at"] >= edition.end:
+            for key in ("reviewed_at", "reviewer", "decision", "feedback"):
+                item[key] = None
+    return air, reviews
+
+
+def _carry_in(db, edition):
+    # Only the interval crosses the date boundary. Its words, song credit
+    # and start count stay on the day it began.
+    for channel in edition.station.channels:
+        row = db.execute(
+            """SELECT s.channel, s.kind, s.station_fill, s.started_at, s.ends_at, p.category
+                 FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
+                WHERE s.channel=? AND s.started_at<? AND s.status IN ('finished','playing','skipped')
+                ORDER BY s.started_at DESC LIMIT 1""", (channel, edition.start),
+        ).fetchone()
+        if row and row["ends_at"] > edition.start:
+            yield dict(row)
+
+
+def _save(root: Path, name: str, raw: bytes) -> None:
+    target = root / name
+    if target.is_symlink():
+        raise ValueError("A desk file cannot be a symlink")
+    if target.exists():
+        info = target.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("Not a station-owned desk file")
+    with tempfile.NamedTemporaryFile(dir=root, prefix=".edition-", delete=False) as temp:
+        staged = Path(temp.name)
+        try:
+            temp.write(raw)
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.replace(staged, target)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def _recalls(db, start, end):
+    # A clock adjustment can put a new withdrawal before the last pass.
+    # Compare the actual cleared starts, independent of the withdrawal date.
+    return [r[0] for r in db.execute(
+        """SELECT start_seq FROM segments WHERE is_panel=1 AND text IS NULL
+             AND started_at>=? AND started_at<? ORDER BY start_seq""", (start, end))]
+
+
+def _assignment(db, row, at):
+    # A late cover may have completed the shift between updates, even
+    # across midnight. Apply the booking to that day's exact show.
+    if row["format"] != "hosted" or row["end"] > at or not row.get("programme"):
+        return row
+    shift = db.execute(
+        """SELECT host, programme_booking_id FROM shifts
+             WHERE channel=:channel AND slot_start=:start AND slot_end=:end AND show_title=:title
+               AND (roster_managed=0 OR host=:scheduled) AND status IN ('on_air','completed')""", row,
+    ).fetchone()
+    if not shift:
+        return row
+    host = shift["host"]
+    booking = shift["programme_booking_id"] if host != row["scheduled"] else None
+    key = brief_key(row["channel"], row["programme"], row["language"], host, booking)
+    return {**row, "host": host, "key": key}
+
+
+def _briefs(db, edition, home):
+    programmes, versions = [], []
+    for planned in edition.programmes:
+        row = _assignment(db, planned, edition.at)
+        version, note = (latest_brief(db, row["channel"], row["start"], row["key"],
+                                      excerpts_at=home if edition.excerpts else None)
+                         if row["key"] else (0, None))
+        versions.append((row["key"], version))
+        programmes.append({**row, "note": note or {}, "version": version if note else None})
+    return replace(edition, programmes=programmes, carry=tuple(_carry_in(db, edition))), versions
+
+
+def _load(path):
+    return json.loads(read_private_file(path, max_bytes=path.lstat().st_size, secret=True))
+
+
+def _context(path):
+    data = _load(path)
+    data["station"] = Desk(**data["station"])
+    edition = Edition(**data)
+    if edition.day != path.stem:
+        raise ValueError("Wrong date for studio context")
+    return edition
+
+
+def _signature(db, day, start, end):
+    # A clock correction can open and close a broadcast day entirely
+    # between two refreshes. Start sequence and brief versions advance
+    # independently of the wall clock.
+    last = db.execute(
+        "SELECT max(start_seq) FROM segments WHERE started_at>=? AND started_at<?", (start, end)
+    ).fetchone()[0]
+    briefs = db.execute(
+        "SELECT count(*) FROM programme_briefs WHERE slot_start>=? AND slot_start<?", (start, end)
+    ).fetchone()[0]
+    shifts = [list(r) for r in db.execute(
+        """SELECT channel, slot_start, host, status, programme_booking_id FROM shifts
+             WHERE slot_start>=? AND slot_start<? ORDER BY slot_start, channel""", (start, end))]
+    # A revision or a verdict need not start any voice or change a brief.
+    submitted, reviewed = db.execute(
+        """SELECT (SELECT count(*) FROM radio_script_versions WHERE submitted_at>=?1 AND submitted_at<?2),
+                  (SELECT count(*) FROM radio_script_versions WHERE reviewed_at>=?1 AND reviewed_at<?2)""",
+        (start, end),
+    ).fetchone()
+    recalls = _recalls(db, start, end)
+    stamp = identity("radio-studio-closure-v1", day, start, end, recalls, last, briefs, shifts, submitted, reviewed)
+    return [start, end, recalls, stamp]
+
+
+def _closed(root):
+    # This file is only an optimization. An unreadable receipt must not
+    # block redactions or keep an unfinished day marked complete.
+    try:
+        entries = _load(root / "closed.json")
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError):
+        LOG.warning("Rebuilding studio closure index")
+        return {}
+    if not isinstance(entries, dict):
+        return {}
+    return {day: value for day, value in entries.items()
+            if isinstance(value, list) and len(value) == 4
+            and type(value[0]) is int and type(value[1]) is int and -(2**63) <= value[0] < value[1] < 2**63
+            and isinstance(value[2], list) and isinstance(value[3], str)}
+
+
+def _save_context(root, edition):
+    # The wall clock can move back into a day that was already finalized.
+    # Invalidate its receipt before changing any part of that edition.
+    closed = _closed(root)
+    if edition.day in closed:
+        del closed[edition.day]
+        _save(root, "closed.json", json.dumps(closed).encode())
+    # Preserve an observed programme after its hours end, even when the
+    # recurring timetable is subsequently edited for the following day.
+    path = root / (edition.day + ".json")
+    if path.exists():
+        try:
+            prior = _context(path)
+        except (ValueError, TypeError, KeyError):
+            prior = None
+        if prior and prior.start == edition.start and prior.end == edition.end:
+            # Keep the observed hours if a recurring show is moved or
+            # dropped. Active and future shows still use the new timetable.
+            finished = [p for p in prior.programmes if p["start"] <= prior.at and p["end"] <= edition.at]
+            programmes = []
+            for row in edition.programmes:
+                overlap = [old for old in finished if old["channel"] == row["channel"]
+                           and row["start"] < old["end"] and old.get("from", old["start"]) < row["end"]]
+                if not overlap:
+                    programmes.append(row)
+                elif row["end"] > edition.at:
+                    # Keep the booking and brief key at their planned hour,
+                    # but never charge time already credited to another show.
+                    programmes.append({**row, "from": max(old["end"] for old in overlap)})
+            edition = replace(edition, programmes=finished + programmes)
+    # These are the station's schedule and reference data only. Every
+    # publication resolves mutable briefs and on-air words from SQLite.
+    _save(root, path.name, json.dumps(asdict(edition), ensure_ascii=False).encode())
+    return edition
+
+
+def publish(home: Path, database: Path, edition: Edition, *, current: bool, observed=None):
+    """Write complete dated files before advancing the stable entry point."""
+    if not enabled(home):
+        return None
+    root = directory(home / OUTPUT)
+    if current:
+        edition = _save_context(directory(root / ".editions"), edition)
+    days = sorted((p.stem for p in root.iterdir() if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.html", p.name)
+                   and not p.is_symlink() and p.is_file() and p.stem < edition.day), reverse=True)
+    # Recheck both consent and the newest brief in a fresh read transaction
+    # after compression. A withdrawal can arrive while the page is rendering.
+    for _ in range(2):
+        with reader(database) as db:
+            book, versions = _briefs(db, edition, home)
+            signature = _signature(db, edition.day, edition.start, edition.end)
+            air, reviews = ledger(db, edition, observed=observed)
+        page: Publication = render(book, air, reviews, days)
+        with reader(database) as db:
+            if (signature[2] == _recalls(db, edition.start, edition.end)
+                    and versions == _briefs(db, edition, home)[1]):
+                break
+    else:
+        raise ValueError("Copy changed during publication")
+    if not enabled(home):
+        return None
+    _save(root, edition.day + ".zip", page.archive)
+    _save(root, edition.day + ".html", page.html)
+    if current:
+        _save(root, "index.html", page.html)
+    if any(row["status"] == "playing" or row["complete_at"] > (observed or edition.at) for row in air):
+        return None
+    return signature
+
+
+def _close_days(home: Path, database: Path, today: Edition):
+    """Repair interrupted closures and late guest withdrawals, including after a restart."""
+    context = directory(directory(home / OUTPUT) / ".editions")
+    index = context / "closed.json"
+    closed = _closed(context)
+    with reader(database) as db:
+        due = []
+        for path in context.iterdir():
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", path.name) or path.stem >= today.day:
+                continue
+            prior = closed.get(path.stem)
+            if not prior or prior != _signature(db, path.stem, prior[0], prior[1]):
+                due.append(path)
+    for path in sorted(due):
+        try:
+            previous = _context(path)
+            completed = publish(home, database, replace(previous, at=previous.end),
+                                current=False, observed=today.at)
+            if completed is not None:
+                closed[path.stem] = completed
+                _save(context, index.name, json.dumps(closed).encode())
+        except (OSError, ValueError, sqlite3.Error, TypeError, KeyError) as error:
+            LOG.warning("Could not close %s (%s)", path.stem, type(error).__name__)
+
+
+async def update(air, home: Path) -> Edition | None:
+    if not await asyncio.to_thread(enabled, home):
+        return None
+    today = await capture(air, float(air.clock()))
+    if air.clock() >= today.end:
+        return today
+    try:
+        await asyncio.to_thread(publish, home, air.store.db_path, today, current=True)
+    finally:
+        await asyncio.to_thread(_close_days, home, air.store.db_path, today)
+    return today
+
+
+async def daily_loop(air, home: Path | None) -> None:
+    """This optional projection never starts another worker or wakes a Keeper."""
+    if not home:
+        return
+    while True:
+        delay = REFRESH
+        try:
+            latest = await update(air, home)
+            if latest:
+                delay = min(delay, max(1, latest.end - air.clock()))
+        except Exception as error:
+            # A bad config, transient read or full output disk must not stop the broadcast.
+            LOG.warning("Daily studio update incomplete (%s)", type(error).__name__)
+        await asyncio.sleep(delay)

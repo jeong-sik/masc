@@ -186,6 +186,9 @@ CREATE INDEX IF NOT EXISTS idx_segments_recent_status
 CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_day ON segments(started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_retracted ON segments(started_at)
+    WHERE is_panel=1 AND text IS NULL AND started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
     WHERE status IN ('queued', 'playing');
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
@@ -353,6 +356,7 @@ CREATE TABLE IF NOT EXISTS shifts (
     UNIQUE(channel, slot_start)
 );
 CREATE INDEX IF NOT EXISTS idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
+CREATE INDEX IF NOT EXISTS idx_shifts_day ON shifts(slot_start, channel);
 CREATE INDEX IF NOT EXISTS idx_shifts_interrupted ON shifts(channel, updated_at, id)
     WHERE status IN ('superseded', 'released');
 
@@ -388,6 +392,8 @@ CREATE TABLE IF NOT EXISTS programme_briefs (
     created_at REAL NOT NULL,
     PRIMARY KEY(channel, slot_start, version)
 );
+
+CREATE INDEX IF NOT EXISTS idx_programme_brief_day ON programme_briefs(slot_start);
 
 CREATE TABLE IF NOT EXISTS newsroom_items (
     id TEXT PRIMARY KEY,
@@ -509,6 +515,9 @@ CREATE TABLE IF NOT EXISTS shift_reflections (
     observation TEXT NOT NULL,
     change TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_script_submitted ON radio_script_versions(submitted_at);
+CREATE INDEX IF NOT EXISTS idx_script_reviewed ON radio_script_versions(reviewed_at) WHERE reviewed_at IS NOT NULL;
 
 -- Keep clock observations even when the booking is replaced before its first line.
 CREATE TABLE IF NOT EXISTS shift_airtime (
@@ -4613,26 +4622,11 @@ class RadioStore:
         )
 
     def selected_feed(self, item_id, current, allowed, *, commit_at=None):
-        """Use the longest original deadline among the configured, observed feeds."""
-        if allowed is None:
-            return current
-        if not allowed:
-            return None
-        keep = current["source_id"] in allowed
-        if keep and len(allowed) == 1:
-            return current
-        alternative = self.db.execute(
-            """SELECT source_id, publisher, expires_at FROM news_feed_memberships
-                 WHERE item_id=? AND source_id IN (SELECT value FROM json_each(?))
-                 ORDER BY expires_at DESC, source_id LIMIT 1""", (item_id, json.dumps(allowed)),
-        ).fetchone()
-        if keep and (not alternative or current["expires_at"] >= alternative["expires_at"]):
-            return current
-        if not alternative:
-            return None
-        if commit_at is not None and commit_at < alternative["expires_at"]:
-            self._select_feed(item_id, alternative)
-        return {**current, **alternative}
+        source = _observed_feed(self.db, item_id, current, allowed)
+        if (source is not None and source is not current
+                and commit_at is not None and commit_at < source["expires_at"]):
+            self._select_feed(item_id, source)
+        return source
 
     def withdraw_feeds(self, sources: dict[str, tuple[str, ...]], now: float):
         """Retain evidence but withdraw pending or queued items from retired feeds."""
@@ -4683,7 +4677,7 @@ class RadioStore:
         return dict(row) if row else None
 
     def unreported_leads(self, channel: str, now: float, limit: int = 3, *, selected=None) -> list[dict]:
-        rows = self._active_leads(channel, now, selected)
+        rows = _active_leads(self.db, channel, now, selected)
         return [dict(id=r["id"], title=r["title"], publisher=r["publisher"], url=r["url"],
                      published_at=r["published_at"], expires_at=r["expires_at"], untrusted_content=True)
                 for r in islice(rows, max(limit, 0))]
@@ -4693,43 +4687,12 @@ class RadioStore:
         leads = [
             {"id": r["id"], "title": r["title"], "untrusted_content": True,
              "source": {k: r[k] for k in ("publisher", "published_at", "expires_at", "verified_at")}}
-            for r in self._active_leads(channel, now, selected) if r["status"] == status
+            for r in _active_leads(self.db, channel, now, selected) if r["status"] == status
         ]
         return sorted(leads, key=lambda lead: (lead["source"]["expires_at"], lead["id"]))
 
     def latest_by_feed(self, channel: str, now: float, selected) -> list[dict]:
-        """One current lead per selected feed, newest first. A cross-post has one credit."""
-        # Resolve each older cross-post against feeds that still need a
-        # headline. Its usual feed may already have a newer story.
-        remaining = list(selected)
-        leads = []
-        for row in self._active_leads(channel, now, remaining):
-            if len(row["url"]) > 240:
-                continue
-            remaining.remove(row["source_id"])
-            leads.append({
-                "id": row["id"], "title": row["title"], "status": row["status"], "untrusted_content": True,
-                "source": {k: row[k] for k in ("source_id", "publisher", "url", "published_at", "expires_at")},
-            })
-            if not remaining:
-                break
-        return leads
-
-    def _active_leads(self, channel, now, selected):
-        if selected is not None and not selected:
-            return
-        rows = self.db.execute(
-            """SELECT n.id, n.title, n.status, s.publisher, s.url, s.published_at,
-                      s.expires_at, s.source_id, s.verified_at
-                 FROM newsroom_items n JOIN news_sources s ON n.id=s.item_id
-                WHERE n.channel=? AND n.status IN ('pending','approved')
-                  AND s.published_at<=?
-                ORDER BY s.published_at DESC, n.id DESC""", (channel, now),
-        )
-        for row in rows:
-            source = self.selected_feed(row["id"], row, selected)
-            if source and now < source["expires_at"]:
-                yield source
+        return latest_by_feed(self.db, channel, now, selected)
 
     def pending_lead_ids(self, channel: str, now: float) -> list[str]:
         """Assignment handoff covers the entire queue, independent of the status page limit."""
@@ -5668,3 +5631,61 @@ class RadioStore:
         finally:
             os.close(dir_fd)
         return removed
+
+
+# The live desk and the read-only daily edition must use the same feed and expiry rules.
+def _observed_feed(db, item_id, current, allowed):
+    """Use the longest original deadline among the configured, observed feeds."""
+    if allowed is None:
+        return current
+    if not allowed:
+        return None
+    keep = current["source_id"] in allowed
+    if keep and len(allowed) == 1:
+        return current
+    alternative = db.execute(
+        """SELECT source_id, publisher, expires_at FROM news_feed_memberships
+             WHERE item_id=? AND source_id IN (SELECT value FROM json_each(?))
+             ORDER BY expires_at DESC, source_id LIMIT 1""", (item_id, json.dumps(allowed)),
+    ).fetchone()
+    if keep and (not alternative or current["expires_at"] >= alternative["expires_at"]):
+        return current
+    if not alternative:
+        return None
+    return {**current, **alternative}
+
+
+def latest_by_feed(db, channel: str, now: float, selected) -> list[dict]:
+    """One current lead per selected feed, newest first. A cross-post has one credit."""
+    # Resolve each older cross-post against feeds that still need a
+    # headline. Its usual feed may already have a newer story.
+    remaining = list(selected)
+    leads = []
+    for row in _active_leads(db, channel, now, remaining):
+        if len(row["url"]) > 240:
+            continue
+        remaining.remove(row["source_id"])
+        leads.append({
+            "id": row["id"], "title": row["title"], "status": row["status"], "untrusted_content": True,
+            "source": {k: row[k] for k in ("source_id", "publisher", "url", "published_at", "expires_at")},
+        })
+        if not remaining:
+            break
+    return leads
+
+
+def _active_leads(db, channel, now, selected):
+    if selected is not None and not selected:
+        return
+    rows = db.execute(
+        """SELECT n.id, n.title, n.status, s.publisher, s.url, s.published_at,
+                  s.expires_at, s.source_id, s.verified_at
+             FROM newsroom_items n JOIN news_sources s ON n.id=s.item_id
+            WHERE n.channel=? AND n.status IN ('pending','approved')
+              AND s.published_at<=?
+            ORDER BY s.published_at DESC, n.id DESC""", (channel, now),
+    )
+    for row in rows:
+        source = _observed_feed(db, row["id"], row, selected)
+        if source and now < source["expires_at"]:
+            yield source

@@ -1,0 +1,591 @@
+"""Daily desk smoke tests use a real station database, a fake clock and no network."""
+import asyncio
+import csv
+from io import StringIO
+import json
+from pathlib import Path
+import sys
+import threading
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_news_handoff import NewsDeskCase
+import daily_studio
+from daily_page import source
+from models import AskState, SegmentKind, SegmentStatus, TrackSource
+from station_breaks import Rotation, StationBreaks, StationClip
+
+
+class DailyTests(NewsDeskCase):
+    def setUp(self):
+        super().setUp()
+        self.config = self.root / daily_studio.CONFIG
+        self.output = self.root / daily_studio.OUTPUT
+        self.day = "2026-12-13"
+        self.slot = {"channel": "main", "slot_start": int(self.clock()) - 600}
+
+    def enable(self):
+        self.config.write_text('{"version":1,"enabled":true}')
+        self.config.chmod(0o600)
+
+    async def refresh(self):
+        return await daily_studio.update(self.air, self.root)
+
+    def csv(self, name, day=None):
+        with ZipFile(self.output / ((day or self.day) + ".zip")) as f:
+            return list(csv.reader(StringIO(f.read(name + ".csv").decode("utf-8-sig"))))
+
+    async def prepare(self, words, *, slot=None):
+        args = self.slot if slot is None else slot
+        brief = await self.call(args={"action": "brief", **args})
+        revision = brief["structuredContent"]["brief_revision"]
+        result = await self.call(args={"action": "prepare", **args, "brief_revision": revision, "body": words})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    def start(self, *, kind=SegmentKind.VOICE, speaker="host-a", seconds=8, **kw):
+        now = self.clock()
+        line = self.store.enqueue_segment(channel="main", kind=kind, duration=seconds, speaker=speaker,
+                                          speaker_name=speaker, now=now, **kw)
+        self.assertTrue(self.store.start_segment(line["id"], now))
+        return line["id"]
+
+    def finish(self, key, seconds=8):
+        self.clock.advance(seconds)
+        self.store.finish_segment(key, SegmentStatus.FINISHED, self.clock())
+
+    async def test_opt_in_and_date_rollover_keep_occurrence_boundaries(self):
+        self.assertIsNone(await self.refresh())
+        self.assertFalse(self.output.exists())
+        self.enable()
+        await self.prepare("오늘 출연진의 질문")
+        await self.prepare("내일만 보이는 메모", slot={**self.slot, "slot_start": self.slot["slot_start"] + 86400})
+        first = await self.refresh()
+        fixed = self.output / "index.html"
+        today = self.output / (self.day + ".html")
+        self.assertEqual(today.read_bytes(), fixed.read_bytes())
+        self.assertIn("오늘 출연진의 질문", fixed.read_text())
+        self.assertNotIn("내일만 보이는 메모", fixed.read_text())
+        self.assertEqual(len(self.csv("programmes")), 3)
+        self.assertTrue(self.csv("news")[1:])
+        self.assertEqual(fixed.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.output.stat().st_mode & 0o777, 0o700)
+        self.clock.advance(first.end - self.clock() - 12)
+        self.finish(self.start(text="마지막 멘트"))
+        self.clock.advance(first.end - self.clock())
+        second = await self.refresh()
+        self.assertEqual(second.day, "2026-12-14")
+        self.assertEqual(second.start, first.end)
+        self.assertIn("내일만 보이는 메모", fixed.read_text())
+        self.assertNotIn("오늘 출연진의 질문", fixed.read_text())
+        self.assertNotIn("마지막 멘트", fixed.read_text())
+        self.assertIn("마지막 멘트", today.read_text())
+        self.assertIn(self.day + ".html", fixed.read_text())
+        saved = today.read_bytes()
+        await self.refresh()  # Restart on the same date.
+        self.assertEqual(saved, today.read_bytes())
+        self.assertEqual(fixed.read_bytes(), (self.output / (second.day + ".html")).read_bytes())
+        self.assertFalse(self.voice.calls)
+
+    async def test_replacement_or_withdrawal_hides_previous_working_copy(self):
+        self.enable()
+        note = await self.prepare("다음 발언을 위한 비공개 메모")
+        await self.refresh()
+        await self.call(args={"action": "withdraw_brief", **self.slot, "brief_revision": note["brief_revision"]})
+        await self.refresh()
+        self.assertNotIn("비공개 메모", str(self.csv("programmes")))
+        await self.prepare("교체 전 제목의 메모")
+        self.station.write_text(self.schedule.replace("Evening Talk", "Other Show"))
+        self.cfg.reload_strict()
+        await self.refresh()
+        self.assertNotIn("교체 전 제목", str(self.csv("programmes")))
+        self.assertIn("Other Show", str(self.csv("programmes")))
+
+    async def test_actual_playlist_and_spoken_words_use_airtime_credits(self):
+        self.enable()
+        track = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="밴드",
+                                        title="원래 곡", seconds=161, url="https://www.youtube.com/watch?v=abcdefghijk")
+        intro = self.start(text="곡 소개입니다.")
+        self.finish(intro)
+        song = self.start(kind=SegmentKind.TRACK, seconds=161, track_id=track["id"], title="선곡")
+        self.store.attach_intro(song, intro)
+        self.finish(song, 161)
+        self.store.db.execute("UPDATE tracks SET title='수정된 제목', url='https://example.org/do-not-copy' WHERE id=?",
+                              (track["id"],))
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                   duration=7, text="아직 비공개", now=self.clock())
+        await self.refresh()
+        playlist = str(self.csv("playlist"))
+        self.assertIn("곡 소개입니다.", playlist)
+        self.assertIn("원래 곡", playlist)
+        self.assertIn("https://www.youtube.com/watch?v=abcdefghijk", playlist)
+        self.assertNotIn("do-not-copy", playlist)
+        self.assertNotIn("수정된 제목", playlist)
+        self.assertNotIn("아직 비공개", (self.output / "index.html").read_text())
+
+    async def test_clock_correction_keeps_completed_dialogue_and_credited_intro(self):
+        self.enable()
+        thread = "c" * 64
+        question = self.start(thread_id=thread, text="첫 장면은 어땠나요?")
+        ask = self.store.create_panel_ask(ask_segment_id=question, guest="guest-c", prompt="질문", now=self.clock())
+        self.finish(question)
+        self.clock.advance(-18)
+        reply = self.start(thread_id=thread, is_panel=True, speaker="guest-c", text="눈이 내렸어요.")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=reply, now=self.clock())
+        self.finish(reply)
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 1)
+        self.clock.advance(10)
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 2)
+        pair = self.csv("dialogue")[1]
+        self.assertEqual((pair[4], pair[7], pair[8]), ("첫 장면은 어땠나요?", "눈이 내렸어요.", ""))
+
+        track = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="밴드",
+                                        title="겨울", seconds=161)
+        intro = self.start(text="겨울입니다.")
+        self.finish(intro)
+        self.clock.advance(-3)
+        song = self.start(kind=SegmentKind.TRACK, seconds=161, track_id=track["id"], title="선곡")
+        self.store.attach_intro(song, intro)
+        await self.refresh()
+        self.assertNotIn("겨울입니다.", str(self.csv("playlist")))
+        self.clock.advance(3)
+        await self.refresh()
+        self.assertIn("겨울입니다.", str(self.csv("playlist")))
+
+    async def test_reply_is_not_dialogue_until_both_voices_finish(self):
+        self.enable()
+        thread = "a" * 64
+        first = self.start(thread_id=thread, text="질문을 받으셨나요?")
+        ask = self.store.create_panel_ask(ask_segment_id=first, guest="guest-c", prompt="녹음 밖 요청", now=self.clock())
+        self.finish(first)
+        second = self.start(thread_id=thread, is_panel=True, speaker="guest-c", text="이렇게 답하겠습니다.")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=second, now=self.clock())
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 1)
+        self.assertNotIn("이렇게 답하겠습니다.", (self.output / "index.html").read_text())
+        self.finish(second)
+        await self.refresh()
+        dialogue = self.csv("dialogue")
+        self.assertEqual(len(dialogue), 2)
+        self.assertIn("질문을 받으셨나요?", dialogue[1])
+        self.assertIn("이렇게 답하겠습니다.", dialogue[1])
+        self.assertNotIn("녹음 밖 요청", str(dialogue))
+
+    async def test_private_book_is_escaped_and_no_recordings_are_archived(self):
+        self.enable()
+        await self.prepare('=1+1 <script>notExecuted()</script>')
+        name = "station-" + "f" * 64 + ".mp3"
+        clip = StationClip("겨울 행사", "처음 듣는 겨울", name, 13, None, Rotation("promo", months=(12,)))
+        expired = StationClip("지난 행사", "지난 소식", "gone.mp3", 90, 9, Rotation("original", months=(11,)))
+        self.air.breaks = StationBreaks(self.root, [clip, expired])
+        await self.refresh()
+        html = (self.output / "index.html").read_text()
+        self.assertIn("&lt;script&gt;notExecuted()", html)
+        self.assertNotIn("<script>notExecuted()", html)
+        self.assertIn("겨울 행사", html)
+        self.assertNotIn("지난 행사", html)
+        self.assertIn("../station-breaks/", html)
+        self.assertIn("'=1+1", str(self.csv("programmes")))
+        with ZipFile(self.output / (self.day + ".zip")) as z:
+            self.assertIsNone(z.testzip())
+            self.assertNotIn(b"../station-breaks/", z.read("index.html"))
+            self.assertEqual({Path(f).suffix for f in z.namelist()}, {".csv", ".html"})
+        self.assertFalse(source("javascript:alert(0)"))
+        self.assertFalse(source("https://user:pw@example.org/foo"))
+        self.assertFalse(source("file:///Users/test"))
+
+    async def test_observer_only_and_failed_publication_preserve_previous_index(self):
+        self.enable()
+        before = self.store.db.total_changes
+        await self.refresh()
+        fixed = self.output / "index.html"
+        initial = fixed.read_bytes()
+        self.assertEqual(self.store.db.total_changes, before)
+        with patch("daily_studio.render", side_effect=OSError):
+            with self.assertRaises(OSError):
+                await self.refresh()
+        self.assertEqual(fixed.read_bytes(), initial)
+        self.config.write_text('{"version":1,"enabled":false}')
+        self.clock.advance(100)
+        self.assertIsNone(await self.refresh())
+        self.assertEqual(fixed.read_bytes(), initial)
+        self.assertEqual(self.store.db.total_changes, before)
+
+    async def test_rejects_linked_directory_and_insecure_config(self):
+        self.enable()
+        self.config.chmod(0o644)
+        with self.assertRaises(ValueError):
+            await self.refresh()
+        self.enable()
+        other = self.root / "other"
+        other.mkdir(mode=0o700)
+        self.output.symlink_to(other)
+        with self.assertRaises(ValueError):
+            await self.refresh()
+        self.assertFalse(list(other.iterdir()))
+
+    async def test_intervals_separate_played_spots_from_unaccounted_time(self):
+        self.enable()
+        self.finish(self.start(text="질문 드릴게요."))
+        self.finish(self.start(kind=SegmentKind.SPOT, title="안내", speaker="station"))
+        self.clock.advance(25)
+        self.finish(self.start(text="다음은 신청곡입니다."))
+        await self.refresh()
+        gap, = [row for row in self.csv("intervals")[1:] if row[0] == "main" and row[2] == "18:10:08"]
+        self.assertEqual([float(s) for s in gap[4:7]], [33, 8, 25])
+        self.assertEqual(gap[3], "18:10:41")
+
+    async def test_damaged_yesterday_does_not_block_new_day(self):
+        self.enable()
+        first = await self.refresh()
+        path = self.output / (self.day + ".zip")
+        save = path.read_bytes()
+        path.rename(self.root / "old.zip")
+        path.symlink_to(self.root / "old.zip")
+        self.clock.advance(first.end - self.clock())
+        with self.assertLogs("radio.daily", level="WARNING"):
+            second = await self.refresh()
+        self.assertEqual(path.read_bytes(), save)
+        self.assertIn(second.day, (self.output / "index.html").read_text())
+        with ZipFile(self.output / (second.day + ".zip")) as archive:
+            self.assertIn("programmes.csv", archive.namelist())
+
+    async def test_retiming_a_finished_show_preserves_observed_hours_and_brief(self):
+        self.enable()
+        await self.prepare("지난 방송의 메모")
+        await self.refresh()
+        self.clock.advance(3 * 3600)
+        self.station.write_text(self.schedule.replace("start_hour = 18", "start_hour = 19")
+                               .replace("end_hour = 20", "end_hour = 21").replace("Evening Talk", "New Show"))
+        self.cfg.reload_strict()
+        await self.refresh()
+        main, = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual(main[1:4], ["18:00", "20:00", "Evening Talk"])
+        self.assertEqual(main[16], "지난 방송의 메모")
+        self.clock.advance(86400)
+        tomorrow = await self.refresh()
+        main, = [r for r in self.csv("programmes", tomorrow.day) if r[0] == "main"]
+        self.assertEqual(main[1:4], ["19:00", "21:00", "New Show"])
+        self.assertFalse(main[16])
+
+    async def test_completed_substitute_keeps_their_brief_after_restart(self):
+        self.enable()
+        self.clock.advance(-901)
+        result = await self.worker.call("lane_operator", {"tool": "radio_shifts", "arguments": {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "relief-e"}})
+        self.assertEqual(result["structuredContent"]["status"], "confirmed")
+        await self.prepare("대체 진행자의 메모")
+        self.clock.advance(902)
+        await self.air.tick()
+        self.clock.advance(7200)
+        await self.air.tick()
+        await self.refresh()  # No prior edition or cache.
+        main, = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual(main[4], self.cfg.station.credits["relief-e"])
+        self.assertEqual(main[16], "대체 진행자의 메모")
+
+    async def test_late_retiming_never_charges_an_hour_to_two_shows(self):
+        await self.check_late_retiming(19)
+
+    async def test_backdated_replacement_lists_effective_hours_in_order(self):
+        await self.check_late_retiming(17)
+
+    async def check_late_retiming(self, planned_hour):
+        self.enable()
+        await self.prepare("먼저 진행한 회차")
+        await self.refresh()
+        self.clock.advance(7200)
+        self.station.write_text(self.schedule.replace("start_hour = 18", f"start_hour = {planned_hour}")
+                               .replace("end_hour = 20", "end_hour = 21").replace("Evening Talk", "New Show"))
+        self.cfg.reload_strict()
+        start = self.slot["slot_start"] + (planned_hour - 18) * 3600
+        await self.prepare("변경된 회차", slot={**self.slot, "slot_start": start})
+        await self.refresh()
+        self.clock.advance(3600)
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock())
+        await self.refresh()
+        main = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual([(r[1], r[2], r[16]) for r in main],
+                         [("18:00", "20:00", "먼저 진행한 회차"), ("20:00", "21:00", "변경된 회차")])
+        self.assertEqual(main[1][-1], f"{planned_hour}:00")
+        self.assertEqual(sum(float(r[4]) for r in self.csv("intervals") if r[0] == "main"), 3 * 3600)
+
+    async def test_closure_waits_for_earlier_speech_across_a_midnight_clock_correction(self):
+        self.enable()
+        earlier = await self.refresh()
+        self.clock.advance(earlier.end - self.clock() + 3)
+        thread = "c" * 64
+        q = self.start(thread_id=thread, text="먼저 한 질문")
+        ask = self.store.create_panel_ask(ask_segment_id=q, guest="guest-c", prompt="질문", now=self.clock())
+        self.finish(q)
+        self.clock.advance(-21)
+        reply = self.start(thread_id=thread, is_panel=True, speaker="guest-c", text="나중에 한 대답")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=reply, now=self.clock())
+        self.finish(reply)
+        self.clock.advance(3)
+        await self.refresh()
+        self.assertEqual(len(self.csv("dialogue")), 1)
+        self.clock.advance(125)
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][4], "먼저 한 질문")
+        self.assertEqual(self.csv("dialogue")[1][7], "나중에 한 대답")
+        self.assertEqual(self.csv("dialogue")[1][8], "")
+
+    async def test_clock_adjustment_keeps_air_order(self):
+        self.enable()
+        self.finish(self.start(text="먼저 한 말"))
+        self.clock.advance(-17)
+        self.finish(self.start(text="그 뒤에 한 말"))
+        self.clock.advance(30)
+        await self.refresh()
+        self.assertEqual([row[5] for row in self.csv("spoken")[1:]], ["그 뒤에 한 말", "먼저 한 말"])
+
+    async def test_substitute_between_last_refresh_and_midnight_owns_the_completed_slot(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        end = self.cfg.station.broadcast_day(self.clock())[1]
+        self.clock.advance(end - self.clock() - 90)
+        await self.refresh()
+        self.clock.advance(30)
+        result = await self.worker.call("lane_operator", {"tool": "radio_shifts", "arguments": {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "relief-e"}})
+        self.assertEqual(result["structuredContent"]["status"], "confirmed")
+        await self.prepare("마감 직전 인계")
+        await self.air.tick()
+        self.clock.advance(61)
+        await self.air.tick()
+        await self.refresh()
+        main, = [r for r in self.csv("programmes") if r[0] == "main"]
+        self.assertEqual(main[4], self.cfg.station.credits["relief-e"])
+        self.assertEqual(main[16], "마감 직전 인계")
+
+    async def test_private_presenter_reflection_does_not_reach_any_output(self):
+        self.enable()
+        private = "진행자 개인 회고"
+        shift = self.store.upsert_shift(**self.slot, slot_end=self.slot["slot_start"] + 7200,
+                                        show_title="Evening Talk", host="host-a", now=self.clock())
+        line = self.start(text="이미 방송한 말")
+        self.finish(line)
+        self.store.db.execute(
+            """INSERT INTO shift_reflections(shift_id,host,revision,voice_segment_id,observation,change)
+               VALUES (?,?,1,?,?,?)""", (shift["id"], shift["host"], line, private, private))
+        await self.refresh()
+        self.assertIn("이미 방송한 말", (self.output / "index.html").read_text())
+        self.assert_private(private)
+
+    async def test_private_listener_request_does_not_reach_any_output(self):
+        self.enable()
+        private = "비공개 청취자 메모"
+        self.store.add_listener_request(channel="main", listener_name=private, query_text=private, note=private,
+                                        now=self.clock())
+        await self.refresh()
+        self.assert_private(private)
+
+    def assert_private(self, private):
+        for path in self.output.rglob("*"):
+            if path.suffix == ".zip":
+                with ZipFile(path) as z:
+                    for name in z.namelist():
+                        self.assertNotIn(private.encode(), z.read(name))
+            elif path.is_file():
+                self.assertNotIn(private.encode(), path.read_bytes())
+
+    async def test_recover_last_minute_edit_and_voice_finishing_after_midnight(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        end = self.cfg.station.broadcast_day(self.clock())[1]
+        self.clock.advance(end - self.clock() - 75)
+        note = await self.prepare("마감 직전 철회")
+        await self.refresh()
+        self.assertIn("마감 직전 철회", str(self.csv("programmes")))
+        self.clock.advance(60)
+        response = await self.call(args={"action": "withdraw_brief", **self.slot,
+                                         "brief_revision": note["brief_revision"]})
+        self.assertFalse(response["isError"])
+        self.clock.advance(11)
+        voice = self.start(text="자정을 넘기는 끝인사")
+        self.clock.advance(4)
+        today = await self.refresh()
+        self.assertNotIn("마감 직전 철회", str(self.csv("programmes")))
+        self.assertNotIn("자정을 넘기는 끝인사", str(self.csv("spoken")))
+        self.finish(voice, 4)
+        await self.refresh()
+        self.assertIn("자정을 넘기는 끝인사", str(self.csv("spoken")))
+        self.assertNotIn("자정을 넘기는 끝인사", str(self.csv("spoken", today.day)))
+        self.assertEqual(self.csv("air")[1][5], "finished")
+        self.assertIn(today.day, (self.output / "index.html").read_text())
+
+    def guest_line(self):
+        thread = "e" * 64
+        question = self.start(thread_id=thread, text="한 가지 물을게요.")
+        ask = self.store.create_panel_ask(ask_segment_id=question, guest="guest-c", prompt="질문", now=self.clock())
+        self.finish(question)
+        reply = self.start(thread_id=thread, is_panel=True, speaker="guest-c", text="나중에 철회한 답변")
+        self.store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=reply, now=self.clock())
+        self.finish(reply)
+        return ask["id"]
+
+    async def test_late_guest_withdrawal_rebuilds_both_historical_copies(self):
+        self.enable()
+        ask = self.guest_line()
+        yesterday = await self.refresh()
+        self.clock.advance(yesterday.end - self.clock() + 2 * 86400)
+        await self.refresh()
+        self.assertIn("나중에 철회한 답변", str(self.csv("dialogue")))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+        await self.refresh()
+        self.assertNotIn("나중에 철회한 답변", (self.output / (yesterday.day + ".html")).read_text())
+        with ZipFile(self.output / (yesterday.day + ".zip")) as archive:
+            for filename in archive.namelist():
+                self.assertNotIn("나중에 철회한 답변", archive.read(filename).decode("utf-8"))
+        self.assertNotIn("나중에 철회한 답변", (self.output / ".editions" / (yesterday.day + ".json")).read_text())
+
+    async def test_reopen_after_clock_correction_rechecks_last_start_and_withdrawal(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        note = await self.prepare("자정 전에 거둔 메모")
+        earlier = await self.refresh()
+        self.clock.advance(earlier.end - self.clock() + 1)
+        await self.refresh()
+        self.clock.advance(-7)
+        voice = self.start(text="시계가 돌아간 뒤 시작한 말")
+        await self.refresh()
+        result = await self.call(args={"action": "withdraw_brief", **self.slot,
+                                       "brief_revision": note["brief_revision"]})
+        self.assertFalse(result["isError"], result)
+        self.finish(voice)
+        await self.refresh()
+        self.assertNotIn("자정 전에 거둔 메모", str(self.csv("programmes")))
+        self.assertIn("시계가 돌아간 뒤 시작한 말", str(self.csv("spoken")))
+        self.assertEqual(self.csv("air")[1][5], "finished")
+
+    async def test_missing_close_receipts_are_safe_to_rebuild(self):
+        self.enable()
+        ask = self.guest_line()
+        yesterday = await self.refresh()
+        self.clock.advance(yesterday.end - self.clock() + 10)
+        await self.refresh()
+        await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+        (self.output / ".editions" / "closed.json").write_text("{")
+        with self.assertLogs("radio.daily", level="WARNING"):
+            await self.refresh()
+        self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+
+    async def test_clock_correction_entirely_between_refreshes(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        note = await self.prepare("시계 보정 후 철회")
+        earlier = await self.refresh()
+        self.clock.advance(earlier.end - self.clock() + 1)
+        await self.refresh()
+        self.clock.advance(-20)
+        result = await self.call(args={"action": "withdraw_brief", **self.slot,
+                                       "brief_revision": note["brief_revision"]})
+        self.assertFalse(result["isError"], result)
+        self.finish(self.start(text="마감 뒤 새로 확인한 멘트"))
+        self.clock.advance(20)
+        await self.refresh()
+        self.assertNotIn("시계 보정 후 철회", str(self.csv("programmes")))
+        self.assertIn("마감 뒤 새로 확인한 멘트", str(self.csv("spoken")))
+
+    async def test_late_review_without_audio_or_brief_change_reopens_the_correct_date(self):
+        self.enable()
+        day = await self.refresh()
+        db = self.store.db
+        db.execute("""INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision, state)
+                      VALUES('late', 'main', 'host-a', 'show', '{}', 1, 'in_review')""")
+        db.execute("""INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
+                      VALUES('late', 1, '{}', ?)""", (day.end - 31,))
+        self.clock.advance(day.end - self.clock() - 20)
+        await self.refresh()
+        self.assertEqual(self.csv("reviews")[1][4], "검수 대기")
+        self.clock.advance(day.end - self.clock() + 1)
+        await self.refresh()
+        self.assertEqual(self.csv("reviews")[1][4], "판정 없음")
+        self.assertEqual(self.csv("reviews")[1][-1], "")
+        db.execute("""UPDATE radio_script_versions SET reviewer='desk', decision='revise',
+                      feedback='발언 출처를 확인해 주세요', reviewed_at=? WHERE script_id='late'""", (day.end - 4,))
+        await self.refresh()
+        self.assertIn("발언 출처를 확인해 주세요", str(self.csv("reviews")))
+
+    async def test_another_dates_closure_cannot_hide_a_withdrawal(self):
+        self.enable()
+        ask = self.guest_line()
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock() + 1)
+        next_day = await self.refresh()
+        self.clock.advance(next_day.end - self.clock() + 1)
+        await self.refresh()
+        index = self.output / ".editions" / "closed.json"
+        entries = json.loads(index.read_bytes())
+        entries[day.day] = entries[next_day.day]
+        entries[next_day.day] = [day.start, 10**24, [], "bad"]
+        index.write_text(json.dumps(entries))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+        await self.refresh()
+        self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+        self.assertEqual(json.loads(index.read_bytes())[next_day.day][:2], [next_day.start, next_day.end])
+
+    async def test_guest_withdrawal_during_compression_is_rechecked(self):
+        self.enable()
+        ask = self.guest_line()
+        started, resume = asyncio.Event(), threading.Event()
+        loop, render = asyncio.get_running_loop(), daily_studio.render
+
+        def hold(*args):
+            loop.call_soon_threadsafe(started.set)
+            resume.wait()
+            return render(*args)
+
+        with patch.object(daily_studio, "render", side_effect=hold):
+            task = asyncio.create_task(self.refresh())
+            task.add_done_callback(lambda _: started.set())
+            try:
+                await started.wait()
+                if task.done():
+                    await task
+                    self.fail("No page was assembled")
+                await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+            finally:
+                resume.set()
+                await task
+        self.assertNotIn("나중에 철회한 답변", str(self.csv("spoken")))
+        self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+
+    async def test_skipped_midnight_keeps_the_programme_hour_and_its_brief(self):
+        from datetime import datetime
+
+        self.enable()
+        self.station.write_text(self.schedule.replace("Asia/Seoul", "America/Santiago"))
+        self.cfg.reload_strict()
+        station = self.cfg.station
+        tz = station.tz()
+        self.clock.now = datetime(2026, 9, 6, 18, 10, tzinfo=tz).timestamp()
+        _, start, end = station.channel("main").current_show(self.clock(), tz)
+        await self.prepare("오늘의 메모", slot={"channel": "main", "slot_start": start})
+        edition = await self.refresh()
+        self.assertEqual(datetime.fromtimestamp(edition.start, tz).hour, 1)
+        show = next(p for p in edition.programmes if p["channel"] == "main")
+        self.assertEqual((show["start"], show["end"], show["host"]), (start, end, "host-a"))
+        self.assertIn("오늘의 메모", str(self.csv("programmes", edition.day)))
+
+    async def test_local_day_length_uses_station_timezone(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("Asia/Seoul", "America/New_York"))
+        self.cfg.reload_strict()
+        # The clock changes twice in 2026. A local day is not always 86400 seconds.
+        from datetime import datetime
+        for day, hours in (("2026-03-08", 23), ("2026-11-01", 25)):
+            tz = self.cfg.station.tz()
+            ts = datetime.fromisoformat(day + "T12:00:00").replace(tzinfo=tz).timestamp()
+            edition = await daily_studio.capture(self.air, ts)
+            self.assertEqual(edition.end - edition.start, hours * 3600)
+            self.assertEqual(day, edition.day)

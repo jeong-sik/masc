@@ -47,12 +47,39 @@ def occurrence(air: AirEngine, st: StationConfig, ch: ChannelConfig, start: int)
     # Inviting or confirming the scheduled presenter doesn't change the team.
     # For a substitute, bind the copy to that specific accepted assignment.
     booking = shift["programme_booking_id"] if shift and host != ch.active_host(start, st.tz()) else None
-    programme = show.to_keeper(start, end, st.credits)
+    key = brief_key(ch.id, show.to_keeper(start, end, st.credits), st.language, host, booking)
+    return Occurrence(ch.id, start, end, show.title, host, show.panelists, key, show.music_editor)
+
+
+def brief_key(channel, programme, language, host, booking):
     # A stricter review can retire a pending question. It must not erase
     # the team's working copy or repeat a completed or declined commission.
+    programme = dict(programme)
     programme.pop("review_panel_sources", None)
-    key = identity("radio-brief-v1", ch.id, programme, st.language, host, booking)
-    return Occurrence(ch.id, start, end, show.title, host, show.panelists, key, show.music_editor)
+    return identity("radio-brief-v1", channel, programme, language, host, booking)
+
+
+def latest_brief(db, channel, start, key, *, excerpts_at=None):
+    # Only consider the newest edit for this time, even across reschedules.
+    row = db.execute(
+        """SELECT * FROM programme_briefs WHERE channel=? AND slot_start=?
+           ORDER BY version DESC LIMIT 1""", (channel, start),
+    ).fetchone()
+    version = row["version"] if row else 0
+    if not row or row["programme"] != key or row["body"] is None:
+        return version, None
+    note = {"author": row["author"], "prepared_at": row["created_at"],
+            "body": row["body"], "untrusted_content": True}
+    if row["story_after_songs"]:
+        note["story_after_songs"] = row["story_after_songs"]
+    if row["music_research_json"] is not None:
+        note["music_research"] = json.loads(row["music_research_json"])
+    if excerpts_at is not None and row["excerpt_json"]:
+        excerpt = json.loads(row["excerpt_json"])
+        if report_excerpt.available(excerpts_at, excerpt):
+            note["excerpt"] = {**excerpt, "prepared_by": row["author"],
+                               "id": identity("radio-report", key, version, excerpt)}
+    return version, note
 
 
 class ProgrammeBriefs:
@@ -170,26 +197,8 @@ class ProgrammeBriefs:
                 and slot.end == payload.get("slot_end"))
 
     def _latest(self, slot):
-        # Only consider the newest edit for this time, even across reschedules.
-        row = self.store.db.execute(
-            """SELECT * FROM programme_briefs WHERE channel=? AND slot_start=?
-               ORDER BY version DESC LIMIT 1""", (slot.channel, slot.start),
-        ).fetchone()
-        version = row["version"] if row else 0
-        if not row or row["programme"] != slot.key or row["body"] is None:
-            return version, None
-        note = {"author": row["author"], "prepared_at": row["created_at"],
-                "body": row["body"], "untrusted_content": True}
-        if row["story_after_songs"]:
-            note["story_after_songs"] = row["story_after_songs"]
-        if row["music_research_json"] is not None:
-            note["music_research"] = json.loads(row["music_research_json"])
-        if self.allow_youtube and row["excerpt_json"]:
-            excerpt = json.loads(row["excerpt_json"])
-            if report_excerpt.available(self.air.config.data_dir, excerpt):
-                note["excerpt"] = {**excerpt, "prepared_by": row["author"],
-                                   "id": identity("radio-report", slot.key, version, excerpt)}
-        return version, note
+        return latest_brief(self.store.db, slot.channel, slot.start, slot.key,
+                            excerpts_at=self.air.config.data_dir if self.allow_youtube else None)
 
     def current_excerpt(self, channel, host, excerpt_id, now):
         st = self.air.config.station

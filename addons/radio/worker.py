@@ -99,6 +99,7 @@ from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
 from reserve_desk import offer_music
 from reserve_music import reserve_loop
 from station_breaks import load_breaks
+from daily_studio import daily_loop
 from traffic import traffic_loop
 from weather_desk import weather_loop
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
@@ -3760,6 +3761,7 @@ async def run_station(args, sock):
 
         tasks = [
             asyncio.create_task(air_loop(air)),
+            asyncio.create_task(daily_loop(air, args.data_dir)),
             asyncio.create_task(station_break_loop(air, args.data_dir, revision)),
             asyncio.create_task(reading_loop(air, args.data_dir, reading_revision)),
             asyncio.create_task(news_loop(air, args.data_dir)),

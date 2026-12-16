@@ -645,6 +645,45 @@ When `--agent-clients` is configured, external Agents sign requests with:
   - For `POST /agent/request`, `METHOD` is `POST`, `path` is `/agent/request`, `body` is the raw JSON request body, and replaying an identical signed request within the skew window is rejected (`replay_detected`).
   - For `GET /agent/request/{ticket}`, `METHOD` is `GET`, `path` is `/agent/request/<ticket>`, and `body` is empty (`b""`).
 
+## Daily production desk
+
+Keep the programme plan next to the actual air log in a private, offline page.
+To opt in, save `daily-studio.json` in the station's `--data-dir` with mode 0600.
+
+```json
+{"version":1,"enabled":true}
+```
+
+The existing playout worker checks this setting at startup, approximately every
+two minutes and at the station's local midnight. This also works with the
+independent station. It needs no second Lane, additional Keeper call or public
+route. The default is off.
+
+Open `daily-studio/index.html` on the station machine. Reload for the latest
+successful edition. Current and upcoming programmes come first. The page
+separates assignments, newsroom leads, review time, completed conversations,
+aired copy, song starts and credited introductions. A gap in the station log
+cannot establish what a listener heard through the independent receiver.
+
+Each local date also has `daily-studio/YYYY-MM-DD.html` and a ZIP with offline
+HTML and CSVs. The worker replaces today's edition as the show progresses.
+Preview controls on the local page use existing station masters while available.
+The ZIP contains no audio. There is no backfill for dates the clock was offline.
+Check the timestamp after a restart or write failure. Playout continues if
+publication fails. A subsequent pass retries the current edition.
+
+The start time determines the broadcast date. When a line crosses midnight,
+the next pass after it ends completes the earlier log. The private `.editions`
+directory keeps the schedule and reference context for each published date.
+The worker reads live briefs and aired words again when it closes the day.
+While updates are enabled, it also rebuilds affected editions following a
+guest withdrawal. Previously downloaded copies and open browser tabs cannot
+be recalled.
+
+Keep both the page and ZIP private. They include production notes and editor
+feedback. Never mount this directory under a public file server. Set `enabled`
+to `false` to stop publishing and retain prior editions.
+
 ## Reviewing the music
 
 `radio_search` and suggested tracks include channel-local `airplay.starts` and `last_at` for the past

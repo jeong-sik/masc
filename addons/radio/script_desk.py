@@ -284,30 +284,47 @@ class ScriptDesk:
             )
             if (replaces is None and self.store.controller_generation and self.store.mode() == PlaybackMode.LIVE
                     and self.air.config.station.recover_unread_reviews and not self.air.config.last_error):
-                self.store.unread_reviews[row["channel"]] = UnreadReview(row["script_id"], row["revision"], delivery)
+                self.store.unread_reviews[row["script_id"]] = UnreadReview(row["channel"], row["revision"], delivery)
             else:
-                self.store.unread_reviews.pop(row["channel"], None)
+                self.store.unread_reviews.pop(row["script_id"], None)
 
     def _forget_unread(self, row: dict | Row) -> None:
-        entry = self.store.unread_reviews.get(row["channel"])
-        if entry and (entry.script_id, entry.revision) == (row["script_id"], row["revision"]):
-            self.store.unread_reviews.pop(row["channel"])
+        entry = self.store.unread_reviews.get(row["script_id"])
+        if entry and entry.revision == row["revision"]:
+            self.store.unread_reviews.pop(row["script_id"])
+
+    @staticmethod
+    def _independent(actor: str | None, author: str, source: dict | None) -> bool:
+        return bool(actor and actor != author and (not source or actor != source["author"]))
+
+    def review_returned(self, actor: str, grant: str, page: dict) -> None:
+        """Only a current revision sent to its eligible reviewer counts as opened."""
+        history = page.get("history")
+        if not history or history[0]["revision"] != page["revision"]:
+            return
+        entry = self.store.unread_reviews.get(page["script_id"])
+        if (entry and grant == event_id(self.installation, "script_review", entry.delivery)
+                and self._independent(actor, page["author"], history[0]["copy"].get("newsroom"))):
+            self._forget_unread(page)
 
     def _recover_review(self, channel: str, now: float) -> None:
         """One replacement on a controller handoff, never a timer or a transport retry."""
-        entry = self.store.unread_reviews.get(channel)
-        if entry is None:
+        if not self.store.unread_reviews:
             return
         enabled = self.air.config.station.recover_unread_reviews and not self.air.config.last_error
-        if enabled and entry.retained_by in (None, self.store.controller_generation):
-            return
-        self.store.unread_reviews.pop(channel)
-        if (not enabled or self.store.mode() != PlaybackMode.LIVE
-                or "script_review" not in self.air.wired_outputs):
-            return
+        for script_id, entry in tuple(self.store.unread_reviews.items()):
+            if entry.channel != channel:
+                continue
+            if enabled and entry.retained_by in (None, self.store.controller_generation):
+                continue
+            self.store.unread_reviews.pop(script_id)
+            if enabled and self.store.mode() == PlaybackMode.LIVE and "script_review" in self.air.wired_outputs:
+                self._recover_one(script_id, entry, now)
+
+    def _recover_one(self, script_id: str, entry: UnreadReview, now: float) -> None:
         with self.store.transaction():
             try:
-                row = self._pending(entry.script_id, entry.revision, State.REVIEW, now)
+                row = self._pending(script_id, entry.revision, State.REVIEW, now)
             except ValueError:
                 return
             expected = event_id(self.installation, "script_review", entry.delivery)
@@ -695,9 +712,6 @@ class ScriptDesk:
                             detail["prepare_story"] = True
                 if dialogue := self._aired_dialogue(row, copy, host):
                     detail["aired_dialogue"] = dialogue
-            if grant and actor and actor != row["author"] and grant == row["review_event_id"]:
-                if history and history[0]["revision"] == row["revision"]:
-                    self._forget_unread(row)
             return detail
         if before_revision is not None:
             raise ValueError("before_revision requires script_id")
@@ -1560,7 +1574,7 @@ class ScriptDesk:
             reply = submitted.get("panel_reply")
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
-            if (not actor or actor == row["author"] or (source and actor == source["author"])
+            if (not self._independent(actor, row["author"], source)
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             self._forget_unread(row)  # A decision may still be rendering across the handoff.

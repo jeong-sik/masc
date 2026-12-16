@@ -82,7 +82,7 @@ from news_wire import (FEEDS, active_sources, article_for_sources, news_loop, no
                        sources_for_channel, sync_feeds)
 from patchbay_signal import NotSent, ReceiptMismatch, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
-from radio_mcp import closed, requests, tool_description, tool_result
+from radio_mcp import after_send, closed, requests, tool_description, tool_result
 from script_desk import AUTHORED_GUIDANCE, Verdict
 from studio_editor import MAX_WIRE_INT, ReviewMode, Verdict as StudioVerdict
 from studio_desk import (
@@ -3001,6 +3001,7 @@ class RadioWorker:
 
             if previous_pending and args["tool"] != "radio_status":
                 raise Refusal("controller_busy", "Check radio_status again after the previous operation settles.")
+            controller = self.store.controller_generation
             result = await self.dispatch(actor, args["tool"], args["arguments"], mark_effect,
                                          grant=args.get("webhook_event_id"))
             if operator:
@@ -3013,7 +3014,13 @@ class RadioWorker:
                     return tool_result(result, summary="Radio voice settings")
                 if args["tool"] == "radio_studio":
                     return tool_result(result, summary="Private radio rehearsal")
-            return tool_result(result)
+            response = tool_result(result)
+            if actor and args["tool"] == "radio_scripts" and (grant := args.get("webhook_event_id")):
+                def delivered() -> None:
+                    if controller == self.store.controller_generation:
+                        self.air.scripts.review_returned(actor, grant, result)
+                after_send(delivered)
+            return response
         except (Refusal, ValueError, InvalidInput, OSError, sqlite3.Error, TypeError, KeyError, OverflowError) as exc:
             is_rejection = isinstance(exc, (Refusal, ValueError, InvalidInput))
             unknown = effect_started or (not is_rejection)

@@ -1,12 +1,26 @@
 """MCP stdio JSON-RPC framing for the Radio Lane Add-on."""
 
 import asyncio
+from collections.abc import Callable
+from contextvars import ContextVar
 import json
 import os
 import stat
 import sys
 
 from protocol import InvalidInput, decode_json, encode_output, object_value, reply_id
+
+
+_sent: ContextVar[list[Callable[[], None]] | None] = ContextVar("radio_frame_sent", default=None)
+
+
+def after_send(commit: Callable[[], None]) -> None:
+    """Defer a local observation until the controller accepts this reply."""
+    pending = _sent.get()
+    if pending is None:
+        commit()  # In-process callers receive the result directly.
+    else:
+        pending.append(commit)
 
 
 def closed(properties, required=()):
@@ -214,13 +228,19 @@ async def serve_frames(reader, send, worker, limit: int, name: str, version: str
             return
         if not line:
             break
-        reply = await response(worker, line, name, version, limit=limit)
+        callbacks = []
+        token = _sent.set(callbacks)
+        try:
+            reply = await response(worker, line, name, version, limit=limit)
+        finally:
+            _sent.reset(token)
         if reply is None:
             continue
         frame = frame_bytes(reply)
         if len(frame) > limit:
             frame = _studio_role_frame(reply, limit) or frame
         if len(frame) > limit:
+            callbacks.clear()
             fallback = {
                 "jsonrpc": "2.0",
                 "id": reply.get("id"),
@@ -234,6 +254,9 @@ async def serve_frames(reader, send, worker, limit: int, name: str, version: str
             await send(frame)
         except BrokenPipeError:
             return
+        if "result" in reply:
+            for commit in callbacks:
+                commit()
 
 
 async def requests(worker, limit: int, name: str, version: str):

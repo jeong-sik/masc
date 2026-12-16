@@ -635,7 +635,7 @@ def _signal_priority(kind: SignalKind | str) -> int:
 
 @dataclass
 class UnreadReview:
-    script_id: str
+    channel: str
     revision: int
     delivery: str
     retained_by: int | None = None
@@ -796,8 +796,9 @@ class RadioStore:
         # whether this worker has already warned about the original delivery.
         self._receipt_mismatches: dict[str, bool] = {}
         self.controller_generation = 0
-        # At most the initial invitation on each live channel. A fresh
-        # station cannot tell whether a previous worker showed the copy.
+        # Host scripts and individual guest replies have separate review
+        # queues even on one channel. Track each initial invitation while
+        # this station can observe the controller's replies.
         self.unread_reviews: dict[str, UnreadReview] = {}
         self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}

@@ -4405,6 +4405,129 @@ frequency = "FM 98.7"
         self.assertIsNone(self.event(ref))
         await self.call(EDITOR, "radio_scripts", grant=grant)
 
+    async def test_recover_unread_review_separates_simultaneous_panel_and_host_queues(self):
+        ask = await self.review_invitation()
+        self.recover_reviews()
+        guest = await self.answer_draft(ask)
+        old_guest, _ = self.retain_review(guest)
+        host = await self.draft(track_id=None, text="다음 방송 소식입니다.")
+        old_host, _ = self.retain_review(host)
+        await self.call(EDITOR, "radio_scripts", grant=old_host)
+        self.air.controller_attached()
+        self.air.scripts.reconcile("main", self.now)
+        self.assertIsNone(self.event(host))
+        new_guest, _ = self.retain_review(guest)
+        self.assertNotEqual(old_guest, new_guest)
+        await self.call(EDITOR, "radio_scripts", grant=old_guest, rejected=True)
+        await self.call(EDITOR, "radio_scripts", grant=old_host)
+        await self.call(EDITOR, "radio_scripts", grant=new_guest)
+
+    async def test_recover_unread_review_does_not_count_the_bulletin_source_as_editor(self):
+        self.enable_newsroom()
+        self.recover_reviews()
+        item = await self.call("writer", "radio_newsroom", action="submit", kind="bulletin", channel="main",
+                               title="주말 공지", body="내일 공연은 한 시간 늦게 시작합니다.")
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item["item"]["id"],
+                                air_now=True, consent=True)
+        ref = {"script_id": draft["script_id"], "revision": 1}
+        original, _ = self.retain_review(ref)
+        await self.call("writer", "radio_scripts", grant=original)
+        await self.call("writer", "radio_script_review", grant=original, **ref, decision="approve", rejected=True)
+        self.air.controller_attached()
+        await self.air.tick()
+        replacement, _ = self.retain_review(ref)
+        self.assertNotEqual(original, replacement)
+
+    async def send_review_frame(self, grant, send, *, limit=524288):
+        args = {"tool": "radio_scripts", "arguments": {"webhook_event_id": grant}, "webhook_event_id": grant,
+                "caller": {"kind": "keeper", "name": EDITOR}}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "lane_call", "arguments": args}}
+        reader = asyncio.StreamReader()
+        reader.feed_data(radio_mcp.frame_bytes(request))
+        reader.feed_eof()
+        await radio_mcp.serve_frames(reader, send, self.worker, limit, "radio", "test")
+
+    async def test_recover_unread_review_after_broken_output(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        frames = []
+
+        async def interrupted(frame):
+            frames.append(json.loads(frame))
+            raise BrokenPipeError
+
+        await self.send_review_frame(grant, interrupted)
+        self.assertEqual(frames[0]["result"]["structuredContent"]["script_id"], ref["script_id"])
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
+    async def test_recover_unread_review_after_oversized_frame(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        frames = []
+
+        async def send(frame):
+            frames.append(json.loads(frame))
+
+        await self.send_review_frame(grant, send, limit=256)
+        self.assertEqual(frames[0]["error"]["code"], -32603)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
+    async def test_recover_unread_review_counts_successful_frame(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        frames = []
+
+        async def send(frame):
+            frames.append(json.loads(frame))
+
+        await self.send_review_frame(grant, send)
+        self.assertEqual(frames[0]["result"]["structuredContent"]["history"][0]["revision"], ref["revision"])
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=grant)
+
+    async def test_recover_unread_review_when_the_old_frame_finishes_after_a_controller_change(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+
+        async def send(frame):
+            self.assertEqual(json.loads(frame)["result"]["structuredContent"]["script_id"], ref["script_id"])
+            self.air.controller_attached()
+
+        await self.send_review_frame(grant, send)
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
+    async def test_recover_unread_review_after_probe_fails_during_the_first_read(self):
+        self.recover_reviews()
+        ref = await self.draft()
+        grant, _ = self.retain_review(ref)
+        from search import AutomaticFiles
+
+        init = AutomaticFiles.__init__
+
+        def require_probe(files, *args, **kwargs):
+            init(files, *args, **kwargs)
+            files.pending[("track", None, None)] = None
+
+        with patch.object(AutomaticFiles, "__init__", require_probe), \
+                patch.object(AutomaticFiles, "verify", side_effect=OSError) as verify:
+            await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+            verify.assert_awaited_once()
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertNotEqual(self.retain_review(ref)[0], grant)
+
     async def test_only_an_explicit_current_redispatch_replaces_the_review_grant(self):
         ref = await self.draft()
         pending = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])

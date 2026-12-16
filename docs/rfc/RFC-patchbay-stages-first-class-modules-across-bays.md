@@ -119,9 +119,9 @@ type module_addr =
 - 한 번의 라우팅에서 사건 하나는 한 Keeper 를 많아야 한 번 깨운다. 깨우기는 `(keeper, event_id)` 로 합친다. 그래서 한 패치에 `keeper:K.out.all` 과 `group:G.out.all` 케이블이 같이 있어도 같은 대상을 두 번 깨우지 않는다.
 - 주소 집합은 엔진 한 곳에서 만든다. 생산자는 출처 하나만 정한다.
 
-### 2.3 7종 `payload_ref_kind` 와 포트별 `Payload_ref` 계약
+### 2.3 8종 `payload_ref_kind` 와 포트별 `Payload_ref` 계약
 
-[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 의 「원문 금지, 불변 포인터 전용」 규칙을 새 모듈 출력 잭에서도 깨뜨리지 않기 위해 닫힌 합 `payload_ref_kind` 는 생산자가 싣는 **7종**이다(§7.4).
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 의 「원문 금지, 불변 포인터 전용」 규칙을 새 모듈 출력 잭에서도 깨뜨리지 않기 위해 닫힌 합 `payload_ref_kind` 는 생산자가 싣는 **8종**이다(§7.4).
 
 ```ocaml
 type payload_ref_kind =
@@ -132,6 +132,7 @@ type payload_ref_kind =
   | Board_post_ref
   | Fusion_run_ref
   | Schedule_occurrence_ref
+  | Walk_result_ref
 ```
 
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
@@ -143,9 +144,10 @@ type payload_ref_kind =
 | `Board_post_ref` | `"board_post"` | `post_id` (댓글 `post_id ^ "#c:" ^ comment_id`, 추천 `post_id ^ "#v:" ^ voter`) | `lib/board/` | 사건 id. 글의 내용은 넣지 않는다(§7.2) |
 | `Fusion_run_ref` | `"fusion_run"` | `run_id` (`fusion_request.run_id`) | **`Fusion_evidence_store` (신규 추가, 통합 단계)**: `<base-path>/.masc/fusion/evidence/<run_id>.json` (현행 `Fusion_run_registry.run` `lib/fusion_core/fusion_run_registry.mli:54-73` 는 수명주기 메타데이터와 요약 `outcome` 만 저장하고 `Keeper_msg_async` 증거 전달은 `keeper_name` continuation channel 에 묶여 있으므로, Keeper 비의존 증거 저장소를 별도 추가한다) | 정규 `Fusion_types.deliberation_evidence` JSON (`lib/fusion_core/fusion_types.mli:445`) 또는 종단 degrade 봉투 `{ run_id; degraded_reason }` 파일의 `sha256` |
 | `Schedule_occurrence_ref` | `"schedule_occurrence"` | `occurrence_id` | `lib/schedule/` (예약 회차) | `occurrence_id` 그대로 |
+| `Walk_result_ref` | `"walk_result"` | `"patch-walk:" ^ sha256(패치, walk, 들어온 사건)` (영수증 id) | `lib/patch_walk_store/` (walk 영수증과 답 파일) | 답 파일의 `sha256` ([walk RFC](RFC-a-patch-cable-runs-a-named-keeper-walk.md) §3.5) |
 
-- **포트별 `produced_ref_kinds`** (36개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터를 좁히지 않는다):
-  - **순수 상태 펄스 (`[]`)**: `Out_group_all_idle` (문서/사건 포인터가 없는 유일한 순수 신호).
+- **포트별 `produced_ref_kinds`** (39개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터를 좁히지 않는다):
+  - **순수 상태 펄스 (`[]`)**: `Out_group_all_idle`, `Out_walk_blocked`, `Out_walk_failed` (가리킬 문서가 없는 신호. 막힌 walk 와 실패한 walk 는 까닭 코드만 싣는다).
   - **와일드카드 · 통과 · 원 봉투 포워딩 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_turn_closed`, `Out_addon_action_completed _`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`. 유틸리티는 받은 봉투를 그대로 넘긴다.
   - **전용 도메인·모듈 출력**:
     - `Out_task_submitted | Out_task_created | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref; Goal_ref]` (`#57826` 의 `goal:<id>` 필터 보존)
@@ -163,6 +165,7 @@ type payload_ref_kind =
     - `Out_board_post_published | Out_board_comment_published | Out_board_upvoted` → `[Board_post_ref]`
     - `Out_addon_output _` → `[Addon_output_ref]`
     - `Out_schedule_tick` → `[Schedule_occurrence_ref]`
+    - `Out_walk_answered` → `[Walk_result_ref]`
 - **입력 포트별 `required_refs_of_in_port`** (`type ref_requirement = Req_any | Req_all_of of payload_ref_kind list | Req_at_least_one_of of payload_ref_kind list`):
   - `In_group_route_owner` → `Req_all_of [Task_ref]` (`produced_ref_kinds` 에 `Task_ref` 필수; 예: `board:*.out.post_published` → `group:*.in.route_owner` 는 `Disjoint_payload_refs` 로 정적 거절, 반면 `out.task_submitted` · `out.verdict_*` · `out.turn_closed` 는 허용).
   - `In_fusion_deliberate` → `Req_at_least_one_of all_payload_ref_kinds` (읽을 수 있는 참조를 최소 1종 생산하는 출력만 허용; `Out_group_all_idle` 연결은 저장/스냅 시점에 `Disjoint_payload_refs` 로 정적 거절).

@@ -215,3 +215,37 @@ let mark_emitted ~masc_dir ~key ~now =
         Ok next
       | R.Claimed _ | R.Emitted _ ->
         Io.disagrees ~receipt_id "a receipt that is not settled was let emit")
+
+let read_pointed_answer ~masc_dir ~receipt_id ~digest =
+  match Patch_walk_key.hex_of_receipt_id receipt_id with
+  | None ->
+      Error
+        (Patch_walk_store_error.Bad_input
+           (Printf.sprintf "not a walk receipt id: %S" receipt_id))
+  | Some hex -> (
+      match read_hex ~masc_dir hex with
+      | Error _ as failed -> failed
+      | Ok None -> Ok None
+      | Ok (Some (receipt : R.t)) -> (
+          match Patch_walk_answer_store.answer_ref ~key:receipt.key ~digest with
+          | Error detail -> Error (Patch_walk_store_error.Bad_input detail)
+          | Ok answer_ref -> (
+              match Patch_walk_answer_store.read ~masc_dir answer_ref with
+              | Ok answer -> Ok (Some answer)
+              | Error (Patch_walk_store_error.Answer_missing { path = _ }) ->
+                  Ok None
+              | Error
+                  ( Patch_walk_store_error.Bad_input _
+                  | Patch_walk_store_error.Io _
+                  | Patch_walk_store_error.Corrupt _
+                  | Patch_walk_store_error.Identity_mismatch _
+                  | Patch_walk_store_error.Digest_mismatch _
+                  | Patch_walk_store_error.Answer_conflict _
+                  | Patch_walk_store_error.Answer_off_claim _
+                  | Patch_walk_store_error.Receipt_missing _
+                  | Patch_walk_store_error.Step_refused _
+                  | Patch_walk_store_error.Not_settled _
+                  | Patch_walk_store_error.Unknown_recipient _
+                  | Patch_walk_store_error.Recipient_not_pending _
+                  | Patch_walk_store_error.Law_disagrees _ ) as failed ->
+                  failed)))

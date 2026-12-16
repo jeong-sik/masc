@@ -69,6 +69,11 @@ let addon_text ~(pointer : FC.payload_ref) record =
   Printf.sprintf "Add-on output %s:\n%s" pointer.id
     (Yojson.Safe.pretty_to_string record)
 
+let walk_text (answer : Patch_walk_answer_store.answer) =
+  Printf.sprintf "Answer of walk %s:\n%s"
+    (FC.slug_to_string answer.answer_ref.key.walk_id)
+    answer.body
+
 let board_reader = Masc_board_handlers.Board_access.Anonymous
 
 let board_cause ~(pointer : FC.payload_ref) = function
@@ -150,6 +155,19 @@ let read_pointer ~(config : Workspace.config)
                 "patchbay_fusion_brief: add-on output %s not read: %s"
                 pointer.id detail;
               Error Record_unreadable))
+  | FC.Walk_result_ref -> (
+      match
+        Patch_walk_receipt.read_pointed_answer
+          ~masc_dir:(Workspace.masc_dir config) ~receipt_id:pointer.id
+          ~digest:pointer.revision_digest
+      with
+      | Ok (Some answer) -> Ok (Text (walk_text answer))
+      | Ok None -> Error Record_absent
+      | Error error ->
+          Log.Keeper.warn "patchbay_fusion_brief: walk answer %s not read: %s"
+            pointer.id
+            (Patch_walk_store_error.to_string error);
+          Error Record_unreadable)
   | FC.Verification_ref | FC.Schedule_occurrence_ref -> Ok Name_only
 
 let name_only (pointer : FC.payload_ref) =

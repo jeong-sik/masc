@@ -441,6 +441,7 @@ type payload_ref_kind =
   | Board_post_ref
   | Fusion_run_ref
   | Schedule_occurrence_ref
+  | Walk_result_ref
 
 let all_payload_ref_kinds =
   [
@@ -453,7 +454,7 @@ let all_payload_ref_kinds =
 
     Fusion_run_ref;
     Schedule_occurrence_ref;
-
+    Walk_result_ref;
   ]
 
 let payload_ref_kind_to_string = function
@@ -464,6 +465,7 @@ let payload_ref_kind_to_string = function
   | Board_post_ref -> "board_post"
   | Fusion_run_ref -> "fusion_run"
   | Schedule_occurrence_ref -> "schedule_occurrence"
+  | Walk_result_ref -> "walk_result"
 
 let payload_ref_kind_of_string = function
   | "task" -> Some Task_ref
@@ -473,6 +475,7 @@ let payload_ref_kind_of_string = function
   | "board_post" -> Some Board_post_ref
   | "fusion_run" -> Some Fusion_run_ref
   | "schedule_occurrence" -> Some Schedule_occurrence_ref
+  | "walk_result" -> Some Walk_result_ref
   | _ -> None
 
 let payload_ref_kind_rank = function
@@ -483,6 +486,7 @@ let payload_ref_kind_rank = function
   | Board_post_ref -> 5
   | Fusion_run_ref -> 7
   | Schedule_occurrence_ref -> 8
+  | Walk_result_ref -> 9
 
 let compare_payload_ref_kind a b =
   Int.compare (payload_ref_kind_rank a) (payload_ref_kind_rank b)
@@ -527,9 +531,11 @@ let produced_ref_kinds = function
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
-  (* No ref yet: the walk answer store piece adds the answer's ref kind with
-     its producer (RFC a-patch-cable-runs-a-named-keeper-walk §3.5). *)
-  | Out_walk_answered | Out_walk_blocked | Out_walk_failed -> []
+  (* A walk's answer points at the answer it stored; a block or a failure
+     carries a closed code and no pointer (RFC
+     a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
+  | Out_walk_answered -> [ Walk_result_ref ]
+  | Out_walk_blocked | Out_walk_failed -> []
 
 type payload_ref = {
   kind : payload_ref_kind;

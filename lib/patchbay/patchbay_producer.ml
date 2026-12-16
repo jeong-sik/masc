@@ -109,6 +109,11 @@ type t =
       run_id : string;
       evidence_digest : string;
     }
+  | Walk_finished of {
+      key : Patch_walk_key.t;
+      subject_key : string;
+      result : Patch_walk_receipt_record.walk_result;
+    }
 
 (* The facts each constructor emits: the module an event comes from and the
    fact it carries. [envelope] and [produces] both read these, and a cable's
@@ -366,6 +371,27 @@ let envelope : t -> S.trigger_envelope = function
           ];
         actor = None;
       }
+  | Walk_finished { key; subject_key; result } ->
+      let ending, refs =
+        match result with
+        | Patch_walk_receipt_record.Answered answer ->
+            ( S.Walk_answered,
+              [
+                pointer FC.Walk_result_ref
+                  ~id:(Patch_walk_key.receipt_id key)
+                  ~revision_digest:answer.digest;
+              ] )
+        | Patch_walk_receipt_record.Blocked reason -> (S.Walk_blocked reason, [])
+        | Patch_walk_receipt_record.Failed failure -> (S.Walk_failed failure, [])
+      in
+      {
+        event_id = Patch_walk_key.output_event_id key;
+        source = FC.Mod_walk key.walk_id;
+        subject_key;
+        fact = S.Walk_ended ending;
+        refs;
+        actor = None;
+      }
 
 let goal_links : t -> S.goal_links = function
   | Task_moved { goals = Goals_unread; _ }
@@ -377,7 +403,8 @@ let goal_links : t -> S.goal_links = function
   | Approval_moved { task = None | Some ((_ : string), Goals_linked _); _ }
   | Tool_settled _ | Keeper_turn_closed _
   | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
-  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Schedule_due _ ->
+  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Schedule_due _
+  | Walk_finished _ ->
       S.Goal_links_read
 
 let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
@@ -625,8 +652,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
             Schedule_due
               { schedule_id; occurrence_id = "w-occurrence"; keeper_name; message = "" };
           ]
+      (* [Walk_finished] rings a walk's ends, but no walk runs until the walk
+         host lands with the next piece of RFC
+         a-patch-cable-runs-a-named-keeper-walk §6 layer 1. A witness here
+         would make [produces], and so the patch screen, offer a walk's end
+         as a jack that can ring before one can. *)
+      | FC.Mod_walk _ -> []
       | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-      | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
+      | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
           [])
   in
   (groups_of_keeper, witnesses)
@@ -663,7 +696,5 @@ let has_runtime_source ?utilities (jack : FC.out_jack) =
   | FC.Out_addon_action_completed _ | FC.Out_tool_called
   | FC.Out_tool_succeeded | FC.Out_tool_failed ->
       produces jack
-  (* Placeholder: no producer rings a walk's output until the walk owner and
-     its receipt store land (RFC a-patch-cable-runs-a-named-keeper-walk §6
-     layer 1). *)
+  (* As [witness_producers_for] says for a walk: no walk runs yet. *)
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed -> false

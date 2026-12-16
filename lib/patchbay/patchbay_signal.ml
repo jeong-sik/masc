@@ -85,6 +85,16 @@ let approval_moment_of_string raw =
     (fun moment -> String.equal (approval_moment_to_string moment) raw)
     all_of_approval_moment
 
+type walk_ending =
+  | Walk_answered
+  | Walk_blocked of Patch_walk_laws.block_reason
+  | Walk_failed of Patch_walk_laws.failure
+
+let walk_ending_to_string = function
+  | Walk_answered -> "answered"
+  | Walk_blocked reason -> "blocked:" ^ Patch_walk_names.block_reason_name reason
+  | Walk_failed failure -> "failed:" ^ Patch_walk_names.failure_name failure
+
 type trigger_fact =
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
@@ -109,6 +119,7 @@ type trigger_fact =
   | Board_upvoted
   | Fusion_settled
   | Fusion_degraded
+  | Walk_ended of walk_ending
 
 let schedule_tick_of_fact = function
   | Schedule_tick { keeper_name; message } -> Some (keeper_name, message)
@@ -130,7 +141,8 @@ let schedule_tick_of_fact = function
   | Board_comment_published
   | Board_upvoted
   | Fusion_settled
-  | Fusion_degraded ->
+  | Fusion_degraded
+  | Walk_ended _ ->
       None
 
 let trigger_fact_to_string = function
@@ -160,6 +172,7 @@ let trigger_fact_to_string = function
   | Board_upvoted -> "board_upvoted"
   | Fusion_settled -> "fusion_settled"
   | Fusion_degraded -> "fusion_degraded"
+  | Walk_ended ending -> "walk_" ^ walk_ending_to_string ending
 
 type trigger_envelope = {
   event_id : string;
@@ -318,6 +331,11 @@ let out_ports_of_fact = function
   | Board_upvoted -> [ FC.Out_board_upvoted ]
   | Fusion_settled -> [ FC.Out_fusion_settled ]
   | Fusion_degraded -> [ FC.Out_fusion_degraded ]
+  | Walk_ended Walk_answered -> [ FC.Out_walk_answered ]
+  | Walk_ended (Walk_blocked (_ : Patch_walk_laws.block_reason)) ->
+      [ FC.Out_walk_blocked ]
+  | Walk_ended (Walk_failed (_ : Patch_walk_laws.failure)) ->
+      [ FC.Out_walk_failed ]
 
 let out_port_matches_fact port fact =
   FC.equal_out_port port FC.Out_all
@@ -372,7 +390,7 @@ let heard_fact_class = function
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
-  | Board_upvoted | Fusion_settled | Fusion_degraded ->
+  | Board_upvoted | Fusion_settled | Fusion_degraded | Walk_ended _ ->
       Patchbay_heard_at_laws.FK_Other
 ;;
 
@@ -389,7 +407,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ ->
           None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
   | FC.Mod_group _ | FC.Mod_fusion _
@@ -447,7 +465,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
@@ -462,7 +480,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ ->
           false)
   | Filter_goal_id expected ->
       List.exists

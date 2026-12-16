@@ -375,4 +375,45 @@ val step_trigger :
     each cable and each Keeper it reaches: the other members of a [broadcast] are still told, and
     [dispatch_one] does not choose again. A patch is saved only when it
     closes no such loop ({!Patchbay_toml.save_atomic}); a roster that changes
-    afterwards, or a file edited by hand, can close one. *)
+    afterwards, or a file edited by hand, can close one.
+
+    An event a walk made ([walk:<id>] is its source) reaches no cable here:
+    another patch may declare a walk of the same name. {!step_walk_end}
+    routes it. *)
+
+val walk_end_cables :
+  patch:Patchbay_toml.patch_doc ->
+  Patchbay_signal.trigger_envelope ->
+  string list
+(** The ids of the cables of [patch], in its order, that leave the jack of
+    the walk the event came from for the port its fact names: the cables a
+    walk's end can be sent through, before their filters and gates. None for
+    an event of no walk. *)
+
+val step_walk_end :
+  patch_id:string ->
+  cable_id:string ->
+  patches:Patchbay_toml.patch_doc list ->
+  rosters:group_roster list ->
+  owner_of_subject:(subject_key:string -> string option) ->
+  eval_gate:(assuming:(Patchbay_first_class.slug * string) option ->
+             Patchbay_signal.gate_condition -> gate_reading) ->
+  ?operator_patch_only:(string -> bool) ->
+  ?prior_delivery:(string -> prior_delivery) ->
+  ?unread_members:string list ->
+  ?unread_aliases:string list ->
+  ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
+  ?owner_unread:(string -> bool) ->
+  ?keeper_absent:(string -> bool) ->
+  ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
+  ?goal_links:Patchbay_signal.goal_links ->
+  Patchbay_signal.trigger_envelope ->
+  dispatched_effect list
+(** Routes an event a walk made through the one cable [cable_id] of the
+    patch [patch_id], as {!step_trigger} routes any other event through
+    every cable: the cable's filter, its gate, its delivery, and on through
+    the Gates and Switches it reaches in that patch. The patch is chosen
+    among the enabled patches {!step_trigger} would route through with
+    [Patch_walk_laws.Fanout.on_patch]. Nothing when no such patch has that
+    id, the patch has no cable [cable_id], the cable does not leave the jack
+    the event rings, or the event is not a walk's. *)

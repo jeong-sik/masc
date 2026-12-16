@@ -85,6 +85,7 @@ type filter_kind =
 | FL_None
 | FL_Addon_output_ref
 | FL_Fusion_run_ref
+| FL_Walk_result_ref
 | FL_Other
 
 type heard =
@@ -116,6 +117,7 @@ let hears o p f =
         | OP_Other -> H_Nothing)
      | FL_Addon_output_ref -> H_Nothing
      | FL_Fusion_run_ref -> H_Nothing
+     | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
   | OK_Group ->
     (match f with
@@ -132,6 +134,7 @@ let hears o p f =
         | OP_Other -> H_Nothing)
      | FL_Addon_output_ref -> H_Nothing
      | FL_Fusion_run_ref -> H_Nothing
+     | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
   | OK_Addon ->
     (match f with
@@ -158,6 +161,7 @@ let hears o p f =
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
      | FL_Fusion_run_ref -> H_Nothing
+     | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
   | OK_Fusion ->
     (match f with
@@ -184,6 +188,7 @@ let hears o p f =
         | OP_Fusion_degraded -> H_Fusion_end
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
+     | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
   | OK_Walk ->
     (match p with
@@ -199,6 +204,7 @@ let hears o p f =
         | FL_None -> H_Walk_end
         | FL_Addon_output_ref -> H_Nothing
         | FL_Fusion_run_ref -> H_Nothing
+        | FL_Walk_result_ref -> H_Walk_end
         | FL_Other -> H_Nothing)
      | OP_Other -> H_Nothing)
   | OK_Other -> H_Nothing

@@ -662,7 +662,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Schedule_tick _
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Fusion_settled | S.Fusion_degraded ->
+  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ ->
       ()
 
 (* Every fact as a Keeper reads it, in the row the runtime queues: the Work it
@@ -743,15 +743,33 @@ let test_every_fact_reads_as_work () =
          "A comment was added to Board post post-1 by ana." ^ look)
       ; (S.Board_upvoted, "post-1", [ (FC.Board_post_ref, "post-1#v:ana") ],
          Some "ana", "Board post post-1 was upvoted by ana." ^ look)
+      ; (S.Walk_ended S.Walk_answered, "task-1",
+         [ (FC.Walk_result_ref, "patch-walk:1") ], None,
+         "walk:imp-guest answered." ^ look)
+      ; (S.Walk_ended (S.Walk_blocked Patch_walk_laws.Secret), "task-1", [],
+         None,
+         "walk:imp-guest did not answer: its reviewer blocked the draft \
+          (secret)." ^ look)
+      ; (S.Walk_ended (S.Walk_failed Patch_walk_laws.Walk_error), "task-1", [],
+         None, "walk:imp-guest did not answer: it failed (walk_error)." ^ look)
       ]
   in
   let event_id i = Printf.sprintf "ev-%d" i in
+  let guest_walk =
+    match FC.validate_slug "imp-guest" with
+    | Ok slug -> FC.Mod_walk slug
+    | Error reason -> Alcotest.fail reason
+  in
   List.iteri
     (fun i (fact, subject_key, refs, actor, _) ->
       let envelope : S.trigger_envelope =
         {
           event_id = event_id i;
-          source = FC.Mod_tasks;
+          source =
+            (* A walk's end is the only fact whose sentence names its source. *)
+            (match fact with
+            | S.Walk_ended _ -> guest_walk
+            | _ -> FC.Mod_tasks);
           subject_key;
           fact;
           refs =

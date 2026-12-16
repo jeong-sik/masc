@@ -716,7 +716,7 @@ let test_payload_ref_kinds_and_cable_validation () =
   Alcotest.(check (list string)) "declared payload ref kinds"
     [
       "task"; "goal"; "verification"; "addon_output"; "board_post";
-      "fusion_run"; "schedule_occurrence";
+      "fusion_run"; "schedule_occurrence"; "walk_result";
     ]
     (List.map FC.payload_ref_kind_to_string FC.all_payload_ref_kinds);
   List.iter
@@ -771,6 +771,17 @@ let test_payload_ref_kinds_and_cable_validation () =
     [ "schedule_occurrence" ]
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_schedule_tick));
+  List.iter
+    (fun (port, kinds) ->
+      Alcotest.(check (list string))
+        ("refs of " ^ FC.out_port_to_string port)
+        kinds
+        (List.map FC.payload_ref_kind_to_string (FC.produced_ref_kinds port)))
+    [
+      (FC.Out_walk_answered, [ "walk_result" ]);
+      (FC.Out_walk_blocked, []);
+      (FC.Out_walk_failed, []);
+    ];
   List.iter (fun raw ->
     match FC.parse_out_jack raw with
     | Error _ -> ()

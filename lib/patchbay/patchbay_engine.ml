@@ -192,7 +192,8 @@ let addon_output (envelope : Patchbay_signal.trigger_envelope) =
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_action_completed _
   | Schedule_tick _ | Group_all_idle | Board_post_published
-  | Board_comment_published | Board_upvoted | Fusion_settled | Fusion_degraded ->
+  | Board_comment_published | Board_upvoted | Fusion_settled | Fusion_degraded
+  | Walk_ended _ ->
       None
 
 let steering_output ~wake envelope =
@@ -422,7 +423,42 @@ type group_candidates = {
   aliases : string list;
 }
 
-let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
+(* The walk an event came from. A walk's name holds only in the patch that
+   declares it. *)
+let walk_of_source = function
+  | Patchbay_first_class.Mod_walk walk -> Some walk
+  | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
+  | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_utility _ ->
+      None
+
+let walk_end_cables ~(patch : Patchbay_toml.patch_doc)
+    (envelope : Patchbay_signal.trigger_envelope) =
+  match walk_of_source envelope.source with
+  | None -> []
+  | Some walk ->
+      List.filter_map
+        (fun (cable : Patchbay_signal.cable) ->
+          if
+            Patchbay_first_class.equal_module_addr cable.from_jack.owner
+              (Patchbay_first_class.Mod_walk walk)
+            && Patchbay_signal.out_port_matches_fact cable.from_jack.port
+                 envelope.fact
+          then Some cable.id
+          else None)
+        patch.cables
+
+(* Which cables a routing step starts from. Every event but a walk's end
+   reaches every cable of every enabled patch. A walk's end reaches one cable
+   of its own patch, one recipient at a time. *)
+type reach =
+  | Every_cable
+  | One_walk_cable of { patch_id : string; cable_id : string }
+
+let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(operator_patch_only = fun (_ : string) -> false)
     ?(prior_delivery = fun (_ : string) -> Receipt_absent)
     ?(unread_members = [])
@@ -1142,6 +1178,23 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 effect_)
           effects
   in
+  let reached, first_cables =
+    match (reach, walk_of_source envelope.source) with
+    | Every_cable, None ->
+        (enabled_patches, fun (patch : Patchbay_toml.patch_doc) -> patch.cables)
+    | Every_cable, Some (_ : Patchbay_first_class.slug) -> ([], fun _ -> [])
+    | One_walk_cable { patch_id; cable_id }, Some (_ : Patchbay_first_class.slug)
+      ->
+        ( Patch_walk_laws.Fanout.on_patch String.equal
+            (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
+            patch_id enabled_patches,
+          fun (patch : Patchbay_toml.patch_doc) ->
+            List.filter
+              (fun (cable : Patchbay_signal.cable) ->
+                String.equal cable.id cable_id)
+              patch.cables )
+    | One_walk_cable { patch_id = _; cable_id = _ }, None -> ([], fun _ -> [])
+  in
   List.concat_map
     (fun (patch : Patchbay_toml.patch_doc) ->
       List.concat_map
@@ -1150,6 +1203,11 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
           | Silent -> []
           | (Heard | Possible) as origin ->
               keep_back_loops (pass_cable ~origin ~passed:[] ~patch cable envelope))
-        patch.cables)
-    enabled_patches
+        (first_cables patch))
+    reached
   |> merge_wake_effects
+
+let step_trigger = route ~reach:Every_cable
+
+let step_walk_end ~patch_id ~cable_id =
+  route ~reach:(One_walk_cable { patch_id; cable_id })

@@ -54,12 +54,14 @@ Inductive out_kind :=
 | OP_Walk_end
 | OP_Other.
 
-(** The cable's [when] filter. [FL_Addon_output_ref] and [FL_Fusion_run_ref]
-    ask for the pointer that an add-on's event and a Fusion's end carry. *)
+(** The cable's [when] filter. [FL_Addon_output_ref], [FL_Fusion_run_ref]
+    and [FL_Walk_result_ref] ask for the pointer that an add-on's event, a
+    Fusion's end and a walk's answer carry. *)
 Inductive filter_kind :=
 | FL_None
 | FL_Addon_output_ref
 | FL_Fusion_run_ref
+| FL_Walk_result_ref
 | FL_Other.
 
 (** What a cable hears of the events that follow work. [H_Action_end] is the
@@ -122,10 +124,13 @@ Definition hears (o : owner_kind) (p : out_kind) (f : filter_kind) : heard :=
       | _ => H_Nothing
       end
   | OK_Walk =>
-      (* The three named end jacks have no payload pointer in the
-         current jack grammar. They do not include a catch-all jack. *)
+      (* A walk has its three named end jacks and no catch-all jack. Its
+         answer carries one [walk_result] pointer; a block or a failure
+         carries none. [OP_Walk_end] stands for all three, so a cable that
+         asks for the pointer is read as hearing every end of the walk:
+         more than it hears, which keeps a cycle through it in sight. *)
       match p, f with
-      | OP_Walk_end, FL_None => H_Walk_end
+      | OP_Walk_end, (FL_None | FL_Walk_result_ref) => H_Walk_end
       | _, _ => H_Nothing
       end
   | OK_Other => H_Nothing
@@ -258,8 +263,13 @@ Theorem a_module_end_passes_only_its_own_pointer :
   forall p,
     hears OK_Addon p FL_Fusion_run_ref = H_Nothing /\
     hears OK_Addon p FL_Other = H_Nothing /\
+    hears OK_Addon p FL_Walk_result_ref = H_Nothing /\
     hears OK_Fusion p FL_Addon_output_ref = H_Nothing /\
-    hears OK_Fusion p FL_Other = H_Nothing.
+    hears OK_Fusion p FL_Walk_result_ref = H_Nothing /\
+    hears OK_Fusion p FL_Other = H_Nothing /\
+    hears OK_Walk p FL_Addon_output_ref = H_Nothing /\
+    hears OK_Walk p FL_Fusion_run_ref = H_Nothing /\
+    hears OK_Walk p FL_Other = H_Nothing.
 Proof.
   intro p; destruct p; simpl; repeat split; reflexivity.
 Qed.
@@ -299,7 +309,8 @@ Qed.
 
 Theorem walk_hearing_iff owner port filter :
   hears owner port filter = H_Walk_end <->
-    owner = OK_Walk /\ port = OP_Walk_end /\ filter = FL_None.
+    owner = OK_Walk /\ port = OP_Walk_end /\
+    (filter = FL_None \/ filter = FL_Walk_result_ref).
 Proof. destruct owner, port, filter; simpl; intuition congruence. Qed.
 
 Theorem walk_input_iff work wake :
@@ -309,7 +320,8 @@ Proof. destruct work; simpl; intuition congruence. Qed.
 
 Theorem walk_end_iff owner port filter same next wake exclude actor :
   continues W_Walk (hears owner port filter) same (starts next wake) exclude actor = true <->
-  (owner = OK_Walk /\ port = OP_Walk_end /\ filter = FL_None) /\
+  (owner = OK_Walk /\ port = OP_Walk_end /\
+     (filter = FL_None \/ filter = FL_Walk_result_ref)) /\
     (starts next wake = S_Turn \/ starts next wake = S_Action \/ starts next wake = S_Refresh).
 Proof.
   rewrite <- walk_hearing_iff.

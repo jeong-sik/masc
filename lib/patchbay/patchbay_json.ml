@@ -247,6 +247,22 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
       `Assoc [ ("kind", `String "fusion_settled") ]
   | Patchbay_signal.Fusion_degraded ->
       `Assoc [ ("kind", `String "fusion_degraded") ]
+  | Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered ->
+      `Assoc [ ("kind", `String "walk_ended"); ("ending", `String "answered") ]
+  | Patchbay_signal.Walk_ended (Patchbay_signal.Walk_blocked reason) ->
+      `Assoc
+        [
+          ("kind", `String "walk_ended");
+          ("ending", `String "blocked");
+          ("reason", `String (Patch_walk_names.block_reason_name reason));
+        ]
+  | Patchbay_signal.Walk_ended (Patchbay_signal.Walk_failed failure) ->
+      `Assoc
+        [
+          ("kind", `String "walk_ended");
+          ("ending", `String "failed");
+          ("failure", `String (Patch_walk_names.failure_name failure));
+        ]
 
 let trigger_fact_of_yojson ~ctx j =
   let only_kind fields value =
@@ -360,6 +376,30 @@ let trigger_fact_of_yojson ~ctx j =
   | "board_upvoted" -> only_kind fields Patchbay_signal.Board_upvoted
   | "fusion_settled" -> only_kind fields Patchbay_signal.Fusion_settled
   | "fusion_degraded" -> only_kind fields Patchbay_signal.Fusion_degraded
+  | "walk_ended" -> (
+      let* ending = require_string ~ctx fields "ending" in
+      let named field of_name =
+        let* () =
+          check_allowed_fields ~ctx ~allowed:[ "kind"; "ending"; field ] fields
+        in
+        let* raw = require_string ~ctx fields field in
+        Option.to_result (of_name raw)
+          ~none:(Printf.sprintf "%s.%s: unknown %s '%s'" ctx field field raw)
+      in
+      match ending with
+      | "answered" ->
+          let+ () =
+            check_allowed_fields ~ctx ~allowed:[ "kind"; "ending" ] fields
+          in
+          Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered
+      | "blocked" ->
+          let+ reason = named "reason" Patch_walk_names.block_reason_of_name in
+          Patchbay_signal.Walk_ended (Patchbay_signal.Walk_blocked reason)
+      | "failed" ->
+          let+ failure = named "failure" Patch_walk_names.failure_of_name in
+          Patchbay_signal.Walk_ended (Patchbay_signal.Walk_failed failure)
+      | other ->
+          Error (Printf.sprintf "%s.ending: unknown walk ending '%s'" ctx other))
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

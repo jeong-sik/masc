@@ -224,6 +224,35 @@ let test_rename_then_sync_failure () =
           Alcotest.(check string) "settled on disk" "settled"
             (stage_name (read_receipt ~masc_dir k))))
 
+(* An event of a walk's end points at its answer by the receipt's id and the
+   answer's digest, as the next reader finds it. *)
+let test_a_pointer_reads_the_stored_answer () =
+  with_masc_dir (fun masc_dir ->
+      let k = key () in
+      let answer = answered ~masc_dir k [ "ana" ] in
+      let pointed ~receipt_id ~digest =
+        Rc.read_pointed_answer ~masc_dir ~receipt_id ~digest
+      in
+      (match
+         ok "pointed answer"
+           (pointed ~receipt_id:(K.receipt_id k) ~digest:answer.digest)
+       with
+       | Some read -> Alcotest.(check string) "the answer" "hello" read.body
+       | None -> Alcotest.fail "the settled answer was not found");
+      let absent label ~receipt_id ~digest =
+        Alcotest.(check bool) label true
+          (Option.is_none (ok label (pointed ~receipt_id ~digest)))
+      in
+      absent "a receipt that is not there"
+        ~receipt_id:(K.receipt_id (key ~event:"evt-2" ()))
+        ~digest:answer.digest;
+      absent "an answer of another digest" ~receipt_id:(K.receipt_id k)
+        ~digest:(String.make 64 '0');
+      expect_error "an id that is no receipt's" "bad_input"
+        (pointed ~receipt_id:"run-1" ~digest:answer.digest);
+      expect_error "a digest that is no digest" "bad_input"
+        (pointed ~receipt_id:(K.receipt_id k) ~digest:"abc"))
+
 let () =
   Alcotest.run "patch_walk_store"
     [ ( "key", [ Alcotest.test_case "ids derive from the key" `Quick test_key_ids ] )
@@ -246,6 +275,8 @@ let () =
       , [ Alcotest.test_case "prune keeps held answers" `Quick test_prune_keeps_held_answers
         ; Alcotest.test_case "prune removes old folders with no receipt" `Quick
             test_prune_orphan_folders
+        ; Alcotest.test_case "a pointer reads the stored answer" `Quick
+            test_a_pointer_reads_the_stored_answer
         ] )
     ; ("codec", Walk_store_codec_cases.cases)
     ; ("races", Walk_store_race_cases.cases)

@@ -203,6 +203,21 @@ type t =
     }
       (** From [fusion:<preset>], with one [fusion_run] pointer: the run's
           id at the digest of its evidence. It names nobody who made it. *)
+  | Walk_finished of {
+      key : Patch_walk_key.t;
+      subject_key : string;
+          (** The subject of the event that started the walk. *)
+      result : Patch_walk_receipt_record.walk_result;
+          (** What the receipt of [key] settled with. The receipt store
+              settles a receipt only with an answer of its own key
+              ({!Patch_walk_receipt.settle}). *)
+    }
+      (** From [walk:<walk>] of [key], with the id
+          {!Patch_walk_key.output_event_id}: the same id each time the
+          receipt sends its result. An answer carries one [walk_result]
+          pointer, the receipt's id at the digest of the stored answer; a
+          block or a failure carries its code and no pointer. It names nobody
+          who made it. Only {!Patchbay_engine.step_walk_end} routes it. *)
 
 val envelope : t -> Patchbay_signal.trigger_envelope
 

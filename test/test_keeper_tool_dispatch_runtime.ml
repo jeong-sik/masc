@@ -7937,8 +7937,10 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         | Some operation -> operation | None -> fail "resolved original request not ready" in
       check bool "same operation and complete original input" true
         (Keeper_chat_operation.Operation_id.equal operation_id claimed.operation_id && claimed.input=Some canonical);
-      let admission = match Gate.load ~config ~meta ~operation_id ~session_dir |> require "admit current history" with
-        | Some value -> value | None -> fail "missing Gate admission" in
+      let admission = match Gate.load ~config ~meta ~operation_id ~session_dir with
+        | Ok (Some value) -> value
+        | Ok None -> fail "missing Gate admission"
+        | Error detail -> failf "admit current history: %s" detail in
       (match runtime_lane, Gate.runtime_lane admission with
        | None, None -> ()
        | Some expected, Some actual ->

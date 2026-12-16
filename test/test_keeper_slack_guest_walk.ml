@@ -462,8 +462,12 @@ let test_fork_has_its_own_input_and_no_parent_files () =
            .prompt only after it has read the user message. *)
         let revoke_during_init () =
           if exists cwd_marker then Error Keeper_fork_runner.Revalidate_before_model else Ok () in
-        check bool "revoked during client initialization" true
-          (run revoke_during_init = Error Keeper_fork_runner.Revalidate_before_model);
+        (match run revoke_during_init with
+         | Error Keeper_fork_runner.Revalidate_before_model -> ()
+         | Error Reservation_released -> fail "reservation released during client initialization"
+         | Error (Reservation_unavailable detail | Rejected detail) ->
+           failf "client initialization failed: %s" detail
+         | Ok _ -> fail "walk succeeded after expected revocation");
         check bool "client did initialize" true (exists cwd_marker);
         check bool "no user input reached the client" false (exists (cwd_marker ^ ".prompt"));
         check bool "retired client removed" false (exists (planted_folder ~cwd_marker));

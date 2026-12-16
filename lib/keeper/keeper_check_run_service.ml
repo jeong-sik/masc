@@ -288,7 +288,7 @@ let sweep t =
     (* One of them may be the completion of a run that reads as interrupted.
        A row written now would be the later one and hide it. *)
     Log.Keeper.error
-      "check_run_sweep_skipped: %d rows of %s do not read, so no interrupted run is settled"
+      "check_run_sweep_skipped: %d rows of %s do not read, so no interrupted run is settled; stop the server and run deployment_preflight_helper cut-run-registries"
       rows Record.storage_filename
 ;;
 

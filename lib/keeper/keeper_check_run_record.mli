@@ -50,9 +50,10 @@ type outcome =
   | Command_unreached of string
   | Cancelled of canceller
   | Interrupted
-      (** The server stopped before the run's completion was written. The
-          run was cut, or it had ended and its completion could not be
-          written; the record does not know which. *)
+      (** The record has no completion for the run. The server stopped while
+          it ran, its completion could not be written, or {!cut_replay_log}
+          dropped a completion that did not read; the record does not know
+          which. *)
   | Run_raised of string
       (** masc raised while it ran the check, so the command's result is
           unknown. *)
@@ -101,7 +102,8 @@ val unreadable_rows : t -> int
 
 val cut_replay_log : execute:bool -> string -> Run_registry_core.cut_report
 (** Drop the rows no decoder reads, with the server stopped
-    ({!Run_registry_core.Make.cut_replay_log}). *)
+    ({!Run_registry_core.Make.cut_replay_log}). A run whose completion is
+    dropped is written as {!Interrupted}, {!Awaiting_sweep}. *)
 
 val register :
   t ->
@@ -118,7 +120,8 @@ val complete :
   t -> run_id:string -> (completion option -> completion) -> (unit, string) result
 (** Append the run's completion, made from the one it has, [None] while it
     runs. A later completion replaces an earlier one when read back. On
-    [Error] the record keeps what it had. *)
+    [Error] this record keeps what it had. The file may still hold the row
+    when the failure came after the write, and the next replay reads it. *)
 
 val find : t -> run_id:string -> run option
 val runs : t -> run list

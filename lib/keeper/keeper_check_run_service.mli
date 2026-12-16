@@ -4,12 +4,14 @@
     {!start} refuses a definition that cannot run, admits its box, writes the
     run's first row and returns while the run goes on. The run's end, a
     {!cancel} and a failure of the box each write the run's completion. A
-    server that stops writes none: the next one reads the run back as
-    interrupted, and {!sweep} removes the folder it left on its box.
+    server that stops before the run has its result writes none: the next one
+    reads the run back as interrupted, and {!sweep} removes the folder it left
+    on its box.
 
     A completion that cannot be written is logged and not kept. The record
-    then says the run is running until the next server reads it back as
-    interrupted. *)
+    then says the run is running until the next server reads the file: as
+    interrupted, or with its completion when the write failed only after the
+    row was in the file. *)
 
 (** A definition field the run needs but the group file leaves out, as a
     template ships it. *)
@@ -90,7 +92,8 @@ val sweep : t -> unit
 (** For each run read back as interrupted whose folder is still awaiting
     removal, remove that folder from its box and write the result. A box the
     server can no longer admit, or a runner that now names another account or
-    root, leaves the folder, and the record says why. Each removal is bounded
+    root, leaves the folder, and the record says why. So does a box that does
+    not answer: the sweep asks each box once. Each removal is bounded
     by the run's [timeout_sec] and the box's dispatch overhead. A cancelled
     sweep leaves the runs it did not settle for the next server.
 

@@ -144,8 +144,8 @@ let registration_to_yojson (r : registration) =
     ]
 ;;
 
-(* A value [register] wrote must read back, so nothing is refused here that
-   the caller of [register] is not already held to. *)
+(* A row that does not read stops the sweep, so this refuses nothing
+   [Keeper_check_run_service] can write: its digests are SHA-256. *)
 let registration_of_yojson json =
   let open Result.Syntax in
   let* fields = Json.object_fields json in

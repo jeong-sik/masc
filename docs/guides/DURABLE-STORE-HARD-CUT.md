@@ -348,12 +348,17 @@ same store.
 
 The exact-lane, fusion, verification and Goal verification run registries drop
 unreadable rows only through compaction, and replay refuses to compact while
-one is on disk. With the server stopped, this cuts those rows:
+one is on disk. The group check run record (`.masc/keeper-check-runs.jsonl`)
+is never compacted, and while it holds an unreadable row the server removes no
+folder that an interrupted check left on its box. With the server stopped, this
+cuts those rows:
 
 ```sh
 _build/default/bin/deployment_preflight_helper.exe cut-run-registries \
   --base-path /path/to/workspace --execute
 ```
+
+A check run whose end row is cut is read as interrupted from then on.
 
 Without `--execute` it only reports. A registry whose last line is
 unterminated is left alone and reported.

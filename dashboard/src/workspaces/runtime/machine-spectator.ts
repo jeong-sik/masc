@@ -1,6 +1,6 @@
 import { useSignal } from '@preact/signals-react'
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId, subscribeObserverFrames } from '../../core/observer'
@@ -204,8 +204,19 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // Inputs made and not yet sent, oldest first. The one on its way is out of
   // the list; [sendingInput] names it.
   const waiting = useRef<Input[]>([])
+  const inputGeneration = useRef(0)
   const sendingInput = useRef<string | null>(null)
   const [waitingCount, setWaitingCount] = useState(0)
+  // If the focused button disappears, the next digit would otherwise
+  // reach the dashboard's navigation shortcut instead of the machine.
+  const clearButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return
+    return () => {
+      if (button.ownerDocument.activeElement === button && displayedFrame.peek() === 'live') {
+        canvas.current?.focus({ preventScroll: true })
+      }
+    }
+  }, [displayedFrame])
   const nextInLine = () => waiting.current.map(input => input.sent).join(' ')
   const reportInput = (line: string) => {
     setWaitingCount(waiting.current.length)
@@ -219,6 +230,12 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     waiting.current = []
     setWaitingCount(0)
     setInputStatus(behind === '' ? line : line + ' · 보내지 않음: ' + behind)
+  }
+  // A cleared, disconnected or replaced machine cannot inherit keys made
+  // for the old screen. A late answer must not drop the new screen's keys.
+  const stopInputs = () => {
+    inputGeneration.current += 1
+    if (sendingInput.current !== null) dropWaiting('화면이 바뀌어 이전 입력을 멈췄습니다.')
   }
   // A key pressed while the screen seemed stuck is one the person may not
   // want once the screen moves; this takes back every key not yet sent.
@@ -247,6 +264,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         dropWaiting((outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.')
         return
       }
+      const generation = inputGeneration.current
       sendingInput.current = input.sent
       reportInput(input.sent + ' 보내는 중…')
       let failure: string | null = null
@@ -259,7 +277,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         sendingInput.current = null
         input.settle()
       }
-      if (!mounted.current || !isEpochCurrent(epoch)) continue
+      if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
       if (failure === null) {
         outcome = input.sent + ' 전달됨'
         reportInput(outcome)
@@ -398,7 +416,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
 
   const releaseController = () => {
     const shown = () => displayedFrame.peek() !== 'empty'
-    if (shown()) void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기', shown).then(() => readSeat())
+    const generation = inputGeneration.current
+    if (shown()) void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기', shown).then(() => {
+      if (generation === inputGeneration.current && isEpochCurrent(epoch)) void readSeat()
+    })
   }
 
   useEffect(() => {
@@ -448,7 +469,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     // Reading and decoding the picture are asynchronous: only the newest
     // publication may draw.
     let publication = 0
+    let incarnation: string | null = null
     const clearFrame = () => {
+      stopInputs()
+      incarnation = null
       publication += 1
       const screen = canvas.current
       if (screen) {
@@ -522,6 +546,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             setFeed(frame.feed)
             setStatus('현재 실행 중인 머신이 없습니다.')
           } else {
+            if (incarnation !== null && incarnation !== frame.mark.incarnation) clearFrame()
+            incarnation = frame.mark.incarnation
             const turn = ++publication
             const newest = () => current() && turn === publication
             void readPicture(source, signal).then((bitmap) => {
@@ -556,7 +582,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!current()) return
       publication += 1
-      if (displayedFrame.peek() === 'live') displayedFrame.value = 'retained'
+      if (displayedFrame.peek() === 'live') {
+        stopInputs()
+        displayedFrame.value = 'retained'
+      }
       setStatus('관전 연결이 끊겼습니다. 다시 연결하는 중…')
       retry = scheduleSseRetry(retryAttempt, null, () => { void connect(retryAttempt) })
     }
@@ -640,7 +669,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       `}
       <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${inputStatus}</div>
       ${waitingCount > 0 && html`
-        <div><button type="button" className="btn-ghost" onClick=${clearWaiting}>기다리는 입력 지우기</button></div>
+        <div><button ref=${clearButton} type="button" className="btn-ghost" onClick=${clearWaiting}>기다리는 입력 지우기</button></div>
       `}
       ${shownFeed && html`
         <section aria-label=${source.label + ' 최근 기록'} style=${{ display: 'grid', gap: 'var(--sp-1)' }}>

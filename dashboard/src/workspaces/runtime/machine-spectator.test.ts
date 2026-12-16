@@ -447,8 +447,48 @@ async function liveDos(answers: Array<Response | Promise<Response>>) {
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면')
   const pressed = () => fetchMock.mock.calls.slice(1).map(call => JSON.parse(String(call[1]?.body)).keys)
-  return { view, canvas, fetchMock, pressed, stream }
+  return { view, canvas, fetchMock, pressed, stream, drawImage }
 }
+
+it.each(['no_machine', 'unavailable', 'replacement', 'ordinary'])('keeps waiting keys only for a continuous screen after %s', async (change) => {
+  let answer!: (response: Response) => void
+  const machine = machineStreamSources[0]
+  const { view, canvas, pressed, stream, drawImage } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+  ])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  if (change === 'no_machine') stream.push('machine_frame', { source_kind: machine.captureKind, state: 'no_machine' })
+  if (change === 'unavailable') stream.push('unavailable', {})
+  const next = frame(machine, green, 2)
+  if (change === 'replacement') next.incarnation = 'worker-2'
+  stream.push('machine_frame', next)
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(2))
+  await act(async () => { answer(Response.json({ ok: true })) })
+  if (change === 'ordinary') expect(pressed()).toEqual([['1'], ['return']])
+  else {
+    expect(pressed()).toEqual([['1']])
+    expect(view.container.textContent).toContain('보내지 않음: return')
+  }
+})
+
+it('does not let a late refusal drop a key for the replacement machine', async () => {
+  let answer!: (response: Response) => void
+  const { view, canvas, pressed, stream, drawImage } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+  ])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  stream.push('machine_frame', { ...frame(machineStreamSources[0], green, 1), incarnation: 'worker-2' })
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(2))
+  fireEvent.click(view.getByRole('button', { name: '2' }))
+  expect(pressed()).toEqual([['1']])
+  await act(async () => { answer(Response.json({ ok: false }, { status: 400 })) })
+  expect(pressed()).toEqual([['1'], ['2']])
+  expect(view.container.textContent).toContain('2 전달됨')
+})
 
 it('sends keys made while an input is pending after it, in order, without locking a button', async () => {
   let answer!: (response: Response) => void
@@ -514,6 +554,24 @@ it('takes back the keys still waiting when asked, and sends the next one made', 
   fireEvent.click(view.getByRole('button', { name: '3' }))
   await waitFor(() => expect(view.container.textContent).toContain('3 전달됨'))
   expect(pressed()).toEqual([['return'], ['3']])
+})
+
+it.each(['clear', 'drain', 'other'])('returns focus only when the waiting button owned it on %s', async (mode) => {
+  let answer!: (response: Response) => void
+  const { view, canvas } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+  ])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  const clear = await view.findByRole('button', { name: '기다리는 입력 지우기' })
+  const other = view.getByRole('button', { name: '소리 켜기' })
+  if (mode === 'other') other.focus()
+  else clear.focus()
+  if (mode === 'clear') fireEvent.click(clear)
+  await act(async () => { answer(Response.json({ ok: true })) })
+  expect(clear.isConnected).toBe(false)
+  expect(document.activeElement).toBe(mode === 'other' ? other : canvas)
 })
 
 it('offers the digit and y/n keys a menu prompt asks for', async () => {

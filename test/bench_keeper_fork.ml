@@ -2,7 +2,12 @@
     capacities. Wall time covers intake, SQLite, simulated model latency
     and a committed parent queue entry per result. Reopen both stores
     afterwards to verify their identities in settlement order.
-    No model, actor wake, parent turn, network or TTS. *)
+    No model, actor wake, parent turn, network or TTS.
+
+    Arguments: jobs, simulated milliseconds, repetitions, spacing in ms
+    (zero preloads a burst), and optionally "varied" for deterministic
+    uneven service times. Each triplet rotates the slot order. The reader
+    verifies replay after timing, outside the measured window. *)
 module F = Keeper_fork
 module S = Keeper_fork_store
 module R = Keeper_fork_runner
@@ -55,14 +60,40 @@ let verify_queue ~base_path db expected =
   if observed <> expected then failwith "parent admissions differ from settlement order"
 ;;
 
-let run env ~jobs ~delay ~slots dependencies =
+let quantile rank values =
+  let sorted = List.sort Float.compare values in
+  List.nth sorted ((List.length sorted * rank - 1) / 100)
+;;
+
+(* Integrate the number waiting over time. Claim events precede intake at
+   equal times. A zero-length interval contributes neither depth nor area. *)
+let queue_stats intervals =
+  let events = List.concat_map (fun (start, finish) ->
+    if start > finish then failwith "clock reversed";
+    if start = finish then [] else [start, 1; finish, -1]) intervals
+    |> List.sort (fun (a,x) (b,y) ->
+      match Float.compare a b with 0 -> Int.compare x y | d -> d) in
+  let rec scan last depth peak total = function
+    | [] -> if depth <> 0 then failwith "unbalanced queue" else peak, total
+    | (time, step) :: rest ->
+      let next = depth + step in
+      if next < 0 then failwith "negative queue";
+      scan time next (max peak next) (total +. float depth *. (time -. last)) rest in
+  scan 0. 0 0 0. events
+;;
+
+let run env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let directory = Filename.concat dir ".masc" in
     Unix.mkdir directory 0o700;
     let db = ok (S.open_store ~directory) in
     let clock = Eio.Stdenv.clock env in
-    let now () = Eio.Time.now clock in
+    let wall = Eio.Time.now clock and timer = Mtime_clock.counter () in
+    let elapsed () = Mtime.Span.to_float_ns (Mtime_clock.count timer) /. 1e9 in
+    let now () = wall +. elapsed () in
+    let service_starts = Hashtbl.create jobs in
+    let next_for_key = ref [] in
     let active = ref [] and peak = ref 0 and reads = ref 0 and steps = ref [] in
     let delivered = Hashtbl.create jobs in
     let done_,finish = Eio.Promise.create () in
@@ -70,12 +101,23 @@ let run env ~jobs ~delay ~slots dependencies =
     let prepare (r : S.row) =
       let key = F.resource r.input in
       if List.exists (F.same_resource key) !active then report "overlap on the same resource";
+      if Hashtbl.mem service_starts r.id then report "same request ran twice";
+      Hashtbl.replace service_starts r.id (now ());
+      if List.exists (fun (k, ticket) ->
+        F.same_resource key k && ticket >= r.ticket) !next_for_key
+      then report "resource ran out of order";
+      next_for_key := (key, r.ticket) :: !next_for_key;
       active := key :: !active;
       peak := max !peak (List.length !active);
       if !peak > slots then report "slot overrun";
       Fun.protect ~finally:(fun () ->
         active := List.filter (fun k -> not (F.same_resource key k)) !active) (fun () ->
-          Eio.Time.sleep clock delay;
+          let duration =
+            if not varied then delay else
+              match Int64.to_int (Int64.rem r.ticket 3L) with
+              | 1 -> delay *. 2.
+              | _ -> delay /. 2. in
+          Eio.Time.sleep clock duration;
           R.Proposal {text=r.id;runtime="latency fixture";input_tokens=None;output_tokens=None})
     in
     let deliver (row : S.row) ~receipt =
@@ -94,31 +136,63 @@ let run env ~jobs ~delay ~slots dependencies =
       ;capture=(fun _ -> failwith "unexpected station");panel=(fun ~owner:_ ~same_station:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare);deliver;observe=(fun _ -> None)
       ;error=(fun ~keeper:_ -> report)} in
     let requests = List.init jobs (input dependencies) in
-    let start = Mtime_clock.counter () in
-    Eio.Time.with_timeout_exn clock (60. +. 2. *. float jobs *. delay) (fun () ->
+    let start = elapsed () in
+    let cpu = Sys.time () in
+    Eio.Time.with_timeout_exn clock (60. +. float jobs *. (2. *. delay +. spacing)) (fun () ->
       Eio.Switch.run (fun sw ->
-        List.iter (fun req -> ignore (ok (S.submit db ~now:(now ()) req))) requests;
-        ignore (R.start ~sw db hooks);
+        (if spacing = 0. then (
+           List.iter (fun req -> ignore (ok (S.submit db ~now:(now ()) req))) requests;
+           ignore (R.start ~sw db hooks))
+         else (
+           let runner = R.start ~sw db hooks in
+           List.iteri (fun i req ->
+             let remaining = start +. float i *. spacing -. elapsed () in
+             if remaining > 0. then Eio.Time.sleep clock remaining;
+             ignore (ok (R.submit runner req))) requests));
         (match Eio.Promise.await done_ with Ok () -> () | Error why -> failwith why);
         let rec flushed () =
           match ok (Eio_unix.run_in_systhread (fun () -> S.owners db)) with
           | [] -> ()
           | _ -> Eio.Fiber.yield (); flushed ()
         in flushed ()));
-    let elapsed = Mtime.Span.to_float_ns (Mtime_clock.count start) /. 1e6 in
+    let cpu_ms = (Sys.time () -. cpu) *. 1000. in
+    let elapsed = (elapsed () -. start) *. 1000. in
     if List.sort_uniq (fun a b -> Int64.compare b a) !steps <> !steps
        || List.length !steps <> jobs then failwith ("order or receipt mismatch, settlement sequence: " ^
         String.concat "," (List.rev_map Int64.to_string !steps));
     let db = ok (S.open_store ~directory) in
     verify_queue ~base_path:dir db (List.rev !steps);
     let rows = ok (S.history db ~keeper ~before:None ~limit:jobs) in
-    let waits = List.map (fun (row:S.row) ->
-      match row.joined,row.claims with
-      | Some _,Some claims when claims.first >= row.created -> (claims.first -. row.created) *. 1000.
-      | _ -> failwith "incomplete delivery") rows |> List.sort Float.compare in
-    let p95 = List.nth waits ((jobs * 95 - 1) / 100) in
-    Printf.printf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d\n%!"
-      (name dependencies) slots jobs (delay *. 1000.) elapsed p95 !peak !reads (List.length rows))
+    if List.length rows <> jobs || Hashtbl.length service_starts <> jobs
+    then failwith "not all unique requests reached the worker";
+    let by_ticket = List.sort (fun (a:S.row) b -> Int64.compare a.ticket b.S.ticket) rows in
+    let waits = ref [] and service = ref [] and latency = ref [] and lag = ref [] in
+    let out_of_order = ref 0 and highest = ref 0L in
+    List.iteri (fun i (row:S.row) ->
+      match row.joined,row.claims,row.settled with
+      | Some joined,Some {count=1;first;_},Some (sequence,_) ->
+        if sequence < !highest then incr out_of_order;
+        highest := Int64.max sequence !highest;
+        waits := (row.created,first) :: !waits;
+        service := (Hashtbl.find service_starts row.id -. row.created) *. 1000. :: !service;
+        latency := (joined -. row.created) *. 1000. :: !latency;
+        let planned = wall +. start +. float i *. spacing in
+        lag := (row.created -. planned) *. 1000. :: !lag
+      | _ -> failwith "incomplete delivery or repeated claim") by_ticket;
+    let depth, area = queue_stats !waits in
+    let waits = List.map (fun (created,claimed) -> (claimed -. created) *. 1000.) !waits in
+    let p50 = quantile 50 and p95 = quantile 95 in
+    List.iter (fun request ->
+      match ok (S.submit db ~now:(now ()) request) with
+      | Existing row when Option.is_some row.joined && row.id = F.id request -> ()
+      | Existing _ | Created _ -> failwith "replay lost the committed receipt") requests;
+    if ok (S.owners db) <> [] then failwith "replay queued another job";
+    Printf.printf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f\n%!"
+      (name dependencies) slots jobs (delay *. 1000.) elapsed (p95 waits) !peak !reads
+      (List.length rows) trial (spacing *. 1000.) varied (p50 waits) depth (area *. 1000.)
+      (area *. 1000. /. elapsed) (float jobs *. 1000. /. elapsed)
+      (p95 !service) (p50 !latency) (p95 !latency) (p95 !lag)
+      !out_of_order jobs cpu_ms)
 ;;
 
 let () =
@@ -126,11 +200,20 @@ let () =
   let jobs = if Array.length Sys.argv > 1 then positive (int_of_string Sys.argv.(1)) else 12 in
   let delay = if Array.length Sys.argv > 2 then positive (int_of_string Sys.argv.(2)) else 100 in
   let repeats = if Array.length Sys.argv > 3 then positive (int_of_string Sys.argv.(3)) else 1 in
-  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined\n%!";
+  let spacing = if Array.length Sys.argv > 4 then int_of_string Sys.argv.(4) else 0 in
+  if spacing < 0 then invalid_arg "expected nonnegative spacing";
+  let varied = match Array.length Sys.argv with
+    | 6 when Sys.argv.(5)="varied" -> true
+    | n when n <= 5 -> false
+    | _ -> invalid_arg "expected [jobs] [delay] [repeats] [spacing] [varied]" in
+  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_worker_ms,p50_join_ms,p95_join_ms,p95_admission_lag_ms,overtaken,replays,cpu_ms\n%!";
   Eio_main.run (fun env ->
-    for _ = 1 to repeats do
+    for trial = 1 to repeats do
+      let capacities = match trial mod 3 with
+        | 1 -> [1;2;4] | 2 -> [2;4;1] | _ -> [4;1;2] in
       List.iter (fun dependencies ->
-        List.iter (fun slots -> run env ~jobs ~delay:(float delay /. 1000.) ~slots dependencies)
-          [1;2;4]) [Independent;Paired;Serial]
+        List.iter (fun slots -> run env ~jobs ~delay:(float delay /. 1000.)
+          ~spacing:(float spacing /. 1000.) ~varied ~trial ~slots dependencies)
+          capacities) [Independent;Paired;Serial]
     done)
 ;;

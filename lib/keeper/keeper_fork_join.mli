@@ -3,6 +3,11 @@ val stimulus :
 (** The queue carries a reference to a sealed result, never the fork's
     persona, private working context or mutable session state. *)
 
+val validate :
+  Keeper_fork_store.row -> keeper:string -> trace:string -> post_id:string ->
+  Keeper_event_queue.fork_completion -> (unit, string) result
+(** Check the receipt and original audience without projecting any content. *)
+
 val pocket :
   Keeper_fork_store.row -> keeper:string -> trace:string -> post_id:string ->
   basis:string option -> Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result

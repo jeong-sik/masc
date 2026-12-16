@@ -502,6 +502,13 @@ let test_fork_delivery_protects_one_source () =
         let c = Option.get (Q.fork_completion a1) in
         let other = {c with fk_id = String.make 64 'b'} in
         {a1 with post_id = Q.fork_completion_post_id other; payload = Fork_completed other} in
+      let eligible current =
+        Keeper_fork_workspace.may_wake ~base_path ~keeper ~trace:current in
+      check bool "unmatched reference is retained but cannot make a group busy" false
+        (eligible trace unavailable);
+      check bool "another lifetime cannot take the completion" false
+        (eligible "recreated" a1);
+      check bool "current receipt can wake the member" true (eligible trace a1);
       let sources = if board_first then [board; a1; b1; a2; private_result]
         else [a1; board; b1; a2; private_result] in
       List.iter (fun source ->
@@ -540,6 +547,36 @@ let test_fork_delivery_protects_one_source () =
           Keeper_registry_event_queue.terminalize_pending_turn_completed_result
             ~base_path keeper_name ~applied_at:(Unix.gettimeofday ()) ~selection |> require |> ignore)
           (Batch.selections batch)) sources;
+      let personal = fork "additional" None in
+      let carried =
+        let event : Q.patchbay_event =
+          { pe_event_id = "webhook:" ^ String.make 64 'd'; pe_sentence = "queued for the next tick"
+          ; pe_outcome=None; pe_operator_authority=false; pe_cue=None } in
+        Q.{post_id=patchbay_event_post_id event; urgency=Low; arrived_at=5.;
+           payload=Patchbay_event event} in
+      (match Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
+               ~base_path keeper_name personal with
+       | Stimulus_enqueued -> () | _ -> fail "additional completion not accepted");
+      enqueue_exn ~base_path keeper_name carried;
+      let take expected =
+        let meta_after_triage = {meta with activation_mode = Keeper_activation_mode.On_demand} in
+        let batch =
+          (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+             ~ctx ~meta_after_triage ~pending_board_events:[]).source_batch in
+        check (list string) "the other input stays queued" [expected.Q.post_id]
+          (List.map (fun (s:Q.stimulus) -> s.post_id) (Batch.stimuli batch));
+        List.iter (fun selection ->
+          Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+            ~base_path keeper_name ~applied_at:(Unix.gettimeofday ()) ~selection |> require |> ignore)
+          (Batch.selections batch) in
+      let flag = Env_config.KeeperReactive.enabled_env in
+      Config_boot_overrides.reset_for_tests ();
+      Config_boot_overrides.declare_file_owned [flag];
+      Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
+        Config_boot_overrides.set flag "false";
+        take carried;
+        Config_boot_overrides.set flag "true";
+        take personal);
       check int "unavailable evidence stays pending" 1
         (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length)))
     [false;true]

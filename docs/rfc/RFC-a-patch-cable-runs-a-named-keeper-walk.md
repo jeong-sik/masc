@@ -149,6 +149,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - 런타임 자체 도구는 끈다(`Native_none`). 손님 walk 와 같이, 세션을 서버 HOME 에 두는 클라이언트(Kimi Code, Mistral Vibe)와 `Native_none` 을 거절하는 Codex 는 그 후보를 건너뛰고 레인의 다음 후보가 돈다(`keeper_turn_driver.ml:894-911, 921-930`, `runtime_acp_client.ml:46-61`).
 - 조회 도구를 선언한 walk 는 그 도구를 받지 못하는 후보도 건너뛴다. 선언한 검색이 빠진 채 답하지 않는다.
 - 후보가 다 거절하면 `out.failed`(`runtime_refused`)다. 후보 하나라도 바쁘거나, 한도에 걸렸거나, 끊겼거나, 제공자가 말한 시각을 기다리는 중이면 `walk_error` 다. 그 walk 는 나중에는 돌 수 있었다. 마지막 후보의 오류만 보고 정하지 않는다(`Keeper_patch_walk_ending.of_failure`).
+  - 예외: 계정 거절은 레인을 그 자리에서 멈춘다. 뒤에 남은 후보는 부르지 않고, 기다리던 후보도 결과에 남지 않는다. 이때는 `runtime_refused` 다.
 - 계정 자리를 기다리는 동작은 지금 `run_named` 그대로다.
 - 임시 base 는 워크스페이스의 walk 폴더 아래에 둔다. Keeper 폴더가 아니다. 끝나면 지운다.
 - 한 번에 도는 walk 수는 `runtime.toml` `[patch_walks] max_concurrent` 로 묶는다. 다 차면 가져가기를 기다린다. 실패로 끝내지 않는다.

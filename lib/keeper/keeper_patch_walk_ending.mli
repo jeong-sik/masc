@@ -7,14 +7,16 @@ val answer : Keeper_turn_driver.named_run_result -> string option
     unreadable tool use; [None] otherwise. *)
 
 val of_failure : Keeper_turn_driver.patch_walk_failure -> string Patch_walk_laws.walk_end
-(** [Walk_refused] when every candidate the lane reached refused the walk and
-    none was left waiting for a time its provider stated. Running the walk
-    again on the same setup then ends the same way. A refusal is:
+(** [Walk_refused] when every candidate the lane called refused the walk and
+    the lane reports none left waiting for a time its provider stated. A
+    refusal is:
     - native tools that cannot be turned off;
     - a model or a binding that cannot carry the walk's declared lookups;
     - a client that keeps its sessions in the server's home;
-    - an account refusal that was decided. The lane stops at it and tries no
-      later candidate.
+    - an account refusal that was decided. The lane stops at it and calls no
+      later candidate, and does not report one that was waiting behind it, so
+      a walk that ends this way is refused even if such a candidate could have
+      run it later.
 
     [Walk_crashed] for every other failure: one candidate that was busy, rate
     limited, down or still inside a stated wait is enough, whatever the last

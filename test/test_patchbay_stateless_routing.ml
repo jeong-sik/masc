@@ -333,6 +333,88 @@ let test_unread_declaration () =
   Alcotest.check names "a proven absence does not block" ["rev-a";"rev-b"]
     (woken_names (route E.Receipt_absent (quorum_patch 2)))
 
+(* One declared keeper can recover a seat only if it would be
+   eligible. A read failure alone does not imply a possible quorum. *)
+let test_incomplete_quorum () =
+  let group names = roster "reviewers" (List.map (fun x -> x,E.Member_idle) names) in
+  let route ?(hidden=[]) ?(restricted=[]) ?(uncertain=[]) ?(actor="author")
+      ?(group_unread=false) visible n =
+    E.step_trigger ~patches:[quorum_patch ~exclude_actor:true n]
+      ~rosters:[group visible] ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~eval_gate:(fun _ -> E.Gate_opens)
+      ~operator_patch_only:(fun name -> List.mem name restricted || List.mem name uncertain)
+      ~owner_unread:(fun name -> List.mem name uncertain)
+      ~group_unread:(fun _ -> group_unread) ~unread_members:hidden
+      (submitted ~actor "ev-possible") in
+  let retry = function
+    | [E.Withheld_delivery_unread { gap = E.Membership; _ }] -> ()
+    | _ -> Alcotest.fail "a second reading could fill the request" in
+  let short = function
+    | [E.Withheld_quorum_short {available=1; _}] -> ()
+    | _ -> Alcotest.fail "no missing seat could fill the request" in
+  retry (route ~hidden:["b"] ["a"] 2);
+  retry (route ~uncertain:["b"] ["a";"b"] 2);
+  retry (route ~group_unread:true [] 2);
+  retry (route ~actor:"a" ~hidden:["b";"c"] ["a"] 2);
+  short (route ~hidden:["b"] ["a"] 3);
+  short (route ~hidden:["b"] ~actor:"b" ["a"] 2);
+  short (route ~hidden:["b"] ~restricted:["b"] ["a"] 2);
+  short (route ~restricted:["b"] ["a";"b"] 2);
+  Alcotest.check names "recovered quorum" ["a";"b"]
+    (List.sort String.compare (woken_names (route ["a";"b"] 2)))
+
+(* Route the same four identities through every combination of visible,
+   unread and absent declarations. A retry is observable on the cable
+   even when no wake was issued. *)
+let test_roster_evidence () =
+  let rec snapshots = function
+    | [] -> [[]]
+    | (name, standing) :: rest ->
+        let tails = snapshots rest in
+        let evidence = List.concat_map (fun receipt ->
+          [`Present (standing, receipt); `Unread receipt])
+          [E.Receipt_found; E.Receipt_absent; E.Receipt_unread] in
+        List.concat_map (fun reading ->
+          List.map (fun tail -> (name, reading) :: tail) tails) (`Absent :: evidence)
+  in
+  let check snapshot =
+    let present = List.filter_map (function
+      | k, `Present (s, _) -> Some (k,s) | _, (`Unread _ | `Absent) -> None) snapshot in
+    let possible = List.filter_map (function
+      | k, `Unread _ -> Some k | _, (`Present _ | `Absent) -> None) snapshot in
+    let lookup k = match List.assoc k snapshot with
+      | `Present (_, r) | `Unread r -> r
+      | `Absent -> Alcotest.fail "a departed name had its queue read" in
+    let visible = List.map fst present in
+    let held = List.filter (fun k -> lookup k = E.Receipt_found) visible in
+    let contested =
+      List.exists (fun k -> lookup k = E.Receipt_unread) visible
+      || List.exists (fun k -> lookup k <> E.Receipt_absent) possible in
+    fun (required,patch) ->
+      let effects = E.step_trigger ~patches:[patch] ~rosters:[roster "reviewers" present]
+        ~owner_of_subject:(fun ~subject_key:_ -> None)
+        ~eval_gate:(fun _ -> E.Gate_opens)
+        ~unread_members:possible ~prior_delivery:lookup (submitted "ev-roster") in
+      let retry = match effects with [E.Withheld_delivery_unread _] -> true | _ -> false in
+      let chosen = woken_names effects in
+      if List.length visible < required then (
+        Alcotest.check names "no partial quorum" [] chosen;
+        Alcotest.(check bool) "wait only for a possible quorum"
+          (List.length visible + List.length possible >= required) retry)
+      else if List.length held < required && contested then (
+        Alcotest.(check bool) "a new seat would be ambiguous" true retry;
+        Alcotest.check names "every seat waits" [] chosen)
+      else (
+        Alcotest.check names "keep all confirmed seats" (List.take required held)
+          (List.filter (fun k -> lookup k = E.Receipt_found) chosen);
+        Alcotest.(check int) "distinct recipients" required
+          (List.length (List.sort_uniq String.compare chosen));
+        List.iter (fun k ->
+          Alcotest.(check bool) "a known recipient" true (List.mem k visible)) chosen)
+  in
+  let requests = [1,hand_over_patch; 2,quorum_patch 2; 3,quorum_patch 3; 4,quorum_patch 4] in
+  List.iter (fun snapshot -> List.iter (check snapshot) requests) (snapshots reviewers.members)
+
 let gated_cable_patch =
   patch ~id:"gated"
     {|[patch]
@@ -566,6 +648,8 @@ let () =
             "an event routed again names the members that took it" `Quick
             test_an_event_routed_again_names_the_members_that_took_it;
           Alcotest.test_case "group receipt combinations" `Quick test_group_receipts;
+          Alcotest.test_case "only eligible missing members can close the quorum" `Quick test_incomplete_quorum;
+          Alcotest.test_case "replay with incomplete rosters" `Quick test_roster_evidence;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;
           Alcotest.test_case "unread owner before fallback" `Quick test_owner_declaration_on_first_pass;
         ] );

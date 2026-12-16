@@ -538,9 +538,10 @@ End BoardWalk.
     queue and older evidence belong to the same event and recipient.
     There is no lock across the group. Each intake must recheck that
     particular recipient before inserting or committing a fork. *)
-From Coq Require Import Permutation.
+From Coq Require Import Permutation PeanoNat.
 From MascPatchbayLoop Require PatchbayLoopLaws.
 Module PatchDelivery.
+Module Source := PatchbayLoopLaws.Source.
 Module L := PatchbayLoopLaws.Recipients.
 Module U := Q.Admission.
 Import Q.Handoff.
@@ -635,6 +636,77 @@ Proof.
     + right. assert (Fresh : missing k) by (apply Absent; reflexivity).
       split; [assumption|]. destruct Fresh as [w Facts]. exists w. now apply U.fresh_iff.
     + contradiction.
+Qed.
+
+(** [allocate] adds information about omitted identities to the
+    visible-roster decision. If any fresh seat is issued, every
+    omitted candidate must have positive absence evidence too. *)
+Theorem allocated_iff required names possible rank chosen :
+  L.allocate equal prior required names possible rank = L.Assigned chosen <->
+  required <= length names /\
+  L.assign equal prior required names rank = Some chosen /\
+  (forall x, In x chosen -> missing x -> forall k, In k possible -> missing k).
+Proof.
+  rewrite L.assigned_iff.
+  assert (Absent : forall k, prior k = L.Receipt_absent <-> missing k).
+  { intro k. exact (proj1 (proj2 (observed k))). }
+  split.
+  - intros [Fits [Gave Safe]]. repeat split; try assumption.
+    intros x Selected Fresh k Hidden. rewrite <- (Absent k).
+    rewrite <- (Absent x) in Fresh.
+    assert (Contra : prior k <> L.Receipt_absent -> False).
+    { intro Maybe.
+      assert (L.replaces prior possible chosen = true).
+      { rewrite (L.replacement_iff equal prior). split; [exists x|exists k]; split; assumption. }
+      congruence. }
+    destruct (prior k); intuition discriminate.
+  - intros [Fits [Gave Safe]]. repeat split; try assumption.
+    destruct (L.replaces prior possible chosen) eqn:Replace; try reflexivity.
+    rewrite (L.replacement_iff equal prior) in Replace.
+    destruct Replace as [[x [Selected Fresh]] [k [Hidden Could]]].
+    exfalso. apply Could. rewrite Absent. apply (Safe x Selected); [rewrite <- Absent|]; assumption.
+Qed.
+
+(** The adapter records a retryable report for either kind of gap.
+    Prefix and suffix consist of all other effects of the same pass. *)
+Definition waiting {Detail : Type} (detail : L.gap -> Detail)
+    (decision : L.allocation K) :=
+  match decision with
+  | L.Wait why => [Source.Retry (detail why)]
+  | L.Insufficient | L.Assigned _ => []
+  end.
+
+Theorem omitted_holder {Detail : Type} (detail : L.gap -> Detail)
+    rule stopping pre post required names possible rank chosen x k :
+  required <= length names ->
+  L.assign equal prior required names rank = Some chosen ->
+  In x chosen -> missing x ->
+  In k possible -> known k \/ uncertain k ->
+  let plan := L.allocate equal prior required names possible rank in
+  plan = L.Wait L.Delivery_history /\
+  Source.run rule stopping (pre ++ waiting detail plan ++ post) <> Source.Advance.
+Proof.
+  intros Enough Assigned Fresh Missing Hidden Could.
+  assert (Replace : L.replaces prior possible chosen = true).
+  { rewrite (L.replacement_iff equal prior). split.
+    - exists x. split; [assumption|]. now apply (proj1 (proj2 (observed x))).
+    - exists k. split; [assumption|].
+      destruct (observed k) as [Seen [_ Unread]].
+      rewrite <- Seen, <- Unread in Could. intuition congruence. }
+  unfold L.allocate. apply Nat.leb_le in Enough.
+  rewrite Enough, Assigned, Replace. split; [reflexivity|].
+  apply Source.preserves_retry.
+Qed.
+
+Theorem omitted_seats {Detail : Type} (detail : L.gap -> Detail)
+    rule stopping pre post required names possible rank :
+  length names < required <= length names + length possible ->
+  Source.run rule stopping
+    (pre ++ waiting detail (L.allocate equal prior required names possible rank) ++ post)
+  <> Source.Advance.
+Proof.
+  intro Fits. rewrite (proj2 (L.recoverable_iff equal prior required names possible rank) Fits).
+  apply Source.preserves_retry.
 Qed.
 End Members.
 

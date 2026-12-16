@@ -12,17 +12,14 @@
       rows only from patches that declare [operator_authority = true]
       ({!Runtime_account_access.engine_keeper_admission} names it). While
       whose Keeper it is cannot be read, every Keeper is so restricted, and
-      the line says the owner was not read.
+      the line says the owner was not read. A kept source retries.
     - [Withheld_delivery_unread] -> the group cannot fill its open
-      seats safely. Record a retryable refusal for this cable and
-      leave a kept source with its producer.
+      seats safely. A kept source can retry. An incomplete roster records
+      [Group_members_unread]. An uncertain prior delivery records a refusal.
     - [Withheld_goal_links_unread] -> nothing is delivered. The cable asks
       for a Goal pointer and the Goal links of the event's Task were not
       read.
-    - [Withheld_no_member] -> nothing is delivered. The cable goes into a
-      group nobody was found in. When the groups directory, the group's file
-      or the declaration of a Keeper the engine admits did not load, the line
-      says the members were not read: the group is not known to have none.
+    - [Withheld_no_member] -> the group has no member to take this row.
     - [Withheld_loop] -> nothing is delivered. The event is a turn's end or a
       group falling idle, and the wake, the add-on action or the add-on's new
       reading would start work whose end leads back to that turn with nobody
@@ -36,7 +33,7 @@
       action, [addon:<run_id>/<installation_id>.out.action_completed:<action_id>]
       is published as a routing pass of its own.
 
-    Each of these six adds one line to the passage record
+    Each effect adds one line to the passage record
     ({!Patchbay_passage_store}) for each cable it came from: whom the event
     was for and what became of the delivery. A line that cannot be written is
     logged and the delivery stands.
@@ -116,16 +113,18 @@ val emit_trigger :
 
     A cable into a group's [dispatch_one] or [quorum] jack hands the event
     first to a member that already took it: one whose queue holds the row or
-    one of whose turns took it. An event routed again therefore reaches the
-    member it reached before, whatever the members' standing has become.
+    one of whose turns took it. With the same eligible membership, a
+    change of standing alone cannot redirect a held seat. During a partial
+    roster read a new seat requires confirmed absence for every omitted
+    candidate. A source can retry a shortage that a new reading could fill.
 
     A Keeper's queue that does not take the event leaves a [Refused] line in
     the passage record. For {!emit_trigger} (events with no kept source), the
     event is not sent again. For kept sources ({!emit_kept},
     {!offer_webhook_sources}, {!recover_sources}), a retryable Keeper delivery
     failure (queue storage or reaction-ledger read error, unreadable Keeper
-    identity check, or webhook body grant write error) leaves the source row
-    pending for the next pass; a settled refusal (a Keeper whose shutdown
+    identity, uncertain group assignment or webhook body grant write error)
+    leaves the source row pending. A settled refusal (a Keeper whose shutdown
     holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
     webhook recipient, or an Add-on refresh, Add-on act, or Fusion
     deliberation refusal) leaves a line in the passage record and passes so
@@ -160,7 +159,8 @@ val emit_kept :
 
     [Error (`Receiver_refused detail)] when a Keeper delivery failed with a
     retryable error (queue storage or ledger read failure, unreadable identity
-    check, or webhook body grant write failure): the receivers the pass
+    check, uncertain group assignment or webhook body grant write failure).
+    The receivers the pass
     reached hold the event, and the producer leaves its place where it is for
     its next pass.
 

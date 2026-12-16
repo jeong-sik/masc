@@ -23,4 +23,5 @@ Extraction "patchbay_loop_laws.ml"
   reached_from
   hold
   Recipients.allowed
-  Recipients.targets Recipients.assign.
+  Recipients.targets Recipients.assign Recipients.allocate
+  Source.combine Source.after.

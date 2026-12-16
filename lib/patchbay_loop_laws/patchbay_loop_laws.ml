@@ -26,6 +26,14 @@ let flat_map f =
   | x :: t -> app (f x) (flat_map0 t)
   in flat_map0
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let filter f =
@@ -413,10 +421,10 @@ module Recipients =
     | [] -> ([], false)
     | x :: rest ->
       let fact = lookup x in
-      let (owners, gap) = survey0 rest in
+      let (owners, gap0) = survey0 rest in
       (match fact with
-       | Receipt_found -> ((x :: owners), gap)
-       | Receipt_absent -> (owners, gap)
+       | Receipt_found -> ((x :: owners), gap0)
+       | Receipt_absent -> (owners, gap0)
        | Receipt_unread -> (owners, true))
     in survey0
 
@@ -431,10 +439,10 @@ module Recipients =
       'a1 list) -> 'a1 list option **)
 
   let assign equal lookup required names rank =
-    let (owners, gap) = survey lookup names in
+    let (owners, gap0) = survey lookup names in
     if (<=) required (Stdlib.List.length owners)
     then Some (firstn required owners)
-    else if gap
+    else if gap0
          then None
          else Some
                 (app owners
@@ -442,4 +450,89 @@ module Recipients =
                     ((fun a b -> if a <= b then 0 else a - b) required
                       (Stdlib.List.length owners))
                     (remaining equal owners (rank ()))))
+
+  type gap =
+  | Delivery_history
+  | Membership
+
+  type 'a allocation =
+  | Assigned of 'a list
+  | Insufficient
+  | Wait of gap
+
+  (** val absent : ('a1 -> receipt) -> 'a1 -> bool **)
+
+  let absent lookup x =
+    match lookup x with
+    | Receipt_found -> false
+    | Receipt_absent -> true
+    | Receipt_unread -> false
+
+  (** val replaces : ('a1 -> receipt) -> 'a1 list -> 'a1 list -> bool **)
+
+  let replaces lookup possible chosen =
+    match possible with
+    | [] -> false
+    | _ :: _ ->
+      (&&) (existsb (absent lookup) chosen)
+        (existsb (fun x -> negb (absent lookup x)) possible)
+
+  (** val allocate :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> 'a1 list
+      -> (unit -> 'a1 list) -> 'a1 allocation **)
+
+  let allocate equal lookup required names possible rank =
+    if (<=) required (Stdlib.List.length names)
+    then (match assign equal lookup required names rank with
+          | Some chosen ->
+            if replaces lookup possible chosen
+            then Wait Delivery_history
+            else Assigned chosen
+          | None -> Wait Delivery_history)
+    else if (<=)
+              ((fun a b -> if a <= b then 0 else a - b) required
+                (Stdlib.List.length names)) (Stdlib.List.length possible)
+         then Wait Membership
+         else Insufficient
+ end
+
+module Source =
+ struct
+  type policy =
+  | Keep_every_refusal
+  | Keep_retryable
+
+  type 'a report =
+  | Clear
+  | Retry of 'a
+  | Final of 'a
+
+  type 'a decision =
+  | Advance
+  | Keep of 'a
+  | Stopping of 'a
+
+  (** val combine : 'a1 report -> 'a1 report -> 'a1 report **)
+
+  let combine prior next =
+    match prior with
+    | Clear -> next
+    | Retry _ -> prior
+    | Final _ ->
+      (match next with
+       | Clear -> prior
+       | Retry _ -> next
+       | Final _ -> prior)
+
+  (** val after : policy -> (unit -> bool) -> 'a1 report -> 'a1 decision **)
+
+  let after rule stopping = function
+  | Clear -> Advance
+  | Retry why -> if stopping () then Stopping why else Keep why
+  | Final why ->
+    if stopping ()
+    then Stopping why
+    else (match rule with
+          | Keep_every_refusal -> Keep why
+          | Keep_retryable -> Advance)
  end

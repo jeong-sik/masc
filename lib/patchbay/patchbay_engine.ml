@@ -29,6 +29,8 @@ type loop_delivery =
     }
   | Loop_refresh of { run_id : string; installation_id : string }
 
+type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership
+
 type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
   | Receipt_found
   | Receipt_absent
@@ -86,6 +88,7 @@ type dispatched_effect =
       envelope : Patchbay_signal.trigger_envelope;
     }
   | Withheld_delivery_unread of {
+      gap : delivery_gap;
       patch_id : string;
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
@@ -385,9 +388,9 @@ let ranked_members ~event_id members () =
       | Member_stopped -> true
       | Member_idle | Member_busy -> false)
 
-let recipients ~event_id ~prior_delivery ~required members =
+let recipients ~event_id ~prior_delivery ~required ~possible members =
   let names = List.map fst members |> List.sort String.compare in
-  Patchbay_loop_laws.Recipients.assign String.equal prior_delivery required names
+  Patchbay_loop_laws.Recipients.allocate String.equal prior_delivery required names possible
     (ranked_members ~event_id members)
 
 (* One request per event through one cable. A producer that emits the same
@@ -409,6 +412,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(operator_patch_only = fun (_ : string) -> false)
     ?(prior_delivery = fun (_ : string) -> Receipt_absent)
     ?(unread_members = [])
+    ?(owner_unread = fun (_ : string) -> false)
+    ?(group_unread = fun (_ : Patchbay_first_class.slug) -> false)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
   let can_wake (patch : Patchbay_toml.patch_doc) name =
@@ -544,93 +549,77 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
           eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
             withheld
         in
-        let retry () =
-          [ Withheld_delivery_unread
-              { patch_id = patch.id; cable_id = cable.id;
-                ends = Patchbay_signal.ends_of_cable cable; envelope = env } ]
-        in
-        (* A declaration that failed to load is not a departure. It cannot
-           receive this pass, but may still hold the event. Only a new seat
-           needs this check. Known recipients can keep their seats. *)
-        let incomplete =
-          unread_members <> []
-          && List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
+        let retry gap =
+          Withheld_delivery_unread
+            { patch_id = patch.id; cable_id = cable.id; gap;
+              ends = Patchbay_signal.ends_of_cable cable; envelope = env }
         in
         let excluded name = cable.exclude_actor && env.actor = Some name in
-        let missing_holder = lazy (
-          incomplete && List.exists (fun name ->
-              not (excluded name)
-              && can_wake patch name
-              && match prior_delivery name with
-                 | Receipt_found | Receipt_unread -> true
-                 | Receipt_absent -> false)
-            unread_members)
+        (* Only an existing group can acquire a member on a second
+           reading. Never count an excluded actor or a known restriction
+           as a possible seat. A restricted member can still be the
+           subject's owner, which rules out a fallback. *)
+        let undeclared =
+          if unread_members <> []
+             && List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
+          then List.filter (fun name -> not (excluded name)) unread_members
+          else []
         in
-        let hand_to_group required =
-          match recipients ~event_id:env.event_id ~prior_delivery ~required eligible with
-          | Some names when incomplete
-                            && List.exists (fun name -> prior_delivery name = Receipt_absent) names
-                            && Lazy.force missing_holder -> retry ()
-          | Some names -> List.map wake_for names
-          | None -> retry ()
+        let possible =
+          let unknown = List.filter (fun name -> can_wake patch name || owner_unread name)
+              undeclared in
+          List.fold_left (fun names (name, _) ->
+              if owner_unread name then name :: names else names)
+            unknown withheld_eligible
+        in
+        let hand_to_group required shortage =
+          match recipients ~event_id:env.event_id ~prior_delivery ~required
+                  ~possible eligible with
+          | Assigned names -> List.map wake_for names
+          | Wait gap -> [retry gap]
+          | Insufficient -> shortage ()
         in
         let hand_to_one () =
-          match eligible with
-          | _ :: _ -> hand_to_group 1
-          | [] when Lazy.force missing_holder -> retry ()
-          | [] ->
-            (* A refusal may name a restricted member but cannot send
-               it work or wait for its queue to become readable. *)
-            (match ranked_members ~event_id:env.event_id withheld_eligible () with
-             | name :: _ -> [withheld_from name]
-             | [] -> (match members with [] -> [no_member] | _ :: _ -> []))
+          hand_to_group 1 (fun () ->
+            match ranked_members ~event_id:env.event_id withheld_eligible () with
+            | name :: _ -> [withheld_from name]
+            | [] -> (match members with [] -> [no_member] | _ :: _ -> []))
         in
         let is_named owner (member, (_ : member_status)) =
           String.equal member owner
         in
-        match cable.to_jack.port with
+        if group_unread gid then [retry Membership]
+        else match cable.to_jack.port with
         | Patchbay_first_class.In_group_dispatch_one -> hand_to_one ()
         | Patchbay_first_class.In_group_route_owner -> (
             match owner_of_subject ~subject_key:env.subject_key with
             | Some owner when List.exists (is_named owner) eligible ->
                 [ wake_for owner ]
             | Some owner when List.exists (is_named owner) withheld_eligible ->
-                (* The event is the owner's. The owner takes no row from this
-                   patch, and no other member is told in its place. *)
                 [ withheld_from owner ]
-            | Some owner when incomplete && not (excluded owner) && List.mem owner unread_members ->
-                (* If this is the first attempt, guessing a fallback would
-                   deliver twice once the owner's declaration loads. *)
-                retry ()
+            | Some owner when List.mem owner undeclared ->
+                [ retry Membership ]
             | Some _ | None -> hand_to_one ())
-        | Patchbay_first_class.In_group_broadcast -> (
-            match members with
-            | [] -> [ no_member ]
-            | _ :: _ ->
-                List.map (fun (keeper_name, _) -> wake_for keeper_name) eligible
-                @ List.map
-                    (fun (keeper_name, _) -> withheld_from keeper_name)
-                    withheld_eligible)
-        | Patchbay_first_class.In_group_quorum required
-          when List.length eligible < required && Lazy.force missing_holder -> retry ()
-        | Patchbay_first_class.In_group_quorum required -> (
-            match members with
-            | [] -> [ no_member ]
-            | _ :: _ ->
-                let available = List.length eligible in
-                if available < required then
-                  [
-                    Withheld_quorum_short
-                      {
-                        patch_id = patch.id;
-                        cable_id = cable.id;
-                        ends = Patchbay_signal.ends_of_cable cable;
-                        required;
-                        available;
-                        envelope = env;
-                      };
-                  ]
-                else hand_to_group required)
+        | Patchbay_first_class.In_group_broadcast ->
+            let rest =
+              if List.exists (fun name -> can_wake patch name || owner_unread name) undeclared
+              then [retry Membership] else []
+            in
+            (match members, rest with
+             | [], [] -> [ no_member ]
+             | _ ->
+               List.map (fun (keeper_name, _) -> wake_for keeper_name) eligible
+               @ List.map (fun (keeper_name, _) -> withheld_from keeper_name) withheld_eligible
+               @ rest)
+        | Patchbay_first_class.In_group_quorum required ->
+            hand_to_group required (fun () ->
+              match members with
+              | [] -> [no_member]
+              | _ :: _ ->
+                [ Withheld_quorum_short
+                    { patch_id = patch.id; cable_id = cable.id;
+                      ends = Patchbay_signal.ends_of_cable cable;
+                      required; available = List.length eligible; envelope = env } ])
         | Patchbay_first_class.In_keeper_inbox
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _

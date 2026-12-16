@@ -9,6 +9,8 @@ module Nat :
 
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val firstn : int -> 'a1 list -> 'a1 list
@@ -124,4 +126,42 @@ module Recipients :
   val assign :
     ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> (unit ->
     'a1 list) -> 'a1 list option
+
+  type gap =
+  | Delivery_history
+  | Membership
+
+  type 'a allocation =
+  | Assigned of 'a list
+  | Insufficient
+  | Wait of gap
+
+  val absent : ('a1 -> receipt) -> 'a1 -> bool
+
+  val replaces : ('a1 -> receipt) -> 'a1 list -> 'a1 list -> bool
+
+  val allocate :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> 'a1 list
+    -> (unit -> 'a1 list) -> 'a1 allocation
+ end
+
+module Source :
+ sig
+  type policy =
+  | Keep_every_refusal
+  | Keep_retryable
+
+  type 'a report =
+  | Clear
+  | Retry of 'a
+  | Final of 'a
+
+  type 'a decision =
+  | Advance
+  | Keep of 'a
+  | Stopping of 'a
+
+  val combine : 'a1 report -> 'a1 report -> 'a1 report
+
+  val after : policy -> (unit -> bool) -> 'a1 report -> 'a1 decision
  end

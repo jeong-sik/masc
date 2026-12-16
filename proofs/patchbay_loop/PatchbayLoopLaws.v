@@ -814,4 +814,162 @@ Proof.
       assert (false = true) by (apply U; exists x; auto). discriminate.
 Qed.
 End Seats.
+
+(** [possible] names the additional recipients whose declarations or
+    admission could not be determined. They have already passed the
+    exclusions that are known. No such recipient can take a new seat. *)
+Inductive gap := Delivery_history | Membership.
+Inductive allocation (A : Type) :=
+| Assigned (chosen : list A) | Insufficient | Wait (reason : gap).
+Arguments Assigned {A} _.
+Arguments Insufficient {A}.
+Arguments Wait {A} _.
+
+Section Roster.
+Context {A : Type} (equal : A -> A -> bool) (lookup : A -> receipt).
+Definition absent (x : A) :=
+  match lookup x with Receipt_absent => true | Receipt_found | Receipt_unread => false end.
+Definition replaces (possible chosen : list A) :=
+  match possible with
+  | [] => false
+  | _ :: _ => existsb absent chosen && existsb (fun x => negb (absent x)) possible
+  end.
+
+(** [required - length names] avoids adding two list lengths on the host.
+    A provable shortage cannot become serviceable on rereading the same
+    roster. When enough visible members exist the normal receipt decision
+    still runs. Never replace a possible holder with a fresh delivery. *)
+Definition allocate required names possible rank :=
+  if Nat.leb required (length names) then
+    match assign equal lookup required names rank with
+    | None => Wait Delivery_history
+    | Some chosen =>
+        if replaces possible chosen then Wait Delivery_history else Assigned chosen
+    end
+  else if Nat.leb (required - length names) (length possible)
+       then Wait Membership else Insufficient.
+
+Theorem replacement_iff possible chosen :
+  replaces possible chosen = true <->
+  (exists k, In k chosen /\ lookup k = Receipt_absent) /\
+  (exists k, In k possible /\ lookup k <> Receipt_absent).
+Proof.
+  assert (Fresh : forall k, absent k = true <-> lookup k = Receipt_absent).
+  { intro k. unfold absent. destruct (lookup k); intuition discriminate. }
+  assert (Possible : forall k, negb (absent k) = true <-> lookup k <> Receipt_absent).
+  { intro k. unfold absent. destruct (lookup k); simpl; intuition discriminate. }
+  destruct possible as [|x xs].
+  - split; [discriminate|intros [_ [k [[] _]]]].
+  - unfold replaces. rewrite andb_true_iff, !existsb_exists.
+    setoid_rewrite Fresh. setoid_rewrite Possible. reflexivity.
+Qed.
+
+Theorem insufficient_iff required names possible rank :
+  allocate required names possible rank = Insufficient <->
+  length names + length possible < required.
+Proof.
+  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  - split; [|lia]. destruct (assign _ _ _ _ _) as [chosen|]; [destruct (replaces _ chosen)|]; discriminate.
+  - destruct (Nat.leb_spec0 (required - length names) (length possible)); intuition (try discriminate; lia).
+Qed.
+
+Theorem recoverable_iff required names possible rank :
+  allocate required names possible rank = Wait Membership <->
+  length names < required <= length names + length possible.
+Proof.
+  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  - split; [|lia]. destruct (assign _ _ _ _ _) as [chosen|]; [destruct (replaces _ chosen)|]; discriminate.
+  - destruct (Nat.leb_spec0 (required - length names) (length possible)); intuition (try discriminate; lia).
+Qed.
+
+Theorem assigned_iff required names possible rank chosen :
+  allocate required names possible rank = Assigned chosen <->
+  required <= length names /\
+  assign equal lookup required names rank = Some chosen /\
+  replaces possible chosen = false.
+Proof.
+  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  - destruct (assign _ _ _ _ _) as [picked|]; [|intuition discriminate].
+    destruct (replaces possible picked) eqn:Guard; split; try discriminate;
+      intros; intuition congruence.
+  - destruct (_ <=? _); split; [discriminate|lia|discriminate|lia].
+Qed.
+End Roster.
 End Recipients.
+
+(** A producer retains one submission across an entire pass. Keep
+    the first retryable failure, or the first settled refusal when
+    there was no retryable failure. A settled refusal can block a
+    single-recipient source or a shutdown, not a running ordered feed. *)
+Module Source.
+Inductive policy := Keep_every_refusal | Keep_retryable.
+Inductive report (A : Type) := Clear | Retry (why : A) | Final (why : A).
+Arguments Clear {A}.
+Arguments Retry {A} _.
+Arguments Final {A} _.
+Inductive decision (A : Type) := Advance | Keep (why : A) | Stopping (why : A).
+Arguments Advance {A}.
+Arguments Keep {A} _.
+Arguments Stopping {A} _.
+Section Pass.
+Context {A : Type}.
+
+Definition combine (prior next : report A) :=
+  match prior, next with
+  | Clear, _ | Final _, Retry _ => next
+  | Final _, (Clear | Final _) | Retry _, _ => prior
+  end.
+
+Definition after (rule : policy) (stopping : unit -> bool) (result : report A) :=
+  match result with
+  | Clear => Advance
+  | Retry why => if stopping tt then Stopping why else Keep why
+  | Final why =>
+      if stopping tt then Stopping why
+      else match rule with Keep_every_refusal => Keep why | Keep_retryable => Advance end
+  end.
+
+Definition run rule stopping reports :=
+  after rule stopping (fold_left combine reports Clear).
+
+Theorem retry_sticks why rest :
+  fold_left combine rest (Retry why) = Retry why.
+Proof. induction rest; simpl; auto. Qed.
+
+Theorem preserves_retry pre post why rule stopping :
+  run rule stopping (pre ++ Retry why :: post) <> Advance.
+Proof.
+  unfold run. rewrite fold_left_app. destruct (fold_left combine pre Clear);
+    cbn [fold_left combine]; rewrite retry_sticks; simpl;
+    destruct (stopping tt); discriminate.
+Qed.
+
+Theorem first_retry pre post why rule stopping :
+  (forall w, ~ In (Retry w) pre) ->
+  run rule stopping (pre ++ Retry why :: post) =
+    if stopping tt then Stopping why else Keep why.
+Proof.
+  intro NoneBefore.
+  assert (H : forall (start : report A), (forall w, start <> Retry w) ->
+            forall w, fold_left combine pre start <> Retry w).
+  { induction pre as [|x xs IH]; intros start Fresh w.
+    - apply Fresh.
+    - simpl. apply IH.
+      + intros v Found. apply (NoneBefore v). now right.
+      + intros v. specialize (Fresh v). specialize (NoneBefore v).
+        destruct start,x; simpl in *; intuition congruence. }
+  unfold run. rewrite fold_left_app.
+  specialize (H Clear ltac:(intros; discriminate)).
+  destruct (fold_left combine pre Clear) as [|w|w]; [|contradiction (H w eq_refl)|];
+    cbn [fold_left combine]; rewrite retry_sticks; reflexivity.
+Qed.
+
+Theorem final_iff why rule stopping :
+  after rule stopping (Final why) = Advance <->
+  rule = Keep_retryable /\ stopping tt = false.
+Proof. unfold after. destruct (stopping tt), rule; intuition discriminate. Qed.
+
+Theorem empty rule stopping : run rule stopping [] = Advance.
+Proof. reflexivity. Qed.
+End Pass.
+End Source.

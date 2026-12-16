@@ -436,3 +436,37 @@ let can_recheck = function
 | Interrupted -> false
 | Recovered -> true
 | Parked -> false
+
+(** val certified :
+    ('a2 -> bool) -> scope -> ('a1, 'a2, 'a3) phase -> bool **)
+
+let certified verified mode s =
+  match mode with
+  | Private ->
+    (match settled s with
+     | Some o ->
+       (match o with
+        | Proposed _ -> true
+        | Applied (_, _) -> false
+        | Failed _ -> false
+        | Cancelled -> false
+        | Uncertain (_, _) -> false)
+     | None -> false)
+  | Scoped ->
+    (match settled s with
+     | Some o ->
+       (match o with
+        | Proposed _ -> false
+        | Applied (_, r) -> verified r
+        | Failed _ -> false
+        | Cancelled -> false
+        | Uncertain (_, _) -> false)
+     | None -> false)
+
+(** val recallable :
+    ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> ('a2 -> bool) -> scope ->
+    'a4 -> 'a4 -> 'a5 -> 'a5 -> ('a1, 'a2, 'a3) phase -> bool **)
+
+let recallable same earlier verified mode target origin position prior s =
+  (&&) ((&&) (same target origin) (earlier prior position))
+    (certified verified mode s)

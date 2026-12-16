@@ -87,3 +87,9 @@ Print Assumptions Composition.Handoff.late_confirmation.
 Print Assumptions Composition.Handoff.replacement_iff.
 Print Assumptions Composition.Handoff.replacement_history.
 Print Assumptions Composition.Handoff.replacement_preserves_answer.
+Print Assumptions recall_exact.
+Print Assumptions recall_scoped.
+Print Assumptions recall_private.
+Print Assumptions foreign_result_hidden.
+Print Assumptions no_future_context.
+Print Assumptions acknowledgement_preserves_context.

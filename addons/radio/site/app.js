@@ -1116,7 +1116,7 @@
     return Promise.race([fetchJson(`/on-air${qs ? "?" + qs : ""}`, read.ctrl.signal), deadline]);
   }
 
-  async function readOnAir({ scheduled = false, cue = false } = {}) {
+  async function readOnAir({ scheduled = false, cue = false, segmentCue = false } = {}) {
     if (pageSuspended) return;
     // A poll can overtake a stalled read. Starting another timer tick
     // cannot cancel both answers on a link slower than the poll interval.
@@ -1128,7 +1128,7 @@
     }
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
-    const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot };
+    const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot, segmentCue };
     onAirReads.add(read);
     let fetching = true;
     try {
@@ -1195,7 +1195,8 @@
       }
     } finally {
       window.clearTimeout(read.timer);
-      if (onAirReads.delete(read) && sseAirPending) {
+      const stillWaiting = read.finishedVoiceId && read.finishedVoiceId === latestSnapshot?.data.playing?.id;
+      if (onAirReads.delete(read) && (sseAirPending || stillWaiting)) {
         sseAirPending = false;
         refreshOnAir({ scheduled: true, cue: true });
       }
@@ -1719,6 +1720,14 @@
         $("up-next-wrap").hidden = true;
         renderStage(null);
         updateProgress();
+      } else if (event?.finishedVoiceId && event.finishedVoiceId === latestSnapshot?.data.playing?.id) {
+        // The station has already cut. Let its read deliver the next line
+        // even if the previous recording finishes late on this device.
+        const cut = [...onAirReads].find(r => r.segmentCue && r.snapshot === latestSnapshot);
+        if (cut) {
+          cut.finishedVoiceId = event.finishedVoiceId;
+          return;
+        }
       }
       return refreshOnAir();
     });

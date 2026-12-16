@@ -1289,6 +1289,22 @@ test("tuned listeners hear a quiet first word and finish a short intro before jo
   assert.deepEqual(audio.plays, [5, 2.1]);
 });
 
+test("natural speech completion names the exact local voice or announcement", async () => {
+  for (const kind of ["voice", "spot"]) {
+    const { radio, starts, decodes, advance } = receiver();
+    const finished = [];
+    radio.setOnTrackEnded(event => finished.push(event?.finishedVoiceId));
+    radio.sync(station(9, null));
+    radio.sync(station(10, { ...voice(4, 0), id: "outgoing", kind }));
+    await flush();
+    decodes.shift()(speech(4));
+    await flush();
+    advance(4);
+    starts[0].source.onended();
+    assert.deepEqual(finished, ["outgoing"]);
+  }
+});
+
 test("a voice already being decoded hands off to another voice, and then to idle", async () => {
   const { radio, decodes, starts, advance } = receiver();
   radio.sync(station(9, null));

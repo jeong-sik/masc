@@ -132,6 +132,10 @@ val readable : int -> int -> bool
 
 val fits : request -> request -> which -> int -> int -> bool
 
+val missing_offer :
+  (bool -> bool -> int -> int -> bool -> bool) -> request -> request -> int
+  -> int -> bool -> bool
+
 val fill :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a3) -> 'a3 -> ('a1, 'a2) facts -> ('a1 ->
   'a3 option) -> 'a1 -> 'a1 * 'a3

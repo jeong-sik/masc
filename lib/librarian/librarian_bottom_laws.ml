@@ -367,6 +367,21 @@ let fits r s shown u h =
     (consistent (request_kind r) (request_kind s) shown
       ((&&) ((=) u (Stdlib.Int.succ 0)) ((=) h (Stdlib.Int.succ 0))))
 
+(** val missing_offer :
+    (bool -> bool -> int -> int -> bool -> bool) -> request -> request -> int
+    -> int -> bool -> bool **)
+
+let missing_offer accept issued reported units items whole =
+  let limit =
+    match issued with
+    | Unbounded -> issued
+    | Unit_limit _ -> issued
+    | Item_limit _ -> issued
+    | Item_alone -> Item_limit (Stdlib.Int.succ 0)
+  in
+  accept (same_request issued reported) (within limit units items) units
+    items whole
+
 (** val fill :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a3) -> 'a3 -> ('a1, 'a2) facts -> ('a1
     -> 'a3 option) -> 'a1 -> 'a1 * 'a3 **)

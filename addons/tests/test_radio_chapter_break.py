@@ -373,14 +373,18 @@ class PlayoutHistoryTest(unittest.TestCase):
             return store.enqueue_segment(channel=channel, kind=SPOT, duration=10, speaker="station", title="x",
                                          audio_file="x.mp3", now=now)["id"]
 
-        early, piece, other = admit(), admit(), admit("lounge")
+        early, piece, other, last = admit(), admit(), admit("lounge"), admit()
         present(store.start_segment(piece, now))
         store.finish_segment(piece, now=now + 10)
         self.assertEqual(store.aired_after("main", piece), ())
         present(store.start_segment(other, now + 10))
         # Admitted before the piece, aired after it, on a clock set back a minute.
         store.record_station_play(present(store.start_segment(early, now - 60)), "ad", None, None)
-        self.assertEqual(store.aired_after("main", piece), (AiredSegment(SPOT, "station", now - 50, "ad", "transition"),))
+        store.finish_segment(early, now=now - 50)
+        present(store.start_segment(last, now - 90))
+        self.assertEqual(store.aired_after("main", piece), (
+            AiredSegment(SPOT, "station", now - 50, "ad", "transition"), AiredSegment(SPOT, "station", now - 80, None, None),
+        ))
 
     def test_an_earlier_database_gains_the_purpose_and_keeps_its_signals_as_transitions(self):
         store = RadioStore(self.root)

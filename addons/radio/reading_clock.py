@@ -200,9 +200,11 @@ def chapter_end(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
     `bodies` holds the latest body plays, newest first, and `latest` the latest
     play of any role. A preface after the piece already opened the next unit.
     """
-    if not bodies or latest is None or latest.segment_id != bodies[0].segment_id or not body_read(bodies[0], bodies[1] if len(bodies) > 1 else None):
+    if not bodies or latest is None:
         return None
-    last = bodies[0]
+    last, older = bodies[0], (bodies[1] if len(bodies) > 1 else None)
+    if latest.segment_id != last.segment_id or not body_read(last, older):
+        return None
     book = next((b for b in books if b.id == last.book_id), None)
     if book is None or edition(book) != last.edition or not ends_chapter(book, last.position):
         return None

@@ -130,6 +130,13 @@ async def response(worker, raw, name, version, *, limit=None):
                         and result.get("isError") is False
                         and (tool == "lane_call" or result["structuredContent"]["status"] == "confirmed")):
                     result = _read_page(envelope, result, args, operator=tool == "lane_operator", limit=limit)
+                elif (limit is not None and tool == "lane_call" and isinstance(args, dict)
+                      and args.get("tool") == "radio_newsroom" and result.get("isError") is False
+                      and isinstance(page := result.get("structuredContent"), dict)
+                      and "my_reserve_request" in page and len(frame_bytes({**envelope, "result": result})) > limit):
+                    # Keep the original read intact if the optional link alone
+                    # would push a newsroom page over the negotiated frame limit.
+                    result = {**result, **tool_result({k: v for k, v in page.items() if k != "my_reserve_request"})}
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
         return {**envelope, "result": result}

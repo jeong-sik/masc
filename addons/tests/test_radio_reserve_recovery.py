@@ -1,8 +1,12 @@
 """An explicit operator handoff after the curator's Patchbay delivery."""
+import asyncio
 import json
 from unittest.mock import patch
 
 from test_radio_reserve_desk import DeskStation
+import radio_mcp
+from editorial import brief
+from patchbay_signal import event_id
 from models import PlaybackMode, RequestStatus
 from worker import deliver_signal
 
@@ -164,6 +168,112 @@ class RequestRecovery(DeskStation):
         await self.reissue(self.signals()[0]["id"], refused=True)
         self.assertEqual(self.store.count_pending_requests("main"), 1)
         self.assertEqual(len(self.signals()), 1)
+
+    async def test_newer_newsroom_work_does_not_hide_the_current_music_request(self):
+        args = await self.ask()
+        # A different newsroom event can be the most recent one on this wire.
+        brief(self.air, "main", "curator", "calendar_review", "calendar", self.now)
+        latest = self.store.db.execute("SELECT * FROM signals ORDER BY rowid DESC LIMIT 1").fetchone()
+        self.assertEqual(latest["binding"], "desk-curator")
+        self.store.mark_signal_delivered(latest["id"], event_id("radio", latest["binding"], latest["id"]), self.now)
+        await self.restart()
+        await self.prepare()
+        _, start, next_show = self.member.current_show(self.now, self.config.station.tz())
+        current = dict(channel="main", action="brief", slot_start=int(start))
+        before = self.store.db.total_changes
+        report = await self.call("curator", "radio_newsroom", **current)
+        listing = await self.call("curator", "radio_newsroom", action="list", channel="main")
+        request = report["my_reserve_request"]
+        self.assertEqual(request, listing["my_reserve_request"])
+        self.assertEqual(listing["count"], len(listing["items"]))
+        self.assertEqual(request["host"], "host-a")
+        self.assertEqual(request["reason"], "reserve_needed")
+        options = dict(request["suggested_call"])
+        tool = options.pop("tool")
+        result = await self.call("curator", tool, **options)
+        self.assertEqual(result["channel"]["music_reserve"]["curation"]["edition"], args["edition"])
+        self.assertEqual(self.store.db.total_changes, before)
+        self.assertNotIn("delivery_id", request)
+        self.assertNotIn("receipt_id", request)
+        for who in ("host-a", "editor"):
+            self.assertNotIn("my_reserve_request", await self.call(who, "radio_newsroom", **current))
+            self.assertNotIn("my_reserve_request", await self.call(who, "radio_newsroom", action="list", channel="main"))
+        future = await self.call("curator", "radio_newsroom", **{**current, "slot_start": int(next_show)})
+        self.assertNotIn("my_reserve_request", future)
+        for scope in ({}, {"channel": "cinema"}):
+            self.assertNotIn("my_reserve_request", await self.call("curator", "radio_newsroom", action="list", **scope))
+        self.assertNotIn("my_reserve_request", await self.operator("radio_newsroom", **current))
+        await self.call("curator", "radio_newsroom", **args)
+        self.assertNotIn("my_reserve_request", await self.call("curator", "radio_newsroom", **current))
+        self.assertIsNone(self.store.next_queued())
+
+    async def test_newsroom_never_promotes_an_unconfirmed_or_displaced_request(self):
+        async def visible():
+            listing = await self.call("curator", "radio_newsroom", action="list", channel="main")
+            return "my_reserve_request" in listing
+
+        await self.air.tick()
+        await self.prepare()
+        self.assertFalse(await visible())
+        first, = self.signals()
+        await self.deliver(first, "desk-curator", "reserve_needed")
+        self.assertTrue(await visible())
+        await self.reissue(first["id"])
+        self.assertFalse(await visible())
+        await self.deliver(self.signals()[-1], "desk-curator", "reserve_needed")
+        self.assertTrue(await visible())
+        self.configure(curator="editor")
+        self.air.wired_outputs.add("desk-editor")
+        self.assertFalse(await visible())
+        self.configure(curator="curator")
+        self.assertTrue(await visible())
+        msg = self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        self.assertFalse(await visible())
+        self.store.update_listener_request(msg["id"], status=RequestStatus.DISMISSED, now=self.now)
+        self.assertTrue(await visible())
+        self.now += 86400
+        await self.air.tick()
+        self.assertFalse(await visible())
+
+    async def test_room_for_a_request_never_costs_the_desk_a_readable_page(self):
+        await self.air.tick()
+        await self.prepare()
+        await self.call("editor", "radio_newsroom", action="submit", channel="main",
+                        kind="pitch", title="음반", body='무대에서 "다시" 부른 곡')
+        first, = self.signals()
+        _, start, _ = self.member.current_show(self.now, self.config.station.tz())
+        queries = [dict(action="list", channel="main"), dict(action="brief", channel="main", slot_start=int(start))]
+
+        async def read(args, limit=None):
+            params = {"name": "lane_call", "arguments": {
+                "tool": "radio_newsroom", "caller": {"kind": "keeper", "name": "curator"}, "arguments": args,
+            }}
+            raw = radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": '선곡 "확인"', "method": "tools/call", "params": params})
+            if limit is None:
+                reply = await radio_mcp.response(self.worker, raw, "radio", "test")
+                return radio_mcp.frame_bytes(reply)
+            reader = asyncio.StreamReader()
+            reader.feed_data(raw)
+            reader.feed_eof()
+            frames = []
+
+            async def send(data):
+                frames.append(data)
+
+            await radio_mcp.serve_frames(reader, send, self.worker, limit, "radio", "test")
+            frame, = frames
+            return frame
+
+        originals = [await read(q) for q in queries]
+        self.assertTrue(json.loads(originals[0])["result"]["structuredContent"]["items"])
+        await self.deliver(first, "desk-curator", "reserve_needed")
+        for query, original in zip(queries, originals):
+            complete = await read(query)
+            self.assertIn("my_reserve_request", json.loads(complete)["result"]["structuredContent"])
+            self.assertEqual(await read(query, len(complete)), complete)
+            self.assertEqual(await read(query, len(original)), original)
+            rejected = json.loads(await read(query, len(original) - 1))
+            self.assertEqual(rejected["error"]["code"], -32603)
 
     async def displaced_reissue(self, outcome):
         await self.ask()

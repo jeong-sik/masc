@@ -183,7 +183,9 @@
       }
       if (event && event.data !== state) return;
       if (!event && state !== states.UNSTARTED && state !== states.BUFFERING) {
-        if (live.played && state !== states.PAUSED) live.check?.(false);
+        // The deck knows which load has played or paused. A failed start
+        // can need a gesture even before its first PLAYING.
+        live.check?.(false, state);
         return;
       }
       if (state === states.ENDED) {

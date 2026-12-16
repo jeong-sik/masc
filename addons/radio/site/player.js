@@ -1305,6 +1305,8 @@
       try {
         const state = player.getPlayerState();
         if (state === window.YT.PlayerState.PAUSED || !videoVisible()) return;
+        const duration = state === window.YT.PlayerState.ENDED ? player.getDuration?.() : null;
+        if (duration > 0 && at >= duration) return;
         if (player.getCurrentTime() !== at) {
           if (!youtubeWaiting(state)) return;
           ytPlaying = false;
@@ -1393,7 +1395,8 @@
       }
       if (!ytBufferWatch && pausedBeforePlayback()) watchYouTubeBuffer(p, ytLoadSeq, "loading");
       if (ytBufferWatch?.phase === "starting") ytBufferWatch.phase = "loading";
-    } else if (isPlaying || ev.data === YT.PlayerState.PAUSED || ev.data === YT.PlayerState.ENDED) {
+    } else if (isPlaying || ev.data === YT.PlayerState.PAUSED
+        || (ev.data === YT.PlayerState.ENDED && ytBufferWatch?.phase !== "checking")) {
       clearYouTubeBufferWatch();
     }
     ytPlaying = isPlaying;
@@ -3104,8 +3107,8 @@
         if (event.data === window.YT.PlayerState.ENDED && ytPlayedSeq !== ytLoadSeq) return;
         youtubeStateChanged(p, event);
       };
-      returned.check = lost => {
-        if (p !== ytPlayer || ytLoadSeq !== seq || ytPlayedSeq !== seq
+      returned.check = (lost, state) => {
+        if (p !== ytPlayer || ytLoadSeq !== seq || (ytPlayedSeq !== seq && !pausedBeforePlayback())
             || !canRecoverYouTube(seq) || keepYouTubePause()) return;
         if (lost) {
           clearYouTubeBufferWatch();
@@ -3114,7 +3117,8 @@
             return retryYouTubeAtLiveTime({ replace: true, refresh: true });
           }
           if (musicSilent() || !retryPlayer(seq)) requestGesture();
-        } else if (!ytBufferWatch) {
+        } else if (!ytBufferWatch || (state === window.YT.PlayerState.ENDED && ytBufferWatch.phase !== "checking")) {
+          clearYouTubeBufferWatch();
           watchYouTubeBuffer(p, seq, "checking");
         }
       };

@@ -237,6 +237,10 @@ test("only a fresh song can take the stopped report player, once and without det
   p.events.onAutoplayBlocked();
   p.events.onError({ data: 150 });
   assert.ok(statesSeen.length && statesSeen.every(s => s === states.BUFFERING));
+  p.state(states.PAUSED);
+  assert.deepEqual(checks, []);
+  p.events.onAutoplayBlocked();
+  assert.deepEqual(checks.splice(0), [false], "the deck can offer a retry before first playback");
   statesSeen.length = 0;
   p.state(states.PLAYING);
   p.events.onStateChange({ data: states.PAUSED });
@@ -252,6 +256,8 @@ test("only a fresh song can take the stopped report player, once and without det
   assert.equal(statesSeen.at(-1), states.PLAYING, "a bare error cannot end the song");
   p.state(states.ENDED);
   p.state(states.ENDED);
+  p.events.onError({ data: 5 });
+  assert.deepEqual(checks, [false, false, false, false], "an error can arrive after the end event");
   assert.deepEqual(statesSeen, [states.PLAYING, states.PAUSED, states.PLAYING, states.ENDED]);
   p.state(states.PLAYING);
   p.id = "F".repeat(11);

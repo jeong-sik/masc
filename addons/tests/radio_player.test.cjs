@@ -11071,14 +11071,15 @@ test("a report player belongs to the first live song even if another sync arrive
 });
 
 test("a confirmed stall after the report can reopen the recording once at the live position", async t => {
-  for (const outcome of ["stall", "late end", "resume", "pause", "stop", "playing", "progress", "ended", "other", "lagging status"]) {
+  const retries = ["stall", "late end", "playing", "ended", "error then end", "buffer after progress", "lagging status"];
+  for (const outcome of [...retries, "resume", "pause", "stop", "progress", "other", "blocked", "natural end"]) {
     const r = timedVideoView(t);
     const card = track("song", onScreenSong());
     let at = 2, state = 1, reads = 0, taken = false;
     const loads = [];
     const live = { player: {
       loadVideoById({ startSeconds }) { loads.push(startSeconds); }, stopVideo() {},
-      getCurrentTime: () => at, getPlayerState: () => state,
+      getCurrentTime: () => at, getPlayerState: () => state, getDuration: () => 120,
       getVideoData: () => ({ video_id: card.playing.track.video }),
     } };
     r.browser.RadioReport = { session: {
@@ -11088,6 +11089,16 @@ test("a confirmed stall after the report can reopen the recording once at the li
     r.radio.setOnProviderRetry(() => { reads++; });
     const change = data => { state = data; live.notify({ data, target: live.player }); };
     r.radio.sync(card);
+    if (outcome === "blocked") {
+      change(3);
+      change(2);
+      assert.equal(r.elements.hear.hidden, true);
+      live.check(false, state);
+      assert.equal(r.elements.hear.hidden, false);
+      assert.deepEqual(loads, [2]);
+      assert.equal(reads, 0);
+      continue;
+    }
     change(1);
     at = 52;
     r.advance(50);
@@ -11096,10 +11107,13 @@ test("a confirmed stall after the report can reopen the recording once at the li
       assert.equal(reads, 1, "the borrowed player actually switched off the selected video");
       continue;
     }
-    if (["playing", "ended", "progress", "lagging status"].includes(outcome)) {
-      if (outcome === "ended") state = 0;
-      live.check(false);
-      if (outcome === "progress") at++;
+    if (["playing", "ended", "progress", "error then end", "natural end", "buffer after progress", "lagging status"].includes(outcome)) {
+      if (outcome === "natural end") at = 120;
+      if (["ended", "error then end", "natural end"].includes(outcome)) state = 0;
+      live.check(false, state);
+      if (outcome === "error then end" || outcome === "natural end") change(0);
+      if (outcome === "progress" || outcome === "buffer after progress") at++;
+      if (outcome === "buffer after progress") change(3);
       if (outcome === "lagging status") {
         at += 0.02;
         change(-1);
@@ -11111,7 +11125,7 @@ test("a confirmed stall after the report can reopen the recording once at the li
     if (outcome === "stop") r.radio.toggleTune();
     assert.equal(reads, 0);
     await expire();
-    assert.equal(reads, ["stall", "late end", "playing", "ended", "lagging status"].includes(outcome) ? 1 : 0, outcome);
+    assert.equal(reads, retries.includes(outcome) ? 1 : 0, outcome);
     if (outcome !== "stall" && outcome !== "late end") continue;
     r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 61 } });
     await flush();

@@ -1208,7 +1208,7 @@ class RadioWorker:
 
     def _prepared_followup(self, ch: ChannelConfig, host: str, now: float, focus: dict) -> dict | None:
         """Match an actual recorded tail, never just a notification or an older answer."""
-        if (not focus["queued"] or focus["next_queue_offset"] is not None
+        if (not focus["next_break"]["script_ready"] or not focus["queued"] or focus["next_queue_offset"] is not None
                 or focus["preparing_panel_asks"] or focus["open_panel_asks"] or focus["pending_panel_callout"]):
             return None
         tail = focus["queued"][-1]
@@ -1225,7 +1225,8 @@ class RadioWorker:
                            for d in focus["prepared_panel_decisions"])):
             return None
         if (not self.air.scripts.has_review_outputs(host) or self.store.count_open_panel_asks(ch.id)
-                or self.air.scripts.pending_host_script(ch.id, host, now) or self.air.scripts.next_song_reserved(ch.id)):
+                or self.air.scripts.pending_host_script(ch.id, host, now) or self.air.scripts.next_song_reserved(ch.id)
+                or not self.air.prepared_followup_ready(ch, ask, now)):
             return None
         return ask
 
@@ -1447,7 +1448,13 @@ class RadioWorker:
             and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
         )
         if panel_return and show and show.review_music_breaks:
-            if (any(p["handle"] == exchange["guest"] for p in avail_panelists)
+            # A shared cue can carry a live invitation but cannot deliver a
+            # private answer for review. Offer both delivery modes only when
+            # either can reach this guest.
+            guest_wire = binding_id("panel", exchange["guest"]) in self.air.wired_outputs
+            reachable = (guest_wire and self.air.prepare_panel if st.review_prepared_replies
+                         else guest_wire or "cue" in self.air.wired_outputs)
+            if (reachable and any(p["handle"] == exchange["guest"] for p in avail_panelists)
                     and (answered := self.store.get_panel_ask(exchange["ask_id"]))
                     and not answered["callout_guest"] and not self.store.count_open_panel_asks(ch.id)
                     and (latest := self.store.thread_meta(exchange["thread_id"]))

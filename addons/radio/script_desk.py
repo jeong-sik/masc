@@ -1116,7 +1116,7 @@ class ScriptDesk:
             raise Refusal("stale_self_review", "Choose a completed line from your current recent_host_lines")
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
-               *, delivery: Delivery = Delivery.SCRIPTED) -> dict:
+               *, delivery: Delivery = Delivery.SCRIPTED, guard_followup: bool = False) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
@@ -1125,6 +1125,10 @@ class ScriptDesk:
             version = {**copy, "recording": _recording(track)}
             if pending := self._matching_submission(channel, programme, author, version, now):
                 return self._summary(pending)
+            # The queue version tracks recordings. A second choice with
+            # different words can still race the first draft before approval.
+            if guard_followup and self.pending_host_script(channel, author, now):
+                raise Refusal("pending_script", "Check your current draft before asking another question")
             station = self.air.config.station
             if "self_review" in copy:
                 self._check_self_review(channel, author, copy["self_review"], now)

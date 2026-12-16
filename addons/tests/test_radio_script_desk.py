@@ -5071,6 +5071,12 @@ frequency = "FM 98.7"
         words = "세 번째에도 문을 열어 주셨어요?"
         item = await self.call("host-a", tool, text=words, consent=True, **call)
         self.assertEqual(item["state"], "in_review")
+        retry = await self.call("host-a", tool, text=words, consent=True, **call)
+        self.assertEqual(item["script_id"], retry["script_id"])
+        for delivery in ("scripted", "ad_lib"):
+            error = await self.call("host-a", tool, text="그때는 뭐라고 했나요?", consent=True, rejected=True,
+                                    **{**call, "delivery": delivery})
+            self.assertEqual(error["code"], "pending_script")
         self.assertNotIn("panel_followup", await self.panel_choices())
         self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
         await self.review(EDITOR, script_id=item["script_id"], revision=1, decision="approve",
@@ -5093,6 +5099,34 @@ frequency = "FM 98.7"
         tool = call.pop("tool")
         await self.call("host-a", tool, **call, text="언제부터 피곤했어요?", consent=True, rejected=True)
         self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+
+    async def test_prepared_choice_drops_an_unplayable_question_or_reply(self):
+        ask = await self.review_invitation()
+        draft = await self.answer_draft(ask)
+        await self.review(EDITOR, **draft, decision="approve", feedback="실제로 힘든 시간대네요.")
+        pair = self.store.get_panel_ask(ask["ask_id"])
+        self.assertIn("panel_followup", await self.panel_choices())
+        for key in ("ask_segment_id", "reply_segment_id"):
+            file = self.store.audio_dir / self.store.get_segment(pair[key])["audio_file"]
+            original = file.read_bytes()
+            file.unlink()
+            self.assertNotIn("panel_followup", await self.panel_choices())
+            file.write_bytes(original)
+        self.assertIn("panel_followup", await self.panel_choices())
+        # At the projected cut the guest may already be on duty elsewhere.
+        with patch.object(self.air, "_scheduled_conflict", return_value="cinema"):
+            self.assertNotIn("panel_followup", await self.panel_choices())
+
+    async def test_no_panel_route_still_leaves_the_independent_song_option(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        self.air.wired_outputs.discard("panel-guest-c")
+        self.air.wired_outputs.discard("cue")
+        choices = await self.panel_choices()
+        self.assertNotIn("panel_followup", choices)
+        self.assertIn("panel_song_intro", choices)
+        self.air.wired_outputs.add("cue")
+        self.assertIn("panel_followup", await self.panel_choices())
 
     async def test_prepared_choice_does_not_override_the_guests_callout(self):
         self.now = _kst_ts(14)

@@ -2416,6 +2416,33 @@ class AirEngine:
             return _PanelWindow(normal_wait, ready=ready)
         return _PanelWindow()
 
+    def prepared_followup_ready(self, ch: ChannelConfig, ask: dict, now: float) -> bool:
+        """Check the recorded path to this answer without advancing the station clock."""
+        key = self._programme_key(ch, now)
+        _, _, end = ch.current_show(now, self.config.station.tz())
+        cut = self.music.next_handoff(self._scheduled_segment(ch, now), now)
+        offset = 0
+        question_seen = False
+        while batch := self.store.queued_segments(ch.id, limit=100, offset=offset):
+            for line in batch:
+                if not self._matches_programme(line, ch, key, now):
+                    continue
+                if (line["thread_id"] != ask["thread_id"] or not self._voice_ready(line)
+                        or not self.scripts.can_queue(line["id"], now, start_at=cut)
+                        or not self._answer_ready(line, ch, key, now, cut, end)):
+                    return False
+                done = cut + line["duration"] + AIR_TICK_SECONDS
+                if done >= end:
+                    return False
+                if line["is_panel"] and self._scheduled_conflict(line["speaker"], ch.id, int(cut), math.ceil(done)):
+                    return False
+                if line["id"] == ask["reply_segment_id"]:
+                    return question_seen
+                question_seen = line["id"] == ask["ask_segment_id"]
+                cut = done
+            offset += len(batch)
+        return False
+
     def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
                       at: float, end: int) -> bool:
         if not question["thread_id"] or question["is_panel"]:
@@ -4383,6 +4410,7 @@ class AirEngine:
                 )
 
         check_panel_turn(st, ch, ts)
+        guard_followup = bool(queue_revision and actor and thread_id and clean_guest and approval is None)
         if report is not None:
             report = panel_report(report, datetime.fromtimestamp(ts, st.tz()).date())
         req_row = None
@@ -4449,7 +4477,8 @@ class AirEngine:
                 copy["repeat_of_ask_id"] = previous["ask_id"]
             elif delivery != Delivery.SCRIPTED and not report:
                 return None
-            result = self.scripts.submit(actor, current.id, copy, track, at, delivery=delivery)
+            result = self.scripts.submit(actor, current.id, copy, track, at, delivery=delivery,
+                                         guard_followup=guard_followup)
             if mark_effect is not None:
                 mark_effect()
             return result
@@ -4459,6 +4488,8 @@ class AirEngine:
 
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
+            if guard_followup and self.scripts.pending_host_script(ch.id, actor, at):
+                raise Refusal("pending_script", "Check your current draft before asking another question")
             if track:
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)

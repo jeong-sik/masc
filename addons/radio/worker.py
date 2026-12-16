@@ -146,6 +146,12 @@ SELF_REVIEW = closed({
                     "A strength counts. Do not confuse a draft with what you said."},
     "change": {**STR, "maxLength": 240, "description": "What will you keep or change in the new script and why?"},
 }, ("voice_segment_id", "observation", "change"))
+PANEL_REPORT = closed({
+    "publisher": {**STR, "maxLength": 80},
+    "published_on": {**STR, "maxLength": 10, "description": "Local publication date in YYYY-MM-DD."},
+    "url": {**STR, "maxLength": 400, "description": "Public HTTPS link to the report you checked."},
+    "fact": {**STR, "maxLength": 240, "description": "What the source establishes, in your own words."},
+}, ("publisher", "published_on", "url", "fact"))
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
 STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn", "radio_studio_review"}
 RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"} | STUDIO_RECIPIENT_TOOLS
@@ -267,10 +273,13 @@ TOOL_SPECS = {
         "chart event. Give the editorial reason either way. If the last answer would also settle this "
         "question, identify one missing detail "
         "or suggest a close. Prepared questions and panel replies require feedback on what they add. "
+        "For panel_report check the source and date, distinguish fact, attributed claim and commentary, "
+        "then approve with verified_source=true and feedback, or return revise if unsupported. "
         "Check the revision against that feedback. On approval only, confirm an attached excerpt with its "
         "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "verified_excerpt_id": {**STR, "maxLength": 64},
+                "verified_source": BOOL,
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
     ),
@@ -289,10 +298,12 @@ TOOL_SPECS = {
         "and renew consent even for unchanged words. Keep listener requests. "
         "Omit listen_for to keep the cue or supply a replacement. "
         "To remove an existing cue, set drop_listen_for=true and omit listen_for. "
+        "Replace a panel_report to correct a source or omit it to retain the citation. "
         "You can also revise the private break_note and a presenter's self_review. Removing a guest or "
         "changing the song clears the old self_review. For reselect submit replacement_track_id, fresh "
         "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
+                "panel_report": PANEL_REPORT,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
                 "break_note": BREAK_NOTE, "drop_invitation": BOOL, "drop_track": BOOL, "replacement_track_id": STR,
                 "allow_station_music": ALLOW_STATION_MUSIC, "self_review": SELF_REVIEW},
@@ -371,6 +382,8 @@ TOOL_SPECS = {
         "To reference an optional video passage, check show.preparation.excerpt and pass its id as excerpt_id "
         "with scripted copy. Explain the report for audio-only listeners. Never register footage as a track. "
         "Name the guest with ask_guest for every invitation, including follow-ups. thread_id alone sends no invitation. "
+        "With review_panel_sources, open every new guest thread with a dated panel_report from a real source. "
+        "The desk reviews it even for ad_lib. Invited guests see the approved citation. "
         "Ask the full question in text. Include your response to the guest in the same text when following up. "
         "To close, send thread_id with no_reply=true and omit ask_guest. A solo close reserves no song. "
         "Usually omit question "
@@ -402,6 +415,7 @@ TOOL_SPECS = {
             "self_review": SELF_REVIEW,
             "allow_station_music": ALLOW_STATION_MUSIC,
             "ask_guest": STR,
+            "panel_report": PANEL_REPORT,
             "no_reply": BOOL,
             "question": {**STR, "maxLength": 240},
             "thread_id": STR,
@@ -766,6 +780,7 @@ TOOL_SPECS = {
                     "panelists": {"type": "array", "items": STR, "maxItems": 16},
                     "review_music_breaks": BOOL,
                     "music_editor": {**STR, "description": "Ask this newsroom member to research the upcoming show."},
+                    "review_panel_sources": BOOL,
                     "format": {"type": "string", "enum": [f.value for f in SlotFormat]},
                 }, ("start_hour", "end_hour", "title")),
             },
@@ -1610,6 +1625,8 @@ class RadioWorker:
                 "thread_participants": participants,
                 "created_at": ask["created_at"],
             }
+            if report := self.air.scripts.thread_report(ask["channel"], ask["thread_id"]):
+                entry["panel_report"] = {**report, "untrusted_content": True}
             if draft := self.air.scripts.reply_revision(ask, actor):
                 entry["reply_script"] = draft
             if (self.air.panel_mix.available(ask) and actor == ask["guest"]
@@ -2473,6 +2490,7 @@ class RadioWorker:
             raise Refusal("operator_only", f"{tool} is restricted to operator authority")
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
+        report = fields(args["panel_report"], PANEL_REPORT["required"]) if "panel_report" in args else None
         break_note = require_str(args["break_note"], "break_note", max_len=600) if "break_note" in args else None
         self_review = None
         if "self_review" in args:
@@ -2524,6 +2542,7 @@ class RadioWorker:
                     require_str(args["suggestion"], "suggestion", max_len=600) if "suggestion" in args else None,
                     grant, mark_effect,
                     verified_excerpt_id=token(args["verified_excerpt_id"]) if "verified_excerpt_id" in args else None,
+                    verified_source=require_bool(args.get("verified_source", False), "verified_source"),
                 )
             if tool == "radio_script_redispatch":
                 result = self.air.scripts.redispatch(actor, sid, revision, token(args["delivery_id"]))
@@ -2532,7 +2551,7 @@ class RadioWorker:
                     actor, sid, revision, require_str(args["text"], "text", max_len=600),
                     require_bool(args["consent"], "consent"),
                     require_str(args["listen_for"], "listen_for", max_len=180) if "listen_for" in args else None,
-                    break_note=break_note,
+                    break_note=break_note, report=report,
                     self_review=self_review,
                     allow_station_music=allow_station_music,
                     drop_invitation=require_bool(args.get("drop_invitation", False), "drop_invitation"),
@@ -2596,7 +2615,7 @@ class RadioWorker:
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
                     self_review=self_review,
-                    break_note=break_note, allow_station_music=allow_station_music,
+                    break_note=break_note, report=report, allow_station_music=allow_station_music,
                     queue_revision=revision,
                     mark_effect=mark_effect,
                 )

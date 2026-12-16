@@ -585,10 +585,13 @@ class ShowSlot:
     review_music_breaks: bool = False
     format: SlotFormat = SlotFormat.HOSTED
     music_editor: str | None = None
+    review_panel_sources: bool = False
 
     def __post_init__(self):
         if self.format is SlotFormat.READING and self.music_editor:
             raise ValueError("Reading programmes cannot assign a music editor")
+        if self.format is SlotFormat.READING and self.review_panel_sources:
+            raise ValueError("A reading programme has no panel sources to review")
         if self.format is SlotFormat.READING and (self.host or self.panelists or self.review_music_breaks):
             raise ValueError("A reading programme has no host, panelists or music-break review")
 
@@ -623,6 +626,7 @@ class ShowSlot:
             "lens": self.lens,
             "panelists": list(self.panelists),
             **({"review_music_breaks": True} if self.review_music_breaks else {}),
+            **({"review_panel_sources": True} if self.review_panel_sources else {}),
         }
 
 
@@ -1181,7 +1185,7 @@ class StationConfig:
         allowed_show_keys = {
             "index", "start_hour", "end_hour", "title", "host", "credit",
             "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists", "review_music_breaks",
-            "format", "music_editor",
+            "format", "music_editor", "review_panel_sources",
         }
         shows: list[ShowSlot] = []
         occupied: set[int] = set()
@@ -1222,6 +1226,9 @@ class StationConfig:
                 raise ValueError(f"Show {idx}: panelists must be a list")
             show_panels = tuple(handle(p) for p in raw_panels)
             review_breaks = entry.get("review_music_breaks", False)
+            review_sources = entry.get("review_panel_sources", False)
+            if type(review_sources) is not bool:
+                raise ValueError(f"Show {idx}: review_panel_sources must be a boolean")
             if type(review_breaks) is not bool:
                 raise ValueError(f"Show {idx}: review_music_breaks must be a boolean")
             if slot_format is SlotFormat.READING and review_breaks:
@@ -1242,6 +1249,7 @@ class StationConfig:
                 lens=plain(entry["lens"], 160) if entry.get("lens") else "",
                 panelists=show_panels,
                 review_music_breaks=review_breaks,
+                review_panel_sources=review_sources,
                 format=slot_format,
                 music_editor=handle(entry["music_editor"]) if "music_editor" in entry else None,
             ))

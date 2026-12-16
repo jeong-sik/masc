@@ -47,7 +47,11 @@ def occurrence(air: AirEngine, st: StationConfig, ch: ChannelConfig, start: int)
     # Inviting or confirming the scheduled presenter doesn't change the team.
     # For a substitute, bind the copy to that specific accepted assignment.
     booking = shift["programme_booking_id"] if shift and host != ch.active_host(start, st.tz()) else None
-    key = identity("radio-brief-v1", ch.id, show.to_keeper(start, end, st.credits), st.language, host, booking)
+    programme = show.to_keeper(start, end, st.credits)
+    # A stricter review can retire a pending question. It must not erase
+    # the team's working copy or repeat a completed or declined commission.
+    programme.pop("review_panel_sources", None)
+    key = identity("radio-brief-v1", ch.id, programme, st.language, host, booking)
     return Occurrence(ch.id, start, end, show.title, host, show.panelists, key, show.music_editor)
 
 

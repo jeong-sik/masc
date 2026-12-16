@@ -310,18 +310,22 @@ class ScriptDesk:
                 and self._independent(actor, page["author"], copy.get("newsroom"))):
             self._forget_unread(page)
 
-    def _recover_review(self, channel: str, now: float) -> None:
+    def _recover_review(self, channel: str, now: float, pending: list[Row]) -> None:
         """One replacement on a controller handoff, never a timer or a transport retry."""
         if not self.store.unread_reviews:
             return
+        # A withdrawal can close the review in a SQLite trigger before
+        # the first receipt arrives. Prune it with the existing queue read.
+        live = {(row["script_id"], row["revision"]) for row in pending if row["state"] == State.REVIEW}
         enabled = self.air.config.station.recover_unread_reviews and not self.air.config.last_error
         for script_id, entry in tuple(self.store.unread_reviews.items()):
             if entry.channel != channel:
                 continue
-            if enabled and entry.retained_by in (None, self.store.controller_generation):
+            eligible = enabled and (script_id, entry.revision) in live
+            if eligible and entry.retained_by in (None, self.store.controller_generation):
                 continue
             self.store.unread_reviews.pop(script_id)
-            if enabled and self.store.mode() == PlaybackMode.LIVE and "script_review" in self.air.wired_outputs:
+            if eligible and self.store.mode() == PlaybackMode.LIVE and "script_review" in self.air.wired_outputs:
                 self._recover_one(script_id, entry, now)
 
     def _recover_one(self, script_id: str, entry: UnreadReview, now: float) -> None:
@@ -1312,7 +1316,7 @@ class ScriptDesk:
                     self._withdraw(row, reason)
                 for programme in {r["programme"] for r, _ in stale}:
                     self._wake_next(programme, now)
-        self._recover_review(channel, now)
+        self._recover_review(channel, now, rows)
         return self._waiting_host(first, now)
 
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:

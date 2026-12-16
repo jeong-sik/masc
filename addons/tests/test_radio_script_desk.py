@@ -4405,6 +4405,18 @@ frequency = "FM 98.7"
         self.assertIsNone(self.event(ref))
         await self.call(EDITOR, "radio_scripts", grant=grant)
 
+    async def test_recover_unread_review_releases_withdrawn_guest_without_transport_receipt(self):
+        ask = await self.review_invitation()
+        self.recover_reviews()
+        ref = await self.answer_draft(ask)
+        self.assertIsNotNone(self.event(ref))
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
+        self.air.scripts.reconcile("main", self.now)
+        self.assertNotIn(ref["script_id"], self.store.unread_reviews)
+        self.air.controller_attached()
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+
     async def test_recover_unread_review_separates_simultaneous_panel_and_host_queues(self):
         ask = await self.review_invitation()
         self.recover_reviews()

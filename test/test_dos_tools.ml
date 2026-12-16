@@ -1704,8 +1704,9 @@ let echo_com = "\xb4\x00\xcd\x16\x09\xc0\x74\xf8\x88\xc2\xb4\x02\xcd\x21\xeb\xf0
 (* Disable IRQ delivery, wait for one key, poll an empty keyboard 65535 times
    without changing the screen, print N, then echo subsequent input. CLI
    makes the guest LOOP's instruction count independent of timer interrupts.
-   Early settling can return before N; an explicit run allowance must advance
-   through that same observation. *)
+   The polls fill more than one screen reading, so one reading over a still
+   screen comes before N: it admits the next key of a sequence, and a call
+   must run on past it. *)
 let delayed_prompt_com =
   "\xfa\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xb9\xff\xff\
    \xb4\x01\xcd\x16\xe2\xfa\xb2\x4e\xb4\x02\xcd\x21" ^ echo_com
@@ -1729,10 +1730,30 @@ let test_attached_input_can_run_past_a_settling_observation () =
       let load () = call "masc_dos_load" ["program", `String "delayed.com"; "discard_previous_autosave", `Bool true] in
       ignore (load ());
       let ordinary = call "masc_dos_press" ["keys", `List [`String "a"]] in
-      check bool "default keeps the existing settling observation" true
+      check bool "the default press settles" true
         (member "settled" ordinary = Some (`Bool true));
-      check bool "settling is not the delayed guest prompt" false
+      check bool "and waits through the still screen for the delayed prompt" true
         (contains "N" (screen ordinary));
+      let minimum = Dos_lane.rest_readings * Dos_lane.settle_chunk in
+      let step n = call "masc_dos_step" ["steps", `Int n] in
+      let short = step (minimum - 1) in
+      check int "the partial reading still spends its steps" (minimum - 1)
+        (number "steps_run" short);
+      check bool "a short final reading cannot settle the screen" true
+        (member "settled" short = Some (`Bool false));
+      check bool "eight full readings settle the same screen" true
+        (member "settled" (step minimum) = Some (`Bool true));
+      ignore (load ());
+      let sequence = call "masc_dos_press" ["keys", `List [`String "a"; `String "b"]] in
+      check int "both keys of a sequence land" 2 (number "keys_pressed" sequence);
+      let b_at = match Dos_lane.ledger () with
+        | [ (a : Dos_lane.entry); b ] -> b.at_step - a.at_step
+        | _ -> fail "the sequence left other keys in the ledger"
+      in
+      check bool "the second key goes in before the first one's screen is at rest" true
+        (b_at < Dos_lane.rest_readings * Dos_lane.settle_chunk);
+      check bool "the call ends on the screen after the last key" true
+        (contains "Nb" (screen sequence));
       (* The guest's delay takes three instructions per LOOP iteration.
          Four per iteration leaves room to print and return to the echo loop. *)
       let steps = 4 * 65535 in
@@ -1762,6 +1783,23 @@ let test_attached_input_can_run_past_a_settling_observation () =
         ; "masc_dos_press", ["keys", `List [`String "a"; `String "b"];
             "expected_program", `String "delayed.com"], "press a"
         ; "masc_dos_type", ["text", `String "ab"], "type 1 chars" ]))
+;;
+
+(* Halts until a timer tick, looks once at the keyboard, and takes a key when
+   there is one. Its polls are further apart than two screen readings.
+
+   org 0x100: sti / wait: hlt / mov ah,1 / int 16h / jz wait
+              mov ah,0 / int 16h / jmp wait *)
+let poll_per_tick_com = "\xfb\xf4\xb4\x01\xcd\x16\x74\xf9\xb4\x00\xcd\x16\xeb\xf3"
+
+let test_a_program_that_polls_once_a_tick_settles () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "tick.com" poll_per_tick_com;
+    check bool "load succeeds" true (is_completed (load ~base_path "tick.com"));
+    let result = dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "a" ]) ] in
+    check bool "the press settles" true (bool_field "settled" result);
+    check bool "before the call's ceiling" true
+      (int_field "steps_run" result < Dos_lane.max_steps_per_call))
 ;;
 
 (* A blocking BIOS read must retain its guest continuation. IRQ0 is masked
@@ -2841,6 +2879,8 @@ let () =
         ; test_case "one ceiling" `Quick test_a_sequence_spends_one_ceiling_not_one_per_key
         ; test_case "attached input runs past a settling observation" `Quick
             test_attached_input_can_run_past_a_settling_observation
+        ; test_case "a program that polls once a tick settles" `Quick
+            test_a_program_that_polls_once_a_tick_settles
         ; test_case "attached blocking read and execution clock" `Quick
             test_attached_blocking_read_and_execution_clock
         ; test_case "sequence length" `Quick test_a_sequence_has_a_length

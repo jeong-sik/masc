@@ -190,6 +190,15 @@ type replaced =
    repaint that follows a key finishes inside one of these. *)
 let settle_chunk = 50_000
 
+(* How many of those readings must find the keyboard polled and empty, with no
+   new screen since the first of them, before a call hands the screen back as
+   settled. Measured on 삼국지3 with
+   tools/dos_settle_replay: the game often polls the keyboard over a still
+   message for six readings and then goes on by itself, so six or fewer stop
+   in front of what comes next. Its longer pauses, about twenty readings, are
+   still taken for rest. *)
+let rest_readings = 8
+
 type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
 (* The sound a machine makes, from when it was made. Every completed run hands
@@ -726,24 +735,31 @@ let advance_blind st ~budget =
   }
 ;;
 
-(* Runs until an empty keyboard poll overlaps unchanged screen memory.
-   This observation is not proof that a game reached its next prompt:
+(* When a run stops. The two watched ways read the machine once per
+   [settle_chunk] and count a reading only when the guest found the keyboard
+   ring empty since the one before. Neither proves that a game reached its next
+   prompt: a transition that polls the keyboard over a still screen for longer
+   than the rule waits looks the same. Callers can instead run an explicit
+   machine-step allowance with [until_ready=false]. *)
+type stop =
+  | Budget_spent
+  | Next_key
+      (* The screen memory is the same as it was one reading ago. The poll
+         alone can stop mid-repaint: a program in its own loop takes a key and
+         asks for the next one 631 instructions later (measured on ZZT) while
+         the repaint it started is still half-written. *)
+  | At_rest
+      (* [rest_readings] such readings since the last one that showed a screen
+         this run had not shown before. A blinking prompt goes back and forth
+         between screens already shown, so it is at rest too. A reading
+         without a poll and without a new screen neither counts nor starts
+         over: a program that halts between timer ticks polls once in about
+         131,000 steps. *)
 
-   - the guest asked the BIOS for a key inside this chunk and the ring was
-     empty, and
-   - the screen memory is the same as it was one chunk ago.
-
-   The first alone can stop mid-repaint. A program in its own loop takes a key and
-   asks for the next one 631 instructions later (measured on ZZT) while the
-   repaint it started is still half-written; stopping there hands the caller
-   the picture from before their key, and the press looks like it did
-   nothing. Both facts can also hold during a transition: 삼국지3 returned
-   settled before its command menu appeared with no additional key. Callers
-   can instead run an explicit machine-step allowance with [until_ready=false]. *)
-let advance_until_ready st ~budget =
+(* Runs until [stops] answers true to a reading, or the budget is spent. *)
+let advance_watching st ~budget ~stops =
   let m = st.m in
   let requests_before = Dos_machine.input_requests m in
-  let previous = ref (Dos_machine.screen_digest m) in
   let ran = ref 0 and instructions = ref 0 and cycles = ref 0 in
   let settled = ref false in
   while (not !settled) && !ran < budget && not (Dos_machine.exited m) do
@@ -753,9 +769,8 @@ let advance_until_ready st ~budget =
     instructions := !instructions + report.Dos_machine.instructions;
     cycles := !cycles + report.Dos_machine.elapsed_cycles;
     let asked = Dos_machine.input_requests m > asked_before in
-    let now = Dos_machine.screen_digest m in
-    if asked && now = !previous then settled := true;
-    previous := now
+    let complete = report.Dos_machine.machine_steps = settle_chunk in
+    settled := stops ~asked ~complete ~screen:(Dos_machine.screen_digest m)
   done;
   { steps_run = !ran
   ; instructions_run = !instructions
@@ -768,8 +783,27 @@ let advance_until_ready st ~budget =
   }
 ;;
 
-let advance st ~budget ~until_ready =
-  if until_ready then advance_until_ready st ~budget else advance_blind st ~budget
+let advance st ~budget ~stop =
+  match stop with
+  | Budget_spent -> advance_blind st ~budget
+  | Next_key ->
+    let previous = ref (Dos_machine.screen_digest st.m) in
+    advance_watching st ~budget ~stops:(fun ~asked ~complete:_ ~screen ->
+      let same = screen = !previous in
+      previous := screen;
+      asked && same)
+  | At_rest ->
+    let shown = ref [ Dos_machine.screen_digest st.m ] in
+    let quiet = ref 0 in
+    advance_watching st ~budget ~stops:(fun ~asked ~complete ~screen ->
+      if not (List.mem screen !shown) then begin
+        shown := screen :: !shown;
+        quiet := 0
+      end
+      (* A short tail spends the remaining budget without earning a
+         full reading toward rest. *)
+      else if complete && asked then incr quiet;
+      !quiet >= rest_readings)
 ;;
 
 (* ---------- the program's own saves ---------- *)
@@ -1372,7 +1406,7 @@ let commit_load ~who prepared ~announce =
         let booted =
           match
             running st (fun () ->
-              let ran = advance st ~budget:boot_steps ~until_ready:true in
+              let ran = advance st ~budget:boot_steps ~stop:Next_key in
               ran_then_kept st ~who ran)
           with
           | Ok settled -> Ok settled
@@ -1523,7 +1557,7 @@ let step ~who ~steps ~until_ready =
     match clamp_steps steps with
     | Error e -> Error e
     | Ok budget ->
-      let ran = advance st ~budget ~until_ready in
+      let ran = advance st ~budget ~stop:(if until_ready then At_rest else Budget_spent) in
       note_activity ~who (Printf.sprintf "step %d" ran.steps_run);
       ran_then_kept st ~who ran)
 ;;
@@ -1557,17 +1591,24 @@ let press_resolved st ~who ~keys ~budget ~until_ready =
   let total = ref 0 and requests = ref 0 and pressed = ref 0 in
   let instructions = ref 0 and cycles = ref 0 in
   let last_settled = ref false in
-  List.iter
-    (fun (name, word) ->
+  let last = List.length keys - 1 in
+  List.iteri
+    (fun i (name, word) ->
       let left = max_steps_per_call - !total in
-      (* The default mode continues only after its settling observation.
-         Full-allowance mode deliberately sends one key: it does not infer
-         permission to inject the remaining suffix from keyboard polling. *)
+      (* The default mode sends the next key once the guest asks for one over
+         an unchanged screen. After the last key the caller reads the screen,
+         so that run waits for rest; waiting for it between keys too would
+         spend the call's ceiling on about five keys. Full-allowance mode
+         deliberately sends one key: it does not infer permission to inject
+         the remaining suffix from keyboard polling. *)
+      let stop =
+        if not until_ready then Budget_spent else if i < last then Next_key else At_rest
+      in
       let ready = !pressed = 0 || (until_ready && !last_settled) in
       if left > 0 && ready then begin
         append_entry st { at_step = st.steps; who; key_name = name };
         Dos_machine.push_key st.m word;
-        let ran = advance st ~budget:(min budget left) ~until_ready in
+        let ran = advance st ~budget:(min budget left) ~stop in
         total := !total + ran.steps_run;
         instructions := !instructions + ran.instructions_run;
         cycles := !cycles + ran.elapsed_cycles;
@@ -1579,7 +1620,9 @@ let press_resolved st ~who ~keys ~budget ~until_ready =
   { steps_run = !total
   ; instructions_run = !instructions
   ; elapsed_cycles = !cycles
-  ; settled = !last_settled
+  (* A key between others settles on less than rest: the call has only when
+     its last key went in. *)
+  ; settled = !last_settled && !pressed = last + 1
   ; input_requests = !requests
   ; keys_pressed = !pressed
   ; unsaved = []
@@ -1655,19 +1698,19 @@ let click ~who ~x ~y ~buttons ~steps =
         note_activity ~who (Printf.sprintf "click (%d,%d)" x y);
         Dos_machine.set_mouse st.m ~x ~y ~buttons;
         if buttons = 0 then begin
-          let ran = advance st ~budget ~until_ready:true in
+          let ran = advance st ~budget ~stop:At_rest in
           ran_then_kept st ~who ran
         end
         else begin
           let half = max 1 (budget / 2) in
-          let down = advance st ~budget:half ~until_ready:true in
+          let down = advance st ~budget:half ~stop:Next_key in
           Dos_machine.set_mouse st.m ~x ~y ~buttons:0;
-          let up = advance st ~budget:(budget - down.steps_run) ~until_ready:true in
+          let up = advance st ~budget:(budget - down.steps_run) ~stop:At_rest in
           ran_then_kept st ~who
             { steps_run = down.steps_run + up.steps_run
               ; instructions_run = down.instructions_run + up.instructions_run
               ; elapsed_cycles = down.elapsed_cycles + up.elapsed_cycles
-              ; settled = down.settled && up.settled
+              ; settled = up.settled
               ; input_requests = down.input_requests + up.input_requests
               ; keys_pressed = 0
               ; unsaved = []

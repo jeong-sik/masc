@@ -2,11 +2,12 @@ name = "masc_dos_press"
 description = """
 Press keys on the shared DOS machine.
 
-Each key enters the BIOS ring (no hold time). By default, execution stops \
-at an empty keyboard poll with unchanged sampled screen memory; settled \
-does not prove a game's next prompt. until_ready=false injects only the first \
-key and runs the requested steps unless the program exits; remaining keys \
-are unsent. Read the screen before another input; include_frame=true \
+Each key enters the BIOS ring (no hold time). By default, the call returns \
+settled=true once the program has polled an empty keyboard in eight \
+50000-step readings since its last new screen; between keys one such poll \
+over an unchanged screen admits the next key. Settled does not prove a \
+game's next prompt. until_ready=false injects only the first key and runs \
+the requested steps unless the program exits; remaining keys are unsent. Read the screen before another input; include_frame=true \
 returns it with this call. Names: \
 up down left right home end pgup pgdn insert delete enter return esc space \
 tab backtab backspace f1-f10, or one character; an unknown name is refused \
@@ -27,7 +28,7 @@ description = "Keys in order, e.g. [\"down\", \"return\"] or [\"y\"]."
 [[params]]
 name = "steps"
 type = "integer"
-description = "Machine-step budget per key. Default 4000000."
+description = "Machine-step budget per key. The screen cannot settle in fewer than 400000. Default 4000000."
 minimum = 1
 maximum = 4000000
 default = 4000000
@@ -35,7 +36,7 @@ default = 4000000
 [[params]]
 name = "until_ready"
 type = "boolean"
-description = "Stop at the empty-poll/unchanged-screen observation. False sends only the first key, then runs steps without early settling. Default true."
+description = "Stop once the screen is at rest, as described above. False sends only the first key, then runs steps without early settling. Default true."
 default = true
 
 [[params]]

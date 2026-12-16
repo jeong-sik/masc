@@ -6,7 +6,9 @@ Omit program to list the inventory. A name is an inventory entry, never a \
 host path. A directory boots its executable with the files beside it \
 mounted; boot names the executable when there are several. Runs until the \
 program waits for a key or the boot budget ends, and returns the \
-observation (see masc_dos_screen) -- read it to see where it got.
+observation (see masc_dos_screen) -- read it to see where it got. Here \
+settled=true says only that one empty keyboard poll came over an unchanged \
+screen, less than masc_dos_press asks for; masc_dos_step waits for rest.
 
 A new machine's first save copies the autosave to autosave-prev, replacing \
 what autosave-prev held. When both are on disk the load is refused and names \

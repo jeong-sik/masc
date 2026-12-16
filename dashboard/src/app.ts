@@ -380,10 +380,11 @@ function WorkspaceHost(): ReactElement {
   const deferredEpoch = useDeferredValue(epoch)
   const decision = evaluateRouteAccess(route.access, session)
   const deferredAllowed = useDeferredValue(decision.allowed)
-  // The screen that is left is kept only if it is the one on display, and only if this session may still
-  // open it. A screen from another session epoch, or one a gate was drawn in place of, is not on display:
+  // The screen that is left is kept only if the last deferred commit drew it, and only if this session may
+  // still open it. A screen from another session epoch, or one a gate was drawn in place of, was not drawn:
   // keeping it would mount it, under a new key or for the first time, and send its reads only for the next
-  // one to replace it.
+  // one to replace it. A move inside one screen and a gate are drawn at once, so a move to another screen
+  // before their deferred commit keeps the screen the deferred value still holds, for one re-render.
   const shown = decision.allowed && deferredAllowed && deferredEpoch === epoch
     && !drawnBySameScreen(deferredRoute, route)
     && evaluateRouteAccess(deferredRoute.access, session).allowed

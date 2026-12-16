@@ -313,10 +313,11 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 9. 화면은 주소를 props(`WorkspaceViewProps.route`)로만 읽어요. 주소는 signal 이라 React 가 이동을 Transition 으로 그리지 못해요(react.dev 의 useSyncExternalStore 문서, Caveats). 그래서 코드가 아직 오지 않은 화면으로 가면 불러오는 중 표시가 먼저 떴어요. React 는 멈춘 내용을 300ms 에 한 번만 드러내서(위 7번), 다음 화면과 그 화면의 읽기도 그만큼 늦었어요. 지금은 화면 자리(`app.ts` 의 `WorkspaceHost`)가 `useDeferredValue` 로 늦게 따라오는 주소를 받아 화면을 그려요. 다음 화면을 그릴 수 있을 때까지 앞 화면이 남아요. 남은 화면이 `currentRoute.value` 를 직접 읽으면 새 주소로 다시 그려지고 제 읽기를 또 보내요. 시제품이 `#/lanes?view=patchbay` 에서 Work 로 갈 때 `PatchbayRelayQuery` 를 한 번 더 보낸 까닭이에요. 그래서 그리는 중에 주소를 읽던 화면 파일 19개가 주소를 props 로 받게 했어요. 함께 정한 것과 잰 값이에요.
    - 화면과 탭이 같으면 늦추지 않아요. query 나 entity 만 바뀌면 바로 다시 그려요. 늦추면 주소를 따라 그리는 입력란에 떠나는 값이 한 번 돌아와요.
    - 이 세션이 열 수 없는 화면은 다음 화면을 기다리는 동안에도 남기지 않아요.
-   - 앞 화면은 그 순간 보이던 화면일 때만 남겨요. 세션 epoch 가 바뀌었거나 화면 대신 게이트(세션을 확인하는 중 같은 안내)가 보이던 중이면 다음 화면을 바로 그려요. 남기면 앞 화면이 새 key 로 다시 마운트되거나 보인 적 없는 화면이 마운트돼서, 곧 바뀔 화면이 읽기를 보내요.
+   - 앞 화면은 마지막으로 늦춰 그린 화면(`useDeferredValue` 가 마지막으로 commit 한 값)일 때만 남겨요. 세션 epoch 가 바뀌었거나 그때 화면 대신 게이트(세션을 확인하는 중 같은 안내)를 그렸으면 다음 화면을 바로 그려요. 남기면 앞 화면이 새 key 로 다시 마운트되거나 보인 적 없는 화면이 마운트돼서, 곧 바뀔 화면이 읽기를 보내요.
+   - 같은 화면 안의 이동과 게이트는 늦추지 않고 바로 그려요. 늦춘 값이 따라오기 전에 다른 화면으로 가면, 그보다 앞서 늦춰 그린 화면이 남아요. 이 틈은 화면을 한 번 다시 그리는 동안이에요.
    - 맨 위로 스크롤은 그려진 화면을 따라가요.
    - 내비 레일은 바로 옮겨 가니, 앞 화면이 남아 있는 동안 화면 자리(`main`)는 `aria-busy` 를 달고 0.2초 뒤부터 흐려져요(react.dev 의 useDeferredValue 문서, Indicating that the content is stale).
-   - 지금 주소가 필요한 곳은 signal 을 그대로 읽어요. 세션 판단, 이동할 때의 preload, 셸(내비 레일, 상단 바)이 그래요. 기다린 뒤 아직 이 주소인지 묻는 handler(`keepers/index.ts`)와 주소를 `replace` 로 고쳐 쓰는 handler 둘(`lanes/workflows-tab.ts`)은 `currentRoute.peek()` 을 읽어요. 남아 있는 화면의 props 는 떠나는 주소예요.
+   - 지금 주소가 필요한 곳은 signal 을 그대로 읽어요. 세션 판단, 이동할 때의 preload, 셸(내비 레일, 상단 바, 모바일 내비)이 그래요. 기다린 뒤 아직 이 주소인지 묻는 handler(`keepers/index.ts`)와 주소를 `replace` 로 고쳐 쓰는 handler 둘(`lanes/workflows-tab.ts`)은 `currentRoute.peek()` 을 읽어요. 남아 있는 화면의 props 는 떠나는 주소예요.
    - 오류 카드의 「Lanes로 이동」은 카드의 화면이 Lanes 일 때만 카드를 지워요. 다른 화면의 카드는 그 화면과 같이 사라져요. 바로 지우면 실패한 화면을 Lanes 가 올 때까지 한 번 더 그리고, 실패도 한 번 더 남아요.
    - htm 템플릿은 props 를 검사하지 않아요. `route` 를 빠뜨린 자리는 실행할 때 TypeError 로 드러나요. 시험은 `test-support/routed-screen.ts` 의 `RoutedScreen` 과 `routed` 로 화면에 지금 주소를 넘겨요.
    - 이제 화면이 `currentRoute.value` 를 읽으면 eslint 규칙(`no-restricted-properties`)에 걸려요. 빼는 곳은 `app.ts`, main 옆에 그리는 셸 세 파일(`top-bar.ts`·`nav-rail.ts`·`mobile-nav.ts`), 라우터, 시험이에요. 화면이 쓰는 다른 셸 모듈은 규칙을 거쳐요. 이 규칙은 `pnpm lint` 로 돌고, PR CI 에서는 아직 돌지 않아요.

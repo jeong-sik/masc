@@ -470,6 +470,80 @@ let operation_namespace scenario () =
          ~operator_operation_id:transfer.operator_operation_id ~reason));
     check bool "known retirement is not a free id" true (before = load ())
 
+(* A response can be lost before the FIFO is published. The first
+   exact retry finishes that projection. Exercise the real ledger's
+   retention policy on both external and automatic displacements. *)
+let cancellation_history () =
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
+       (transfer : P.accepted_transfer) ->
+  let keeper_name = transfer.from_keeper and operator_operation_id = "first-cancel" in
+  let source = transfer.source and source_incarnation = transfer.source_incarnation in
+  let source_ref = S.source_snapshot_ref source and reason = "obsolete" in
+  let request revision reason =
+    cancel_json ~operator_operation_id ~source_ref ~source_incarnation:revision ~reason
+  in
+  let reload () =
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    ok (P.load_state_result ~base_path ~keeper_name)
+  in
+  let enqueue source =
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+    match S.pending_selections (reload ()) with
+    | [selection] -> selection
+    | _ -> fail "expected the new arrival only"
+  in
+  let first =
+    match ok (P.cancel_pending_accepted_result ~base_path ~keeper_name ~applied_at:2.
+               ~cancellation:{source; source_incarnation; operator_operation_id; reason} ()) with
+    | Transition_applied receipt -> receipt
+    | _ -> fail "the original cancellation was not a new commit"
+  in
+  let repeat label =
+    let result = post state keeper_name (request source_incarnation reason) in
+    check string label "already_applied" (member "status" result |> Yojson.Safe.Util.to_string);
+    check string "same transition" first.transition_id
+      (member "transition_id" result |> Yojson.Safe.Util.to_string)
+  in
+  let conflict revision why =
+    let before = reload () in
+    ignore (post ~committed:false state keeper_name (request revision why));
+    check bool "a conflict preserves the queue" true (before = reload ())
+  in
+  check int "awaiting publication" 1 (List.length (S.transition_outbox (reload ())));
+  conflict source_incarnation "changed";
+  repeat "lost response before publication";
+  let full = reload () in
+  check int "projected by exact retry" 0 (List.length (S.transition_outbox full));
+  check bool "latest receipt belongs to this cancellation" true (S.last_transition full = Some first);
+  repeat "latest full receipt";
+  let sibling post_id = { source with post_id; arrived_at = 3. } in
+  let other = enqueue (sibling "unrelated-cancel") in
+  let second =
+    cancel_json ~operator_operation_id:"second-cancel"
+      ~source_ref:(S.source_snapshot_ref other.source)
+      ~source_incarnation:other.admitted_revision ~reason:"distinct"
+  in
+  ignore (post state keeper_name second);
+  displace ~base_path ~keeper_name (sibling "first-turn");
+  displace ~base_path ~keeper_name (sibling "second-turn");
+  let next = enqueue source in
+  check bool "the same stimulus was readmitted at a new revision" true
+    (next.admitted_revision <> source_incarnation && Keeper_event_queue_time.exact next.source source);
+  let before = reload () in
+  let retained = S.projected_dispositions before |> List.filter_map (function
+      | S.Projected_witness row -> Some row.operator_operation_id
+      | S.Current_receipt _ -> None)
+  in
+  check (list string) "displaced operator cancellations only, newest first"
+    ["second-cancel"; operator_operation_id] retained;
+  (match S.prior_disposition_by_operation_id operator_operation_id before with
+   | Some (Projected_witness w) -> check string "original compact receipt" first.transition_id w.transition_id
+   | _ -> fail "the operator's displaced cancellation was lost");
+  repeat "older receipt behind another compact operation";
+  check bool "the old cancellation cannot consume a new arrival" true (before = reload ());
+  conflict next.admitted_revision reason;
+  conflict source_incarnation "changed"
+
 let compact_cancellation mutation () =
   with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
        (transfer : P.accepted_transfer) ->
@@ -631,7 +705,8 @@ let () =
       ; test_case "retired id overlaps another kind" `Quick (operation_namespace `Overlapping)
       ; test_case "evicted transfer still owns its id" `Quick (operation_namespace `Evicted) ]
     ; "cancellation",
-      [ test_case "reason matches only the edited witness" `Quick (compact_cancellation `Reason)
+      [ test_case "outbox through repeated displacement" `Quick cancellation_history
+      ; test_case "reason matches only the edited witness" `Quick (compact_cancellation `Reason)
       ; test_case "another source under an earlier operation" `Quick (compact_cancellation `Source)
       ; test_case "another incarnation" `Quick (compact_cancellation `Incarnation)
       ; test_case "changed transition reference" `Quick (compact_cancellation `Transition) ]

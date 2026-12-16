@@ -246,6 +246,156 @@ Theorem digest_collision_control :
   C.compact Bool.eqb Bool.eqb (fun _ => false) (fun _ => true) stored
     (C.Build_request bool bool false false true false) = false.
 Proof. repeat split; reflexivity. Qed.
+
+(** [prior_disposition_by_operation_id] searches the transition outbox,
+    then the full slot, then the compact ledger. Track the evidence it
+    finds, not just the key. A non-cancellation only needs its key here.
+    The full requests in [O.history] are ghost data. [ledger] exposes
+    only what the writer actually projects for the HTTP reader. *)
+Module Retained.
+Section History.
+Context {text generation : Type}.
+Variable same : text -> text -> bool.
+Variable version : generation -> generation -> bool.
+Variable why : text -> text.
+Variable digest : C.request text generation -> text.
+Hypothesis string_eq : forall x y, same x y = true <-> x = y.
+Hypothesis gen_eq : forall x y, version x y = true <-> x = y.
+
+Definition full := (C.request text generation + text)%type.
+Definition compact := (C.evidence text generation + text)%type.
+Definition key (row : full) :=
+  match row with inl r => C.operation r | inr op => op end.
+Definition address (row : compact) :=
+  match row with inl e => C.operation_id e | inr op => op end.
+Definition encode (row : full) : compact :=
+  match row with inl r => inl (C.project why digest r) | inr op => inr op end.
+Definition ledger (h : @O.history full) := map encode (O.compact h).
+Definition latest (h : @O.history full) := O.operation (O.last h).
+Definition archived op h := find (fun w => same (address w) op) (ledger h).
+Definition other op (e : @O.entry full) := key (O.operation e) <> op.
+
+Theorem projection_step h e :
+  ledger (O.advance h e) =
+    if O.keep (O.owner (O.last h)) then encode (latest h) :: ledger h else ledger h.
+Proof.
+  unfold ledger, O.advance, latest. simpl. destruct (O.keep _); reflexivity.
+Qed.
+
+Theorem carries op h evidence suffix :
+  key (latest h) <> op -> archived op h = Some evidence ->
+  Forall (other op) suffix ->
+  let final := fold_left O.advance suffix h in
+  key (latest final) <> op /\ archived op final = Some evidence.
+Proof.
+  revert h. induction suffix as [|e more IH]; intros h Fresh Hit Different.
+  - split; assumption.
+  - inversion Different as [|? ? Next Rest]. simpl. apply IH; [exact Next| |exact Rest].
+    unfold archived. rewrite projection_step.
+    destruct (O.keep _); [|exact Hit]. cbn [find].
+    assert (Addr : address (encode (latest h)) = key (latest h)).
+    { destruct (latest h); reflexivity. }
+    rewrite Addr. destruct (same _ _) eqn:Eq; [|exact Hit].
+    apply string_eq in Eq. contradiction.
+Qed.
+
+Definition owner r : @O.entry full :=
+  {| O.operation := inl r; O.owner := O.Operator; O.kind := O.Cancel |}.
+
+Theorem displaced r h e more :
+  Forall (other (C.operation r)) (e :: more) ->
+  let final := fold_left O.advance (e :: more) (Operator.project_entry h (owner r)) in
+  key (latest final) <> C.operation r /\
+  archived (C.operation r) final = Some (inl (C.project why digest r)).
+Proof.
+  intros Different. inversion Different as [|? ? Next Rest]. simpl.
+  apply carries; [exact Next| |exact Rest].
+  unfold archived. rewrite projection_step.
+  destruct h; cbn [Operator.project_entry O.advance O.last O.owner owner O.keep latest
+                   O.operation encode find address C.project C.operation_id];
+    now rewrite (proj2 (string_eq _ _) eq_refl).
+Qed.
+
+(** As in [projected_retry], the accepted source is finite. Resolution
+    of a matching full receipt still has to finish publication. *)
+Definition current_kind (candidate : C.request text generation) (row : full) :=
+  match row with
+  | inl r => if C.current same version r candidate
+             then Q.PD_Current_exact else Q.PD_Current_other
+  | inr _ => Q.PD_Current_other
+  end.
+Definition prior queued (history : @Operator.projection full) candidate :=
+  let op := C.operation candidate in
+  let current := match history with
+                 | Operator.Full h => [latest h] | Operator.Ledger _ => []
+                 end in
+  let earlier := match history with
+                 | Operator.Full h => archived op h
+                 | Operator.Ledger old => find (fun w => same (address w) op) (map encode old)
+                 end in
+  match find (fun f => same (key f) op) (queued ++ current) with
+  | Some f => current_kind candidate f
+  | None =>
+    match earlier with
+    | Some (inl w) => if C.compact same version why digest w candidate
+                      then Q.PD_Projected_exact else Q.PD_Projected_other
+    | Some (inr _) => Q.PD_Projected_other
+    | None => Q.PD_None
+    end
+  end.
+
+Theorem skip_unrelated op rows tail :
+  Forall (fun row => key row <> op) rows ->
+  find (fun f => same (key f) op) (rows ++ tail) =
+  find (fun f => same (key f) op) tail.
+Proof.
+  intro All. induction All as [|row rows Fresh _ IH]; [reflexivity|].
+  simpl. destruct (same _ _) eqn:Eq; [|exact IH].
+  apply string_eq in Eq. contradiction.
+Qed.
+
+Theorem across_history r candidate h prefix rest later suffix :
+  C.operation candidate = C.operation r ->
+  Forall (fun row => key row <> C.operation r) prefix ->
+  Forall (fun row => key row <> C.operation r) later ->
+  Forall (other (C.operation r)) suffix ->
+  (why (C.reason r) = why (C.reason candidate) ->
+   digest r = digest candidate -> C.reason r = C.reason candidate) ->
+  let staged := prior (prefix ++ inl r :: rest) h candidate in
+  let projected := prior later (Operator.Full (fold_left O.advance suffix (Operator.project_entry h (owner r)))) candidate in
+  let verdict := if C.current same version r candidate then Q.RD_Already else Q.RD_Conflict in
+  Q.replay_decide Q.TK_Cancel staged = verdict /\
+  Q.replay_decide Q.TK_Cancel projected = verdict /\
+  (verdict = Q.RD_Already <-> r = candidate) /\ verdict <> Q.RD_Fresh.
+Proof.
+  intros Op Before After Distinct Separate. cbv zeta.
+  unfold prior. rewrite Op, <- app_assoc, (skip_unrelated _ _ _ Before),
+    (skip_unrelated _ _ _ After).
+  cbn [find app key]. rewrite (proj2 (string_eq _ _) eq_refl).
+  rewrite <- (C.current_iff same version why string_eq gen_eq r candidate).
+  destruct suffix as [|e more].
+  - assert (Head : latest (Operator.project_entry h (owner r)) = inl r).
+    { destruct h; reflexivity. }
+    cbn [fold_left]. rewrite Head. cbn [key].
+    rewrite (proj2 (string_eq _ _) eq_refl).
+    unfold current_kind. destruct (C.current _ _ _ _); simpl; intuition discriminate.
+  - destruct (displaced r h e more Distinct) as [NotLast First].
+    destruct (same _ _) eqn:Last.
+    + apply string_eq in Last. contradiction.
+    + rewrite First, (C.preserves_decision same version why digest string_eq gen_eq _ _ Separate).
+      unfold current_kind. destruct (C.current _ _ _ _); simpl; intuition discriminate.
+Qed.
+(** Dropping the fresh-ID premise would allow another transition to
+    shadow the stored cancellation. First-match lookup must conflict. *)
+Theorem shadowed r h rest :
+  let op := C.operation r in
+  let h' := Operator.Full (Operator.project_entry h (owner r)) in
+  Q.replay_decide Q.TK_Cancel (prior (inr op :: rest) h' r) = Q.RD_Conflict.
+Proof.
+  unfold prior. cbn [find app key]. now rewrite (proj2 (string_eq _ _) eq_refl).
+Qed.
+End History.
+End Retained.
 End Cancellation.
 
 (** One attempted turn ACK, from the owner-locked read to the terminal

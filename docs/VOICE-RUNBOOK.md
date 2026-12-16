@@ -13,8 +13,8 @@ on one workstation (M3 Max, macOS 26), and each section says when.
 A mac that has just been unboxed can speak without installing anything, and
 needs three installs to hear. Measured on macOS 26 / M3 Max, 2026-09-12 and
 2026-09-13. The fresh-machine steps below were run with only `HOME` and `PATH`
-set (`env -i`), so nothing a workstation already exports — `MASC_BASE_PATH`,
-a Homebrew prefix, a model cache — stood in for the new machine.
+set (`env -i`), so nothing a workstation already exports — a Homebrew prefix,
+a model cache — stood in for the new machine.
 
 ### What is already there
 
@@ -163,12 +163,12 @@ masc voice-verify --base-path ~/work --audio utterance.wav
 ```
 
 Every command names the workspace. The voice loader finds `runtime.toml`
-through the environment, and a directory is not taken as a workspace just
-because the command runs inside it: with no `--base-path`, no `MASC_BASE_PATH`
-and no recorded default, `voice-verify` answers
+through the workspace the command adopted, and a directory is not taken as a
+workspace just because the command runs inside it: with no `--base-path` and no
+recorded default, `voice-verify` answers
 
 ```
-voice config missing: no workspace is resolved (MASC_BASE_PATH and MASC_CONFIG_DIR are unset), and no <cwd>/.masc/voice_config.json
+voice config missing: no workspace is resolved (no --base-path, no recorded default, MASC_CONFIG_DIR unset), and no <cwd>/.masc/voice_config.json
 ```
 
 and names the lookup it did make in the other cases — `no masc configuration
@@ -189,7 +189,7 @@ base path:
 
 | `voice-local-setup --list-voices` | exit | stdout |
 |---|---|---|
-| no `--base-path`, no `MASC_BASE_PATH`, no recorded default | 1 | 0 bytes |
+| no `--base-path`, no recorded default | 1 | 0 bytes |
 | `--base-path` at a directory never initialized | 0 | 14,420 bytes |
 | `--base-path` at an initialized workspace | 0 | 14,420 bytes |
 
@@ -879,7 +879,7 @@ masc voice-verify                          # TTS only
 masc voice-verify --audio utterance.wav    # TTS and STT
 masc voice-verify --json                   # one JSON object instead of the report
 masc voice-verify --message "확인합니다"     # say it in the language you actually use
-masc voice-verify --base-path ~/work       # a workspace that is not MASC_BASE_PATH
+masc voice-verify --base-path ~/work       # a workspace other than the recorded default
 ```
 
 Exit status is 0 when at least one endpoint answered, 1 when none did. A

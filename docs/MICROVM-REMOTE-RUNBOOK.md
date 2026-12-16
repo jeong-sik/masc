@@ -94,7 +94,7 @@ shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 이미지마다 �
 나면 그 이미지의 설정 디렉터리와 정본 설정의 소유자·권한을 확인한다. 이 동기화는 서버의 유효 UID가
 소유한, 다른 사용자에게 쓰기 권한이 없는 디렉터리와 단일 링크 설정 파일을 요구한다.
 내용은 `remote_root=/masc-work`, `path=<이미지의 PATH>`,
-`env_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL`,
+`env_allowlist=MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL`,
 `read_roots=<이미지의 toolchain root>`, `write_roots=/masc-build` 다. `path=` 와
 `read_roots=` 는 `config/sandbox-images.toml` 의 이미지 항목(`path`, `read_roots`)에서
 온다. 이미지에 읽기 root 가 없으면(`read_roots = []`) `read_roots=` 줄을 쓰지 않는다.
@@ -187,13 +187,13 @@ workspace 에 shim 이 있는데 빌드한 서버(`main_eio.exe`)에서 소스 �
 옛 해시와 새 바이너리를 보고 거절한다.
 
 서버가 shim 을 찾는 자리는 `<base path>/.masc/microvm/shim` 이다
-(`Config_dir_resolver.microvm_shim_dir`). 아래 명령은 그 경로를 `MASC_BASE_PATH`
-에서 만든다 — 서버를 띄울 때 쓰는 값과 같아야 하고, 다르면 shim 을 깔아도 서버가
-못 찾는다. 수동 설치와 빌드 예시는 arm64 기준이다. x86-64 Kata 게스트에는 아래
+(`Config_dir_resolver.microvm_shim_dir`). 아래 명령은 그 경로를 셸 변수 `base_path`
+에서 만든다 — 서버를 띄울 때 준 `--base-path` 와 같아야 하고, 다르면 shim 을 깔아도
+서버가 못 찾는다. 수동 설치와 빌드 예시는 arm64 기준이다. x86-64 Kata 게스트에는 아래
 자산 이름과 빌드할 때의 `--arch`를 모두 `amd64`로 바꾼다.
 
 ```bash
-shim_dir="${MASC_BASE_PATH:?set it to the same base path the server runs with}/.masc/microvm/shim"
+shim_dir="${base_path:?set it to the --base-path the server runs with}/.masc/microvm/shim"
 
 # 서버와 같은 태그의 자산을 받는다
 gh release download vX.Y.Z -R jeong-sik/masc -p masc-exec-shim-linux-arm64 -p SHA256SUMS -D /tmp/shim
@@ -236,7 +236,7 @@ shim 에는 sidecar 가 없어야 한다. 없으면 부팅이 검증 없이 돌�
 # Docker 가 있으면
 scripts/remote-ssh/build-shim.sh --arch arm64
 # 결과 dist/remote-ssh/masc-exec-shim-linux-arm64 를 설치
-shim_dir="${MASC_BASE_PATH:?set it to the same base path the server runs with}/.masc/microvm/shim"
+shim_dir="${base_path:?set it to the --base-path the server runs with}/.masc/microvm/shim"
 mkdir -p "$shim_dir"
 cp dist/remote-ssh/masc-exec-shim-linux-arm64 "$shim_dir/masc-exec-shim"
 chmod +x "$shim_dir/masc-exec-shim"
@@ -276,7 +276,7 @@ container exec --user $U:20 masc-keeper-vm-<keeper>-<hash> \
 
 # 3b. 게스트가 이미 없으면 호스트 디렉터리와 볼륨을 같이 붙인 일회용 컨테이너로
 container run --rm --user 0:0 \
-  -v "$MASC_BASE_PATH/.masc/playground/microvm/<keeper>":/src:ro -v masc-keeper-work-<keeper>:/masc-work \
+  -v "<base-path>/.masc/playground/microvm/<keeper>":/src:ro -v masc-keeper-work-<keeper>:/masc-work \
   <Keeper 이미지의 reference> sh -c "mkdir -p -m 0777 /masc-work/<keeper> \
     && cp -a /src/. /masc-work/<keeper>/ && chown -R $U:20 /masc-work/<keeper>"
 

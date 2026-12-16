@@ -5405,12 +5405,14 @@ class RadioStore:
     # Suspending a fill or solo cue during review does not recall a request
     # already on the wire. Only that delivery can settle its own ID. A
     # withdrawn review invitation or guest request remains closed. Settle
-    # a superseded preparation only if its original outcome is definitive.
+    # a superseded preparation or music commission only if its original
+    # outcome is definitive. A displaced commission keeps its delivery ID.
     _SETTLE_SIGNAL = f"""
         WHERE id=? AND delivered_at IS NULL AND (terminal_error IS NULL OR (
             terminal_error='primary_returned' AND kind IN (?, ?)
             AND {_RESUMABLE_BREAK_SQL})
-            OR (terminal_error='superseded' AND kind=?))
+            OR (terminal_error='superseded' AND (
+                kind=? OR (kind=? AND json_extract(payload_json,'$.reason')='music_research'))))
     """
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float, *, current=None):
@@ -5419,7 +5421,8 @@ class RadioStore:
         with self.transaction():
             settled = self.db.execute(
                 "UPDATE signals SET delivered_at=?, receipt_id=?, terminal_error=NULL " + self._SETTLE_SIGNAL,
-                (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
+                (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER,
+                 SignalKind.SHIFT_PREPARE, SignalKind.NEWSROOM_BRIEF),
             ).rowcount
         if settled:
             self._receipt_mismatches.pop(signal_id, None)
@@ -5440,7 +5443,8 @@ class RadioStore:
             row = self.db.execute(
                 "SELECT kind, attempts, live_retry_base FROM signals " + self._SETTLE_SIGNAL,
                 (signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER,
-                 SignalKind.SHIFT_PREPARE if terminal else None),
+                 SignalKind.SHIFT_PREPARE if terminal else None,
+                 SignalKind.NEWSROOM_BRIEF if terminal else None),
             ).fetchone()
             if row is None:
                 return

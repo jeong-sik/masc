@@ -22,7 +22,10 @@
     the baseline. Every other entry leaves it: a stopped verdict, an output
     that is no verdict, a failure that did not shrink, a failure whose
     progress is unread. Reading stored rows into entries, in the order they
-    were written, and saying that a record did not read, are the caller's. *)
+    were written, and saying that a record did not read, are the caller's. So
+    is deciding a failure only from a record that holds every earlier ending of
+    the chain, and writing no other ending before this failure's row: two
+    failures decided from the same record can both count for the same item. *)
 
 From Coq Require Import List Bool Arith Lia.
 Import ListNotations.
@@ -514,7 +517,7 @@ Proof.
   pose proof (size_within first steps (first_failure_within _ _ _ Hin Hfirst)). lia.
 Qed.
 
-(** * The failure after the bound *)
+(** * After the bound *)
 
 Lemma written_app :
   forall outcomes more history,
@@ -556,50 +559,61 @@ Proof.
   destruct (counted (progress_of (Record_read (after history outcomes)) failed)); reflexivity.
 Qed.
 
-(** D5: once as many rejections count as the first of them names flaws, the
-    next rejection that names flaws has not shrunk. *)
-Theorem after_the_first_failures_items_the_next_has_not_shrunk :
-  forall history outcomes first failed,
-    baseline history = None ->
-    Forall not_pass outcomes ->
-    first_failure outcomes = Some first ->
-    count (written history outcomes) = length (named first) ->
+Lemma a_failure_past_the_bound_has_not_shrunk :
+  forall history outcomes more failed bound,
+    count (written history outcomes) = bound ->
+    count (written history ((outcomes ++ more) ++ [Fail failed])) <= bound ->
     exists previous,
-      progress_of (Record_read (after history outcomes)) failed = Not_shrinking previous.
+      progress_of (Record_read (after history (outcomes ++ more))) failed =
+      Not_shrinking previous.
 Proof.
-  intros history outcomes first failed Hbase Hnp Hfirst Hcount.
+  intros history outcomes more failed bound Hcount Hle.
   apply an_uncounted_failure_of_a_read_record_has_not_shrunk.
-  assert (Hnp' : Forall not_pass (outcomes ++ [Fail failed])).
-  { apply Forall_app. split; [exact Hnp | constructor; [exact I | constructor]]. }
-  pose proof (counted_within_first_failure _ _ _ Hbase Hnp'
-                (first_failure_app _ [Fail failed] _ Hfirst)) as H.
-  rewrite count_with_one_more in H.
-  destruct (counted (progress_of (Record_read (after history outcomes)) failed));
+  rewrite count_with_one_more, written_app in Hle. unfold count in Hcount, Hle.
+  rewrite filter_app, length_app in Hle.
+  destruct (counted (progress_of (Record_read (after history (outcomes ++ more))) failed));
     [lia | reflexivity].
 Qed.
 
-(** D3: once as many failures count as the definition has steps, the next
-    failure has not shrunk. *)
-Theorem after_the_definitions_steps_the_next_has_not_shrunk :
-  forall history outcomes steps failed,
+(** D5: once as many rejections count as the first of them names different
+    flaws, no later rejection that names flaws has shrunk. *)
+Theorem after_the_first_failures_items_none_has_shrunk :
+  forall history outcomes more first failed,
     baseline history = None ->
-    Forall not_pass outcomes ->
-    Forall (within steps) outcomes ->
+    Forall not_pass (outcomes ++ more) ->
+    first_failure outcomes = Some first ->
+    count (written history outcomes) = size first ->
+    exists previous,
+      progress_of (Record_read (after history (outcomes ++ more))) failed =
+      Not_shrinking previous.
+Proof.
+  intros history outcomes more first failed Hbase Hnp Hfirst Hcount.
+  apply (a_failure_past_the_bound_has_not_shrunk _ _ _ _ _ Hcount).
+  assert (Hnp' : Forall not_pass ((outcomes ++ more) ++ [Fail failed])).
+  { apply Forall_app. split; [exact Hnp | constructor; [exact I | constructor]]. }
+  pose proof (counted_within_size _ _ Hbase Hnp') as H.
+  rewrite (first_failure_app _ [Fail failed] _ (first_failure_app _ more _ Hfirst)) in H.
+  exact H.
+Qed.
+
+(** D3: once as many failures count as the definition has steps, no later
+    failure has shrunk. *)
+Theorem after_the_definitions_steps_none_has_shrunk :
+  forall history outcomes more steps failed,
+    baseline history = None ->
+    Forall not_pass (outcomes ++ more) ->
+    Forall (within steps) (outcomes ++ more) ->
     incl (keys failed) steps ->
     count (written history outcomes) = length steps ->
     exists previous,
-      progress_of (Record_read (after history outcomes)) failed = Not_shrinking previous.
+      progress_of (Record_read (after history (outcomes ++ more))) failed =
+      Not_shrinking previous.
 Proof.
-  intros history outcomes steps failed Hbase Hnp Hin Hfailed Hcount.
-  apply an_uncounted_failure_of_a_read_record_has_not_shrunk.
-  assert (Hnp' : Forall not_pass (outcomes ++ [Fail failed])).
-  { apply Forall_app. split; [exact Hnp | constructor; [exact I | constructor]]. }
-  assert (Hin' : Forall (within steps) (outcomes ++ [Fail failed])).
-  { apply Forall_app. split; [exact Hin | constructor; [exact Hfailed | constructor]]. }
-  pose proof (counted_within_definition_steps _ _ _ Hbase Hnp' Hin') as H.
-  rewrite count_with_one_more in H.
-  destruct (counted (progress_of (Record_read (after history outcomes)) failed));
-    [lia | reflexivity].
+  intros history outcomes more steps failed Hbase Hnp Hin Hfailed Hcount.
+  apply (a_failure_past_the_bound_has_not_shrunk _ _ _ _ _ Hcount).
+  apply counted_within_definition_steps; [exact Hbase | |];
+    (apply Forall_app; split; [assumption | constructor; [| constructor]]);
+    [exact I | exact Hfailed].
 Qed.
 
 End Progress.

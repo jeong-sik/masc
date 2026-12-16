@@ -32,5 +32,6 @@ Print Assumptions written_app.
 Print Assumptions first_failure_app.
 Print Assumptions an_uncounted_failure_of_a_read_record_has_not_shrunk.
 Print Assumptions count_with_one_more.
-Print Assumptions after_the_first_failures_items_the_next_has_not_shrunk.
-Print Assumptions after_the_definitions_steps_the_next_has_not_shrunk.
+Print Assumptions a_failure_past_the_bound_has_not_shrunk.
+Print Assumptions after_the_first_failures_items_none_has_shrunk.
+Print Assumptions after_the_definitions_steps_none_has_shrunk.

@@ -5044,6 +5044,87 @@ frequency = "FM 98.7"
         status = await self.call(who, "radio_status", channel="main", discussion=discussion)
         return status["channel"]["next_break"].get("panel_song_intro")
 
+    async def panel_choices(self, actor="host-a", **args):
+        view = await self.call(actor, "radio_status", channel="main", discussion=True, **args)
+        return view["channel"]["next_break"]
+
+    async def test_host_can_send_a_reviewed_followup_during_the_song_before_either_voice_airs(self):
+        ask = await self.review_invitation()
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        draft = await self.answer_draft(ask, text="윗집에서 딱 한 번 더 친다는 말을 벌써 세 번 했어요.")
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        approved = await self.review(EDITOR, **draft, decision="approve", feedback="반복한 횟수가 들립니다.")
+        choices = await self.panel_choices()
+        self.assertNotIn("panel_song_intro", choices)
+        cue = choices["panel_followup"]
+        self.assertEqual(cue["basis"], "prepared")
+        self.assertEqual(cue["reply_segment_id"], approved["voice_segment_id"])
+        for other in (None, "guest-c"):
+            self.assertNotIn("panel_followup", await self.panel_choices(other))
+        self.assertNotIn("panel_followup", str(self.air.public_on_air("main")))
+        call = dict(cue["suggested_call"])
+        tool = call.pop("tool")
+        self.assertEqual(call["ask_guest"], ask["guest"])
+        self.assertEqual(call["thread_id"], ask["thread_id"])
+        self.assertEqual(call["delivery"], "scripted")
+        self.assertEqual(set(call), {"channel", "ask_guest", "thread_id", "queue_revision", "delivery"})
+        words = "세 번째에도 문을 열어 주셨어요?"
+        item = await self.call("host-a", tool, text=words, consent=True, **call)
+        self.assertEqual(item["state"], "in_review")
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
+        await self.review(EDITOR, script_id=item["script_id"], revision=1, decision="approve",
+                          feedback="세 번째 만남에서 달라진 반응을 묻습니다.")
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        nxt, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual((nxt["thread_id"], nxt["turn_index"], nxt["host_text"]), (ask["thread_id"], 2, words))
+
+    async def test_prepared_choice_needs_a_live_route_and_withdrawal_invalidates_the_invitation(self):
+        ask = await self.review_invitation()
+        draft = await self.answer_draft(ask)
+        await self.review(EDITOR, **draft, decision="approve", feedback="저녁에 피곤한 이유가 궁금합니다.")
+        cue = (await self.panel_choices())["panel_followup"]
+        for binding in ("script_review", "script-host-a", "panel-guest-c"):
+            with patch.object(self.air, "wired_outputs", self.air.wired_outputs - {binding}):
+                self.assertNotIn("panel_followup", await self.panel_choices())
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        call = dict(cue["suggested_call"])
+        tool = call.pop("tool")
+        await self.call("host-a", tool, **call, text="언제부터 피곤했어요?", consent=True, rejected=True)
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+
+    async def test_prepared_choice_does_not_override_the_guests_callout(self):
+        self.now = _kst_ts(14)
+        self.air.wired_outputs.add("panel-host-b")
+        ask = await self.review_invitation()
+        draft = await self.answer_draft(ask, text="북소리보다 건반은 어때요?", callout_guest="host-b")
+        await self.review(EDITOR, **draft, decision="approve", feedback="다른 악기를 물었어요.")
+        self.assertNotIn("panel_followup", await self.panel_choices())
+
+    async def test_ended_reply_offers_a_question_alongside_music_without_making_either_decision(self):
+        self.music_review_show()
+        speech, _, _ = await self.aired_panel_pair(finish=False)
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        await self.next_daily_item()
+        choices = await self.panel_choices()
+        cue = choices["panel_followup"]
+        self.assertIn("panel_song_intro", choices)
+        self.assertEqual(cue["basis"], "aired")
+        self.assertNotIn("panel_followup", await self.panel_choices("guest-c"))
+        self.assertNotIn("panel_followup", await self.panel_choices(None))
+        call = dict(cue["suggested_call"])
+        tool = call.pop("tool")
+        self.assertEqual(call["thread_id"], speech["thread_id"])
+        self.assertEqual(call["ask_guest"], "guest-c")
+        self.assertEqual(set(call), {"channel", "ask_guest", "thread_id", "queue_revision"})
+        sent = await self.call("host-a", tool, **call, text="발소리만으로 누군지 어떻게 알았어요?",
+                               delivery="ad_lib", consent=True)
+        self.assertEqual(sent["panel_ask"]["thread_id"], speech["thread_id"])
+        self.assertEqual(sent["panel_ask"]["guest"], "guest-c")
+        self.assertNotIn("panel_followup", await self.panel_choices())
+        self.assertNotIn("panel_song_intro", await self.panel_choices())
+
     async def test_compare_songs_alongside_the_answer_that_actually_finished(self):
         self.music_review_show()
         speech, _, answer = await self.aired_panel_pair(finish=False)

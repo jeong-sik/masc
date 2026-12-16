@@ -340,7 +340,7 @@ TOOL_SPECS = {
         "Use music_reserve_only=true with just channel for a short copy of the reserve and next_break. "
         "Only a presenter can introduce an offer, by scripted delivery for independent review. "
         "Check next_break audio readiness, next_cue_at and an optional "
-        "panel_song_intro for a presenter moving from an answered question to a song, "
+        "panel_followup to ask about an answer or panel_song_intro to close with music, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions and pending request counts. channel.today has local time and recent on-air material. "
@@ -420,7 +420,9 @@ TOOL_SPECS = {
         "With review_repeated_questions, an already answered question can return in_review even for ad_lib. "
         "For scripted intros track_id selects the recording. Write artist, title and distinguishing version "
         "as spoken on this show. Skip upload labels. "
-        "When leaving a discussion for music, use next_break.panel_song_intro if available. "
+        "If curious, use next_break.panel_followup with your question and consent. No song. "
+        "For a prepared answer, read the matching queued reply and submit for review before it airs. "
+        "Keep unanswered material private. If leaving for music, use next_break.panel_song_intro if available. "
         "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
         "playback in a separate ad lib. With review_music_breaks, use delivery=scripted and a private break_note. "
         "For scripted speech use self_review to show the editor how you improved on an earlier on-air line. "
@@ -1190,6 +1192,43 @@ class RadioWorker:
         return {t["id"]: {**keeper_track(t), "auto_sources": sources[t["id"]], "airplay": plays[t["id"]]}
                 for t in tracks}
 
+    @staticmethod
+    def _followup_call(ch: ChannelConfig, ask: dict, revision: str, *, prepared: bool) -> dict:
+        """Leave the question, decision to continue and consent to the presenter."""
+        return {
+            "basis": "prepared" if prepared else "aired",
+            "reply_segment_id": ask["reply_segment_id"],
+            "suggested_call": {
+                "tool": "radio_speak", "channel": ch.id, "thread_id": ask["thread_id"],
+                "ask_guest": ask["guest"], "queue_revision": revision,
+                **({"delivery": Delivery.SCRIPTED} if prepared else {}),
+            },
+            "required": ["text", "consent"] if prepared else ["text", "delivery", "consent"],
+        }
+
+    def _prepared_followup(self, ch: ChannelConfig, host: str, now: float, focus: dict) -> dict | None:
+        """Match an actual recorded tail, never just a notification or an older answer."""
+        if (not focus["queued"] or focus["next_queue_offset"] is not None
+                or focus["preparing_panel_asks"] or focus["open_panel_asks"] or focus["pending_panel_callout"]):
+            return None
+        tail = focus["queued"][-1]
+        if (not tail["is_panel"] or not tail["thread_id"] or tail["kind"] != SegmentKind.VOICE
+                or not any(p["handle"] == tail["speaker"] for p in focus["preparable_panelists"])):
+            return None
+        latest = self.store.thread_meta(tail["thread_id"])
+        if (not latest or latest["host"] != host or latest["reply_segment_id"] != tail["id"]
+                or not self.air.thread_current(tail["thread_id"], ch, now)):
+            return None
+        ask = self.store.question_for_segment(latest["ask_segment_id"])
+        if (not ask or ask["callout_guest"] or ask["guest"] != tail["speaker"]
+                or not any(d["ask_id"] == ask["id"] and d["decision"] == "accept"
+                           for d in focus["prepared_panel_decisions"])):
+            return None
+        if (not self.air.scripts.has_review_outputs(host) or self.store.count_open_panel_asks(ch.id)
+                or self.air.scripts.pending_host_script(ch.id, host, now) or self.air.scripts.next_song_reserved(ch.id)):
+            return None
+        return ask
+
     def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
                         *, files: AutomaticFiles, discussion: bool = False, now: float | None = None) -> dict:
         if now is None:
@@ -1408,6 +1447,12 @@ class RadioWorker:
             and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
         )
         if panel_return and show and show.review_music_breaks:
+            if (any(p["handle"] == exchange["guest"] for p in avail_panelists)
+                    and (answered := self.store.get_panel_ask(exchange["ask_id"]))
+                    and not answered["callout_guest"] and not self.store.count_open_panel_asks(ch.id)
+                    and (latest := self.store.thread_meta(exchange["thread_id"]))
+                    and latest["reply_segment_id"] == answered["reply_segment_id"]):
+                channel_break["panel_followup"] = self._followup_call(ch, answered, revision, prepared=False)
             required = ["text", "track_id", "break_note", "consent"]
             request_hint = "For a listener pick, add request_id."
             if st.station_music_choice_required:
@@ -1585,6 +1630,11 @@ class RadioWorker:
         if controls_queue and active_host and count and not self.config.last_error:
             if preparation := self.air.panel_preparation(ch, active_host, now, slot_end):
                 focus["panel_preparation"] = preparation
+        if (actor and active_host == actor and count and show and ch.enabled and not self.config.last_error
+                and slot_end - now > HANDOVER_SECONDS
+                and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
+                and (answer := self._prepared_followup(ch, actor, now, focus))):
+            channel_break["panel_followup"] = self._followup_call(ch, answer, revision, prepared=True)
         if (exchange and actor is not None and actor == exchange["host"] and active_host in (None, actor)
                 and self.air.thread_current(exchange["thread_id"], ch, now)):
             # On-demand channels can have a presenter without a scheduled host.

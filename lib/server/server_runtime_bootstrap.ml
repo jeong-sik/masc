@@ -1141,7 +1141,7 @@ let initialize_owner_state_blocking
    version bump copies enough to fill it, and the deleted paths never
    reached the line. A deletion is a distribution asset retiring, and its
    name is the whole message. *)
-let sync_managed_assets_from_binary ~label ~domain ~edit_layer ~dest_dir () =
+let sync_managed_assets_from_binary_result ~label ~domain ~edit_layer ~dest_dir () =
   let sync =
     Managed_asset_sync.sync
       ~domain
@@ -1162,7 +1162,11 @@ let sync_managed_assets_from_binary ~label ~domain ~edit_layer ~dest_dir () =
     (Managed_asset_sync.operator_edit_lines ~label sync);
   List.iter
     (fun (rel, msg) -> Log.Misc.warn "%s asset sync failed: %s: %s" label rel msg)
-    sync.Managed_asset_sync.failed
+    sync.Managed_asset_sync.failed;
+  sync
+
+let sync_managed_assets_from_binary ~label ~domain ~edit_layer ~dest_dir () =
+  ignore (sync_managed_assets_from_binary_result ~label ~domain ~edit_layer ~dest_dir ())
 
 (* Tool definitions ship embedded in the binary and are read once at boot.
    A definition that does not decode refuses the boot here, before
@@ -1202,6 +1206,56 @@ let bootstrap_prompt_assets ~base_path =
       (Managed_asset_sync.Prompt_overrides (Prompt_registry.promote_file_edit ~base_path))
     ~dest_dir:(Config_dir_resolver.prompts_dir ())
     ()
+
+(* Converge shipped Keeper OAuth provider declarations and setup guides onto
+   the binary's embedded copies (hard-cutting stale pre-manifest files on
+   upgrade, retiring removed shipped declarations, and promoting intentional
+   operator edits into [<config-root>/identity-overrides/]), then point
+   [Keeper_oauth_declarations] at the synced runtime directories. *)
+let bootstrap_identity_assets () =
+  let client_setup_dir_path = Config_dir_resolver.identity_client_setup_dir () in
+  let identity_dir_path = Config_dir_resolver.identity_dir () in
+  let overrides_dir = Config_dir_resolver.identity_overrides_dir () in
+  let setup_sync =
+    sync_managed_assets_from_binary_result
+      ~label:"identity-client-setup"
+      ~domain:Managed_asset_sync.Identity_client_setup
+      ~edit_layer:Managed_asset_sync.No_edit_layer
+      ~dest_dir:client_setup_dir_path
+      ()
+  in
+  let client_setup_dir =
+    if setup_sync.Managed_asset_sync.failed = [] then Some client_setup_dir_path else None
+  in
+  let promote ~file ~embedded ~edited =
+    match
+      Keeper_oauth_declarations.promote_file_edit
+        ~overrides_dir
+        ~client_setup_dir
+        ~file
+        ~embedded
+        ~edited
+    with
+    | Keeper_oauth_declarations.Promoted { key } ->
+      Managed_asset_sync.Override_promoted { key }
+    | Keeper_oauth_declarations.Override_exists { key } ->
+      Managed_asset_sync.Override_already_exists { key }
+    | Keeper_oauth_declarations.Not_promotable { reason } ->
+      Managed_asset_sync.Override_not_promotable { reason }
+  in
+  let identity_sync =
+    sync_managed_assets_from_binary_result
+      ~label:"identity"
+      ~domain:Managed_asset_sync.Identity
+      ~edit_layer:(Managed_asset_sync.File_overrides promote)
+      ~dest_dir:identity_dir_path
+      ()
+  in
+  let identity_dir =
+    if identity_sync.Managed_asset_sync.failed = [] then Some identity_dir_path else None
+  in
+  Keeper_oauth_declarations.set_runtime_dirs
+    { Keeper_oauth_declarations.identity_dir; overrides_dir; client_setup_dir }
 
 (* A probe reads the prompts; it does not own the runtime directory. The
    server's sync is the only writer there, so the manifest's digests only
@@ -1262,6 +1316,9 @@ let bootstrap_prompt_state ~boot_stage (state : Mcp_server.server_state) =
     ~dest_dir:(Config_dir_resolver.mcp_dir ())
     ();
   boot_stage "mcp_assets.end";
+  boot_stage "identity_assets.begin";
+  bootstrap_identity_assets ();
+  boot_stage "identity_assets.end";
   boot_stage "embedded_validation.begin";
   validate_embedded_tool_definitions ();
   validate_embedded_mcp_surface ();
@@ -1994,6 +2051,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = init_runtime_context env in
   let engine, set_engine = Eio.Promise.create () in
   clear_server_state ();
+  Keeper_oauth_declarations.clear_runtime_dirs ();
   Server_startup_state.reset ();
   let boot_stage = boot_stage_recorder () in
   Eio.Fiber.fork ~sw (fun () ->

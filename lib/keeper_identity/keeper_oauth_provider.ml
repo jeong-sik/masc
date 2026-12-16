@@ -402,16 +402,17 @@ let setup_steps entries =
 (* An optional [client_setup] table. Its url is the one thing it cannot do
    without; steps alone would tell an operator what to do on a page nobody
    named. *)
-let client_setup_field ~client_group pairs =
+let client_setup_field ~read_client_setup ~client_group pairs =
   let key = "client_setup" in
   let declared = List.assoc_opt key pairs in
   let* source =
     match Option.map classify declared with
     | Some (S_string "group") ->
       let path = "identity-client-setup/" ^ client_group ^ ".toml" in
-      (match Embedded_config.read path with
-       | None -> Error (Missing_field (key ^ " guide " ^ path))
-       | Some contents ->
+      (match read_client_setup path with
+       | Error detail -> Error (Malformed_toml (path ^ ": " ^ detail))
+       | Ok None -> Error (Missing_field (key ^ " guide " ^ path))
+       | Ok (Some contents) ->
          (match Otoml.Parser.from_string_result contents with
           | Ok table -> Ok (Some table)
           | Error message -> Error (Malformed_toml (path ^ ": " ^ message))))
@@ -434,7 +435,7 @@ let client_setup_field ~client_group pairs =
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
     Error (Wrong_type { field = key; expected = "a table or \"group\"" })
 
-let load ~file_name ~contents =
+let load_with_setup_reader ~read_client_setup ~file_name ~contents =
   match Otoml.Parser.from_string_result contents with
   | Error message -> Error (Malformed_toml message)
   | Ok (Otoml.TomlTable pairs) ->
@@ -472,7 +473,7 @@ let load ~file_name ~contents =
       | None -> Ok ()
       | Some (key, _) -> Error (Wrong_type { field = "authorize_params." ^ key; expected = "under [oauth]" })
     in
-    let* client_setup = client_setup_field ~client_group pairs in
+    let* client_setup = client_setup_field ~read_client_setup ~client_group pairs in
     (* An unknown policy must not silently use the request scheme. *)
     let* callback =
       let* declared = optional_string_field pairs "callback" in
@@ -535,6 +536,12 @@ let load ~file_name ~contents =
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
       | Otoml.TomlTableArray _ ) ->
     Error (Wrong_type { field = "top level"; expected = "a table" })
+
+let load ~file_name ~contents =
+  load_with_setup_reader
+    ~read_client_setup:(fun path -> Ok (Embedded_config.read path))
+    ~file_name
+    ~contents
 
 type places = {
   token_env : string;

@@ -2,30 +2,34 @@
     binary-embedded assets (#20929, generalized from the prompt-only sync).
 
     The binary embeds the repo's [config/] tree ([Embedded_config]); the
-    runtime copies under [<config-root>/prompts], [<config-root>/tools] and
-    [<config-root>/mcp] are derived distribution state: every pass converges
-    each one onto its embedded asset. Prompt customization lives in one
-    place, [prompt_overrides.json]; tool definitions have no runtime edit
-    layer at all. A runtime copy that still holds the bytes the previous pass
-    wrote (the manifest records their SHA-256) is simply stale. One that
-    holds other bytes was edited by an operator: before it is overwritten
-    the edit becomes a prompt override or is kept in a file beside it, and
+    runtime copies under [<config-root>/prompts], [<config-root>/tools],
+    [<config-root>/mcp], [<config-root>/identity], and
+    [<config-root>/identity-client-setup] are derived distribution state: every
+    pass converges each one onto its embedded asset. Prompt customization lives
+    in [prompt_overrides.json] and identity customization lives in
+    [<config-root>/identity-overrides/]; tool, MCP, and client-setup
+    definitions have no runtime edit layer. A runtime copy that still holds the
+    bytes the previous pass wrote (the manifest records their SHA-256) is simply
+    stale. One that holds other bytes was edited by an operator: before it is
+    overwritten the edit becomes an override or is kept in a file beside it, and
     it is reported either way (see {!operator_edit}).
     A file in those directories that the distribution never shipped is the
-    operator's and the sync leaves it alone: under [prompts/] the registry
-    reads it like any other prompt file; under [tools/] and [mcp/] it is
-    inert, since those definitions are read from the binary. The rest of the
-    config root (runtime.toml, keeper manifests, …) is operator-edited in
-    place and is never synced. *)
+    operator's and the sync leaves it alone: under [prompts/] and [identity/]
+    the runtime loader reads it; under [tools/] and [mcp/] it is inert, since
+    those definitions are read from the binary. The rest of the config root
+    (runtime.toml, keeper manifests, …) is operator-edited in place and is
+    never synced. *)
 
 (** The closed set of embedded subtrees this sync may own. Each carries its
-    asset prefix inside the embedded tree ([prompts/] / [tools/] / [mcp/])
-    and the [schema] string written into the runtime directory's
-    [managed-assets.json]. *)
+    asset prefix inside the embedded tree ([prompts/] / [tools/] / [mcp/] /
+    [identity/] / [identity-client-setup/]) and the [schema] string written
+    into the runtime directory's [managed-assets.json]. *)
 type domain =
   | Prompts
   | Tools
   | Mcp
+  | Identity
+  | Identity_client_setup
 
 (** How a domain's assets reach their runtime files. [Fsync_each_file]
     fsyncs every file and its directory; [Rename_only] writes a temp file
@@ -34,26 +38,40 @@ type asset_write =
   | Fsync_each_file
   | Rename_only
 
-(** [Prompts] keep [Fsync_each_file]: a torn prompt can be promoted to a
-    permanent override (#38741). [Tools] and [Mcp] are [Rename_only]: a
-    torn file differs from the embedded copy and the next pass rewrites
-    it. The runtime manifest is fsynced for every domain. *)
+(** [Prompts] and [Identity] keep [Fsync_each_file]: a torn file in a domain
+    with an override promotion layer could otherwise look like an operator edit
+    (#38741). [Tools], [Mcp], and [Identity_client_setup] are [Rename_only]: a
+    torn file differs from the embedded copy and the next pass rewrites it. The
+    runtime manifest is fsynced for every domain. *)
 val asset_write : domain -> asset_write
 
+(** Result of trying to promote an edited managed file into a domain's
+    file-based override store (e.g. [<config-root>/identity-overrides/]). *)
+type override_promotion =
+  | Override_promoted of { key : string }
+  | Override_already_exists of { key : string }
+  | Override_not_promotable of { reason : string }
+
 (** Where an operator's edit of a managed runtime file can go. The server
-    passes [Prompt_overrides] for {!Prompts} and [No_edit_layer] for
-    {!Tools} and {!Mcp}. *)
+    passes [Prompt_overrides] for {!Prompts}, [File_overrides] for
+    {!Identity}, and [No_edit_layer] for {!Tools}, {!Mcp}, and
+    {!Identity_client_setup}. *)
 type edit_layer =
   | No_edit_layer
   | Prompt_overrides of
       (file:string -> embedded:string -> edited:string -> Prompt_registry.file_edit_promotion)
       (** Called with the runtime-relative path, the embedded copy and the
           edited bytes; typically {!Prompt_registry.promote_file_edit}. *)
+  | File_overrides of
+      (file:string -> embedded:string -> edited:string -> override_promotion)
+      (** Called with the runtime-relative path, the embedded copy and the
+          edited bytes for domains whose overrides are stored as files (such as
+          [identity-overrides/<id>.toml]). *)
 
 type operator_edit_outcome =
   | Promoted_to_override of { key : string }
-      (** The edit is saved as [key]'s prompt override and the file is reset
-          to the embedded copy. *)
+      (** The edit is saved as [key]'s override and the file is reset to the
+          embedded copy. *)
   | Promoted_reset_failed of
       { key : string
       ; reason : string
@@ -122,6 +140,9 @@ val sync
     differs from the embedded copy; identical files are left untouched.
     A differing file whose digest does not match the one recorded for it is
     an operator edit and goes to [edit_layer] instead.
+    After saving a current edit as an override or beside the file, the
+    pass rereads the file before resetting it. A changed or missing file
+    is reported in [failed] and left for the next pass.
     Deletion reaches only what masc owned: the runtime
     [managed-assets.json] the previous pass wrote lists the paths it placed
     there, and a listed path the embedded set no longer carries is removed.

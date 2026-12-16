@@ -5,28 +5,31 @@ type domain =
   | Prompts
   | Tools
   | Mcp
+  | Identity
+  | Identity_client_setup
 
 let prefix = function
   | Prompts -> "prompts/"
   | Tools -> "tools/"
   | Mcp -> "mcp/"
+  | Identity -> "identity/"
+  | Identity_client_setup -> "identity-client-setup/"
 ;;
 
 type asset_write =
   | Fsync_each_file
   | Rename_only
 
-(* How an asset reaches its runtime file (#37503). A tool or MCP file a
-   crash leaves empty or partial differs from the embedded copy, and the
-   next pass rewrites it: [No_edit_layer] discards whatever the file
-   holds. A prompt file is different. A torn prompt whose frontmatter
-   survived reads as an operator edit, and
-   [Prompt_registry.promote_file_edit] saves it as a permanent override
-   (#38741), so prompts keep the fsync. The manifest is always fsynced
-   (write_runtime_manifest). No [_] arm: a new domain has to choose. *)
+(* How an asset reaches its runtime file (#37503). A tool, MCP, or client-setup
+   file a crash leaves empty or partial differs from the embedded copy, and the
+   next pass rewrites it: [No_edit_layer] discards whatever the file holds.
+   Prompt and identity files have an override promotion layer, where a torn
+   file could read as an operator edit (#38741), so both keep the fsync. The
+   manifest is always fsynced (write_runtime_manifest). No [_] arm: a new
+   domain has to choose. *)
 let asset_write = function
-  | Prompts -> Fsync_each_file
-  | Tools | Mcp -> Rename_only
+  | Prompts | Identity -> Fsync_each_file
+  | Tools | Mcp | Identity_client_setup -> Rename_only
 ;;
 
 let write_asset ~domain dest content =
@@ -52,15 +55,19 @@ let manifest_schema = function
   | Prompts -> "masc.prompt-managed-assets.v1"
   | Tools -> "masc.tool-managed-assets.v1"
   | Mcp -> "masc.mcp-managed-assets.v1"
+  | Identity -> "masc.identity-managed-assets.v1"
+  | Identity_client_setup -> "masc.identity-client-setup-managed-assets.v1"
 ;;
 
-let all_domains = [ Prompts; Tools; Mcp ]
+let all_domains = [ Prompts; Tools; Mcp; Identity; Identity_client_setup ]
 
 (* The noun used in operator-facing error messages. *)
 let noun = function
   | Prompts -> "prompt"
   | Tools -> "tool"
   | Mcp -> "mcp"
+  | Identity -> "identity"
+  | Identity_client_setup -> "identity-client-setup"
 ;;
 
 (* The runtime manifest, named the way the domain sees it. It is the only
@@ -71,10 +78,17 @@ let manifest_path domain = prefix domain ^ "managed-assets.json"
 module String_set = Set.Make (String)
 module String_map = Map.Make (String)
 
+type override_promotion =
+  | Override_promoted of { key : string }
+  | Override_already_exists of { key : string }
+  | Override_not_promotable of { reason : string }
+
 type edit_layer =
   | No_edit_layer
   | Prompt_overrides of
       (file:string -> embedded:string -> edited:string -> Prompt_registry.file_edit_promotion)
+  | File_overrides of
+      (file:string -> embedded:string -> edited:string -> override_promotion)
 
 type operator_edit_outcome =
   | Promoted_to_override of { key : string }
@@ -446,30 +460,49 @@ let sync_current_asset
                | Some current ->
                  (* The edit is written beside the file before the file is
                     reset, so the edit is never in no place. *)
+                 (* Saving the edit may take time. If an operator has
+                    since saved another draft, the first copy cannot
+                    stand in for it. Keep the old digest for the retry. *)
+                 let reset_if_unchanged saved reset =
+                   match read_file_opt dest with
+                   | Some latest when String.equal latest current -> reset ()
+                   | Some _ | None ->
+                     fail acc ("file changed while saving the edit to " ^ saved
+                               ^ "; skipping reset")
+                 in
+                 let promoted key =
+                   reset_if_unchanged ("override " ^ key) (fun () ->
+                     match Fs_compat.save_file_atomic dest content with
+                     | Ok () -> placed (with_edit (Promoted_to_override { key }) acc)
+                     | Error reason ->
+                       not_placed (with_edit (Promoted_reset_failed { key; reason }) acc))
+                 in
                  let preserve_then_install outcome =
                    match preserve_edit dest current with
                    | Error msg -> fail acc msg
                    | Ok preserved_at ->
-                     install ~written:(with_edit (outcome preserved_at) acc) ~unwritten:acc
+                     reset_if_unchanged preserved_at (fun () ->
+                       install ~written:(with_edit (outcome preserved_at) acc) ~unwritten:acc)
                  in
                  (match edit_layer with
                   | No_edit_layer ->
                     install ~written:(with_edit Discarded acc) ~unwritten:acc
                   | Prompt_overrides promote ->
                     (match promote ~file:runtime_rel ~embedded:content ~edited:current with
-                     | Prompt_registry.Promoted { key } ->
-                       (* The override is saved before the file is reset, so
-                          a failed reset leaves the edit in two places, never
-                          in none, and the next pass finds the same text
-                          saved and resets the file then. *)
-                       (match Fs_compat.save_file_atomic dest content with
-                        | Ok () -> placed (with_edit (Promoted_to_override { key }) acc)
-                        | Error reason ->
-                          not_placed (with_edit (Promoted_reset_failed { key; reason }) acc))
+                     | Prompt_registry.Promoted { key } -> promoted key
                      | Prompt_registry.Override_exists { key } ->
                        preserve_then_install (fun preserved_at ->
                          Preserved_override_exists { key; preserved_at })
                      | Prompt_registry.Not_promotable { reason } ->
+                       preserve_then_install (fun preserved_at ->
+                         Preserved_not_promotable { reason; preserved_at }))
+                  | File_overrides promote ->
+                    (match promote ~file:runtime_rel ~embedded:content ~edited:current with
+                     | Override_promoted { key } -> promoted key
+                     | Override_already_exists { key } ->
+                       preserve_then_install (fun preserved_at ->
+                         Preserved_override_exists { key; preserved_at })
+                     | Override_not_promotable { reason } ->
                        preserve_then_install (fun preserved_at ->
                          Preserved_not_promotable { reason; preserved_at })))))
        with
@@ -711,36 +744,38 @@ let operator_edit_line ~label { path; outcome } =
   | Promoted_to_override { key } ->
     Printf.sprintf
       "%s asset %s was edited after the last sync; the edited text is now the \
-       saved override for prompt %s (prompt_overrides.json) and the file is back \
-       to the distribution copy"
+       saved override for %s %s and the file is back to the distribution copy"
       label
       path
+      label
       key
   | Promoted_reset_failed { key; reason } ->
     Printf.sprintf
       "%s asset %s was edited after the last sync; the edited text is now the \
-       saved override for prompt %s, but resetting the file failed (%s). The \
+       saved override for %s %s, but resetting the file failed (%s). The \
        file still holds the edit and the next boot resets it; fix the write \
        failure or delete the file"
       label
       path
+      label
       key
       reason
   | Preserved_override_exists { key; preserved_at } ->
     Printf.sprintf
-      "%s asset %s was edited after the last sync, and prompt %s already has a \
+      "%s asset %s was edited after the last sync, and %s %s already has a \
        saved override, which stays in force. The edit is kept at %s and the \
        file is back to the distribution copy; move what you want from the edit \
        into the override"
       label
       path
+      label
       key
       preserved_at
   | Preserved_not_promotable { reason; preserved_at } ->
     Printf.sprintf
-      "%s asset %s was edited after the last sync and cannot become a prompt \
+      "%s asset %s was edited after the last sync and cannot become a saved \
        override (%s). The edit is kept at %s and the file is back to the \
-       distribution copy; save what you want from the edit as a prompt override"
+       distribution copy; save what you want from the edit as an override"
       label
       path
       reason

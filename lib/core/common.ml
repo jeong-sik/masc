@@ -74,6 +74,14 @@ let workspace_connection_file = "connection.toml"
    nothing reads it. *)
 let patch_templates_dirname = "patch-templates"
 
+(* Keeper OAuth provider declarations and shared setup guides are converged on
+   server boot by Managed_asset_sync (with SHA-256 manifests and override
+   promotion), so fresh-root seeding does not drop unmanaged copies without a
+   manifest. *)
+let identity_dirname = "identity"
+let identity_client_setup_dirname = "identity-client-setup"
+let identity_overrides_dirname = "identity-overrides"
+
 let first_path_segment rel =
   match String.index_opt rel '/' with
   | Some i -> String.sub rel 0 i
@@ -85,6 +93,8 @@ let seeds_into_fresh_config_root rel =
   && (not (String.equal (Filename.basename rel) "keeper.env"))
   && (not (String.equal rel workspace_connection_file))
   && (not (String.equal first_segment patch_templates_dirname))
+  && (not (String.equal first_segment identity_dirname))
+  && (not (String.equal first_segment identity_client_setup_dirname))
   && (not (String.equal first_segment keepers_runtime_dirname))
   && not (String.equal first_segment default_keepers_dirname)
 

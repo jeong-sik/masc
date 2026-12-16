@@ -353,6 +353,15 @@ let tools_dir () =
 let mcp_dir () =
   Filename.concat (resolve ()).config_root.path "mcp"
 
+let identity_dir () =
+  Filename.concat (resolve ()).config_root.path Common.identity_dirname
+
+let identity_overrides_dir () =
+  Filename.concat (resolve ()).config_root.path Common.identity_overrides_dirname
+
+let identity_client_setup_dir () =
+  Filename.concat (resolve ()).config_root.path Common.identity_client_setup_dirname
+
 let inputs_for_base_path ~base_path =
   let base_path =
     resolve_workspace_base_path ~cwd:(current_working_dir ()) base_path

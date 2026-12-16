@@ -62,6 +62,11 @@ let () =
             (syncs_without_failure ~label:"tools" ~domain:Sync.Tools)
         ; test_case "mcp" `Quick
             (syncs_without_failure ~label:"mcp" ~domain:Sync.Mcp)
+        ; test_case "identity" `Quick
+            (syncs_without_failure ~label:"identity" ~domain:Sync.Identity)
+        ; test_case "identity-client-setup" `Quick
+            (syncs_without_failure ~label:"identity-client-setup"
+               ~domain:Sync.Identity_client_setup)
         ] )
     ]
 ;;

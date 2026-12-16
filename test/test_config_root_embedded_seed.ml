@@ -69,6 +69,14 @@ let test_writes_no_dune_file () =
   check bool "no dune at the config root" false
     (Sys.file_exists (Filename.concat dst "dune"))
 
+let test_does_not_seed_managed_identity_dirs () =
+  let dst = fresh_dst () in
+  ignore (Seed.seed_missing_from_embedded ~dst : int);
+  check bool "identity dir is owned by Managed_asset_sync, not fresh-root seed" false
+    (Sys.file_exists (Filename.concat dst Common.identity_dirname));
+  check bool "identity-client-setup dir is owned by Managed_asset_sync, not fresh-root seed" false
+    (Sys.file_exists (Filename.concat dst Common.identity_client_setup_dirname))
+
 let test_second_pass_keeps_operator_edits () =
   let dst = fresh_dst () in
   let first = Seed.seed_missing_from_embedded ~dst in
@@ -435,6 +443,8 @@ let () =
         ; test_case "writes the default roster with autoboot off" `Quick
             test_writes_the_default_roster_with_autoboot_off
         ; test_case "writes no dune file" `Quick test_writes_no_dune_file
+        ; test_case "does not seed managed identity dirs" `Quick
+            test_does_not_seed_managed_identity_dirs
         ; test_case "second pass keeps operator edits" `Quick
             test_second_pass_keeps_operator_edits
         ; test_case "seeded config files keep 0644 while placed runtime.toml stays 0600" `Quick

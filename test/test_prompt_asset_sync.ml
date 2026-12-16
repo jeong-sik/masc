@@ -773,10 +773,135 @@ let test_only_tools_and_mcp_skip_the_fsync () =
   in
   check write "prompts" Managed_asset_sync.Fsync_each_file
     (Managed_asset_sync.asset_write Managed_asset_sync.Prompts);
+  check write "identity" Managed_asset_sync.Fsync_each_file
+    (Managed_asset_sync.asset_write Managed_asset_sync.Identity);
   check write "tools" Managed_asset_sync.Rename_only
     (Managed_asset_sync.asset_write Managed_asset_sync.Tools);
   check write "mcp" Managed_asset_sync.Rename_only
-    (Managed_asset_sync.asset_write Managed_asset_sync.Mcp)
+    (Managed_asset_sync.asset_write Managed_asset_sync.Mcp);
+  check write "identity-client-setup" Managed_asset_sync.Rename_only
+    (Managed_asset_sync.asset_write Managed_asset_sync.Identity_client_setup)
+
+(* A text editor saves a second draft while the first draft is being
+   promoted. The callback gives us a repeatable cut between read and reset. *)
+let test_second_save_during_file_promotion () =
+  with_temp_prompts_dir (fun dir ->
+      let module S = Managed_asset_sync in
+      let path = Filename.concat dir "example.toml" in
+      let run edit_layer assets =
+        S.sync ~domain:S.Identity ~edit_layer ~read:(fun rel -> List.assoc_opt rel assets)
+          ~files:(List.map fst assets) ~dest_dir:dir ()
+      in
+      let v1 = [ "identity/example.toml", "first"; "identity/old.toml", "retire later" ] in
+      let v2 = [ "identity/example.toml", "second" ] in
+      ignore (run S.No_edit_layer v1);
+      write_file path "first local edit";
+      let promote ~file:_ ~embedded:_ ~edited =
+        write_file (Filename.concat dir "saved-override") edited;
+        write_file path "newer local edit";
+        S.Override_promoted { key = "example" }
+      in
+      let result = run (S.File_overrides promote) v2 in
+      check string "first edit saved" "first local edit"
+        (read_file (Filename.concat dir "saved-override"));
+      check string "second edit remains" "newer local edit" (read_file path);
+      check bool "changed file is reported" true
+        (List.mem_assoc "identity/example.toml" result.failed);
+      check (list string) "retirement waits" [] result.removed;
+      let next = run (S.File_overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
+        S.Override_already_exists { key = "example" })) v2 in
+      check string "second edit preserved on retry" "newer local edit"
+        (read_file (Filename.concat dir (preserved_name "example.toml" "newer local edit")));
+      check string "new copy installed" "second" (read_file path);
+      check (list string) "retired on retry" [ "identity/old.toml" ] next.removed)
+;;
+
+let test_identity_domain_hard_cut_upgrade_and_file_overrides () =
+  with_temp_prompts_dir (fun dir ->
+      let v1 =
+        [ "identity/figma.toml", "id = \"figma\"\nlabel = \"Figma v1\"\n"
+        ; "identity/legacy.toml", "id = \"legacy\"\nlabel = \"Legacy\"\n"
+        ; "identity-client-setup/google.toml", "url = \"https://console.cloud.google.com/\"\n"
+        ]
+      in
+      let v2 =
+        [ "identity/figma.toml", "id = \"figma\"\nlabel = \"Figma v2\"\n"
+        ; "identity-client-setup/google.toml", "url = \"https://console.cloud.google.com/\"\n"
+        ]
+      in
+      (* Pre-manifest stale file from an old install + operator custom provider. *)
+      let figma = Filename.concat dir "figma.toml" in
+      let custom = Filename.concat dir "my-corp.toml" in
+      write_file figma "id = \"figma\"\nlabel = \"Stale Pre-Manifest\"\n";
+      write_file custom "id = \"my-corp\"\nlabel = \"My Corp\"\n";
+      let run ~assets ~edit_layer =
+        Managed_asset_sync.sync
+          ~domain:Managed_asset_sync.Identity
+          ~edit_layer
+          ~read:(fun rel -> List.assoc_opt rel assets)
+          ~files:(List.map fst assets)
+          ~dest_dir:dir
+          ()
+      in
+      (* 1. Hard-cut first pass overwrites stale pre-manifest figma.toml and writes manifest. *)
+      let first = run ~assets:v1 ~edit_layer:Managed_asset_sync.No_edit_layer in
+      check (list (pair string string)) "first pass failed" [] first.Managed_asset_sync.failed;
+      check (list string) "stale figma overwritten" [ "identity/figma.toml" ]
+        first.Managed_asset_sync.overwritten;
+      check (list string) "missing legacy copied" [ "identity/legacy.toml" ]
+        first.Managed_asset_sync.copied;
+      check string "figma converged to v1"
+        (List.assoc "identity/figma.toml" v1) (read_file figma);
+      check string "custom operator provider untouched"
+        "id = \"my-corp\"\nlabel = \"My Corp\"\n" (read_file custom);
+      let _, schema, _ = runtime_manifest dir in
+      check string "identity manifest schema" "masc.identity-managed-assets.v1" schema;
+      (* 2. Upgrade v1 -> v2 overwrites unmodified figma and retires legacy. *)
+      let second = run ~assets:v2 ~edit_layer:Managed_asset_sync.No_edit_layer in
+      check (list (pair string string)) "upgrade failed" [] second.Managed_asset_sync.failed;
+      check (list string) "unmodified figma auto-updated" [ "identity/figma.toml" ]
+        second.Managed_asset_sync.overwritten;
+      check (list string) "retired legacy deleted" [ "identity/legacy.toml" ]
+        second.Managed_asset_sync.removed;
+      check string "figma holds v2" (List.assoc "identity/figma.toml" v2) (read_file figma);
+      check bool "legacy removed from disk" false
+        (Sys.file_exists (Filename.concat dir "legacy.toml"));
+      (* 3. Operator edit after manifest is promoted via File_overrides and resets file. *)
+      let promoted = ref None in
+      let edit_layer =
+        Managed_asset_sync.File_overrides
+          (fun ~file ~embedded:_ ~edited ->
+            match !promoted with
+            | None ->
+              promoted := Some (file, edited);
+              Managed_asset_sync.Override_promoted { key = "figma" }
+            | Some _ -> Managed_asset_sync.Override_already_exists { key = "figma" })
+      in
+      let edited_v1 = "id = \"figma\"\nlabel = \"Operator Figma\"\n" in
+      write_file figma edited_v1;
+      let third = run ~assets:v2 ~edit_layer in
+      check (list (pair string outcome_testable)) "promoted outcome"
+        [ "identity/figma.toml", Managed_asset_sync.Promoted_to_override { key = "figma" } ]
+        (edits third);
+      check (option (pair string string)) "promoter received edit"
+        (Some ("figma.toml", edited_v1)) !promoted;
+      check string "managed file reset to v2 after promotion"
+        (List.assoc "identity/figma.toml" v2) (read_file figma);
+      (match Managed_asset_sync.operator_edit_lines ~label:"identity" third with
+       | [ line ] ->
+         check bool "line names the promoted identity override" true
+           (mentions ~line "saved override for identity figma")
+       | lines -> failf "expected one identity edit line, got %d" (List.length lines));
+      (* 4. A second edit while override already exists is preserved beside the file. *)
+      let edited_v2 = "id = \"figma\"\nlabel = \"Second Edit\"\n" in
+      write_file figma edited_v2;
+      let fourth = run ~assets:v2 ~edit_layer in
+      (match edits fourth with
+       | [ "identity/figma.toml", Managed_asset_sync.Preserved_override_exists { key = "figma"; preserved_at } ] ->
+         check string "second edit preserved beside file" edited_v2 (read_file preserved_at);
+         check string "managed file reset to v2"
+           (List.assoc "identity/figma.toml" v2) (read_file figma)
+       | other -> failf "unexpected fourth edits count=%d" (List.length other)))
 
 (* A manifest under a schema no domain writes reads as no manifest:
    nothing is retired, every differing file is overwritten, and the
@@ -1234,6 +1359,10 @@ let () =
             (torn_tools_are_rebuilt ~drop_manifest:true);
           test_case "only tools and mcp skip the fsync" `Quick
             test_only_tools_and_mcp_skip_the_fsync;
+          test_case "a second edit survives file promotion" `Quick
+            test_second_save_during_file_promotion;
+          test_case "identity domain hard-cut, upgrade, and File_overrides promotion" `Quick
+            test_identity_domain_hard_cut_upgrade_and_file_overrides;
           test_case "an old-schema manifest reads as none" `Quick
             test_an_old_schema_manifest_reads_as_none;
           test_case "a manifest without digests retires and judges nothing edited"

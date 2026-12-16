@@ -1198,6 +1198,179 @@ let test_missing_image_creates_nothing_until_it_is_built () =
       (In_channel.with_open_bin path In_channel.input_all);
     detach clock config id)
 
+let restart ?caller ?access config id =
+  Runtime.dispatch ?caller ?access ~config ~operation:Runtime.Restart
+    (`Assoc ["instance_id", `String id])
+let restart_request value = member "restart_request" value
+let declared_id config = declared_instance config "observer" |> text "instance_id"
+(* A pass stops the worker and a later one attaches its replacement once the
+   stopped entry has left, so passes run until the replacement is there. *)
+let await_replacement clock config directory id =
+  await clock (fun () ->
+    ignore (reconcile config directory);
+    match active config with
+    | [current] -> text "instance_id" current <> id
+    | _ -> false);
+  let replacement = declared_id config in
+  await_ready clock config replacement;
+  replacement
+
+let test_restart_replaces_a_declared_worker_once () =
+  with_fixture (fun env sw config directory packages state ->
+    let real_clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    let path = Filename.concat directory "observer.toml" in
+    let bytes = declaration ~id:"observer" ~manifest () in
+    write path bytes;
+    let clock, _, _ = service_clock () in
+    Runtime.start_configuration_service ~config ~sw ~clock;
+    await_yield (fun () -> starts state <> []);
+    let id = List.hd (starts state) in
+    await_ready real_clock config id;
+    let receipt = unwrap (restart config id) in
+    check string "the receipt names the worker that was asked for" id (text "instance_id" receipt);
+    check bool "the receipt carries the request" true (restart_request receipt <> `Null);
+    (* The service clock does not move: only the request and the released worker
+       can wake the passes that stop it and attach the replacement. *)
+    await real_clock (fun () -> List.length (starts state) = 2);
+    let replacement = declared_id config in
+    await_ready real_clock config replacement;
+    check bool "another instance serves the declaration" true (replacement <> id);
+    check bool "the replacement carries no request" true
+      (restart_request (instance config replacement) = `Null);
+    check string "the declaration file is unchanged" bytes
+      (In_channel.with_open_bin path In_channel.input_all);
+    ignore (reconcile config directory);
+    check string "a later pass keeps the replacement" replacement (declared_id config);
+    check int "one request starts one replacement" 2 (List.length (starts state));
+    detach real_clock config replacement)
+
+let stored_files config =
+  let rec walk path = match (Unix.lstat path).Unix.st_kind with
+    | Unix.S_DIR -> Sys.readdir path |> Array.to_list
+        |> List.concat_map (fun name -> walk (Filename.concat path name))
+    | Unix.S_REG -> [In_channel.with_open_bin path In_channel.input_all]
+    | _ -> [] in
+  walk (Filename.concat (Workspace.masc_dir config) Store.name_in_masc_dir)
+let stored config needle =
+  List.exists (fun bytes -> Astring.String.is_infix ~affix:needle bytes) (stored_files config)
+
+let test_restart_waits_until_the_image_is_back () =
+  with_fixture (fun env _sw config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+    ignore (reconcile config directory);
+    let id = declared_id config in
+    await_ready clock config id;
+    state.image_available := false;
+    let requested_at receipt = restart_request receipt |> member "requested_at" |> Yojson.Safe.Util.to_float in
+    let first = requested_at (unwrap (restart config id)) in
+    await clock (fun () -> Time_compat.now () > first);
+    check (float 0.) "a repeated request keeps the first time" first
+      (requested_at (unwrap (restart config id)));
+    let reports = List.init 2 (fun _ -> reconcile config directory) in
+    check string "the worker keeps running" id (declared_id config);
+    check int "nothing asked it to stop" 0 (List.length (stop_requests state));
+    check string "the request says what holds it" "image is not on the host"
+      (restart_request (instance config id) |> text "held_by");
+    check bool "the declaration has no issue for it" true
+      (List.for_all (fun report -> values "issues" report = []) reports);
+    check_application config "observer" "applied";
+    let seen = number "observation_seq" (instance config id) in
+    ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+    await clock (fun () -> number "observation_seq" (instance config id) > seen);
+    let row = inspect config |> values "rows" |> List.hd |> text "id" in
+    ignore (dispatch config Runtime.Evidence
+      ["instance_id", `String id; "row_ids", `List [`String row]]);
+    check bool "the store holds this worker's records" true (stored config id);
+    check bool "no record holds the request" false (stored config "restart_request");
+    state.image_available := true;
+    let replacement = await_replacement clock config directory id in
+    check int "the waiting request starts one replacement" 2 (List.length (starts state));
+    check bool "the stopped worker's records hold no request" false (stored config "restart_request");
+    detach clock config replacement)
+
+let test_restart_waits_while_the_declaration_cannot_be_read () =
+  with_fixture (fun env _sw config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    let path = Filename.concat directory "observer.toml" in
+    let bytes = declaration ~id:"observer" ~manifest () in
+    write path bytes;
+    ignore (reconcile config directory);
+    let id = declared_id config in
+    await_ready clock config id;
+    write path "id = [\n";
+    ignore (unwrap (restart config id));
+    ignore (reconcile config directory);
+    ignore (reconcile config directory);
+    check string "the worker keeps running" id (declared_id config);
+    check int "nothing asked it to stop" 0 (List.length (stop_requests state));
+    check bool "the request waits" true (restart_request (instance config id) <> `Null);
+    write path bytes;
+    let replacement = await_replacement clock config directory id in
+    check int "the repaired declaration starts one replacement" 2 (List.length (starts state));
+    detach clock config replacement)
+
+let test_restart_waits_for_an_input_the_declaration_needs () =
+  with_fixture (fun env _sw config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    let input = Filename.concat (Workspace.masc_dir config) "input.json" in
+    write input "{}";
+    write (Filename.concat directory "observer.toml") (Printf.sprintf {|id = "observer"
+run_id = "declared-world"
+manifest_path = %S
+[binding]
+setting = "initial"
+[[binding.sources]]
+source_id = "input"
+kind = "snapshot_file"
+path = %S
+|} manifest input);
+    ignore (reconcile config directory);
+    let id = declared_id config in
+    await_ready clock config id;
+    Sys.remove input;
+    ignore (unwrap (restart config id));
+    let report = reconcile config directory in
+    check string "the worker keeps running" id (declared_id config);
+    check int "nothing asked it to stop" 0 (List.length (stop_requests state));
+    check bool "the request says what holds it" true
+      (restart_request (instance config id) |> member "held_by" <> `Null);
+    check bool "the declaration has no issue for it" true (values "issues" report = []);
+    write input "{}";
+    let replacement = await_replacement clock config directory id in
+    check int "the returned input starts one replacement" 2 (List.length (starts state));
+    detach clock config replacement)
+
+let test_only_the_operator_restarts_a_declared_worker () =
+  with_fixture (fun env _sw config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+    ignore (reconcile config directory);
+    let id = declared_id config in
+    await_ready clock config id;
+    let manual = dispatch config Runtime.Attach ["manifest_path", `String manifest;
+      "run_id", `String "manual-world"; "binding", `Assoc ["sources", `List []]] |> text "instance_id" in
+    await_ready clock config manual;
+    let refused name result = check bool name true (Result.is_error result) in
+    refused "a Keeper is refused" (restart ~caller:"keeper-a" config id);
+    refused "an unauthenticated caller is refused"
+      (restart ~access:Lane_addon_sources.Unauthenticated config id);
+    refused "a worker without a declaration is refused" (restart config manual);
+    refused "an unknown instance is refused" (restart config "no-such-instance");
+    ignore (reconcile config directory);
+    check string "the declared worker is the same" id (declared_id config);
+    List.iter (fun id ->
+      check bool "a refusal leaves no request" true (restart_request (instance config id) = `Null))
+      [id; manual];
+    check int "nothing asked a worker to stop" 0 (List.length (stop_requests state));
+    detach clock config manual;
+    detach clock config id)
+
 let test_inventory_reads_live_manual_without_effects () =
   with_fixture (fun env _sw config _directory packages state ->
     let manifest = package packages "ready" in
@@ -2451,6 +2624,16 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_a_worker_clears_its_own_leftover_from_the_slot;
   test_case "a worker that ends on its own is replaced" `Quick
     test_a_worker_that_ends_on_its_own_is_replaced;
+  test_case "Restart replaces a declared worker once" `Quick
+    test_restart_replaces_a_declared_worker_once;
+  test_case "Restart waits until the image is back" `Quick
+    test_restart_waits_until_the_image_is_back;
+  test_case "Restart waits while the declaration cannot be read" `Quick
+    test_restart_waits_while_the_declaration_cannot_be_read;
+  test_case "Restart waits for an input the declaration needs" `Quick
+    test_restart_waits_for_an_input_the_declaration_needs;
+  test_case "only the operator restarts a declared worker" `Quick
+    test_only_the_operator_restarts_a_declared_worker;
   test_case "an unchanged observation announces no output" `Quick
     test_an_unchanged_observation_announces_no_output;
   test_case "Detach keeps the declaration when cleanup fails" `Quick

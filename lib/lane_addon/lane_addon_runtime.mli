@@ -1,7 +1,17 @@
 (** Optional observers run in independent server-owned fibers. No Keeper tool
     set, input queue, turn switch or environment owner is replaced. *)
-type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence | Act | Action_status
-(** [Retain] is the operator's alone. It takes over the resources of a native
+type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
+(** [Restart] is the operator's alone. It records on a declared worker that the
+    worker is to be replaced, wakes the configuration pass and returns without
+    waiting. The pass stops the worker the way it stops one whose declaration
+    changed, and a later pass attaches the replacement from the same
+    declaration. The declaration file is not changed. While a replacement
+    would be refused the worker keeps running and the request waits; it ends
+    with the worker. The reply and a live instance carry it as
+    [restart_request]. A worker without a declaration is refused: nothing
+    would attach it again.
+
+    [Retain] is the operator's alone. It takes over the resources of a native
     instance that failed because its cleanup was not confirmed, once the host
     confirms its admission and browser child claims settled. The instance
     becomes detached with [Native_retained], its leftover files stay in place

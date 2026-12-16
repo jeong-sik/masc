@@ -3,7 +3,7 @@ module Fleet_ledger = Lane_addon_broadcast_delivery
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
-type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence | Act | Action_status
+type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
 type error =
   | Request_rejected of string
   | Policy_rejected of string
@@ -213,6 +213,10 @@ type action_origin =
                          executor : patchbay_host_action patchbay_executor }
 let patchbay_action_requester = "patchbay_runtime"
 
+(* An operator asked for this worker to be replaced. An entry is one attach, so
+   the request stays true until the entry is gone and nothing clears it.
+   [held_by] is why the last pass that could have stopped the worker did not. *)
+type restart_request = { requested_at : float; held_by : string option }
 type entry = {
   instance_id : string; run_id : string; package : package; binding : Yojson.Safe.t;
   mutable state : Lifecycle.state; mutable authority : Lifecycle.authority option;
@@ -246,6 +250,7 @@ type entry = {
   cancel_exact : (string, exn -> unit) Hashtbl.t;
   mutable max_exact_in_flight : Lane_addon_config.exact_in_flight;
   mutable configuration : configuration_owner option;
+  mutable restart_request : restart_request option;
   webhook_actions : string list;
   input_installations : string list;
   webhook_outputs : string list;
@@ -697,6 +702,14 @@ let entry_fields e =
         | Some name, Some schema -> Some (name, schema)
         | Some _, None | None, (Some _ | None) -> None)
 let entry_json e = `Assoc (entry_fields e)
+(* Kept out of [entry_fields]: evidence stores those, and a request that ended
+   with its worker must not be read from a record. *)
+let restart_request_field e =
+  "restart_request", match e.restart_request with
+    | None -> `Null
+    | Some { requested_at; held_by } ->
+        `Assoc ["requested_at", `Float requested_at;
+          "held_by", Option.fold ~none:`Null ~some:(fun reason -> `String reason) held_by]
 (* A released worker that never held a resource and never committed an
    observation leaves nothing for Inspect, Slice or Evidence.  When
    its start returned [Error], the masc:lane:resource:acquire_failed event in
@@ -3834,7 +3847,8 @@ let snapshot m ~access ?instance_id () =
   let output = { rows = List.concat_map (fun (e : entry) -> e.output.rows) live;
     coverage = List.concat_map (fun e -> status_coverage e :: e.output.coverage) live } in
   let live_json (entry : entry) = `Assoc (("runtime_presence", `String "live")
-      :: ("host_requests", host_status_json entry.host_status) :: entry_fields entry) in
+      :: ("host_requests", host_status_json entry.host_status)
+      :: restart_request_field entry :: entry_fields entry) in
   Ok (`Assoc (("configuration", configuration_json m ~access)
     :: ("instances", `List (List.map live_json live @ past)) :: output_fields output))
 (* An unreadable record has no recorded reader, so it cannot be shown to
@@ -4332,6 +4346,26 @@ let log_observe_requested (e : entry) =
       "run_id", `String e.run_id ])
     (Printf.sprintf "observe requested for %s instance %s" e.package.id e.instance_id)
 
+(* A restart leaves one line when it is asked for and one when a pass stops the
+   worker for it. The settled stop and the replacement's attach have their own. *)
+type restart_step = Restart_requested | Restart_stopping
+let log_restart (e : entry) step =
+  let outcome, text = match step with
+    | Restart_requested -> "requested", "restart requested for"
+    | Restart_stopping -> "stopping", "stopping for a requested restart:" in
+  Log.LaneAddon.emit Log.Info
+    ~details:(`Assoc [
+      "event", `String "restart";
+      "outcome", `String outcome;
+      "installation_id", installation_field e.configuration;
+      "instance_id", `String e.instance_id;
+      "package_id", `String e.package.id;
+      "run_id", `String e.run_id ])
+    (Printf.sprintf "%s %s instance %s" text e.package.id e.instance_id)
+
+let package_ready m ~package =
+  (backend ~store:m.store ~artifact_store:m.artifact_store ()).package_ready ~package
+
 let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight ~caller_opened =
   let* () =
     if package.shared_storage && not (visibility = Operator_only && operator_owned ~configuration ~source_access)
@@ -4342,7 +4376,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
      would fail the same way on every attempt and leave an instance behind each
      time (#37897). Every caller looks first, so a declaration and a direct
      Attach both stop before an instance exists. *)
-  let* () = (backend ~store:m.store ~artifact_store:m.artifact_store ()).package_ready ~package in
+  let* () = package_ready m ~package in
   (* Record grants are checked before an instance exists (RFC operator-quiz
      §4.5): only an operator-owned declaration may hold them. *)
   let* (_ : Lane_addon_records.grant list) =
@@ -4373,6 +4407,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
+    restart_request = None;
     input_installations; webhook_outputs } in
   let* () = validate_live_connections m e in
   (* Construction only validates the registered host boundary. Discard this
@@ -5681,7 +5716,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"]
     | Inspect -> ["instance_id"]
-    | Observe | Detach | Retain -> ["instance_id"]
+    | Observe | Detach | Restart | Retain -> ["instance_id"]
     | Slice -> ["run_id"; "lane_id"; "since"; "until"]
     | Evidence -> ["instance_id"; "row_ids"; "keeper_name"; "broadcast"; "request_id"]
     | Act -> ["instance_id"; "expected_incarnation"; "request_id"; "action"]
@@ -5694,6 +5729,9 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
     | Retain, Lane_addon_sources.Operator_configuration -> Ok ()
     | Retain, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) ->
         Error (Request_rejected "only the operator takes over a Lane instance's resources")
+    | Restart, Lane_addon_sources.Operator_configuration -> Ok ()
+    | Restart, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) ->
+        Error (Request_rejected "only the operator restarts a declared worker")
     | (Attach | Inspect | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
   let m = manager config in
   (* A durable delivery retry must authorize its saved caller before this
@@ -5703,7 +5741,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
       match operation with
       | Inspect | Slice | Attach | Evidence -> None
       | Observe | Action_status -> Some Keeper_access_scope.Private_read
-      | Detach | Act -> Some Keeper_access_scope.Private_mutate
+      | Detach | Restart | Act -> Some Keeper_access_scope.Private_mutate
       | Retain -> Some Keeper_access_scope.Operator_admin
     with
     | None -> Ok ()
@@ -5917,8 +5955,25 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   | Observe ->
       let* e = request_result (find m args) in
       if e.stopping then Error (Request_rejected "instance is stopping or detached")
-      else if not e.running then Error (Request_rejected "worker stopped; detach and attach again to restart")
+      else if not e.running then
+        Error (Request_rejected (match e.configuration with
+          | Some _ -> "worker stopped; the next configuration pass attaches its declaration again"
+          | None -> "worker stopped; detach and attach again to restart"))
       else (log_observe_requested e; wake e; Ok (entry_json e))
+  | Restart ->
+      let* e = request_result (find m args) in
+      (match e.configuration with
+       | None ->
+           Error (Request_rejected "instance has no declaration to attach it again; detach it and attach it by hand")
+       | Some _ when e.stopping -> Error (Request_rejected "instance is stopping or detached")
+       | Some _ ->
+           (match e.restart_request with
+            | Some _ -> ()
+            | None ->
+                e.restart_request <- Some { requested_at = Time_compat.now (); held_by = None };
+                log_restart e Restart_requested);
+           m.configuration_nudge ();
+           Ok (`Assoc (restart_request_field e :: entry_fields e)))
   | Retain -> retain_unconfirmed m args
   | Detach ->
       let* id = request_result (text args "instance_id") in
@@ -6405,13 +6460,31 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                          && same_access e.source_access authority.reads_as
                          && List.equal String.equal e.webhook_outputs (Lane_webhook_config.inbound_output_ids d.webhooks)
                          && List.equal String.equal e.webhook_actions (Lane_webhook_config.outbound_action_ids d.webhooks) ->
-                         (* The count is outside the revision: the next pass of this
-                            worker reads it. *)
-                         e.max_exact_in_flight <- d.max_exact_in_flight;
-                         if applied.source_path <> d.source_path then (
-                           e.configuration <- Some owner;
-                           match persist m e with Ok () -> ()
-                           | Error message -> add_issue ~id:d.id d.source_path message)
+                         let keep () =
+                           (* The count is outside the revision: the next pass of this
+                              worker reads it. *)
+                           e.max_exact_in_flight <- d.max_exact_in_flight;
+                           if applied.source_path <> d.source_path then (
+                             e.configuration <- Some owner;
+                             match persist m e with Ok () -> ()
+                             | Error message -> add_issue ~id:d.id d.source_path message) in
+                         (match e.restart_request with
+                          | None -> keep ()
+                          | Some request ->
+                              (* The replacement passes the same checks when it
+                                 attaches. Asked first, a refusal leaves this
+                                 worker running, and it is the request that
+                                 waits: the declaration is still applied, so
+                                 the refusal is not its issue. *)
+                              let replaceable =
+                                let* () = admit_declared ~workspace:config.Workspace.base_path
+                                  ~configuration:(Some owner) d visibility authority in
+                                package_ready m ~package:d.package in
+                              match replaceable with
+                              | Ok () -> log_restart e Restart_stopping; retire sw e
+                              | Error reason ->
+                                  e.restart_request <- Some { request with held_by = Some reason };
+                                  keep ())
                      | Some _ | None -> retire sw e))
            | [] ->
                let pending = List.filter (fun (owner, fields) -> owner.id = d.id && not (record_is_detached fields)) histories in

@@ -18,6 +18,7 @@ type stimulus_kind =
   | Composition_completed  (* An async composition this Keeper submitted has settled *)
   | Fork_completed
   | Owned_job_completed
+  | Check_run_finished
   | Tool_result_ready
   | Patchbay_event  (* An event a patchbay cable delivered to this Keeper *)
 [@@deriving enumerate]
@@ -53,6 +54,7 @@ let stimulus_kind_to_string = function
   | Composition_completed -> "keeper_composition_completed"
   | Fork_completed -> "fork_completed"
   | Owned_job_completed -> "owned_job_completed"
+  | Check_run_finished -> "check_run_finished"
   | Tool_result_ready -> "tool_result_ready"
   | Patchbay_event -> "patchbay_event"
 ;;
@@ -544,8 +546,8 @@ let decode_current_row ~keeper_name row =
         | Task_cancelled
         | Workspace_message
         | Delegate_completed
-        | Composition_completed | Fork_completed | Owned_job_completed | Tool_result_ready
-        | Patchbay_event ),
+        | Composition_completed | Fork_completed | Owned_job_completed | Check_run_finished
+        | Tool_result_ready | Patchbay_event ),
         _ -> Ok ()
     in
     let expected_event_id = digest_id "krl" (stimulus_id ^ "|stimulus") in

@@ -371,6 +371,10 @@ let test_every_kind_of_queue_entry () =
              ; cc_terminal = Composition_succeeded
              })
       , {|{"kind":"composition","request":"request-2","tool":"compose"}|} )
+    ; ( queued
+          (Check_run_finished
+             { cr_run_id = "run-1"; cr_sentence = "a sentence"; cr_channel = channel })
+      , {|{"kind":"check_run","run":"run-1"}|} )
     ; ( queued (Patchbay_event
            { pe_event_id = "event-1"
            ; pe_sentence = "a sentence"

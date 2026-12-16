@@ -110,7 +110,9 @@ type pending_board_event_kind =
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
-          ({!Keeper_event_queue.Patchbay_event}). The row is the one sentence
+          ({!Keeper_event_queue.Patchbay_event}), or a group check it started
+          ended ({!Keeper_event_queue.Check_run_finished}, whose [wake] is
+          [Now] and whose [outcome] is absent). The row is the one sentence
           about the Work: which Task or Goal, what changed, who did it, and
           [outcome] when the event is a deliberation's end: what it
           concluded. It is rendered without the row's id, so the Keeper

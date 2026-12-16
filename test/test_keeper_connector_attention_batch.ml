@@ -281,7 +281,7 @@ let connector_event_ids_of_queue queue =
        | Q.Completion_authority_rejected _
        | Q.Task_outcome _
        | Q.Task_cancelled _ | Q.Workspace_message _
-       | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _
+       | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _ | Q.Check_run_finished _
        | Q.Fork_completed _
        | Q.Patchbay_event _ -> None)
   |> List.sort String.compare
@@ -2027,6 +2027,8 @@ let test_checkpoint_preserves_results_and_services_successors () =
                                  cc_terminal=Composition_succeeded}
       ; Q.Owned_job_completed {oj_job_id=Keeper_owned_job_identity.Job_id.fresh ();
                                oj_source=source;oj_channel=channel}
+      ; Q.Check_run_finished {cr_run_id="original-check";cr_sentence="original check sentence";
+                              cr_channel=channel}
       ; Q.Workspace_message {wmsg_request_id="original-message";wmsg_from="another-keeper"}
       ; Q.Ask_answered {ask_id="original-ask";channel}
       ; Q.Completion_authority_rejected {car_task_id="original-task";car_verification_id="rejected";

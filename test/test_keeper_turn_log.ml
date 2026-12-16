@@ -99,6 +99,7 @@ let every_stimulus : (Log.stimulus * string) list =
   ; Fork { fork = "fork-1"; receipt = "result" },
     {|{"kind":"fork","fork":"fork-1","receipt":"result"}|}
   ; Owned_job { job = "job-1" }, {|{"kind":"owned_job","job":"job-1"}|}
+  ; Check_run { run = "run-1" }, {|{"kind":"check_run","run":"run-1"}|}
   ; ( Patchbay_event { event = "event-1" }
     , {|{"kind":"patchbay_event","event":"event-1"}|} )
   ]

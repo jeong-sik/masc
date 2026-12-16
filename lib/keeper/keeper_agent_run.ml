@@ -463,7 +463,7 @@ let is_allowed_person_autonomous_stimulus = function
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Fork_completed _
+  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _ -> false
   (* A patch that declares operator authority is one only an operator can
      save. A row any other patch delivered opens no turn on a person's

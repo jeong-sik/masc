@@ -44,20 +44,24 @@ let runnable (definition : Keeper_group_check.t) =
     Ok { definition; runner; harness_sha256; timeout_sec; definition_sha256 }
 ;;
 
-(* A running run, as {!cancel} reaches it. [stop] is resolved at most once. *)
-type live =
-  { keeper : string
-  ; stop : Record.canceller Eio.Promise.u
-  }
+(* A run this server still holds. [stop] is resolved at most once. *)
+type held =
+  | Live of
+      { keeper : string
+      ; stop : Record.canceller Eio.Promise.u
+      }  (** Running, as {!cancel} reaches it. *)
+  | Unwritten of Record.completion
+      (** Ended, and the record does not have its completion yet. *)
 
 type t =
   { base_path : string
   ; ssh_bin : string option
   ; record : Record.t
   ; blobs : Tool_blob_store.t
-  ; live : (string, live) Hashtbl.t
-  ; live_mutex : Stdlib.Mutex.t
+  ; held : (string, held) Hashtbl.t
+  ; held_mutex : Stdlib.Mutex.t
   ; sweeping : bool Atomic.t
+  ; settling : bool Atomic.t
   }
 
 let create ?ssh_bin ~base_path ~record ~blobs () =
@@ -65,15 +69,16 @@ let create ?ssh_bin ~base_path ~record ~blobs () =
   ; ssh_bin
   ; record
   ; blobs
-  ; live = Hashtbl.create 8
-  ; live_mutex = Stdlib.Mutex.create ()
+  ; held = Hashtbl.create 8
+  ; held_mutex = Stdlib.Mutex.create ()
   ; sweeping = Atomic.make false
+  ; settling = Atomic.make false
   }
 ;;
 
 let record t = t.record
 
-let with_live t f = Stdlib.Mutex.protect t.live_mutex (fun () -> f t.live)
+let with_held t f = Stdlib.Mutex.protect t.held_mutex (fun () -> f t.held)
 
 type request =
   { keeper : string
@@ -82,6 +87,7 @@ type request =
   ; task : string
   ; artifacts : string list
   ; deliverable : string
+  ; channel : Keeper_continuation_channel.t
   }
 
 type start_refusal =
@@ -119,23 +125,62 @@ let outcome_of_box ~steps : Record.canceller Keeper_check_box_run.outcome -> Rec
   | Raised detail -> Run_raised detail
 ;;
 
-(* The run has its result by now, so a server that stops does not keep it from
-   the record. *)
+(* Wake the Keeper that called the run and write down that it was told. When
+   either fails the run still owes its notice and {!settle_owed} repeats this:
+   the queue takes a run's row once, also after a turn has read it. *)
+let tell t (run : Record.run) (completion : Record.completion) =
+  match Keeper_check_run_wake.deliver ~base_path:t.base_path run completion with
+  | Held_by_shutdown operation_id ->
+    (* The first pass after the shutdown lets the Keeper's intake go. *)
+    Log.Keeper.routine ~keeper_name:run.registration.keeper
+      "check run notice held by shutdown: run %s: operation %s" run.run_id
+      (Keeper_shutdown_types.Operation_id.to_string operation_id)
+  | Not_queued detail ->
+    Log.Keeper.error ~keeper_name:run.registration.keeper
+      "check_run_notice_unqueued: run %s: %s" run.run_id detail
+  | Queued ->
+    (match
+       Record.complete t.record ~run_id:run.run_id (fun previous ->
+         { (Option.value previous ~default:completion) with notice = Queued })
+     with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Keeper.error ~keeper_name:run.registration.keeper
+         "check_run_notice_unrecorded: run %s: %s" run.run_id detail)
+;;
+
+(* An interrupted run is told once its sweep has written its completion: until
+   then the record may hold a completion that did not read. *)
+let tell_if_owed t (run : Record.run) =
+  match run.status with
+  | Ended ({ notice = Owed; cleanup = Removed | Nothing_made | Left _; _ } as completion) ->
+    tell t run completion
+  | Ended { notice = Owed; cleanup = Awaiting_sweep; _ } | Ended { notice = Queued; _ } | Running
+    -> ()
+;;
+
+(* Write a run's completion, then wake its Keeper. The completion is known by
+   now, so a server that stops does not keep it from the record. *)
 let finish t ~run_id completion =
   match
     Eio.Cancel.protect (fun () ->
       Record.complete t.record ~run_id (fun (_ : Record.completion option) -> completion))
   with
-  | Ok () -> ()
+  | Ok () ->
+    with_held t (fun held -> Hashtbl.remove held run_id);
+    Option.iter (tell_if_owed t) (Record.find t.record ~run_id)
   | Error detail ->
-    (* The run has ended but the record still says it runs; a restart reads it
-       back as interrupted. *)
+    with_held t (fun held -> Hashtbl.replace held run_id (Unwritten completion));
     Log.Keeper.error "check_run_record_unwritten: run %s: %s" run_id detail
 ;;
 
 let run_to_end t ~run_id ~(runnable : runnable) ~box ~stop ~harness ~deliverable =
   Fun.protect
-    ~finally:(fun () -> with_live t (fun live -> Hashtbl.remove live run_id))
+    ~finally:(fun () ->
+      with_held t (fun held ->
+        match Hashtbl.find_opt held run_id with
+        | Some (Live _) -> Hashtbl.remove held run_id
+        | Some (Unwritten _) | None -> ()))
     (fun () ->
        (* [run_on] raises only a cancellation: the server is stopping, and a
           restart reads the run back as interrupted. *)
@@ -147,6 +192,7 @@ let run_to_end t ~run_id ~(runnable : runnable) ~box ~stop ~harness ~deliverable
          { Record.ended_at = Time_compat.now ()
          ; outcome = outcome_of_box ~steps:runnable.definition.steps report.outcome
          ; cleanup = cleanup_of_box report.cleanup
+         ; notice = Owed
          })
 ;;
 
@@ -179,16 +225,17 @@ let start t ~sw (request : request) =
     ; task = request.task
     ; artifacts = List.sort_uniq String.compare request.artifacts
     ; deliverable_sha256 = sha256_hex request.deliverable
+    ; channel = request.channel
     }
   in
   (* The run is reachable by {!cancel} before its row is written, so a cancel
      that reads the row always finds the run. *)
   let stop, resolve = Eio.Promise.create () in
-  with_live t (fun live ->
-    Hashtbl.replace live id ({ keeper = request.keeper; stop = resolve } : live));
+  with_held t (fun held ->
+    Hashtbl.replace held id (Live { keeper = request.keeper; stop = resolve }));
   match Record.register t.record ~run_id ~started_at:(Time_compat.now ()) registration with
   | Error detail ->
-    with_live t (fun live -> Hashtbl.remove live id);
+    with_held t (fun held -> Hashtbl.remove held id);
     Error (Record_unwritten detail)
   | Ok () ->
     (* The fiber lives on the server's switch, so nothing but a cancellation
@@ -226,8 +273,8 @@ let cancel t ~run_id request =
     | Keeper_cancel _ -> By_keeper
     | Operator_cancel -> By_operator
   in
-  match with_live t (fun live -> Hashtbl.find_opt live run_id) with
-  | Some running ->
+  match with_held t (fun held -> Hashtbl.find_opt held run_id) with
+  | Some (Live running) ->
     if not (allowed running.keeper)
     then Not_callers_run
     else (
@@ -235,16 +282,15 @@ let cancel t ~run_id request =
          canceller stands. *)
       ignore (Eio.Promise.try_resolve running.stop by : bool);
       Stop_requested)
-  | None ->
-    (* Not running in this server. A run still running in the record has
-       ended here, but its completion was not written. *)
+  | Some (Unwritten _) | None ->
+    (* Not running in this server, whatever the record says. *)
     (match Record.find t.record ~run_id with
      | None -> Unknown_run
      | Some run ->
        if not (allowed run.registration.keeper) then Not_callers_run else Already_ended)
 ;;
 
-let sweep_one t (run : Record.run) =
+let sweep_one t (run : Record.run) (interrupted : Record.completion) =
   let cleanup : Record.cleanup =
     match Keeper_check_box_run.run_id_of_string run.run_id with
     | Error detail -> Left detail
@@ -266,15 +312,8 @@ let sweep_one t (run : Record.run) =
                 "check_run_box_moved: runner %s now names another account or root than when the run started"
                 run.registration.runner))
   in
-  match
-    Record.complete t.record ~run_id:run.run_id (fun previous ->
-      match previous with
-      | Some completion -> { completion with cleanup }
-      | None -> { Record.ended_at = Time_compat.now (); outcome = Interrupted; cleanup })
-  with
-  | Ok () -> ()
-  | Error detail ->
-    Log.Keeper.error "check_run_sweep_unrecorded: run %s: %s" run.run_id detail
+  (* Nothing else writes a run whose folder awaits the sweep. *)
+  finish t ~run_id:run.run_id { interrupted with cleanup }
 ;;
 
 let sweep_pending t =
@@ -287,7 +326,7 @@ let sweep_pending t =
     List.iter
       (fun (run : Record.run) ->
          match run.status with
-         | Ended { cleanup = Awaiting_sweep; _ } -> sweep_one t run
+         | Ended ({ cleanup = Awaiting_sweep; _ } as interrupted) -> sweep_one t run interrupted
          | Ended { cleanup = Removed | Nothing_made | Left _; _ } | Running -> ())
       (Record.runs t.record)
   | true, rows ->
@@ -304,6 +343,23 @@ let sweep t =
     Fun.protect
       ~finally:(fun () -> Atomic.set t.sweeping false)
       (fun () -> sweep_pending t)
+;;
+
+let settle_owed t =
+  if Atomic.compare_and_set t.settling false true
+  then
+    Fun.protect
+      ~finally:(fun () -> Atomic.set t.settling false)
+      (fun () ->
+         with_held t (fun held ->
+           Hashtbl.fold
+             (fun run_id entry owed ->
+                match entry with
+                | Unwritten completion -> (run_id, completion) :: owed
+                | Live _ -> owed)
+             held [])
+         |> List.iter (fun (run_id, completion) -> finish t ~run_id completion);
+         List.iter (tell_if_owed t) (Record.runs t.record))
 ;;
 
 let installed : t option Atomic.t = Atomic.make None

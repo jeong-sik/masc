@@ -2,9 +2,10 @@
     (RFC a-production-template-brings-qualified-desks-and-typed-checks D3).
 
     The five fields are the whole definition: which checker box runs it,
-    which harness bundle from the blob store it unpacks, how long it may run,
-    the command, and the failure steps it may report. A member picks a definition by name; it does
-    not pick the command or the harness.
+    which harness bundle in the config folder's check-harnesses it unpacks,
+    how long it may run, the command, and the failure steps it may report. A
+    member picks a definition by name; it does not pick the command or the
+    harness.
 
     The type is private so a value always holds what {!make} checked: a
     reader of a group file and a write of one apply the same rule. *)

@@ -3028,7 +3028,7 @@ let check_input_arg =
             ~doc:"The checker box: an SSH endpoint name from runtime.toml. Omit it while no box is chosen; the check cannot run until one is."
             ~typ:string
         ; arg "harnessSha256"
-            ~doc:"The harness bundle's SHA-256 in the blob store. Omit it while there is none; the check cannot run until there is."
+            ~doc:"The SHA-256 of a harness bundle in the config folder's check-harnesses, as uploadCheckHarness returns it. Omit it while there is none; the check cannot run until there is."
             ~typ:string
         ; arg "timeoutSec"
             ~doc:"Seconds after which masc cuts the run, at least 1. Omit it while there is none; the check cannot run until there is."
@@ -3437,7 +3437,7 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (c : Keeper_group_check.t) -> c.runner)
           ; Schema.field "harnessSha256"
-              ~doc:"The harness bundle's SHA-256 in the blob store. Null when the file names none, and then the check cannot run."
+              ~doc:"The SHA-256 of a harness bundle in the config folder's check-harnesses. Null when the file names none, and then the check cannot run."
               ~typ:Schema.string
               ~args:Arg.[]
               ~resolve:(fun _ (c : Keeper_group_check.t) -> c.harness_sha256)

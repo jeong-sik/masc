@@ -59,62 +59,16 @@ let test_divergent_cwd_is_observational_only () =
   let diag =
     Server_base_path_diagnostics.detect ~cwd
       ~input_base_path:effective
-      ~env_masc_base_path:effective
       ~effective_base_path:effective
       ~effective_masc_root:effective_masc
       ()
   in
   Alcotest.(check bool) "roots diverge" true diag.roots_diverge;
   Alcotest.(check bool) "effective .masc exists" true diag.effective_has_masc_dir;
-  Alcotest.(check bool) "warning removed" false (Option.is_some diag.warning)
-
-let test_divergent_cwd_with_strict_env_does_not_reject_startup () =
-  with_temp_dir "base-path-strict" @@ fun root ->
-  let cwd = Filename.concat root "repo" in
-  let effective = Filename.concat root "workspace" in
-  Unix.mkdir cwd 0o755;
-  Unix.mkdir effective 0o755;
-  Unix.mkdir (Filename.concat cwd Common.masc_dirname) 0o755;
-  Unix.mkdir (Filename.concat effective Common.masc_dirname) 0o755;
-  with_env "MASC_BASE_PATH_STRICT" (Some "false") @@ fun () ->
-  let diag =
-    Server_base_path_diagnostics.detect ~cwd
-      ~effective_base_path:effective
-      ~effective_masc_root:(Filename.concat effective Common.masc_dirname)
-      ()
-  in
-  Alcotest.(check bool) "strict_mode_requested stays false" false
-    diag.strict_mode_requested;
+  Alcotest.(check bool) "warning removed" false (Option.is_some diag.warning);
   Alcotest.(check bool) "startup_rejected stays false" false
     diag.startup_rejected;
   Alcotest.(check bool) "startup_abort_eligible stays false" false
-    diag.startup_abort_eligible
-
-let test_explicit_env_resolution_remains_observational_only () =
-  with_temp_dir "base-path-explicit" @@ fun root ->
-  let cwd = Filename.concat root "repo" in
-  let effective = Filename.concat root "workspace" in
-  Unix.mkdir cwd 0o755;
-  Unix.mkdir effective 0o755;
-  Unix.mkdir (Filename.concat cwd Common.masc_dirname) 0o755;
-  Unix.mkdir (Filename.concat effective Common.masc_dirname) 0o755;
-  with_env "MASC_BASE_PATH_STRICT" (Some "true") @@ fun () ->
-  let diag =
-    Server_base_path_diagnostics.detect ~cwd
-      ~resolution_source:"explicit_env"
-      ~input_base_path:effective
-      ~env_masc_base_path:effective
-      ~effective_base_path:effective
-      ~effective_masc_root:(Filename.concat effective Common.masc_dirname)
-      ()
-  in
-  Alcotest.(check bool) "warning removed" false
-    (Option.is_some diag.warning);
-  Alcotest.(check bool) "strict_mode_requested reflects user STRICT=true" true
-    diag.strict_mode_requested;
-  Alcotest.(check bool) "startup_rejected false for explicit env source" false
-    diag.startup_rejected;
-  Alcotest.(check bool) "startup_abort_eligible remains false" false
     diag.startup_abort_eligible
 
 let test_explicit_cli_resolution_source_remains_observational_only () =
@@ -125,7 +79,6 @@ let test_explicit_cli_resolution_source_remains_observational_only () =
   Unix.mkdir effective 0o755;
   Unix.mkdir (Filename.concat cwd Common.masc_dirname) 0o755;
   Unix.mkdir (Filename.concat effective Common.masc_dirname) 0o755;
-  with_env "MASC_BASE_PATH_STRICT" None @@ fun () ->
   let diag =
     Server_base_path_diagnostics.detect ~cwd
       ~resolution_source:"explicit_cli"
@@ -134,18 +87,15 @@ let test_explicit_cli_resolution_source_remains_observational_only () =
       ~effective_masc_root:(Filename.concat effective Common.masc_dirname)
       ()
   in
-  Alcotest.(check bool) "strict_mode_requested false without user STRICT" false
-    diag.strict_mode_requested;
   Alcotest.(check bool) "startup_rejected false for explicit cli source" false
     diag.startup_rejected;
-  Alcotest.(check bool) "startup_abort_eligible false without user STRICT" false
+  Alcotest.(check bool) "startup_abort_eligible false" false
     diag.startup_abort_eligible
 
 let test_to_yojson_exposes_effective_paths () =
   let diag =
     Server_base_path_diagnostics.detect ~cwd:"/tmp/repo"
       ~input_base_path:"/tmp/workspace"
-      ~env_masc_base_path:"/tmp/workspace"
       ~effective_base_path:"/tmp/workspace"
       ~effective_masc_root:"/tmp/workspace/.masc"
       ()
@@ -164,7 +114,6 @@ let test_to_yojson_exposes_resolution_source () =
     Server_base_path_diagnostics.detect ~cwd:"/tmp/repo"
       ~resolution_source:"explicit_cli"
       ~input_base_path:"/tmp/workspace"
-      ~env_masc_base_path:"/tmp/workspace"
       ~effective_base_path:"/tmp/workspace"
       ~effective_masc_root:"/tmp/workspace/.masc"
       ()
@@ -183,8 +132,6 @@ let test_to_yojson_exposes_gate_fields () =
   in
   let open Yojson.Safe.Util in
   let json = Server_base_path_diagnostics.to_yojson diag in
-  Alcotest.(check bool) "strict_mode_requested field" false
-    (json |> member "strict_mode_requested" |> to_bool);
   Alcotest.(check bool) "startup_rejected field" false
     (json |> member "startup_rejected" |> to_bool);
   Alcotest.(check bool) "startup_abort_eligible field" false
@@ -237,7 +184,7 @@ let test_current_task_file_rejects_startup () =
   Alcotest.(check bool) "json startup_rejected" true
     (json |> member "startup_rejected" |> to_bool)
 
-let test_default_base_path_ignores_parent_base_path_override_in_tests () =
+let test_default_base_path_ignores_an_adopted_parent_in_tests () =
   with_temp_dir "base-path-default" @@ fun root ->
   let base_path = Filename.concat root "base" in
   let repo = Filename.concat base_path "workspace/yousleepwhen/masc" in
@@ -245,22 +192,22 @@ let test_default_base_path_ignores_parent_base_path_override_in_tests () =
   Unix.mkdir (Filename.concat base_path Common.masc_dirname) 0o755;
   Unix.mkdir (Filename.concat repo Common.masc_dirname) 0o755;
   with_cwd repo @@ fun () ->
-  with_env "MASC_BASE_PATH" (Some base_path) @@ fun () ->
+  Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
   Alcotest.(check string)
-    "default base path ignores parent base path override in tests"
+    "default base path ignores an adopted parent in tests"
     (canonical_path repo)
     (Server_mcp_transport_http.default_base_path () |> canonical_path)
 
-let test_default_base_path_ignores_base_path_override_without_local_masc () =
+let test_default_base_path_ignores_an_adopted_parent_without_local_masc () =
   with_temp_dir "base-path-default-no-local-masc" @@ fun root ->
   let base_path = Filename.concat root "base" in
   let repo = Filename.concat base_path "workspace/yousleepwhen/masc" in
   mkdir_p repo;
   Unix.mkdir (Filename.concat base_path Common.masc_dirname) 0o755;
   with_cwd repo @@ fun () ->
-  with_env "MASC_BASE_PATH" (Some base_path) @@ fun () ->
+  Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
   Alcotest.(check string)
-    "default base path ignores base path override without local .masc"
+    "default base path ignores an adopted parent without local .masc"
     (canonical_path repo)
     (Server_mcp_transport_http.default_base_path () |> canonical_path)
 
@@ -271,7 +218,7 @@ let test_default_base_path_uses_cwd_when_unset () =
   mkdir_p repo;
   mkdir_p home;
   with_cwd repo @@ fun () ->
-  with_env "MASC_BASE_PATH" None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   with_env "HOME" (Some home) @@ fun () ->
   Alcotest.(check string) "default base path uses cwd"
     (canonical_path repo)
@@ -284,12 +231,6 @@ let () =
         [
           Alcotest.test_case "divergent cwd is observational only" `Quick
             test_divergent_cwd_is_observational_only;
-          Alcotest.test_case "divergent cwd with strict env does not reject startup" `Quick
-            test_divergent_cwd_with_strict_env_does_not_reject_startup;
-          Alcotest.test_case
-            "explicit env resolution remains observational only"
-            `Quick
-            test_explicit_env_resolution_remains_observational_only;
           Alcotest.test_case
             "explicit cli resolution remains observational only"
             `Quick
@@ -305,11 +246,11 @@ let () =
           Alcotest.test_case "current Task selection store occupied by a file rejects startup" `Quick
             test_current_task_file_rejects_startup;
           Alcotest.test_case
-            "default base path ignores parent base path override in tests"
-            `Quick test_default_base_path_ignores_parent_base_path_override_in_tests;
+            "default base path ignores an adopted parent in tests"
+            `Quick test_default_base_path_ignores_an_adopted_parent_in_tests;
           Alcotest.test_case
-            "default base path ignores base path override without local .masc"
-            `Quick test_default_base_path_ignores_base_path_override_without_local_masc;
+            "default base path ignores an adopted parent without local .masc"
+            `Quick test_default_base_path_ignores_an_adopted_parent_without_local_masc;
           Alcotest.test_case
             "default base path uses cwd when unset"
             `Quick test_default_base_path_uses_cwd_when_unset;

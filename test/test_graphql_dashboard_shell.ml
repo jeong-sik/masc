@@ -102,11 +102,9 @@ let full_shell_query =
         currentTaskShape
         currentTaskError
         inputBasePath
-        envMascBasePath
         resolutionSource
         effectiveHasMascDir
         rootsDiverge
-        strictModeRequested
         startupRejected
         startupAbortEligible
         warning
@@ -328,10 +326,9 @@ let make_published_shell_json ~config ~keepers_count =
           ; "current_task_shape", `String "directory"
           ; "effective_has_masc_dir", `Bool true
           ; "roots_diverge", `Bool false
-          ; "strict_mode_requested", `Bool false
           ; "startup_rejected", `Bool false
           ; "startup_abort_eligible", `Bool false
-          ; "resolution_source", `String "env"
+          ; "resolution_source", `String "explicit_cli"
           ] )
     ; ( "counts"
       , `Assoc

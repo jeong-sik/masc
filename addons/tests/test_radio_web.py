@@ -632,6 +632,17 @@ class InstallerAndCliTests(unittest.TestCase):
         })
         self.assertEqual(result, server.invoke.return_value)
 
+    def test_private_headlines_check_channel_without_airing(self):
+        server = Mock()
+        page = {"channel": "main", "sections": {}}
+        server.invoke.return_value = page
+        self.assertEqual(self._run_ctl(server, "news-headlines", "--channel", "main"), page)
+        server.invoke.assert_called_once_with("radio_newsroom", {"action": "headlines", "channel": "main"})
+        server.invoke.return_value = {**page, "channel": "cinema"}
+        with self.assertRaises(SystemExit) as refused:
+            self._run_ctl(server, "news-headlines", "--channel", "main")
+        self.assertEqual(refused.exception.code, 1)
+
     def test_news_leads_forward_the_selection_and_check_the_response(self):
         server = Mock()
         edition = "b" * 64

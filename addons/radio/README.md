@@ -1385,7 +1385,23 @@ The newsroom checks the selected feeds at startup and every fifteen minutes.
 |---|---|---|
 | `seoul` | [City of Seoul](https://mediahub.seoul.go.kr/staticpage/rss.do) | 24 hours |
 | `seoul-culture` | City of Seoul, culture | 72 hours, for dated cultural coverage |
-| `yonhap-politics` | [Yonhap News politics](https://www.yna.co.kr/rss/index) | 24 hours |
+| `yonhap-politics`, `yonhap-world`, `yonhap-society`, `yonhap-culture`, `yonhap-entertainment` | [Yonhap News](https://www.yna.co.kr/rss/index) | 24 hours |
+| `khan-politics`, `khan-world`, `khan-society`, `khan-culture` | [Kyunghyang Shinmun](https://www.khan.co.kr/help/help_rss.html) | 24 hours |
+| `donga-politics`, `donga-world`, `donga-society`, `donga-culture` | [Dong-A Ilbo](https://rss.donga.com/) | 24 hours |
+
+The current presenter, newsroom and operator can compare sections privately
+with `radio_newsroom(action="headlines", channel="main")` or
+`"${radio[@]}" news-headlines --channel main`. Each section lists the newest
+active story credited to each selected feed. A cross-post appears once.
+An empty section is omitted. The edition changes with the selection. Check
+`channel.news.refresh` for outages. An earlier observation can remain available
+until its deadline. Use `news-leads` for the full queue.
+
+Treat this as a reading list. Check that the articles describe the same
+event before comparing accounts. Trace attributed positions to original
+statements and check for corrections. Keep feed text and previews private.
+Use independent reporting and your own analysis in a dated preparation
+note. Reading the list never recommends, schedules or airs a story.
 
 Each feed accepts only its publisher's article links, and the desk reads
 only those pages. Feed text never airs. The presenter reads the source and

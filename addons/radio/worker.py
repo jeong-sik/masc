@@ -76,7 +76,7 @@ from models import (
     video_id,
     workspace_root,
 )
-from news_wire import (active_sources, article_for_sources, news_loop, notify_desk, retire_news,
+from news_wire import (FEEDS, active_sources, article_for_sources, news_loop, notify_desk, retire_news,
                        sources_for_channel, sync_feeds)
 from patchbay_signal import NotSent, ReceiptMismatch, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
@@ -477,13 +477,15 @@ TOOL_SPECS = {
         "(show.start in Unix seconds). Send the returned brief_revision with prepare and body or withdraw_brief. "
         "For a solo presenter, prepare can set story_after_songs for a private story cue after that many "
         "consecutive introductions with actual song starts. Omit to keep, 0 to disable. No playout is booked. "
-        "Use leads with channel and pending or approved status for stories in deadline order, "
+        "Use headlines with channel for current untrusted press leads by section and publisher, "
+        "or leads with channel and pending or approved status for stories in deadline order, "
         "then read_source with item_id for the publisher's untrusted summary. "
         "The assigned news editor can resolve a checked lead with status=approved, "
         "verified_source=true and an optional recommend_from / recommend_until window in Unix seconds. "
         "Wire leads require checking the source, verified_source=true and original spoken_text.",
         closed({
-            "action": {"type": "string", "enum": ["submit", "list", "calendar", "leads", "read_source", "resolve", *BRIEF_ACTIONS]},
+            "action": {"type": "string", "enum": ["submit", "list", "calendar", "headlines", "leads",
+                                                 "read_source", "resolve", *BRIEF_ACTIONS]},
             "slot_start": {"type": "integer", "minimum": 0},
             "brief_revision": {**STR, "maxLength": 64},
             "story_after_songs": {"type": "integer", "minimum": 0, "maximum": HOST_LINE_WINDOW},
@@ -1893,20 +1895,36 @@ class RadioWorker:
             "items": page, "total": len(rows), "next_offset": after if after < len(rows) else None,
         }
 
-    def _lead_deadlines(self, actor: str | None, args: dict) -> dict:
-        fields(args, ("action", "channel"), ("status", "offset", "limit", "edition"))
+    def _press_selection(self, actor: str | None, args: dict):
         st = self.config.station
         ch = st.channel(slug(args["channel"], "channel"))
-        status = require_enum(args.get("status", "pending"), "status", {"pending", "approved"})
-        offset = require_int(args.get("offset", 0), "offset", minimum=0)
-        limit = require_int(args.get("limit", 10), "limit", minimum=1, maximum=100)
         now = float(self.air.clock())
         if actor is not None and not st.is_newsroom(actor) and actor != self.air.effective_host(ch, now, st.tz())[0]:
             raise Refusal("unauthorized_host", "Only the current presenter and newsroom can read leads")
         feeds = active_sources(self.config.data_dir)
         if self.config.last_error or not ch.enabled or feeds is None:
             raise Refusal("source_unavailable", "Check the active channel and news feeds")
-        rows = self.store.lead_deadlines(ch.id, status, now, sources_for_channel(feeds, ch.id))
+        return ch, now, feeds.get(ch.id, ())
+
+    def _headlines(self, actor: str | None, args: dict) -> dict:
+        fields(args, ("action", "channel"))
+        ch, now, selected = self._press_selection(actor, args)
+        sections = {}
+        for lead in self.store.latest_by_feed(ch.id, now, selected):
+            section = FEEDS[lead["source"]["source_id"]].section
+            sections.setdefault(section, []).append(lead)
+        return {
+            "channel": ch.id, "checked_at": now, "timezone": self.config.station.tz().key,
+            "edition": identity("radio-headlines", ch.id, sections), "sections": sections,
+        }
+
+    def _lead_deadlines(self, actor: str | None, args: dict) -> dict:
+        fields(args, ("action", "channel"), ("status", "offset", "limit", "edition"))
+        ch, now, selected = self._press_selection(actor, args)
+        status = require_enum(args.get("status", "pending"), "status", {"pending", "approved"})
+        offset = require_int(args.get("offset", 0), "offset", minimum=0)
+        limit = require_int(args.get("limit", 10), "limit", minimum=1, maximum=100)
+        rows = self.store.lead_deadlines(ch.id, status, now, selected)
         edition = identity("radio-news-leads", ch.id, status, rows)
         if (offset or "edition" in args) and args.get("edition") != edition:
             raise Refusal("leads_changed", "Refresh the first page of news leads")
@@ -1919,12 +1937,14 @@ class RadioWorker:
 
     async def _handle_newsroom(self, actor: str | None, args: dict, mark_effect) -> dict:
         action = require_enum(args["action"], "action", {
-            "submit", "list", "calendar", "leads", "read_source", "resolve", *BRIEF_ACTIONS,
+            "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", *BRIEF_ACTIONS,
         })
         if action in BRIEF_ACTIONS:
             return self.briefs.handle(actor, args, mark_effect)
         if {"slot_start", "brief_revision", "story_after_songs"}.intersection(args):
             raise Refusal("invalid_fields", "Only programme preparation accepts a slot or brief revision")
+        if action == "headlines":
+            return self._headlines(actor, args)
         if action == "leads":
             return self._lead_deadlines(actor, args)
         recommend = (action == "resolve" and not args.get("air_now", False)

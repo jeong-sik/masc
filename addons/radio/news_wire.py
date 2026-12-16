@@ -31,16 +31,36 @@ class Feed:
     article: re.Pattern[str]
     # The publisher's name after the headline in the page's og:title.
     page_title_suffix: str
+    section: str
+    # One publisher adds its section's campaign to the RSS link only.
+    rss_suffix: str = ""
+    date_field: str = "pubDate"
 
 
 SEOUL_ARTICLE = re.compile(r"https://mediahub\.seoul\.go\.kr/archives/[0-9]+")
+YONHAP_ARTICLE = re.compile(r"https://www\.yna\.co\.kr/view/AKR[0-9]{17}")
+KHAN_ARTICLE = re.compile(r"https://www\.khan\.co\.kr/article/[0-9]{15}")
+DONGA_ARTICLE = re.compile(r"https://www\.donga\.com/news/[A-Za-z]{1,24}/article/all/[0-9]{8}/[0-9]{8,10}/[1-9][0-9]?")
+DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 # The operator selects publishers, never a URL supplied by a listener or Keeper.
 FEEDS = {
-    "seoul": Feed("https://mediahub.seoul.go.kr/news/rss/", "내 손안에 서울", 24 * 3600, SEOUL_ARTICLE, ""),
+    "seoul": Feed("https://mediahub.seoul.go.kr/news/rss/", "내 손안에 서울", 24 * 3600, SEOUL_ARTICLE, "", "local"),
     "seoul-culture": Feed("https://mediahub.seoul.go.kr/news/rss/06", "내 손안에 서울 문화", 72 * 3600,
-                          SEOUL_ARTICLE, ""),
-    "yonhap-politics": Feed("https://www.yna.co.kr/rss/politics.xml", "연합뉴스", 24 * 3600,
-                            re.compile(r"https://www\.yna\.co\.kr/view/AKR[0-9]{17}"), " | 연합뉴스"),
+                          SEOUL_ARTICLE, "", "culture"),
+    **{f"yonhap-{section}": Feed(f"https://www.yna.co.kr/rss/{name}.xml", "연합뉴스", 24 * 3600,
+                                YONHAP_ARTICLE, " | 연합뉴스", section)
+       for section, name in (("politics", "politics"), ("world", "international"), ("society", "society"),
+                             ("culture", "culture"), ("entertainment", "entertainment"))},
+    **{f"khan-{section}": Feed(f"https://www.khan.co.kr/rss/rssdata/{name}.xml", "경향신문", 24 * 3600,
+                              KHAN_ARTICLE, "", section,
+                              rss_suffix=f"/?utm_source=khan_rss&utm_medium=rss&utm_campaign={name}",
+                              date_field=DC_DATE)
+       for section, name in (("politics", "politic_news"), ("world", "kh_world"),
+                             ("society", "society_news"), ("culture", "culture_news"))},
+    **{f"donga-{section}": Feed(f"https://rss.donga.com/{name}.xml", "동아일보", 24 * 3600,
+                               DONGA_ARTICLE, "", section)
+       for section, name in (("politics", "politics"), ("world", "international"),
+                             ("society", "national"), ("culture", "culture"))},
 }
 CONFIG = "news-feeds.json"
 
@@ -118,11 +138,12 @@ def parse_feed(key: str, raw: bytes, now: float, *, include_inactive=False) -> l
     publisher = FEEDS[key]
     latest = {}
     for item in root.iterfind("./channel/item"):
-        url = (item.findtext("link") or "").strip()
+        url = (item.findtext("link") or "").strip().removesuffix(publisher.rss_suffix)
         if not publisher.article.fullmatch(url):
             continue
         try:
-            at = parsedate_to_datetime((item.findtext("pubDate") or "").strip())
+            date = (item.findtext(publisher.date_field) or "").strip()
+            at = datetime.fromisoformat(date) if publisher.date_field == DC_DATE else parsedate_to_datetime(date)
             if at.tzinfo is None:
                 continue
             published = at.timestamp()

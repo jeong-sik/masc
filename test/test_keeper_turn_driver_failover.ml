@@ -1017,6 +1017,35 @@ let test_a_restored_direct_retry_keeps_its_spare_candidate () =
         restored.next_runtime_id
     | Error reason -> Alcotest.failf "the restart dropped the spare candidate: %s" reason)
 
+let test_a_gate_retry_follows_the_keepers_current_assignment () =
+  let keeper_name = "failover-test" in
+  let assign id =
+    spare_lane_toml ~spare:"" ^ "\n[runtime.assignments]\n\"failover-test\" = \"" ^ id ^ "\"\n" in
+  with_spare_lane ~toml:(assign "mine") (fun () ->
+    let checkpoint =
+      Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string "gate-retry-trace" |> Result.get_ok)
+        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned effects")
+      |> Result.get_ok in
+    let retry =
+      Keeper_semantic_execution.runtime_retry ~not_before:None ~checkpoint ~assignment_id:"mine"
+        ~failed_runtime_id:"own_a.wide_model" ~next_runtime_id:"spare_c.wide_model"
+        ~later_runtime_ids:[] |> Result.get_ok in
+    let resume () =
+      Masc.Keeper_direct_gate_continuation.For_testing.resume_runtime_lane ~keeper_name retry
+      |> Result.get_ok in
+    let frozen = resume () in
+    Alcotest.(check (list string)) "no saved candidate survives, failed one stays last"
+      [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids frozen);
+    reload_runtime_config (assign "own_b.wide_model");
+    let changed = resume () in
+    Alcotest.(check string) "Gate follows the new assignment" "own_b.wide_model"
+      changed.assignment_id;
+    Alcotest.(check (list string)) "old lane still exists but no longer participates"
+      [ "own_b.wide_model" ] (Driver.resumed_walk_ids changed);
+    Alcotest.(check (list string)) "the previously frozen order has not changed"
+      [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids frozen))
+
 (* The order the forecast shows is the order the walk takes: the declared
    order, demoted only by quota and backpressure. Nothing is remembered from
    an earlier success, so a lane always starts from its head (#36858). *)
@@ -12308,6 +12337,8 @@ let () =
             test_a_spare_candidate_serves_while_every_own_candidate_rests
         ; Alcotest.test_case "a Gate retry cannot restore a removed spare"
             `Quick test_a_gate_retry_cannot_restore_a_removed_spare
+        ; Alcotest.test_case "a Gate retry follows its Keeper's current assignment"
+            `Quick test_a_gate_retry_follows_the_keepers_current_assignment
         ; Alcotest.test_case "a marked own candidate stays ahead of the spare" `Quick
             test_a_marked_own_candidate_stays_ahead_of_the_spare
         ; Alcotest.test_case "a resumed operator walk reaches the failed runtime after the spare"

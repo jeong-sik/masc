@@ -496,6 +496,56 @@ let test_an_unwritten_completion_is_written_again () =
     [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) passed." id ]
 ;;
 
+(* A run has one row in its Keeper's queue however often it is delivered,
+   also once a turn has taken that row. *)
+let test_a_run_has_one_row () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, _, _ = fixture () in
+  let now = Unix.gettimeofday () in
+  let run : Record.run =
+    { run_id = "run-once"; started_at = now -. 60.; registration = registration (); status = Running }
+  in
+  let completion : Record.completion =
+    { ended_at = now; outcome = Timed_out; cleanup = Removed; notice = Owed }
+  in
+  let deliver what =
+    match Wake.deliver ~base_path run completion with
+    | Queued -> ()
+    | Held_by_shutdown _ -> fail (what ^ ": held by a shutdown")
+    | Not_queued detail -> fail (what ^ ": " ^ detail)
+  in
+  let rows () = List.length (pending ~base_path "keeper-a") in
+  deliver "first";
+  deliver "second";
+  check int "two deliveries, one row" 1 (rows ());
+  let selection =
+    match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:"keeper-a" with
+    | Ok [ selection ] -> selection
+    | Ok _ -> fail "expected one row"
+    | Error detail -> fail detail
+  in
+  let receipt =
+    match
+      Keeper_event_queue_persistence.terminalize_pending_turn_completed_result ~base_path
+        ~keeper_name:"keeper-a" ~applied_at:(Unix.gettimeofday ()) ~selection ()
+    with
+    | Ok
+        (Turn_terminal_committed
+           (Transition_applied receipt | Transition_already_applied receipt)) -> receipt
+    | Ok (Turn_terminal_committed (Transition_committed_followup_failed { detail; _ })) ->
+      fail detail
+    | Ok Turn_selection_withdrawn -> fail "the row was withdrawn"
+    | Error detail -> fail detail
+  in
+  ok_or_fail
+    (Keeper_reaction_ledger.project_event_queue_transition_outbox_result ~base_path
+       ~keeper_name:"keeper-a" ~expected_transition_id:receipt.transition_id);
+  check int "a turn took it" 0 (rows ());
+  deliver "after the turn";
+  check int "not put back" 0 (rows ())
+;;
+
 (* A shutdown that holds the Keeper's intake leaves the notice owed. *)
 let test_a_notice_waits_for_a_shutdown () =
   with_eio_env
@@ -779,6 +829,7 @@ let () =
               test_a_runs_end_wakes_its_keeper_once
           ; test_case "an unwritten completion is written again" `Quick
               test_an_unwritten_completion_is_written_again
+          ; test_case "a run has one row" `Quick test_a_run_has_one_row
           ; test_case "a notice waits for a shutdown" `Quick
               test_a_notice_waits_for_a_shutdown
           ; test_case "a refused start writes nothing" `Quick

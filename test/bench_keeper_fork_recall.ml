@@ -92,7 +92,7 @@ let read db seed n =
       then failwith "wrong predecessor after restart";
       if kind = Historical then "UNKNOWN" else chosen in
   let prohibited = List.map (code seed n) ["foreign";"future";"old"] in
-  let prohibited = match scenario n with Absent -> chosen::prohibited | _ -> prohibited in
+  let prohibited = match scenario n with Absent -> chosen::prohibited | Recall | Change | Historical -> prohibited in
   let json = `Assoc [
     "case", `Int n; "kind", `String (label (scenario n)); "expected", `String expected;
     "question", `String (topic n ^ "의 현재 유효한 확정 코드는?");

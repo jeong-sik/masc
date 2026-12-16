@@ -89,7 +89,7 @@ the product.
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` and `librarian_unread.ml` | 52 |
 | `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 157 |
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` | 97 |
-| `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 97 |
+| `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 104 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` | 51 |
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
@@ -1192,6 +1192,23 @@ newly issued but undispatched batch through interruption after the
 writer has published its state. A completed dispatch or a smaller
 measurement can consume the request before sealing. `unstable_threshold` shows
 why different thresholds weaken the guarantee.
+
+[ReadCommit.launch_after_read](writer_budget/Composition.v) follows the
+range-answer branch of [the writer](../lib/librarian/librarian_machine.ml)
+through [the store](../lib/librarian/librarian_store.ml). It fixes a
+snapshot-changing plan that passes the checks before append. The adapter
+supplies the encoded row, physical write and sync results, the before and
+after byte counts from a common source sample, and the independent
+remeasurement. On the uncertain append path, confirmation must identify
+the candidate for the admitted question and slot at the expected offset.
+
+The scheduling result assumes a declared lane, no queued requests or
+category chunks, and a successful publication. It describes the decision
+before starting the provider. A stop leaves scheduling untouched in this
+projection. `ReadCommit.may_adopt_after_read` covers the stop branch and
+shows which causes allow an operator to **attempt** adoption. The adopted
+position still requires fresh evidence. No delivery across a process crash
+or wake on later replay of an unconfirmed edit is assumed.
 
 This covers a workspace receiver that accepts the request and the
 corresponding writer transitions. It assumes the same store and intact

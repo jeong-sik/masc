@@ -506,10 +506,10 @@ let test_fork_delivery_protects_one_source () =
       (match Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
                ~base_path keeper_name personal with
        | Stimulus_enqueued -> () | _ -> fail "additional completion not accepted");
-      let take ?(active = meta) expected =
+      let take ?(active = meta) ?(wake = Keeper_world_observation.Periodic_tick) expected =
         let batch =
-          (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-             ~ctx ~meta_after_triage:active ~pending_board_events:[]).source_batch in
+          (Keeper_heartbeat_stimulus_intake.intake_for_wake
+             ~wake ~ctx ~meta_after_triage:active ~pending_board_events:[]).source_batch in
         check (list string) "the other input stays queued" [expected.Q.post_id]
           (List.map (fun (s:Q.stimulus) -> s.post_id) (Batch.stimuli batch));
         List.iter (fun selection ->
@@ -542,7 +542,8 @@ let test_fork_delivery_protects_one_source () =
                          with urgency=Q.Normal } in
         enqueue_exn ~base_path keeper_name schedule;
         status Patchbay_engine.Member_busy;
-        take ~active:{meta with activation_mode = Keeper_activation_mode.Autonomous} schedule;
+        take ~wake:Attention_wake
+          ~active:{meta with activation_mode = Keeper_activation_mode.Autonomous} schedule;
         Config_boot_overrides.set flag "true";
         status Patchbay_engine.Member_busy;
         take personal);
@@ -1159,6 +1160,7 @@ let test_slack_replies_keep_their_thread () =
     take [a;c] (Some also_first);
     take [b] (Some second);
     take [general.post_id] None;
+    take [] None;
     check int "all three turns independently acknowledged" 0
       (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length))
 ;;

@@ -413,7 +413,8 @@ module For_testing : sig
     (Keeper_hitl_resolution_batch.t, Keeper_hitl_resolution_batch.join_error) result
   (** Revalidate the actual admitted HITL vector before effects. A contextual
       peek supplies at most one input only when that vector is empty and
-      the ordinary startup delay has elapsed. *)
+      the ordinary startup delay has elapsed. Slack approvals enter only
+      through their actual selected cohort. *)
 
   val cycle_report :
     queue_failed:bool -> Keeper_heartbeat_loop_cycle.cycle_outcome option ->

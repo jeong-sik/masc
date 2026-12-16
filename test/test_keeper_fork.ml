@@ -871,10 +871,36 @@ let model_retry () =
   check "no authority lookup can revive this walk" (!reads = 2)
 ;;
 
+let intake_fairness () =
+  let order ~periodic ~resume ~reactive ~proactive rows =
+    L.intake_order ((=) `Schedule) ((=) `Carry) (List.mem `Fork rows)
+      reactive proactive periodic resume rows in
+  let rec permutations = function
+    | [] -> [[]]
+    | rows -> List.concat_map (fun x ->
+        List.map (fun tail -> x :: tail)
+          (permutations (List.filter ((<>) x) rows))) rows in
+  List.iter (fun rows ->
+    List.iter (fun (reactive, proactive, periodic, resume) ->
+      let actual = order ~periodic ~resume ~reactive ~proactive rows in
+      let expected =
+        if reactive || resume || (periodic && proactive) then rows
+        else if periodic then List.filter ((<>) `Fork) rows @ [`Fork]
+        else `Schedule :: List.filter ((<>) `Schedule) rows in
+      check "carry preserves its place whenever it has turn authority" (actual = expected))
+      [false,false,true,false; false,false,false,false; false,true,false,false;
+       false,true,true,false; true,false,false,false; false,false,false,true])
+    (permutations [`Fork;`Carry;`Schedule]);
+  check "the queue without exclusive work stays unchanged"
+    (order ~periodic:false ~resume:false ~reactive:false ~proactive:false
+       [`Carry;`Schedule] = [`Carry;`Schedule])
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
-    "admission", [Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
+    "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
+                  Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];
     "isolation", [case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;

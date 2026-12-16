@@ -307,6 +307,15 @@ val heartbeat_event_intake
   -> pending_board_events:Keeper_world_observation.pending_board_event list
   -> heartbeat_event_intake
 
+val intake_for_wake :
+  wake:Keeper_world_observation.cycle_wake -> ctx:'a context ->
+  meta_after_triage:keeper_meta ->
+  pending_board_events:Keeper_world_observation.pending_board_event list ->
+  heartbeat_event_intake
+(** Use the actual authority of the current cycle. At a periodic boundary
+    a carried row keeps its place relative to scheduled deliveries.
+    [heartbeat_event_intake] above reads at the periodic boundary. *)
+
 (** A [now] or [steer] cable may already have delivered before the Keeper's
     fiber started. This read is a wake hint only and admits no sources. *)
 val immediate_patchbay_pending : ctx:'a context -> keeper_name:string -> bool

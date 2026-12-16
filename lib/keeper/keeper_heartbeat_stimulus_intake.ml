@@ -1010,6 +1010,7 @@ let immediate_patchbay_pending ~(ctx : _ context) ~keeper_name =
 ;;
 
 let intake
+      ~wake
       ~eligible
       ~ctx
       ~meta_after_triage
@@ -1097,18 +1098,18 @@ let intake
     let exclusive s = match source_scope s with
       | Fork_delivery | Slack_attention _ | Slack_approval _ -> true
       | General_sources | Routed_attention | Unrouted_scheduled_work | Scheduled_delivery _ -> false in
-    let defer_to_duty = List.exists exclusive admitted
-      && not (Keeper_lifecycle_gate_env.enabled Reactive meta_after_triage) in
-    let carry_first = defer_to_duty
-      && not (Keeper_fork_workspace.may_open_alone meta_after_triage) in
+    let periodic, resume = match wake with
+      | Keeper_world_observation.Periodic_tick -> true, false
+      | Attention_wake -> false, false
+      | Deferred_runtime_lane {periodic_due} -> periodic_due, true in
     let scheduled (s : Keeper_event_queue_state.pending_selection) =
       Option.is_some (Keeper_event_queue.scheduled_wake s.source) in
     let carry (s : Keeper_event_queue_state.pending_selection) =
       Keeper_stimulus_wake_policy.carried s.source in
-    (* Scheduled input can start a turn before the periodic boundary.
-       A carried row with a different audience must not displace it. *)
-    Keeper_fork_laws.duty_first carry carry_first admitted
-    |> Keeper_fork_laws.duty_first scheduled defer_to_duty
+    Keeper_fork_laws.intake_order scheduled carry (List.exists exclusive admitted)
+      (Keeper_lifecycle_gate_env.enabled Reactive meta_after_triage)
+      (Keeper_lifecycle_gate_env.enabled Proactive meta_after_triage)
+      periodic resume admitted
   in
   let max_events = Env_config_keeper.KeeperAdmissionBounds.max_events () in
   let is_board_source (selection : Keeper_event_queue_state.pending_selection) =
@@ -1550,10 +1551,14 @@ let intake
   }
 ;;
 
+let intake_for_wake ~wake ~ctx ~meta_after_triage ~pending_board_events =
+  intake ~wake ~eligible:(fun _ -> true) ~ctx ~meta_after_triage ~pending_board_events
+;;
+
 let heartbeat_event_intake ~ctx ~meta_after_triage ~pending_board_events =
-  intake ~eligible:(fun _ -> true) ~ctx ~meta_after_triage ~pending_board_events
+  intake_for_wake ~wake:Periodic_tick ~ctx ~meta_after_triage ~pending_board_events
 ;;
 
 let warmup_intake ~ctx ~meta_after_triage =
-  intake ~eligible:immediate_patchbay ~ctx ~meta_after_triage ~pending_board_events:[]
+  intake ~wake:Attention_wake ~eligible:immediate_patchbay ~ctx ~meta_after_triage ~pending_board_events:[]
 ;;

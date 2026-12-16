@@ -979,7 +979,7 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
     else
       (match peek () with
        | Some (resolution : Keeper_event_queue.hitl_resolution)
-         when List.is_empty stimuli || not (slack resolution.channel) ->
+         when Keeper_fork_laws.allow_peek slack_batch (slack resolution.channel) ->
          Ok (Keeper_hitl_resolution_batch.singleton resolution)
        | Some _ | None -> Ok Keeper_hitl_resolution_batch.empty)
   | _ :: _ -> Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions
@@ -1403,7 +1403,7 @@ let run_keepalive_unified_turn
            candidate_id);
       let event_intake =
         if proactive_warmup_elapsed
-        then Stimulus_intake.heartbeat_event_intake ~ctx ~meta_after_triage ~pending_board_events
+        then Stimulus_intake.intake_for_wake ~wake ~ctx ~meta_after_triage ~pending_board_events
         else Stimulus_intake.warmup_intake ~ctx ~meta_after_triage
       in
       source_batch := event_intake.source_batch;
@@ -1632,7 +1632,7 @@ let run_keepalive_unified_turn
                 ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name in
               Option.iter (fun (resolution : Keeper_event_queue.hitl_resolution) ->
                 Log.Keeper.info
-                  "hitl resolution projected from pending queue approval=%s decision=%s (keeper=%s)"
+                  "hitl resolution candidate from pending queue approval=%s decision=%s (keeper=%s)"
                   resolution.approval_id
                   (Keeper_event_queue.hitl_resolution_decision_to_string resolution.decision)
                   meta_after_triage.name) peeked;

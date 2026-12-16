@@ -456,7 +456,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
   let on_ready () =
     if record_default then
     (match workspace.Workspace_root.source with
-     | Workspace_root.Flag | Workspace_root.Environment | Workspace_root.Current_directory ->
+     | Workspace_root.Flag | Workspace_root.Current_directory ->
        (match Env_config.record_default_base_path canonical_base_path with
         | Env_config.Recorded _ -> ()
         | Env_config.No_record_location ->
@@ -1018,10 +1018,10 @@ let supervise_from_terminal ~host ~port ~base_path ~accept_store_quarantine
      record was not written to the record again, so it still is not. *)
   let record_default_flags =
     match record_default, workspace.Workspace_root.source with
-    | true, (Workspace_root.Flag | Workspace_root.Environment | Workspace_root.Current_directory) ->
+    | true, (Workspace_root.Flag | Workspace_root.Current_directory) ->
       [ long_flag record_default_flag ]
     | true, Workspace_root.Recorded _
-    | false, (Workspace_root.Flag | Workspace_root.Environment | Workspace_root.Current_directory
+    | false, (Workspace_root.Flag | Workspace_root.Current_directory
              | Workspace_root.Recorded _) -> []
   in
   let flags =

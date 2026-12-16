@@ -74,6 +74,7 @@ import {
   wakeModeToToml,
   wakeOptionsFor,
   type PatchbayCable,
+  type PatchbayCheckRun,
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbaySnapshot,
@@ -211,6 +212,8 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         ],
         requiredIdentities: [],
         outJacks: [],
+        checks: [],
+        checkRuns: null,
       },
       {
         id: 'reviewers',
@@ -224,6 +227,8 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         ],
         requiredIdentities: [],
         outJacks: [],
+        checks: [],
+        checkRuns: null,
       },
     ],
     refusedGroups: [],
@@ -935,7 +940,7 @@ describe('PatchbayRack DOM integration', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) => {
@@ -1634,6 +1639,8 @@ describe('PatchbayRack DOM integration', () => {
           members: [{ name: 'real-dev-1', status: 'IDLE' }],
           requiredIdentities: [],
           outJacks: [],
+          checks: [],
+          checkRuns: null,
         },
       ],
     }
@@ -2366,6 +2373,76 @@ describe('PatchbayRack DOM integration', () => {
     await startEditing(container)
   }
 
+  describe('a group card with checks', () => {
+    const live: PatchbayCheckRun = {
+      id: 'run-live',
+      check: 'page',
+      keeper: 'b-1',
+      task: 'task-7',
+      runner: 'web-checker',
+      artifacts: ['index.html'],
+      startedAt: 1_700_000_000,
+      timeoutSec: 600,
+      status: { kind: 'running', stopRequestedBy: null },
+    }
+    const mountWithChecks = async (isAdmin: boolean, cancelCheckRun: PatchbayTransport['cancelCheckRun']) => {
+      const base = makeFixtureSnapshot()
+      const snapshot: PatchbaySnapshot = {
+        ...base,
+        groups: base.groups.map((g) => g.id === 'builders'
+          ? {
+              ...g,
+              checks: [{
+                name: 'page',
+                runner: 'web-checker',
+                harnessSha256: 'a'.repeat(64),
+                timeoutSec: 600,
+                argv: ['sh', 'harness/check.sh'],
+                steps: ['render'],
+              }],
+              checkRuns: { kind: 'listing', runs: [live], unreadableRows: 0, endVerified: true },
+            }
+          : g),
+      }
+      await act(async () => {
+        render(
+          h(PatchbayRack, {
+            isAdmin,
+            canWrite: true,
+            initialSnapshot: snapshot,
+            transport: { ...makeMockTransport([]), cancelCheckRun },
+          }),
+          { container },
+        )
+      })
+    }
+    const stopButton = () => container.querySelector('[data-testid="pb-mod-group-builders"] [data-testid="pb-group-check-run-stop-run-live"]')
+
+    it('shows the checks of a group that defines one, and lets the operator stop a running run while editing', async () => {
+      const cancelCheckRun = vi.fn(async (_runId: string) => ok('stop_requested' as const))
+      await mountWithChecks(true, cancelCheckRun)
+      expect(container.querySelector('[data-testid="pb-mod-group-builders"] [data-testid="pb-group-check-page"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="pb-mod-group-builders"] [data-testid="pb-group-check-run-run-live"]')).not.toBeNull()
+      // A group that defines no check and has no run on record shows no checks.
+      expect(container.querySelector('[data-testid="pb-mod-group-reviewers"] [data-testid="pb-group-checks"]')).toBeNull()
+      // Stopping a run is a 편집 step, like moving members.
+      expect(stopButton()).toBeNull()
+      await startEditing(container)
+      await act(async () => {
+        fireEvent.click(stopButton()!)
+      })
+      expect(cancelCheckRun).toHaveBeenCalledWith('run-live')
+    })
+
+    it('offers no stop to a reader who is not the operator', async () => {
+      const cancelCheckRun = vi.fn(async (_runId: string) => ok('stop_requested' as const))
+      await mountWithChecks(false, cancelCheckRun)
+      await startEditing(container)
+      expect(container.querySelector('[data-testid="pb-mod-group-builders"] [data-testid="pb-group-check-run-run-live"]')).not.toBeNull()
+      expect(stopButton()).toBeNull()
+    })
+  })
+
   it('lists who can join a group and who can leave it, and says why a Keeper cannot join', async () => {
     await mountWithSpareKeepers(makeMockTransport([]))
     expect(moveOptions('builders')).toEqual([
@@ -2465,6 +2542,8 @@ describe('PatchbayRack DOM integration', () => {
           members: [],
           requiredIdentities: ['cloudflare'],
           outJacks: [],
+          checks: [],
+          checkRuns: null,
         }],
       })
       for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
@@ -2564,6 +2643,8 @@ describe('PatchbayRack DOM integration', () => {
         members: [],
         requiredIdentities: [],
         outJacks: [],
+        checks: [],
+        checkRuns: null,
       }],
     })
     // No cable reaches app-builders: its card is drawn because the rack is in 편집.
@@ -3533,7 +3614,7 @@ describe('PatchbayRack DOM integration', () => {
     if (step === 'group') {
       vi.mocked(transport.saveGroup).mockImplementationOnce(async input => {
         await replace()
-        return ok({ kind: 'saved', group: { ...input, members: [], outJacks: [], requiredIdentities: [] } })
+        return ok({ kind: 'saved', group: { ...input, members: [], outJacks: [], checks: [], checkRuns: null, requiredIdentities: [] } })
       })
     } else {
       vi.mocked(transport.setKeeperGroup!).mockImplementationOnce(async (keeperName, groupId) => {
@@ -6889,6 +6970,8 @@ describe('preset previews', () => {
       members: [{ name: 'real-dev-1', status: 'BUSY' }],
       requiredIdentities: [],
       outJacks: [],
+      checks: [],
+      checkRuns: null,
     }
     const preview = buildPresetPreviewGroups(preset, [stored])
     const builders = preview.groups.find((g) => g.id === 'builders')!
@@ -6909,6 +6992,8 @@ describe('preset previews', () => {
       members: [],
       requiredIdentities: [],
       outJacks: [],
+      checks: [],
+      checkRuns: null,
     }
     const preview = buildPresetPreviewGroups(preset, [empty])
     expect(preview.groups.find((g) => g.id === 'builders')?.instructions).toBe('stored instructions')
@@ -6934,6 +7019,8 @@ describe('walkthrough sandbox groups', () => {
         members: [{ name: 'real-dev-1', status: 'BUSY' }],
         requiredIdentities: [],
         outJacks: [],
+        checks: [],
+        checkRuns: null,
       }
       const some = buildWalkthroughSandboxGroups(track, [stored])
       expect(some.groups.find((g) => g.id === first.id)?.members).toEqual(stored.members)
@@ -6954,6 +7041,8 @@ describe('walkthrough sandbox groups', () => {
       members: [],
       requiredIdentities: [],
       outJacks: [],
+      checks: [],
+      checkRuns: null,
     }
     const built = buildWalkthroughSandboxGroups(track, [empty])
     const group = built.groups.find((g) => g.id === first.id)!
@@ -6993,6 +7082,51 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   requiredIdentities: [],
                   members: [{ name: 'b-1', status: 'IDLE' }],
                   outJacks: [],
+                  checks: [
+                    {
+                      name: 'page',
+                      runner: null,
+                      harnessSha256: 'a'.repeat(64),
+                      timeoutSec: 600,
+                      argv: ['sh', 'harness/check.sh'],
+                      steps: ['render'],
+                    },
+                  ],
+                  checkRuns: {
+                    __typename: 'PatchbayCheckRunsListing',
+                    unreadableRows: 1,
+                    endVerified: false,
+                    runs: [
+                      {
+                        id: 'run-live',
+                        check: 'page',
+                        keeper: 'b-1',
+                        task: 'task-7',
+                        runner: 'web-checker',
+                        artifacts: ['index.html'],
+                        startedAt: 1700000200,
+                        timeoutSec: 600,
+                        status: { __typename: 'PatchbayCheckRunRunning', stopRequestedBy: 'OPERATOR' },
+                      },
+                      {
+                        id: 'run-ended',
+                        check: 'page',
+                        keeper: 'b-1',
+                        task: 'task-7',
+                        runner: 'web-checker',
+                        artifacts: ['index.html'],
+                        startedAt: 1700000100,
+                        timeoutSec: 600,
+                        status: {
+                          __typename: 'PatchbayCheckRunEnded',
+                          endedAt: 1700000150,
+                          ending: 'FAILED',
+                          failedSteps: ['render'],
+                          sentence: 'The check page failed at render.',
+                        },
+                      },
+                    ],
+                  },
                 },
               ],
               refusedGroups: [],
@@ -7220,6 +7354,28 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       { jack: 'group:reviewers.out.turn_closed', produced: false },
     ])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
+    expect(res.value.groups[0]?.checks).toEqual([{
+      name: 'page',
+      runner: null,
+      harnessSha256: 'a'.repeat(64),
+      timeoutSec: 600,
+      argv: ['sh', 'harness/check.sh'],
+      steps: ['render'],
+    }])
+    const checkRuns = res.value.groups[0]?.checkRuns
+    expect(checkRuns?.kind === 'listing'
+      ? [checkRuns.unreadableRows, checkRuns.endVerified, checkRuns.runs.map((r) => [r.id, r.status])]
+      : checkRuns)
+      .toEqual([1, false, [
+        ['run-live', { kind: 'running', stopRequestedBy: 'OPERATOR' }],
+        ['run-ended', {
+          kind: 'ended',
+          endedAt: 1700000150,
+          ending: 'FAILED',
+          failedSteps: ['render'],
+          sentence: 'The check page failed at render.',
+        }],
+      ]])
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
     expect(res.value.patches[0]?.archetype).toBe('pipeline')
     expect(res.value.patches[0]?.cover).toBe('it-studio')
@@ -7303,6 +7459,27 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (!res.ok) return
     expect(sentVariables).toEqual([{ id: 'patch-1', toml: '[patch]\nname="x"\n', createOnly: true }])
     expect(res.value).toEqual({ kind: 'already_exists', id: 'patch-1' })
+  })
+
+  it('sends Mutation.cancelCheckRun with the run id and fails closed on an answer it does not know', async () => {
+    const answers = ['STOP_REQUESTED', 'ALREADY_ENDED', 'UNKNOWN_RUN', 'PAUSED']
+    const sentVariables: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+      if (typeof body === 'object' && body !== null && 'variables' in body) sentVariables.push(body.variables)
+      return new Response(
+        JSON.stringify({ data: { cancelCheckRun: answers[sentVariables.length - 1] } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const read = async () => {
+      const res = await defaultPatchbayTransport.cancelCheckRun!('run-1')
+      return res.ok ? res.value : res.error.kind
+    }
+    expect([await read(), await read(), await read(), await read()])
+      .toEqual(['stop_requested', 'already_ended', 'unknown_run', 'decode'])
+    expect(sentVariables).toEqual(answers.map(() => ({ runId: 'run-1' })))
   })
 
   it('sends Mutation.setKeeperGroup via POST /graphql and decodes SetKeeperGroupResult closed union', async () => {
@@ -7736,7 +7913,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(snap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...snap.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
     const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -7880,7 +8057,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7981,7 +8158,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -8084,7 +8261,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -8177,7 +8354,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -8323,7 +8500,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         createdGroupIds.push(input.id)
         return ok({
           kind: 'saved',
-          group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+          group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
         })
       },
       setKeeperGroup: async (keeperName, groupId) => {
@@ -8418,7 +8595,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(quietSnap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
     }
@@ -8690,7 +8867,7 @@ describe('patchbay interactive walkthrough', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [], checks: [], checkRuns: null },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) =>
@@ -8712,6 +8889,8 @@ describe('patchbay interactive walkthrough', () => {
         members: [{ name: `${id}-voice`, status: 'IDLE' as const }],
         requiredIdentities: [],
         outJacks: [],
+        checks: [],
+        checkRuns: null,
       })),
     }
   }

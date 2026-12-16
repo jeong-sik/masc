@@ -15,6 +15,7 @@ import {
   type MutationParameters,
 } from 'relay-runtime'
 import type { PatchbayCablePassagesQuery } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
+import type { PatchbayRelayCancelCheckRunMutation } from '../../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
 import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
@@ -66,7 +67,12 @@ import type {
   PatchbayCable,
   PatchbayCableGeometry,
   PatchbayCableWaiting,
+  PatchbayCheckRun,
+  PatchbayCheckRunCanceller,
+  PatchbayCheckRunEnding,
+  PatchbayCheckRuns,
   PatchbayGroup,
+  PatchbayGroupCheck,
   PatchbayGroupMember,
   PatchbayMemberStatus,
   PatchbayModuleKind,
@@ -154,6 +160,10 @@ export interface SaveGroupInput {
   readonly requiredIdentities?: readonly string[]
 }
 
+/** What the server did with an operator's stop request. A requested stop shows on the run once the server
+ *  announces the patchbay change. */
+export type CancelCheckRunOutcome = 'stop_requested' | 'already_ended' | 'unknown_run'
+
 export interface PatchbayTransport {
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
   /** `createOnly` is true for a patch that was never saved: the server then
@@ -163,6 +173,8 @@ export interface PatchbayTransport {
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
   readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
+  /** Asks a group check run to stop, as the operator. A transport without it shows runs without a stop button. */
+  readonly cancelCheckRun?: (runId: string) => Promise<Result<CancelCheckRunOutcome, ApiError>>
   readonly generateLaneCover?: (input: GenerateLaneCoverInput) => Promise<Result<GenerateLaneCoverOutcome, ApiError>>
   /** Reads an unsaved document as a patch, laid out on its stages. Nothing is
    *  stored. A transport without it can show only what is already stored. */
@@ -212,6 +224,46 @@ const patchbayRelayGroupFragment = graphql`
     outJacks {
       jack
       produced
+    }
+    checks {
+      name
+      runner
+      harnessSha256
+      timeoutSec
+      argv
+      steps
+    }
+    checkRuns {
+      __typename
+      ... on PatchbayCheckRunsListing {
+        unreadableRows
+        endVerified
+        runs {
+          id
+          check
+          keeper
+          task
+          runner
+          artifacts
+          startedAt
+          timeoutSec
+          status {
+            __typename
+            ... on PatchbayCheckRunRunning {
+              stopRequestedBy
+            }
+            ... on PatchbayCheckRunEnded {
+              endedAt
+              ending
+              failedSteps
+              sentence
+            }
+          }
+        }
+      }
+      ... on PatchbayCheckRunsUnavailable {
+        reason
+      }
     }
   }
 `
@@ -541,6 +593,12 @@ const patchbayDeleteKeeperGroupMutation = graphql`
   }
 `
 
+const patchbayCancelCheckRunMutation = graphql`
+  mutation PatchbayRelayCancelCheckRunMutation($runId: String!) {
+    cancelCheckRun(runId: $runId)
+  }
+`
+
 const patchbaySetKeeperGroupMutation = graphql`
   mutation PatchbayRelaySetKeeperGroupMutation($groupId: String, $keeperName: String!) {
     setKeeperGroup(groupId: $groupId, keeperName: $keeperName) {
@@ -603,6 +661,30 @@ function failClosedDecode(message: string, cause?: unknown): ApiError {
 function mapMemberStatus(raw: string): PatchbayMemberStatus {
   if (raw === 'IDLE' || raw === 'BUSY' || raw === 'STOPPED') return raw
   throw new Error(`Unknown PatchbayMemberStatus: ${raw}`)
+}
+
+function mapCheckRunCanceller(raw: string): PatchbayCheckRunCanceller {
+  if (raw === 'KEEPER' || raw === 'OPERATOR') return raw
+  throw new Error(`Unknown PatchbayCheckRunCanceller: ${raw}`)
+}
+
+function mapCheckRunEnding(raw: string): PatchbayCheckRunEnding {
+  switch (raw) {
+    case 'PASSED':
+    case 'FAILED':
+    case 'STOPPED':
+    case 'NO_VERDICT':
+    case 'TIMED_OUT':
+    case 'BOX_FAILED':
+    case 'COMMAND_UNREACHED':
+    case 'CANCELLED_BY_KEEPER':
+    case 'CANCELLED_BY_OPERATOR':
+    case 'INTERRUPTED':
+    case 'RUN_RAISED':
+      return raw
+    default:
+      throw new Error(`Unknown PatchbayCheckRunEnding: ${raw}`)
+  }
 }
 
 function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
@@ -723,6 +805,73 @@ function mapOutJack(j: { readonly jack: string; readonly produced: boolean }): P
   return { jack: j.jack, produced: j.produced }
 }
 
+function mapGroupCheck(c: PatchbayRelayGroup_group$data['checks'][number]): PatchbayGroupCheck {
+  return {
+    name: c.name,
+    runner: c.runner ?? null,
+    harnessSha256: c.harnessSha256 ?? null,
+    timeoutSec: c.timeoutSec ?? null,
+    argv: [...c.argv],
+    steps: [...c.steps],
+  }
+}
+
+type RelayCheckRuns = PatchbayRelayGroup_group$data['checkRuns']
+type RelayCheckRun = Extract<RelayCheckRuns, { readonly __typename: 'PatchbayCheckRunsListing' }>['runs'][number]
+
+function mapCheckRun(run: RelayCheckRun): PatchbayCheckRun {
+  const status = run.status
+  const common = {
+    id: run.id,
+    check: run.check,
+    keeper: run.keeper,
+    task: run.task,
+    runner: run.runner,
+    artifacts: [...run.artifacts],
+    startedAt: run.startedAt,
+    timeoutSec: run.timeoutSec,
+  }
+  switch (status.__typename) {
+    case 'PatchbayCheckRunRunning':
+      return {
+        ...common,
+        status: {
+          kind: 'running',
+          stopRequestedBy: status.stopRequestedBy == null ? null : mapCheckRunCanceller(status.stopRequestedBy),
+        },
+      }
+    case 'PatchbayCheckRunEnded':
+      return {
+        ...common,
+        status: {
+          kind: 'ended',
+          endedAt: status.endedAt,
+          ending: mapCheckRunEnding(status.ending),
+          failedSteps: [...status.failedSteps],
+          sentence: status.sentence,
+        },
+      }
+    default:
+      throw new Error(`Unknown PatchbayCheckRunStatus: ${status.__typename}`)
+  }
+}
+
+function mapCheckRuns(runs: RelayCheckRuns): PatchbayCheckRuns {
+  switch (runs.__typename) {
+    case 'PatchbayCheckRunsListing':
+      return {
+        kind: 'listing',
+        runs: runs.runs.map(mapCheckRun),
+        unreadableRows: runs.unreadableRows,
+        endVerified: runs.endVerified,
+      }
+    case 'PatchbayCheckRunsUnavailable':
+      return { kind: 'unavailable', reason: runs.reason }
+    default:
+      throw new Error(`Unknown PatchbayCheckRuns: ${runs.__typename}`)
+  }
+}
+
 function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
   const members: PatchbayGroupMember[] = g.members.map((m) => ({
     name: m.name,
@@ -737,6 +886,8 @@ function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
     requiredIdentities: [...g.requiredIdentities],
     members,
     outJacks: g.outJacks.map(mapOutJack),
+    checks: g.checks.map(mapGroupCheck),
+    checkRuns: mapCheckRuns(g.checkRuns),
   }
 }
 
@@ -1079,6 +1230,22 @@ export const defaultPatchbayTransport: PatchbayTransport = {
         return ok({ kind: 'validation_failure', reason: payload.reason })
       default:
         return err(failClosedDecode(`Unknown SetKeeperGroupResult: ${payload.__typename}`))
+    }
+  },
+
+  async cancelCheckRun(runId) {
+    const res = await commitRelayMutation<PatchbayRelayCancelCheckRunMutation>(patchbayCancelCheckRunMutation, { runId })
+    if (!res.ok) return res
+    const answer = res.value.cancelCheckRun
+    switch (answer) {
+      case 'STOP_REQUESTED':
+        return ok('stop_requested')
+      case 'ALREADY_ENDED':
+        return ok('already_ended')
+      case 'UNKNOWN_RUN':
+        return ok('unknown_run')
+      default:
+        return err(failClosedDecode(`Unknown CheckRunCancel: ${answer}`))
     }
   },
 

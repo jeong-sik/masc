@@ -229,6 +229,8 @@ export function buildPresetPreviewGroups(
       members: [],
       requiredIdentities: spec === undefined ? [] : [...spec.requiredIdentities],
       outJacks: [],
+      checks: [],
+      checkRuns: null,
     }
   })
   return { groups, roleByGroupId, previewOnlyGroupIds }

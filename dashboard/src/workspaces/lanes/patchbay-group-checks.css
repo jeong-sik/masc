@@ -1,0 +1,68 @@
+/* A group's checks on its rack card, under its members. A definition and a run each read as one line;
+   a narrow card wraps a line's fields rather than cutting them. Wrapped fields sit closer to their own
+   line than to the next one, so a run's status is not read as the status of the run below it. */
+.pb-group-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pb-hairline);
+  font-size: 12px;
+  color: var(--pb-ink);
+}
+
+.pb-group-check-list,
+.pb-group-check-runs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pb-group-check,
+.pb-group-check-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+.pb-group-check-name,
+.pb-group-check-run-check {
+  font-weight: 600;
+}
+
+.pb-group-check-field,
+.pb-group-check-steps,
+.pb-group-check-run-who,
+.pb-group-check-run-at,
+.pb-group-checks-note {
+  color: var(--pb-muted);
+}
+
+.pb-group-check-run-at {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-group-checks-note {
+  margin: 0;
+}
+
+.pb-group-check-note {
+  flex-basis: 100%;
+}
+
+[data-tone="ok"].pb-group-check-run-status { color: var(--pb-green); }
+[data-tone="info"].pb-group-check-run-status { color: var(--pb-blue); }
+[data-tone="warn"].pb-group-check-run-status,
+[data-tone="warn"].pb-group-check-field,
+[data-tone="warn"].pb-group-check-note { color: var(--pb-ochre); }
+[data-tone="err"].pb-group-check-run-status,
+[data-tone="err"].pb-group-check-run-request { color: var(--pb-orange); }
+[data-tone="muted"].pb-group-check-run-status { color: var(--pb-muted); }
+
+.pb-group-check-run-request {
+  color: var(--pb-muted);
+}

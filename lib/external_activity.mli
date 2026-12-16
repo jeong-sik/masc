@@ -45,6 +45,9 @@ type chat_source = External_activity_chat_source.t =
   | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
   | Tool_call of { execution_id : string }
 
+val origin : channel -> string * string option
+(** The [service] and [tenant_id] a row of this channel is stored with. *)
+
 val keeper : string -> owner option
 (** Freeze the active private owner before an asynchronous effect. Missing or
     uncertain principals are omitted, never promoted to installation access. *)
@@ -89,6 +92,12 @@ val page :
 (** Newest first. Callers supply only currently authorized scopes. A cursor
     from a different workspace or a revoked scope cannot select a page.
     Reading a workspace with no traffic does not create the database. *)
+
+val chat_sources :
+  base_path:string -> string list -> ((string * chat_source) list, error) result
+(** The sources kept for these activity ids. The ids must come from a page the
+    reader was allowed to see; this read checks no scope of its own. A row
+    without a source, and a store without the table, have no entry. *)
 
 val latest : base_path:string -> readers:owner list -> (Yojson.Safe.t, error) result
 (** Last receipt for each (service, kind, state) across the authorized

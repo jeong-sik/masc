@@ -659,26 +659,55 @@ let record_with_clock ~now ~base_path item =
   | Error detail -> `Error detail
 ;;
 
+(* Two facts the timeline needs later and only this moment has. They sit in
+   the item's metadata, so its routing identity and text stay as received. *)
+let activity_team_key = "activity_slack_team_id"
+let activity_masked_key = "activity_masked_text"
+
+let activity_channel item =
+  match item.conversation.surface with
+  | Discord { guild_id; _ } -> Some (External_activity.Discord { guild_id })
+  | Slack { team_id; _ } ->
+      let team_id = match List.assoc_opt activity_team_key item.metadata with
+        | Some _ as observed -> observed
+        | None -> team_id in
+      Some (External_activity.Slack { team_id })
+  | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> None
+
+let activity_text item =
+  List.assoc_opt activity_masked_key item.metadata
+  |> Option.value ~default:item.content_preview
+
+let with_activity_facts ?slack_activity_team_id ~base_path item =
+  let team = match item.conversation.surface, slack_activity_team_id with
+    | Slack { team_id; _ }, Some observed when team_id <> Some observed -> [activity_team_key, observed]
+    | (Slack _ | Discord _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _), (Some _ | None) -> [] in
+  let masked =
+    let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:item.keeper_name in
+    let text = Keeper_secret_redaction.redact_text redaction item.content_preview in
+    if String.equal text item.content_preview then [] else [activity_masked_key, text] in
+  { item with metadata = item.metadata @ team @ masked }
+
 let record ?slack_activity_team_id ~base_path item =
-  let surface = item.conversation.surface in
-  let capture channel =
-    External_activity_capture.chat ~base_path ~keeper:item.keeper_name
-      ?room:(External_activity_capture.room surface) ~key:item.event_id
-      ~source:(External_activity.Attention { event_id = item.event_id }) channel in
-  let notify = match surface with
-    | Discord { guild_id; _ } -> capture (Discord { guild_id })
-    | Slack { team_id; _ } ->
-        let team_id = match slack_activity_team_id with
-          | Some _ as observed -> observed
-          | None -> team_id in
-        capture (Slack { team_id })
-    | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> ignore in
-  let result = record_with_clock ~now:Time_compat.now ~base_path item in
-  (match result with
-   | `Recorded ->
-       notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
-   | `Duplicate _ | `Error _ -> ());
-  result
+  match with_activity_facts ?slack_activity_team_id ~base_path item with
+  | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
+  (* Without the masked text the item would read as holding no secret, so it
+     is refused like any other failed write. *)
+  | exception exception_ -> `Error (Printexc.to_string exception_)
+  | item ->
+    let capture channel =
+      External_activity_capture.chat ~base_path ~keeper:item.keeper_name
+        ?room:(External_activity_capture.room item.conversation.surface) ~key:item.event_id
+        ~source:(External_activity.Attention { event_id = item.event_id }) channel in
+    let notify = match activity_channel item with
+      | Some channel -> capture channel
+      | None -> ignore in
+    let result = record_with_clock ~now:Time_compat.now ~base_path item in
+    (match result with
+     | `Recorded ->
+         notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+     | `Duplicate _ | `Error _ -> ());
+    result
 ;;
 
 module For_testing = struct

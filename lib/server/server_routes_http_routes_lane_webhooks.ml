@@ -120,6 +120,7 @@ let activity scope kind state _actor request reqd =
                | Visibility webhooks -> A.page_with_visibility ~webhooks ~base_path ~readers ~before
                | From_receipt id -> A.from_receipt ~id ~base_path ~readers ~before)
               |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
+              |> Result.map (External_activity_message.enrich_page ~base_path)
           | Latest_traffic -> A.latest ~base_path ~readers
           | Tool_decisions -> A.settlements ~base_path ~readers ~before in
         match page with

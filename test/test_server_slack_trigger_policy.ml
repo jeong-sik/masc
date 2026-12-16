@@ -1540,9 +1540,13 @@ let check_activity_team ~base_path ~keeper ~team_id =
   | Error _ -> fail "could not read Slack activity"
   | Ok page ->
       let open Yojson.Safe.Util in
-      match page |> member "entries" |> to_list with
+      match External_activity_message.enrich_page ~base_path page |> member "entries" |> to_list with
       | [row] ->
           check string "the event's workspace is visible" team_id (row |> member "tenant_id" |> to_string);
+          let message = member "message" row in
+          check (pair string string) "the row shows its own message whatever workspace the gateway knew"
+            ("operator", "오늘 일정 알려줘")
+            (message |> member "author" |> to_string, message |> member "text" |> to_string);
           check bool "no DM or channel address in activity" true
             (member "channel_id" row = `Null && member "label" row = `Null)
       | _ -> fail "expected a single Slack receipt"

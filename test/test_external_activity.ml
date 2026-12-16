@@ -559,6 +559,118 @@ let chat_sources () =
   ignore (values "DELETE FROM activity WHERE id IN (SELECT activity_id FROM chat_sources WHERE kind='tool_call')");
   check int "a source goes with its row" 2 (List.length (sources ()))
 
+let same_event_in_two_workspaces () =
+  Eio_main.run @@ fun _ ->
+  let module Attention = Keeper_external_attention in
+  let base_path = Filename.temp_dir "activity-places-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
+  let event_id = Attention.event_id_of_dedupe_key "slack:slack:channel:C:1.0" in
+  let record id team content_preview =
+    let item : Attention.item =
+      { event_id = id; dedupe_key = id; keeper_name = "studio";
+        conversation = { conversation_id = "slack:channel:C"; surface = Surface_ref.Slack {
+          team_id = Some team; channel_id = "C"; channel_name = Some "team"; thread_ts = None } };
+        external_message = None; source_label = "slack";
+        actor = { actor_id = Some "U"; display_name = None;
+                  authority = Keeper_chat_store.External; account = None };
+        urgency = Mention; content_preview; content_ref = None; received_at = 1.; metadata = [] } in
+    match Attention.For_testing.record_with_clock ~now:(fun () -> 1.) ~base_path item with
+    | `Recorded -> ()
+    | `Duplicate _ | `Error _ -> fail "expected a new attention record" in
+  record event_id "A" "first";
+  record "other" "A" (String.make (Attention.dedup_window_bytes + 1) 'x');
+  record event_id "B" "second";
+  List.iteri (fun index team_id ->
+    A.observe ~base_path ~owner:keeper ~key:event_id ~at:(float_of_int (index + 1))
+      ~source:(A.Attention { event_id }) (chat ~team_id Message)) ["A"; "B"; "C"];
+  let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
+  let open Yojson.Safe.Util in
+  check (list (pair string (option string))) "resolve each workspace against its own original"
+    ["withheld", None; "shown", Some "second"; "shown", Some "first"]
+    (List.map (fun entry ->
+       let message = member "message" entry in
+       field "status" message, member "text" message |> to_string_option) (entries page))
+
+let chat_messages () =
+  Eio_main.run @@ fun _ ->
+  let module Attention = Keeper_external_attention in
+  let base_path = Filename.temp_dir "external-activity-message-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let directory = Common.masc_dir_from_base_path ~base_path in
+  Unix.mkdir directory 0o700;
+  Unix.putenv Env_config_core.secret_dir_env_key "";
+  let secrets = List.fold_left Filename.concat directory ["secrets"; "studio"; "env"] in
+  Fs_compat.mkdir_p secrets;
+  let secret name value =
+    Out_channel.with_open_bin (Filename.concat secrets name) (fun file -> output_string file value) in
+  secret "SERVICE_KEY" "studio.private!";
+  let record id content =
+    let item : Attention.item =
+      { event_id = id; dedupe_key = id; keeper_name = "studio";
+        conversation = { conversation_id = "C"; surface = Surface_ref.Discord {
+          guild_id = Some "G"; channel_id = "C"; channel_name = Some "general";
+          parent_channel_id = None; thread_id = None } };
+        external_message = None; source_label = "discord";
+        actor = { actor_id = Some "U"; display_name = Some "Mina";
+                  authority = Keeper_chat_store.External; account = None };
+        urgency = Direct_message; content_preview = content; content_ref = None;
+        received_at = 1.; metadata = [] } in
+    match Attention.record ~base_path item with
+    | `Recorded -> ()
+    | `Duplicate _ | `Error _ -> fail "attention item not recorded" in
+  let add ?(guild = "G") ?source key at =
+    A.observe ~base_path ~owner:keeper ~key ~at
+      ?source:(Option.map (fun event_id -> A.Attention { event_id }) source)
+      (A.Chat { channel = Discord { guild_id = Some guild }; room = Some "general"; interaction = Message }) in
+  record "long" (String.concat "" (List.init 200 (fun _ -> "가")));
+  record "secret" "  the key is studio.private!  ";
+  record "attachment" "";
+  record "later" "and later.private!";
+  secret "LATER_KEY" "later.private!";
+  add "before sources" 1.;
+  add ~source:"long" "long" 2.;
+  add ~source:"secret" "secret" 3.;
+  add ~source:"attachment" "attachment" 4.;
+  add ~source:"deleted" "deleted" 5.;
+  add ~guild:"elsewhere" ~source:"long" "long" 6.;
+  add ~source:"later" "later" 7.;
+  let page = read ~base_path ~readers:[keeper] None in
+  let enrich () = External_activity_message.enrich_page ~base_path page in
+  let shown text truncated =
+    Some (`Assoc ["status", `String "shown"; "author", `String "Mina"; "author_id", `String "U";
+                  "text", `String text; "truncated", `Bool truncated]) in
+  let status value = Some (`Assoc ["status", `String value]) in
+  let messages page = List.map (fun entry -> List.assoc_opt "message" (Yojson.Safe.Util.to_assoc entry)) (entries page) in
+  let expected = [
+    shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false; shown "the key is [REDACTED]" false;
+    shown (String.concat "" (List.init 160 (fun _ -> "가"))) true; None ] in
+  check bool "each row says what its own record says" true (messages (enrich ()) = expected);
+  let without_messages = function
+    | `Assoc fields -> `Assoc (List.map (function
+        | "entries", `List rows -> "entries", `List (List.map (fun row ->
+            `Assoc (List.remove_assoc "message" (Yojson.Safe.Util.to_assoc row))) rows)
+        | pair -> pair) fields)
+    | json -> json in
+  check bool "rows, order and cursor are unchanged" true (without_messages (enrich ()) = page);
+  check int "another owner of the same name has no row to read from" 0
+    (List.length (entries (External_activity_message.enrich_page ~base_path
+       (read ~base_path ~readers:[other] None))));
+  Sys.remove (Filename.concat secrets "SERVICE_KEY");
+  check bool "a secret taken away later stays masked" true (messages (enrich ()) = expected);
+  (* A record that cannot be read now leaves the page as it was, and the next
+     read tries again. *)
+  let log = Attention.attention_path ~base_path ~keeper_name:"studio" in
+  let kept = In_channel.with_open_bin log In_channel.input_all in
+  let rewrite text = Out_channel.with_open_bin log (fun file -> output_string file text) in
+  rewrite (kept ^ "not json\n");
+  check bool "an unreadable record leaves the page alone" true (enrich () = page);
+  rewrite kept;
+  check bool "and is read again" true (messages (enrich ()) = expected);
+  Sys.remove log;
+  check bool "a deleted record takes its text with it" true
+    (messages (enrich ()) = List.map (Option.map (fun _ -> `Assoc ["status", `String "missing"])) expected)
+
 let () =
   run "external activity" [
     "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
@@ -577,4 +689,6 @@ let () =
                  test_case "overlapping time windows" `Quick interleaved;
                  test_case "private cursor" `Quick continuation;
                  test_case "webhook diagnostics and v0 migration" `Quick webhook_diagnostics_and_v0_migration;
-                 test_case "chat sources beside format 3" `Quick chat_sources]]
+                 test_case "chat sources beside format 3" `Quick chat_sources;
+                 test_case "chat messages from their record" `Quick chat_messages;
+                 test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces]]

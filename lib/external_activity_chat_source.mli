@@ -21,3 +21,9 @@ val insert : string
 
 val bindings : event_key:string -> t -> Sqlite3.Data.t list
 (** The values for {!insert}, ending with the new activity row's key. *)
+
+val select : int -> string
+(** Reads the sources of that many activity ids, with the id in column 0. *)
+
+val of_row : Sqlite3.stmt -> t option
+(** The source in a {!select} row. [None] for a row {!ddl} does not admit. *)

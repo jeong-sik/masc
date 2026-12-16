@@ -44,3 +44,21 @@ let bindings ~event_key source =
         [text "reply_span"; null; text operation_id; int first_seq; int last_seq; null]
     | Tool_call { execution_id } -> [text "tool_call"; null; null; null; null; text execution_id] in
   columns @ [text event_key]
+
+let select count =
+  "SELECT activity_id,kind,event_id,operation_id,first_seq,last_seq,execution_id FROM chat_sources WHERE activity_id IN ("
+  ^ String.concat "," (List.init count (fun _ -> "?")) ^ ")"
+
+let of_row st =
+  let text i = match Sqlite3.column st i with
+    | Sqlite3.Data.TEXT value -> Some value
+    | NONE | NULL | INT _ | FLOAT _ | BLOB _ -> None in
+  let int i = match Sqlite3.column st i with
+    | Sqlite3.Data.INT value -> Some (Int64.to_int value)
+    | NONE | NULL | TEXT _ | FLOAT _ | BLOB _ -> None in
+  match text 1, text 2, text 3, int 4, int 5, text 6 with
+  | Some "attention", Some event_id, None, None, None, None -> Some (Attention { event_id })
+  | Some "reply_span", None, Some operation_id, Some first_seq, Some last_seq, None ->
+      Some (Reply_span { operation_id; first_seq; last_seq })
+  | Some "tool_call", None, None, None, None, Some execution_id -> Some (Tool_call { execution_id })
+  | _ -> None

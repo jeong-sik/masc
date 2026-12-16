@@ -1556,7 +1556,9 @@ before writing. Restarting retains a commission. A reassignment or the start
 of the programme ends it. To cancel this occurrence the team can withdraw
 the brief, even before the first draft while a commission is active.
 After a missed notification or a provider change, the assigned editor can
-open `radio_status` and run `channel.next_show.my_music_assignment.suggested_call`.
+open the full `radio_status` and run the `suggested_call` on a `my_music_assignments` entry.
+This list covers every channel. A matching slot in the selected channel also
+shows the entry under `channel.next_show.my_music_assignment`.
 This opens the current brief and leaves the delivery receipt intact.
 The state is `assigned` until a working save, then `working` until filing.
 The suggestion disappears on submission, withdrawal or loss of the route.

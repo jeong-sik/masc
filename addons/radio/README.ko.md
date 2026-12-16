@@ -431,7 +431,8 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 
 **알림을 놓쳤거나 담당 모델이 바뀌었다면** 다음 두 단계로 이어갑니다.
 
-1. 담당자가 `radio_status(channel=…)`에서 `channel.next_show.my_music_assignment`를 확인합니다.
+1. 담당자가 `radio_status()`의 `my_music_assignments`에서 채널별 미완료 취재를 확인합니다.
+   선택한 채널의 바로 다음 회차라면 `channel.next_show.my_music_assignment`에서도 열 수 있습니다.
    `assigned`는 취재할 차례이고 `working`은 중간 자료를 남긴 상태입니다.
 2. `suggested_call`을 실행해 최신 기획을 엽니다. 저장된 원고와 출처를 이어 쓰세요.
    이 조회는 같은 의뢰를 다시 보내지 않습니다. 제출이나 취소를 마치면 안내가 사라집니다.

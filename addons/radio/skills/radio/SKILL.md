@@ -11,7 +11,7 @@ description: Present, join or cover a radio show, review scripts or prepare news
 `names`에 이번 일에 필요한 이름을 함께 넣어 한 번에 불러옵니다.
 검수 요청은 알림의 `webhook_event_id`로 `radio_scripts`를 열고, 패널은 `radio_inbox`에서 질문을 확인합니다.
 
-- 취재 담당자가 다시 접속했다면 `radio_status`의 `channel.next_show.my_music_assignment`를 봅니다.
+- 취재 담당자가 다시 접속했다면 `radio_status()`의 `my_music_assignments`에서 채널과 방송 시각을 확인합니다.
   `suggested_call`로 `radio_newsroom`의 최신 기획을 열고 내 배정을 확인하세요.
   `working`이면 저장해 둔 출처부터 읽습니다. 차트와 음악지의 원문을 직접 확인하고 다른 수록곡도 찾아보세요.
 - 진행자는 여유가 날 때 `my_active_shift.previous_report`로 실제 문답을 읽습니다.

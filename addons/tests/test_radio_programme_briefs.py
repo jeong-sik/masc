@@ -81,6 +81,29 @@ class PreparationTests(NewsDeskCase):
         self.store.set_mode(PlaybackMode.REHEARSAL)
         self.assertIsNone(await resume("news-ed"))
 
+    async def test_an_editor_can_find_work_on_other_channels_from_an_unscoped_status(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed"}
+        self.station.write_text(self.schedule.replace('title = "Lounge Hour"',
+                                                     'title = "Lounge Hour"\nmusic_editor = "news-cal"'))
+        self.cfg.reload_strict()
+        self.air.briefs.request_music()
+
+        async def unscoped(actor, **args):
+            return (await self.call(actor, "radio_status", args))["structuredContent"]
+
+        first = await unscoped("news-cal")
+        self.assertEqual(first["channel"]["id"], "main")
+        self.assertNotIn("my_music_assignment", first["channel"]["next_show"])
+        work, = first["my_music_assignments"]
+        self.assertEqual(work["suggested_call"]["channel"], "lounge")
+        self.assertEqual(work, (await self.status("news-cal", channel="lounge"))["next_show"]["my_music_assignment"])
+        self.assertEqual(work["suggested_call"]["slot_start"], self.slot["slot_start"])
+        for actor in ("guest-c", "news-ed", "host-b"):
+            self.assertNotIn("my_music_assignment", str(await unscoped(actor)))
+        self.assertNotIn("my_music_assignment", str(await unscoped("news-cal", discussion=True)))
+        self.assertEqual(len(self.music_calls()), 1)
+
     async def test_next_show_commissions_one_private_desk_without_overwriting_existing_work(self):
         self.clock.advance(-1200)
         original = await self.write((await self.read())["brief_revision"])
@@ -341,6 +364,13 @@ class PreparationTests(NewsDeskCase):
         tomorrow = self.slot["slot_start"] + 86400
         next_call, = [row for row in self.music_calls() if not row["terminal_error"]]
         self.assertEqual(json.loads(next_call["payload_json"])["slot_start"], tomorrow)
+        snapshot = (await self.call("news-cal", "radio_status", {}))["structuredContent"]
+        self.assertNotIn("my_music_assignment", snapshot["channel"]["next_show"])
+        task, = snapshot["my_music_assignments"]
+        call = dict(task["suggested_call"])
+        self.assertEqual(call["slot_start"], tomorrow)
+        reopened = await self.call("news-cal", call.pop("tool"), call)
+        self.assertEqual(reopened["structuredContent"]["music_editor"], "news-cal")
         self.clock.advance(4)
         self.air.briefs.request_music()
         self.assertEqual(len(self.music_calls()), 2)

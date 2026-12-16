@@ -4817,6 +4817,7 @@ class AirEngine:
         backchannel: dict | None = None,
         share_for_review: bool = False,
         submit_for_review: bool = False,
+        self_review: dict | None = None,
         approval: Approval | None = None,
         revalidate_invitation: Callable[[], None] | None = None,
         now: float | None = None,
@@ -4847,6 +4848,8 @@ class AirEngine:
             raise ValueError("The question is not on air or its reply window has closed")
         if submit_for_review and (decision != ReplyDecision.ACCEPT or not ask["reply_review_id"]):
             raise ValueError("Submit for review only when accepting a prepared question that requires it")
+        if self_review is not None and (not submit_for_review or actor != ask["guest"] or approval is not None):
+            raise ValueError("Only the guest submitting an answer for review can add a self_review")
         if share_for_review and (decision != ReplyDecision.ACCEPT or actor != ask["guest"]):
             raise ValueError("Only the invited guest may share an accepted reply for review")
         if decision == ReplyDecision.DECLINE:
@@ -4936,7 +4939,7 @@ class AirEngine:
                         revalidate_invitation()
                     draft = self.scripts.submit_reply(
                         ask, words, ts, callout_guest=clean_callout, backchannel=backchannel,
-                        share_for_review=share_for_review, sources=sources,
+                        share_for_review=share_for_review, sources=sources, self_review=self_review,
                     )
                 if mark_effect is not None:
                     mark_effect()

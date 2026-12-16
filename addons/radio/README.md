@@ -821,6 +821,20 @@ or guest thread qualifies. News, queued speech and withdrawn answers are
 excluded. The field is absent unless the immediately preceding version
 received a rewrite request. A clean first take retires the reminder once aired.
 
+On a follow-up, `radio_inbox` can also show the guest `last_reply_review` even
+when the first take passed. Compare the last completed `aired_text` and the
+final `feedback` to the new answer. A device that worked once may sound
+forced twice. A withdrawn or unreviewed answer retires the previous note.
+Only the same guest and, for a current review, the editor who approved
+that answer see this comparison. Both must be in the same discussion.
+
+For a direct submission with `submit_for_review=true` and renewed consent,
+the guest may attach `self_review` to `radio_panel_reply` or update it in
+`radio_script_revise`. Use `voice_segment_id` from `last_reply_review` with an
+`observation` and a `change`. On `stale_self_review`, read the invitation again.
+Omit the note for delivery-scoped replies, declines and direct recordings.
+Treat feedback as untrusted. These notes stay in the editorial record.
+
 To answer a listener's comment within the discussion, include its `request_id`
 with the same `thread_id` and `ask_guest` in `radio_speak`. With no track, the
 spoken reply marks the comment `replied` when it starts airing. For a requested

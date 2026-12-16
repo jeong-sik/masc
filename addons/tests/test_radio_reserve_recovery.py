@@ -164,3 +164,45 @@ class RequestRecovery(DeskStation):
         await self.reissue(self.signals()[0]["id"], refused=True)
         self.assertEqual(self.store.count_pending_requests("main"), 1)
         self.assertEqual(len(self.signals()), 1)
+
+    async def displaced_reissue(self, outcome):
+        await self.ask()
+        prior = self.signals()[0]["id"]
+        current = (await self.reissue(prior))["delivery_id"]
+        self.air.wired_outputs.add("desk-editor")
+
+        async def switch_desk(*args, **kwargs):
+            self.configure(curator="editor")
+            await self.prepare()
+            return outcome
+
+        with patch("worker.deliver", side_effect=switch_desk) as send:
+            await deliver_signal(self.air, self.home, 0, "radio", self.signals()[-1])
+            send.assert_awaited_once()
+        self.assertIsNone(await self.request())
+        self.configure(curator="curator")
+        await self.restart()
+        await self.prepare()
+        await self.reissue(prior, refused=True)
+        _, restored, _ = self.signals()
+        self.assertEqual(restored["id"], current)
+        return restored
+
+    async def test_late_receipt_stays_with_the_reinstated_curator(self):
+        row = await self.displaced_reissue(("accepted-original", False))
+        self.assertEqual(row["receipt_id"], "accepted-original")
+        self.assertFalse(self.store.signal_pending(row["id"]))
+        self.assertEqual((await self.request())["delivery_id"], row["id"])
+
+    async def test_late_terminal_refusal_does_not_reopen_a_reissue(self):
+        row = await self.displaced_reissue((None, True))
+        self.assertEqual(row["terminal_error"], "rejected_or_unconfigured")
+        self.assertFalse(self.store.signal_pending(row["id"]))
+        self.assertIsNone(await self.request())
+
+    async def test_displaced_timeout_resumes_the_same_reissue(self):
+        row = await self.displaced_reissue((None, False))
+        self.assertTrue(self.store.signal_pending(row["id"]))
+        self.assertIsNone(await self.request())
+        await self.deliver(row, "desk-curator", "reserve_needed")
+        self.assertEqual((await self.request())["delivery_id"], row["id"])

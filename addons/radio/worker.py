@@ -93,6 +93,7 @@ from search import AutomaticFiles, ComparisonPool, TrackSearcher, _probe_duratio
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
+from reserve_desk import offer_music
 from reserve_music import reserve_loop
 from station_breaks import load_breaks
 from traffic import traffic_loop
@@ -125,6 +126,9 @@ SPEECH_PROFILE = closed({
     "dialect": {**STR, "maxLength": 80}, "direction": {**STR, "maxLength": 480},
     "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
 })
+NEWSROOM_ACTIONS = (
+    "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", "offer_music", *BRIEF_ACTIONS,
+)
 DELIVERY = {"type": "string", "enum": list(Delivery)}
 ALLOW_STATION_MUSIC = {
     **BOOL, "description": (
@@ -321,7 +325,8 @@ TOOL_SPECS = {
         "pending_request_count includes older mail awaiting a reply. next_break.request_holds_fill means a "
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
         "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
-        "minimum duration and source checks. Actual airtime still depends on the next break. "
+        "minimum duration and source checks. On reserve_needed or reserve_offer read its private curation "
+        "edition and offer. Only a presenter can introduce an offer, by scripted delivery for independent review. "
         "Check next_break audio readiness, next_cue_at and an optional "
         "panel_song_intro for a presenter moving from an answered question to a song, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
@@ -516,6 +521,9 @@ TOOL_SPECS = {
         "Newsroom desk tool: submit editorial bulletins, promo spots, topic pitches, or schedule notes; "
         "list pending items, approve, air or dismiss an item. Airing requires consent=true. "
         "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review. "
+        "On reserve_needed the assigned curator may use offer_music with channel, edition from "
+        "radio_status.channel.music_reserve.curation, track_id from radio_search and body (one private line "
+        "on why it fits). No booking or speech. Check recent airplay, automatic sources and min_seconds first. "
         "Newsroom members can read calendar with channel and month (YYYY-MM) for dated station material. "
         "For private working copy, assigned presenters and editors read brief with channel and slot_start "
         "(show.start in Unix seconds). Send the returned brief_revision with prepare and body or withdraw_brief. "
@@ -535,8 +543,8 @@ TOOL_SPECS = {
         "verified_source=true and an optional recommend_from / recommend_until window in Unix seconds. "
         "Wire leads require checking the source, verified_source=true and original spoken_text.",
         closed({
-            "action": {"type": "string", "enum": ["submit", "list", "calendar", "headlines", "leads",
-                                                 "read_source", "resolve", *BRIEF_ACTIONS]},
+            "action": {"type": "string", "enum": list(NEWSROOM_ACTIONS)},
+            "track_id": STR,
             "slot_start": {"type": "integer", "minimum": 0},
             "brief_revision": {**STR, "maxLength": 64},
             "years_ago": {"type": "integer", "minimum": 1},
@@ -1473,7 +1481,7 @@ class RadioWorker:
             },
         }
         if controls_queue or st.is_newsroom(actor):
-            if reserve := self.air.reserve.status(self.air, ch, now):
+            if reserve := self.air.reserve.status(self.air, ch, now, actor=actor, include_desk=True):
                 status["channel"]["music_reserve"] = reserve
         if actor and actor == active_host and (
             recent := self.air.scripts.recent_host_lines(ch, actor, now, for_author=True)
@@ -2133,9 +2141,11 @@ class RadioWorker:
         }
 
     async def _handle_newsroom(self, actor: str | None, args: dict, mark_effect) -> dict:
-        action = require_enum(args["action"], "action", {
-            "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", *BRIEF_ACTIONS,
-        })
+        action = require_enum(args["action"], "action", NEWSROOM_ACTIONS)
+        if action == "offer_music":
+            return offer_music(self.air, actor, args, mark_effect)
+        if "track_id" in args:
+            raise Refusal("invalid_fields", "Only offer_music accepts track_id")
         if action in BRIEF_ACTIONS:
             return await self.briefs.handle(actor, args, mark_effect)
         if {"slot_start", "brief_revision", "story_after_songs", "years_ago", "music_sources", "excerpt"}.intersection(args):

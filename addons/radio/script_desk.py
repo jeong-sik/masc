@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlsplit
 
 import airplay
+import reserve_desk
 from inputs import Refusal, fields
 from models import (
     AIR_TICK_SECONDS, AskState, Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
@@ -78,6 +79,8 @@ def _submitted_copy(version: dict) -> dict:
     submitted.pop("repeat_of_ask_id", None)
     # A retry with a different private observation must not queue another take.
     submitted.pop("self_review", None)
+    # Attribution can change without changing what the author submitted.
+    submitted.pop("music_offer", None)
     # Older versions omitted false. Normalize only for retry comparison.
     submitted.setdefault("allow_station_music", False)
     return submitted
@@ -88,6 +91,7 @@ def _without_track(copy: dict) -> dict:
     # previous version. The thread and any invitation still belong to the host.
     story = {**copy, "track_id": None, "recording": None, "listen_for": None}
     story.pop("break_note", None)
+    story.pop("music_offer", None)
     story.pop("allow_station_music", None)
     return story
 
@@ -1113,6 +1117,18 @@ class ScriptDesk:
             (script_id, revision, json.dumps(copy, ensure_ascii=False), now, turn["id"] if turn else None),
         )
 
+    def _music_origin(self, row, copy, now):
+        if not (song := copy.get("recording")):
+            return None
+        ch = self.air.config.station.channel(row["channel"])
+        return reserve_desk.origin(self.air, ch, row["author"], song, now, prior=copy.get("music_offer"))
+
+    def _reviewed_origin(self, row, copy, actor, now):
+        origin = self._music_origin(row, copy, now)
+        if origin and any(p["curator"] == actor for p in origin["proposals"]):
+            raise ValueError("A curator cannot review their own selection")
+        return origin
+
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
@@ -1174,8 +1190,11 @@ class ScriptDesk:
                     cue = None
                 copy.pop("allow_station_music", None)
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
+                copy.pop("music_offer", None)
             elif replacement_track_id is not None:
                 raise ValueError("Only an editorial reselect decision can change the song")
+            if proposal := self._music_origin(row, copy, now):
+                copy["music_offer"] = proposal
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
             if break_note is not None and not copy["track_id"]:
@@ -1406,6 +1425,11 @@ class ScriptDesk:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
+        if "music_offer" in copy:
+            if not self.air.reserve._playable(self.air, [copy["track_id"]]):
+                return "recording_changed"
+            if pending and not self._fits_offer(copy, now, None):
+                return "intro_too_late"
         if pending and copy["track_id"] and self.played_recently(row["channel"], copy["track_id"], now):
             return self._repeat_reason()
         if pending and copy.get("previous_segment_id"):
@@ -1432,6 +1456,14 @@ class ScriptDesk:
         finish = now + voice["duration"]
         return deadline is None or (finish + AIR_TICK_SECONDS < deadline
                                     and finish + requested_seconds <= deadline)
+
+    @staticmethod
+    def _fits_offer(copy: dict, start: float, intro: float | None) -> bool:
+        # At the second cut the introduction has aired. Even a late tick
+        # must leave room for the entire recording before the original end.
+        if intro is not None:
+            start += intro + AIR_TICK_SECONDS
+        return start + copy["recording"]["seconds"] <= copy["music_offer"]["deadline"]
 
     def needs_previous_song(self, segment_id: str) -> bool:
         """Only a reviewed back announcement must immediately follow the last song."""
@@ -1466,13 +1498,20 @@ class ScriptDesk:
         request = json.loads(row["copy_json"]).get("request_id")
         return bool(request and self._request_pending(request))
 
-    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False) -> str | None:
+    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False,
+                      projected_segment: str | None = None) -> str | None:
         """Validate the pending pair without resolving the air queue recursively."""
         if row["state"] != State.QUEUED:
             return "withdrawn"
         copy = json.loads(row["copy_json"])
         if reason := self._stale_reason(row, copy, now):
             return reason
+        if "music_offer" in copy:
+            # A projection of the song itself has already charged the introduction.
+            intro = (row["duration"] if row["started_at"] is None
+                     and projected_segment != row["track_segment_id"] else None)
+            if not self._fits_offer(copy, start_at, intro):
+                return "intro_too_late"
         if row["started_at"] is not None:
             return None
         if row["voice_status"] != SegmentStatus.QUEUED:
@@ -1511,6 +1550,7 @@ class ScriptDesk:
         row = self._queued(segment_id)
         return row is None or self._queue_reason(
             row, now, start_at=now if start_at is None else start_at,
+            projected_segment=segment_id if start_at is not None else None,
         ) is None
 
     def _cancel_pair(self, row, reason: str, now: float):
@@ -1652,6 +1692,7 @@ class ScriptDesk:
             if (not self._independent(actor, row["author"], source)
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
+            self._reviewed_origin(row, submitted, actor, now)
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
@@ -1696,6 +1737,7 @@ class ScriptDesk:
         copy.pop("self_review", None)
         copy.pop("excerpt_id", None)  # Verified separately. Never passed to the speech engine.
         copy.pop("panel_report", None)  # Kept with this revision for the invited panel.
+        copy.pop("music_offer", None)
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
@@ -1738,11 +1780,17 @@ class ScriptDesk:
         if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
                 or approval.reviewer == row["author"]):
             raise ValueError("The programme, recording or approved copy changed")
+        row["music_offer"] = self._reviewed_origin(row, json.loads(row["copy_json"]), approval.reviewer, now)
         return row
 
     def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
         row = self.check_approval(approval, now, admitted_voice=voice["id"])
         copy = json.loads(row["copy_json"])
+        # A newly declared recording link during synthesis belongs to the
+        # approval, including both later cuts. Keep the spoken copy unchanged.
+        if row["music_offer"] != copy.get("music_offer"):
+            copy["music_offer"] = row["music_offer"]
+            row["copy_json"] = json.dumps(copy, ensure_ascii=False)
         # The station can enable review while the presenter is recording.
         self._check_panel_feedback(copy, approval.feedback)
         if (voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
@@ -1751,14 +1799,18 @@ class ScriptDesk:
             raise ValueError("The programme, recording or approved copy changed")
         if "newsroom" in copy and not self._news_item(copy["newsroom"], row["script_id"]):
             raise ValueError("This newsroom item is already closed")
+        if "music_offer" in copy and not self._fits_offer(
+                copy, self._next_start(row["channel"], now), voice["duration"]):
+            raise ValueError("The introduction and offered recording cannot finish before handover")
         if (track or copy.get("ask_guest")) and not self._fits_intro(row, voice, now):
             raise ValueError("There is no room for the introduction and handoff in this programme.")
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         self.db.execute(
-            """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?
+            """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?, copy_json=?
                WHERE script_id=? AND revision=?""",
-            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, approval.script_id, approval.revision),
+            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, row["copy_json"],
+             approval.script_id, approval.revision),
         )
         self.db.execute(
             "UPDATE radio_scripts SET state=?, voice_segment_id=?, track_segment_id=? WHERE script_id=?",

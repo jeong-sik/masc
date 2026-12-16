@@ -1310,6 +1310,35 @@ reservations and station masters), minimum duration and playback sources
 in that order. The resulting `available` count precedes the separate check
 that the song and its new introduction fit the next opening.
 
+To invite a music curator when the supply runs out, optionally add
+`"curator": "music-editor"` to this file. Use the handle of a member of
+`participants.newsroom`. Wire dedicated desk and mic outputs and the usual
+`script_review` and script return outputs. The reviewer must be independent
+of both the curator and the presenter. This is off by default. Removing
+`curator` withdraws outstanding cues and leaves the ordinary reserve enabled.
+
+An empty reserve can signal `reserve_needed` during the current song, without
+waiting for a run of announcements. Repeated spots and restarts do not renew
+the same invitation. During a panel conversation the desk can prepare in
+private. While `curation.mic_ready` is false, the presenter receives no
+offer or notification. The curator checks `radio_status.channel.music_reserve.curation`
+and `radio_search`, then may send a single private suggestion with
+`radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`.
+Use the current edition and give one line of context. The presenter reads
+`curation.offer` on `reserve_offer` and decides whether to write a scripted
+introduction. The suggestion books no airtime and carries no consent. It can
+qualify for the reserve only after independent review, a complete airing,
+a new broadcast day and the applicable rotation interval.
+
+Changing or removing the desk may retire a notification. It does not erase
+who recommended a recording. Within the same show, presenter and broadcast
+day, until another track actually starts, every curator who proposed that
+recording is excluded from reviewing it. This includes same-duration aliases
+explicitly linked by the station. Each submission retains previous sources
+for the same recording and adds new matches. The desk checks reviewer
+independence again after synthesis, before committing the queue. A clock
+correction cannot bring an earlier song's offer back.
+
 Include `{artist}` and `{title}` in every template. Optional `{month}` and
 `{day}` refer to the past airing. The optional `credits` object maps a
 catalog track ID to `{"match":"Artist - Title","artist":"Spoken artist","title":"Spoken title","note":"Listen for the bass."}`.

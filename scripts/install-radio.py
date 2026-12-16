@@ -66,6 +66,7 @@ PACKAGE_FILES = (
     "readings.py",
     "receiver_breaks.py",
     "report_excerpt.py",
+    "reserve_desk.py",
     "reserve_music.py",
     "say_live.py",
     "search.py",

@@ -219,14 +219,15 @@ class ReadingsLibraryTest(unittest.TestCase):
             "a repeated start": self.chapters(0, 0),
             "a start that goes back": self.chapters(0, 2, 1),
             "a start past the last piece": self.chapters(0, 3),
-            "a start that is not a whole number": [{"start": True, "opening": self.recording("장")}],
+            "a start that is not a whole number": [{"start": False, "opening": self.recording("장")}],
             "no opening": [{"start": 0}],
-            "more chapters than ordinals": [{"start": i, "opening": self.recording(f"장 {i}")}
-                                            for i in range(MAX_CHAPTERS + 1)],
+            "more chapters than ordinals": self.chapters(*range(MAX_CHAPTERS + 1)),
         }
+        many = [self.recording(f"bad 조각 {i}") for i in range(MAX_CHAPTERS + 1)]
         for case, chapters in cases.items():
             with self.subTest(case=case):
-                result = self.load(self.book("bad", chapters=chapters), self.book("good"))
+                pieces = many if case == "more chapters than ordinals" else many[:3]
+                result = self.load(self.book("bad", pieces=pieces, chapters=chapters), self.book("good"))
                 self.assertEqual([b.id for b in result.books], ["good"])
                 self.assertEqual([r.reason for r in result.refused], [RefusalReason.INVALID_ENTRY])
 
@@ -416,10 +417,13 @@ class PrepareScriptTest(unittest.TestCase):
     def opening(self, row: dict, number: int = 1) -> str:
         return f"{row['author']}의 「{row['title']}」, {CHAPTER_ORDINALS[number - 1]} 장입니다."
 
-    def characters(self, row: dict, openings: int = 2) -> int:
-        """What a first run counts. A written piece can become two recorded ones, so two chapters."""
+    def openings(self, row: dict) -> int:
+        """Before the pieces are measured, a run counts every chapter opening it may record."""
+        return sum(len(self.opening(row, n)) for n in range(1, MAX_CHAPTERS + 1))
+
+    def characters(self, row: dict) -> int:
         return (len(row["intro"]) + len(row["resume"]) + len((self.root / row["text_file"]).read_text(encoding="utf-8"))
-                + sum(len(self.opening(row, n)) for n in range(1, openings + 1)))
+                + self.openings(row))
 
     def staged(self) -> dict:
         return json.loads((self.root / "readings.next.json").read_text())
@@ -471,8 +475,8 @@ class PrepareScriptTest(unittest.TestCase):
             partial, _ = self.run_plan(row, "--max-characters", str(self.characters(row)))
             self.assertIn("would pass --max-characters", partial)
             # The two identical sections share one take. The tail needs its own. Until the
-            # pieces are recorded, the chapters are not known: two openings are counted.
-            needed = 347 + 4 + len(self.opening(row, 1)) + len(self.opening(row, 2))
+            # pieces are recorded, the chapters are not known: every opening is counted.
+            needed = 347 + 4 + self.openings(row)
             dry, calls = self.run_plan(row, "--max-characters", str(needed), "--dry-run")
             self.assertIn(f"Total new characters: {needed} ", dry)
             self.assertEqual(calls, 0)
@@ -518,8 +522,8 @@ class PrepareScriptTest(unittest.TestCase):
         row = self.row()
         piece = ("가나다" + " 가나다" * 174) + "."
         self.write_text("book.txt", piece)
-        limit = len(row["intro"]) + len(row["resume"]) + len(piece) + 100
-        # The 700-character take reads 87.5 seconds; its 350-character halves need more than the 100 left.
+        limit = len(row["intro"]) + len(row["resume"]) + len(piece) + self.openings(row) + 100
+        # The 700-character take reads 87.5 seconds; its 350-character halves need more than is left.
         with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
             output, takes = self.run_plan(row, "--max-characters", str(limit))
         self.assertIn("would pass --max-characters", output)
@@ -588,7 +592,41 @@ class PrepareScriptTest(unittest.TestCase):
 
     def write_paragraphs(self, count: int):
         """`count` paragraphs of 500 characters: one piece each, read for 62.5 seconds."""
-        self.write_text("book.txt", "\n\n".join(f"{'가' * 497}{i:02d}." for i in range(count)))
+        self.write_text("book.txt", "\n\n".join(self.sentence(i) for i in range(count)))
+
+    @staticmethod
+    def sentence(i: int, length: int = 500) -> str:
+        return f"{'가' * (length - 3)}{i:02d}."
+
+    def chapter_starts(self) -> list[int]:
+        return [c["start"] for c in self.staged()["books"][0]["chapters"]]
+
+    def test_a_chapter_is_about_eight_minutes_unless_told_otherwise(self):
+        self.write_paragraphs(16)
+        output, _ = self.run_plan(self.row(), "--max-characters", "100000")
+        self.assertIn("book: recorded 16 pieces in 2 chapters", output)
+        self.assertEqual(self.chapter_starts(), [0, 8])
+
+    def test_a_chapter_end_moves_to_a_paragraph_end_one_piece_away(self):
+        # Five pieces of 62.5 seconds; the second ends inside a paragraph.
+        s = [self.sentence(i) for i in range(5)]
+        self.write_text("book.txt", f"{s[0]}\n\n{s[1]} {s[2]}\n\n{s[3]}\n\n{s[4]}")
+        self.run_plan(self.row(), "--max-characters", "100000", "--chapter-seconds", "125")
+        self.assertEqual(self.chapter_starts(), [0, 3])
+
+    def test_each_half_of_a_cut_take_ends_a_paragraph_where_its_text_does(self):
+        # Two written pieces of two sentences each, both too long to prefetch. The first is cut
+        # at a paragraph end; the second sentence shares its paragraph with the third.
+        s = [self.sentence(i, 300) for i in range(4)]
+        self.write_text("book.txt", f"{s[0]}\n\n{s[1]} {s[2]}\n\n{s[3]}")
+        row = self.row()
+        with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
+            self.run_plan(row, "--max-characters", "100000", "--chapter-seconds", "75")
+            self.assertEqual([p["text"] for p in self.staged()["books"][0]["pieces"]], s)
+            self.assertEqual(self.chapter_starts(), [0, 3])
+            output, takes = self.run_plan(row, "--max-characters", "0", "--chapter-seconds", "75", "--dry-run")
+        self.assertIn("book: 2 pieces in 2 chapters, 0 new characters", output)
+        self.assertEqual(takes, 0)
 
     def test_chapters_follow_the_recorded_lengths_and_each_opens_with_its_ordinal(self):
         self.write_paragraphs(4)
@@ -619,6 +657,7 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertFalse((self.root / "readings.next.json").exists())
         output, takes = self.run_plan(self.row(), *args)
         self.assertIn("Run again with a longer --chapter-seconds", output)
+        self.assertNotIn("Total new characters", output)
         self.assertEqual(takes, 0)
 
     def test_a_chapter_needs_a_positive_length(self):
@@ -826,6 +865,13 @@ class PrepareScriptTest(unittest.TestCase):
         books = self.staged()["books"]
         self.assertEqual([b["id"] for b in books], ["first", "second", "third"])
         self.assertEqual(books[0]["pieces"][0]["text"], "고친 첫 책이다.")
+
+    def test_an_approved_list_of_another_version_stops_the_run_with_what_to_do(self):
+        (self.root / "readings.json").write_text('{"version": 1, "books": []}')
+        (self.root / "readings.json").chmod(0o600)
+        output, takes = self.run_plan(self.row(), "--max-characters", "100000")
+        self.assertIn("readings.json is not a version 2 list. Move it aside", output)
+        self.assertEqual(takes, 0)
 
     def test_a_refused_approved_book_stops_the_run_before_any_recording(self):
         self.run_plan(self.row(), "--max-characters", "100000")

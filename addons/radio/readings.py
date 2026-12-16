@@ -338,8 +338,8 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int,
     return Piece(digest, float(length), text)
 
 
-def _chapters(raw: object, piece_count: int, master_dir: Path, audio_dir: Path, *, ffmpeg: str | None,
-              measurements: dict[str, float] | None) -> tuple[Chapter, ...]:
+def _chapter_starts(raw: object, piece_count: int) -> list[int]:
+    """Each chapter's first piece, checked before any recording is installed or measured."""
     if not isinstance(raw, list) or not raw:
         raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs at least one chapter")
     if len(raw) > MAX_CHAPTERS:
@@ -354,10 +354,7 @@ def _chapters(raw: object, piece_count: int, master_dir: Path, audio_dir: Path, 
             raise BookRefused(RefusalReason.INVALID_ENTRY,
                               "chapters start at the first piece and move forward within the book")
         starts.append(start)
-    return tuple(
-        Chapter(start, _measured(master_dir, audio_dir, row["opening"], max_chars=NOTICE_TEXT_MAX_CHARS,
-                                 ffmpeg=ffmpeg, measurements=measurements))
-        for start, row in zip(starts, raw))
+    return starts
 
 
 def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: str | None,
@@ -370,6 +367,7 @@ def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: 
     if not isinstance(pieces, list) or not pieces:
         raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs at least one piece")
     book_id, title, author = check_names(row)
+    starts = _chapter_starts(row["chapters"], len(pieces))
     measure = {"ffmpeg": ffmpeg, "measurements": measurements}
     translation = None if row["translation"] is None else Translation(row["translation"])
     return Book(
@@ -377,7 +375,8 @@ def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: 
         _measured(master_dir, audio_dir, row["intro"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure),
         _measured(master_dir, audio_dir, row["resume"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure),
         tuple(_measured(master_dir, audio_dir, p, max_chars=PIECE_TEXT_MAX_CHARS, **measure) for p in pieces),
-        _chapters(row["chapters"], len(pieces), master_dir, audio_dir, **measure),
+        tuple(Chapter(start, _measured(master_dir, audio_dir, c["opening"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure))
+              for start, c in zip(starts, row["chapters"])),
     )
 
 

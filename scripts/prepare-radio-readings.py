@@ -160,21 +160,27 @@ def recording_takes(takes: Takes, reader: Reader, verify: Callable[[], None]) ->
 @dataclass(frozen=True, slots=True)
 class PlannedBook:
     row: dict
+    # The text as read, after the BOM and NFC fixes. Its blank lines end paragraphs.
+    text: str
     intro: str
     resume: str
     pieces: tuple[str, ...]
-    ends_paragraph: tuple[bool, ...]
     # One opening for each ordinal. How many chapters a book has is known only
-    # once its pieces are recorded and measured.
+    # once its pieces are recorded and measured; a take too long to prefetch is
+    # cut again, so until then every ordinal may be needed.
     openings: tuple[str, ...]
 
     def texts(self) -> tuple[str, ...]:
         return (self.intro, self.resume, *self.pieces, *self.openings)
 
-    def likely_openings(self) -> tuple[str, ...]:
-        """The openings to count before the pieces are measured. A written piece records as
-        one piece, or two when its take is too long to prefetch; a chapter holds at least one."""
-        return self.openings[:2 * len(self.pieces)]
+    def chapters(self, recorded: list[tuple[float, str]], chapter_seconds: float) -> tuple[int, ...]:
+        """Where each chapter starts among the recorded pieces, given their lengths and texts."""
+        starts = split_chapters([seconds for seconds, _ in recorded],
+                                paragraph_ends(self.text, [text for _, text in recorded]), chapter_seconds)
+        if len(starts) > MAX_CHAPTERS:
+            raise SystemExit(f"{self.row['id']}: {len(starts)} chapters; a book has at most {MAX_CHAPTERS}. "
+                             "Run again with a longer --chapter-seconds: finished takes are kept.")
+        return starts
 
 
 def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str, ...]]:
@@ -317,11 +323,6 @@ def publish(path: Path, value: dict, *, before_replace: Callable[[], None]):
         Path(temp).unlink(missing_ok=True)
 
 
-def too_many_chapters(book: PlannedBook, count: int) -> str:
-    return (f"{book.row['id']}: {count} chapters; a book has at most {MAX_CHAPTERS}. "
-            "Run again with a longer --chapter-seconds: finished takes are kept.")
-
-
 def plan_book(row: object, base: Path, year: int) -> PlannedBook:
     """Everything the loader would refuse, found before a character is billed."""
     if not isinstance(row, dict) or set(row) != PLAN_KEYS:
@@ -336,15 +337,14 @@ def plan_book(row: object, base: Path, year: int) -> PlannedBook:
     try:
         intro = spoken(row["intro"], NOTICE_TEXT_MAX_CHARS)
         resume = spoken(row["resume"], NOTICE_TEXT_MAX_CHARS)
-        written = split_pieces(text)
-        pieces = tuple(spoken(p, PIECE_TEXT_MAX_CHARS) for p in written)
+        pieces = tuple(spoken(p, PIECE_TEXT_MAX_CHARS) for p in split_pieces(text))
         openings = tuple(spoken(f"{author}의 「{title}」, {ordinal} 장입니다.", NOTICE_TEXT_MAX_CHARS)
                          for ordinal in CHAPTER_ORDINALS)
     except ValueError as exc:
         raise SystemExit(f"{row['id']}: {exc}") from None
     if not pieces:
         raise SystemExit(f"{row['id']}: the text file is empty")
-    return PlannedBook(row, intro, resume, pieces, paragraph_ends(text, written), openings)
+    return PlannedBook(row, text, intro, resume, pieces, openings)
 
 
 def approved_books(root: Path, previous: bytes | None, year: int, ffmpeg: str) -> list[dict]:
@@ -353,7 +353,11 @@ def approved_books(root: Path, previous: bytes | None, year: int, ffmpeg: str) -
         return []
     approved = json.loads(previous)
     with tempfile.TemporaryDirectory() as scratch:
-        result = load_readings_document(approved, root, Path(scratch), year=year, ffmpeg=ffmpeg)
+        try:
+            result = load_readings_document(approved, root, Path(scratch), year=year, ffmpeg=ffmpeg)
+        except ValueError:
+            raise SystemExit(f"{INDEX_NAME} is not a version {READINGS_VERSION} list. Move it aside and "
+                             "prepare its books again: takes already recorded are reused.") from None
     if result.refused:
         details = "; ".join(r.detail for r in result.refused)
         if all(r.reason is RefusalReason.UNMEASURED for r in result.refused):
@@ -471,39 +475,36 @@ def main():
         _, parts = measured_take(take, text, ffmpeg)
         return sum(new_characters(part) for part in parts)
 
-    def recorded_lengths(text: str, end: bool) -> list[tuple[float, bool]] | None:
+    def recorded(text: str) -> list[tuple[float, str]] | None:
         """What record() would stage for a text from takes already made, or None if one is missing."""
         take = takes.path(text)
         if not take.is_file():
             return None
-        seconds, halves = measured_take(take, text, ffmpeg)
-        if not halves:
-            return [(seconds, end)]
-        parts: list[tuple[float, bool]] = []
-        for i, half in enumerate(halves):
-            got = recorded_lengths(half, end and i == len(halves) - 1)
+        seconds, parts = measured_take(take, text, ffmpeg)
+        if not parts:
+            return [(seconds, text)]
+        staged: list[tuple[float, str]] = []
+        for part in parts:
+            got = recorded(part)
             if got is None:
                 return None
-            parts += got
-        return parts
+            staged += got
+        return staged
 
     def known_openings(book: PlannedBook) -> tuple[str, ...] | None:
         """The openings this run records when every piece is already recorded; None until then."""
-        lengths: list[tuple[float, bool]] = []
-        for text, end in zip(book.pieces, book.ends_paragraph, strict=True):
-            got = recorded_lengths(text, end)
+        pieces: list[tuple[float, str]] = []
+        for text in book.pieces:
+            got = recorded(text)
             if got is None:
                 return None
-            lengths += got
-        starts = split_chapters([s for s, _ in lengths], [e for _, e in lengths], args.chapter_seconds)
-        if len(starts) > MAX_CHAPTERS:
-            raise SystemExit(too_many_chapters(book, len(starts)))
-        return book.openings[:len(starts)]
+            pieces += got
+        return book.openings[:len(book.chapters(pieces, args.chapter_seconds))]
 
     needed = 0
     for book in books:
         known = known_openings(book)
-        openings = book.likely_openings() if known is None else known
+        openings = book.openings if known is None else known
         new = sum(new_characters(t) for t in (book.intro, book.resume, *book.pieces, *openings))
         needed += new
         chapters = f"up to {len(openings)}" if known is None else str(len(openings))
@@ -525,16 +526,8 @@ def main():
             intro, resume = one(book.intro), one(book.resume)
             if len(intro) != 1 or len(resume) != 1:
                 raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")
-            pieces: list[dict] = []
-            ends: list[bool] = []
-            for text, end in zip(book.pieces, book.ends_paragraph, strict=True):
-                recorded = one(text)
-                pieces += recorded
-                # Only the second half of a cut take ends where its text did.
-                ends += [False] * (len(recorded) - 1) + [end]
-            starts = split_chapters([p["seconds"] for p in pieces], ends, args.chapter_seconds)
-            if len(starts) > MAX_CHAPTERS:
-                raise SystemExit(too_many_chapters(book, len(starts)))
+            pieces = [p for text in book.pieces for p in one(text)]
+            starts = book.chapters([(p["seconds"], p["text"]) for p in pieces], args.chapter_seconds)
             chapters = []
             for start, text in zip(starts, book.openings):
                 opening = one(text)

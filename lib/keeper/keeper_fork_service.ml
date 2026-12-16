@@ -24,6 +24,16 @@ let wake keeper expected =
     Log.Keeper.warn ~keeper_name:keeper "fork wake hint failed: %s" (Printexc.to_string exn)
 ;;
 
+(* The journal is operator-only. A notification carries no ticket,
+   conversation, count or receipt. Readers reauthorize the actual read. *)
+let changed ~keeper =
+  try
+    Sse.broadcast_to ~about:Sse_about.Operators Sse.Observers
+      (`Assoc ["type",`String "keeper_forks_changed"; "name",`String keeper;
+               "ts_unix",`Float (Time_compat.now ())])
+  with _ -> Log.Keeper.warn ~keeper_name:keeper "fork observer notification failed"
+;;
+
 type no_claim = |
 
 let deliver ~base_path (row : Store.row) ~receipt =
@@ -109,8 +119,9 @@ let offer ~base_path ~(panel : panel) ~runner ~keeper ~event =
       (fun () ->
          match Keeper_fork_workspace.find ~base_path, Access.recheck ~base_path input with
          | Some live, Ok _ when live == runner ->
-           let* _ = Eio_guard.run_in_systhread ~label:"keeper-fork-delivery" (fun () ->
+           let* admission = Eio_guard.run_in_systhread ~label:"keeper-fork-delivery" (fun () ->
              Store.submit (Runner.store runner) ~now input) |> Result.map_error Store.describe in
+           (match admission with Store.Created _ -> changed ~keeper | Existing _ -> ());
            Ok (Some runner)
          | (None | Some _), (Ok _ | Error _) -> ordinary ())
     | Thought _ | Panel _ | Panel_delivery _ -> resume "invitation owner mismatch"
@@ -145,5 +156,5 @@ let start ~sw ~base_path ~(panel : panel) =
       |> Result.map_error Store.describe in
     let* () = Keeper_fork_walk.sweep ~base_path in
     Ok store in
-  Keeper_fork_workspace.start ~offer:(offer ~base_path ~panel) ~sw ~base_path ~prepare hooks
+  Keeper_fork_workspace.start ~changed ~offer:(offer ~base_path ~panel) ~sw ~base_path ~prepare hooks
 ;;

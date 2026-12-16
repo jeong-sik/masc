@@ -72,8 +72,10 @@ type hooks =
 
 type t
 
-val start : ?sleep:(float -> unit) -> ?monotonic_ns:(unit -> int64) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
-(** Invoke once for a workspace, after previous writers have exited. The
+val start : ?changed:(keeper:string -> unit) -> ?sleep:(float -> unit) -> ?monotonic_ns:(unit -> int64) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
+(** [changed] is a non-yielding invalidation after a committed write.
+    A failed notification cannot change delivery or reservation ownership.
+    Invoke once for a workspace, after previous writers have exited. The
     server switch owns the supervisor. It must outlive tool invocations.
     [sleep] and [monotonic_ns] must use the same elapsed time scale.
     They govern only a displaced question's priority, never the lifetime

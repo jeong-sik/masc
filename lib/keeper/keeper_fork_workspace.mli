@@ -4,7 +4,7 @@ type claim = unit -> (Keeper_fork_runner.t option, string) result
 type offer = runner:Keeper_fork_runner.t -> keeper:string -> event:string -> claim
 
 val start :
-  ?offer:offer ->
+  ?offer:offer -> ?changed:(keeper:string -> unit) ->
   sw:Eio.Switch.t -> base_path:string -> prepare:(unit -> (Keeper_fork_store.t, string) result) ->
   Keeper_fork_runner.hooks -> (Keeper_fork_runner.t, string) result
 

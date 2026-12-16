@@ -134,6 +134,15 @@ let add_routes ~sw ~clock router =
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
        let path = Http.Request.path request in
+       match Server_dashboard_http_keeper_forks.route path with
+       | Some keeper ->
+         let scope = Server_auth_context.Operator_admin in
+         let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath ~scope ~keeper request in
+         Server_auth_gate_wrappers.with_keeper_subpath_auth ~scope ~keeper
+           (fun state _actor req reqd ->
+             Server_dashboard_http_keeper_forks.handle_get ~reauthorize state ~keeper req reqd)
+           request reqd
+       | None ->
        match Keeper_memory_scenes.route path with
        | Some target ->
          let keeper = Keeper_memory_scenes.keeper target in

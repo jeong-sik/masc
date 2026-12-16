@@ -229,6 +229,30 @@ let test_only_an_admin_token_reads () =
     ]
 ;;
 
+let test_forks_are_operator_only () =
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin ~worker ->
+  let path = "/api/v1/keepers/" ^ keeper_name ^ "/forks" in
+  List.iter (fun (headers,suffix,expected) ->
+    let status,raw = get ~router ~headers (path ^ suffix) in
+    check int "operator gate, workspace and cursor" expected status;
+    check bool "no report on refusal" false (contains ~needle:"configured_slots" raw))
+    [ [],"",401
+    ; worker,"",403
+    ; Masc_test_rbac_fixture.pat_headers fx.admin_pat,"",403
+    ; admin,"?expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere",409
+    ; admin,"?view=private",400
+    ; admin,"?before=0",400
+    ; admin,"?before=1&before=2",400 ];
+  let status,raw = get ~router ~headers:admin (path ^ "?view=outstanding&before=9223372036854775807") in
+  check int "administrator reads an empty journal" 200 status;
+  check bool "no shared or retained response" true
+    (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  let body = json_body raw in
+  check bool "no invented work" true
+    (Yojson.Safe.Util.member "rows" body = `List [] &&
+     Yojson.Safe.Util.member "journal" body = `String "absent")
+;;
+
 let test_another_workspace_is_refused () =
   with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw =
@@ -2197,6 +2221,7 @@ let () =
         ; test_case "foreign retraction after checkpoint" `Quick (test_disconnected_retraction ~checkpoint:true)
         ; test_case "a damaged journal without a cold archive" `Quick test_damaged_journal_without_archive
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
+        ; test_case "fork timeline requires the operator session" `Quick test_forks_are_operator_only
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused

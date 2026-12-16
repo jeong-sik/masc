@@ -33,7 +33,7 @@ let panel_claimed ~base_path ~keeper ~event =
   |> Result.map_error Keeper_fork_store.describe
 ;;
 
-let start ?offer ~sw ~base_path ~prepare hooks =
+let start ?offer ?changed ~sw ~base_path ~prepare hooks =
   Eio.Switch.check sw;
   let path = key base_path in
   let cell = Atomic.make None in
@@ -58,7 +58,7 @@ let start ?offer ~sw ~base_path ~prepare hooks =
       | Ok store ->
         Eio.Switch.check sw;
         Eio.Switch.on_release sw remove;
-        let runner = Keeper_fork_runner.start ~sw store hooks in
+        let runner = Keeper_fork_runner.start ?changed ~sw store hooks in
         Atomic.set cell (Some (runner, offer));
         Ok runner
     with exn ->

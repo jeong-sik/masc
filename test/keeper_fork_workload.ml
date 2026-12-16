@@ -74,7 +74,8 @@ let queue_stats intervals =
 ;;
 
 type model =
-  { question : int -> F.input -> F.input
+  { source : [ `Loopback | `Fixture ]
+  ; question : int -> F.input -> F.input
   ; compute : base_path:string -> S.row -> (F.draft, R.failure) result
   ; correct : S.row -> F.draft -> bool
   }
@@ -238,16 +239,19 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~s
     let result = {joined=List.length rows;answered;correct= !correct;wrong=answered - !correct;
                   failed= !errors;input_tokens= !prompt;output_tokens= !output;missing_usage= !unreported} in
     let rate n = float n *. 1000. /. elapsed in
-    emit (Printf.sprintf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f"
+    let workload = match model with
+      | Some {source=`Loopback;_} -> "loopback"
+      | Some {source=`Fixture;_} | None -> "fixture" in
+    emit (Printf.sprintf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%s"
       (name dependencies) slots jobs (delay *. 1000.) elapsed (p95 waits) !peak io_count
       (List.length rows) trial (spacing *. 1000.) varied (p50 waits) depth (area *. 1000.)
       (area *. 1000. /. elapsed) (rate jobs)
       (p95 !service) (p50 !latency) (p95 !latency) (p95 !lag)
       !overtaken jobs cpu_ms (p95 !end_to_end) (p95 !claimed)
-      !correct !errors !prompt !output !unreported answered result.wrong (rate answered) (rate !correct));
+      !correct !errors !prompt !output !unreported answered result.wrong (rate answered) (rate !correct) workload);
     result)
 ;;
 
 let print_header () =
-  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage,answered,wrong,answered_s,correct_s\n%!"
+  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage,answered,wrong,answered_s,correct_s,workload\n%!"
 ;;

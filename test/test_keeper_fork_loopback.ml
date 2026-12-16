@@ -29,7 +29,7 @@ let worker ~trial ~config_dir =
     match r.input.source with
     | Thought t -> answer.runtime=route && String.equal answer.text (code ~trial t.call)
     | Dialogue _ | Panel _ | Panel_delivery _ -> false in
-  {question;compute;correct}
+  {source=`Loopback;question;compute;correct}
 ;;
 
 let () =

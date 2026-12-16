@@ -10,7 +10,7 @@ let mixed () =
     | Thought {call="2";_} -> Error (R.Rejected "refused")
     | Thought _ -> raise Exit
     | Panel _ | Panel_delivery _ | Dialogue _ -> assert false in
-  let model = {question=(fun _ r -> r);compute;correct=(fun _ (d:F.draft) -> d.text="expected")} in
+  let model = {source=`Fixture;question=(fun _ r -> r);compute;correct=(fun _ (d:F.draft) -> d.text="expected")} in
   let sample ~slots model = Eio_main.run @@ fun env ->
     run ~emit:ignore ~model env ~jobs:4 ~delay:0. ~spacing:0. ~varied:false ~trial:1 ~slots Independent in
   let result = sample ~slots:2 model in

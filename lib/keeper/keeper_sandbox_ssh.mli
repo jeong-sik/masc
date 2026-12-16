@@ -148,12 +148,16 @@ val resolve_check_box :
   base_path:string -> runner:string -> (Exec_ssh_endpoint.t, check_box_refusal) result
 (** The endpoint a group check names as its [runner] (RFC
     a-production-template-brings-qualified-desks-and-typed-checks, D3), when
-    no Keeper can reach its account: the account is private, so no call can
-    name it from elsewhere, and no Keeper's own endpoint is that account,
-    compared by host, port and user rather than by name. Only the
-    declarations under [base_path] are read; a Keeper declared under another
-    base path that reads the same runtime.toml is not seen. Nothing is
-    contacted. *)
+    no Keeper reaches its account through masc's SSH lane: the account is
+    private, so no call can name it from elsewhere, and no Keeper's own
+    endpoint is that account, compared by host, port and user rather than by
+    name. Only the declarations under [base_path] are read; a Keeper declared
+    under another base path that reads the same runtime.toml is not seen.
+    Nothing is contacted.
+
+    This answers for the SSH lane alone. A Keeper whose runtime reads files
+    on the masc host can read the endpoint's key file, as it can any
+    endpoint's; the RFC's section 8 states that limit. *)
 
 val openssh_configuration :
   ?ssh_bin:string ->

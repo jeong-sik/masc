@@ -271,13 +271,6 @@ type call_endpoint_error =
   | Endpoint_unavailable of string
   | Endpoint_refused of string
 
-(* A call that names an endpoint reaches no account the Keeper does not
-   already run on. An account is private when any registry name for it
-   declares [private_home = true], so another name for the same account does
-   not open it. The Keepers already there are the ones whose own endpoint is
-   that account. Decided from a registry already read and the caller's own
-   endpoint name: the call and the list a Keeper reads ask this one function,
-   so they cannot disagree. The error is the refusal's detail. *)
 (* An account is private when any of its names declares it so: the
    registry may hold several names for one account, and one private name is
    enough to close the account to a call that names it from elsewhere. *)
@@ -288,6 +281,13 @@ let account_is_private ~runtime_config endpoint =
     runtime_config.Runtime_schema.exec_ssh_endpoints
 ;;
 
+(* A call that names an endpoint reaches no account the Keeper does not
+   already run on. An account is private when any registry name for it
+   declares [private_home = true], so another name for the same account does
+   not open it. The Keepers already there are the ones whose own endpoint is
+   that account. Decided from a registry already read and the caller's own
+   endpoint name: the call and the list a Keeper reads ask this one function,
+   so they cannot disagree. The error is the refusal's detail. *)
 let named_endpoint ~runtime_config ~keeper_name ~home requested =
   match Runtime_schema.exec_ssh_endpoint runtime_config requested with
   | None ->

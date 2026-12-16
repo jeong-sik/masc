@@ -569,6 +569,11 @@ val check_box_runner :
     endpoint's [remote_root] or below it, so a run cannot reach above the
     root the operator declared. Requests run in [Effect] mode. *)
 
+val check_box_dispatch_overhead_sec : check_box -> float
+(** As {!dispatch_overhead_sec}, for the box: what a deadline passed to
+    {!check_box_runner} must leave beyond the payload time for a request to
+    start. *)
+
 val bootstrap_keeper_control_root :
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.run_outcome
 (** Create an OpenSSH Keeper's control root with one fixed [mkdir] request

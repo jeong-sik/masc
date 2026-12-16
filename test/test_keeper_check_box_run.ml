@@ -44,9 +44,12 @@ let read_file path =
 ;;
 
 (* Runs one request the way the shim would, without its box: the argv in
-   the request's cwd, stdin from the frame, killed at the request's limit. *)
+   the request's cwd, stdin from the frame, killed at the request's limit.
+   Each request's jail, cwd and program go to a log, one line each, so a
+   test can see where every step was rooted. *)
 let box_stub_main () =
-  let args = Array.to_list (Array.sub Sys.argv 2 (Array.length Sys.argv - 2)) in
+  let log_path = Sys.argv.(2) in
+  let args = Array.to_list (Array.sub Sys.argv 3 (Array.length Sys.argv - 3)) in
   if List.exists (fun arg -> String.ends_with ~suffix:"--probe" arg) args
   then (
     write_all Unix.stdout
@@ -65,6 +68,10 @@ let box_stub_main () =
     | Ok decoded -> decoded
     | Error error -> failwith ("box stub could not read the frame: " ^ error)
   in
+  let log = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o600 log_path in
+  Printf.fprintf log "%s %s %s\n" request.remote_root request.cwd
+    (String.concat " " (List.filteri (fun i _ -> i < 3) request.argv));
+  close_out log;
   let scratch = Filename.get_temp_dir_name () in
   let stdin_path = Filename.temp_file ~temp_dir:scratch "box-stdin-" "" in
   let stdout_path = Filename.temp_file ~temp_dir:scratch "box-stdout-" "" in
@@ -156,6 +163,17 @@ let table ~name ~host ?(port = 22) ~remote_root ~private_home () =
     name host port remote_root private_home
 ;;
 
+let request_log base_path = Filename.concat base_path "box-requests"
+
+let requests base_path =
+  if Sys.file_exists (request_log base_path)
+  then
+    read_file (request_log base_path)
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> line <> "")
+  else []
+;;
+
 (* [web-checker] is the box: private, and no Keeper's own endpoint. Its
    account has a second name, [checker-alias]. [build-box] is where
    [keeper-a] runs, and [open-box] is a shared account. *)
@@ -181,8 +199,9 @@ let fixture () =
        ]);
   let ssh_bin = Filename.concat base_path "ssh-box-stub" in
   save ssh_bin
-    (Printf.sprintf "#!/bin/sh\nexec %s --box-stub \"$@\"\n"
-       (shell_quote Sys.executable_name));
+    (Printf.sprintf "#!/bin/sh\nexec %s --box-stub %s \"$@\"\n"
+       (shell_quote Sys.executable_name)
+       (shell_quote (request_log base_path)));
   Unix.chmod ssh_bin 0o700;
   base_path, box_root, ssh_bin
 ;;
@@ -259,12 +278,17 @@ let report_of = function
   | Error refusal -> fail (Keeper_check_box_run.refusal_to_string refusal)
 ;;
 
+let run_folder ~box_root id =
+  Filename.concat (Filename.concat box_root Keeper_check_box_run.checks_dir) id
+;;
+
 let check_removed ~box_root ~id (report : Keeper_check_box_run.report) =
-  let folder = Filename.concat (Filename.concat box_root Keeper_check_box_run.checks_dir) id in
+  let folder = run_folder ~box_root id in
   check string "the run's folder" folder report.run_root;
   (match report.cleanup with
-   | Ok () -> ()
-   | Error detail -> fail ("cleanup: " ^ detail));
+   | Removed -> ()
+   | Nothing_made -> fail "cleanup: nothing made"
+   | Left detail -> fail ("cleanup: " ^ detail));
   check bool "the run's folder is removed" false (Sys.file_exists folder)
 ;;
 
@@ -288,7 +312,21 @@ let test_a_run_reads_its_two_files_in_its_own_folder () =
    | Box_failed { reason; _ } -> fail ("box failed: " ^ reason)
    | Command_unreached reason -> fail ("unreached: " ^ reason));
   check string "the runner" "web-checker" report.runner;
-  check_removed ~box_root ~id:"run-1" report
+  check_removed ~box_root ~id:"run-1" report;
+  (* The folder is made and removed from the endpoint's root; the uploads
+     and the command are jailed in the run's folder. *)
+  let folder = run_folder ~box_root "run-1" in
+  let at root program = Printf.sprintf "%s %s %s" root root program in
+  check (list string) "where each request was rooted"
+    [ at box_root "sh -c mkdir -p -- \"$1\" && mkdir -- \"$2\""
+    ; at folder "sh -c cat > \"$1\""
+    ; at folder "sh -c cat > \"$1\""
+    ; at folder "sh -c cat harness.tar; echo; cat deliverable.tar; echo; pwd"
+    ; at box_root "sh -c chmod -R u+rwX -- \"$1\" 2>/dev/null; rm -rf -- \"$1\""
+    ]
+    (List.filter
+       (fun line -> not (String.ends_with ~suffix:"--probe" line))
+       (requests base_path))
 ;;
 
 let test_a_failing_command_is_its_own_result () =
@@ -314,7 +352,7 @@ let test_a_run_past_its_limit_is_timed_out () =
   let base_path, box_root, ssh_bin = fixture () in
   let report =
     run_check ~timeout_sec:1 ~base_path ~ssh_bin ~id:"run-3"
-      [ "sh"; "-c"; "echo started; sleep 30" ]
+      [ "sh"; "-c"; "echo started; exec sleep 30" ]
     |> report_of
   in
   (match report.outcome with
@@ -323,8 +361,8 @@ let test_a_run_past_its_limit_is_timed_out () =
   check_removed ~box_root ~id:"run-3" report
 ;;
 
-(* A folder already there is not this run's to fill: the command does not
-   run. Run ids are not reused, so the folder is removed all the same. *)
+(* A folder already there is another run's: the command does not run, and
+   the folder is left as it was. *)
 let test_a_folder_already_there_stops_the_run () =
   with_eio_env
   @@ fun _ ->
@@ -332,6 +370,7 @@ let test_a_folder_already_there_stops_the_run () =
   let checks = Filename.concat box_root Keeper_check_box_run.checks_dir in
   Unix.mkdir checks 0o700;
   Unix.mkdir (Filename.concat checks "run-4") 0o700;
+  save (Filename.concat (Filename.concat checks "run-4") "other-run") "kept";
   let marker = Filename.concat base_path "command-ran" in
   let report =
     run_check ~base_path ~ssh_bin ~id:"run-4" [ "touch"; marker ] |> report_of
@@ -342,7 +381,12 @@ let test_a_folder_already_there_stops_the_run () =
      fail ("failed at an upload: " ^ reason)
    | Exited _ | Timed_out _ | Command_unreached _ -> fail "expected Box_failed Prepare");
   check bool "the command did not run" false (Sys.file_exists marker);
-  check_removed ~box_root ~id:"run-4" report
+  (match report.cleanup with
+   | Nothing_made -> ()
+   | Removed -> fail "another run's folder was removed"
+   | Left detail -> fail ("cleanup: " ^ detail));
+  check string "another run's file is still there" "kept"
+    (read_file (Filename.concat (run_folder ~box_root "run-4") "other-run"))
 ;;
 
 let test_a_refused_box_is_not_contacted () =
@@ -364,19 +408,25 @@ let test_a_refused_box_is_not_contacted () =
 ;;
 
 (* The caller cancels while the command runs: the folder is removed anyway,
-   and the cancellation goes on to the caller. *)
+   and the cancellation goes on out of [run]. *)
 let test_a_cancelled_run_still_removes_its_folder () =
   with_eio_env
   @@ fun env ->
   let base_path, box_root, ssh_bin = fixture () in
   let started = Filename.concat base_path "command-started" in
+  let cancellation_raised = ref false in
   let finished =
     Eio.Fiber.first
       (fun () ->
-        ignore
-          (run_check ~base_path ~ssh_bin ~id:"run-7"
-             [ "sh"; "-c"; Printf.sprintf "touch %s; sleep 30" (shell_quote started) ]
-           : (Keeper_check_box_run.report, Keeper_check_box_run.refusal) result);
+        (try
+           ignore
+             (run_check ~base_path ~ssh_bin ~id:"run-7"
+                [ "sh"; "-c"; Printf.sprintf "touch %s; exec sleep 10" (shell_quote started) ]
+              : (Keeper_check_box_run.report, Keeper_check_box_run.refusal) result)
+         with
+         | Eio.Cancel.Cancelled _ as cancelled ->
+           cancellation_raised := true;
+           raise cancelled);
         `Run_finished)
       (fun () ->
         let rec until_started () =
@@ -389,8 +439,9 @@ let test_a_cancelled_run_still_removes_its_folder () =
         `Cancelled)
   in
   check bool "the caller cancelled the run" true (finished = `Cancelled);
-  let folder = Filename.concat (Filename.concat box_root Keeper_check_box_run.checks_dir) "run-7" in
-  check bool "the run's folder is removed" false (Sys.file_exists folder)
+  check bool "the cancellation came out of run" true !cancellation_raised;
+  check bool "the run's folder is removed" false
+    (Sys.file_exists (run_folder ~box_root "run-7"))
 ;;
 
 let () =

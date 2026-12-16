@@ -40,13 +40,22 @@ type outcome =
   | Command_unreached of string
       (** The lane never delivered the command's own result. *)
 
+(** What became of the run's folder. *)
+type cleanup =
+  | Removed
+  | Nothing_made
+      (** The box answered [Prepare] with a failure: the folder was not made
+          by this run. One already there belongs to another run and is left
+          as it is. *)
+  | Left of string
+      (** The removal failed or did not start in time. The folder holds only
+          this run's files, and the next run makes its own. *)
+
 type report =
   { runner : string
   ; run_root : string  (** The run's folder on the box. *)
   ; outcome : outcome
-  ; cleanup : (unit, string) result
-      (** Whether the run's folder was removed. A folder left behind holds
-          only this run's files, and the next run makes its own. *)
+  ; cleanup : cleanup
   }
 
 type refusal =
@@ -73,10 +82,15 @@ val run :
   (report, refusal) result
 (** Run one check on the box [runner] names, after
     {!Keeper_sandbox_ssh.resolve_check_box} admits it. [harness] and
-    [deliverable] are the bytes of the two tar files. Each request to the box
-    (making the folder, each upload, the command, the removal) is bounded by
-    [timeout_sec]; only the command's own overrun is {!Timed_out}.
+    [deliverable] are the bytes of the two tar files. The payload of each
+    request to the box (making the folder, each upload, the command) is
+    bounded by [timeout_sec]; only the command's own overrun is {!Timed_out}.
+    A request waits for one of the endpoint's session slots for as long as
+    it takes, and a cancellation ends that wait.
 
     The folder is removed after the command or a failed box step, and also
     when the calling fiber is cancelled: the removal then runs protected from
-    the cancellation, and the cancellation is raised after it. *)
+    the cancellation, and the cancellation is raised after it. The removal is
+    bounded by [timeout_sec] and the box's dispatch overhead in all,
+    including its wait for a slot. [run_id] must be one no other run uses:
+    a folder already there stops the run and is not removed. *)

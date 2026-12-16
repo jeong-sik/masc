@@ -126,6 +126,23 @@ class HeadlinesTests(NewsDeskCase):
         self.clock.advance(600)
         self.assertFalse((await self.page())["sections"])
 
+    async def test_later_single_section_story_leaves_the_crosspost_for_the_other_section(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {
+            "main": ["khan-world", "khan-society"]}}))
+        newest = KHAN[:-1] + "2"
+
+        async def articles(key):
+            shared = entry(KHAN + FEEDS[key].rss_suffix, PUBLISHED, dc=True, title="Shared")
+            if key == "khan-world":
+                return feed(shared, entry(newest, "2026-12-13T08:23:00+09:00", dc=True, title="World"))
+            return feed(shared)
+
+        await refresh_news(self.air, self.root, articles)
+        sections = (await self.page())["sections"]
+        self.assertEqual([row["source"]["url"] for row in sections["world"]], [newest])
+        self.assertEqual([row["source"]["url"] for row in sections.get("society", [])], [KHAN])
+        self.assertEqual(sections["society"][0]["source"]["source_id"], "khan-society")
+
     async def test_role_channel_and_read_only_boundary(self):
         for role in ("guest-c", "host-b"):
             self.assertTrue((await self.call(role, args=self.request))["isError"])

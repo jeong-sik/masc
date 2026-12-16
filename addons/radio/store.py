@@ -4564,10 +4564,12 @@ class RadioStore:
 
     def latest_by_feed(self, channel: str, now: float, selected) -> list[dict]:
         """One current lead per selected feed, newest first. A cross-post has one credit."""
-        remaining = set(selected)
+        # Resolve each older cross-post against feeds that still need a
+        # headline. Its usual feed may already have a newer story.
+        remaining = list(selected)
         leads = []
-        for row in self._active_leads(channel, now, selected):
-            if row["source_id"] not in remaining or len(row["url"]) > 240:
+        for row in self._active_leads(channel, now, remaining):
+            if len(row["url"]) > 240:
                 continue
             remaining.remove(row["source_id"])
             leads.append({

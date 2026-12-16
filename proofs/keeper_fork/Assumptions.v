@@ -108,3 +108,7 @@ Print Assumptions unique_goal_exact.
 Print Assumptions ambiguous_goal_forgotten.
 Print Assumptions sealed_evidence_exact.
 Print Assumptions lease_loss_forgets.
+Print Assumptions activity_fences_body.
+Print Assumptions provider_body_before_activity.
+Print Assumptions local_limit_before_send.
+Print Assumptions local_retry_exact.

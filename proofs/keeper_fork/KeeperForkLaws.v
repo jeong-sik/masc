@@ -1179,3 +1179,39 @@ Theorem lease_loss_forgets active value :
   seal_evidence false active value = None.
 Proof. reflexivity. Qed.
 End TaskSnapshot.
+
+(** The host can decline a body before transport, or a provider can
+    return 413 after streaming has begun. Only a pre-dispatch local limit
+    may remove optional history locally. No response or observed tool
+    activity may be treated as an unsent request. *)
+Inductive body_stage := Local_limit | Provider_413.
+Inductive body_action := Fit_locally | Refused_body | Fence_response.
+
+Definition body_decision (stage : body_stage) (activity : bool) :=
+  if activity then Fence_response
+  else match stage with
+       | Local_limit => Fit_locally
+       | Provider_413 => Refused_body
+       end.
+
+Definition local_retry (permitted reduced settled : bool) :=
+  permitted && reduced && settled.
+
+Theorem activity_fences_body stage :
+  body_decision stage true = Fence_response.
+Proof. reflexivity. Qed.
+
+Theorem provider_body_before_activity stage observed :
+  body_decision stage observed = Refused_body <->
+  stage = Provider_413 /\ observed = false.
+Proof. destruct stage, observed; simpl; intuition discriminate. Qed.
+
+Theorem local_limit_before_send stage observed :
+  body_decision stage observed = Fit_locally <->
+  stage = Local_limit /\ observed = false.
+Proof. destruct stage, observed; simpl; intuition discriminate. Qed.
+
+Theorem local_retry_exact permitted reduced settled :
+  local_retry permitted reduced settled = true <->
+  permitted = true /\ reduced = true /\ settled = true.
+Proof. unfold local_retry. rewrite !andb_true_iff. tauto. Qed.

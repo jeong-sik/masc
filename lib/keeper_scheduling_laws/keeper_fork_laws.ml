@@ -551,3 +551,26 @@ let unique_goal alias exact rows =
 
 let seal_evidence held active candidate =
   if (&&) held active then candidate else None
+
+type body_stage =
+| Local_limit
+| Provider_413
+
+type body_action =
+| Fit_locally
+| Refused_body
+| Fence_response
+
+(** val body_decision : body_stage -> bool -> body_action **)
+
+let body_decision stage = function
+| true -> Fence_response
+| false ->
+  (match stage with
+   | Local_limit -> Fit_locally
+   | Provider_413 -> Refused_body)
+
+(** val local_retry : bool -> bool -> bool -> bool **)
+
+let local_retry permitted reduced settled0 =
+  (&&) ((&&) permitted reduced) settled0

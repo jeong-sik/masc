@@ -25,6 +25,8 @@
     "design-system",
     "dev",
     "fixtures",
+    "lint",
+    "oxlint.config.ts",
     "vite.config.ts",
     "vitest.config.ts",
     "vitest-setup.ts"

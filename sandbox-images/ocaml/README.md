@@ -53,7 +53,7 @@ upstream by months, and Keepers authenticate and drive PRs through `gh`.
 
 Node comes from the nodesource apt repository, with the same keyring and
 signed-source shape. Ubuntu 24.04 ships nodejs 18.19, while
-`dashboard/package.json` declares `"engines": {"node": "^22.13.0 || ^24.0.0 ||
+`dashboard/package.json` declares `"engines": {"node": "^22.18.0 || ^24.0.0 ||
 >=26.0.0"}` and `"packageManager": "pnpm@12.26.0"`. Measured 2026-08-26: pnpm
 installed on top of apt's node 18 is on PATH and unusable -- `pnpm --version`
 answers "requires at least Node.js v22.13". The contract test cannot run the

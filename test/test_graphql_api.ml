@@ -8307,7 +8307,14 @@ let test_check_harness_and_cancel_mutations () =
   Alcotest.(check bool) "no check service, no cancel" true
     (List.exists
        (fun message -> String.starts_with ~prefix:"check_runs_unavailable" message)
-       (error_messages (cancel ~caller:admin)))
+       (error_messages (cancel ~caller:admin)));
+  (* The server installs the service once per process; this test is the
+     only one here that does. *)
+  (match Keeper_check_run_service.boot ~base_path with
+   | Ok (_ : Keeper_check_run_service.t) -> ()
+   | Error `Already_installed -> Alcotest.fail "a check service was already installed");
+  Alcotest.(check string) "a run no one started" "UNKNOWN_RUN"
+    (gql_string (cancel ~caller:admin |> gql_member "data" |> gql_member "cancelCheckRun"))
 
 (* 16b. RFC keeper-group-is-a-config-file-that-names-its-goals D4: saving a
         group refuses a goal id the Goal store does not hold. A refused save

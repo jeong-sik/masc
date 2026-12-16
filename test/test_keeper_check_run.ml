@@ -407,6 +407,29 @@ let test_the_caller_cancels_its_run () =
      | Stop_requested | Already_ended | Not_callers_run -> "found")
 ;;
 
+(* The operator stops a run whichever Keeper started it. *)
+let test_the_operator_cancels_any_run () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let base_path, _, harness_sha256, service = service_fixture () in
+  let started = Filename.concat base_path "command-started" in
+  let id =
+    start service ~sw
+      (request ~harness_sha256
+         [ "sh"; "-c"; Printf.sprintf "touch %s; exec sleep 10" (shell_quote started) ])
+  in
+  until_file env started;
+  check string "the operator" "stop requested"
+    (match Service.cancel service ~run_id:id Operator_cancel with
+     | Stop_requested -> "stop requested"
+     | Already_ended -> "already ended"
+     | Not_callers_run -> "not the caller's run"
+     | Unknown_run -> "unknown run");
+  check string "the record" "cancelled by the operator; removed" (until_ended env service id)
+;;
+
 (* The Keeper that called the run reads its end once: neither the next pulse
    nor the next server puts a second row in the queue. *)
 let test_a_runs_end_wakes_its_keeper_once () =
@@ -845,6 +868,7 @@ let () =
       ; ( "service"
         , [ test_case "a run records its verdict" `Quick test_a_run_records_its_verdict
           ; test_case "the caller cancels its run" `Quick test_the_caller_cancels_its_run
+          ; test_case "the operator cancels any run" `Quick test_the_operator_cancels_any_run
           ; test_case "a run's end wakes its Keeper once" `Quick
               test_a_runs_end_wakes_its_keeper_once
           ; test_case "an unwritten completion is written again" `Quick

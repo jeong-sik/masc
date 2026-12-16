@@ -310,7 +310,9 @@ agent core Agent.run의 hook lifecycle에 keeper 동작을 주입:
   장기 실행 격리 Docker 잡 제어.
 - **Group check tools (`keeper_check_start`, `keeper_check_status`,
   `keeper_check_cancel`)**: 그룹 구성원이 그룹이 정한 검사를 그 검사의 검사 상자에서
-  돌리고, 시작한 Keeper 가 실행을 읽거나 끊는다.
+  돌리고, 시작한 Keeper 가 실행을 읽거나 끊는다. 같은 Task·정의·경로의 실행은 한 번에
+  하나만 돈다. 마지막 통과 뒤에 실패로 적힌 지난 실행보다 실패 단계가 줄지 않으면 그
+  실행은 멈춤으로 적힌다.
 
 Keeper, runtime, provider, credential 상태는 기본 카탈로그를 임의로 줄이지 않으며
 per-turn ranking, Top-K, allow/deny list, affinity, discovery overlay를 적용하지

@@ -36,9 +36,41 @@ type canceller =
   | By_keeper
   | By_operator
 
+(** What a failure's steps are beside its chain's earlier failures
+    ({!Keeper_check_chain}). *)
+type progress =
+  | First  (** No failure since the chain last passed counts before it. *)
+  | Shrunk
+      (** Its steps are a proper subset of those of the last failure that
+          counts. *)
+  | Unread
+      (** The record did not read when the run ended, so its steps were
+          compared with nothing. The failure does not count. *)
+
+type stop =
+  | By_check of string
+      (** The command said so: a failure fixing will not mend. The reason is
+          not blank. *)
+  | Not_shrinking of
+      { previous : Keeper_check_verdict.failed_steps
+      ; current : Keeper_check_verdict.failed_steps
+      }
+      (** The command failed at [current], and masc compared that with the last
+          failure that counts, [previous]: it is no proper subset. *)
+
+(** The command's verdict with its place in the chain. It is worked out once,
+    when the run ends, and never again. *)
+type verdict =
+  | Passed
+  | Failed of
+      { steps : Keeper_check_verdict.failed_steps
+      ; progress : progress
+      }
+  | Stopped of stop
+
 type outcome =
   | Judged of
-      { verdict : Keeper_check_verdict.t
+      { verdict : verdict
       ; status : Unix.process_status
       }  (** The command ended and its last line was a verdict. *)
   | Not_judged of
@@ -143,4 +175,11 @@ val complete :
     when the failure came after the write, and the next replay reads it. *)
 
 val find : t -> run_id:string -> run option
+
 val runs : t -> run list
+(** Newest first, by the clock when each run started. *)
+
+val runs_in_start_order : t -> run list
+(** Oldest first, in the order {!register} took them, which a clock set back
+    does not change. A run that {!replay} read back as {!Interrupted} may come
+    after runs that started later. *)

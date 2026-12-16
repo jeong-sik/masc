@@ -1,6 +1,10 @@
+type failed_steps = string Failure_progress_laws.items
+
+let step_names = Failure_progress_laws.named
+
 type t =
   | Passed
-  | Failed of string list
+  | Failed of failed_steps
   | Stopped of string
 
 let result_field = "result"
@@ -23,24 +27,27 @@ let exact_fields ~result expected fields =
        | None -> Ok ()))
 ;;
 
-let failed_steps ~step_known = function
-  | `List [] -> Error "\"failed\" names no step"
-  | `List items ->
-    let rec collect seen = function
-      | [] -> Ok (Failed (List.rev seen))
-      | `String step :: rest ->
-        if List.mem step seen
-        then Error (Printf.sprintf "step %S is named twice" step)
-        else if not (step_known step)
-        then Error (Printf.sprintf "step %S is not one of the check's steps" step)
-        else collect (step :: seen) rest
-      | _ :: _ -> Error "\"steps\" holds a value that is not a string"
-    in
-    collect [] items
-  | _ -> Error "\"steps\" is not a list"
+let failed_steps_to_yojson failed =
+  `List (List.map (fun step -> `String step) (step_names failed))
 ;;
 
-let of_object ~step_known (json : Yojson.Safe.t) =
+let failed_steps_of_yojson = function
+  | `List items ->
+    let rec collect seen = function
+      | [] ->
+        (match List.rev seen with
+         | [] -> Error "no failed step is named"
+         | step :: rest -> Ok (Failure_progress_laws.Items (step, rest)))
+      | `String step :: _ when List.mem step seen ->
+        Error (Printf.sprintf "step %S is named twice" step)
+      | `String step :: rest -> collect (step :: seen) rest
+      | _ :: _ -> Error "a failed step is not a string"
+    in
+    collect [] items
+  | _ -> Error "the failed steps are not a list"
+;;
+
+let of_object ~steps:known (json : Yojson.Safe.t) =
   let open Result.Syntax in
   match json with
   | `Assoc fields ->
@@ -50,7 +57,11 @@ let of_object ~step_known (json : Yojson.Safe.t) =
        Ok Passed
      | Some (`String "failed") ->
        let* () = exact_fields ~result:"failed" [ steps_field ] fields in
-       failed_steps ~step_known (List.assoc steps_field fields)
+       let* failed = failed_steps_of_yojson (List.assoc steps_field fields) in
+       (match List.find_opt (fun step -> not (List.mem step known)) (step_names failed) with
+        | Some step ->
+          Error (Printf.sprintf "step %S is not one of the check's steps" step)
+        | None -> Ok (Failed failed))
      | Some (`String "stopped") ->
        let* () = exact_fields ~result:"stopped" [ reason_field ] fields in
        (match List.assoc reason_field fields with
@@ -79,19 +90,7 @@ let of_output ~steps stdout =
   | "" -> Error "the output's last line is empty"
   | line ->
     (match Yojson.Safe.from_string line with
-     | json -> of_object ~step_known:(fun step -> List.mem step steps) json
+     | json -> of_object ~steps json
      | exception Yojson.Json_error detail ->
        Error ("the last line is not JSON: " ^ detail))
 ;;
-
-let to_yojson = function
-  | Passed -> `Assoc [ result_field, `String "passed" ]
-  | Failed steps ->
-    `Assoc
-      [ result_field, `String "failed"
-      ; steps_field, `List (List.map (fun step -> `String step) steps)
-      ]
-  | Stopped reason -> `Assoc [ result_field, `String "stopped"; reason_field, `String reason ]
-;;
-
-let of_yojson json = of_object ~step_known:(fun _ -> true) json

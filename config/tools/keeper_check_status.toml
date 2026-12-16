@@ -2,8 +2,10 @@ name = "keeper_check_status"
 description = """
 Read a group check run you started: which check, Task and files, when it \
 started, and whether it still runs. A run that ended says how: its verdict, \
-the failed steps, or why there is no verdict, and whether its folder on the \
-checker box was removed. Ending a run does not start another one."""
+the failed steps and whether they are the first, shrank since the last recorded \
+failure, or could not be compared (unread), why it stopped, or why there is no verdict, \
+and whether its folder on the checker box was removed. Ending a run does not \
+start another one."""
 defer_loading = true
 
 [[params]]

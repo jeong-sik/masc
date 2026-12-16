@@ -5013,6 +5013,7 @@ type PatchbayCheckRunEnded {
   endedAt: Float!
   ending: PatchbayCheckRunEnding!
   failedSteps: [String!]!
+  progress: PatchbayCheckRunProgress
   sentence: String!
 }
 
@@ -5028,6 +5029,13 @@ enum PatchbayCheckRunEnding {
   CANCELLED_BY_OPERATOR
   INTERRUPTED
   RUN_RAISED
+}
+
+enum PatchbayCheckRunProgress {
+  FIRST
+  SHRUNK
+  NOT_SHRINKING
+  UNREAD
 }
 
 type PatchbayCheckRunRunning {

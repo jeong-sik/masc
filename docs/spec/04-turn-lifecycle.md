@@ -98,8 +98,11 @@ Keepers also own isolated Docker jobs (`keeper_job_start`, `keeper_job_status`,
 `.masc/keeper_msg_requests/owned_jobs/<job_id>`.
 A group's members run the group's checks on the checker box a check names
 (`keeper_check_start`, `keeper_check_status`, `keeper_check_cancel`), recorded
-in `.masc/keeper-check-runs.jsonl`. A run's end wakes the Keeper that started
-it with a `Check_run_finished` stimulus.
+in `.masc/keeper-check-runs.jsonl`. One run of the same Task, definition and
+paths goes at a time. A failure is compared with the last run of the same three
+that is recorded as failed and came after their last pass. Unless its failed
+steps are a proper subset of that run's, it is recorded as stopped. A run's end
+wakes the Keeper that started it with a `Check_run_finished` stimulus.
 Submitting a Job returns its durable handle, and owned-job waits yield back to
 the lane. Completion or failure appends a typed stimulus to the origin lane.
 Polling is allowed when the external system has no callback, but polling state

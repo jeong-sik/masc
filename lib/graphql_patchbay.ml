@@ -3471,7 +3471,7 @@ let make_fields (type ctx)
           ; Schema.enum_value "FAILED" ~value:`Failed
               ~doc:"The verdict named failed steps; fixing the work may mend them."
           ; Schema.enum_value "STOPPED" ~value:`Stopped
-              ~doc:"The verdict stopped the work for a reason that fixing it will not mend."
+              ~doc:"Fixing the work goes no further: the verdict gave a reason fixing will not mend, or the failed steps did not shrink (progress NOT_SHRINKING)."
           ; Schema.enum_value "NO_VERDICT" ~value:`No_verdict
               ~doc:"The command ended, and its last line was not a verdict."
           ; Schema.enum_value "TIMED_OUT" ~value:`Timed_out
@@ -3487,11 +3487,13 @@ let make_fields (type ctx)
           ]
     in
     let ending_of : Record.outcome -> _ = function
-      | Judged { verdict = Passed; status = (_ : Unix.process_status) } -> `Passed
-      | Judged { verdict = Failed (_ : string list); status = (_ : Unix.process_status) } ->
-          `Failed
-      | Judged { verdict = Stopped (_ : string); status = (_ : Unix.process_status) } ->
-          `Stopped
+      | Judged { verdict; status = (_ : Unix.process_status) } ->
+          (match verdict with
+           | Passed -> `Passed
+           | Failed
+               { steps = (_ : Keeper_check_verdict.failed_steps);
+                 progress = (_ : Record.progress) } -> `Failed
+           | Stopped (_ : Record.stop) -> `Stopped)
       | Not_judged { reason = (_ : string); status = (_ : Unix.process_status) } ->
           `No_verdict
       | Timed_out -> `Timed_out
@@ -3503,16 +3505,38 @@ let make_fields (type ctx)
       | Interrupted -> `Interrupted
       | Run_raised (_ : string) -> `Run_raised
     in
-    let failed_steps : Record.outcome -> string list = function
-      | Judged { verdict = Failed steps; status = (_ : Unix.process_status) } -> steps
-      | Judged { verdict = Passed | Stopped (_ : string); status = (_ : Unix.process_status) }
+    (* The steps a run failed at, with what they are beside its chain's
+       earlier failures. *)
+    let failure_of : Record.outcome -> (Keeper_check_verdict.failed_steps * _) option = function
+      | Judged { verdict; status = (_ : Unix.process_status) } ->
+          (match verdict with
+           | Failed { steps; progress = First } -> Some (steps, `First)
+           | Failed { steps; progress = Shrunk } -> Some (steps, `Shrunk)
+           | Failed { steps; progress = Unread } -> Some (steps, `Unread)
+           | Stopped
+               (Not_shrinking { current; previous = (_ : Keeper_check_verdict.failed_steps) }) ->
+               Some (current, `Not_shrinking)
+           | Passed | Stopped (By_check (_ : string)) -> None)
       | Not_judged { reason = (_ : string); status = (_ : Unix.process_status) }
       | Timed_out
       | Box_failed { step = (_ : Keeper_check_box_run.step); reason = (_ : string) }
       | Command_unreached (_ : string)
       | Cancelled (By_keeper | By_operator)
       | Interrupted
-      | Run_raised (_ : string) -> []
+      | Run_raised (_ : string) -> None
+    in
+    let progress_typ =
+      Schema.enum "PatchbayCheckRunProgress"
+        ~doc:"A failure's steps beside the earlier failures of its chain: the runs of the same Task, definition and paths since they last passed."
+        ~values:
+          [ Schema.enum_value "FIRST" ~value:`First ~doc:"No earlier failure counts."
+          ; Schema.enum_value "SHRUNK" ~value:`Shrunk
+              ~doc:"A proper subset of the steps of the last failure that counts."
+          ; Schema.enum_value "NOT_SHRINKING" ~value:`Not_shrinking
+              ~doc:"No proper subset of them. The run ended STOPPED."
+          ; Schema.enum_value "UNREAD" ~value:`Unread
+              ~doc:"The check run record did not read whole, so masc compared them with nothing."
+          ]
     in
     let running_typ =
       Schema.obj "PatchbayCheckRunRunning"
@@ -3538,11 +3562,19 @@ let make_fields (type ctx)
               ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
                 ending_of completion.outcome)
           ; Schema.field "failedSteps"
-              ~doc:"The steps a FAILED verdict named. Empty for every other ending."
+              ~doc:"The steps the command failed at. Empty unless the ending is FAILED, or STOPPED because they did not shrink."
               ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
               ~args:Arg.[]
               ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
-                failed_steps completion.outcome)
+                match failure_of completion.outcome with
+                | Some (steps, _) -> Keeper_check_verdict.step_names steps
+                | None -> [])
+          ; Schema.field "progress"
+              ~doc:"What the failed steps are beside the chain's earlier failures. Null when failedSteps is empty."
+              ~typ:progress_typ
+              ~args:Arg.[]
+              ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
+                Option.map snd (failure_of completion.outcome))
           ; Schema.field "sentence"
               ~doc:"The sentence the Keeper that started the run reads when it ends."
               ~typ:(Schema.non_null Schema.string)

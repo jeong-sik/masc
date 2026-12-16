@@ -230,6 +230,13 @@ module Make (Payload : Payload) : sig
       retain first-completion evidence without a racy [get] then [complete]. *)
 
   val list_entries : t -> entry list
+
+  val entries_in_registration_order : t -> entry list
+  (** The retained entries, oldest registration first. {!list_entries} goes by
+      [started_at], which a clock set back puts out of this order. An entry
+      that {!replay} settled as terminal counts as registered after every
+      entry the log completed. *)
+
   val get_metadata : t -> id:string -> entry option
   (** The immutable in-memory entry for this id, without sorting or disk
       access. Payload fields may be shed; callers that need their values must

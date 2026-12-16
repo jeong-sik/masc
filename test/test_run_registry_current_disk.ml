@@ -414,7 +414,25 @@ let test_true_orphan_and_corrupted_retired_row_remain_malformed () = with_path (
       } -> ()
   | _ -> fail "corrupted retired registration and its completion must be malformed")
 
+(* The clock is set back after the first registration. *)
+let test_registration_order_is_not_the_clocks () = with_path (fun _ path ->
+  let registry = R.replay path in
+  List.iter (fun (id, started_at) ->
+    R.register registry ~id ~started_at ~registration:`Null;
+    match R.complete registry ~id ~completion:`Null with
+    | `Completed -> ()
+    | `Unknown | `Persistence_failed _ -> fail "fixture completion was not persisted")
+    ["first",100.;"second",50.;"third",60.];
+  let ids entries = List.map (fun (entry : R.entry) -> entry.id) entries in
+  check (list string) "by the clock, newest first" ["first";"third";"second"]
+    (ids (R.list_entries registry));
+  check (list string) "by registration, oldest first" ["first";"second";"third"]
+    (ids (R.entries_in_registration_order registry));
+  check (list string) "by registration after a restart" ["first";"second";"third"]
+    (ids (R.entries_in_registration_order (R.replay path))))
+
 let () = run "strict current registry disk observation" ["current history",[
+  test_case "registration order is not the clock's" `Quick test_registration_order_is_not_the_clocks;
   test_case "startup orphan cannot disappear before strict publication" `Quick test_startup_orphan_cannot_be_compacted_away;
   test_case "retention eviction does not orphan a valid late terminal" `Quick test_retained_history_late_terminal_has_original_registration;
   test_case "retired registration and completion pairs are counted and compacted cleanly" `Quick test_retired_pair_is_counted_and_compacted_while_preserving_active;

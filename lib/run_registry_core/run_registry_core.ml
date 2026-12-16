@@ -742,6 +742,12 @@ module Make (Payload : Payload) = struct
 
   let list_entries t = entries_of_snapshot (Atomic.get t.state)
 
+  let entries_in_registration_order t =
+    Id_map.fold (fun _id stored found -> stored :: found) (Atomic.get t.state).by_id []
+    |> List.sort (fun a b -> Int.compare a.key.Entry_order.seq b.key.Entry_order.seq)
+    |> List.map (fun stored -> stored.entry)
+  ;;
+
   let parse_event_line ~path ~line_no line =
     match String.trim line with
     | "" -> Ok None

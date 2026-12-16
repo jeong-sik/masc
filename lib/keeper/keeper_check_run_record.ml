@@ -16,9 +16,29 @@ type canceller =
   | By_keeper
   | By_operator
 
+type progress =
+  | First
+  | Shrunk
+  | Unread
+
+type stop =
+  | By_check of string
+  | Not_shrinking of
+      { previous : Keeper_check_verdict.failed_steps
+      ; current : Keeper_check_verdict.failed_steps
+      }
+
+type verdict =
+  | Passed
+  | Failed of
+      { steps : Keeper_check_verdict.failed_steps
+      ; progress : progress
+      }
+  | Stopped of stop
+
 type outcome =
   | Judged of
-      { verdict : Keeper_check_verdict.t
+      { verdict : verdict
       ; status : Unix.process_status
       }
   | Not_judged of
@@ -212,11 +232,91 @@ let step_of_string : string -> (Keeper_check_box_run.step, string) result = func
 
 let kind_field = "kind"
 
+let failed_steps_field name fields =
+  Result.bind (field name fields) Keeper_check_verdict.failed_steps_of_yojson
+;;
+
+let progress_to_string = function
+  | First -> "first"
+  | Shrunk -> "shrunk"
+  | Unread -> "unread"
+;;
+
+let progress_of_string = function
+  | "first" -> Ok First
+  | "shrunk" -> Ok Shrunk
+  | "unread" -> Ok Unread
+  | other -> Error (Printf.sprintf "unknown progress %S" other)
+;;
+
+let stop_to_yojson = function
+  | By_check text -> `Assoc [ kind_field, `String "check"; "text", `String text ]
+  | Not_shrinking { previous; current } ->
+    `Assoc
+      [ kind_field, `String "not_shrinking"
+      ; "previous", Keeper_check_verdict.failed_steps_to_yojson previous
+      ; "current", Keeper_check_verdict.failed_steps_to_yojson current
+      ]
+;;
+
+let stop_of_yojson json =
+  let open Result.Syntax in
+  let* fields = Json.object_fields json in
+  let* kind = Json.string_field kind_field fields in
+  let exactly names = Json.exact_fields ~required:(kind_field :: names) fields in
+  match kind with
+  | "check" ->
+    let* () = exactly [ "text" ] in
+    let* text = Json.string_field "text" fields in
+    if String_util.is_blank text then Error "\"text\" is blank" else Ok (By_check text)
+  | "not_shrinking" ->
+    let* () = exactly [ "previous"; "current" ] in
+    let* previous = failed_steps_field "previous" fields in
+    let* current = failed_steps_field "current" fields in
+    Ok (Not_shrinking { previous; current })
+  | other -> Error (Printf.sprintf "unknown reason to stop %S" other)
+;;
+
+let result_field = "result"
+
+let verdict_to_yojson = function
+  | Passed -> `Assoc [ result_field, `String "passed" ]
+  | Failed { steps; progress } ->
+    `Assoc
+      [ result_field, `String "failed"
+      ; "steps", Keeper_check_verdict.failed_steps_to_yojson steps
+      ; "progress", `String (progress_to_string progress)
+      ]
+  | Stopped stop ->
+    `Assoc [ result_field, `String "stopped"; "reason", stop_to_yojson stop ]
+;;
+
+let verdict_of_yojson json =
+  let open Result.Syntax in
+  let* fields = Json.object_fields json in
+  let* result = Json.string_field result_field fields in
+  let exactly names = Json.exact_fields ~required:(result_field :: names) fields in
+  match result with
+  | "passed" ->
+    let* () = exactly [] in
+    Ok Passed
+  | "failed" ->
+    let* () = exactly [ "steps"; "progress" ] in
+    let* steps = failed_steps_field "steps" fields in
+    let* progress = Result.bind (Json.string_field "progress" fields) progress_of_string in
+    Ok (Failed { steps; progress })
+  | "stopped" ->
+    let* () = exactly [ "reason" ] in
+    let* stop = Result.bind (field "reason" fields) stop_of_yojson in
+    Ok (Stopped stop)
+  | other -> Error (Printf.sprintf "unknown check run verdict %S" other)
+;;
+
 let outcome_to_yojson = function
   | Judged { verdict; status } ->
     `Assoc
       [ kind_field, `String "judged"
-      ; "verdict", Keeper_check_verdict.to_yojson verdict
+      ; "verdict", verdict_to_yojson verdict
       ; "status", status_to_yojson status
       ]
   | Not_judged { reason; status } ->
@@ -249,7 +349,7 @@ let outcome_of_yojson json =
   match kind with
   | "judged" ->
     let* () = exactly [ "verdict"; "status" ] in
-    let* verdict = Result.bind (field "verdict" fields) Keeper_check_verdict.of_yojson in
+    let* verdict = Result.bind (field "verdict" fields) verdict_of_yojson in
     let* status = Result.bind (field "status" fields) status_of_yojson in
     Ok (Judged { verdict; status })
   | "not_judged" ->
@@ -434,3 +534,4 @@ let run_of_entry (entry : Store.entry) =
 
 let find t ~run_id = Option.map run_of_entry (Store.get t ~id:run_id)
 let runs t = List.map run_of_entry (Store.list_entries t)
+let runs_in_start_order t = List.map run_of_entry (Store.entries_in_registration_order t)

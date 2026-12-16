@@ -39,9 +39,12 @@ A replacement of the same length can require a fresh read.
 
 The theorem concerns the keys passed to [`Librarian_ask.to_call`](../../lib/librarian/librarian_ask.ml)
 on each side of the lane, before filtering resolved targets by id.
-It assumes faithful equality checks, the supplied storage outcomes and
-a selected read. A higher-priority room request can delay that read.
-The call list does not guarantee a provider call or a successful answer.
+It assumes faithful equality checks and the supplied storage outcomes.
+The read must be selected immediately on adoption and reach a `Made`
+question with Memory. The generated question id is an input. Earlier
+failures, `Nothing_readable`, solo reads and reads following a higher-priority
+room request are outside this claim. The call list does not guarantee
+a provider call or a successful answer.
 `AdoptedRead.previous_answer_late` assumes the new ticket differs from
 a previous ticket, independently of the displayed number.
 

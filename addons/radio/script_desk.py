@@ -302,9 +302,12 @@ class ScriptDesk:
         history = page.get("history")
         if not history or history[0]["revision"] != page["revision"]:
             return
+        copy = history[0]["copy"]
+        if copy.get("excerpt_id") and (not page.get("excerpt") or actor == page["excerpt"]["prepared_by"]):
+            return
         entry = self.store.unread_reviews.get(page["script_id"])
         if (entry and grant == event_id(self.installation, "script_review", entry.delivery)
-                and self._independent(actor, page["author"], history[0]["copy"].get("newsroom"))):
+                and self._independent(actor, page["author"], copy.get("newsroom"))):
             self._forget_unread(page)
 
     def _recover_review(self, channel: str, now: float) -> None:
@@ -1577,7 +1580,6 @@ class ScriptDesk:
             if (not self._independent(actor, row["author"], source)
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
-            self._forget_unread(row)  # A decision may still be rendering across the handoff.
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
@@ -1603,6 +1605,7 @@ class ScriptDesk:
                 result = self._summary(self._get(script_id))
             elif suggestion is not None:
                 raise ValueError("Suggested wording requires a revision and fresh host consent")
+            self._forget_unread(row)  # A decision may still be rendering across the handoff.
         if verdict in (Verdict.REVISE, Verdict.RESELECT):
             mark_effect()
             return result

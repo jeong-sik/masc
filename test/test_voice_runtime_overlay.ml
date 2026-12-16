@@ -43,22 +43,6 @@ let test_config () = Masc.Workspace.default_config voice_test_base
 let allow_external_effect ~operation:_ ~input:_ ~call_summary:_ ~continue =
   continue ()
 
-(* The stdlib has no unsetenv, and [Unix.putenv key ""] leaves the variable
-   set to an empty string. The test dependency library carries a C stub for
-   the real call. *)
-external unsetenv : string -> unit = "masc_test_unsetenv"
-
-let without_env key f =
-  let prior = Sys.getenv_opt key in
-  unsetenv key;
-  Fun.protect
-    ~finally:(fun () ->
-      match prior with
-      | Some v -> Unix.putenv key v
-      | None -> unsetenv key)
-    f
-;;
-
 let write_file path contents =
   let oc = open_out path in
   Fun.protect
@@ -517,8 +501,7 @@ let broken_config_json = "{ this is not json"
 
    [Voice_config.load_detailed] reads the config root's [runtime.toml]
    [\[voice\]] section before the JSON file, and the root follows the
-   chosen workspace only while MASC_CONFIG_DIR is unset; MASC_CONFIG_DIR is
-   cleared so the config read is the one written here. *)
+   adopted workspace, so the config read is the one written here. *)
 let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review () =
   Eio_main.run
   @@ fun env ->
@@ -528,7 +511,6 @@ let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review ()
   let clock = Eio.Stdenv.clock env in
   let mono_clock = Eio.Stdenv.mono_clock env in
   Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
-    without_env "MASC_CONFIG_DIR" @@ fun () ->
     with_voice_config_file {|{ "capture": { "trigger_margin_db": "6" } }|} (fun () ->
       let config = test_config () in
       let meta = make_keeper_meta "voice-invalid-config-keeper" in
@@ -692,7 +674,6 @@ let stt_chain_fixture ~first ~second f =
       first_cmd second_cmd
   in
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
-    without_env "MASC_CONFIG_DIR" @@ fun () ->
     with_voice_config_file config (fun () ->
       f ~audio ~first_marker ~second_marker ~first_cmd ~second_cmd))
 ;;

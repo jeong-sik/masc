@@ -17,14 +17,7 @@ let with_fixture f = Eio_main.run (fun _env ->
   let base = Filename.temp_file "masc-world-configuration-" "" in
   Unix.unlink base;
   Unix.mkdir base 0o700;
-  let keys = ["MASC_CONFIG_DIR"; "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"] in
-  let saved = List.map (fun key -> key, Sys.getenv_opt key) keys in
-  Fun.protect ~finally:(fun () ->
-    List.iter (fun (key, value) -> match value with
-      | None -> Unix.unsetenv key | Some value -> Unix.putenv key value) saved;
-    remove base) (fun () ->
-    Unix.unsetenv "MASC_CONFIG_DIR";
-    Unix.putenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true";
+  Fun.protect ~finally:(fun () -> remove base) (fun () ->
     let config = Config_dir_resolver.base_path_config_root ~cwd:base base in
     mkdir (Filename.concat config "keepers");
     f ~base ~config))
@@ -144,18 +137,6 @@ let test_absence_is_preserved () = with_fixture (fun ~base ~config:_ ->
   Alcotest.(check bool) "missing overrides stay absent" true (bundle.overrides = None);
   Alcotest.(check int) "empty readable Keeper directory" 0 (List.length bundle.keepers))
 
-let test_resolved_root_alias () = with_fixture (fun ~base ~config ->
-  install ~base ~config;
-  let other_base = Filename.concat base "other-world" in
-  mkdir (Config_dir_resolver.masc_root ~base_path:other_base);
-  Unix.putenv "MASC_CONFIG_DIR" config;
-  let bundle = capture other_base in
-  Alcotest.(check string) "actual shared config root is recorded" config bundle.origin.config_root;
-  Alcotest.(check string) "explicit workspace identity is retained" other_base bundle.origin.base_path;
-  Alcotest.(check int) "the aliased root's Keeper is exported" 1 (List.length bundle.keepers);
-  Alcotest.(check bool) "overrides belong to the explicit workspace, not the aliased config root"
-    true (bundle.overrides = None))
-
 let () = Alcotest.run "World_configuration"
   ["documents", [
     Alcotest.test_case "full authored documents survive export and decode" `Quick test_full_documents;
@@ -164,5 +145,4 @@ let () = Alcotest.run "World_configuration"
     Alcotest.test_case "declaration symlink stays outside the export" `Quick test_symlink_is_not_followed;
     Alcotest.test_case "changed payload cannot retain its digest" `Quick test_changed_payload_digest;
     Alcotest.test_case "missing documents preserve absence" `Quick test_absence_is_preserved;
-    Alcotest.test_case "BasePaths can alias the resolved config root" `Quick test_resolved_root_alias;
   ]]

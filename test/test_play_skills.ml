@@ -278,8 +278,7 @@ let with_fixture f =
     List.iter (fun (relative, contents) -> write_file (Filename.concat package relative) contents) package_files;
     let state = Masc.Mcp_server.For_testing.create_state ~base_path:root in
     let config = Masc.Mcp_server.workspace_config state in
-    Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
-    Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
+    Masc_test_deps.with_workspace root (fun () ->
     Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
       Eio_main.run (fun env ->
         Masc_test_deps.init_eio_clock env;
@@ -305,7 +304,7 @@ let with_fixture f =
               let stops = ref 0 in
               Lane.For_testing.with_backend (backend ~stops) (fun () ->
                 f { root; state; config; workspace; declarations; package; player; stops;
-                    sleep = Eio.Time.sleep clock })))))))))))
+                    sleep = Eio.Time.sleep clock }))))))))))
 
 let guide fx =
   let response = get fx Masc.Play_invite.agent_guide_path in

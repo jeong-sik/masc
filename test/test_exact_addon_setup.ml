@@ -49,12 +49,6 @@ let reports ~base_path ~docker =
   | Ok outcome -> outcome.Setup.reports
   | Error error -> fail (Setup.error_message error)
 
-let with_env name value f =
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> match previous with
-    | Some value -> Unix.putenv name value | None -> Unix.unsetenv name) f
-
 let installed (report : Setup.report) =
   match report.result with
   | Ok installed -> installed
@@ -123,26 +117,28 @@ let without_docker_the_folders_are_still_written () = with_workspace (fun ~base_
 
 let declared_installs_only_what_the_declarations_name () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
-  let config_root = Filename.concat base_path "configuration" in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
   Fs_compat.mkdir_p directory;
+  (* The config root reads as present once it holds keepers/, prompts/ or
+     runtime.toml; the declarations folder alone does not make it one. *)
+  Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
   let declare file keys =
     write (Filename.concat directory file)
       (Printf.sprintf "id = %S\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" file keys) in
   declare "judge.toml" "package = \"hitl-auto-judge\"\n";
   declare "placed.toml" "manifest_path = \"../elsewhere/lane.toml\"\n";
   declare "broken.toml" "package = 1\n";
-  with_env "MASC_CONFIG_DIR" config_root (fun () ->
-    match Setup.run ~base_path ~docker ~scope:Setup.Declared with
-    | Error error -> fail (Setup.error_message error)
-    | Ok { Setup.reports; unread } ->
-        check (list string) "only the carried package a declaration names"
-          [Carried.name Carried.Hitl_auto_judge]
-          (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
-        List.iter (fun report -> ignore (installed report)) reports;
-        check (list string) "a declaration whose package choice does not read is named"
-          [Filename.concat directory "broken.toml"]
-          (List.map (fun (issue : Lane_addon_config.issue) -> issue.source_path) unread)))
+  match Setup.run ~base_path ~docker ~scope:Setup.Declared with
+  | Error error -> fail (Setup.error_message error)
+  | Ok { Setup.reports; unread } ->
+      check (list string) "only the carried package a declaration names"
+        [Carried.name Carried.Hitl_auto_judge]
+        (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
+      List.iter (fun report -> ignore (installed report)) reports;
+      check (list string) "a declaration whose package choice does not read is named"
+        [Filename.concat directory "broken.toml"]
+        (List.map (fun (issue : Lane_addon_config.issue) -> issue.source_path) unread))
 
 let a_relative_base_path_is_refused () =
   match Setup.run ~base_path:"relative/workspace" ~docker:"docker" ~scope:Setup.Every_carried with

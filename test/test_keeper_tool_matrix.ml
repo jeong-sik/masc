@@ -195,8 +195,7 @@ let run_capture_process ~env ~out_file ~err_file prog argv =
           process_exit_code (wait_for_child ())))
 
 let isolated_child_env_unset =
-  [ "MASC_CONFIG_DIR"
-  ; "MASC_TOKEN"
+  [ "MASC_TOKEN"
   ; "MCP_SESSION_ID"
   ; "OPENAI_API_KEY"
   ; "ANTHROPIC_API_KEY"

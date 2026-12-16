@@ -76,10 +76,9 @@ let with_workspace contents f =
   Unix.mkdir config_directory 0o755;
   let path = Filename.concat config_directory Config_dir_resolver.runtime_toml_filename in
   write path contents;
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None (fun () ->
-    Fun.protect
-      ~finally:(fun () -> cleanup base_path)
-      (fun () -> f ~base_path ~path))
+  Fun.protect
+    ~finally:(fun () -> cleanup base_path)
+    (fun () -> f ~base_path ~path)
 ;;
 
 let parsed ~key ~value =

@@ -519,9 +519,9 @@ let test_query_offers_the_shipped_templates () =
   with_temp_dir (fun base_path ->
       let config = Workspace_utils.default_config base_path in
       ignore (Masc.Workspace.init config ~agent_name:None : string);
-      let config_root = Filename.concat base_path "empty-fusion-config" in
-      Unix.mkdir config_root 0o700;
-      Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+      let config_root = Filename.concat base_path ".masc/config" in
+      if not (Sys.file_exists config_root) then Unix.mkdir config_root 0o700;
+      Masc_test_deps.with_workspace base_path @@ fun () ->
       let response =
         Masc.Graphql_api.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())

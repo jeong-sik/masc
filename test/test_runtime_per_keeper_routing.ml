@@ -121,21 +121,11 @@ let string_contains haystack needle =
     loop 0
 ;;
 
-(* Point MASC_CONFIG_DIR at an isolated temp dir and reset the resolver cache so
-   the new value takes effect; restore the prior value on exit. *)
-let with_config_dir f =
-  with_temp_dir "runtime-per-keeper-routing-config" @@ fun config_dir ->
-  let original = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Fun.protect
-    ~finally:(fun () ->
-      (match original with
-       | Some value -> Unix.putenv "MASC_CONFIG_DIR" value
-       | None -> Unix.putenv "MASC_CONFIG_DIR" "");
-      Config_dir_resolver.reset ())
-    (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
-      f config_dir)
+(* Adopt an empty temp workspace, so its config root holds no keeper
+   declaration; the previous workspace comes back on exit. *)
+let with_empty_workspace f =
+  with_temp_dir "runtime-per-keeper-routing-config" @@ fun root ->
+  Masc_test_deps.with_workspace root f
 ;;
 
 let make_meta name : KMC.keeper_meta =
@@ -3006,7 +2996,7 @@ let test_runtime_config_text_save_judges_fusion_only_when_changed () =
 ;;
 
 let test_undeclared_keeper_falls_to_default () =
-  with_config_dir (fun _config_dir ->
+  with_empty_workspace (fun () ->
     with_runtime_initialized (fun () ->
       (* no keepers/nobody.toml → runtime_id = None → [runtime].default *)
       Alcotest.(check string)

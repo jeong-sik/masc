@@ -10,17 +10,14 @@ let write path content = Out_channel.with_open_bin path (fun out -> output_strin
 
 let with_fixture use =
   let base_path = Filename.temp_dir "masc-declared-guests-" "" in
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Fun.protect ~finally:(fun () ->
-    (match previous with Some value -> Unix.putenv "MASC_CONFIG_DIR" value
-     | None -> Unix.unsetenv "MASC_CONFIG_DIR");
-    Fs_compat.remove_tree base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" "declared-config";
-      let config_dir = Filename.concat base_path "declared-config" in
+      let masc_dir = Filename.concat base_path ".masc" in
+      Unix.mkdir masc_dir 0o700;
+      let config_dir = Filename.concat masc_dir "config" in
       Unix.mkdir config_dir 0o700;
       let directory = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-      Alcotest.(check string) "canonical explicit config override is honored"
+      Alcotest.(check string) "keepers directory lives under the workspace config root"
         (Filename.concat config_dir "keepers") directory;
       use ~base_path ~directory)
 ;;
@@ -252,7 +249,7 @@ let test_owner_pid_never_controls_declared_guest_survival () =
         (Declared.select ~base_path ~declarations row)) (Inventory.rows inventory)) ["1"; "2147483647"])
 ;;
 
-let test_revalidation_refuses_changed_bytes_identity_and_config_resolution () =
+let test_revalidation_refuses_changed_bytes_and_identity () =
   with_fixture (fun ~base_path ~directory ->
     Unix.mkdir directory 0o700;
     let file = Filename.concat directory "keeper.toml" in
@@ -262,10 +259,7 @@ let test_revalidation_refuses_changed_bytes_identity_and_config_resolution () =
     (match Declared.revalidate first with Error _ -> () | Ok () -> Alcotest.fail "changed declaration accepted");
     let second = value (Declared.read ~base_path) in
     Unix.rename directory (directory ^ "-old"); Unix.mkdir directory 0o700;
-    (match Declared.revalidate second with Error _ -> () | Ok () -> Alcotest.fail "replaced roster accepted");
-    let third = value (Declared.read ~base_path) in
-    Unix.putenv "MASC_CONFIG_DIR" "other-config";
-    (match Declared.revalidate third with Error _ -> () | Ok () -> Alcotest.fail "changed config resolution accepted"))
+    (match Declared.revalidate second with Error _ -> () | Ok () -> Alcotest.fail "replaced roster accepted"))
 ;;
 
 let () = Alcotest.run "keeper_microvm_declared_guests"
@@ -280,4 +274,4 @@ let () = Alcotest.run "keeper_microvm_declared_guests"
     Alcotest.test_case "canonical backend and network defaults" `Quick test_canonical_host_backend_and_network_defaults;
     Alcotest.test_case "foreign and malformed scope preserves" `Quick test_scope_mismatch_and_malformed_labels_preserve;
     Alcotest.test_case "former owner PID is irrelevant" `Quick test_owner_pid_never_controls_declared_guest_survival;
-    Alcotest.test_case "stale observations cannot authorize deletion" `Quick test_revalidation_refuses_changed_bytes_identity_and_config_resolution]]
+    Alcotest.test_case "stale observations cannot authorize deletion" `Quick test_revalidation_refuses_changed_bytes_and_identity]]

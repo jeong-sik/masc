@@ -23,23 +23,12 @@ let repo_root () =
     in
     ascend (Sys.getcwd ())
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-
 let with_repo_prompt_config f =
   let root = repo_root () in
-  let config_dir = Filename.concat root "config" in
-  let prompts_dir = Filename.concat config_dir "prompts" in
-  let original_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
+  let prompts_dir = Filename.concat (Filename.concat root "config") "prompts" in
   Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original_config;
-      Config_dir_resolver.reset ();
-      Prompt_registry.clear ())
+    ~finally:(fun () -> Prompt_registry.clear ())
     (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
       Prompt_registry.clear ();
       Prompt_registry.set_markdown_dir prompts_dir;
       Masc.Prompt_defaults.init ();
@@ -117,8 +106,7 @@ let test_group_name_is_escaped () =
   check bool "group body is rendered" true (contains ~needle:"\nShip it.\n</group>" rendered)
 
 (* [member_group] reads the group file under the config root the resolver
-   gives for the workspace. The root is named through [MASC_CONFIG_DIR] so the
-   case does not depend on what an earlier case left in the environment. *)
+   gives for the workspace, [<base_path>/.masc/config]. *)
 let temp_dir () =
   let dir = Filename.temp_file "test_keeper_group_prompt_" "" in
   Unix.unlink dir;
@@ -135,17 +123,12 @@ let rec rm_rf path =
 
 let with_group_file f =
   let base_path = temp_dir () in
-  let config_root = Filename.concat base_path "config" in
-  let original_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
+  let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
   Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original_config;
-      Config_dir_resolver.reset ();
-      try rm_rf base_path with Sys_error _ | Unix.Unix_error _ -> ())
+    ~finally:(fun () -> try rm_rf base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->
+      Unix.mkdir (Filename.dirname config_root) 0o755;
       Unix.mkdir config_root 0o755;
-      Unix.putenv "MASC_CONFIG_DIR" config_root;
-      Config_dir_resolver.reset ();
       (match Keeper_group_config.save_atomic ~config_root (group "Take the task.") with
        | Ok () -> ()
        | Error msg -> failf "save_atomic failed: %s" msg);

@@ -235,8 +235,6 @@ let with_shutdown_fence config keeper_name operation_id f =
 
 let check_owner_action_for_pending_queue config keeper_name =
   let base_path = config.Workspace_utils_backend_setup.base_path in
-  let config_dir = Filename.concat base_path "waiting-inventory-config" in
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_dir) @@ fun () ->
   Masc_test_rbac_fixture.with_fixture ~base_path @@ fun accounts ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Fs_compat.mkdir_p keepers_dir;

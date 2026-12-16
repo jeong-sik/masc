@@ -324,11 +324,6 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
   check bool "the original private grants remain unchanged" true (private_grant_snapshot base_path=original_grants);
   check bool "the original authorization log remains unchanged" true
     (In_channel.with_open_bin log_path In_channel.input_all=original_log))
-let with_env name value f =
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
-
 (* Real HTTP method dispatch and browser authentication, without a socket or a
    worker. Connection: close lets the collector await the complete response,
    including handlers that yield while reading the request body. *)
@@ -402,8 +397,7 @@ let test_personal_http_method_and_csrf () =
             write path source_text;
             let declaration = Lane_addon_config.load_source ~packages
               ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
-            with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
-              with_env "MASC_CONFIG_DIR" config_root (fun () ->
+            Masc_test_deps.with_workspace base_path (fun () ->
                 let previous = Server_auth.For_testing.snapshot_server_state () in
                 Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
                   Server_auth.For_testing.restore_server_state
@@ -450,7 +444,7 @@ let test_personal_http_method_and_csrf () =
                   check int "owner can inspect their Keeper's webhook status" 200 owner_get_status;
                   let rec response_contains offset = offset + String.length key <= String.length owner_get_response &&
                     (String.sub owner_get_response offset (String.length key) = key || response_contains (offset+1)) in
-                  check bool "GET /webhooks never exposes key bytes" false (response_contains 0))))))))))
+                  check bool "GET /webhooks never exposes key bytes" false (response_contains 0)))))))))
 
 (* A poke names the binding's owner from the installation's attached run, so
    the HTTP test below attaches its declarations. Declaration parsing,
@@ -538,8 +532,7 @@ let test_installation_http_provision_and_inventory () =
             write path source_text;
             let declaration = Lane_addon_config.load_source ~packages
               ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
-            with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
-              with_env "MASC_CONFIG_DIR" config_root (fun () ->
+            Masc_test_deps.with_workspace base_path (fun () ->
                 let previous = Server_auth.For_testing.snapshot_server_state () in
                 Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
                   Server_auth.For_testing.restore_server_state
@@ -709,7 +702,7 @@ let test_installation_http_provision_and_inventory () =
                     Yojson.Safe.Util.(gh_evidence |> member "protocol" |> to_string);
                   check string "github_v1 poke payload readable directly via evidence" "opened"
                     Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string);
-                  detach_all ~clock ~config ~directory)))))))))
+                  detach_all ~clock ~config ~directory))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =
   with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->

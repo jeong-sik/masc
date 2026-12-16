@@ -1308,7 +1308,6 @@ streaming = true
               Alcotest.(check bool) "active_authz_keeper_names includes registered operator keeper" true
                 (List.mem "op-fleet-seam" active_names);
               let cfg = Masc.Workspace.default_config base_path in
-              Unix.putenv "MASC_CONFIG_DIR" "";
               let keepers_dir =
                 Filename.concat
                   (Filename.concat (Filename.concat base_path ".masc") "config")

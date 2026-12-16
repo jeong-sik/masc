@@ -50,11 +50,7 @@ let with_workspace_directory f =
   let path = Filename.temp_dir "goal-worker-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree path;
     Config_dir_resolver.reset ()) (fun () ->
-  Masc_test_deps.with_workspace path (fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
-    (Some (Filename.concat path ".masc/config")) (fun () ->
-    Config_dir_resolver.reset ();
-    f path)))
+  Masc_test_deps.with_workspace path (fun () -> f path))
 
 let with_workspace_context ~initialize path f =
   Fun.protect ~finally:Fs_compat.clear_fs (fun () ->

@@ -235,8 +235,6 @@ let test_read () =
 ;;
 
 let () =
-  (* The configuration is the one under [.masc], not one the environment names. *)
-  Unix.putenv Env_config_core.config_dir_env_key "";
   Alcotest.run
     "keeper_account_home_reach"
     [ ( "lanes"

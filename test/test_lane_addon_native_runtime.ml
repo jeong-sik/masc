@@ -447,9 +447,7 @@ let shipped_webhook_connection () = with_fixture (fun clock root config ->
   let read path = In_channel.with_open_bin path In_channel.input_all in
   let put path bytes = Fs_compat.mkdir_p (Filename.dirname path); write path bytes in
   ignore (Workspace.init config ~agent_name:None);
-  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
-  Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some accounts.config_dir) (fun () ->
+  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun _accounts ->
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:root in
     let directory = Lane_addon_config.directory ~config_root in
     let package = Filename.concat (Config_dir_resolver.packages_dir ~base_path:root) "webhook-0.1.0" in
@@ -534,7 +532,7 @@ sources=[]
     check bool "reconcile releases the actual shipped worker" false (Posix_spawn_detached.group_id_has_members pid);
     check string "the installed incarnation is retained as detached" "detached"
       (dispatch config R.Inspect ["instance_id",`String instance_id] |> member "instances"
-       |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))))
+       |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))
 
 let storage_connection ~worker ~protocol ~manifest_file () = with_fixture (fun clock root config ->
   let module Storage = Keeper_storage in

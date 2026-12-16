@@ -788,8 +788,7 @@ let process_step root operation =
     Masc_test_deps.init_unified_tool_registry ();
     let local_config = Filename.concat (Workspace.masc_dir config) "config" in
     Fs_compat.mkdir_p local_config;
-    Unix.putenv Env_config_core.config_dir_env_key local_config;
-    Config_dir_resolver.reset ();
+    Masc_test_deps.adopt_workspace base;
     let declaration = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:base keeper in
     Fs_compat.mkdir_p (Filename.dirname declaration);
     write declaration (Printf.sprintf

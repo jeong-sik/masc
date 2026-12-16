@@ -139,7 +139,6 @@ let test fixture =
 ;;
 
 let () =
-  Unix.putenv "MASC_CONFIG_DIR" "";
   match Sys.argv with
   | [| _; "--emit"; path |] -> emit path
   | _ -> test (Json.from_file fixture_path)

@@ -28,9 +28,6 @@ let unwrap = function Ok v -> v | Error message -> fail message
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let with_env name value f =
-  let previous = Sys.getenv_opt name in Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
 
 let fixture_frame = 4096
 let carried_packages (config : Workspace.config) = Config_dir_resolver.packages_dir ~base_path:config.base_path
@@ -192,8 +189,6 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
     write (Filename.concat root ".masc/schemas/author.json") author_schema;
     write (Filename.concat directory "quiz.toml") declaration;
     Masc_test_deps.with_workspace root (fun () ->
-    with_env "MASC_CONFIG_DIR" config_root (fun () ->
-      with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
         Eio_main.run (fun env ->
           Fs_compat.set_fs (Eio.Stdenv.fs env);
           let clock = Eio.Stdenv.clock env in
@@ -219,7 +214,7 @@ let with_installation ?deliver_reply ?during_delivery ?owner_setup ?before_listi
                   let source = Filename.concat directory "quiz.toml" in
                   if Sys.file_exists source then Sys.remove source;
                   ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
-                  await clock (fun () -> host_requests config = `Null)))))))))))
+                  await clock (fun () -> host_requests config = `Null)))))))))
 
 (* Event 4. The registry is process-wide, so each call names a new slot: a
    publication that changes nothing about the lane wakes no one. *)

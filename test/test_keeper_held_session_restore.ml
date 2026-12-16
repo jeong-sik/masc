@@ -36,9 +36,6 @@ let test_keeper_boots_while_real_restore_is_held () =
   let base_path = Filename.temp_dir "keeper-held-restore-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "1") @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR"
-    (Some (Filename.concat base_path ".masc/config")) @@ fun () ->
   Masc_test_deps.with_process_env "MASC_KEEPER_AUTONOMOUS_ENABLED" (Some "true") @@ fun () ->
   Eio_main.run @@ fun env ->
   let previous_context = Eio_context.snapshot_state () in

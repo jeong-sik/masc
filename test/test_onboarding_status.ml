@@ -548,32 +548,6 @@ let a_named_backend_is_not_replaced_by_the_host_default () = with_workspace @@ f
   check bool "the host default's service is not asked" false
     (List.mem apple_inventory (calls ()))
 
-let setup_reads_imp_from_the_active_config () = with_workspace @@ fun base ->
-  let docker_toml = read "../config/keepers-default/imp.toml" in
-  imp_workspace base (microvm_imp "nerdctl_kata");
-  let active_config = Filename.concat base "custom-config" in
-  let active_keepers = Filename.concat active_config "keepers" in
-  List.iter (fun path -> Unix.mkdir path 0o700) [active_config; active_keepers];
-  write (Filename.concat active_config "runtime.toml")
-    (read "../scripts/fixtures/release-evidence/runtime.toml");
-  write (Filename.concat active_keepers "imp.toml") docker_toml;
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Unix.putenv "MASC_CONFIG_DIR" "custom-config";
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" (Option.value previous ~default:""))
-    (fun () ->
-      let run, _ = fixture_runner healthy_docker in
-      let inspect () = Onboarding_status.inspect ~run ~base_path:(Some base) in
-      let observed = inspect () in
-      check bool "setup observes the declaration" true
-        (condition Onboarding_status.Keeper_declaration observed = Onboarding_status.Satisfied);
-      check bool "setup describes the configured Docker backend" true
-        (String.starts_with ~prefix:"docker: " (sandbox_check_of observed).message);
-      Sys.remove (Filename.concat base ".masc/config/keepers/imp.toml");
-      check bool "the default copy is optional with an active declaration" true
-        (condition Onboarding_status.Keeper_declaration (inspect ()) = Onboarding_status.Satisfied))
-
 (* The declaration is a file and is read before any command: a backend it
    cannot name is setup, and nothing is probed for it. *)
 let an_invalid_declaration_is_setup_and_probes_nothing () = with_workspace @@ fun base ->
@@ -634,8 +608,6 @@ let () = run "Onboarding observations"
                        a_declaration_that_names_no_backend_is_read_as_boot_reads_it;
                      test_case "a named backend is not replaced by the host default" `Quick
                        a_named_backend_is_not_replaced_by_the_host_default;
-                     test_case "setup reads imp from the active config directory" `Quick
-                       setup_reads_imp_from_the_active_config;
                      test_case "a declared remote SSH backend is unverified, not unconfigured" `Quick
                        a_declared_remote_ssh_backend_is_unverified_not_unconfigured;
                      test_case "an invalid declaration is setup and probes nothing" `Quick

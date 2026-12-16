@@ -2394,7 +2394,6 @@ let test_truncated_structured_response_reads_as_truncation () =
   | _ -> failwith "valid structured JSON must classify as Vo_ok"
 
 let test_browser_screenshot_reaches_vision_reader () =
-  with_env "MASC_CONFIG_DIR" "" (fun () ->
   with_temp_base (fun ambient_base ->
     let base_path = Filename.concat ambient_base "served-workspace" in
     Unix.mkdir base_path 0o700;
@@ -2562,10 +2561,9 @@ let test_browser_screenshot_reaches_vision_reader () =
             (* The stored screenshot is rebuilt from checked fields; the
                connection's transport is one of them. *)
             assert (assoc_string "transport" data = "ego_task_space");
-            if mode = "screenshot" then verify_pointer_receipt "live" data) ["elements";"screenshot"]))))))
+            if mode = "screenshot" then verify_pointer_receipt "live" data) ["elements";"screenshot"])))))
 
 let test_native_browser_screenshot_artifact_scope () =
-  with_env "MASC_CONFIG_DIR" "" (fun () ->
   with_temp_base (fun base_path ->
     let config = Masc.Workspace.default_config base_path in
     let meta = make_meta "native-browser-screenshot" in
@@ -2640,7 +2638,7 @@ let test_native_browser_screenshot_artifact_scope () =
         extra := ["viewport",`Assoc ["documentId",`String "forged-pointer-frame";
           "width",`Float 800.;"height",`Float 600.;"scrollX",`Float 0.;"scrollY",`Float 0.]];
         assert ((capture options).disposition <> Tool_result.Completed ());
-        assert (list_meta_files () = stored)))))
+        assert (list_meta_files () = stored))))
 
 let test_browser_screenshot_preserves_space () =
   with_temp_base (fun base_path ->

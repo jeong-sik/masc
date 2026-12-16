@@ -25,20 +25,12 @@ let rec remove path =
 
 let with_workspace f =
   let base = Filename.temp_dir "lane-sub-wake-" "" in
-  let old_cfg = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  let old_override = Sys.getenv_opt "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" in
   let old_reg = Atomic.get Workspace_hooks.schedule_wake_target_registered_fn in
-  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base ".masc/config");
-  Unix.putenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true";
   Atomic.set Workspace_hooks.schedule_wake_target_registered_fn (fun _config keeper ->
     Ok (String.equal keeper "researcher"));
   Fun.protect
     ~finally:(fun () ->
       Atomic.set Workspace_hooks.schedule_wake_target_registered_fn old_reg;
-      (match old_cfg with None -> Unix.unsetenv "MASC_CONFIG_DIR" | Some v -> Unix.putenv "MASC_CONFIG_DIR" v);
-      (match old_override with
-       | None -> Unix.unsetenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"
-       | Some v -> Unix.putenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" v);
       remove base)
     (fun () ->
       Eio_main.run (fun env ->

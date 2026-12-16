@@ -94,7 +94,6 @@ default="snapshot.sample"
 
 let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(primary_images=true) ?primary_error_bytes ?initial_pressure ?fixed_temperature ?(omit_temperature=false) ?(diagnostic_write_failure=false) () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;
@@ -339,7 +338,6 @@ max_reply_bytes=4194304
 
 let test_invalid_sampling_route_is_stable_until_runtime_update () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock @@ fun () ->

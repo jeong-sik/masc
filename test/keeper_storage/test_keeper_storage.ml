@@ -144,23 +144,20 @@ let test_config_mount ~base_path ~root ~path =
   let a = grant "writer" Read_write and name = "team" in
   let set () = Storage.set ~base_path ~name ~path ~grants:[a] in
   let resolve () = Storage.resolve ~base_path ~keeper:"writer" ~uid:(Some a.uid) ~name in
-  let with_override config f =
-    let saved = Sys.getenv_opt "MASC_CONFIG_DIR" in
-    Unix.putenv "MASC_CONFIG_DIR" config;
-    Fun.protect f ~finally:(fun () ->
-      match saved with
-      | Some old -> Unix.putenv "MASC_CONFIG_DIR" old
-      | None -> Unix.unsetenv "MASC_CONFIG_DIR")
+  (* The workspace config root, <base>/.masc/config. A symlink there moves
+     the config directory the server reads. *)
+  let config = Filename.concat root "config" in
+  let with_config_at target f =
+    Unix.symlink target config;
+    Fun.protect f ~finally:(fun () -> Unix.unlink config)
   in
-  let selected = Filename.concat base_path "selected-config" in
-  with_override selected (fun () -> ok (set ()));
+  ok (set ());
   let subtree = Filename.concat path "configuration" in
   Unix.mkdir subtree 0o700;
-  Unix.symlink subtree selected;
-  with_override selected (fun () ->
+  with_config_at subtree (fun () ->
     expect_error "cannot share a parent of mounted config" Folder_unavailable (set ());
-    expect_error "override changed after registration" Folder_unavailable (resolve ()));
-  with_override (Filename.concat root "storage") (fun () ->
+    expect_error "config moved after registration" Folder_unavailable (resolve ()));
+  with_config_at (Filename.concat root "storage") (fun () ->
     expect_error "mounted registry cannot store a grant" Registry_unavailable (set ());
     expect_error "mounted registry cannot provide a grant" Registry_unavailable (resolve ()));
   ignore (ok (resolve ()))

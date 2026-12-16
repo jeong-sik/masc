@@ -69,8 +69,8 @@ let write_file path content =
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc content)
 
-(* The declaration the server reads: the resolver's path, which follows
-   MASC_CONFIG_DIR when one is set. *)
+(* The declaration the server reads: the resolver's path below the
+   workspace's config root. *)
 let declaration_path ~config name =
   Config_dir_resolver.keeper_toml_path_for_base_path
     ~base_path:config.Workspace.base_path name

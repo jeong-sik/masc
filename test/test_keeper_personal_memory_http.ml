@@ -184,7 +184,6 @@ let seed ?(name = keeper_name) config =
 
 let with_fixture f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   let base_path = Filename.temp_dir "personal-memory-http" "" in
   let previous = Server_auth.For_testing.snapshot_server_state () in
   Config_dir_resolver.reset ();

@@ -73,7 +73,6 @@ let ensure_runtime () =
   end
 
 let with_workspace f =
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Config_dir_resolver.reset ();
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   let base_path = temp_dir () in

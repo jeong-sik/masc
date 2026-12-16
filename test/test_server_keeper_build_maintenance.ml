@@ -18,14 +18,8 @@ let with_fixture f =
   let config_dir = Filename.concat base ".masc/config" in
   let keepers = Filename.concat config_dir "keepers" in
   mkdir_p keepers;
-  let previous = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Fun.protect ~finally:(fun () ->
-    Unix.putenv "MASC_CONFIG_DIR" (Option.value previous ~default:"");
-    Config_dir_resolver.reset ();
-    remove_tree base)
+  Fun.protect ~finally:(fun () -> remove_tree base)
     (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
       let config = Workspace.default_config base in
       let profile name contents =
         let path = Filename.concat keepers (name ^ ".toml") in

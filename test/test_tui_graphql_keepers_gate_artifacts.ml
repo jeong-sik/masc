@@ -56,7 +56,6 @@ let with_pending_confirm_read_result value f =
     f
 
 let with_workspace f =
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Config_dir_resolver.reset ();
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   Keeper_approval_queue.For_testing.reset_runtime_state ();

@@ -30,7 +30,6 @@ let write path text =
 
 let with_base_path f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.secret_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun _env ->
   let base_path = Filename.temp_dir "purge-inherited-stores-" "" in

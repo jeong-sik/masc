@@ -17,9 +17,6 @@ let text key json = member key json |> Yojson.Safe.Util.to_string
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let with_env name value f =
-  let previous = Sys.getenv_opt name in Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
 
 let obj fields = `Assoc fields
 let str value = `String value
@@ -301,8 +298,6 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
     write (Filename.concat directory "composer.toml") (declaration ~enabled:true);
     write (Filename.concat config_root "patches/act-chain.toml") initial_patch;
     Masc_test_deps.with_workspace root (fun () ->
-    with_env "MASC_CONFIG_DIR" config_root (fun () ->
-    with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
       Eio_main.run (fun env ->
         Masc_test_deps.with_server_eio_ready @@ fun () ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -341,7 +336,7 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
                 await clock (fun () -> first_observation config instance.instance_id);
                 f ~env ~sw ~clock ~config ~config_root ~worker ~declare;
                 Sys.remove (Filename.concat directory "composer.toml");
-                reconcile ())))))))))
+                reconcile ())))))))
 
 let with_chain ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime f =
   with_chain_env ?manifest ?declaration ?initial_patch ?with_workspace ?with_runtime

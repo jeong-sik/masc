@@ -25,10 +25,6 @@ let rec remove_tree path =
       Unix.rmdir path
   | _ -> Unix.unlink path
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-let with_environment name value f =
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
 
 let ordinary_body = "Continue the ordinary task using the existing tools."
 let document name body =
@@ -222,24 +218,23 @@ manifest_path = %S
 machine_id = "workspace-msx"
 sources = %s
 |} (Filename.concat package "lane.toml") sources);
-    with_environment "MASC_CONFIG_DIR" config_root (fun () ->
-      with_environment "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
-        Eio_main.run (fun env ->
-          Fs_compat.set_fs (Eio.Stdenv.fs env);
-          Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
-            Eio.Switch.run (fun sw ->
-              Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
-                ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-                  Lane.For_testing.reset ();
-                  let workspace = Service.workspace_of_base_path ~base_path:root |> get in
-                  Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
-                    let fixture = { config=Workspace.default_config root; workspace; declarations;
-                      declaration; runtime_config; package; stops=ref 0; starts=ref 0;
-                      cleanup_available=ref true; observation_available=ref true } in
-                    ignore (refresh_base fixture);
-                    Lane.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
-                    Lane.For_testing.with_backend (backend fixture)
-                      (fun () -> f (Eio.Stdenv.clock env) fixture)))))))))
+    Masc_test_deps.with_workspace root (fun () ->
+      Eio_main.run (fun env ->
+        Fs_compat.set_fs (Eio.Stdenv.fs env);
+        Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+          Eio.Switch.run (fun sw ->
+            Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
+              ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+                Lane.For_testing.reset ();
+                let workspace = Service.workspace_of_base_path ~base_path:root |> get in
+                Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
+                  let fixture = { config=Workspace.default_config root; workspace; declarations;
+                    declaration; runtime_config; package; stops=ref 0; starts=ref 0;
+                    cleanup_available=ref true; observation_available=ref true } in
+                  ignore (refresh_base fixture);
+                  Lane.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
+                  Lane.For_testing.with_backend (backend fixture)
+                    (fun () -> f (Eio.Stdenv.clock env) fixture))))))))
 
 let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture ->
   let original_config = read fixture.runtime_config in

@@ -18,9 +18,8 @@
 
     An absent declaration is a different answer: a workspace producer that
     declares nothing owns the playground bundle. The reader takes the
-    declaration file from its caller rather than building the path itself,
-    because the server's declaration directory follows MASC_CONFIG_DIR
-    (#53090). The fixture names a file of its own. *)
+    declaration file from its caller rather than building the path itself
+    (#53090), so the fixture names a file of its own. *)
 
 open Alcotest
 

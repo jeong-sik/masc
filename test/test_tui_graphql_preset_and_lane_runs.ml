@@ -26,7 +26,6 @@ let temp_dir () =
   try Unix.realpath dir with Unix.Unix_error _ -> dir
 
 let with_workspace f =
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Config_dir_resolver.reset ();
   let base_path = temp_dir () in
   let config = Workspace.default_config base_path in

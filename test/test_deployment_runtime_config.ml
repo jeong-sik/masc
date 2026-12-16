@@ -2,9 +2,8 @@ open Alcotest
 
 (* [validate-runtime-config] is what the deployment gate runs on the
    runtime.toml a workspace's server reads (#39311). Each case runs the built
-   helper on a throwaway BasePath, as the gate does. The variables that move
-   the config root, the seeding and the model catalog are cleared for every
-   case, so the file under that BasePath is the one read. *)
+   helper on a throwaway BasePath, as the gate does. The variables that set
+   the seeding and the model catalog are cleared for every case. *)
 
 let read path = In_channel.with_open_bin path In_channel.input_all
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
@@ -46,8 +45,7 @@ let with_workspace f =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     Unix.mkdir (lease_root root) 0o700;
     with_env
-      [ "MASC_CONFIG_DIR", None
-      ; "MASC_CONFIG_BOOTSTRAP", None
+      [ "MASC_CONFIG_BOOTSTRAP", None
       ; "AGENT_CORE_MODEL_CATALOG", None
       ; "MASC_BASE_PATH_LEASE_DIR", Some (lease_root root) ]
       (fun () -> f root))
@@ -234,20 +232,6 @@ let test_empty_bootstrap_follows_boot exe () = with_workspace (fun root ->
     in
     reports output "boot_writes_seed=yes"))
 
-(* A caller may name MASC_CONFIG_DIR before it exists, and boot creates it. *)
-let test_missing_config_dir_needs_empty_workspace exe () =
-  with_workspace (fun root ->
-    let config_dir = Filename.concat root "not-created-yet" in
-    with_env [ "MASC_CONFIG_DIR", Some config_dir ] (fun () ->
-      let (_ : string) =
-        refuses "a MASC_CONFIG_DIR that does not exist is refused" (run_helper exe root [])
-      in
-      let output =
-        passes "an intentional new workspace passes"
-          (run_helper exe root ["--allow-empty-workspace"])
-      in
-      reports output "empty_workspace=allowed"))
-
 (* install-local-build checks the workspace masc itself would use when none is
    named, and asks the helper which one that is, so the order lives in
    Workspace_root alone. *)
@@ -430,9 +414,7 @@ let () =
       test_case "empty bootstrap follows boot's config-root decision" `Quick
         (test_empty_bootstrap_follows_boot exe);
       test_case "resolve-workspace follows masc's order" `Quick
-        (test_resolve_workspace_follows_masc exe);
-      test_case "a missing MASC_CONFIG_DIR needs an empty workspace" `Quick
-        (test_missing_config_dir_needs_empty_workspace exe)];
+        (test_resolve_workspace_follows_masc exe)];
      "kernel lease owner verification",
      [test_case "the real holder wins over advisory PID bytes and free files stay unchanged" `Quick
         (test_lease_owner_uses_kernel exe);

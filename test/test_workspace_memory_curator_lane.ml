@@ -105,43 +105,40 @@ let with_fixture f =
   let base_path = Filename.temp_dir "curator-standalone-owner-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Masc_test_deps.with_workspace base_path (fun () ->
-      Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
-        (Some (Filename.concat base_path ".masc/config"))
-        (fun () ->
-          Eio_main.run (fun env ->
-            Eio.Switch.run (fun sw ->
-              Eio_guard.enable ();
-              Eio.Switch.on_release sw Eio_guard.disable;
-              Fs_compat.set_fs (Eio.Stdenv.fs env);
-              Masc_test_deps.init_eio_clock env;
-              Process_eio.init
-                ~cwd_default:(Eio.Stdenv.cwd env)
-                ~proc_mgr:(Eio.Stdenv.process_mgr env)
-                ~clock:(Eio.Stdenv.clock env);
-              Fun.protect
-                ~finally:(fun () ->
-                  Mcp_subscriptions.reset_for_test ();
-                  Process_eio.reset_for_testing ();
-                  Fs_compat.clear_fs ())
+      Eio_main.run (fun env ->
+        Eio.Switch.run (fun sw ->
+          Eio_guard.enable ();
+          Eio.Switch.on_release sw Eio_guard.disable;
+          Fs_compat.set_fs (Eio.Stdenv.fs env);
+          Masc_test_deps.init_eio_clock env;
+          Process_eio.init
+            ~cwd_default:(Eio.Stdenv.cwd env)
+            ~proc_mgr:(Eio.Stdenv.process_mgr env)
+            ~clock:(Eio.Stdenv.clock env);
+          Fun.protect
+            ~finally:(fun () ->
+              Mcp_subscriptions.reset_for_test ();
+              Process_eio.reset_for_testing ();
+              Fs_compat.clear_fs ())
+            (fun () ->
+              Eio_context.with_test_env
+                ~sw
+                ~net:(Eio.Stdenv.net env)
+                ~clock:(Eio.Stdenv.clock env)
+                ~mono_clock:(Eio.Stdenv.mono_clock env)
                 (fun () ->
-                  Eio_context.with_test_env
-                    ~sw
-                    ~net:(Eio.Stdenv.net env)
-                    ~clock:(Eio.Stdenv.clock env)
-                    ~mono_clock:(Eio.Stdenv.mono_clock env)
-                    (fun () ->
-                      let prompts_dir =
-                        if Sys.file_exists "config/prompts" then
-                          "config/prompts"
-                        else
-                          "../config/prompts"
-                      in
-                      Prompt_registry.set_markdown_dir prompts_dir;
-                      Prompt_defaults.init ();
-                      Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_curator;
-                      Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_briefing;
-                      let config = Workspace.default_config base_path in
-                      f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_path ~config)))))))
+                  let prompts_dir =
+                    if Sys.file_exists "config/prompts" then
+                      "config/prompts"
+                    else
+                      "../config/prompts"
+                  in
+                  Prompt_registry.set_markdown_dir prompts_dir;
+                  Prompt_defaults.init ();
+                  Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_curator;
+                  Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_briefing;
+                  let config = Workspace.default_config base_path in
+                  f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_path ~config))))))
 ;;
 
 let user_content body =

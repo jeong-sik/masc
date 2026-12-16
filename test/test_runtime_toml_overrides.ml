@@ -558,22 +558,6 @@ let test_searxng_joins_the_default_order_by_its_address () =
        | "searxng" :: _ -> ()
        | plan -> failf "with its address it goes first, got [%s]" (String.concat ", " plan))
 
-let test_explicit_config_dir_wins_over_base_path () =
-  with_clean_boot_overrides @@ fun () ->
-  with_base_path @@ fun base_path ->
-  with_base_path @@ fun override_root ->
-  write_toml base_path "[turn]\nstream_idle_timeout_sec = 42\n";
-  write_toml override_root "[turn]\nstream_idle_timeout_sec = 99\n";
-  let override_config_dir = Filename.concat override_root ".masc/config" in
-  with_env "MASC_CONFIG_DIR" (Some override_config_dir) @@ fun () ->
-  match Keeper_runtime_config.load_and_apply ~base_path with
-  | Error msg -> failf "unexpected error: %s" (Keeper_runtime_config.load_failure_to_string msg)
-  | Ok n ->
-    check int "applied count" 1 n;
-    check (option string) "explicit config dir stored"
-      (Some "99")
-      (Config_boot_overrides.get_opt "MASC_KEEPER_STREAM_IDLE_TIMEOUT_SEC")
-
 let test_float_value_round_trip () =
   let doc = parse_or_fail
     "[turn]\nstream_idle_timeout_sec = 120.5\n"
@@ -587,7 +571,6 @@ let test_float_value_round_trip () =
 
 let test_float_application_status_uses_the_numeric_value () =
   let open Yojson.Safe.Util in
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
   let original = "[heartbeat]\nsleep_chunk_sec = 0.1234567\n[web_search]\ncache_ttl_sec = 2.0\n" in
@@ -1420,7 +1403,6 @@ let test_preview_precondition_matches_save () =
 ;;
 
 let test_supervisor_and_rotation_bounds_reach_boot () =
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
   List.iter (fun toml ->
@@ -1456,7 +1438,6 @@ let test_supervisor_and_rotation_bounds_reach_boot () =
 ;;
 
 let test_strict_reader_validation_happens_at_boot () =
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
   let load_with_toml has_toml =
@@ -1496,7 +1477,7 @@ let test_boot_settings_reach_consumers_and_projection () =
     [ "MASC_KEEPER_METRICS_MAX_BYTES"; "MASC_KEEPER_METRICS_MAX_ROTATED"
     ; "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC"; "MASC_KEEPER_SNAPSHOT_SEC"
     ; "MASC_KEEPER_WORK_AS_HEARTBEAT"; "MASC_KEEPER_SLEEP_CHUNK_SEC"
-    ; "MASC_KEEPER_SUPERVISOR_SWEEP_SEC"; "MASC_KEEPER_DEBUG"; "MASC_CONFIG_DIR"
+    ; "MASC_KEEPER_SUPERVISOR_SWEEP_SEC"; "MASC_KEEPER_DEBUG"
     ] in
   let rec without_env keys f = match keys with
     | [] -> f ()
@@ -1592,7 +1573,6 @@ let test_boot_settings_reach_consumers_and_projection () =
 ;;
 
 let test_zero_retention_toml_reaches_legacy_jsonl_rotation () =
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
   with_env "MASC_KEEPER_METRICS_MAX_BYTES" None @@ fun () ->
   with_env "MASC_KEEPER_METRICS_MAX_ROTATED" None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
@@ -1616,7 +1596,6 @@ let test_zero_retention_toml_reaches_legacy_jsonl_rotation () =
 ;;
 
 let test_dated_metrics_toml_reaches_shared_writer () =
-  with_env "MASC_CONFIG_DIR" None @@ fun () ->
   with_env "MASC_KEEPER_METRICS_STORE_MAX_BYTES" None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
@@ -1703,7 +1682,6 @@ let () =
             test_an_out_of_range_body_deadline_is_a_configuration_error
         ; test_case "the provider call deadline applied from toml is read live" `Quick
             test_the_provider_call_deadline_applied_from_toml_is_read_live
-        ; test_case "explicit MASC_CONFIG_DIR wins over base path" `Quick test_explicit_config_dir_wins_over_base_path
         ; test_case "float value round trip" `Quick test_float_value_round_trip
         ; test_case "float application status uses numeric equality" `Quick
             test_float_application_status_uses_the_numeric_value

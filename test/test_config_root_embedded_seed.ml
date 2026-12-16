@@ -367,7 +367,6 @@ let test_relative_base_path_boot_and_resolver_agree () =
       let expected_config_root = Filename.concat cwd "ws/.masc/config" in
       Fs_compat.mkdir_p (Filename.concat expected_config_root "prompts");
       Fs_compat.mkdir_p (Filename.concat expected_config_root "keepers");
-      Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
       Adopted_workspace.with_adopted None @@ fun () ->
       Masc_test_deps.with_process_env "MASC_CONFIG_BOOTSTRAP" (Some "empty") @@ fun () ->
       Config_dir_resolver.reset ();

@@ -14,24 +14,18 @@ let rec files path = match (Unix.lstat path).Unix.st_kind with
   | Unix.S_DIR -> Sys.readdir path |> Array.to_list |> List.sort String.compare
       |> List.concat_map (fun name -> files (Filename.concat path name))
   | _ -> [path, In_channel.with_open_bin path In_channel.input_all]
-let with_env name value f =
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> match previous with
-    | Some value -> Unix.putenv name value | None -> Unix.unsetenv name) f
 let with_fixture f =
   let root = Filename.temp_dir "lane-inventory-" "" in
   Fun.protect ~finally:(fun () -> remove root) (fun () ->
-    let config_root = Filename.concat root "configuration" in Unix.mkdir config_root 0o700;
+    Unix.mkdir (Filename.concat root ".masc") 0o700;
+    let config_root = Config_dir_resolver.base_path_config_root ~cwd:root root in Unix.mkdir config_root 0o700;
     let directory = Filename.concat config_root "lane-addons" in Unix.mkdir directory 0o700;
     let config = Workspace.default_config root in
-    with_env "MASC_CONFIG_DIR" config_root (fun () ->
-      with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
-        Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-          Fs_compat.set_fs (Eio.Stdenv.fs env);
-          Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
-            ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-              Addon.For_testing.reset (); f env sw config root directory))))))
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+        ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          Addon.For_testing.reset (); f env sw config root directory))))
 let package root =
   let path = Filename.concat root "package.toml" in
   write path {|id = "observer"
@@ -375,21 +369,6 @@ let retained_binding config id incarnation configuration =
     "source_access",Lane_addon_sources.access_to_json Lane_addon_sources.Unauthenticated] in
   match Lane_addon_store.save_binding store ~instance_id:id json with Ok () -> () | Error e -> fail e
 
-let invalid_config_root () = with_fixture (fun _ _ config root directory ->
-  let owned = Filename.concat directory "owned.toml" in
-  retained_binding config "managed" "managed"
-    (`Assoc ["id",`String "owned";"source_path",`String owned;"revision",`String "r1"]);
-  let not_directory = Filename.concat root "ordinary-file" in write not_directory "not a directory";
-  List.iter (fun invalid -> with_env "MASC_CONFIG_DIR" invalid (fun () ->
-    let observation = Inventory.snapshot ~config |> Inventory.to_json in
-    let reading = member "package_read" observation in
-    check bool "invalid explicit root is incomplete" false (member "complete" reading |> Yojson.Safe.Util.to_bool);
-    check bool "resolver warning is visible" true (values "issues" reading <> []);
-    let row = List.find (fun row -> member "source_path" (member "selection" row)=`String owned) (values "rows" observation) in
-    check string "retained owner is unobserved, not absent" "unobserved"
-      (text "kind" (member "declaration" (member "state" row)))))
-    [Filename.concat root "missing-explicit-root";not_directory])
-
 let mismatched_retained_incarnation () = with_fixture (fun _ _ config _ _ ->
   retained_binding config "good" "good" `Null;
   retained_binding config "bad" "another-incarnation" `Null;
@@ -613,7 +592,6 @@ let () = run "operator lane inventory" ["read boundaries",[
   test_case "Browser absence reads the declarations" `Quick browser_absence_reads_the_declarations;
   test_case "browser rows read the Add-on observation" `Quick browser_rows_read_the_addon_observation;
   test_case "browser lanes read their own sources" `Quick browser_lanes_read_their_own_sources;
-  test_case "invalid explicit root remains unobserved" `Quick invalid_config_root;
   test_case "retained mismatched incarnation is a per-record issue" `Quick mismatched_retained_incarnation;
   test_case "suffix-only declaration stays editable" `Quick suffix_only_declaration_is_editable;
   test_case "all builtin and invalid/duplicate declarations before reconcile" `Quick before_reconcile;

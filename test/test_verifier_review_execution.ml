@@ -1092,43 +1092,40 @@ let test_reconcile_refuses_live_verdict_and_no_verdict_native_executions () =
         Fs_compat.remove_tree base_path;
         Config_dir_resolver.reset ());
       Masc_test_deps.with_workspace base_path (fun () ->
-        Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
-          (Some (Filename.concat base_path ".masc/config")) (fun () ->
-            Config_dir_resolver.reset ();
-            let config = Workspace_core.default_config base_path in
-            ignore (Workspace_core.init config ~agent_name:None);
-            ignore (Workspace_core.add_task config ~title:"T" ~description:"D" ~priority:1);
-            let backlog = Workspace_backlog.read_backlog_r config |> get in
-            Workspace_core.write_backlog
-              config
-              { backlog with
-                tasks =
-                  List.map
-                    (fun (task : Masc_domain.task) ->
-                       { task with
-                         task_status =
-                           Masc_domain.AwaitingVerification
-                             { assignee = "producer"
-                             ; started_at = "2026-12-13T00:00:00Z"
-                             ; submitted_at = "2026-12-13T00:01:00Z"
-                             ; verification_id
-                             }
-                       })
-                    backlog.tasks
-              };
-            let version = (Workspace_backlog.read_backlog_r config |> get).version in
-            let store = store_of ~base_path in
-            let original = make_original () in
-            O.retain ~store ~verification_id ~attempt:0
-              ~installation_id:host_installation ~package_id:host_package original
-            |> retained;
-            let loaded =
-              O.load_retained ~store ~verification_id ~attempt:0
-                ~installation_id:host_installation ~package_id:host_package
-              |> owner
-            in
-            let current = ref (O.advance ~store loaded P.Dispatch_intended |> owner) in
-            f env sw config version base_path store original current)))
+        let config = Workspace_core.default_config base_path in
+        ignore (Workspace_core.init config ~agent_name:None);
+        ignore (Workspace_core.add_task config ~title:"T" ~description:"D" ~priority:1);
+        let backlog = Workspace_backlog.read_backlog_r config |> get in
+        Workspace_core.write_backlog
+          config
+          { backlog with
+            tasks =
+              List.map
+                (fun (task : Masc_domain.task) ->
+                   { task with
+                     task_status =
+                       Masc_domain.AwaitingVerification
+                         { assignee = "producer"
+                         ; started_at = "2026-12-13T00:00:00Z"
+                         ; submitted_at = "2026-12-13T00:01:00Z"
+                         ; verification_id
+                         }
+                   })
+                backlog.tasks
+          };
+        let version = (Workspace_backlog.read_backlog_r config |> get).version in
+        let store = store_of ~base_path in
+        let original = make_original () in
+        O.retain ~store ~verification_id ~attempt:0
+          ~installation_id:host_installation ~package_id:host_package original
+        |> retained;
+        let loaded =
+          O.load_retained ~store ~verification_id ~attempt:0
+            ~installation_id:host_installation ~package_id:host_package
+          |> owner
+        in
+        let current = ref (O.advance ~store loaded P.Dispatch_intended |> owner) in
+        f env sw config version base_path store original current))
   in
   let expect_refused ~label config version =
     match

@@ -41,7 +41,6 @@ let write_file path content =
   Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch content)
 
 let with_workspace f =
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   Config_dir_resolver.reset ();
   let base_path = temp_dir () in
   let config = Workspace.default_config base_path in

@@ -904,14 +904,6 @@ let test_memprof_numeric_routes_preserve_operator_read_authority () =
 ;;
 
 let test_world_export_authority_and_documents () =
-  let keys = ["MASC_CONFIG_DIR"; "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"] in
-  let previous = List.map (fun key -> key, Sys.getenv_opt key) keys in
-  Fun.protect ~finally:(fun () ->
-    List.iter (fun (key, value) -> match value with
-      | None -> Unix.unsetenv key | Some value -> Unix.putenv key value) previous)
-  @@ fun () ->
-  Unix.unsetenv "MASC_CONFIG_DIR";
-  Unix.putenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true";
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let admin = Masc_test_rbac_fixture.admin_headers fx in

@@ -16,16 +16,13 @@ let with_initialized_workspace f =
   Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree path;
     Config_dir_resolver.reset ()) (fun () ->
   Masc_test_deps.with_workspace path (fun () ->
-  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
-    (Some (Filename.concat path ".masc/config")) (fun () ->
-    Config_dir_resolver.reset ();
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let config = Workspace.default_config path in
       ignore (Workspace.init config ~agent_name:(Some "planner"));
       Prompt_registry.set_markdown_dir
         (Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts");
-      f config))))
+      f config)))
 
 let with_workspace f = with_initialized_workspace (fun config ->
   let root = Filename.concat (Evidence.project_root_of_base_path config.base_path)

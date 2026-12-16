@@ -38,23 +38,11 @@ let write_file path content =
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc content)
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-
 let with_config_dir dir f =
   let config_dir = Filename.concat (Filename.concat dir ".masc") "config" in
   let keepers_dir = Filename.concat config_dir "keepers" in
   mkdir_p keepers_dir;
-  let original = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  Fun.protect
-    ~finally:(fun () ->
-      restore_env "MASC_CONFIG_DIR" original;
-      Config_dir_resolver.reset ())
-    (fun () ->
-      Unix.putenv "MASC_CONFIG_DIR" config_dir;
-      Config_dir_resolver.reset ();
-      f ~config_dir ~keepers_dir)
+  Masc_test_deps.with_workspace dir (fun () -> f ~config_dir ~keepers_dir)
 
 let write_keeper_toml ~keepers_dir ~name =
   write_file

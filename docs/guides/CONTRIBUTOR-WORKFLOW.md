@@ -236,8 +236,8 @@ checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
 `changelog.d/` and `dashboard/` changed. When a file under `dashboard/` or
 `schema.graphql` changed, the `dashboard` job validates Relay compiler artifacts
 (`relay:check`), type-checks the dashboard, checks module reachability
-(`check:unreached`), and runs the tests that import a changed `dashboard/` file;
-it is not required.
+(`check:unreached`), lints with oxlint, and runs the tests that import a changed
+`dashboard/` file; it is not required.
 
 If a variant changes a modeled decision, locate its [Rocq suite](../../proofs/suites.tsv)
 and trace its extracted module into the product. Check any updated constructors,

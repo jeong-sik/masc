@@ -209,7 +209,7 @@ diff와 증거가 준비되면 ready for review로 바꿉니다. PR을 열거나
 ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)). `type-check`는
 `docs/`, `changelog.d/`, `dashboard/` 밖 파일이 바뀌었을 때 `dune build @check`를 실행합니다.
 `dashboard/` 안 파일이나 `schema.graphql`이 바뀌면 `dashboard` 작업이 Relay 검증(`relay:check`),
-대시보드 type-check, 미도달 모듈 검사(`check:unreached`), 바뀐 `dashboard/` 파일을 가져다 쓰는
+대시보드 type-check, 미도달 모듈 검사(`check:unreached`), lint(`oxlint`), 바뀐 `dashboard/` 파일을 가져다 쓰는
 vitest(`vitest related`)를 돌립니다. 이 작업은 필수 검사가 아닙니다.
 
 상태나 사건의 종류가 바뀌면 [Rocq 목록](../../proofs/suites.tsv)에서 관련 결정을 찾고

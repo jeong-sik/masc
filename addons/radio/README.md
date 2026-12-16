@@ -404,8 +404,16 @@ unstarted before any data arrives, the three seconds start again. The
 original eight-second check still runs on time. This applies only to slots
 that permit alternatives and an audible target. If that attempt fails before
 it plays, the original video can retry once at the live position.
+When a short spoken feature starts instead, the player finishes it, checks
+the live programme and can spend that same retry on the original recording.
+It never restarts a completed feature to cover the same song.
 Explicit player choices and original-only
 requests keep their normal startup window.
+
+If the station feed briefly drops during an audible station spot, the player
+can continue the spot within its scheduled time. A confirmed change of
+programme takes effect immediately. When an emergency notice expires before
+it loads, the player requests a fresh programme once for that notice.
 
 If a playing YouTube video buffers at the same position for eight seconds,
 the receiver tries the next available source. Pausing the video cancels

@@ -1314,3 +1314,62 @@ Theorem uncertain_never_falls_back t f p :
   (t = Matching /\ f = Matching) ->
   route_operation t f p = Refuse_operation.
 Proof. destruct t, f; simpl; intuition congruence. Qed.
+
+(** A channel reply can only settle by a confirmed provider write, an
+    explicit failure, cancellation, or an unknown effect. The generic
+    scoped state machine also permits private proposals for some adapters.
+    This refinement rejects those at both append and journal replay. *)
+Inductive reply_check := Check_step | No_proposal | Bad_receipt.
+
+Section Reply.
+Context {D R P : Type}.
+Variable verified : D -> R -> bool.
+Local Notation state := (phase D R P).
+Local Notation event := (action D R P).
+
+Definition check_reply (s : state) (a : event) :=
+  match a with
+  | Return _ => No_proposal
+  | Confirm r =>
+    match s with
+    | Dispatching d => if verified d r then Check_step else Bad_receipt
+    | _ => Bad_receipt
+    end
+  | _ => Check_step
+  end.
+
+Definition reply_step (s : state) (a : event) :=
+  match check_reply s a with
+  | Check_step => step Scoped s a
+  | No_proposal | Bad_receipt => None
+  end.
+
+Theorem no_draft_delivery s d : reply_step s (Return d) = None.
+Proof. reflexivity. Qed.
+
+Theorem reply_never_proposed s a d : reply_step s a <> Some (Ready (Proposed d)).
+Proof.
+  unfold reply_step.
+  destruct a; try destruct auth; try destruct ack; destruct s; simpl;
+    try discriminate.
+  all: match goal with |- context [verified ?x ?y] => destruct (verified x y) end;
+       discriminate.
+Qed.
+
+Theorem confirmed_reply_iff s a d r :
+  reply_step s a = Some (Ready (Applied d r)) <->
+  s = Dispatching d /\ a = Confirm r /\ verified d r = true.
+Proof.
+  split.
+  - unfold reply_step.
+    destruct a; try destruct auth; try destruct ack; destruct s; simpl;
+      try discriminate.
+    match goal with |- context [verified ?x ?y] => destruct (verified x y) eqn:E end;
+      try discriminate. intro H. inversion H; subst. auto.
+  - intros [-> [-> E]]. unfold reply_step, check_reply. now rewrite E.
+Qed.
+
+Theorem reply_refines_scoped s a next :
+  reply_step s a = Some next -> step Scoped s a = Some next.
+Proof. unfold reply_step. destruct (check_reply s a); congruence. Qed.
+End Reply.

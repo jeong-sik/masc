@@ -123,3 +123,7 @@ Print Assumptions new_turn_only.
 Print Assumptions replay_respects_admission.
 Print Assumptions replay_never_redispatches.
 Print Assumptions uncertain_never_falls_back.
+Print Assumptions no_draft_delivery.
+Print Assumptions reply_never_proposed.
+Print Assumptions confirmed_reply_iff.
+Print Assumptions reply_refines_scoped.

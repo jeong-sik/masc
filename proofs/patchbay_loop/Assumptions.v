@@ -49,3 +49,15 @@ Print Assumptions Source.preserves_retry.
 Print Assumptions Source.first_retry.
 Print Assumptions Source.final_iff.
 Print Assumptions Source.empty.
+Print Assumptions Cable.hearing_iff.
+Print Assumptions Cable.pass_iff.
+Print Assumptions Cable.waiting_iff.
+Print Assumptions Cable.shut_is_final.
+Print Assumptions Composition.Listening.possible_iff.
+Print Assumptions Composition.Listening.retained.
+Print Assumptions Composition.Listening.task_or_verdict.
+Print Assumptions Composition.Listening.shut.
+Print Assumptions Recipients.enough_iff.
+Print Assumptions Cable.keep_possible.
+Print Assumptions Cable.reject_impossible.
+Print Assumptions Composition.Listening.insufficient.

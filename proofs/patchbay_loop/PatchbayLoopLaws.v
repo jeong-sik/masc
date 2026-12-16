@@ -818,7 +818,13 @@ End Seats.
 (** [possible] names the additional recipients whose declarations or
     admission could not be determined. They have already passed the
     exclusions that are known. No such recipient can take a new seat. *)
-Inductive gap := Delivery_history | Membership.
+Definition enough required present possible :=
+  Nat.leb (required - present) possible.
+Theorem enough_iff required present possible :
+  enough required present possible = true <-> required <= present + possible.
+Proof. unfold enough. rewrite Nat.leb_le. lia. Qed.
+
+Inductive gap := Delivery_history | Membership | Sending_group.
 Inductive allocation (A : Type) :=
 | Assigned (chosen : list A) | Insufficient | Wait (reason : gap).
 Arguments Assigned {A} _.
@@ -837,16 +843,17 @@ Definition replaces (possible chosen : list A) :=
 
 (** [required - length names] avoids adding two list lengths on the host.
     A provable shortage cannot become serviceable on rereading the same
-    roster. When enough visible members exist the normal receipt decision
+    roster. Aliases without files can identify a past delivery but
+    cannot fill an extra seat. When enough visible members exist the normal receipt decision
     still runs. Never replace a possible holder with a fresh delivery. *)
-Definition allocate required names possible rank :=
+Definition allocate required names possible aliases rank :=
   if Nat.leb required (length names) then
     match assign equal lookup required names rank with
     | None => Wait Delivery_history
     | Some chosen =>
-        if replaces possible chosen then Wait Delivery_history else Assigned chosen
+        if replaces (aliases ++ possible) chosen then Wait Delivery_history else Assigned chosen
     end
-  else if Nat.leb (required - length names) (length possible)
+  else if enough required (length names) (length possible)
        then Wait Membership else Insufficient.
 
 Theorem replacement_iff possible chosen :
@@ -864,33 +871,33 @@ Proof.
     setoid_rewrite Fresh. setoid_rewrite Possible. reflexivity.
 Qed.
 
-Theorem insufficient_iff required names possible rank :
-  allocate required names possible rank = Insufficient <->
+Theorem insufficient_iff required names possible aliases rank :
+  allocate required names possible aliases rank = Insufficient <->
   length names + length possible < required.
 Proof.
-  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  unfold allocate, enough. destruct (Nat.leb_spec0 required (length names)).
   - split; [|lia]. destruct (assign _ _ _ _ _) as [chosen|]; [destruct (replaces _ chosen)|]; discriminate.
   - destruct (Nat.leb_spec0 (required - length names) (length possible)); intuition (try discriminate; lia).
 Qed.
 
-Theorem recoverable_iff required names possible rank :
-  allocate required names possible rank = Wait Membership <->
+Theorem recoverable_iff required names possible aliases rank :
+  allocate required names possible aliases rank = Wait Membership <->
   length names < required <= length names + length possible.
 Proof.
-  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  unfold allocate, enough. destruct (Nat.leb_spec0 required (length names)).
   - split; [|lia]. destruct (assign _ _ _ _ _) as [chosen|]; [destruct (replaces _ chosen)|]; discriminate.
   - destruct (Nat.leb_spec0 (required - length names) (length possible)); intuition (try discriminate; lia).
 Qed.
 
-Theorem assigned_iff required names possible rank chosen :
-  allocate required names possible rank = Assigned chosen <->
+Theorem assigned_iff required names possible aliases rank chosen :
+  allocate required names possible aliases rank = Assigned chosen <->
   required <= length names /\
   assign equal lookup required names rank = Some chosen /\
-  replaces possible chosen = false.
+  replaces (aliases ++ possible) chosen = false.
 Proof.
-  unfold allocate. destruct (Nat.leb_spec0 required (length names)).
+  unfold allocate, enough. destruct (Nat.leb_spec0 required (length names)).
   - destruct (assign _ _ _ _ _) as [picked|]; [|intuition discriminate].
-    destruct (replaces possible picked) eqn:Guard; split; try discriminate;
+    destruct (replaces (aliases ++ possible) picked) eqn:Guard; split; try discriminate;
       intros; intuition congruence.
   - destruct (_ <=? _); split; [discriminate|lia|discriminate|lia].
 Qed.
@@ -973,3 +980,75 @@ Theorem empty rule stopping : run rule stopping [] = Advance.
 Proof. reflexivity. Qed.
 End Pass.
 End Source.
+
+(** A cable can be a possible listener even when a file that decides
+    its sending group is temporarily unreadable. A known filter or
+    gate rejection rules out delivery independently of that file. *)
+Module Cable.
+Inductive origin := Heard | Possible | Silent.
+Inductive gate := Gate_opens | Gate_shuts | Gate_unread.
+Inductive condition := Matches | Needs_links | Filtered.
+Inductive decision := Pass | Skip | Shut | Check_source | Check_gate | Check_links.
+
+Definition hearing (known : bool) (possible : unit -> bool) :=
+  if known then Heard else if possible tt then Possible else Silent.
+
+Definition route from condition (read : unit -> gate) :=
+  match from, condition with
+  | Silent, _ | _, Filtered => Skip
+  | Heard, Matches =>
+      match read tt with
+      | Gate_opens => Pass | Gate_unread => Check_gate | Gate_shuts => Shut
+      end
+  | Heard, Needs_links =>
+      match read tt with
+      | Gate_shuts => Shut | Gate_opens | Gate_unread => Check_links
+      end
+  | Possible, (Matches | Needs_links) =>
+      match read tt with
+      | Gate_shuts => Skip | Gate_opens | Gate_unread => Check_source
+      end
+  end.
+
+Theorem hearing_iff known possible :
+  (hearing known possible = Heard <-> known = true) /\
+  (hearing known possible = Possible <-> known = false /\ possible tt = true).
+Proof. unfold hearing. destruct known, (possible tt); intuition discriminate. Qed.
+
+Theorem pass_iff from check read :
+  route from check read = Pass <->
+  from = Heard /\ check = Matches /\ read tt = Gate_opens.
+Proof. unfold route. destruct from, check, (read tt); intuition discriminate. Qed.
+
+Theorem waiting_iff from check read :
+  (route from check read = Check_source \/
+   route from check read = Check_links \/
+   route from check read = Check_gate) <->
+  from <> Silent /\ check <> Filtered /\ read tt <> Gate_shuts /\
+  (from = Possible \/ check = Needs_links \/ read tt = Gate_unread).
+Proof. unfold route. destruct from, check, (read tt); intuition discriminate. Qed.
+
+Theorem shut_is_final from check read :
+  read tt = Gate_shuts ->
+  route from check read = Shut \/ route from check read = Skip.
+Proof. unfold route. intros ->. destruct from, check; auto. Qed.
+
+(** Conditions that could change on a reread only hold the source if
+    a recipient could take a delivery. For decided events the ordinary
+    interpreter can still report the actual refusal. *)
+Definition restrict (action : decision) (could_receive : unit -> bool) :=
+  match action with
+  | Check_source | Check_gate | Check_links => if could_receive tt then action else Skip
+  | Pass | Shut | Skip => action
+  end.
+
+Theorem keep_possible action possible :
+  possible tt = true -> restrict action possible = action.
+Proof. destruct action; simpl; intros H; try rewrite H; reflexivity. Qed.
+
+Theorem reject_impossible action possible :
+  possible tt = false ->
+  restrict action possible = Pass \/ restrict action possible = Shut \/
+  restrict action possible = Skip.
+Proof. destruct action; simpl; intros H; try rewrite H; auto. Qed.
+End Cable.

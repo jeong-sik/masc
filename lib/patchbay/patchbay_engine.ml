@@ -29,14 +29,16 @@ type loop_delivery =
     }
   | Loop_refresh of { run_id : string; installation_id : string }
 
-type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership
+type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership | Sending_group
 
 type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
   | Receipt_found
   | Receipt_absent
   | Receipt_unread
 
-type gate_reading =
+module Cable = Patchbay_loop_laws.Cable
+
+type gate_reading = Cable.gate =
   | Gate_opens
   | Gate_shuts
   | Gate_unread
@@ -388,9 +390,9 @@ let ranked_members ~event_id members () =
       | Member_stopped -> true
       | Member_idle | Member_busy -> false)
 
-let recipients ~event_id ~prior_delivery ~required ~possible members =
+let recipients ~event_id ~prior_delivery ~required ~possible ~aliases members =
   let names = List.map fst members |> List.sort String.compare in
-  Patchbay_loop_laws.Recipients.allocate String.equal prior_delivery required names possible
+  Patchbay_loop_laws.Recipients.allocate String.equal prior_delivery required names possible aliases
     (ranked_members ~event_id members)
 
 (* One request per event through one cable. A producer that emits the same
@@ -408,10 +410,21 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~event_id =
     [ patch_id; cable_id; subject_key; event_id ];
   "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
 
+type group_candidates = {
+  members : (string * member_status) list;
+  eligible : (string * member_status) list;
+  withheld_eligible : (string * member_status) list;
+  undeclared : string list;
+  possible : string list;
+  aliases : string list;
+}
+
 let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(operator_patch_only = fun (_ : string) -> false)
     ?(prior_delivery = fun (_ : string) -> Receipt_absent)
     ?(unread_members = [])
+    ?(unread_aliases = [])
+    ?(source_unread = fun (_ : Patchbay_first_class.slug) (_ : string) -> false)
     ?(owner_unread = fun (_ : string) -> false)
     ?(group_unread = fun (_ : Patchbay_first_class.slug) -> false)
     ?(goal_links = Patchbay_signal.Goal_links_read)
@@ -467,6 +480,51 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
   in
   (* [passed] is the utilities the event went through on its way to
      [cable]. *)
+  (* The capacity check on a pending filter and the actual allocation
+     must use the same group and the same exclusions. Claims with no
+     file can name prior recipients but cannot supply a seat. *)
+  let group_candidates (patch : Patchbay_toml.patch_doc)
+      (cable : Patchbay_signal.cable) (env : Patchbay_signal.trigger_envelope) gid =
+    let members = find_roster rosters gid in
+    let eligible, withheld_eligible =
+      eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor members
+      |> List.partition (fun (name, _) -> can_wake patch name)
+    in
+    let exists =
+      (unread_members <> [] || unread_aliases <> [])
+      && List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
+    in
+    let included name = not (cable.exclude_actor && env.actor = Some name) in
+    let allowed name = can_wake patch name || owner_unread name in
+    let undeclared = if exists then List.filter included unread_members else [] in
+    let possible =
+      List.fold_left (fun names (name, _) ->
+        if owner_unread name then name :: names else names)
+        (List.filter allowed undeclared) withheld_eligible
+    in
+    let aliases =
+      if exists then List.filter (fun name -> included name && allowed name) unread_aliases
+      else []
+    in
+    { members; eligible; withheld_eligible; undeclared; possible; aliases }
+  in
+  let could_receive patch (cable : Patchbay_signal.cable) env () =
+    match cable.to_jack.target with
+    | Patchbay_first_class.Mod_keeper name -> can_wake patch name || owner_unread name
+    | Mod_group gid ->
+        group_unread gid ||
+        let {eligible; possible; _} = group_candidates patch cable env gid in
+        let required =
+          match cable.to_jack.port with
+          | In_group_quorum required -> required
+          | In_group_dispatch_one | In_group_route_owner | In_group_broadcast
+          | In_keeper_inbox | In_addon_refresh | In_addon_act _
+          | In_fusion_deliberate | In_utility_trigger | In_walk_run -> 1
+        in
+        Patchbay_loop_laws.Recipients.enough required (List.length eligible) (List.length possible)
+    | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _ | Mod_board _
+    | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ | Mod_walk _ -> true
+  in
   let rec deliver_cable ~passed ~(patch : Patchbay_toml.patch_doc)
       (cable : Patchbay_signal.cable)
       (env : Patchbay_signal.trigger_envelope) =
@@ -498,16 +556,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     | Patchbay_first_class.Mod_keeper keeper_name -> (
         match cable.to_jack.port with
         | Patchbay_first_class.In_keeper_inbox ->
-            let excluded =
-              cable.exclude_actor
-              &&
-              match env.actor with
-              | Some a -> String.equal a keeper_name
-              | None -> false
-            in
-            if excluded then []
-            else if
-              not (can_wake patch keeper_name)
+            if not (can_wake patch keeper_name)
             then [ withheld_from keeper_name ]
             else [ wake_for keeper_name ]
         | Patchbay_first_class.In_group_dispatch_one
@@ -521,21 +570,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_walk_run ->
             [])
     | Patchbay_first_class.Mod_group gid -> (
-        let members = find_roster rosters gid in
-        (* A member that takes rows only from operator patches is no member
-           for a patch that does not declare the authority. *)
-        let admitted, withheld =
-          if patch.operator_authority then
-            (members, [])
-          else
-            List.partition
-              (fun (name, _) -> can_wake patch name)
-              members
-        in
-        let eligible =
-          eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
-            admitted
-        in
+        let { members; eligible; withheld_eligible; undeclared; possible; aliases } =
+          group_candidates patch cable env gid in
         let no_member =
           Withheld_no_member
             {
@@ -545,36 +581,14 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
               envelope = env;
             }
         in
-        let withheld_eligible =
-          eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
-            withheld
-        in
         let retry gap =
           Withheld_delivery_unread
             { patch_id = patch.id; cable_id = cable.id; gap;
               ends = Patchbay_signal.ends_of_cable cable; envelope = env }
         in
-        let excluded name = cable.exclude_actor && env.actor = Some name in
-        (* Only an existing group can acquire a member on a second
-           reading. Never count an excluded actor or a known restriction
-           as a possible seat. A restricted member can still be the
-           subject's owner, which rules out a fallback. *)
-        let undeclared =
-          if unread_members <> []
-             && List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
-          then List.filter (fun name -> not (excluded name)) unread_members
-          else []
-        in
-        let possible =
-          let unknown = List.filter (fun name -> can_wake patch name || owner_unread name)
-              undeclared in
-          List.fold_left (fun names (name, _) ->
-              if owner_unread name then name :: names else names)
-            unknown withheld_eligible
-        in
         let hand_to_group required shortage =
           match recipients ~event_id:env.event_id ~prior_delivery ~required
-                  ~possible eligible with
+                  ~possible ~aliases eligible with
           | Assigned names -> List.map wake_for names
           | Wait gap -> [retry gap]
           | Insufficient -> shortage ()
@@ -597,7 +611,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
                 [ wake_for owner ]
             | Some owner when List.exists (is_named owner) withheld_eligible ->
                 [ withheld_from owner ]
-            | Some owner when List.mem owner undeclared ->
+            | Some owner when List.mem owner undeclared || List.mem owner aliases ->
                 [ retry Membership ]
             | Some _ | None -> hand_to_one ())
         | Patchbay_first_class.In_group_broadcast ->
@@ -720,7 +734,7 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
               let leaving port =
                 List.concat_map
                   (fun (next : Patchbay_signal.cable) ->
-                    pass_cable ~passed:(utility :: passed) ~patch next env)
+                    pass_cable ~origin:Cable.Heard ~passed:(utility :: passed) ~patch next env)
                   (List.filter
                      (fun (next : Patchbay_signal.cable) ->
                        Patchbay_first_class.equal_module_addr
@@ -859,48 +873,41 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
      filter that stops the event leaves nothing: the event was not the cable's
      to carry, and its gate is not asked. A gate that is shut delivers nothing
      and says so, as a gate or a filter that cannot be decided does. *)
-  and pass_cable ~passed ~(patch : Patchbay_toml.patch_doc)
+  and pass_cable ~origin ~passed ~(patch : Patchbay_toml.patch_doc)
       (cable : Patchbay_signal.cable)
       (env : Patchbay_signal.trigger_envelope) =
-    match Patchbay_signal.read_filter ~goal_links cable.filter env with
-    | Patchbay_signal.Filter_stops -> []
-    | Patchbay_signal.Filter_needs_goal_links ->
-        [
-          Withheld_goal_links_unread
-            {
-              patch_id = patch.id;
-              cable_id = cable.id;
-              ends = Patchbay_signal.ends_of_cable cable;
-              envelope = env;
-            };
-        ]
-    | Patchbay_signal.Filter_passes -> (
-        match
-          match cable.gate with
-          | None -> Gate_opens
-          | Some condition -> eval_gate condition
-        with
-        | Gate_opens -> deliver_cable ~passed ~patch cable env
-        | Gate_shuts ->
-            [
-              Withheld_gate_shut
-                {
-                  patch_id = patch.id;
-                  cable_id = cable.id;
-                  ends = Patchbay_signal.ends_of_cable cable;
-                  envelope = env;
-                };
-            ]
-        | Gate_unread ->
-            [
-              Withheld_gate_unread
-                {
-                  patch_id = patch.id;
-                  cable_id = cable.id;
-                  ends = Patchbay_signal.ends_of_cable cable;
-                  envelope = env;
-                };
-            ])
+    (* A direct actor exclusion is final, even after a utility. No
+       missing filter or gate reading can make this event eligible. *)
+    let excluded =
+      cable.exclude_actor &&
+      match cable.to_jack.target with
+      | Patchbay_first_class.Mod_keeper name -> env.actor = Some name
+      | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+      | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
+      | Mod_utility _ | Mod_walk _ -> false
+    in
+    let condition =
+      if excluded then Cable.Filtered
+      else
+        match Patchbay_signal.read_filter ~goal_links cable.filter env with
+        | Filter_stops -> Cable.Filtered
+        | Filter_needs_goal_links -> Cable.Needs_links
+        | Filter_passes -> Cable.Matches
+    in
+    let read () = match cable.gate with
+      | None -> Gate_opens
+      | Some condition -> eval_gate condition in
+    let patch_id = patch.id and cable_id = cable.id in
+    let ends = Patchbay_signal.ends_of_cable cable in
+    match Cable.restrict (Cable.route origin condition read)
+            (could_receive patch cable env) with
+    | Skip -> []
+    | Shut -> [Withheld_gate_shut {patch_id; cable_id; ends; envelope = env}]
+    | Check_source ->
+        [Withheld_delivery_unread {patch_id; cable_id; ends; envelope = env; gap = Sending_group}]
+    | Check_links -> [Withheld_goal_links_unread {patch_id; cable_id; ends; envelope = env}]
+    | Check_gate -> [Withheld_gate_unread {patch_id; cable_id; ends; envelope = env}]
+    | Pass -> deliver_cable ~passed ~patch cable env
   in
   let heard_addrs = heard_at ~rosters envelope in
   (* A schedule tick is for one Keeper: only a cable into that Keeper's inbox
@@ -914,12 +921,23 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
         && Patchbay_first_class.equal_module_addr cable.to_jack.target
              (Patchbay_first_class.Mod_keeper keeper_name)
   in
-  let rings (cable : Patchbay_signal.cable) =
-    List.exists
-      (Patchbay_first_class.equal_module_addr cable.from_jack.owner)
-      heard_addrs
-    && Patchbay_signal.out_port_matches_fact cable.from_jack.port envelope.fact
-    && takes_tick cable
+  let origin (cable : Patchbay_signal.cable) =
+    let matches = Patchbay_first_class.equal_module_addr cable.from_jack.owner in
+    if not (takes_tick cable)
+       || not (Patchbay_signal.out_port_matches_fact cable.from_jack.port envelope.fact)
+    then Cable.Silent
+    else
+      Cable.hearing (List.exists matches heard_addrs) (fun () ->
+        (* Ask the same hearing function which normalized Keeper could
+           ring this source. Its hypothetical address never delivers. *)
+        match cable.from_jack.owner with
+        | Patchbay_first_class.Mod_group gid ->
+            Patchbay_signal.heard_at envelope ~groups_of_keeper:(fun name ->
+              if source_unread gid name then [gid] else [])
+            |> List.exists matches
+        | Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+        | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
+        | Mod_utility _ | Mod_walk _ -> false)
   in
   (* A turn's end and a group falling idle follow a turn with nobody choosing
      them. What one of them would start is kept back when the end of that
@@ -1033,7 +1051,10 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
     (fun (patch : Patchbay_toml.patch_doc) ->
       List.concat_map
         (fun cable ->
-          keep_back_loops (pass_cable ~passed:[] ~patch cable envelope))
-        (List.filter rings patch.cables))
+          match origin cable with
+          | Silent -> []
+          | (Heard | Possible) as origin ->
+              keep_back_loops (pass_cable ~origin ~passed:[] ~patch cable envelope))
+        patch.cables)
     enabled_patches
   |> merge_wake_effects

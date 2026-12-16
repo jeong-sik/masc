@@ -127,9 +127,12 @@ module Recipients :
     ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> (unit ->
     'a1 list) -> 'a1 list option
 
+  val enough : int -> int -> int -> bool
+
   type gap =
   | Delivery_history
   | Membership
+  | Sending_group
 
   type 'a allocation =
   | Assigned of 'a list
@@ -142,7 +145,7 @@ module Recipients :
 
   val allocate :
     ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> 'a1 list
-    -> (unit -> 'a1 list) -> 'a1 allocation
+    -> 'a1 list -> (unit -> 'a1 list) -> 'a1 allocation
  end
 
 module Source :
@@ -164,4 +167,36 @@ module Source :
   val combine : 'a1 report -> 'a1 report -> 'a1 report
 
   val after : policy -> (unit -> bool) -> 'a1 report -> 'a1 decision
+ end
+
+module Cable :
+ sig
+  type origin =
+  | Heard
+  | Possible
+  | Silent
+
+  type gate =
+  | Gate_opens
+  | Gate_shuts
+  | Gate_unread
+
+  type condition =
+  | Matches
+  | Needs_links
+  | Filtered
+
+  type decision =
+  | Pass
+  | Skip
+  | Shut
+  | Check_source
+  | Check_gate
+  | Check_links
+
+  val hearing : bool -> (unit -> bool) -> origin
+
+  val route : origin -> condition -> (unit -> gate) -> decision
+
+  val restrict : decision -> (unit -> bool) -> decision
  end

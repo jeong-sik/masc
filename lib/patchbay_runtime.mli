@@ -14,11 +14,13 @@
       whose Keeper it is cannot be read, every Keeper is so restricted, and
       the line says the owner was not read. A kept source retries.
     - [Withheld_delivery_unread] -> the group cannot fill its open
-      seats safely. A kept source can retry. An incomplete roster records
+      seats safely or the sending Keeper's membership is unknown.
+      A kept source can retry. An incomplete roster records
       [Group_members_unread]. An uncertain prior delivery records a refusal.
     - [Withheld_goal_links_unread] -> nothing is delivered. The cable asks
       for a Goal pointer and the Goal links of the event's Task were not
-      read.
+      read. An undecided filter or gate holds a kept pass for another
+      reading. A closed gate lets the source move on.
     - [Withheld_no_member] -> the group has no member to take this row.
     - [Withheld_loop] -> nothing is delivered. The event is a turn's end or a
       group falling idle, and the wake, the add-on action or the add-on's new
@@ -123,7 +125,7 @@ val emit_trigger :
     event is not sent again. For kept sources ({!emit_kept},
     {!offer_webhook_sources}, {!recover_sources}), a retryable Keeper delivery
     failure (queue storage or reaction-ledger read error, unreadable Keeper
-    identity, uncertain group assignment or webhook body grant write error)
+    identity, uncertain group, filter or gate, or webhook body grant error)
     leaves the source row pending. A settled refusal (a Keeper whose shutdown
     holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
     webhook recipient, or an Add-on refresh, Add-on act, or Fusion
@@ -159,7 +161,7 @@ val emit_kept :
 
     [Error (`Receiver_refused detail)] when a Keeper delivery failed with a
     retryable error (queue storage or ledger read failure, unreadable identity
-    check, uncertain group assignment or webhook body grant write failure).
+    check, uncertain group, filter or gate, or webhook body grant error).
     The receivers the pass
     reached hold the event, and the producer leaves its place where it is for
     its next pass.
@@ -314,8 +316,8 @@ val offer_webhook_sources : config:Workspace.config -> unit
     Nothing is routed while the server shuts down, and a delivery a receiver
     refused during the shutdown stays in the store: the next start routes
     it. A retryable Keeper delivery refusal (queue storage or reaction-ledger
-    read failure, webhook body grant write failure, or unreadable Keeper
-    identity) also keeps the delivery in the store for the next pass. A
+    read failure, an uncertain group, filter or gate, webhook body grant
+    write failure, or unreadable Keeper identity) also keeps the delivery in the store for the next pass. A
     settled refusal at any other time (a Keeper whose shutdown holds its
     intake, an unregistered Keeper with no webhook recipient identity, or an
     Add-on refresh, Add-on act, or Fusion deliberation refusal) is a line of

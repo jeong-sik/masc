@@ -51,7 +51,7 @@ type loop_delivery =
   | Loop_refresh of { run_id : string; installation_id : string }
 
 (** Why an assignment must wait for another reading. *)
-type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership
+type delivery_gap = Patchbay_loop_laws.Recipients.gap = Delivery_history | Membership | Sending_group
 
 (** The durable receipt for one Keeper and the event being routed. *)
 type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
@@ -60,7 +60,7 @@ type prior_delivery = Patchbay_loop_laws.Recipients.receipt =
   | Receipt_unread
 
 (** What a condition answers as things stand when an event is routed. *)
-type gate_reading =
+type gate_reading = Patchbay_loop_laws.Cable.gate =
   | Gate_opens
   | Gate_shuts
   | Gate_unread
@@ -252,6 +252,8 @@ val step_trigger :
   ?operator_patch_only:(string -> bool) ->
   ?prior_delivery:(string -> prior_delivery) ->
   ?unread_members:string list ->
+  ?unread_aliases:string list ->
+  ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
   ?owner_unread:(string -> bool) ->
   ?group_unread:(Patchbay_first_class.slug -> bool) ->
   ?goal_links:Patchbay_signal.goal_links ->
@@ -271,8 +273,10 @@ val step_trigger :
 
     A cable whose filter stops the event adds no effect: the event was not
     the cable's to carry. [eval_gate] answers a condition as things stand
-    when the event is routed, and is asked only for an event the cable's
-    filter reads. A cable whose [gate] it answers [Gate_shuts] delivers
+    when the event is routed. A known filter rejection skips it.
+    When a Goal link or source membership is unknown, a shut gate still
+    rules out delivery. No missing fact alone can authorize a wake.
+    A known source whose [gate] it answers [Gate_shuts] delivers
     nothing and answers [Withheld_gate_shut]; one it answers [Gate_unread]
     delivers nothing and answers [Withheld_gate_unread]. A cable into a
     Gate's [in.trigger] delivers nothing itself. When [eval_gate] opens the
@@ -312,6 +316,9 @@ val step_trigger :
     the cable for a retry. [unread_members] lists admitted Keepers whose
     declarations could not be read. They cannot receive this pass. A
     possible prior receipt from one of them also prevents a new assignment.
+    [unread_aliases] are disputed identities with no file of their
+    own. They cannot increase capacity. [source_unread] concerns only
+    the sending group and the Keeper named by this event.
     [group_unread] distinguishes a failed group scan from a missing
     group. [owner_unread] identifies temporary access uncertainty among
     restricted Keepers. When their recovery could fill a short quorum,
@@ -326,13 +333,15 @@ val step_trigger :
     members, each once: the ones that already took the event first, then the
     ones that can take it soonest, and within one standing in name order
     turned by [sha256 (event id)]. With fewer than
-    [n] members able to take it the cable answers [Withheld_quorum_short] and
-    delivers to none. A group with no member answers [Withheld_no_member].
+    [n] possible recipients even after a complete reading the cable
+    answers [Withheld_quorum_short] and delivers to none. A group known
+    to have no member answers [Withheld_no_member].
 
     [goal_links] is what the envelope's producer read of its Task's Goal
     links ({!Patchbay_producer.goal_links}); absent, it read them. When it
     did not, a cable whose filter asks for a Goal pointer answers
-    [Withheld_goal_links_unread] where it would otherwise be passed over.
+    [Withheld_goal_links_unread] if its source is known and its gate
+    cannot already rule out delivery.
 
     A turn's end and a group falling idle are not chosen by a Keeper. A wake,
     an add-on action or an add-on's new reading that one of them would start

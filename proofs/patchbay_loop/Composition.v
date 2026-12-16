@@ -2,7 +2,7 @@
     construction and routing. The graph conservatively includes group idle
     events and every possible group receiver. A presence in the graph is
     not a promise that a gate will open or a receiver will run. *)
-From Coq Require Import List Bool.
+From Coq Require Import List Bool Lia.
 From MascPatchbayHeardAt Require PatchbayHeardAtLaws.
 From MascPatchbayLoop Require PatchbayLoopLaws.
 Import ListNotations.
@@ -223,3 +223,96 @@ Theorem mixed_control :
   groups group_of unit_eq member [true] = [tt].
 Proof. repeat split; reflexivity. Qed.
 End Routing.
+
+(** A cable out of a group, from a normalized Keeper and a matching
+    output port. The adapter uses [heard_at] again for an absent address,
+    asking only whether that Keeper could be heard in that group on a
+    second reading. It never adds this address to the known roster. *)
+Module Listening.
+Module C := L.Cable.
+Module P := L.Source.
+Definition group_origin source fact referenced known possible :=
+  match H.heard_decide source fact referenced with
+  | H.HS_Source_and_groups | H.HS_Source_and_keeper_groups =>
+      C.hearing known (fun _ => possible)
+  | H.HS_Source_only | H.HS_Source_and_board_wildcard | H.HS_Source_and_goal_wildcard =>
+      C.Silent
+  end.
+
+Theorem possible_iff source fact referenced known possible :
+  group_origin source fact referenced known possible = C.Possible <->
+  known = false /\ possible = true /\
+  ((source = H.SK_Tasks /\ referenced = true /\
+      (fact = H.FK_Task_submitted \/ fact = H.FK_Task_created)) \/
+   (source = H.SK_Verifier /\ referenced = true /\ fact = H.FK_Verification_verdict) \/
+   (source = H.SK_Keeper /\ (fact = H.FK_Turn_closed \/ fact = H.FK_Approval))).
+Proof.
+  unfold group_origin. destruct source, fact, referenced; simpl;
+    try (rewrite (proj2 (C.hearing_iff _ _))); intuition discriminate.
+Qed.
+
+Definition report {A : Type} (why : A) (action : C.decision) :=
+  match action with
+  | C.Check_source | C.Check_links | C.Check_gate => [P.Retry why]
+  | C.Pass | C.Shut | C.Skip => []
+  end.
+
+Theorem retained {A : Type} (why : A) rule stop pre post
+    origin condition read :
+  origin <> C.Silent -> condition <> C.Filtered -> read tt <> C.Gate_shuts ->
+  (origin = C.Possible \/ condition = C.Needs_links \/ read tt = C.Gate_unread) ->
+  P.run rule stop (pre ++ report why (C.route origin condition read) ++ post)
+    <> P.Advance.
+Proof.
+  intros Heard Matches Gate Gap.
+  pose proof (proj2 (C.waiting_iff origin condition read)
+    (conj Heard (conj Matches (conj Gate Gap)))) as Wait.
+  destruct Wait as [-> | [-> | ->]]; apply P.preserves_retry.
+Qed.
+
+Theorem task_or_verdict {A : Type} (why : A) rule stop pre post
+    source fact condition read could :
+  could tt = true ->
+  (source = H.SK_Tasks /\ (fact = H.FK_Task_submitted \/ fact = H.FK_Task_created)
+   \/ source = H.SK_Verifier /\ fact = H.FK_Verification_verdict) ->
+  condition <> C.Filtered -> read tt <> C.Gate_shuts ->
+  let origin := group_origin source fact true false true in
+  C.restrict (C.route origin condition read) could = C.Check_source /\
+  P.run rule stop (pre ++ report why (C.restrict (C.route origin condition read) could) ++ post)
+    <> P.Advance.
+Proof.
+  intros Eligible Signal Pass Open.
+  assert (Heard : group_origin source fact true false true = C.Possible).
+  { apply possible_iff. intuition. }
+  cbv zeta. rewrite Heard, C.keep_possible by exact Eligible. split.
+  - unfold C.route. destruct condition, (read tt); intuition discriminate.
+  - apply retained; intuition discriminate.
+Qed.
+
+Theorem shut {A : Type} (why : A) source fact seen condition :
+  report why (C.route (group_origin source fact seen false true) condition
+    (fun _ => C.Gate_shuts)) = [].
+Proof.
+  destruct (C.shut_is_final (group_origin source fact seen false true) condition
+    (fun _ => C.Gate_shuts) eq_refl) as [-> | ->]; reflexivity.
+Qed.
+
+(** Even an uncertain origin cannot block an impossible direct
+    delivery or a quorum too large for this collection of files. *)
+Theorem insufficient {A : Type} (why : A) source fact referenced known possible
+    condition read required eligible files :
+  eligible + files < required ->
+  let origin := group_origin source fact referenced known possible in
+  report why (C.restrict (C.route origin condition read)
+                (fun _ => L.Recipients.enough required eligible files)) = [].
+Proof.
+  intro Short. cbv zeta.
+  assert (No : L.Recipients.enough required eligible files = false).
+  { destruct (L.Recipients.enough required eligible files) eqn:Flag; [|reflexivity].
+    apply L.Recipients.enough_iff in Flag. lia. }
+  destruct (C.reject_impossible
+    (C.route (group_origin source fact referenced known possible) condition read)
+    (fun _ => L.Recipients.enough required eligible files) No) as [-> | [-> | ->]];
+    reflexivity.
+Qed.
+End Listening.

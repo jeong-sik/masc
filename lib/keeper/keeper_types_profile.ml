@@ -234,9 +234,12 @@ let load_keeper_profile_defaults_result_for_base_path ~base_path name =
   Result.bind (load_keeper_declaration_for_base_path ~base_path name)
     (fun declaration -> declaration.profile_defaults)
 
+module File_names = Set.Make (String)
+
 type keeper_profile_snapshot =
   { base_path : string
   ; configured_names : string list
+  ; file_names : File_names.t
   ; declarations_by_name :
       (string * (keeper_declaration, keeper_toml_load_error) result) list
   }
@@ -304,6 +307,7 @@ let index_keeper_profile_declarations declarations =
 
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
 let snapshot_declarations snapshot = snapshot.declarations_by_name
+let snapshot_has_file snapshot name = File_names.mem name snapshot.file_names
 let snapshot_keeper_declaration snapshot name =
   match List.assoc_opt name snapshot.declarations_by_name with
   | Some result -> result
@@ -789,6 +793,10 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
           declarations
           |> List.map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
           |> List.sort_uniq String.compare
+      ; file_names =
+          List.fold_left (fun names (path, _) ->
+            File_names.add (Filename.remove_extension (Filename.basename path)) names)
+            File_names.empty declarations
       ; declarations_by_name = index_keeper_profile_declarations declarations
       }
     in

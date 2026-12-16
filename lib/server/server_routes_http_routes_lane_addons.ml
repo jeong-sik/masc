@@ -1130,5 +1130,6 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/attach" (post ~operation:Runtime.Attach)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_observe" }) "/api/v1/lane-addons/observe" (post ~operation:Runtime.Observe)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/detach" (post ~operation:Runtime.Detach)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/restart" (post ~operation:Runtime.Restart)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_retain_route" }) "/api/v1/lane-addons/retain" (post ~operation:Runtime.Retain)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/evidence" (post ~operation:Runtime.Evidence)

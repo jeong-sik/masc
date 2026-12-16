@@ -751,6 +751,31 @@ let test_operator_line_runs_host_process_and_its_removal_stops_it () =
     await clock (fun () -> live config = []);
     check int "the host process started once" 1 (List.length !started))
 
+let test_restart_replaces_a_host_process_worker () =
+  with_fixture (fun clock config directory root started ->
+    write (Filename.concat root ".masc/package.toml") host_manifest;
+    let path = Filename.concat directory "host.toml" in
+    let bytes = "operator_authority = true\n" ^ declaration ~id:"host" () in
+    write path bytes;
+    ignore (reconcile config directory);
+    let id = text "instance_id" (one_live config) in
+    let receipt = runtime_result (Runtime.dispatch ~config ~operation:Runtime.Restart
+      (`Assoc ["instance_id", `String id])) in
+    check string "the receipt names the worker that was asked for" id (text "instance_id" receipt);
+    check bool "the receipt carries the request" true (member "restart_request" receipt <> `Null);
+    await clock (fun () ->
+      ignore (reconcile config directory);
+      match live config with [entry] -> text "instance_id" entry <> id | _ -> false);
+    let replacement = text "instance_id" (one_live config) in
+    check string "the replacement still reads as the operator" "operator_configuration" (reads_as config);
+    check bool "the replacement carries no request" true
+      (member "restart_request" (one_live config) = `Null);
+    ignore (reconcile config directory);
+    check string "a later pass keeps the replacement" replacement (text "instance_id" (one_live config));
+    check int "one request starts one replacement" 2 (List.length !started);
+    check string "the declaration file is unchanged" bytes
+      (In_channel.with_open_bin path In_channel.input_all))
+
 let test_only_the_operator_saves_operator_authority () =
   with_fixture (fun _clock config directory _root _started ->
     let marked id = "operator_authority = true\n" ^ declaration ~id () in
@@ -1235,6 +1260,7 @@ let () = run "Lane declaration editing" ["webhook ingress",[
       test_operator_edit_keeps_a_keeper_declaration_unprivileged;
   test_case "operator line runs host_process and its removal stops it" `Quick
       test_operator_line_runs_host_process_and_its_removal_stops_it;
+  test_case "Restart replaces a host process worker" `Quick test_restart_replaces_a_host_process_worker;
   test_case "only the operator saves operator_authority" `Quick test_only_the_operator_saves_operator_authority;
   test_case "unmarked operator-only binding is refused" `Quick test_unmarked_operator_only_binding_is_refused;
   test_case "inherited visibility does not grant Keeper authority" `Quick

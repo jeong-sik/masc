@@ -78,6 +78,8 @@ let file_owned_keys =
   ; "slack_guests.history_exchanges"
   ; "slack_guests.history_bytes"
   ; "slack_guests.max_concurrent_walks"
+  ; "patch_walks.max_concurrent"
+  ; "patch_walks.answer_retention_days"
   ; "turn.crash_persist_drain_interval_sec"
   ; "heartbeat.stage_timing_ring_size"
   ; "supervisor.sweep_sec"

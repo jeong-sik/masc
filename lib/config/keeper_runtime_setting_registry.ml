@@ -761,6 +761,27 @@ let all =
       ~consumers:[ "Slack guest walk runner" ]
       ~category:Turn
       "Slack guest walks that run at once in this server"
+  ; shipped_file_setting
+      ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.max_concurrent ())))
+      ~env_name:Env_config_keeper.KeeperPatchWalks.max_concurrent_env_key
+      ~toml_key:Env_config_keeper.KeeperPatchWalks.max_concurrent_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Keeper_patch_walk_run.pool" ]
+      ~category:Turn
+      "Patch walks that run at once in this server"
+  ; shipped_file_setting
+      ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.answer_retention_days ())))
+      ~env_name:Env_config_keeper.KeeperPatchWalks.answer_retention_days_env_key
+      ~toml_key:Env_config_keeper.KeeperPatchWalks.answer_retention_days_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Patch walk answer store" ]
+      ~category:Turn
+      "Days a patch walk's stored answer is kept"
   ; setting
       ~range:
         (float_range

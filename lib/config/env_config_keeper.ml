@@ -665,6 +665,37 @@ module KeeperSlackGuests = struct
   ;;
 end
 
+(** {1 Patch Walks} *)
+
+module KeeperPatchWalks = struct
+  let max_concurrent_env_key = "MASC_PATCH_WALKS_MAX_CONCURRENT"
+  let max_concurrent_toml_key = "patch_walks.max_concurrent"
+  let answer_retention_days_env_key = "MASC_PATCH_WALKS_ANSWER_RETENTION_DAYS"
+  let answer_retention_days_toml_key = "patch_walks.answer_retention_days"
+  let value_floor = 1
+
+  let at_least_floor ~toml_key env_key =
+    get_int_nonneg ~default:(Shipped_runtime_toml.int toml_key) env_key |> max value_floor
+  ;;
+
+  (** How many patch walks run at once in this server (RFC
+      a-patch-cable-runs-a-named-keeper-walk §3.4). At least 1. One more
+      waits for a running walk to finish instead of failing. The default is
+      in the runtime.toml this build carries, under [[patch_walks]].
+
+      @category Limits @ops_class operator *)
+  let max_concurrent () = at_least_floor ~toml_key:max_concurrent_toml_key max_concurrent_env_key
+
+  (** How many days a walk's stored answer is kept (RFC §3.5). At least 1.
+      The default is in the runtime.toml this build carries, under
+      [[patch_walks]].
+
+      @category Limits @ops_class operator *)
+  let answer_retention_days () =
+    at_least_floor ~toml_key:answer_retention_days_toml_key answer_retention_days_env_key
+  ;;
+end
+
 (** {1 Keeper Generated Media Configuration} *)
 
 module KeeperGeneratedMedia = struct

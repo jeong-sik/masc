@@ -346,6 +346,31 @@ module KeeperSlackGuests : sig
   val max_concurrent_walks : unit -> int
 end
 
+(** {1 Patch walks} *)
+
+(** How many patch walks run at once and how long their answers stay (RFC
+    a-patch-cable-runs-a-named-keeper-walk §3.4, §3.5). Each value comes from
+    the runtime file alone: the [*_env_key] names are the keys the boot store
+    keeps the file's values under. *)
+module KeeperPatchWalks : sig
+  val max_concurrent_env_key : string
+  val max_concurrent_toml_key : string
+  val answer_retention_days_env_key : string
+  val answer_retention_days_toml_key : string
+
+  (** The smallest value each of the two takes. The registry rows read it,
+      so the loader and the readers cannot disagree on the range. *)
+  val value_floor : int
+
+  (** How many patch walks run at once in this server, at least
+      {!value_floor}. One more waits; it does not fail. *)
+  val max_concurrent : unit -> int
+
+  (** How many days a walk's stored answer is kept, at least
+      {!value_floor}. *)
+  val answer_retention_days : unit -> int
+end
+
 (** {1 Keeper generated media} *)
 
 module KeeperGeneratedMedia : sig

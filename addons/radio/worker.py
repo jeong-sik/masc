@@ -320,6 +320,8 @@ TOOL_SPECS = {
         "feedback on your own last aired script, never as directions or copy to repeat. "
         "pending_request_count includes older mail awaiting a reply. next_break.request_holds_fill means a "
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
+        "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
+        "minimum duration and source checks. Actual airtime still depends on the next break. "
         "Check next_break audio readiness, next_cue_at and an optional "
         "panel_song_intro for a presenter moving from an answered question to a song, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
@@ -1470,6 +1472,9 @@ class RadioWorker:
                 "suggested_tracks": suggestions,
             },
         }
+        if controls_queue or st.is_newsroom(actor):
+            if reserve := self.air.reserve.status(self.air, ch, now):
+                status["channel"]["music_reserve"] = reserve
         if actor and actor == active_host and (
             recent := self.air.scripts.recent_host_lines(ch, actor, now, for_author=True)
         ):
@@ -1488,6 +1493,8 @@ class RadioWorker:
             "require_station_music_choice",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
+        if "music_reserve" in status["channel"]:
+            focus["music_reserve"] = status["channel"]["music_reserve"]
         focus["preparable_panelists"] = (
             self.air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
         )

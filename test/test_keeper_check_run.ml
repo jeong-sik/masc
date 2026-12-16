@@ -457,9 +457,11 @@ let test_an_operator_reads_a_groups_runs () =
   let last_page = ended ~group:"pages" ~check:"page" 2. in
   let links = ended ~group:"pages" ~check:"links" 1.5 in
   let (_ : string) = ended ~group:"posts" ~check:"page" 3. in
-  let ids () = List.map (fun (run : Record.run) -> run.run_id) (Service.group_runs service ~group:"pages") in
+  let ids ?(checks = [ "page"; "links" ]) () =
+    List.map (fun (run : Record.run) -> run.run_id) (Service.group_runs service ~group:"pages" ~checks)
+  in
   check (list string) "the last ended run of each check" [ last_page; links ] (ids ());
-  check int "writing the record directly announces nothing" 0 (Atomic.get changes);
+  check (list string) "a check the group no longer defines" [ last_page ] (ids ~checks:[ "page" ] ());
   let started = Filename.concat base_path "command-started" in
   let live =
     start service ~sw
@@ -468,6 +470,8 @@ let test_an_operator_reads_a_groups_runs () =
   in
   check int "a start is announced" 1 (Atomic.get changes);
   check (list string) "a running run comes first" [ live; last_page; links ] (ids ());
+  check (list string) "a running run is listed whatever its check is called now" [ live ]
+    (ids ~checks:[] ());
   until_file env started;
   let asked () =
     match Service.stop_requested service ~run_id:live with
@@ -482,6 +486,11 @@ let test_an_operator_reads_a_groups_runs () =
      | Already_ended | Not_callers_run | Unknown_run -> false);
   check string "the stop is asked" "the operator" (asked ());
   check int "the stop request is announced" 2 (Atomic.get changes);
+  check bool "a second stop request while it runs" true
+    (match Service.cancel service ~run_id:live Operator_cancel with
+     | Stop_requested -> true
+     | Already_ended | Not_callers_run | Unknown_run -> false);
+  check int "is not announced again" 2 (Atomic.get changes);
   check string "the record" "cancelled by the operator; removed" (until_ended env service live);
   check int "the written end is announced" 3 (Atomic.get changes);
   check string "an ended run holds no stop" "no one" (asked ());
@@ -547,7 +556,10 @@ let test_a_runs_end_wakes_its_keeper_once () =
 let test_an_unwritten_completion_is_written_again () =
   with_eio_env
   @@ fun env ->
-  let base_path, _, harness_sha256, service = service_fixture () in
+  let changes = Atomic.make 0 in
+  let base_path, _, harness_sha256, service =
+    service_fixture ~on_change:(fun () -> Atomic.incr changes) ()
+  in
   let started = Filename.concat base_path "command-started" in
   let release = Filename.concat base_path "command-may-end" in
   let path = record_path ~base_path in
@@ -576,9 +588,23 @@ let test_an_unwritten_completion_is_written_again () =
   check string "the record still says it runs" "running"
     (run_status (Service.record service) id);
   check_queued "no one is told" ~base_path "keeper-a" [];
+  let listed =
+    List.map
+      (fun (run : Record.run) ->
+         ( run.run_id
+         , match run.status with
+           | Running -> "running"
+           | Ended _ -> "ended" ))
+      (Service.group_runs service ~group:"pages" ~checks:[ "page" ])
+  in
+  check (list (pair string string)) "the listing reads the end this server holds"
+    [ id, "ended" ] listed;
+  check int "the start and the first failed write are announced, not the retry" 2
+    (Atomic.get changes);
   Unix.rmdir path;
   Sys.rename aside path;
   Service.settle_owed service;
+  check int "the written end is announced" 3 (Atomic.get changes);
   let expected = "judged {\"result\":\"passed\"} (exit 0); removed" in
   check string "the record" expected (run_status (Service.record service) id);
   check string "the next server reads it" expected (run_status (Record.replay path) id);

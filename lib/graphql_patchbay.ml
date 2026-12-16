@@ -3611,14 +3611,20 @@ let make_fields (type ctx)
              [ Schema.field "runs"
                  ~typ:(Schema.non_null (Schema.list (Schema.non_null run_typ)))
                  ~args:Arg.[]
-                 ~resolve:(fun _ ((runs : (Record.run * Record.canceller option) list), (_ : int)) ->
+                 ~resolve:(fun _ ((runs : (Record.run * Record.canceller option) list), (_ : int), (_ : bool)) ->
                    runs)
              ; Schema.field "unreadableRows"
                  ~doc:"Rows of the check run record that did not read when the server started. A run among them is missing from runs."
                  ~typ:(Schema.non_null Schema.int)
                  ~args:Arg.[]
-                 ~resolve:(fun _ ((_ : (Record.run * Record.canceller option) list), (rows : int)) ->
+                 ~resolve:(fun _ ((_ : (Record.run * Record.canceller option) list), (rows : int), (_ : bool)) ->
                    rows)
+             ; Schema.field "endVerified"
+                 ~doc:"False when the server could not verify the end of the record when it started, as with a last row cut short. A run in that row is missing from runs."
+                 ~typ:(Schema.non_null Schema.bool)
+                 ~args:Arg.[]
+                 ~resolve:(fun _ ((_ : (Record.run * Record.canceller option) list), (_ : int), (verified : bool)) ->
+                   verified)
              ])
     in
     let as_unavailable =
@@ -3631,17 +3637,23 @@ let make_fields (type ctx)
                  ~resolve:(fun _ (reason : string) -> reason)
              ])
     in
-    let of_group group =
+    let of_group (g : group_view) =
       match Keeper_check_run_service.global () with
       | None -> as_unavailable Keeper_check_run_service.not_installed
       | Some service ->
+          let checks =
+            List.map
+              (fun (check : Keeper_group_check.t) -> Patchbay_first_class.slug_to_string check.name)
+              g.group_checks
+          in
           let runs =
             List.map
               (fun (run : Record.run) ->
                 (run, Keeper_check_run_service.stop_requested service ~run_id:run.run_id))
-              (Keeper_check_run_service.group_runs service ~group)
+              (Keeper_check_run_service.group_runs service ~group:g.group_id ~checks)
           in
-          as_listing (runs, Record.unreadable_rows (Keeper_check_run_service.record service))
+          let record = Keeper_check_run_service.record service in
+          as_listing (runs, Record.unreadable_rows record, Record.replay_reached_end record)
     in
     (Schema.non_null runs_typ, of_group)
   in
@@ -3680,10 +3692,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (g : group_view) -> g.group_checks)
         ; Schema.field "checkRuns"
-            ~doc:"The group's check runs that are running, and the last ended run of each check, newest first."
+            ~doc:"The group's running check runs, and the last ended run of each check the group defines, newest first."
             ~typ:(fst check_runs_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (g : group_view) -> snd check_runs_typ g.group_id)
+            ~resolve:(fun _ (g : group_view) -> snd check_runs_typ g)
         ; Schema.field "members"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null group_member_typ)))

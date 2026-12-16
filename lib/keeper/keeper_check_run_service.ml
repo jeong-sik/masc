@@ -176,7 +176,17 @@ let finish t ~run_id completion =
     t.on_change ();
     Option.iter (tell_if_owed t) (Record.find t.record ~run_id)
   | Error detail ->
-    with_held t (fun held -> Hashtbl.replace held run_id (Unwritten completion));
+    let first_failure =
+      with_held t (fun held ->
+        let previous = Hashtbl.find_opt held run_id in
+        Hashtbl.replace held run_id (Unwritten completion);
+        match previous with
+        | Some (Unwritten _) -> false
+        | Some (Live _) | None -> true)
+    in
+    (* The listing reads an unwritten completion as the run's end. A retry
+       that fails again changes nothing a reader sees. *)
+    if first_failure then t.on_change ();
     Log.Keeper.error "check_run_record_unwritten: run %s: %s" run_id detail
 ;;
 
@@ -314,15 +324,31 @@ let newest_first (a : Record.run) (b : Record.run) =
   | order -> order
 ;;
 
-let group_runs t ~group =
+let group_runs t ~group ~checks =
+  let unwritten =
+    with_held t (fun held ->
+      Hashtbl.fold
+        (fun run_id entry found ->
+           match entry with
+           | Unwritten completion -> String_map.add run_id completion found
+           | Live _ -> found)
+        held String_map.empty)
+  in
+  let as_known (run : Record.run) =
+    match run.status, String_map.find_opt run.run_id unwritten with
+    | Running, Some completion -> { run with status = Ended completion }
+    | Running, None | Ended _, (Some _ | None) -> run
+  in
   let running, last_ended =
     List.fold_left
       (fun (running, last_ended) (run : Record.run) ->
          if not (String.equal run.registration.group group)
          then running, last_ended
          else (
+           let run = as_known run in
            match run.status with
            | Running -> run :: running, last_ended
+           | Ended _ when not (List.mem run.registration.check checks) -> running, last_ended
            | Ended _ ->
              let later =
                match String_map.find_opt run.registration.check last_ended with

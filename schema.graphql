@@ -5041,6 +5041,7 @@ union PatchbayCheckRuns = PatchbayCheckRunsListing | PatchbayCheckRunsUnavailabl
 type PatchbayCheckRunsListing {
   runs: [PatchbayCheckRun!]!
   unreadableRows: Int!
+  endVerified: Boolean!
 }
 
 type PatchbayCheckRunsUnavailable {

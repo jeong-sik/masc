@@ -50,9 +50,10 @@ val create :
     {!Keeper_check_harness_store}, in the config root of [base_path].
 
     [on_change] is called after a run's first row is written, after the
-    first stop request for a running run, and after a completion is written:
-    each time {!group_runs} or {!stop_requested} may answer otherwise. It is
-    called outside the service's lock and must not raise. *)
+    first stop request for a running run, after a completion is written, and
+    the first time writing a completion fails: each time {!group_runs} or
+    {!stop_requested} may answer otherwise. It is called outside the
+    service's lock and must not raise. *)
 
 val record : t -> Keeper_check_run_record.t
 
@@ -105,10 +106,16 @@ val stop_requested : t -> run_id:string -> Keeper_check_run_record.canceller opt
     completion is written. [None] when no one has, and for a run this server
     is not running. *)
 
-val group_runs : t -> group:string -> Keeper_check_run_record.run list
-(** What an operator reads about a group's checks: every run of the group the
-    record holds as running, and for each check name the run that started
-    last among the group's ended runs. Newest first. *)
+val group_runs :
+  t -> group:string -> checks:string list -> Keeper_check_run_record.run list
+(** What an operator reads about a group's checks: every running run of the
+    group, and for each name in [checks] the run that started last among the
+    group's ended runs of that check. Newest first.
+
+    A run is read as this server knows it. A run whose completion this server
+    holds but could not write reads as ended with that completion, though the
+    record still holds it as running. A running run is listed whatever its
+    check is called now: it runs until it ends or is stopped. *)
 
 val sweep : t -> unit
 (** For each run read back as interrupted whose folder is still awaiting

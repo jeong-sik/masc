@@ -8375,10 +8375,11 @@ let test_check_harness_and_cancel_mutations () =
           ... on PatchbayCheckRunsUnavailable { reason }
           ... on PatchbayCheckRunsListing {
             unreadableRows
+            endVerified
             runs { id status {
               __typename
               ... on PatchbayCheckRunRunning { stopRequestedBy }
-              ... on PatchbayCheckRunEnded { ending failedSteps sentence } } } } } } } }|}
+              ... on PatchbayCheckRunEnded { endedAt ending failedSteps sentence } } } } } } } }|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups" |> gql_list
     |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
     |> gql_member "checkRuns"
@@ -8437,6 +8438,7 @@ let test_check_harness_and_cancel_mutations () =
   Alcotest.(check string) "the runs are read" "PatchbayCheckRunsListing"
     (gql_string (gql_member "__typename" listing));
   Alcotest.(check int) "every row read" 0 (gql_int (gql_member "unreadableRows" listing));
+  Alcotest.(check bool) "to the end of the record" true (gql_bool (gql_member "endVerified" listing));
   let runs = gql_list (gql_member "runs" listing) in
   Alcotest.(check (list string)) "the group's runs, newest first" [ running; ended ]
     (List.map (fun run -> gql_string (gql_member "id" run)) runs);
@@ -8450,6 +8452,11 @@ let test_check_harness_and_cancel_mutations () =
   Alcotest.(check string) "an ended run" "PatchbayCheckRunEnded"
     (gql_string (gql_member "__typename" (status ended)));
   Alcotest.(check string) "its ending" "FAILED" (gql_string (gql_member "ending" (status ended)));
+  Alcotest.(check (float 0.)) "when it ended" 3.
+    (match gql_member "endedAt" (status ended) with
+     | `Float f -> f
+     | `Int n -> float_of_int n
+     | other -> Alcotest.failf "expected a number, got %s" (Yojson.Safe.to_string other));
   Alcotest.(check (list string)) "its failed steps" [ "render" ]
     (List.map gql_string (gql_list (gql_member "failedSteps" (status ended))));
   Alcotest.(check bool) "the sentence its Keeper reads" true

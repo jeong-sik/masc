@@ -18,8 +18,13 @@ polls, while the command menu was absent. With no further key, running another
 4,000,000 execution steps displayed “유비님, 명령을(1–9)?”. A control restored the
 same checkpoint and ran 350,000 plus 4,000,000 execution steps without any key;
 the menu appeared there too. This demonstrates that an ordinary timed transition
-can outlast the settling observation. It does not establish that Space caused
-the transition or that every transition needs that instruction count.
+can outlast one empty poll over a still screen. It does not establish that Space
+caused the transition or that every transition needs that instruction count.
+
+That worker returned at the first such poll. `masc_dos_press` now waits for
+eight of them since the last new screen, which gets past the game's common pause
+of about 300,000 steps. Pauses of about 1,000,000 steps also occur, and the
+default call still returns in front of what follows them.
 
 When a visible prompt calls for one key and the default call returns too early:
 
@@ -35,9 +40,9 @@ When a visible prompt calls for one key and the default call returns too early:
    `until_ready: false`, then inspect again. Do not repeat an already delivered
    key just because the picture was unchanged.
 
-The default batch mode is unchanged and still uses the settling observation
-between keys. `keys_pressed` identifies the delivered prefix; in explicit-run
-mode every later key or character is unsent. A still “어느 부대입니까?” selection
+The default batch mode sends the next key at the first empty poll over an
+unchanged screen and waits for rest only after the last one. `keys_pressed`
+identifies the delivered prefix; in explicit-run mode every later key or character is unsent. A still “어느 부대입니까?” selection
 screen after a digit or time advance can also mean that the selection needs a
 different input. Screen identity or elapsed execution steps alone do not prove
 that the game accepted a command.

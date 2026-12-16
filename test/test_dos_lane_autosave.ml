@@ -219,7 +219,7 @@ let load_program fixture ~name program_bytes =
 
 let press key = require (Dos_lane.press ~who ~keys:[ key ] ~steps:100_000 ~until_ready:true)
 
-(* Reads keys forever, so every press settles, autosaves and is a ledger line.
+(* Reads keys forever, so every press autosaves and is a ledger line.
    org 0x100: wait: mov ah,0 / int 16h / jmp wait *)
 let keys_forever = "\xb4\x00\xcd\x16\xeb\xfa"
 

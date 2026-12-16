@@ -7,11 +7,11 @@
     {b Time is machine steps, not frames.} Each step executes a guest
     instruction or advances an idle wait clock. The input ledger retains
     this execution clock; run results separately count guest instructions.
-    The default stopping observation
-    combines an empty keyboard poll with unchanged screen memory between
-    samples. It avoids some mid-repaint returns, but can also occur during a
-    timed transition. Neither this observation nor an instruction count
-    proves a game's final prompt. [until_ready=false] executes an explicit
+    By default a call returns once the guest has polled an empty keyboard
+    in {!rest_readings} screen readings since the last new screen.
+    A timed transition that holds a still screen for longer looks the same.
+    Neither this observation nor an instruction count proves a game's final
+    prompt. [until_ready=false] executes an explicit
     machine-step allowance; callers inspect the resulting screen before
     choosing another input.
 
@@ -201,11 +201,16 @@ type ran = {
   instructions_run : int;  (** guest instructions executed; idle waits excluded *)
   elapsed_cycles : int;  (** emulated CPU clocks, including idle waits *)
   settled : bool;
-      (** An empty keyboard poll occurred in the last sampling interval and
-          its two screen-memory digests matched. This does not prove that a
-          game finished a transition or reached its next prompt. Always false
-          with [until_ready=false]; otherwise false means no such observation
-          was reached before the machine-step allowance or program exit. *)
+      (** The screen came to rest: since the last reading that showed a screen
+          memory this run had not shown before, the guest had polled an empty
+          keyboard in {!rest_readings} readings. Fewer steps than
+          {!rest_readings} times {!settle_chunk} cannot show it. A click tells
+          it of the run after the button is up. {!load} asks for less:
+          one reading with a poll and the screen of the reading before it.
+          This does not prove that a game finished a transition or reached its
+          next prompt. Always false with [until_ready=false]; otherwise false
+          means no such observation was reached before the machine-step
+          allowance or program exit. *)
   input_requests : int;
       (** Empty-ring reads during this call, including nonblocking polls and
           direct BIOS ring reads. This count does not prove input readiness. *)
@@ -246,6 +251,10 @@ type boot =
 
 val settle_chunk : int
 (** Instructions between two screen readings while waiting for {!ran.settled}. *)
+
+val rest_readings : int
+(** Readings with an empty keyboard poll, since the last new screen, before a
+    call returns {!ran.settled}. *)
 
 val escapes : string -> bool
 (** A name that is a path or a drive rather than one plain file name: a
@@ -469,16 +478,18 @@ val pass :
 val step :
   who:string -> steps:int -> until_ready:bool -> (observation * ran, error) result
 (** Advances up to [steps] (1..{!max_steps_per_call}) with no key pressed.
-    With [until_ready], stops at the empty-poll/unchanged-screen observation
-    described by {!ran.settled}. Without it, runs the machine-step allowance
-    unless the program exits. Neither mode proves a game's next prompt. *)
+    With [until_ready], stops once {!ran.settled} holds. Without it, runs
+    the machine-step allowance unless the program exits. Neither mode proves
+    a game's next prompt. *)
 
 val press :
   who:string -> keys:string list -> steps:int -> until_ready:bool ->
   (observation * ran, error) result
-(** With [until_ready=true], puts keys in the BIOS ring in turn and advances
-    after each until {!ran.settled} or [steps] is spent. Only a settling
-    observation admits the next key; it does not guarantee the game's prompt.
+(** With [until_ready=true], puts keys in the BIOS ring in turn. The next key
+    goes in at the first reading where the guest has polled an empty keyboard
+    and the screen is unchanged; without one, the rest stay unsent. After the
+    last key the machine advances until {!ran.settled} or [steps] is spent.
+    Neither guarantees the game's prompt.
     With [until_ready=false], injects only the first key and runs [steps]
     unless the program exits. Remaining keys are unsent, even if keyboard
     polling and a stable screen are observed. Key names

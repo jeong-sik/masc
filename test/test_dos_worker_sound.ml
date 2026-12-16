@@ -120,7 +120,7 @@ let test_a_clip_is_a_wav_file_and_a_big_move_keeps_its_newest_sound () =
     (* Check 8: a move too big for the reply. *)
     let ended = range.first_sample + range.samples in
     (* [tone.com] waits for a key after it boots, so a step that stops when
-       the machine is ready would end in the first 50,000 steps. *)
+       the screen is at rest would end long before [long_move]. *)
     call ~holder:(Some "fixture") "masc_dos_step"
       (`Assoc ["steps", `Int long_move; "until_ready", `Bool false]);
     let reply = observe () in

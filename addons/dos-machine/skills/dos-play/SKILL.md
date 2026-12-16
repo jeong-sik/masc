@@ -39,10 +39,13 @@ what it says, and `frame_nonblack` only tells that the picture changed.
 
 ## Pressing and waiting
 
-By default `masc_dos_press` and `masc_dos_type` advance after each key until an
-empty keyboard poll overlaps unchanged screen memory between samples.
-`settled: true` reports that observation. A game can still be in a timed
-transition or repaint; this is not proof that its final prompt is ready.
+By default `masc_dos_press`, `masc_dos_type` and `masc_dos_step` return once the
+screen is at rest: the program has polled an empty keyboard in eight
+50,000-step readings since its last new screen. `settled: true` reports that. A
+blinking prompt is at rest. A game that holds a still screen for longer in the
+middle of a timed transition looks the same; this is not proof that its final
+prompt is ready. After `masc_dos_load`, `settled: true` says less: one empty
+poll over an unchanged screen.
 `waiting_for_key` also records an empty-ring observation, not guest acceptance.
 
 For one input followed by an explicit run, pass `until_ready: false` with the
@@ -63,10 +66,10 @@ read. Without it the answer has no image. An input that is refused carries no
 image. If the input landed and the frame could not be captured, the answer says
 so in one text line: read `masc_dos_screen` and do not send the input again.
 
-The default remains `until_ready: true`. Its batch continuation uses the same
-limited settling observation, so do not chain keys across an unobserved screen
-change. `keys_pressed` is the delivered prefix length; the remaining suffix
-never entered the ring or ledger. Resume only the suffix you still intend to
+The default remains `until_ready: true`. In a batch, the next key goes in at the
+first empty keyboard poll over an unchanged screen, which is less than rest, so
+do not chain keys across an unobserved screen change. `keys_pressed` is the
+delivered prefix length; the remaining suffix never entered the ring or ledger. Resume only the suffix you still intend to
 send after reading the screen. A delivered key may be ignored or consumed by a
 skip check rather than the intended menu.
 

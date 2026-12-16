@@ -405,4 +405,82 @@ Proof.
     (fun _ => C.direct allowed uncertain absent) No) as [-> | [-> | ->]];
     reflexivity.
 Qed.
+
+Module D := L.Declaration.
+
+(* [retry_at_receiver] reports what an open direct input can still
+   owe at the identity check, before any queue operation. *)
+Definition retry_at_receiver {B : Type} (allowed : bool) (why : B) (file : @D.decision B) :=
+  if allowed then
+    match file with
+    | D.Retry detail => [P.Retry detail]
+    | D.Enqueue _ | D.Absent => []
+    end
+  else if D.absent file then [] else [P.Retry why].
+
+Definition direct_report {B : Type} allowed uncertain (why : B)
+    (file : @D.decision B) action :=
+  let filtered := C.restrict action
+    (fun _ => C.direct allowed (fun _ => uncertain) (fun _ => D.absent file)) in
+  match filtered with
+  | C.Pass =>
+      if allowed || uncertain then retry_at_receiver allowed why file else []
+  | C.Skip | C.Shut | C.Check_source | C.Check_gate | C.Check_links =>
+      report why filtered
+  end.
+
+(** When the Keeper directory is missing, the same failed lookup must
+    retain a kept source before or after the filter and gate open. *)
+Theorem lost_directory {B : Type} (why detail : B) parent allowed uncertain
+    known condition gate rule stop pre post :
+  parent tt = Some detail ->
+  allowed || uncertain = true ->
+  condition <> C.Filtered -> gate <> C.Gate_shuts ->
+  let origin := group_origin H.SK_Tasks H.FK_Task_submitted true known true in
+  let file := D.classify D.Missing parent in
+  P.run rule stop (pre ++ direct_report allowed uncertain why file
+    (C.route origin condition (fun _ => gate)) ++ post) <> P.Advance.
+Proof.
+  intros Missing Access Matches Open. cbv zeta.
+  assert (File : D.classify D.Missing parent = D.Retry detail).
+  { apply D.retry_iff. split; [discriminate|exact Missing]. }
+  rewrite File. unfold direct_report. rewrite C.keep_possible.
+  - rewrite Access. destruct known, condition, gate; try contradiction;
+      cbn [group_origin H.heard_decide C.hearing C.route report];
+      try apply P.preserves_retry; destruct allowed; apply P.preserves_retry.
+  - apply C.direct_iff. split; [apply orb_true_iff; exact Access|reflexivity].
+Qed.
+
+Theorem known_absence {B : Type} (why : B) parent allowed uncertain
+    source fact referenced known possible condition gate :
+  parent tt = None ->
+  let from := group_origin source fact referenced known possible in
+  direct_report allowed uncertain why (D.classify D.Missing parent)
+    (C.route from condition gate) = [].
+Proof.
+  intro Known. cbv zeta.
+  assert (File : D.classify (@D.Missing B) parent = D.Absent).
+  { unfold D.classify. rewrite Known. reflexivity. }
+  rewrite File. destruct (C.route _ _ _), allowed, uncertain; reflexivity.
+Qed.
+
+(** A possible owner who is also the required producer in that group
+    cannot be replaced by another member even without a directory bound. *)
+Theorem unlisted_producer {K : Type} (sender : K) eligible denied missing
+    unknown check :
+  eligible sender = false -> denied sender = true -> unknown sender = false ->
+  let source := group_origin H.SK_Verifier H.FK_Verification_verdict true false true in
+  let seat := A.possible (@A.Unlisted K) check in
+  let target := A.owner (Some sender) eligible denied missing seat in
+  C.restrict (C.route source C.Matches (fun _ => C.Gate_opens))
+    (fun _ => A.viable unknown seat target) = C.Skip.
+Proof.
+  intros Outside Denied Known. cbv zeta.
+  destruct (A.restricted_owner sender eligible denied missing
+    (A.possible (@A.Unlisted K) check) unknown Outside Denied) as [_ Only].
+  assert (Pending :
+    C.route (group_origin H.SK_Verifier H.FK_Verification_verdict true false true)
+      C.Matches (fun _ => C.Gate_opens) = C.Check_source) by reflexivity.
+  rewrite Pending. cbn [C.restrict]. rewrite Only, Known. reflexivity.
+Qed.
 End Listening.

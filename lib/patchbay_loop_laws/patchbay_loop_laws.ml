@@ -734,3 +734,36 @@ module Roles =
   | Unresolved -> seat
   | By_rank -> seat
  end
+
+module Declaration =
+ struct
+  type 'd file =
+  | Found
+  | Missing
+  | Unread of 'd
+
+  type 'd decision =
+  | Enqueue of 'd option
+  | Absent
+  | Retry of 'd
+
+  (** val classify : 'a1 file -> (unit -> 'a1 option) -> 'a1 decision **)
+
+  let classify leaf parent_error =
+    let when_listed = fun answer ->
+      match parent_error () with
+      | Some reason -> Retry reason
+      | None -> answer
+    in
+    (match leaf with
+     | Found -> Enqueue None
+     | Missing -> when_listed Absent
+     | Unread warning -> when_listed (Enqueue (Some warning)))
+
+  (** val absent : 'a1 decision -> bool **)
+
+  let absent = function
+  | Enqueue _ -> false
+  | Absent -> true
+  | Retry _ -> false
+ end

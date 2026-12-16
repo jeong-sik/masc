@@ -243,3 +243,20 @@ module Roles :
 
   val viable : ('a1 -> bool) -> bool -> 'a1 target -> bool
  end
+
+module Declaration :
+ sig
+  type 'd file =
+  | Found
+  | Missing
+  | Unread of 'd
+
+  type 'd decision =
+  | Enqueue of 'd option
+  | Absent
+  | Retry of 'd
+
+  val classify : 'a1 file -> (unit -> 'a1 option) -> 'a1 decision
+
+  val absent : 'a1 decision -> bool
+ end

@@ -28,4 +28,5 @@ Extraction "patchbay_loop_laws.ml"
   Recipients.enough Cable.hearing Cable.route Cable.restrict
   Cable.both Cable.invert Cable.direct
   Roles.hidden Roles.reserve Roles.possible Roles.idle
-  Roles.capacity Roles.owner Roles.viable.
+  Roles.capacity Roles.owner Roles.viable
+  Declaration.classify Declaration.absent.

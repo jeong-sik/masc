@@ -12,7 +12,8 @@
       rows only from patches that declare [operator_authority = true]
       ({!Runtime_account_access.engine_keeper_admission} names it). While
       whose Keeper it is cannot be read, every Keeper is so restricted, and
-      the line says the owner was not read. A kept source retries.
+      the line says the owner was not read. A kept source retries unless
+      the Keeper's file is known to be absent.
     - [Withheld_delivery_unread] -> the group cannot fill its open
       seats safely or the sending Keeper's membership is unknown.
       A kept source can retry. An incomplete roster records
@@ -192,7 +193,10 @@ val deliver_to_keeper :
 
     When no Keeper has the name, nothing is put in a queue and the answer is
     [Not_delivered Keeper_absent]. Only a missing declaration
-    ([keepers/<name>.toml]) says so. A Keeper that is declared takes the row
+    ([keepers/<name>.toml]) inside a directory known to exist says so.
+    When the directory is missing or inaccessible and the file cannot
+    be found, a kept source retries instead of dropping the event or
+    creating an unclaimed queue. A Keeper that is declared takes the row
     whether it is running, stopped or was never started: the row waits in its
     queue.
 

@@ -319,7 +319,8 @@ class ProgrammeBriefs:
             mark_effect()
             self.store.db.execute(
                 """INSERT INTO programme_briefs(channel, slot_start, version, programme, author, body,
-                                               created_at, story_after_songs, music_research_json, research_cancelled, excerpt_json)
+                                               created_at, story_after_songs, music_research_json,
+                                               research_cancelled, excerpt_json)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (slot.channel, start, version + 1, slot.key, author, body, now, story,
                  json.dumps(research, ensure_ascii=False) if research else None, int(args.get("music_sources") == {}),

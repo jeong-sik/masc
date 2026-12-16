@@ -105,6 +105,25 @@ class ReportTests(NewsDeskCase):
             self.assertTrue((await self.prepare(excerpt=REPORT))["isError"])
         self.assertNotIn("excerpt", (await self.brief())["preparation"])
 
+    async def test_a_commission_can_include_a_report_but_a_late_lookup_cannot_cross_its_start(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        self.station.write_text(self.schedule.replace('title = "Evening Talk"',
+                                                      'title = "Evening Talk"\nmusic_editor = "news-cal"'))
+        self.cfg.reload_strict()
+        self.air.briefs.request_music()
+        self.assertEqual((await self.brief())["music_editor"], "news-cal")
+        first = await self.ready()
+
+        async def at_start(*_):
+            self.clock.advance(1200)
+            return {"author_url": SOURCE["channel_url"]}
+
+        with patch("report_excerpt.asyncio.to_thread", side_effect=at_start):
+            refused = await self.prepare(excerpt={**REPORT, "start_ms": 33000})
+        self.assertEqual(refused["structuredContent"]["code"], "stale_brief")
+        self.assertEqual((await self.brief())["preparation"]["excerpt"], first)
+
     async def test_one_proposal_is_shared_privately_and_bound_to_its_script(self):
         excerpt = await self.ready()
         result = await self.call("guest-c", "radio_status", {"channel": "main", "discussion": True})

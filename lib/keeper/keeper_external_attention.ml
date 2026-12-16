@@ -689,20 +689,25 @@ let with_activity_facts ?slack_activity_team_id ~base_path item =
   { item with metadata = item.metadata @ team @ masked }
 
 let record ?slack_activity_team_id ~base_path item =
-  let item = with_activity_facts ?slack_activity_team_id ~base_path item in
-  let capture channel =
-    External_activity_capture.chat ~base_path ~keeper:item.keeper_name
-      ?room:(External_activity_capture.room item.conversation.surface) ~key:item.event_id
-      ~source:(External_activity.Attention { event_id = item.event_id }) channel in
-  let notify = match activity_channel item with
-    | Some channel -> capture channel
-    | None -> ignore in
-  let result = record_with_clock ~now:Time_compat.now ~base_path item in
-  (match result with
-   | `Recorded ->
-       notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
-   | `Duplicate _ | `Error _ -> ());
-  result
+  match with_activity_facts ?slack_activity_team_id ~base_path item with
+  | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
+  (* Without the masked text the item would read as holding no secret, so it
+     is refused like any other failed write. *)
+  | exception exception_ -> `Error (Printexc.to_string exception_)
+  | item ->
+    let capture channel =
+      External_activity_capture.chat ~base_path ~keeper:item.keeper_name
+        ?room:(External_activity_capture.room item.conversation.surface) ~key:item.event_id
+        ~source:(External_activity.Attention { event_id = item.event_id }) channel in
+    let notify = match activity_channel item with
+      | Some channel -> capture channel
+      | None -> ignore in
+    let result = record_with_clock ~now:Time_compat.now ~base_path item in
+    (match result with
+     | `Recorded ->
+         notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+     | `Duplicate _ | `Error _ -> ());
+    result
 ;;
 
 module For_testing = struct

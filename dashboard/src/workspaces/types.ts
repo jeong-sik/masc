@@ -35,9 +35,16 @@ export interface WorkspaceViewProps {
 
 export type WorkspaceComponent = ComponentType<WorkspaceViewProps>
 
+/** What started the preload of a subroute. */
+export type SubroutePreloadCause =
+  /** The route moved to the subroute: its screen is about to render. */
+  | 'navigation'
+  /** A pointer or the keyboard focus reached a link to the subroute. */
+  | 'link_reached'
+
 export interface WorkspaceLoaderEntry {
   readonly id: WorkspaceId
   readonly title: string
   readonly load: () => Promise<{ readonly default: WorkspaceComponent }>
-  readonly preloadSubroute?: (subroute: string) => Promise<void>
+  readonly preloadSubroute?: (subroute: string, cause: SubroutePreloadCause) => Promise<void>
 }

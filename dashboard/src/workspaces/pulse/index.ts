@@ -44,6 +44,7 @@ import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, PULSE_TASK_LOOP_TOPICS, readPulseBundle } from './pulse-data'
 import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
+import { ownPulseTabReads } from './pulse-route-reads'
 import { canReadOperatorAccounts } from '../runtime/operator-accounts-read'
 import {
   ATTENTION_PREVIEW_ROWS,
@@ -265,7 +266,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
   useEffect(() => {
     mountedRef.current = true
+    const release = ownPulseTabReads()
     return () => {
+      release()
       mountedRef.current = false
     }
   }, [])

@@ -350,7 +350,7 @@ function WorkspaceHost(): ReactElement {
   const decision = evaluateRouteAccess(route.access, session)
   const mayPreload = decision.allowed || (decision.reason === 'probing' && route.access === 'member')
   useLayoutEffect(() => {
-    if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute)
+    if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute, 'navigation')
   }, [mayPreload, route.workspace, route.subroute])
 
   if (!decision.allowed) {

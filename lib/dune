@@ -5,6 +5,7 @@
  (flags :standard -open Masc_sqlite3)
  (public_name masc)
  (private_modules
+  keeper_fork_installation
   keeper_turn_log_decode
   keeper_memory_journal_trend
   keeper_memory_snapshot_read

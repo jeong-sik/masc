@@ -331,7 +331,11 @@ val inventory : t -> (inventory, error) result
     Members must be a contiguous prefix beginning with the head. The store freezes membership
     and combined input atomically with claim; resumed executions never acquire
     new members. *)
-val claim_next : ?batch:batch_selector -> t -> now:float -> (Operation.t option, error) result
+val claim_next : ?may_start:(Operation.t -> bool) -> ?batch:batch_selector -> t -> now:float -> (Operation.t option, error) result
+(** [may_start] excludes operations and batch members with an external
+    predecessor. Use the same rule for readiness and claim. It must be
+    stable for this call, must not yield, and must not reenter this store. *)
+
 val batch_operations : t -> operation_id:Operation.Operation_id.t -> (Operation.t list, error) result
 (** Ordered original member inputs and digests, including the execution owner.
     The claimed owner carries the aggregate input; this read preserves each
@@ -662,7 +666,7 @@ val semantic_prepare :
     until a bound durable resolution is supplied. A deferred runtime retry
     whose provider-throttle [not_before] lies after [now] is likewise not
     claimable; the scheduled wake re-offers it once the backoff passes. *)
-val has_claimable_queued : t -> now:float -> (bool, error) result
+val has_claimable_queued : ?may_start:(Operation.t -> bool) -> t -> now:float -> (bool, error) result
 (** Validate all semantic records before testing queue readiness. The blocked
     identities are indexed only for this observation; queue selection retains
     sequence order and evaluates retry deadlines at [now]. *)

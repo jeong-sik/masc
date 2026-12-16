@@ -1098,13 +1098,14 @@ let operation_projection_of_inventory ~has_claimable_queued ~next_runtime_retry_
   }
 ;;
 
-let read_operation_projection operation_store ~now =
+let read_operation_projection ~base_path ~keeper operation_store ~now =
   run_operation_store ~label:"keeper chat operation projection" (fun () ->
     let open Result.Syntax in
     let* inventory = Chat_operation_store.inventory operation_store in
     let* has_claimable_queued =
       if inventory.Chat_operation_store.queued_count = 0 then Ok false
-      else Chat_operation_store.has_claimable_queued operation_store ~now
+      else Chat_operation_store.has_claimable_queued
+        ~may_start:(Keeper_fork_order.may_start ~base_path ~keeper) operation_store ~now
     in
     (* Read eligibility and its next time transition using the same instant.
        If the deadline passes before the sleeper is armed, the cached deadline
@@ -1155,7 +1156,7 @@ let reopen_operation_store_if_missing t =
            with
            | Error error -> Error (owner_error_of_operation_error error)
            | Ok operation_store ->
-             (match read_operation_projection operation_store ~now:(t.now ())
+             (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name operation_store ~now:(t.now ())
                      |> Result.map_error owner_error_of_operation_error with
               | Error error ->
                 ignore (Chat_operation_store.close operation_store : (unit, _) result);
@@ -1324,7 +1325,7 @@ let recover_operation_availability t =
         with
         | Error error -> Error (fenced_by_recovery t error)
         | Ok settled ->
-       (match read_operation_projection operation_store ~now:(t.now ()) with
+       (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name operation_store ~now:(t.now ()) with
         | Error error -> Error (fenced_by_recovery t error)
         | Ok projection ->
           (match projection.running_operation_id with
@@ -1421,7 +1422,7 @@ let run_operation_command t ~label f =
     (match result with
      | Error error -> Error (record_operation_error t error)
      | Ok value ->
-       (match read_operation_projection t.operation_store ~now:(t.now ()) with
+       (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name t.operation_store ~now:(t.now ()) with
         | Error error -> Error (record_operation_error t error)
         | Ok projection ->
           publish_operation_projection t projection;
@@ -1576,7 +1577,7 @@ let start_impl
            "restart interrupted %d running chat operation(s)"
            (List.length interrupted));
       Result.bind
-        (read_operation_projection operation_store ~now:startup_now
+        (read_operation_projection ~base_path ~keeper:keeper_name operation_store ~now:startup_now
          |> Result.map_error owner_error_of_operation_error)
         (fun projection ->
         run_operation_store ~label:"read restart recovery operations" (fun () ->
@@ -2092,7 +2093,7 @@ let start_impl
            (match !(t.operation_error) with
             | Some (Operation_availability_failure _) -> t.operation_error := None
             | Some (Operation_integrity_failure _) | None -> ());
-           (match read_operation_projection t.operation_store ~now:(t.now ()) with
+           (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name t.operation_store ~now:(t.now ()) with
             | Error error -> Error (record_operation_error t error)
             | Ok projection -> publish_operation_projection t projection; Ok ())
          | Ok None ->
@@ -2491,7 +2492,7 @@ let start_impl
                    | Ok interrupted ->
                      release_committed_checkpoints ~keeper_name:t.keeper_name
                        ~session_root:t.session_root t.operation_store;
-                     (match read_operation_projection t.operation_store ~now:(t.now ()) with
+                     (match read_operation_projection ~base_path:t.base_path ~keeper:t.keeper_name t.operation_store ~now:(t.now ()) with
                       | Error error -> Error (record_operation_error t error)
                       | Ok projection ->
                         (match run_operation_store ~label:"read committed restart failures" (fun () ->
@@ -3325,6 +3326,7 @@ let start_impl
                     ~label:"claim next Keeper chat operation"
                     (fun () ->
                        Chat_operation_store.claim_next
+                         ~may_start:(Keeper_fork_order.may_start ~base_path:t.base_path ~keeper:t.keeper_name)
                          ~batch:Keeper_chat_operation_batch.select
                          t.operation_store
                          ~now:claim_at)

@@ -21,7 +21,7 @@ from models import (
 from news_wire import active_sources, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line
+from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line, set_aside_recording
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
 
@@ -30,6 +30,17 @@ if TYPE_CHECKING:
     from air import AirEngine
     from models import ChannelConfig, StationConfig
 
+
+# A rewrite has no segment yet. An approved song stays reserved until its
+# queue entry starts. Look up both from live work in a growing archive.
+_SONG_SCRIPT_IDS = """
+    SELECT rowid FROM radio_scripts INDEXED BY idx_radio_scripts_pending
+    WHERE channel=?1 AND state IN (?2,?3)
+    UNION
+    SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
+    CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_track ON s.track_segment_id=seg.id
+    WHERE seg.channel=?1 AND seg.status=?4
+"""
 
 AUTHORED_GUIDANCE = (
     "A Keeper's list shows only scripts they wrote. Its count excludes assigned reviews. "
@@ -615,11 +626,11 @@ class ScriptDesk:
         return None
 
     def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
-        """Only completed speech from the presenter's current occurrence. No queued copy."""
+        """Completed speech and current private song choices for this presenter."""
         window = self._presenter_window(ch, actor, now)
         if not window:
             return None
-        return {
+        context = {
             "untrusted_content": True,
             "aired_dialogue": aired_dialogue(self.store, ch.id, *window, actor, None, now),
             "recent_host_lines": recent_host_lines(self.store, ch.id, *window, actor, now),
@@ -627,6 +638,9 @@ class ScriptDesk:
             "today": on_air_today(self.store, self.air.config.station, ch.id, now,
                                   active_sources(self.air.config.data_dir)),
         }
+        if previous := set_aside_recording(self.store, ch.id, actor, context["recent_host_lines"], now):
+            context["set_aside"] = previous
+        return context
 
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
         if not (copy.get("thread_id") or copy.get("break_note")):
@@ -894,10 +908,11 @@ class ScriptDesk:
 
     def pending_tracks(self, channel: str, now: float) -> set[str]:
         pending = self.db.execute(
-            """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
-               JOIN radio_script_versions v USING(script_id,revision)
-               LEFT JOIN segments track ON track.id=s.track_segment_id
-               WHERE s.channel=? AND (s.state IN (?,?) OR track.status=?)""",
+            f"""WITH active(id) AS ({_SONG_SCRIPT_IDS})
+               SELECT s.channel, s.author, s.programme, v.copy_json
+               FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
+               CROSS JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=?1""",
             (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED),
         )
         result = set()
@@ -1392,17 +1407,10 @@ class ScriptDesk:
 
     def reserved_requests(self, channel: str, now: float, *, only: str | None = None,
                           include_queued: bool = True) -> set[str]:
-        # Start with live work, not the channel's full manuscript archive.
-        # A rewrite has no segment yet. For approved pairs the song owns
-        # the request, falling back to the voice only on speech-only copy.
+        # On speech-only copy the voice owns the request.
         rows = self.db.execute(
-            """WITH active(id) AS (
-                   SELECT rowid FROM radio_scripts INDEXED BY idx_radio_scripts_pending
-                   WHERE channel=?1 AND state IN (?2,?3)
-                   UNION
-                   SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
-                   CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_track ON s.track_segment_id=seg.id
-                   WHERE seg.channel=?1 AND seg.status=?4
+            f"""WITH active(id) AS (
+                   {_SONG_SCRIPT_IDS}
                    UNION
                    SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
                    CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_voice ON s.voice_segment_id=seg.id

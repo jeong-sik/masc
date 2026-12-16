@@ -2250,6 +2250,135 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment()["text"], text)
         self.assertIsNone(self.store.next_queued())
 
+    async def test_comparison_recalls_a_dropped_recording_only_after_the_revised_story_airs(self):
+        args = dict(channel="main", query="먼 바다", compare_with="계단", source="catalog")
+
+        async def compare():
+            return (await self.call("host-a", "radio_search", **args))["music_context"]
+
+        ref = await self.draft(break_note="편성 메모")
+        await self.review(EDITOR, **ref, decision="revise", feedback="검수 메모")
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, drop_track=True,
+                        text="이제서야 잔잔해졌네요.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="revise", feedback="한 번 더")
+        await self.call("host-a", "radio_script_revise", script_id=ref["script_id"], revision=2,
+                        consent=True, text="파도가 잦아드니 이제야 사람들 목소리가 들려요.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=3, decision="approve")
+        await self.air.tick()
+        self.assertNotIn("set_aside", await compare())
+        self.now += 7
+        self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+        context = await compare()
+        note = context["set_aside"]
+        self.assertEqual((note["script_id"], note["revision"]), (ref["script_id"], 1))
+        self.assertEqual(note["recording"]["id"], self.track["id"])
+        self.assertNotIn("메모", json.dumps(context, ensure_ascii=False))
+        script = await self.call("host-a", "radio_scripts", script_id=note["script_id"])
+        self.assertEqual(script["history"][-1]["feedback"], "검수 메모")
+        self.assertNotIn("music_context", await self.call("host-b", "radio_search", **args))
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+        # A later song retires that transition, even while the line is still in recent history.
+        next_pick = await self.draft()
+        await self.review(EDITOR, **next_pick, decision="approve")
+        await self.air.tick()
+        self.now += 7
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+        self.assertNotIn("set_aside", await compare())
+
+    async def test_song_comparison_skips_the_archive_before_the_recent_link(self):
+        import shift_log
+
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="revise", feedback="말만 남겨 주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, drop_track=True,
+                        text="방금 그 소리를 조금 더 듣고 싶었어요.")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        await self.air.tick()
+        self.now += 7
+        self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+        db = self.store.db
+        db.execute("UPDATE segments SET start_seq=5001 WHERE kind='voice'")
+        lines = await self.host_lines()
+
+        def read():
+            ticks = 0
+
+            def step():
+                nonlocal ticks
+                ticks += 1
+                return 0
+
+            db.set_progress_handler(step, 100)
+            try:
+                note = shift_log.set_aside_recording(self.store, "main", "host-a", lines, self.now)
+                self.assertEqual(note["script_id"], ref["script_id"])
+                self.assertFalse(self.air.scripts.pending_tracks("main", self.now))
+            finally:
+                db.set_progress_handler(None, 0)
+            return ticks
+
+        before = read()
+        with self.store.transaction():
+            db.executemany(
+                """INSERT INTO segments(id,channel,kind,status,speaker,duration,created_at,started_at,ends_at,start_seq)
+                   VALUES(?1,'main','track','finished','host-a',1,?2,?2,?2+1,?2)""",
+                [(f"prior-{i}", i) for i in range(1, 4001)])
+            db.execute("""INSERT INTO radio_scripts(script_id,channel,author,programme,context_json,
+                                                  revision,state,track_segment_id)
+                          SELECT id,channel,speaker,'prior','{}',1,'queued',id FROM segments WHERE kind='track'""")
+            db.execute("""INSERT INTO radio_script_versions(script_id,revision,copy_json,submitted_at,decision)
+                          SELECT id,1,'{"track_id":"old"}',created_at,'approve' FROM segments WHERE kind='track'""")
+        # Even one instruction per archived song would add 40 ticks.
+        self.assertLess(read(), before + 40)
+
+    async def _compare_after_station_notice(self, *, cut):
+        self.daily_request_reel()
+        pick = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
+                                       artist="바람", title="계단", seconds=181)
+
+        async def compare():
+            return await self.call("host-a", "radio_search", channel="main", query="먼 바다",
+                                   compare_with="계단", source="catalog")
+
+        ref = await self.draft(track_id=pick["id"])
+        await self.review(EDITOR, **ref, decision="revise", feedback="먼저 이야기를 마쳐 주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, drop_track=True,
+                        text="잠깐만 더 이야기할까요?")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        await self.air.tick()
+        self.assertEqual((await self.next_daily_item())["title"], "Notice")
+        theme = await self.next_daily_item()
+        self.assertEqual(theme["title"], "Theme")
+        self.now += 5
+        prior = (await compare())["music_context"]["set_aside"]
+        self.assertEqual((prior["script_id"], prior["recording"]["id"]), (ref["script_id"], pick["id"]))
+        if cut:
+            self.store.finish_segment(theme["id"], SegmentStatus.SKIPPED, self.now)
+            self.now += 4
+            self.assertEqual((await compare())["music_context"]["set_aside"], prior)
+            self.assertFalse(self.store.playlist("main", now=self.now))
+            return
+        self.now += 1
+        after = await compare()
+        self.assertEqual(after["tracks"][0]["airplay"]["starts"], 1)
+        self.assertNotIn("set_aside", after["music_context"])
+        self.now += 2
+        await self.air.tick()
+        self.assertEqual(self.store.heard_song(theme["id"]), self.now)
+        self.now -= 5
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.assertNotIn("set_aside", (await compare())["music_context"])
+
+    async def test_comparison_retires_a_drop_at_the_first_note_even_after_clock_rollback(self):
+        await self._compare_after_station_notice(cut=False)
+
+    async def test_comparison_keeps_a_drop_when_the_notice_ends_before_the_song(self):
+        await self._compare_after_station_notice(cut=True)
+
     async def test_drop_track_requires_the_author_consent_a_song_and_a_regular_rewrite(self):
         text = "문이 열리기 전 잠깐 앉아 봅니다."
         ref = await self.draft()

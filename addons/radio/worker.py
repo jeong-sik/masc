@@ -97,6 +97,7 @@ from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
 from reserve_desk import offer_music
+import reserve_desk
 from reserve_music import reserve_loop
 from station_breaks import load_breaks
 from daily_studio import daily_loop
@@ -377,8 +378,10 @@ TOOL_SPECS = {
         "Search and verify playable tracks in real time across Spotify, Apple Music, YouTube, "
         "SoundCloud, local music files, vault-generated audio, and the shared station catalog. "
         "Search by artist and full title. For two possible transitions, supply compare_with as a second "
-        "query. Compare tracks with comparison.tracks. The current host also gets music_context after lookup. "
-        "Use the actual exchange to decide which recording fits and why. Search terms go to external providers. "
+        "query. Compare tracks with comparison.tracks. The current scheduled host gets music_context after lookup. "
+        "Use the actual exchange to decide which recording fits and why. set_aside identifies a recording "
+        "dropped before speech aired. Check that revision in radio_scripts before trying it again. "
+        "music_offer is the current curator's private suggestion. Search terms go to external providers. "
         "Check the version and uploader. Compare airplay.starts and last_at over the past calendar month "
         "even when recently_played is false. For public shows compare auto_sources: "
         "original sources Automatic can try without a connected service. An empty list means listeners may "
@@ -1168,7 +1171,14 @@ class RadioWorker:
             return {"query": query, "count": len(rows), "tracks": [choices[t["id"]] for t in rows]}
 
         result = {"channel": ch_id, **response(q, first), "comparison": response(compare, second)}
-        if actor and (context := self.air.scripts.music_context(station.channel(ch_id), actor, now)):
+        ch = station.channel(ch_id)
+        if actor and (context := self.air.scripts.music_context(ch, actor, now)):
+            # Returning from a guest can make an existing offer readable
+            # before the desk may cue the mic. Use the same authorized view.
+            if reserve_desk.has_proposal(self.air, ch, actor, now):
+                channel = self._status_payload(actor, ch_id, station, 0, files=files, now=now)["channel"]
+                if offer := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
+                    context["music_offer"] = offer
             result["music_context"] = context
         return result
 
@@ -1179,8 +1189,9 @@ class RadioWorker:
                 for t in tracks}
 
     def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
-                        *, files: AutomaticFiles, discussion: bool = False) -> dict:
-        now = float(self.air.clock())
+                        *, files: AutomaticFiles, discussion: bool = False, now: float | None = None) -> dict:
+        if now is None:
+            now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
 

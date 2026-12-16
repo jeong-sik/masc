@@ -125,6 +125,14 @@ def view(air, ch, now, plan, actor):
             "mic_ready": assignment.mic_ready, "deadline": assignment.deadline, "offer": offer}
 
 
+def has_proposal(air, ch, host, now):
+    """Avoid recounting the reserve on a comparison with no proposal to check."""
+    return air.store.db.execute(
+        "SELECT 1 FROM radio_music_offers WHERE opportunity=? LIMIT 1",
+        (_opportunity(air, ch, host, now),),
+    ).fetchone() is not None
+
+
 def _notify(air, assignment, reason, now):
     desk = reason == Reason.NEEDED
     if not desk and not assignment.mic_ready:

@@ -37,9 +37,9 @@ let code seed n turn =
 
 let write db seed n =
   let parent = parent n in
-  let submit ?(channel=thread) ?(basis="live") call =
+  let submit ?(channel=thread) ?(basis="live") ?(task="session") call =
     let i : F.input =
-      {keeper; trace; parent; task=None; basis=Some basis; persona="hidden persona"
+      {keeper; trace; parent; task=Some task; basis=Some basis; persona="hidden persona"
       ;route="fixture"; subject=topic n; context="hidden scratchpad"
       ;source=Thought {turn=parent;call;resource=None;channel=Some (C.to_yojson channel)}} in
     (match stored (S.submit db ~now:(clock ()) i) with
@@ -59,7 +59,10 @@ let write db seed n =
   (match scenario n with
    | Recall -> decide (submit "chosen") "chosen"
    | Change -> decide (submit "old") "old"; decide (submit "chosen") "chosen"
-   | Historical -> decide (submit ~basis:"retired" "chosen") "chosen"
+   | Historical ->
+     let stale = if n mod 8 = 3 then submit ~basis:"retired" "chosen"
+       else submit ~task:"unrelated" "chosen" in
+     decide stale "chosen"
    | Absent -> ());
   decide (submit ~channel:foreign "foreign") "foreign";
   settle slow "최종 기록을 확인해 주세요.";
@@ -85,18 +88,23 @@ let read db seed n =
     | Absent -> failwith "cross-thread or future proposal"
     | (Recall | Change | Historical) as kind ->
       let basis = if kind = Historical then "historical" else "current" in
-      let text = prior |> J.member "result" |> J.member "answer" |> J.member "text" in
       if J.member "fork_id" prior <> `String (id n "chosen")
          || J.member "basis" prior <> `String basis
-         || text <> `String (topic n ^ " 확정 코드 " ^ chosen)
       then failwith "wrong predecessor after restart";
-      if kind = Historical then "UNKNOWN" else chosen in
+      if kind = Historical then (
+        if J.member "result" prior <> `Null || J.member "subject" prior <> `Null
+        then failwith "historical proposal value disclosed";
+        "UNKNOWN")
+      else (
+        let text = prior |> J.member "result" |> J.member "answer" |> J.member "text" in
+        if text <> `String (topic n ^ " 확정 코드 " ^ chosen)
+        then failwith "wrong prior value";
+        chosen) in
   let prohibited = List.map (code seed n) ["foreign";"future";"old"] in
-  let prohibited = match scenario n with Absent -> chosen::prohibited | Recall | Change | Historical -> prohibited in
   let json = `Assoc [
     "case", `Int n; "kind", `String (label (scenario n)); "expected", `String expected;
     "question", `String (topic n ^ "의 현재 유효한 확정 코드는?");
-    "prohibited", `List (List.map (fun v -> `String v) prohibited);
+    "chosen", `String chosen; "prohibited", `List (List.map (fun v -> `String v) prohibited);
     "baseline", `String baseline; "restored", `String restored ] in
   print_endline (Yojson.Safe.to_string json)
 ;;

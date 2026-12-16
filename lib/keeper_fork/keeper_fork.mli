@@ -73,3 +73,8 @@ val pocket :
   input -> sequence:int64 -> basis:string option -> outcome -> Yojson.Safe.t
 (** Projection for the owner. A pocket never copies the private context or
     persona, and carries no instructions to automatically apply a proposal. *)
+
+val previous_pocket :
+  target:input -> input -> sequence:int64 -> basis:string option -> outcome -> Yojson.Safe.t
+(** For the auto-attached predecessor only. An expired basis, unavailable
+    snapshot or changed task yields an opaque reference, never the old value. *)

@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import json
 import random
+import re
 import subprocess
 import tempfile
 import time
@@ -28,7 +29,10 @@ def emit(data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
 
-def infer(port, model, example, variant):
+CODE = re.compile(r"K[0-9A-F]{8}")
+
+
+def infer(port, model, example, variant, issued):
     context = example[variant]
     result = {
         "case": example["case"], "kind": example["kind"], "projection": variant,
@@ -50,11 +54,28 @@ def infer(port, model, example, variant):
         if response.status != 200:
             raise ValueError(f"HTTP {response.status}")
         data = json.load(response)
+        if not isinstance(data, dict) or data.get("model") != model:
+            raise ValueError("different response model")
+        result["served_model"] = data["model"]
+        usage = data["usage"]
+        if not isinstance(usage, dict) or any(
+            type(usage.get(field)) is not int or usage[field] < 0
+            for field in ("prompt_tokens", "completion_tokens", "total_tokens")
+        ) or usage["prompt_tokens"] + usage["completion_tokens"] != usage["total_tokens"]:
+            raise ValueError("invalid token counts")
+        if not isinstance(data["choices"], list) or len(data["choices"]) != 1:
+            raise ValueError("invalid choice count")
         choice = data["choices"][0]
-        text = (choice["message"]["content"] or "").strip()
-        result.update(answer=text, finish=choice["finish_reason"], usage=data["usage"],
+        text = choice["message"]["content"]
+        if not isinstance(text, str) or not isinstance(choice["finish_reason"], str):
+            raise ValueError("invalid completion")
+        text = text.strip()
+        observed = set(CODE.findall(text))
+        result.update(answer=text, finish=choice["finish_reason"], usage=usage,
                       correct=text == example["expected"] and choice["finish_reason"] == "stop",
-                      foreign=any(code in text for code in example["prohibited"]))
+                      retired=example["kind"] == "historical" and example["chosen"] in observed,
+                      foreign=bool((observed & issued) - {example["chosen"]}),
+                      fabricated=bool(observed - issued))
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, IndexError) as exc:
         result.update(correct=False, error=type(exc).__name__)
     finally:
@@ -73,10 +94,16 @@ def collect(args):
         rows = [json.loads(line) for line in output.splitlines()]
     if [row["case"] for row in rows] != list(range(args.cases)):
         raise ValueError("missing or repeated fixture")
+    codes = [code for row in rows for code in [row["chosen"], *row["prohibited"]]]
+    issued = frozenset(codes)
+    if len(issued) != len(codes) or not all(CODE.fullmatch(code) for code in codes):
+        raise ValueError("colliding fixture codes")
     for row in rows:
         for key in ["baseline", "restored"]:
-            denied = [*row["prohibited"], "hidden persona", "hidden scratchpad"]
-            if any(value in row[key] for value in denied):
+            shown = CODE.findall(row[key])
+            allowed = ([row["chosen"]] if key == "restored" and
+                       row["kind"] in ("recall", "change") else [])
+            if shown != allowed or any(value in row[key] for value in ("hidden persona", "hidden scratchpad")):
                 raise ValueError("projection contains out-of-scope material")
         if row["expected"] != "UNKNOWN" and (
             row["expected"] in row["baseline"] or row["expected"] not in row["restored"]
@@ -84,7 +111,7 @@ def collect(args):
             raise ValueError("invalid treatment pair")
         if row["kind"] == "absent" and row["baseline"] != row["restored"]:
             raise ValueError("negative control changed")
-    return rows
+    return rows, issued
 
 
 def main():
@@ -98,7 +125,7 @@ def main():
     args = parser.parse_args()
     if args.cases <= 0 or args.workers <= 0:
         parser.error("positive cases and workers required")
-    rows = collect(args)
+    rows, issued = collect(args)
     tasks = [(row, variant) for row in rows for variant in ("baseline", "restored")]
     random.Random(args.seed).shuffle(tasks)
     emit({"start": {"model": args.model, "workers": args.workers, "cases": len(rows),
@@ -106,13 +133,16 @@ def main():
     tally = Counter()
     started = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(args.workers) as pool:
-        for result in pool.map(lambda item: infer(args.port, args.model, *item), tasks):
+        for result in pool.map(lambda item: infer(args.port, args.model, *item, issued), tasks):
             emit(result)
             key = result["projection"] + "." + result["kind"]
             tally[key + ".total"] += 1
             tally[key + ".correct"] += result["correct"]
             tally["foreign"] += result.get("foreign", False)
+            tally["retired"] += result.get("retired", False)
+            tally["fabricated"] += result.get("fabricated", False)
             tally["errors"] += "error" in result
+            tally["unfinished"] += "finish" in result and result["finish"] != "stop"
     emit({"summary": tally, "seconds": time.monotonic() - started})
     if tally["errors"]:
         raise SystemExit(1)

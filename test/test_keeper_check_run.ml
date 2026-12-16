@@ -6,6 +6,8 @@ open Alcotest
 open Masc
 open Check_box_fixture
 module Verdict = Keeper_check_verdict
+module Ending = Keeper_check_ending
+module FC = Patchbay_first_class
 module Chain = Keeper_check_chain
 module Record = Keeper_check_run_record
 module Service = Keeper_check_run_service
@@ -13,8 +15,14 @@ module Wake = Keeper_check_run_wake
 
 let steps = [ "schema"; "render"; "text-overlap" ]
 
-let failed_at step rest : Verdict.failed_steps = Failure_progress_laws.Items (step, rest)
-let names failed = String.concat "," (Verdict.step_names failed)
+let failed_at step rest : Ending.failed_steps = Failure_progress_laws.Items (step, rest)
+let names failed = String.concat "," (Ending.step_names failed)
+
+let slug raw =
+  match FC.validate_slug raw with
+  | Ok slug -> slug
+  | Error error -> fail error
+;;
 
 let verdict_text = function
   | Ok Verdict.Passed -> "passed"
@@ -98,8 +106,8 @@ let channel =
 
 let registration ?(keeper = "keeper-a") () : Record.registration =
   { keeper
-  ; group = "pages"
-  ; check = "page"
+  ; group = slug "pages"
+  ; check = slug "page"
   ; definition_sha256 = String.make 64 'b'
   ; runner = "web-checker"
   ; place =
@@ -123,7 +131,7 @@ let ok_or_fail = function
   | Error error -> fail error
 ;;
 
-let recorded_text : Record.verdict -> string = function
+let recorded_text : Ending.verdict -> string = function
   | Passed -> "passed"
   | Failed { steps; progress } ->
     Printf.sprintf "failed %s, %s" (names steps)
@@ -162,7 +170,7 @@ let cleanup_text : Record.cleanup -> string = function
 
 let status_text : Record.status -> string = function
   | Running -> "running"
-  | Ended { ended_at = _; outcome; cleanup; notice = _ } ->
+  | Ended { ended_at = _; outcome; cleanup; notice = _; signal = _ } ->
     outcome_text outcome ^ "; " ^ cleanup_text cleanup
 ;;
 
@@ -227,7 +235,7 @@ let test_the_record_reads_back_what_it_wrote () =
        ok_or_fail
          (Record.complete record ~run_id:id (fun previous ->
             check bool "a running run has no completion" true (Option.is_none previous);
-            { ended_at = 2.; outcome; cleanup; notice = Owed })))
+            { ended_at = 2.; outcome; cleanup; notice = Owed; signal = Unrouted })))
     outcomes;
   ok_or_fail
     (Record.register record ~run_id:(run_id "run-left-running") ~started_at:3.
@@ -239,7 +247,7 @@ let test_the_record_reads_back_what_it_wrote () =
          { run_id = id
          ; started_at = 1.
          ; registration = registration ()
-         ; status = Ended { ended_at = 2.; outcome; cleanup; notice = Owed }
+         ; status = Ended { ended_at = 2.; outcome; cleanup; notice = Owed; signal = Unrouted }
          }
        in
        check bool ("read back: " ^ id) true (Record.find again ~run_id:id = Some expected))
@@ -251,7 +259,60 @@ let test_the_record_reads_back_what_it_wrote () =
     (String_util.replace_substring ~needle:{|"text":"key in page"|} ~by:{|"text":" "|}
        (read_file path));
   check int "a stop with a blank reason does not read" 1
+    (Record.unreadable_rows (Record.replay path));
+  save path
+    (String_util.replace_substring ~needle:{|,"signal":"unrouted"|} ~by:"" (read_file path));
+  check int "an end that does not say whether it was routed does not read"
+    (List.length outcomes)
     (Record.unreadable_rows (Record.replay path))
+;;
+
+(* The command's own end and its time limit ring a jack. Every other end is
+   masc's or a person's. *)
+let test_which_ends_ring_a_jack () =
+  let status = Unix.WEXITED 0 in
+  let failed = Ending.Failed { steps = failed_at "render" []; progress = First } in
+  let stopped = Ending.Stopped (By_check "key in page") in
+  List.iter
+    (fun (what, (outcome : Record.outcome), (expected : Ending.t option)) ->
+       check bool what true (Record.ending (registration ()) outcome = expected))
+    [ "a pass", Judged { verdict = Passed; status }, Some (Judged Passed)
+    ; "a failure", Judged { verdict = failed; status }, Some (Judged failed)
+    ; "a stop", Judged { verdict = stopped; status }, Some (Judged stopped)
+    ; ( "no verdict"
+      , Not_judged { reason = "not JSON"; status }
+      , Some (Not_judged "not JSON") )
+    ; "its time limit", Timed_out, Some (Timed_out { limit_sec = 10 })
+    ; "a failed box", Box_failed { step = Upload_harness; reason = "disk full" }, None
+    ; "a lost result", Command_unreached "lane down", None
+    ; "its Keeper's cancel", Cancelled By_keeper, None
+    ; "the operator's cancel", Cancelled By_operator, None
+    ; "a restart", Interrupted, None
+    ; "a masc failure", Run_raised "Failure", None
+    ]
+;;
+
+(* The event's pointers name the run and how it ended. What masc does with
+   the run afterwards does not change them. *)
+let test_the_digest_is_of_how_the_run_ended () =
+  let ended : Record.completion =
+    { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Owed; signal = Unrouted }
+  in
+  let digest ?(run_id = "run-1") completion =
+    Record.ending_digest ~run_id (registration ()) completion
+  in
+  List.iter
+    (fun (what, completion) -> check string what (digest ended) (digest completion))
+    [ "its Keeper was told", { ended with notice = Queued }
+    ; "its event was routed", { ended with signal = Routed }
+    ; "its folder was left", { ended with cleanup = Left "box gone" }
+    ];
+  List.iter
+    (fun (what, other) -> check bool what false (String.equal (digest ended) other))
+    [ "another end", digest { ended with outcome = Interrupted }
+    ; "another time", digest { ended with ended_at = 3. }
+    ; "another run", digest ~run_id:"run-2" ended
+    ]
 ;;
 
 (* Each way a run ends reads as one sentence that names the check, the Task
@@ -265,7 +326,8 @@ let test_each_ending_is_one_sentence () =
     (fun ((outcome : Record.outcome), ending) ->
        check string ending
          ("Check page of group pages on task-1 (run run-1) " ^ ending ^ ".")
-         (Wake.sentence run { ended_at = 2.; outcome; cleanup = Removed; notice = Owed }))
+         (Wake.sentence run
+            { ended_at = 2.; outcome; cleanup = Removed; notice = Owed; signal = Unrouted }))
     [ Judged { verdict = Passed; status = exit_0 }, "passed"
     ; ( Judged
           { verdict = Failed { steps = failed_at "render" [ "schema" ]; progress = First }
@@ -285,6 +347,8 @@ let test_each_ending_is_one_sentence () =
       )
     ; ( Judged { verdict = Stopped (By_check "key in page"); status = exit_0 }
       , "stopped, for a reason that fixing the work will not mend: key in page" )
+    ; ( Judged { verdict = Stopped (By_check "the key is in the page."); status = exit_0 }
+      , "stopped, for a reason that fixing the work will not mend: the key is in the page" )
     ; ( Judged
           { verdict =
               Stopped
@@ -320,6 +384,7 @@ let judge ?(registration = registration ()) ?(started_at = 1.) record id verdict
        ; outcome = Judged { verdict = recorded; status = Unix.WEXITED 0 }
        ; cleanup = Removed
        ; notice = Queued
+       ; signal = Routed
        }));
   recorded_text recorded
 ;;
@@ -328,7 +393,7 @@ let ended_otherwise record id outcome =
   ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at:1. (registration ()));
   ok_or_fail
     (Record.complete record ~run_id:id (fun (_ : Record.completion option) ->
-       { ended_at = 2.; outcome; cleanup = Removed; notice = Queued }))
+       { ended_at = 2.; outcome; cleanup = Removed; notice = Queued; signal = Routed }))
 ;;
 
 let fresh_record () = Record.replay (Filename.concat (temp_dir ()) Record.storage_filename)
@@ -375,7 +440,7 @@ let test_a_chain_is_a_task_a_definition_and_its_files () =
       , { base with artifacts = [ "a.css"; "index.html" ] }
       , "failed render, first" )
     ; ( "the same definition under another name"
-      , { base with keeper = "keeper-b"; group = "posts"; check = "page-again" }
+      , { base with keeper = "keeper-b"; group = slug "posts"; check = slug "page-again" }
       , "stopped, render after render" )
     ; ( "other bytes in the same files"
       , { base with deliverable_sha256 = String.make 64 'e' }
@@ -470,6 +535,14 @@ let notice_text record id =
   | None -> "absent"
 ;;
 
+let signal_text record id =
+  match Record.find record ~run_id:id with
+  | Some { status = Ended { signal = Unrouted; _ }; _ } -> "unrouted"
+  | Some { status = Ended { signal = Routed; _ }; _ } -> "routed"
+  | Some { status = Running; _ } -> "running"
+  | None -> "absent"
+;;
+
 let record_path ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
 ;;
@@ -484,17 +557,34 @@ let put_harness ~base_path harness =
   | Error error -> fail (Keeper_check_harness_store.put_error_to_string error)
 ;;
 
-let service_fixture ?(on_change = ignore) () =
+(* The patches take every end. A test that asks what they were given says so
+   itself ({!hear}). *)
+let routed : Service.publish_end =
+  fun ~happened_at:(_ : float) (_ : Patchbay_producer.check_finish) -> Ok ()
+;;
+
+(* The ends the patches were given, oldest first, each with when it happened.
+   [answer] is what they say to each. *)
+let hear ?(answer = Ok ()) () =
+  let heard = ref [] in
+  let publish_end ~happened_at (finish : Patchbay_producer.check_finish) =
+    heard := (happened_at, finish) :: !heard;
+    answer
+  in
+  (fun () -> List.rev !heard), publish_end
+;;
+
+let service_fixture ?(on_change = ignore) ?(publish_end = routed) () =
   let base_path, box_root, ssh_bin = fixture () in
   let harness_sha256 = put_harness ~base_path "HARNESS-BYTES" in
   let record = Record.replay (record_path ~base_path) in
-  let service = Service.create ~ssh_bin ~base_path ~record ~on_change () in
+  let service = Service.create ~ssh_bin ~base_path ~record ~on_change ~publish_end () in
   base_path, box_root, harness_sha256, service
 ;;
 
 let request ?(keeper = "keeper-a") ~harness_sha256 argv : Service.request =
   { keeper
-  ; group = "pages"
+  ; group = slug "pages"
   ; definition = definition ~harness_sha256:(Some harness_sha256) argv
   ; task = "task-1"
   ; artifacts = [ "site/index.html"; "site/a.css"; "site/index.html" ]
@@ -545,7 +635,12 @@ let while_the_record_is_taken ~sw record f =
       (Record.complete record ~run_id:writing (fun (_ : Record.completion option) ->
          Eio.Promise.resolve take ();
          Eio.Promise.await let_go;
-         { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Queued })));
+         { ended_at = 2.
+         ; outcome = Timed_out
+         ; cleanup = Removed
+         ; notice = Queued
+         ; signal = Routed
+         })));
   Eio.Promise.await taken;
   Fun.protect ~finally:(Eio.Promise.resolve release) f
 ;;
@@ -719,10 +814,15 @@ let test_an_operator_reads_a_groups_runs () =
     let record = Service.record service in
     ok_or_fail
       (Record.register record ~run_id:(run_id id) ~started_at
-         { (registration ()) with group; check });
+         { (registration ()) with group = slug group; check = slug check });
     ok_or_fail
       (Record.complete record ~run_id:id (fun _ ->
-         { ended_at = started_at +. 1.; outcome = Timed_out; cleanup = Removed; notice = Queued }));
+         { ended_at = started_at +. 1.
+         ; outcome = Timed_out
+         ; cleanup = Removed
+         ; notice = Queued
+         ; signal = Routed
+         }));
     id
   in
   let (_ : string) = ended ~group:"pages" ~check:"page" 1. in
@@ -730,7 +830,9 @@ let test_an_operator_reads_a_groups_runs () =
   let links = ended ~group:"pages" ~check:"links" 1.5 in
   let (_ : string) = ended ~group:"posts" ~check:"page" 3. in
   let ids ?(checks = [ "page"; "links" ]) () =
-    List.map (fun (run : Record.run) -> run.run_id) (Service.group_runs service ~group:"pages" ~checks)
+    List.map
+      (fun (run : Record.run) -> run.run_id)
+      (Service.group_runs service ~group:(slug "pages") ~checks:(List.map slug checks))
   in
   check (list string) "the last ended run of each check" [ links; last_page ] (ids ());
   check (list string) "a check the group no longer defines" [ last_page ] (ids ~checks:[ "page" ] ());
@@ -787,7 +889,8 @@ let test_a_runs_end_wakes_its_keeper_once () =
       (request ~harness_sha256
          [ "sh"; "-c"; "echo '{\"result\":\"failed\",\"steps\":[\"render\"]}'; exit 1" ])
   in
-  until env (fun () -> String.equal (notice_text (Service.record service) id) "queued");
+  until env (fun () -> String.equal (signal_text (Service.record service) id) "routed");
+  check string "its Keeper was told first" "queued" (notice_text (Service.record service) id);
   let told =
     [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) failed at render." id ]
   in
@@ -796,7 +899,7 @@ let test_a_runs_end_wakes_its_keeper_once () =
   Service.settle_owed service;
   Service.settle_owed
     (Service.create ~base_path ~record:(Record.replay (record_path ~base_path))
-       ~on_change:ignore ());
+       ~on_change:ignore ~publish_end:routed ());
   check_queued "after a pulse and a restart" ~base_path "keeper-a" told;
   check string "no row is added to the record" written (read_file (record_path ~base_path));
   let meta =
@@ -823,14 +926,169 @@ let test_a_runs_end_wakes_its_keeper_once () =
   | [] | _ :: _ :: _ -> fail "expected one row"
 ;;
 
+(* A run whose command ended, or ran past its limit, gives the patches one
+   event: the check, who started it, for which Task and how it ended. A run
+   its Keeper cancelled gives none. *)
+let test_an_end_that_rings_is_given_to_the_patches_once () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let heard, publish_end = hear () in
+  let base_path, _, harness_sha256, service = service_fixture ~publish_end () in
+  let record = Service.record service in
+  let run ?(timeout_sec = 10) task script =
+    let argv = [ "sh"; "-c"; script ] in
+    start service ~sw
+      { (request ~harness_sha256 argv) with
+        task
+      ; definition =
+          definition ~harness_sha256:(Some harness_sha256) ~timeout_sec:(Some timeout_sec) argv
+      }
+  in
+  let until_routed id =
+    until env (fun () -> String.equal (signal_text record id) "routed")
+  in
+  let failed = run "task-1" "echo '{\"result\":\"failed\",\"steps\":[\"render\"]}'; exit 1" in
+  until_routed failed;
+  let silent = run "task-2" "echo done" in
+  until_routed silent;
+  let late = run ~timeout_sec:2 "task-3" "exec sleep 10" in
+  until_routed late;
+  let started = Filename.concat base_path "command-started" in
+  let cancelled =
+    run "task-4" (Printf.sprintf "touch %s; exec sleep 10" (shell_quote started))
+  in
+  until_file env started;
+  check bool "the Keeper cancels the last run" true
+    (match Service.cancel service ~run_id:cancelled (Keeper_cancel "keeper-a") with
+     | Stop_requested -> true
+     | Already_ended | Not_callers_run | Unknown_run -> false);
+  check string "and it ends" "cancelled by the keeper; removed"
+    (until_ended env service cancelled);
+  Service.settle_owed service;
+  let expected id task_id ending =
+    match Record.find record ~run_id:id with
+    | Some { status = Ended completion; registration; _ } ->
+      ( completion.ended_at
+      , { Patchbay_producer.run_id = id
+        ; group = slug "pages"
+        ; check = slug "page"
+        ; keeper_name = "keeper-a"
+        ; task_id
+        ; ending
+        ; revision_digest = Record.ending_digest ~run_id:id registration completion
+        } )
+    | Some { status = Running; _ } | None -> fail "the run has no end"
+  in
+  check (list string) "which runs the patches heard of, in order" [ failed; silent; late ]
+    (List.map
+       (fun ((_ : float), (finish : Patchbay_producer.check_finish)) -> finish.run_id)
+       (heard ()));
+  check bool "each with its check, Keeper, Task, end and time" true
+    (heard ()
+     = [ expected failed "task-1"
+           (Judged (Failed { steps = failed_at "render" []; progress = First }))
+       ; expected silent "task-2"
+           (match Verdict.of_output ~steps "done\n" with
+            | Error reason -> Not_judged reason
+            | Ok (_ : Verdict.t) -> fail "\"done\" is no verdict")
+       ; expected late "task-3" (Timed_out { limit_sec = 2 })
+       ])
+;;
+
+(* The patches cannot take the event now. The next pass gives it again as it
+   was, and so does the next server. Once they took it, no one gives it
+   again. *)
+let test_an_end_the_patches_did_not_take_is_given_again () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let heard, publish_end = hear ~answer:(Error "the patches did not read") () in
+  let base_path, _, harness_sha256, service = service_fixture ~publish_end () in
+  let record = Service.record service in
+  let id =
+    start service ~sw
+      (request ~harness_sha256 [ "sh"; "-c"; "echo '{\"result\":\"passed\"}'" ])
+  in
+  until env (fun () -> List.length (heard ()) = 1);
+  check string "its Keeper was told all the same" "queued" (notice_text record id);
+  check string "the event is owed" "unrouted" (signal_text record id);
+  Service.settle_owed service;
+  check int "the next pass gives it again" 2 (List.length (heard ()));
+  check string "and it is still owed" "unrouted" (signal_text record id);
+  let next_server () =
+    let heard, publish_end = hear () in
+    let service =
+      Service.create ~base_path ~record:(Record.replay (record_path ~base_path))
+        ~on_change:ignore ~publish_end ()
+    in
+    Service.settle_owed service;
+    Service.settle_owed service;
+    heard (), signal_text (Service.record service) id
+  in
+  let given, signal = next_server () in
+  check string "the next server writes that it was routed" "routed" signal;
+  check bool "it gave the same event, once" true
+    (match heard (), given with
+     | [ first; second ], [ third ] -> first = second && second = third
+     | _, _ -> false);
+  let given, (_ : string) = next_server () in
+  check int "the server after it gives nothing" 0 (List.length given)
+;;
+
+(* The patches take the event, and then the record cannot be written to say
+   so. The run still owes it, and the next pass gives the same event again: a
+   receiver that has it keeps the one row. *)
+let test_an_end_not_written_as_routed_is_given_again () =
+  with_eio_env
+  @@ fun _ ->
+  let heard = ref [] in
+  let take_the_record_away = ref ignore in
+  let publish_end ~happened_at (finish : Patchbay_producer.check_finish) =
+    heard := (happened_at, finish) :: !heard;
+    !take_the_record_away ();
+    Ok ()
+  in
+  let base_path, _, harness_sha256, service = service_fixture ~publish_end () in
+  let path = record_path ~base_path in
+  let aside = path ^ ".aside" in
+  (take_the_record_away
+   := fun () ->
+        Sys.rename path aside;
+        Unix.mkdir path 0o700);
+  (* The switch ends with the run. *)
+  let id =
+    Eio.Switch.run
+    @@ fun sw ->
+    start service ~sw
+      (request ~harness_sha256 [ "sh"; "-c"; "echo '{\"result\":\"passed\"}'" ])
+  in
+  let signal () = signal_text (Service.record service) id in
+  check int "the patches took the event" 1 (List.length !heard);
+  check string "the record does not say so" "unrouted" (signal ());
+  take_the_record_away := ignore;
+  Unix.rmdir path;
+  Sys.rename aside path;
+  Service.settle_owed service;
+  check string "the next pass writes it" "routed" (signal ());
+  Service.settle_owed service;
+  check bool "the event was given twice, the same each time" true
+    (match !heard with
+     | [ second; first ] -> first = second
+     | _ -> false)
+;;
+
 (* The record cannot be written when the run ends. Its completion waits in the
-   server, and the Keeper hears of the end once it is written. *)
+   server. The Keeper and the patches hear of the end once it is written. *)
 let test_an_unwritten_completion_is_written_again () =
   with_eio_env
   @@ fun env ->
   let changes = Atomic.make 0 in
+  let heard, publish_end = hear () in
   let base_path, _, harness_sha256, service =
-    service_fixture ~on_change:(fun () -> Atomic.incr changes) ()
+    service_fixture ~on_change:(fun () -> Atomic.incr changes) ~publish_end ()
   in
   let started = Filename.concat base_path "command-started" in
   let release = Filename.concat base_path "command-may-end" in
@@ -860,6 +1118,7 @@ let test_an_unwritten_completion_is_written_again () =
   check string "the record still says it runs" "running"
     (run_status (Service.record service) id);
   check_queued "no one is told" ~base_path "keeper-a" [];
+  check int "no jack rings" 0 (List.length (heard ()));
   let listed =
     List.map
       (fun (run : Record.run) ->
@@ -867,7 +1126,7 @@ let test_an_unwritten_completion_is_written_again () =
          , match run.status with
            | Running -> "running"
            | Ended _ -> "ended" ))
-      (Service.group_runs service ~group:"pages" ~checks:[ "page" ])
+      (Service.group_runs service ~group:(slug "pages") ~checks:[ slug "page" ])
   in
   check (list (pair string string)) "the listing reads the end this server holds"
     [ id, "ended" ] listed;
@@ -881,7 +1140,8 @@ let test_an_unwritten_completion_is_written_again () =
   check string "the record" expected (run_status (Service.record service) id);
   check string "the next server reads it" expected (run_status (Record.replay path) id);
   check_queued "the caller is told" ~base_path "keeper-a"
-    [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) passed." id ]
+    [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) passed." id ];
+  check int "and the patches are" 1 (List.length (heard ()))
 ;;
 
 let failed_line steps =
@@ -929,6 +1189,100 @@ let test_a_failure_that_does_not_shrink_stops_the_check () =
     ]
 ;;
 
+(* Such a run of failures through the patches of a workspace. The failures
+   that shrink wake no one but the Keeper that ran the check. The one that
+   does not wakes the Keeper the [check_stopped] cable names, and a run that
+   passes the one the [check_passed] cable names. The next server wakes no
+   one again. *)
+let test_a_stopped_check_wakes_the_keeper_its_cable_names () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let base_path, _, ssh_bin = fixture () in
+  let harness_sha256 = put_harness ~base_path "HARNESS-BYTES" in
+  let config = Workspace.default_config base_path in
+  let (_ : string) = Workspace.init config ~agent_name:None in
+  List.iter
+    (fun name -> Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None name)
+    [ "desk-lead"; "reviewer" ];
+  let cable ~port ~receiver =
+    Printf.sprintf
+      "[[cables]]\nid = \"c-%s\"\nfrom = \"group:pages.out.%s\"\nto = \"keeper:%s.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\nexclude_actor = false\n"
+      receiver port receiver
+  in
+  let patches =
+    Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path) "patches"
+  in
+  Fs_compat.mkdir_p patches;
+  save
+    (Filename.concat patches "page-ends.toml")
+    (String.concat "\n"
+       [ "[patch]\nname = \"Page ends\"\ndescription = \"\"\nenabled = true\noperator_authority = false\n"
+       ; cable ~port:"check_stopped" ~receiver:"desk-lead"
+       ; cable ~port:"check_passed" ~receiver:"reviewer"
+       ]);
+  let task =
+    match
+      Workspace.add_task_with_result config ~title:"the page" ~priority:2 ~description:""
+    with
+    | Ok created -> created.Workspace.task_id
+    | Error error -> fail (Workspace.add_task_error_to_string error)
+  in
+  let publish_end = Patchbay_runtime.publish_check_end ~config in
+  let record = Record.replay (record_path ~base_path) in
+  let service = Service.create ~ssh_bin ~base_path ~record ~on_change:ignore ~publish_end () in
+  let verdict = Filename.concat base_path "verdict" in
+  let request = { (request ~harness_sha256 [ "cat"; verdict ]) with task } in
+  let run line =
+    save verdict line;
+    let id = start service ~sw request in
+    until env (fun () -> String.equal (signal_text record id) "routed");
+    id
+  in
+  let check_heard what keeper_name expected =
+    check (list (pair string string)) what
+      (List.map
+         (fun (id, ending) ->
+            ( "check-end:" ^ id
+            , Printf.sprintf
+                "Check page on Task %s, started by keeper-a, %s. Check whether there is work for you."
+                task ending ))
+         expected)
+      (List.map
+         (fun (event_id, _, sentence) -> event_id, sentence)
+         (Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name))
+  in
+  let shrinking =
+    List.map
+      (fun failed -> run (failed_line failed))
+      [ [ "schema"; "render"; "text-overlap" ]; [ "schema"; "render" ]; [ "render" ] ]
+  in
+  check (list string) "each failure is smaller than the one before it"
+    [ "judged failed schema,render,text-overlap, first (exit 0); removed"
+    ; "judged failed schema,render, shrunk (exit 0); removed"
+    ; "judged failed render, shrunk (exit 0); removed"
+    ]
+    (List.map (run_status record) shrinking);
+  check_heard "they wake no one else" "desk-lead" [];
+  let stopped = run (failed_line [ "render" ]) in
+  let told =
+    [ ( stopped
+      , "stopped, because the steps it fails at did not shrink: they were render, and now they are render"
+      )
+    ]
+  in
+  check_heard "the one that is no smaller" "desk-lead" told;
+  check_heard "none has passed" "reviewer" [];
+  let passed = run "{\"result\":\"passed\"}" in
+  check_heard "the run that passes" "reviewer" [ passed, "passed" ];
+  Service.settle_owed
+    (Service.create ~base_path ~record:(Record.replay (record_path ~base_path))
+       ~on_change:ignore ~publish_end ());
+  check_heard "after a restart" "desk-lead" told;
+  check_heard "after a restart" "reviewer" [ passed, "passed" ]
+;;
+
 (* One run of a chain goes at a time, until its end is in the record: the
    next one's failure is compared with it. *)
 let test_one_run_of_a_chain_goes_at_a_time () =
@@ -973,7 +1327,7 @@ let test_one_run_of_a_chain_goes_at_a_time () =
          match run.status with
          | Ended _ -> true
          | Running -> false)
-      (Service.group_runs service ~group:"pages" ~checks:[ "page" ]));
+      (Service.group_runs service ~group:(slug "pages") ~checks:[ slug "page" ]));
   refused "its end is known and not yet written" request;
   Unix.rmdir path;
   Sys.rename aside path;
@@ -995,7 +1349,12 @@ let has_one_row ~started_at () =
     { run_id = "run-once"; started_at; registration = registration (); status = Running }
   in
   let completion : Record.completion =
-    { ended_at = started_at +. 60.; outcome = Timed_out; cleanup = Removed; notice = Owed }
+    { ended_at = started_at +. 60.
+    ; outcome = Timed_out
+    ; cleanup = Removed
+    ; notice = Owed
+    ; signal = Unrouted
+    }
   in
   let deliver what =
     match Wake.deliver ~base_path run completion with
@@ -1052,9 +1411,14 @@ let test_a_notice_waits_for_a_shutdown () =
   ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at:1. (registration ()));
   ok_or_fail
     (Record.complete record ~run_id:id (fun _ ->
-       { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Owed }));
+       { ended_at = 2.
+       ; outcome = Timed_out
+       ; cleanup = Removed
+       ; notice = Owed
+       ; signal = Routed
+       }));
   let service =
-    Service.create ~ssh_bin ~base_path ~record ~on_change:ignore ()
+    Service.create ~ssh_bin ~base_path ~record ~on_change:ignore ~publish_end:routed ()
   in
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
   (match
@@ -1146,8 +1510,9 @@ let interrupted_run ~base_path ~box_root ~ssh_bin =
   path, id, registration
 ;;
 
-let restarted ~base_path ~ssh_bin path =
-  Service.create ~ssh_bin ~base_path ~record:(Record.replay path) ~on_change:ignore ()
+let restarted ?(publish_end = routed) ~base_path ~ssh_bin path =
+  Service.create ~ssh_bin ~base_path ~record:(Record.replay path) ~on_change:ignore
+    ~publish_end ()
 ;;
 
 (* The server stopped while a run ran: the next server reads it back as
@@ -1158,7 +1523,8 @@ let test_the_sweep_removes_an_interrupted_runs_folder () =
   let base_path, box_root, ssh_bin = fixture () in
   let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
   ok_or_fail (Record.register (Record.replay path) ~run_id:(run_id id) ~started_at:1. registration);
-  let service = restarted ~base_path ~ssh_bin path in
+  let heard, publish_end = hear () in
+  let service = restarted ~publish_end ~base_path ~ssh_bin path in
   check string "read back after the restart" "interrupted; awaiting sweep"
     (run_status (Service.record service) id);
   Service.settle_owed service;
@@ -1171,6 +1537,8 @@ let test_the_sweep_removes_an_interrupted_runs_folder () =
     ];
   check bool "the folder is removed" false (Sys.file_exists (run_folder ~box_root id));
   check string "the record" "interrupted; removed" (run_status (Service.record service) id);
+  Service.settle_owed service;
+  check int "a restart rings no jack" 0 (List.length (heard ()));
   check string "the next restart reads the removal back" "interrupted; removed"
     (run_status (Record.replay path) id)
 ;;
@@ -1251,6 +1619,7 @@ let test_an_incomplete_replay_stops_the_sweep () =
        ; outcome = Judged { verdict = Passed; status = Unix.WEXITED 0 }
        ; cleanup = Removed
        ; notice = Owed
+       ; signal = Unrouted
        }));
   let written = read_file path in
   let prefix = String.sub written 0 (String.length written - 1) in
@@ -1278,6 +1647,7 @@ let test_an_unreadable_completion_is_not_overwritten () =
        ; outcome = Judged { verdict = Passed; status = Unix.WEXITED 0 }
        ; cleanup = Removed
        ; notice = Owed
+       ; signal = Unrouted
        }));
   let with_a_later_field = function
     | `Assoc fields ->
@@ -1325,6 +1695,9 @@ let () =
         , [ test_case "the record reads back what it wrote" `Quick
               test_the_record_reads_back_what_it_wrote
           ; test_case "each ending is one sentence" `Quick test_each_ending_is_one_sentence
+          ; test_case "which ends ring a jack" `Quick test_which_ends_ring_a_jack
+          ; test_case "the digest is of how the run ended" `Quick
+              test_the_digest_is_of_how_the_run_ended
           ] )
       ; ( "chain"
         , [ test_case "a chain fails only while its steps shrink" `Quick
@@ -1348,10 +1721,18 @@ let () =
               test_an_operator_reads_a_groups_runs
           ; test_case "a run's end wakes its Keeper once" `Quick
               test_a_runs_end_wakes_its_keeper_once
+          ; test_case "an end that rings is given to the patches once" `Quick
+              test_an_end_that_rings_is_given_to_the_patches_once
+          ; test_case "an end the patches did not take is given again" `Quick
+              test_an_end_the_patches_did_not_take_is_given_again
+          ; test_case "an end not written as routed is given again" `Quick
+              test_an_end_not_written_as_routed_is_given_again
           ; test_case "an unwritten completion is written again" `Quick
               test_an_unwritten_completion_is_written_again
           ; test_case "a failure that does not shrink stops the check" `Quick
               test_a_failure_that_does_not_shrink_stops_the_check
+          ; test_case "a stopped check wakes the Keeper its cable names" `Quick
+              test_a_stopped_check_wakes_the_keeper_its_cable_names
           ; test_case "one run of a chain goes at a time" `Quick
               test_one_run_of_a_chain_goes_at_a_time
           ; test_case "a run has one row" `Quick test_a_run_has_one_row

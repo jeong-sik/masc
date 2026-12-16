@@ -1,10 +1,8 @@
-type failed_steps = string Failure_progress_laws.items
-
-let step_names = Failure_progress_laws.named
+module Ending = Keeper_check_ending
 
 type t =
   | Passed
-  | Failed of failed_steps
+  | Failed of Ending.failed_steps
   | Stopped of string
 
 let result_field = "result"
@@ -27,26 +25,6 @@ let exact_fields ~result expected fields =
        | None -> Ok ()))
 ;;
 
-let failed_steps_to_yojson failed =
-  `List (List.map (fun step -> `String step) (step_names failed))
-;;
-
-let failed_steps_of_yojson = function
-  | `List items ->
-    let rec collect seen = function
-      | [] ->
-        (match List.rev seen with
-         | [] -> Error "no failed step is named"
-         | step :: rest -> Ok (Failure_progress_laws.Items (step, rest)))
-      | `String step :: _ when List.mem step seen ->
-        Error (Printf.sprintf "step %S is named twice" step)
-      | `String step :: rest -> collect (step :: seen) rest
-      | _ :: _ -> Error "a failed step is not a string"
-    in
-    collect [] items
-  | _ -> Error "the failed steps are not a list"
-;;
-
 let of_object ~steps:known (json : Yojson.Safe.t) =
   let open Result.Syntax in
   match json with
@@ -57,8 +35,8 @@ let of_object ~steps:known (json : Yojson.Safe.t) =
        Ok Passed
      | Some (`String "failed") ->
        let* () = exact_fields ~result:"failed" [ steps_field ] fields in
-       let* failed = failed_steps_of_yojson (List.assoc steps_field fields) in
-       (match List.find_opt (fun step -> not (List.mem step known)) (step_names failed) with
+       let* failed = Ending.failed_steps_of_yojson (List.assoc steps_field fields) in
+       (match List.find_opt (fun step -> not (List.mem step known)) (Ending.step_names failed) with
         | Some step ->
           Error (Printf.sprintf "step %S is not one of the check's steps" step)
         | None -> Ok (Failed failed))

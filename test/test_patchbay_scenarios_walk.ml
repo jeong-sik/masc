@@ -75,6 +75,26 @@ let verdict ~producer ~task ~verification judgment =
       actor = Some "verifier-run";
     }
 
+(* [keeper]'s run of [group]'s check ends. Whether a failure shrank is already
+   worked out in [ending]: test_keeper_check_run works it out from the record
+   and takes such a run of failures through a patch. *)
+let checked ~group ~keeper ~task ending =
+  let run_id = next_event_id "run" in
+  P.Check_finished
+    {
+      finish =
+        {
+          run_id;
+          group = slug group;
+          check = slug "page";
+          keeper_name = keeper;
+          task_id = task;
+          ending;
+          revision_digest = "digest-" ^ run_id;
+        };
+      goals = P.Goals_linked [];
+    }
+
 let step doc ~rosters event =
   E.step_trigger ~patches:[ doc ]
     ~rosters
@@ -329,6 +349,85 @@ let test_close_one_collector_alone_wakes_a_reconciler () =
   Alcotest.(check (list string))
     "rings" [ "wake rc1 via c-sales-in (at_tick)" ] effects
 
+(* 04 notice page. *)
+
+let notice = "04-notice-page-check.toml"
+
+let notice_rosters =
+  [
+    roster "notice-writers" [ idle "nw1" ];
+    roster "proofreaders" [ idle "pr1"; busy "pr2" ];
+    roster "desk-leads" [ idle "dl1" ];
+    roster "publishers" [ idle "pb1" ];
+  ]
+
+let failed step rest : Keeper_check_ending.failed_steps =
+  Failure_progress_laws.Items (step, rest)
+
+(* The writer is told how each run ended by masc itself, so a failure the
+   writer can still mend rings no cable here. *)
+let test_notice_walk () =
+  let doc = load notice in
+  let checked = checked ~group:"notice-writers" ~keeper:"nw1" ~task:"n-1" in
+  let render = failed "render" [] in
+  let rung =
+    walk doc ~rosters:notice_rosters
+      [
+        ( "the page fails at three steps",
+          checked
+            (Judged
+               (Failed
+                  {
+                    steps = failed "schema" [ "render"; "links" ];
+                    progress = First;
+                  })),
+          [] );
+        ( "then at two of them",
+          checked
+            (Judged
+               (Failed
+                  { steps = failed "schema" [ "render" ]; progress = Shrunk })),
+          [] );
+        ( "then at one",
+          checked (Judged (Failed { steps = render; progress = Shrunk })),
+          [] );
+        ( "and at the same one again",
+          checked
+            (Judged (Stopped (Not_shrinking { previous = render; current = render }))),
+          [ "wake dl1 via c-stopped (now)" ] );
+        ( "the check says fixing will not help",
+          checked (Judged (Stopped (By_check "key in page"))),
+          [ "wake dl1 via c-stopped (now)" ] );
+        ( "a failure when the record did not read",
+          checked (Judged (Failed { steps = render; progress = Unread })),
+          [] );
+        ( "the check prints no verdict",
+          checked (Not_judged "the last line is not JSON"),
+          [ "wake dl1 via c-no-verdict (now)" ] );
+        ( "the check runs past its limit",
+          checked (Timed_out { limit_sec = 120 }),
+          [ "wake dl1 via c-no-verdict (now)" ] );
+        ( "the page passes",
+          checked (Judged Passed),
+          [ "wake pr1 via c-checked (now)" ] );
+        ( "the proofreaders' task is approved",
+          verdict ~producer:"pr1" ~task:"n-1-proof" ~verification:"vrf-1"
+            S.Verdict_approved,
+          [ "wake pb1 via c-publish (now)" ] );
+      ]
+  in
+  check_every_cable_rang doc rung
+
+(* A check belongs to the group that defines it. The same Keeper may run
+   another group's check after it moves there. *)
+let test_notice_a_check_of_another_group_rings_nothing () =
+  let doc = load notice in
+  let effects =
+    effects_of doc ~rosters:notice_rosters
+      (checked ~group:"other-writers" ~keeper:"nw1" ~task:"n-1" (Judged Passed))
+  in
+  Alcotest.(check (list string)) "rings" [] effects
+
 let () =
   Alcotest.run "Patchbay_scenarios_walk"
     [
@@ -359,5 +458,12 @@ let () =
             test_close_walk;
           Alcotest.test_case "one collector alone wakes a reconciler" `Quick
             test_close_one_collector_alone_wakes_a_reconciler;
+        ] );
+      ( "04 notice page",
+        [
+          Alcotest.test_case "every cable rings in the walk" `Quick
+            test_notice_walk;
+          Alcotest.test_case "a check of another group rings nothing" `Quick
+            test_notice_a_check_of_another_group_rings_nothing;
         ] );
     ]

@@ -193,7 +193,7 @@ let addon_output (envelope : Patchbay_signal.trigger_envelope) =
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_action_completed _
   | Schedule_tick _ | Group_all_idle | Board_post_published
   | Board_comment_published | Board_upvoted | Fusion_settled | Fusion_degraded
-  | Walk_ended _ ->
+  | Walk_ended _ | Check_ended _ ->
       None
 
 let steering_output ~wake envelope =

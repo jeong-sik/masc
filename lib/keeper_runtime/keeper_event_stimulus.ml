@@ -141,8 +141,8 @@ and patchbay_event = {
   (* What happened to which Task or Goal and who did it, as written when the
      event was routed. Not part of the row's identity. *)
   pe_outcome : string option;
-  (* What a deliberation concluded, when the event is its end. Not part of
-     the row's identity. *)
+  (* What a deliberation concluded, or the reason a check ended with, when
+     the event is that end. Not part of the row's identity. *)
   pe_operator_authority : bool;
   (* A cable of a patch that declares [operator_authority = true] delivered
      the row. A person's Keeper opens an autonomous turn for a patchbay row

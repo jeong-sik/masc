@@ -74,6 +74,12 @@ let walk_text (answer : Patch_walk_answer_store.answer) =
     (FC.slug_to_string answer.answer_ref.key.walk_id)
     answer.body
 
+let check_text (run : Keeper_check_run_record.run)
+    (completion : Keeper_check_run_record.completion) =
+  Printf.sprintf "%s\nIt checked: %s"
+    (Keeper_check_run_wake.sentence run completion)
+    (String.concat ", " run.registration.artifacts)
+
 let board_reader = Masc_board_handlers.Board_access.Anonymous
 
 let board_cause ~(pointer : FC.payload_ref) = function
@@ -168,6 +174,21 @@ let read_pointer ~(config : Workspace.config)
             pointer.id
             (Patch_walk_store_error.to_string error);
           Error Record_unreadable)
+  | FC.Check_ref -> (
+      match Keeper_check_run_service.global () with
+      | None ->
+          Log.Keeper.warn "patchbay_fusion_brief: check run %s not read: %s"
+            pointer.id Keeper_check_run_service.not_installed;
+          Error Record_unreadable
+      | Some service -> (
+          match
+            Keeper_check_run_record.find
+              (Keeper_check_run_service.record service)
+              ~run_id:pointer.id
+          with
+          | Some ({ status = Ended completion; _ } as run) ->
+              Ok (Text (check_text run completion))
+          | Some { status = Running; _ } | None -> Error Record_absent))
   | FC.Verification_ref | FC.Schedule_occurrence_ref -> Ok Name_only
 
 let name_only (pointer : FC.payload_ref) =

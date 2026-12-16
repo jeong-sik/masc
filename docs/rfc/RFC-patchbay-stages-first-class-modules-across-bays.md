@@ -20,7 +20,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 ## 0. 요약
 
 1. **11-생성자 1급 모듈 우주 (`Patchbay_first_class.module_addr`)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 와 형제 스택 `#57829`(2026-12-08 병합)의 7종 패치베이 모듈에 더해 MASC 헌법(`docs/constitution.xml` `<domain>` · `<feature_surface>`)이 정의한 핵심 도메인·심의·자율·입출력 객체를 개별 주소가 있는 1급 모듈로 확장한다 — 개별 `Goal` (`goal:<goal_id>`), `Task` 세부 전이 포트(`domain:tasks`), `Verifier` (`domain:verifier`), `Fusion` 패널+심판 심의(`fusion:<profile_id>`), 개별 `Board` 서브보드(`board:<sub_board>`). 예약(`schedule:<id>`)과 유틸리티(`utility:<slug>`)도 같은 닫힌 합에 있다.
-   - 각 새 출력 포트가 가리키는 불변 포인터(`8`-생성자 `payload_ref_kind`, `produced_ref_kinds`, `id`·`revision_digest`)는 §2.3 에서, `fusion:<slug>.in.deliberate` 의 실행 주체·수신 싱크·프롬프트 해소·결정적 `request_id`/호출 전 영속 영수증·`unknown outcome` 비재시도 규칙은 §2.4 에서 확정한다.
+   - 각 새 출력 포트가 가리키는 불변 포인터(`9`-생성자 `payload_ref_kind`, `produced_ref_kinds`, `id`·`revision_digest`)는 §2.3 에서, `fusion:<slug>.in.deliberate` 의 실행 주체·수신 싱크·프롬프트 해소·결정적 `request_id`/호출 전 영속 영수증·`unknown outcome` 비재시도 규칙은 §2.4 에서 확정한다.
 2. **개별 1급 페이스플레이트 법칙 (Un-Bucketing Law)**: `[[cables]]` 또는 `[[bays]]` 에서 참조되거나 명시적으로 마운트된 모든 모듈은 자기만의 독립 카드(1 vertex = 1 `module_addr`)로 랙에 선다. `All Keepers` / `All Domains` / `All Tools` 같은 묶음(bucket) 카드로 합치지 않으며, 미연결 카탈로그 항목은 검색 가능한 `+ 모듈 꽂기` 서랍에 둔다.
 3. **N-Bay 신호 단(Stage Bay) 레이아웃 대수 (`Patchbay_bay_layout`)**: 모듈 종류가 아니라 **신호 흐름 위상(topology)** 과 선택적 **`[[bays]]` 고정 핀**으로 가로 단(`Bay 0 .. Bay K-1`)과 세로 슬롯(`Slot 0 .. Slot M-1`)을 계산한다.
    - **직렬 N-단 체인** (`- a - b - c - d - e -`)은 가로 5단(`Bay 0..4`)으로 펼쳐진다.
@@ -50,8 +50,8 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 
 | # | 생성자 | 정규 주소 형식 | MASC SSOT 좌표 (`origin/main` `97525d0aa29`) | 무턴 고리 검사 | `Out` 잭 | `In` 잭 | 운영자 권한 필수 `In` |
 |---|---|---|---|---|---|---|---|
-| 1 | `Mod_keeper of string` | `keeper:<name>` | `lib/keeper/` | 고리를 닫지 않음 | `turn_closed`, `approval_requested`, `approval_approved`, `approval_rejected`, `task_submitted`, `task_created`, `verdict_approved`, `verdict_rejected`, `all` | `inbox` | 없음 |
-| 2 | `Mod_group of slug` | `group:<slug>` | `<config_root>/groups/<id>.toml` | 고리를 닫지 않음 | `task_submitted`, `task_created`, `verdict_approved`, `verdict_rejected`, `turn_closed`, `approval_requested`, `approval_approved`, `approval_rejected`, `all_idle`, `all` | `dispatch_one`, `route_owner`, `broadcast`, `quorum:<k>` (`k >= 1`) | 없음 |
+| 1 | `Mod_keeper of string` | `keeper:<name>` | `lib/keeper/` | 고리를 닫지 않음 | `turn_closed`, `approval_requested`, `approval_approved`, `approval_rejected`, `task_submitted`, `task_created`, `verdict_approved`, `verdict_rejected`, `check_passed`, `check_failed`, `check_stopped`, `check_invalid`, `all` | `inbox` | 없음 |
+| 2 | `Mod_group of slug` | `group:<slug>` | `<config_root>/groups/<id>.toml` | 고리를 닫지 않음 | `task_submitted`, `task_created`, `verdict_approved`, `verdict_rejected`, `turn_closed`, `approval_requested`, `approval_approved`, `approval_rejected`, `check_passed`, `check_failed`, `check_stopped`, `check_invalid`, `all_idle`, `all` | `dispatch_one`, `route_owner`, `broadcast`, `quorum:<k>` (`k >= 1`) | 없음 |
 | 3 | `Mod_goal of goal_scope` | `goal:<goal_id>` \| `domain:goals` | `lib/goal/goal_phase.mli` | 출력 전용 | `phase_changed`, `executing`, `verifying`, `awaiting_confirmation`, `completed`, `blocked`, `paused`, `dropped`, `criterion_reviewed`, `all` | 없음 | — |
 | 4 | `Mod_tasks` | `domain:tasks` | `lib/types/types_core.mli` | 출력 전용 | `task_submitted`, `task_created`, `task_claimed`, `task_started`, `task_done`, `task_cancelled`, `all` | 없음 | — |
 | 5 | `Mod_verifier` | `domain:verifier` | `lib/completion_authority_agent.mli` | 출력 전용 | `verdict_approved`, `verdict_rejected`, `all` | 없음 | — |
@@ -108,6 +108,7 @@ type module_addr =
 | `domain:verifier` 의 판정 (작업을 제출한 Keeper `P`) | `domain:verifier`, `keeper:P`, `group:G(P)` |
 | `keeper:K` 의 `turn_closed` | `keeper:K`, `group:G(K)` |
 | `keeper:K` 의 승인 사건(`approval_requested`·`approval_approved`·`approval_rejected`) | `keeper:K`, `group:G(K)` |
+| `group:G` 의 검사 끝(`check_passed`·`check_failed`·`check_stopped`·`check_invalid`) (검사를 시작한 Keeper `K`) | `group:G`, `keeper:K` |
 | 그 밖의 사실 | 출처 하나 |
 
 - `G(K)` 는 그 사건을 라우팅할 때 읽은 그룹 명단에서 정한다. 그룹에 속하지 않은 Keeper 는 그룹 주소가 없다.
@@ -115,13 +116,14 @@ type module_addr =
 - `task_created` 의 `K` 는 Task 를 만든 이(`created_by`)다. 만든 이가 없는 Task 는 `domain:tasks` 에서만 들린다. Task 를 만드는 커밋이 사건 행을 backlog 의 outbox 에 같이 쓴다(§7.7.5). 라우팅은 만들 때 잡은 잠금이 모두 풀린 뒤에 한다. backlog 잠금과, Goal 아래에서 만들면 Goal 저장소 잠금까지다. 라우팅이 실패해도 Task 는 만들어져 있고 행은 outbox 에 남는다. Goal 아래에서 만든 Task 의 사건은 그 Goal 을 가리키는 `goal` 포인터를 함께 싣는다. 그 뒤의 Task 사건과 판정도 Task 가 연결된 Goal 을 가리킨다(§2.3).
 - 판정의 `P` 는 판정 hook 이 받는 `producer` 다. 판정을 내린 주체(검증 실행, 운영자)는 지금처럼 `actor` 로 남는다.
 - 승인 사건의 `K` 는 도구 호출이 승인을 기다리는 Keeper 다. 결정한 사람이나 Auto Judge 가 아니다(§7.5).
+- 검사 끝의 `G` 는 그 검사를 정의한 그룹이다. 실행 기록에 적힌 값이라서, `K` 가 그사이 다른 그룹으로 옮겨도 바뀌지 않는다. `K` 가 지금 속한 그룹에서는 들리지 않는다.
 - 거절된 작업의 producer Keeper 는 케이블 없이도 깨어난다. 내장 durable 전달이 거절을 그 Keeper 큐에 먼저 넣는다(`lib/completion_authority_wakeup.mli:1-8`). 이 길은 그대로 둔다. `keeper:P.out.verdict_*` 는 그 밖의 반응에 쓴다. 예: 그룹이나 다른 Keeper 를 깨운다.
 - 한 번의 라우팅에서 사건 하나는 한 Keeper 를 많아야 한 번 깨운다. 깨우기는 `(keeper, event_id)` 로 합친다. 그래서 한 패치에 `keeper:K.out.all` 과 `group:G.out.all` 케이블이 같이 있어도 같은 대상을 두 번 깨우지 않는다.
 - 주소 집합은 엔진 한 곳에서 만든다. 생산자는 출처 하나만 정한다.
 
-### 2.3 8종 `payload_ref_kind` 와 포트별 `Payload_ref` 계약
+### 2.3 9종 `payload_ref_kind` 와 포트별 `Payload_ref` 계약
 
-[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 의 「원문 금지, 불변 포인터 전용」 규칙을 새 모듈 출력 잭에서도 깨뜨리지 않기 위해 닫힌 합 `payload_ref_kind` 는 생산자가 싣는 **8종**이다(§7.4).
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 의 「원문 금지, 불변 포인터 전용」 규칙을 새 모듈 출력 잭에서도 깨뜨리지 않기 위해 닫힌 합 `payload_ref_kind` 는 생산자가 싣는 **9종**이다(§7.4).
 
 ```ocaml
 type payload_ref_kind =
@@ -133,6 +135,7 @@ type payload_ref_kind =
   | Fusion_run_ref
   | Schedule_occurrence_ref
   | Walk_result_ref
+  | Check_ref
 ```
 
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
@@ -145,8 +148,9 @@ type payload_ref_kind =
 | `Fusion_run_ref` | `"fusion_run"` | `run_id` (`fusion_request.run_id`) | **`Fusion_evidence_store` (신규 추가, 통합 단계)**: `<base-path>/.masc/fusion/evidence/<run_id>.json` (현행 `Fusion_run_registry.run` `lib/fusion_core/fusion_run_registry.mli:54-73` 는 수명주기 메타데이터와 요약 `outcome` 만 저장하고 `Keeper_msg_async` 증거 전달은 `keeper_name` continuation channel 에 묶여 있으므로, Keeper 비의존 증거 저장소를 별도 추가한다) | 정규 `Fusion_types.deliberation_evidence` JSON (`lib/fusion_core/fusion_types.mli:445`) 또는 종단 degrade 봉투 `{ run_id; degraded_reason }` 파일의 `sha256` |
 | `Schedule_occurrence_ref` | `"schedule_occurrence"` | `occurrence_id` | `lib/schedule/` (예약 회차) | `occurrence_id` 그대로 |
 | `Walk_result_ref` | `"walk_result"` | `"patch-walk:" ^ sha256(패치, walk, 들어온 사건)` (영수증 id) | `lib/patch_walk_store/` (walk 영수증과 답 파일) | 답 파일의 `sha256` ([walk RFC](RFC-a-patch-cable-runs-a-named-keeper-walk.md) §3.5) |
+| `Check_ref` | `"check"` | 검사 실행 id | `<base-path>/.masc/keeper-check-runs.jsonl` (`Keeper_check_run_record`) | `sha256(실행 id, 시작할 때 적은 값, 끝난 시각, 결과)` ([검사 RFC](RFC-a-production-template-brings-qualified-desks-and-typed-checks.md) §4 D3) |
 
-- **포트별 `produced_ref_kinds`** (39개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터를 좁히지 않는다):
+- **포트별 `produced_ref_kinds`** (43개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터를 좁히지 않는다):
   - **순수 상태 펄스 (`[]`)**: `Out_group_all_idle`, `Out_walk_blocked`, `Out_walk_failed` (가리킬 문서가 없는 신호. 막힌 walk 와 실패한 walk 는 까닭 코드만 싣는다).
   - **와일드카드 · 통과 · 원 봉투 포워딩 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_turn_closed`, `Out_addon_action_completed _`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`. 유틸리티는 받은 봉투를 그대로 넘긴다.
   - **전용 도메인·모듈 출력**:
@@ -160,6 +164,8 @@ type payload_ref_kind =
       - 승인 사건은 요청이 적은 Task 와, 그 Task 에 연결된 Goal 을 가리킨다. Task 를 적지 않은 요청의 사건은 포인터가 없다(§7.5).
     - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref]`
       - 판정도 같은 연결 기록을 읽어 Goal 마다 `goal` 포인터를 싣는다. revision 은 판정의 `task` 포인터와 같은 verification id 다.
+    - `Out_check_passed | Out_check_failed | Out_check_stopped | Out_check_invalid` → `[Check_ref; Task_ref; Goal_ref]`
+      - Goal 연결은 끝을 사건으로 낼 때 읽는다. 판정처럼 Goal 마다 `goal` 포인터를 하나씩 싣고, 세 포인터 모두 revision 은 그 끝의 digest 다.
     - `Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed` → `[Goal_ref]`
     - `Out_fusion_settled | Out_fusion_degraded` → `[Fusion_run_ref]`
     - `Out_board_post_published | Out_board_comment_published | Out_board_upvoted` → `[Board_post_ref]`
@@ -752,6 +758,7 @@ Keeper 의 도구 호출이 승인을 기다리면 승인 큐가 대기 행을 �
   - 예약 회차는 Keeper 한 명의 것이라 기다린다. 큐가 거절하면 스케줄러가 회차를 쥐고 다시 넘긴다.
   - 서버가 내려가는 동안에는 Task 사건, 웹훅, Goal 원장 줄을 라우팅하지 않는다. 행은 저장소에 남고 다음 시작 때 라우팅된다. 내려가기 시작한 뒤 받는 쪽이 거절한 행도 남는다(`route_kept_row`).
   - 라우팅이 끝나지 않아 저장소에 남은 Task 사건과 웹훅은 다음 Task 사건, 다음 웹훅, 유지보수 주기(60초)에 다시 라우팅된다(`recover_sources`).
+  - 검사의 끝은 실행 기록이 행을 쥔다. 끝 줄을 「아직 안 냄」(`signal = Unrouted`)으로 먼저 적고, 라우팅이 끝나면 「냄」(`Routed`)으로 다시 적는다. 그 사이에 서버가 멈추거나 라우팅이 실패하면 유지보수 주기마다 다시 낸다(`Keeper_check_run_service.settle_owed`).
   - Task 사건의 행은 그 사실을 만드는 커밋이 backlog 의 outbox 에 같이 쓴다. 이동, 생성, 판정이 모두 같다. 행은 사건 id, 리비전, 한 사람, Goal 연결을 커밋 때 값으로 싣는다. backlog 를 읽을 때 행의 값이 사실과 맞는지 다시 검사한다(`Patchbay_task_input.evidence`).
 - 도구 사건은 메모리 큐를 거쳐 호출이 끝난 순서대로 라우팅된다. 도구 호출은 패치베이를 기다리지 않는다. 큐에는 상한이 없다. 서버가 멈추면 아직 라우팅하지 않은 도구 사건은 사라진다. 승인, Board 사건처럼 원천이 행을 보관하지 않는 사건은 모두 같다.
 - 웹훅 사건은 Keeper 에게 줄을 넣기 전에 본문을 읽을 권한을 준다(`Lane_webhook_ingress_store.grant_keeper`). 등록되지 않은 Keeper, 신원을 읽지 못한 Keeper, 권한을 적지 못한 경우에는 줄을 넣지 않고 「거절」 줄을 남긴다.

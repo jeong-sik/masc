@@ -386,9 +386,10 @@ and patchbay_event = {
     jack or patch, and it is not part of the identity. A webhook delivery's
     sentence names the Add-on output and the event id its body is read by.
     [pe_outcome] is what a deliberation concluded when the event is its end,
-    and [None] for any other event. It is the deliberation's answer and can
-    run long, so it is kept apart from the sentence: a list of waiting rows
-    shows the sentence alone. It is not part of the identity.
+    and the reason a group check run ended with when the event is its end and
+    it has one. It is [None] for any other event. A model or a check wrote it
+    and it can run long, so it is kept apart from the sentence: a list of
+    waiting rows shows the sentence alone. It is not part of the identity.
     [pe_operator_authority] is true when a cable of a patch that declares
     [operator_authority = true] delivered the row. Only an operator can save
     such a patch, and a person's Keeper opens an autonomous turn for a

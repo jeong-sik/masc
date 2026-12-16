@@ -65,9 +65,11 @@ type pending_board_event_kind =
       (** A patchbay cable delivered an event to this Keeper
           ({!Keeper_event_queue.Patchbay_event}), or a group check it started
           ended ({!Keeper_event_queue.Check_run_finished}). The row is the one
-          sentence about the Work, and [outcome] when the event is a
-          deliberation's end: what it concluded. [wake] is the cable's wake,
-          read back from the queued row's urgency, and [Now] for a check. *)
+          sentence about the Work. [outcome] is what a deliberation
+          concluded, or the reason a check ended with, when a cable delivered
+          that end. The row of a check this Keeper started has none: its
+          sentence ends with the reason. [wake] is the cable's wake, read
+          back from the queued row's urgency, and [Now] for a check. *)
 
 type pending_board_event =
   { event_kind : pending_board_event_kind
@@ -1275,8 +1277,8 @@ let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcom
   }
 ;;
 
-(* The row a patchbay cable delivered. A deliberation's end also carries its
-   outcome. *)
+(* The row a patchbay cable delivered. The end of a deliberation or of a
+   check also carries the words it ended with. *)
 let pending_board_event_of_patchbay_event
       ~post_id
       ~arrived_at

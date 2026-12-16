@@ -190,6 +190,10 @@ let walk_end_of_port = function
   | FC.Out_walk_answered -> Some Laws.Walk_answered
   | FC.Out_walk_blocked -> Some Laws.Walk_blocked
   | FC.Out_walk_failed -> Some Laws.Walk_failed
+  | FC.Out_check_passed
+  | FC.Out_check_failed
+  | FC.Out_check_stopped
+  | FC.Out_check_invalid
   | FC.Out_all
   | FC.Out_turn_closed
   | FC.Out_approval_requested

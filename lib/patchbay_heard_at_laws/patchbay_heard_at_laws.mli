@@ -13,6 +13,7 @@ type source_kind =
 | SK_Tasks
 | SK_Verifier
 | SK_Keeper
+| SK_Group
 | SK_Other
 
 val all_source_kinds : source_kind list
@@ -23,6 +24,7 @@ type fact_class =
 | FK_Verification_verdict
 | FK_Turn_closed
 | FK_Approval
+| FK_Check_ended
 | FK_Other
 
 val all_fact_classes : fact_class list
@@ -33,6 +35,7 @@ type heard_shape =
 | HS_Source_and_board_wildcard
 | HS_Source_and_groups
 | HS_Source_and_keeper_groups
+| HS_Source_and_keeper
 
 val all_heard_shapes : heard_shape list
 

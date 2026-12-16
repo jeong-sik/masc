@@ -5379,6 +5379,10 @@ enum PatchbayOutPort {
   WALK_ANSWERED
   WALK_BLOCKED
   WALK_FAILED
+  CHECK_PASSED
+  CHECK_FAILED
+  CHECK_STOPPED
+  CHECK_INVALID
 }
 
 enum PatchbayPassageOutcome {

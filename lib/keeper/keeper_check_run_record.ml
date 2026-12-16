@@ -1,7 +1,7 @@
 type registration =
   { keeper : string
-  ; group : string
-  ; check : string
+  ; group : Patchbay_first_class.slug
+  ; check : Patchbay_first_class.slug
   ; definition_sha256 : string
   ; runner : string
   ; place : Keeper_check_box_run.place
@@ -16,29 +16,9 @@ type canceller =
   | By_keeper
   | By_operator
 
-type progress =
-  | First
-  | Shrunk
-  | Unread
-
-type stop =
-  | By_check of string
-  | Not_shrinking of
-      { previous : Keeper_check_verdict.failed_steps
-      ; current : Keeper_check_verdict.failed_steps
-      }
-
-type verdict =
-  | Passed
-  | Failed of
-      { steps : Keeper_check_verdict.failed_steps
-      ; progress : progress
-      }
-  | Stopped of stop
-
 type outcome =
   | Judged of
-      { verdict : verdict
+      { verdict : Keeper_check_ending.verdict
       ; status : Unix.process_status
       }
   | Not_judged of
@@ -65,11 +45,16 @@ type notice =
   | Owed
   | Queued
 
+type signal =
+  | Unrouted
+  | Routed
+
 type completion =
   { ended_at : float
   ; outcome : outcome
   ; cleanup : cleanup
   ; notice : notice
+  ; signal : signal
   }
 
 type status =
@@ -111,6 +96,13 @@ let string_list_field name fields =
       (Ok [])
   | Some _ -> Error (Printf.sprintf "%S is not a list" name)
   | None -> Error (Printf.sprintf "%S is missing" name)
+;;
+
+let slug_field name fields =
+  let open Result.Syntax in
+  let* value = Json.string_field name fields in
+  Patchbay_first_class.validate_slug value
+  |> Result.map_error (fun detail -> Printf.sprintf "%S: %s" name detail)
 ;;
 
 let sha256_field name fields =
@@ -159,8 +151,8 @@ let registration_fields =
 let registration_to_yojson (r : registration) =
   `Assoc
     [ "keeper", `String r.keeper
-    ; "group", `String r.group
-    ; "check", `String r.check
+    ; "group", `String (Patchbay_first_class.slug_to_string r.group)
+    ; "check", `String (Patchbay_first_class.slug_to_string r.check)
     ; "definition_sha256", `String r.definition_sha256
     ; "runner", `String r.runner
     ; "place", place_to_yojson r.place
@@ -173,14 +165,15 @@ let registration_to_yojson (r : registration) =
 ;;
 
 (* A row that does not read stops the sweep, so this refuses nothing
-   [Keeper_check_run_service] can write: its digests are SHA-256. *)
+   [Keeper_check_run_service] can write: its names are slugs and its digests
+   SHA-256. *)
 let registration_of_yojson json =
   let open Result.Syntax in
   let* fields = Json.object_fields json in
   let* () = Json.exact_fields ~required:registration_fields fields in
   let* keeper = Json.string_field "keeper" fields in
-  let* group = Json.string_field "group" fields in
-  let* check = Json.string_field "check" fields in
+  let* group = slug_field "group" fields in
+  let* check = slug_field "check" fields in
   let* definition_sha256 = sha256_field "definition_sha256" fields in
   let* runner = Json.string_field "runner" fields in
   let* place = Result.bind (field "place" fields) place_of_yojson in
@@ -232,91 +225,11 @@ let step_of_string : string -> (Keeper_check_box_run.step, string) result = func
 
 let kind_field = "kind"
 
-let failed_steps_field name fields =
-  Result.bind (field name fields) Keeper_check_verdict.failed_steps_of_yojson
-;;
-
-let progress_to_string = function
-  | First -> "first"
-  | Shrunk -> "shrunk"
-  | Unread -> "unread"
-;;
-
-let progress_of_string = function
-  | "first" -> Ok First
-  | "shrunk" -> Ok Shrunk
-  | "unread" -> Ok Unread
-  | other -> Error (Printf.sprintf "unknown progress %S" other)
-;;
-
-let stop_to_yojson = function
-  | By_check text -> `Assoc [ kind_field, `String "check"; "text", `String text ]
-  | Not_shrinking { previous; current } ->
-    `Assoc
-      [ kind_field, `String "not_shrinking"
-      ; "previous", Keeper_check_verdict.failed_steps_to_yojson previous
-      ; "current", Keeper_check_verdict.failed_steps_to_yojson current
-      ]
-;;
-
-let stop_of_yojson json =
-  let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* kind = Json.string_field kind_field fields in
-  let exactly names = Json.exact_fields ~required:(kind_field :: names) fields in
-  match kind with
-  | "check" ->
-    let* () = exactly [ "text" ] in
-    let* text = Json.string_field "text" fields in
-    if String_util.is_blank text then Error "\"text\" is blank" else Ok (By_check text)
-  | "not_shrinking" ->
-    let* () = exactly [ "previous"; "current" ] in
-    let* previous = failed_steps_field "previous" fields in
-    let* current = failed_steps_field "current" fields in
-    Ok (Not_shrinking { previous; current })
-  | other -> Error (Printf.sprintf "unknown reason to stop %S" other)
-;;
-
-let result_field = "result"
-
-let verdict_to_yojson = function
-  | Passed -> `Assoc [ result_field, `String "passed" ]
-  | Failed { steps; progress } ->
-    `Assoc
-      [ result_field, `String "failed"
-      ; "steps", Keeper_check_verdict.failed_steps_to_yojson steps
-      ; "progress", `String (progress_to_string progress)
-      ]
-  | Stopped stop ->
-    `Assoc [ result_field, `String "stopped"; "reason", stop_to_yojson stop ]
-;;
-
-let verdict_of_yojson json =
-  let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* result = Json.string_field result_field fields in
-  let exactly names = Json.exact_fields ~required:(result_field :: names) fields in
-  match result with
-  | "passed" ->
-    let* () = exactly [] in
-    Ok Passed
-  | "failed" ->
-    let* () = exactly [ "steps"; "progress" ] in
-    let* steps = failed_steps_field "steps" fields in
-    let* progress = Result.bind (Json.string_field "progress" fields) progress_of_string in
-    Ok (Failed { steps; progress })
-  | "stopped" ->
-    let* () = exactly [ "reason" ] in
-    let* stop = Result.bind (field "reason" fields) stop_of_yojson in
-    Ok (Stopped stop)
-  | other -> Error (Printf.sprintf "unknown check run verdict %S" other)
-;;
-
 let outcome_to_yojson = function
   | Judged { verdict; status } ->
     `Assoc
       [ kind_field, `String "judged"
-      ; "verdict", verdict_to_yojson verdict
+      ; "verdict", Keeper_check_ending.verdict_to_yojson verdict
       ; "status", status_to_yojson status
       ]
   | Not_judged { reason; status } ->
@@ -349,7 +262,9 @@ let outcome_of_yojson json =
   match kind with
   | "judged" ->
     let* () = exactly [ "verdict"; "status" ] in
-    let* verdict = Result.bind (field "verdict" fields) verdict_of_yojson in
+    let* verdict =
+      Result.bind (field "verdict" fields) Keeper_check_ending.verdict_of_yojson
+    in
     let* status = Result.bind (field "status" fields) status_of_yojson in
     Ok (Judged { verdict; status })
   | "not_judged" ->
@@ -426,19 +341,33 @@ let notice_of_yojson = function
   | _ -> Error "\"notice\" is not \"owed\" or \"queued\""
 ;;
 
+let signal_to_yojson = function
+  | Unrouted -> `String "unrouted"
+  | Routed -> `String "routed"
+;;
+
+let signal_of_yojson = function
+  | `String "unrouted" -> Ok Unrouted
+  | `String "routed" -> Ok Routed
+  | _ -> Error "\"signal\" is not \"unrouted\" or \"routed\""
+;;
+
+let completion_fields = [ "ended_at"; "outcome"; "cleanup"; "notice"; "signal" ]
+
 let completion_to_yojson completion =
   `Assoc
     [ "ended_at", `Float completion.ended_at
     ; "outcome", outcome_to_yojson completion.outcome
     ; "cleanup", cleanup_to_yojson completion.cleanup
     ; "notice", notice_to_yojson completion.notice
+    ; "signal", signal_to_yojson completion.signal
     ]
 ;;
 
 let completion_of_yojson json =
   let open Result.Syntax in
   let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:[ "ended_at"; "outcome"; "cleanup"; "notice" ] fields in
+  let* () = Json.exact_fields ~required:completion_fields fields in
   let* ended_at = Json.float_field "ended_at" fields in
   let* () =
     if Float.is_finite ended_at && ended_at >= 0.
@@ -448,7 +377,8 @@ let completion_of_yojson json =
   let* outcome = Result.bind (field "outcome" fields) outcome_of_yojson in
   let* cleanup = Result.bind (field "cleanup" fields) cleanup_of_yojson in
   let* notice = Result.bind (field "notice" fields) notice_of_yojson in
-  Ok { ended_at; outcome; cleanup; notice }
+  let* signal = Result.bind (field "signal" fields) signal_of_yojson in
+  Ok { ended_at; outcome; cleanup; notice; signal }
 ;;
 
 module Payload = struct
@@ -475,6 +405,7 @@ module Payload = struct
         ; outcome = Interrupted
         ; cleanup = Awaiting_sweep
         ; notice = Owed
+        ; signal = Unrouted
         })
   ;;
 
@@ -535,3 +466,26 @@ let run_of_entry (entry : Store.entry) =
 let find t ~run_id = Option.map run_of_entry (Store.get t ~id:run_id)
 let runs t = List.map run_of_entry (Store.list_entries t)
 let runs_in_start_order t = List.map run_of_entry (Store.entries_in_registration_order t)
+
+let ending (registration : registration) : outcome -> Keeper_check_ending.t option = function
+  | Judged { verdict; status = (_ : Unix.process_status) } -> Some (Judged verdict)
+  | Not_judged { reason; status = (_ : Unix.process_status) } -> Some (Not_judged reason)
+  | Timed_out -> Some (Timed_out { limit_sec = registration.timeout_sec })
+  | Box_failed { step = (_ : Keeper_check_box_run.step); reason = (_ : string) }
+  | Command_unreached (_ : string)
+  | Cancelled (By_keeper | By_operator)
+  | Interrupted
+  | Run_raised (_ : string) -> None
+;;
+
+let ending_digest ~run_id registration (completion : completion) =
+  `Assoc
+    [ "run_id", `String run_id
+    ; "registration", registration_to_yojson registration
+    ; "ended_at", `Float completion.ended_at
+    ; "outcome", outcome_to_yojson completion.outcome
+    ]
+  |> Patchbay_revision.canonicalize_json_for_digest
+  |> Yojson.Safe.to_string
+  |> fun canonical -> Patchbay_revision.sha256_hex_parts [ canonical ]
+;;

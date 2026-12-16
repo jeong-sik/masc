@@ -13,12 +13,14 @@
     failure that did not shrink is recorded as stopped.
 
     Once a run's completion is written, the Keeper that called it is woken
-    ({!Keeper_check_run_wake}) and the record says it was told. A completion
+    ({!Keeper_check_run_wake}) and the record says it was told. An end that
+    rings a jack ({!Keeper_check_run_record.ending}) is then handed to the
+    patches, and the record says it was routed. A completion
     that cannot be written stays in this server, and {!settle_owed} writes it
-    again; until then the record says the run is running and the Keeper is not
-    woken. A server that stops first loses it, and the next one reads the run
-    back as interrupted, or with its completion when the write failed only
-    after the row was in the file. *)
+    again; until then the record says the run is running, the Keeper is not
+    woken and no jack rings. A server that stops first loses it, and the next
+    one reads the run back as interrupted, or with its completion when the
+    write failed only after the row was in the file. *)
 
 (** A definition field the run needs but the group file leaves out, as a
     template ships it. *)
@@ -43,11 +45,19 @@ val runnable : Keeper_group_check.t -> (runnable, unset) result
 
 type t
 
+type publish_end =
+  happened_at:float -> Patchbay_producer.check_finish -> (unit, string) result
+(** Routes the event of a run's end through the patches. An end it answers
+    [Error] for stays owed and is handed over again: by the next
+    {!settle_owed}, or by a later server, which reads from the record what is
+    owed. *)
+
 val create :
   ?ssh_bin:string ->
   base_path:string ->
   record:Keeper_check_run_record.t ->
   on_change:(unit -> unit) ->
+  publish_end:publish_end ->
   unit ->
   t
 (** A definition's harness bundle is read by its digest from
@@ -63,9 +73,11 @@ val record : t -> Keeper_check_run_record.t
 
 type request =
   { keeper : string  (** The calling Keeper. *)
-  ; group : string
+  ; group : Patchbay_first_class.slug
   ; definition : Keeper_group_check.t
   ; task : string
+      (** The id of a Task that exists: the event of the run's end points at
+          it. *)
   ; artifacts : string list  (** The submitted paths. *)
   ; deliverable : string  (** The bytes of [deliverable.tar]. *)
   ; channel : Keeper_continuation_channel.t
@@ -118,7 +130,10 @@ val stop_requested : t -> run_id:string -> Keeper_check_run_record.canceller opt
     is not running. *)
 
 val group_runs :
-  t -> group:string -> checks:string list -> Keeper_check_run_record.run list
+  t ->
+  group:Patchbay_first_class.slug ->
+  checks:Patchbay_first_class.slug list ->
+  Keeper_check_run_record.run list
 (** What an operator reads about a group's checks: every running run of the
     group, and for each name in [checks] the run that started last among the
     group's ended runs of that check. Newest first, in the order the runs were
@@ -147,14 +162,18 @@ val sweep : t -> unit
 
 val settle_owed : t -> unit
 (** Write each completion this server could not write, then wake the Keeper of
-    each ended run whose wake has not reached its queue. A run awaiting its
-    sweep is left to {!sweep}. What fails again stays owed for the next call.
-    Calls that overlap an active one return immediately. *)
+    each ended run whose wake has not reached its queue, then route the event
+    of each end that has not been routed. A run awaiting its sweep is left to
+    {!sweep}. What fails again stays owed for the next call. Calls that overlap
+    an active one return immediately. *)
 
 val boot :
-  base_path:string -> on_change:(unit -> unit) -> (t, [ `Already_installed ]) result
+  base_path:string ->
+  on_change:(unit -> unit) ->
+  publish_end:publish_end ->
+  (t, [ `Already_installed ]) result
 (** Read the workspace's record, make the server's service and install it
-    for {!global}. [on_change] is {!create}'s. *)
+    for {!global}. [on_change] and [publish_end] are {!create}'s. *)
 
 val global : unit -> t option
 (** The service {!boot} installed, if any. *)

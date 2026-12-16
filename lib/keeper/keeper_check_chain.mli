@@ -15,7 +15,7 @@ val verdict :
   t ->
   record:Keeper_check_run_record.t ->
   Keeper_check_verdict.t ->
-  Keeper_check_run_record.verdict
+  Keeper_check_ending.verdict
 (** The verdict to record for a run of this chain whose command gave this one.
     A failure whose steps are no proper subset of those of the last failure
     that counts is recorded as stopped ({!Failure_progress_laws}).

@@ -15,8 +15,8 @@ From Coq Require Import List Bool.
 Import ListNotations.
 
 (** Source module kinds, abstracting the payloads the heard-at rule never
-    reads. Only the goal/board wildcard split and the keeper/tasks/verifier
-    kinds influence the shape. *)
+    reads. Only the goal/board wildcard split and the
+    keeper/group/tasks/verifier kinds influence the shape. *)
 Inductive source_kind :=
 | SK_Goal_specific
 | SK_Goal_all
@@ -25,26 +25,28 @@ Inductive source_kind :=
 | SK_Tasks
 | SK_Verifier
 | SK_Keeper
+| SK_Group
 | SK_Other.
 
 Definition all_source_kinds : list source_kind :=
   [ SK_Goal_specific; SK_Goal_all; SK_Board_sub; SK_Board_all
-  ; SK_Tasks; SK_Verifier; SK_Keeper; SK_Other ].
+  ; SK_Tasks; SK_Verifier; SK_Keeper; SK_Group; SK_Other ].
 
 (** Fact classes: only task submission and creation, verification verdict,
-    turn close, and an approval's moments expand the heard set beyond the
-    source itself. *)
+    turn close, an approval's moments, and the end of a group's check expand
+    the heard set beyond the source itself. *)
 Inductive fact_class :=
 | FK_Task_submitted
 | FK_Task_created
 | FK_Verification_verdict
 | FK_Turn_closed
 | FK_Approval
+| FK_Check_ended
 | FK_Other.
 
 Definition all_fact_classes : list fact_class :=
   [ FK_Task_submitted; FK_Task_created; FK_Verification_verdict
-  ; FK_Turn_closed; FK_Approval; FK_Other ].
+  ; FK_Turn_closed; FK_Approval; FK_Check_ended; FK_Other ].
 
 (** Shape of the heard-address list beyond the source address itself,
     which every shape includes. *)
@@ -53,16 +55,23 @@ Inductive heard_shape :=
 | HS_Source_and_goal_wildcard
 | HS_Source_and_board_wildcard
 | HS_Source_and_groups
-| HS_Source_and_keeper_groups.
+| HS_Source_and_keeper_groups
+| HS_Source_and_keeper.
 
 Definition all_heard_shapes : list heard_shape :=
   [ HS_Source_only; HS_Source_and_goal_wildcard; HS_Source_and_board_wildcard
-  ; HS_Source_and_groups; HS_Source_and_keeper_groups ].
+  ; HS_Source_and_groups; HS_Source_and_keeper_groups
+  ; HS_Source_and_keeper ].
 
 (** [has_keeper] says the envelope carries a keeper reference for this
-    shape: the actor of a submitted or created task, or the producer of a
-    verdict.
-    It is consulted only for tasks and verifier sources. *)
+    shape: the actor of a submitted or created task, the producer of a
+    verdict, or the Keeper that started a group's check.
+    It is consulted only for tasks, verifier and group sources.
+
+    A check's end comes from the group that defines the check, so the group
+    is the source and no membership is read: a Keeper that moved to another
+    group while its check ran is heard at the group the check is of, and not
+    at its new one. *)
 Definition heard_decide (source : source_kind) (fact : fact_class)
     (has_keeper : bool) : heard_shape :=
   match source with
@@ -89,6 +98,13 @@ Definition heard_decide (source : source_kind) (fact : fact_class)
       | FK_Turn_closed | FK_Approval => HS_Source_and_groups
       | _ => HS_Source_only
       end
+  | SK_Group =>
+      if has_keeper then
+        (match fact with
+         | FK_Check_ended => HS_Source_and_keeper
+         | _ => HS_Source_only
+         end)
+      else HS_Source_only
   | SK_Other => HS_Source_only
   end.
 
@@ -134,6 +150,19 @@ Proof.
   - left; repeat split; left; reflexivity.
   - left; repeat split; right; reflexivity.
   - right; repeat split; reflexivity.
+Qed.
+
+(** The Keeper alone is added exactly for a group's check with the Keeper that
+    started it, and never for the Keeper's other groups. *)
+Theorem keeper_alone_exactly_from_a_groups_check_with_keeper :
+  forall source fact has_keeper,
+    heard_decide source fact has_keeper = HS_Source_and_keeper <->
+    source = SK_Group /\ fact = FK_Check_ended /\ has_keeper = true.
+Proof.
+  intros s f h; split.
+  - destruct s; destruct f; destruct h; simpl; intro H;
+      try discriminate; repeat split; reflexivity.
+  - intros [Source [Fact Keeper]]; subst; reflexivity.
 Qed.
 
 Theorem specific_goal_and_sub_board_always_expand_to_wildcard :

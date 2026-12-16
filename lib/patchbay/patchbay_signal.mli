@@ -119,13 +119,24 @@ type trigger_fact =
       (** A walk a cable started at [walk:<id>.in.run] ended. Its source is
           [walk:<id>], a name that holds only in the patch that declares the
           walk. *)
+  | Check_ended of {
+      check : Patchbay_first_class.slug;
+      ending : Keeper_check_ending.Event.t;
+    }
+      (** A run of the group check [check] ended, with a verdict or without
+          one (RFC
+          a-production-template-brings-qualified-desks-and-typed-checks D3).
+          Its source is the group that defines the check and its actor the
+          Keeper that started the run. A failure carries its progress, which
+          masc worked out before the event was made. What the check wrote is
+          not in the event ({!Keeper_check_ending.words}). *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
 
 val trigger_fact_to_string : trigger_fact -> string
-(** One label per fact for logs and projections; a tool, output or action
-    name follows a [':']. *)
+(** One label per fact for logs and projections; a tool, output, action or
+    check name follows a [':']. *)
 
 type trigger_envelope = {
   event_id : string;

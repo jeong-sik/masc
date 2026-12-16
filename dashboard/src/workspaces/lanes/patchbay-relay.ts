@@ -70,6 +70,7 @@ import type {
   PatchbayCheckRun,
   PatchbayCheckRunCanceller,
   PatchbayCheckRunEnding,
+  PatchbayCheckRunProgress,
   PatchbayCheckRuns,
   PatchbayGroup,
   PatchbayGroupCheck,
@@ -256,6 +257,7 @@ const patchbayRelayGroupFragment = graphql`
               endedAt
               ending
               failedSteps
+              progress
               sentence
             }
           }
@@ -687,6 +689,18 @@ function mapCheckRunEnding(raw: string): PatchbayCheckRunEnding {
   }
 }
 
+function mapCheckRunProgress(raw: string): PatchbayCheckRunProgress {
+  switch (raw) {
+    case 'FIRST':
+    case 'SHRUNK':
+    case 'NOT_SHRINKING':
+    case 'UNREAD':
+      return raw
+    default:
+      throw new Error(`Unknown PatchbayCheckRunProgress: ${raw}`)
+  }
+}
+
 function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
   if (raw === 'MISSING_GROUP' || raw === 'INVALID_REFERENCE' || raw === 'UNREADABLE_GROUP') {
     return raw
@@ -848,6 +862,7 @@ function mapCheckRun(run: RelayCheckRun): PatchbayCheckRun {
           endedAt: status.endedAt,
           ending: mapCheckRunEnding(status.ending),
           failedSteps: [...status.failedSteps],
+          progress: status.progress == null ? null : mapCheckRunProgress(status.progress),
           sentence: status.sentence,
         },
       }

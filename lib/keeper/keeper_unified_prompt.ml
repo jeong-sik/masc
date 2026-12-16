@@ -1233,11 +1233,12 @@ let format_task_cancellation_observations
 ;;
 
 (* Events patchbay cables delivered. A row is the event's one sentence, and
-   a deliberation's end adds what it concluded. The row's post id is not
-   shown: it is the event id, and a Keeper that read it would be reading
-   patchbay structure to do its work. The sentence names Tasks, Goals and
-   actors as callers gave them, and the outcome is a model's answer, so both
-   cross the same quoting as every other row field. *)
+   an end that came with words adds them: what a deliberation concluded, or
+   the reason a check ended with. The row's post id is not shown: it is the
+   event id, and a Keeper that read it would be reading patchbay structure to
+   do its work. The sentence names Tasks, Goals and actors as callers gave
+   them, and a model or a check wrote the outcome, so both cross the same
+   quoting as every other row field. *)
 let format_work_event_observations
     (events : Keeper_world_observation.pending_board_event list) =
   let rows =
@@ -2224,8 +2225,9 @@ let prepare_prompt_internal
        cancellation produces no post. *)
     | Keeper_context_layers.Task_cancellations ->
       format_task_cancellation_observations observation.pending_board_events
-    (* 6c. Events patchbay cables delivered to this Keeper: one sentence a
-       row about the Work, and a deliberation's outcome beside its end. *)
+    (* 6c. Events patchbay cables delivered to this Keeper, and the ends of
+       the checks it started: one sentence a row about the Work, and beside
+       the end of a deliberation or of a check the words it ended with. *)
     | Keeper_context_layers.Work_events ->
       format_work_event_observations observation.pending_board_events
     (* Pending message rows are rendered once in exact source order as

@@ -153,7 +153,7 @@ type out_jack_view = {
 }
 
 type group_view = {
-  group_id : string;
+  group_id : Patchbay_first_class.slug;
   group_name : string;
   group_description : string;
   group_instructions : string;
@@ -722,6 +722,10 @@ let static_out_ports =
     Patchbay_first_class.Out_verdict_rejected;
 
     Patchbay_first_class.Out_group_all_idle;
+    Patchbay_first_class.Out_check_passed;
+    Patchbay_first_class.Out_check_failed;
+    Patchbay_first_class.Out_check_stopped;
+    Patchbay_first_class.Out_check_invalid;
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;
     Patchbay_first_class.Out_goal_verifying;
@@ -766,7 +770,7 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
            })
   in
   {
-    group_id = Patchbay_first_class.slug_to_string group.id;
+    group_id = group.id;
     group_name = group.name;
     group_description = group.description;
     group_instructions = group.instructions;
@@ -2092,7 +2096,8 @@ let load_snapshot ~(config : Workspace_utils.config)
   in
   let valid_group_ids =
     List.fold_left
-      (fun acc (g : group_view) -> StringSet.add g.group_id acc)
+      (fun acc (g : group_view) ->
+        StringSet.add (Patchbay_first_class.slug_to_string g.group_id) acc)
       StringSet.empty groups
   in
   let patched_groups, active_cable_count, patch_goal_ids =
@@ -3491,9 +3496,9 @@ let make_fields (type ctx)
           (match verdict with
            | Passed -> `Passed
            | Failed
-               { steps = (_ : Keeper_check_verdict.failed_steps);
-                 progress = (_ : Record.progress) } -> `Failed
-           | Stopped (_ : Record.stop) -> `Stopped)
+               { steps = (_ : Keeper_check_ending.failed_steps);
+                 progress = (_ : Keeper_check_ending.progress) } -> `Failed
+           | Stopped (_ : Keeper_check_ending.stop) -> `Stopped)
       | Not_judged { reason = (_ : string); status = (_ : Unix.process_status) } ->
           `No_verdict
       | Timed_out -> `Timed_out
@@ -3507,14 +3512,14 @@ let make_fields (type ctx)
     in
     (* The steps a run failed at, with what they are beside its chain's
        earlier failures. *)
-    let failure_of : Record.outcome -> (Keeper_check_verdict.failed_steps * _) option = function
+    let failure_of : Record.outcome -> (Keeper_check_ending.failed_steps * _) option = function
       | Judged { verdict; status = (_ : Unix.process_status) } ->
           (match verdict with
            | Failed { steps; progress = First } -> Some (steps, `First)
            | Failed { steps; progress = Shrunk } -> Some (steps, `Shrunk)
            | Failed { steps; progress = Unread } -> Some (steps, `Unread)
            | Stopped
-               (Not_shrinking { current; previous = (_ : Keeper_check_verdict.failed_steps) }) ->
+               (Not_shrinking { current; previous = (_ : Keeper_check_ending.failed_steps) }) ->
                Some (current, `Not_shrinking)
            | Passed | Stopped (By_check (_ : string)) -> None)
       | Not_judged { reason = (_ : string); status = (_ : Unix.process_status) }
@@ -3567,7 +3572,7 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
                 match failure_of completion.outcome with
-                | Some (steps, _) -> Keeper_check_verdict.step_names steps
+                | Some (steps, _) -> Keeper_check_ending.step_names steps
                 | None -> [])
           ; Schema.field "progress"
               ~doc:"What the failed steps are beside the chain's earlier failures. Null when failedSteps is empty."
@@ -3601,7 +3606,7 @@ let make_fields (type ctx)
           [ text "id" ~doc:"The run id the check tools and cancelCheckRun take." (fun run ->
                 run.run_id)
           ; text "check" ~doc:"The definition's name in the group." (fun run ->
-                run.registration.check)
+                Patchbay_first_class.slug_to_string run.registration.check)
           ; text "keeper" ~doc:"The Keeper that started the run." (fun run ->
                 run.registration.keeper)
           ; text "task" ~doc:"The Task the run checks work for." (fun run ->
@@ -3674,9 +3679,7 @@ let make_fields (type ctx)
       | None -> as_unavailable Keeper_check_run_service.not_installed
       | Some service ->
           let checks =
-            List.map
-              (fun (check : Keeper_group_check.t) -> Patchbay_first_class.slug_to_string check.name)
-              g.group_checks
+            List.map (fun (check : Keeper_group_check.t) -> check.name) g.group_checks
           in
           let runs =
             List.map
@@ -3695,7 +3698,8 @@ let make_fields (type ctx)
         [ Schema.field "id"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (g : group_view) -> g.group_id)
+            ~resolve:(fun _ (g : group_view) ->
+              Patchbay_first_class.slug_to_string g.group_id)
         ; Schema.field "name"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

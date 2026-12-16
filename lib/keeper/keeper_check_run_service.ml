@@ -1,4 +1,5 @@
 module Record = Keeper_check_run_record
+module Owed_signals = Patchbay_owed_signals
 
 type unset =
   | Runner_unset
@@ -61,8 +62,12 @@ and held_state =
       }  (** Running, as {!cancel} reaches it. *)
   | Unwritten of Record.completion  (** Ended; its completion could not be written. *)
 
+type publish_end =
+  happened_at:float -> Patchbay_producer.check_finish -> (unit, string) result
+
 type t =
   { base_path : string
+  ; masc_dir : string
   ; ssh_bin : string option
   ; record : Record.t
   ; config_root : string
@@ -71,19 +76,42 @@ type t =
   ; sweeping : bool Atomic.t
   ; settling : bool Atomic.t
   ; on_change : unit -> unit
+  ; publish_end : publish_end
+  ; owed_ends : Owed_signals.t  (** The runs whose end is recorded and not routed. *)
   }
 
-let create ?ssh_bin ~base_path ~record ~on_change () =
-  { base_path
-  ; ssh_bin
-  ; record
-  ; config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path
-  ; held = Hashtbl.create 8
-  ; held_mutex = Stdlib.Mutex.create ()
-  ; sweeping = Atomic.make false
-  ; settling = Atomic.make false
-  ; on_change
-  }
+(* The end a run has in the record and whose event no patch was given yet. *)
+let unrouted_end (run : Record.run) =
+  match run.status with
+  | Running | Ended { signal = Routed; _ } -> None
+  | Ended ({ signal = Unrouted; _ } as completion) ->
+    Record.ending run.registration completion.outcome
+    |> Option.map (fun ending -> completion, ending)
+;;
+
+let note_if_unrouted t (run : Record.run) =
+  if Option.is_some (unrouted_end run)
+  then Owed_signals.note t.owed_ends ~masc_dir:t.masc_dir run.run_id
+;;
+
+let create ?ssh_bin ~base_path ~record ~on_change ~publish_end () =
+  let t =
+    { base_path
+    ; masc_dir = Common.masc_dir_from_base_path ~base_path
+    ; ssh_bin
+    ; record
+    ; config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path
+    ; held = Hashtbl.create 8
+    ; held_mutex = Stdlib.Mutex.create ()
+    ; sweeping = Atomic.make false
+    ; settling = Atomic.make false
+    ; on_change
+    ; publish_end
+    ; owed_ends = Owed_signals.create ()
+    }
+  in
+  List.iter (note_if_unrouted t) (Record.runs record);
+  t
 ;;
 
 let record t = t.record
@@ -92,7 +120,7 @@ let with_held t f = Stdlib.Mutex.protect t.held_mutex (fun () -> f t.held)
 
 type request =
   { keeper : string
-  ; group : string
+  ; group : Patchbay_first_class.slug
   ; definition : Keeper_group_check.t
   ; task : string
   ; artifacts : string list
@@ -181,8 +209,45 @@ let tell_if_owed t (run : Record.run) =
     -> ()
 ;;
 
-(* Write a run's completion, then wake its Keeper. The completion is known by
-   now, so a server that stops does not keep it from the record. *)
+(* The event of a run's end is handed to the patches, and then the record says
+   it was. When either fails the run still owes it and {!settle_owed} repeats
+   this: the event keeps its id, so a receiver that has it is not given it
+   again. *)
+let publish_owed_end t run_id =
+  let publish () =
+    let open Result.Syntax in
+    match Record.find t.record ~run_id with
+    | None -> Ok ()
+    | Some run ->
+      (match unrouted_end run with
+       | None -> Ok ()
+       | Some (completion, ending) ->
+         let registration = run.registration in
+         let* () =
+           t.publish_end ~happened_at:completion.ended_at
+             { run_id
+             ; group = registration.group
+             ; check = registration.check
+             ; keeper_name = registration.keeper
+             ; task_id = registration.task
+             ; ending
+             ; revision_digest = Record.ending_digest ~run_id registration completion
+             }
+         in
+         Record.complete t.record ~run_id (fun previous ->
+           { (Option.value previous ~default:completion) with signal = Routed }))
+  in
+  match
+    Owed_signals.publish_once t.owed_ends ~masc_dir:t.masc_dir ~request_id:run_id publish
+  with
+  | Ok () -> ()
+  | Error detail ->
+    Log.Keeper.warn "check_run_end_unrouted: run %s still owes its signal: %s" run_id detail
+;;
+
+(* Write a run's completion, then wake its Keeper and route its event. The
+   completion is known by now, so a server that stops does not keep it from
+   the record. *)
 let finish t ~run_id ~registration completion =
   match
     Eio.Cancel.protect (fun () ->
@@ -191,7 +256,10 @@ let finish t ~run_id ~registration completion =
   | Ok () ->
     with_held t (fun held -> Hashtbl.remove held run_id);
     t.on_change ();
-    Option.iter (tell_if_owed t) (Record.find t.record ~run_id)
+    let ended = Record.find t.record ~run_id in
+    Option.iter (note_if_unrouted t) ended;
+    Option.iter (tell_if_owed t) ended;
+    publish_owed_end t run_id
   | Error detail ->
     let first_failure =
       with_held t (fun held ->
@@ -229,6 +297,7 @@ let run_to_end t ~run_id ~registration ~(runnable : runnable) ~box ~stop ~harnes
                report.outcome
          ; cleanup = cleanup_of_box report.cleanup
          ; notice = Owed
+         ; signal = Unrouted
          })
 ;;
 
@@ -256,7 +325,7 @@ let start t ~sw (request : request) =
   let registration : Record.registration =
     { keeper = request.keeper
     ; group = request.group
-    ; check = Patchbay_first_class.slug_to_string request.definition.name
+    ; check = request.definition.name
     ; definition_sha256 = runnable.definition_sha256
     ; runner = runnable.runner
     ; place = Keeper_check_box_run.place box
@@ -357,7 +426,12 @@ let stop_requested t ~run_id =
 ;;
 
 module String_map = Map.Make (String)
-module String_set = Set.Make (String)
+
+module Slug_set = Set.Make (struct
+    type t = Patchbay_first_class.slug
+
+    let compare = Patchbay_first_class.compare_slug
+  end)
 
 let group_runs t ~group ~checks =
   let unwritten =
@@ -375,10 +449,10 @@ let group_runs t ~group ~checks =
     | Running, None | Ended _, (Some _ | None) -> run
   in
   (* From the newest start: the first ended run of a check met is its last. *)
-  let (_ : String_set.t), oldest_first =
+  let (_ : Slug_set.t), oldest_first =
     List.fold_right
       (fun (run : Record.run) (checks_seen, kept) ->
-         if not (String.equal run.registration.group group)
+         if not (Patchbay_first_class.equal_slug run.registration.group group)
          then checks_seen, kept
          else (
            let run = as_known run in
@@ -386,11 +460,13 @@ let group_runs t ~group ~checks =
            match run.status with
            | Running -> checks_seen, run :: kept
            | Ended _ ->
-             if List.mem check checks && not (String_set.mem check checks_seen)
-             then String_set.add check checks_seen, run :: kept
+             if
+               List.exists (Patchbay_first_class.equal_slug check) checks
+               && not (Slug_set.mem check checks_seen)
+             then Slug_set.add check checks_seen, run :: kept
              else checks_seen, kept))
       (Record.runs_in_start_order t.record)
-      (String_set.empty, [])
+      (Slug_set.empty, [])
   in
   List.rev oldest_first
 ;;
@@ -465,17 +541,19 @@ let settle_owed t =
              held [])
          |> List.iter (fun (run_id, registration, completion) ->
            finish t ~run_id ~registration completion);
-         List.iter (tell_if_owed t) (Record.runs t.record))
+         List.iter (tell_if_owed t) (Record.runs t.record);
+         List.iter (publish_owed_end t)
+           (Owed_signals.listed t.owed_ends ~masc_dir:t.masc_dir))
 ;;
 
 let installed : t option Atomic.t = Atomic.make None
 let not_installed = "check_runs_unavailable: this server has no check run service"
 
-let boot ~base_path ~on_change =
+let boot ~base_path ~on_change ~publish_end =
   let path =
     Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
   in
-  let service = create ~base_path ~record:(Record.replay path) ~on_change () in
+  let service = create ~base_path ~record:(Record.replay path) ~on_change ~publish_end () in
   if Atomic.compare_and_set installed None (Some service)
   then Ok service
   else Error `Already_installed

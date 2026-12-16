@@ -287,6 +287,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
   - 시각
 - 기록은 사실의 근거다. 행동을 정하지 않는다. 진척 갈래는 쓸 때 한 번 계산해 기록에 박는다. 케이블은 사건에 실린 판정만 읽는다. 전달 때 지난 기록을 다시 읽지 않는다.
 - 그룹과 Keeper 모듈에 출력 잭 넷을 더한다. `out.check_passed`, `out.check_failed`, `out.check_stopped`, `out.check_invalid` 다. 넷 다 작업이 끝나는 처리 경로에서 울린다. 사건은 `Task_ref` 와 새 ref 종류 `Check_ref`(판정 기록 하나)를 싣는다. Task 에 Goal 이 있으면 `Goal_ref` 도 싣는다.
+- 사건에는 닫힌 이름과 포인터만 싣는다([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 「원문 금지」). 실패한 단계, 진척 갈래, 시간 한도는 사건에 있다. 검사가 쓴 까닭 글은 사건에 없다. masc 는 그 글을 사건 옆에 따로 넘긴다. Keeper 큐 행은 심의의 답처럼 문장과 나눠 `pe_outcome` 칸에 담는다.
 - `check_stopped` 에는 명령이 낸 멈춤과 `Not_shrinking` 이 같이 실린다. 지금 케이블 필터로는 둘을 가를 수 없다. 템플릿은 둘 다 사람에게 보낸다. 가를 일이 생기면 따로 다룬다.
 - 고리 규칙: 검사는 Keeper 가 도구를 불러서 생긴다. 네 잭은 `OP_Other` 로 분류한다(`patchbay_loop.ml:113-125`). 고리 Rocq 정의는 바뀌지 않는다.
 

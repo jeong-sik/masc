@@ -43,9 +43,10 @@ type layer_id =
   | Work_events
       (** Events patchbay cables delivered to this Keeper for this turn: one
           sentence per event, naming the Task or Goal it is about, what
-          happened and who did it, and a deliberation's outcome beside its
-          end. The names and the outcome come from callers and models, so it
-          is {!Outside_text}. No cable, jack or patch is rendered. A webhook
+          happened and who did it, and beside the end of a deliberation or of
+          a check the words it ended with. The names come from callers and
+          the words from a model or a check, so it is {!Outside_text}. No
+          cable, jack or patch is rendered. A webhook
           delivery's sentence names the Add-on output and the event id its
           body is read by. *)
   | Pending_mentions

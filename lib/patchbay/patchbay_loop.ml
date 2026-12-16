@@ -53,7 +53,8 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_post_published
   | Patchbay_signal.Board_comment_published
   | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
-  | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _ ->
+  | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _
+  | Patchbay_signal.Check_ended _ ->
       None
 
 let compare_receiver a b =
@@ -129,7 +130,11 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_board_comment_published | FC.Out_board_upvoted
   | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
-  | FC.Out_utility_fire | FC.Out_switch_branch (_ : string) ->
+  | FC.Out_utility_fire | FC.Out_switch_branch (_ : string)
+  (* A check runs because a Keeper asked for it during a turn, and not because
+     a cable delivered something. *)
+  | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
+  | FC.Out_check_invalid ->
       (Laws.OP_Other, None)
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       (Laws.OP_Walk_end, None)
@@ -145,7 +150,7 @@ let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_has_ref FC.Walk_result_ref -> Laws.FL_Walk_result_ref
   | Patchbay_signal.Filter_has_ref
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
-      | FC.Schedule_occurrence_ref )
+      | FC.Schedule_occurrence_ref | FC.Check_ref )
   | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_goal_id _ ->
       Laws.FL_Other

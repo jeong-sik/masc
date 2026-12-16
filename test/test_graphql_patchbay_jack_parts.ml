@@ -88,6 +88,10 @@ let out_rows =
     out_row "walk:imp-guest.out.answered" imp_guest "WALK_ANSWERED";
     out_row "walk:imp-guest.out.blocked" imp_guest "WALK_BLOCKED";
     out_row "walk:imp-guest.out.failed" imp_guest "WALK_FAILED";
+    out_row "group:builders.out.check_passed" group "CHECK_PASSED";
+    out_row "keeper:alice.out.check_failed" keeper "CHECK_FAILED";
+    out_row "group:builders.out.check_stopped" group "CHECK_STOPPED";
+    out_row "keeper:alice.out.check_invalid" keeper "CHECK_INVALID";
   ]
 
 type in_row = {

@@ -120,6 +120,14 @@ type trigger_fact =
   | Fusion_settled
   | Fusion_degraded
   | Walk_ended of walk_ending
+  | Check_ended of { check : FC.slug; ending : Keeper_check_ending.Event.t }
+
+let check_port : Keeper_check_ending.Event.t -> FC.out_port = function
+  | Passed -> FC.Out_check_passed
+  | Failed { steps = _; progress = _ } -> FC.Out_check_failed
+  | Stopped_by_check | Not_shrinking { previous = _; current = _ } ->
+      FC.Out_check_stopped
+  | No_verdict | Timed_out { limit_sec = _ } -> FC.Out_check_invalid
 
 let schedule_tick_of_fact = function
   | Schedule_tick { keeper_name; message } -> Some (keeper_name, message)
@@ -142,7 +150,8 @@ let schedule_tick_of_fact = function
   | Board_upvoted
   | Fusion_settled
   | Fusion_degraded
-  | Walk_ended _ ->
+  | Walk_ended _
+  | Check_ended _ ->
       None
 
 let trigger_fact_to_string = function
@@ -173,6 +182,8 @@ let trigger_fact_to_string = function
   | Fusion_settled -> "fusion_settled"
   | Fusion_degraded -> "fusion_degraded"
   | Walk_ended ending -> "walk_" ^ walk_ending_to_string ending
+  | Check_ended { check; ending } ->
+      FC.out_port_to_string (check_port ending) ^ ":" ^ FC.slug_to_string check
 
 type trigger_envelope = {
   event_id : string;
@@ -336,6 +347,7 @@ let out_ports_of_fact = function
       [ FC.Out_walk_blocked ]
   | Walk_ended (Walk_failed (_ : Patch_walk_laws.failure)) ->
       [ FC.Out_walk_failed ]
+  | Check_ended { check = _; ending } -> [ check_port ending ]
 
 let out_port_matches_fact port fact =
   FC.equal_out_port port FC.Out_all
@@ -374,7 +386,8 @@ let heard_source_kind = function
   | FC.Mod_tasks -> Patchbay_heard_at_laws.SK_Tasks
   | FC.Mod_verifier -> Patchbay_heard_at_laws.SK_Verifier
   | FC.Mod_keeper _ -> Patchbay_heard_at_laws.SK_Keeper
-  | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_schedule _
+  | FC.Mod_group _ -> Patchbay_heard_at_laws.SK_Group
+  | FC.Mod_fusion _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ | FC.Mod_walk _ -> Patchbay_heard_at_laws.SK_Other
 ;;
@@ -386,6 +399,7 @@ let heard_fact_class = function
       Patchbay_heard_at_laws.FK_Verification_verdict
   | Turn_closed -> Patchbay_heard_at_laws.FK_Turn_closed
   | Approval _ -> Patchbay_heard_at_laws.FK_Approval
+  | Check_ended _ -> Patchbay_heard_at_laws.FK_Check_ended
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
@@ -407,10 +421,23 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _ ->
+          None)
+  | FC.Mod_group _ -> (
+      match env.fact with
+      | Check_ended _ -> env.actor
+      | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Approval _ | Task_submitted | Task_created
+      | Task_transitioned _
+      | Goal_phase_changed _ | Goal_criterion_reviewed
+      | Verification_verdict _
+      | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+      | Group_all_idle
+      | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ ->
           None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
-  | FC.Mod_group _ | FC.Mod_fusion _
+  | FC.Mod_fusion _
   | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ | FC.Mod_walk _ -> None
 ;;
@@ -449,6 +476,16 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
       | Some k ->
           dedup_addrs
             (env.source :: keeper_and_group_addrs ~groups_of_keeper k)
+      | None -> [ env.source ])
+  | Patchbay_heard_at_laws.HS_Source_and_keeper -> (
+      (* The Keeper alone: which groups it is in now is not asked. *)
+      match heard_keeper_ref env with
+      | Some k ->
+          dedup_addrs
+            (env.source
+             :: keeper_and_group_addrs
+                  ~groups_of_keeper:(fun (_ : string) -> [])
+                  k)
       | None -> [ env.source ]))
 ;;
 
@@ -465,7 +502,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _ ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
@@ -480,7 +517,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _ ->
           false)
   | Filter_goal_id expected ->
       List.exists

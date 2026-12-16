@@ -488,25 +488,16 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         | Error why -> failed why
         | Ok policy -> if not (Keeper_fork_policy.is_empty policy) then start ()
   in
-  (* A group check the previous server was running is read back as
-     interrupted. Its folder on the checker box is removed in the background,
-     since a box may be slow or gone. A run that ended before that server
-     could wake its Keeper is told here. A group's runs are part of
-     Query.patchbay, so a change to them is announced as a patchbay change. *)
+  (* A group's runs are part of Query.patchbay, so a change to them is
+     announced as a patchbay change. *)
   let start_check_runs () =
     match
       Keeper_check_run_service.boot ~base_path:config.Workspace.base_path
         ~on_change:(fun () -> Workspace_dataset_event.announce Workspace_dataset_event.Patchbay)
+        ~publish_end:(Patchbay_runtime.publish_check_end ~config)
     with
-    | Ok service ->
-      Eio.Fiber.fork ~sw (fun () ->
-        Server_bootstrap_loops_fiber.run_steps
-          ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
-          [ "check_run_notices", (fun () -> Keeper_check_run_service.settle_owed service)
-          ; "check_run_sweep", (fun () -> Keeper_check_run_service.sweep service)
-          ])
-    | Error `Already_installed ->
-      Log.Server.warn "check run service was already installed; no sweep at this start"
+    | Ok (_ : Keeper_check_run_service.t) -> ()
+    | Error `Already_installed -> Log.Server.warn "check run service was already installed"
   in
   (* A patch walk's base outlives its run only when the server stopped in
      the middle of it; no walk of this server has started yet. *)
@@ -529,6 +520,19 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* A deliberation the previous server was running is not run again: its
      cable's out.degraded is published here. *)
   Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_fusion_runs ~config);
+  (* A group check that ended before the previous server could wake its Keeper
+     or route its event is told and routed here. One it was running is read
+     back as interrupted, and its folder on the checker box is removed in the
+     background, since a box may be slow or gone. *)
+  Option.iter
+    (fun service ->
+       Eio.Fiber.fork ~sw (fun () ->
+         Server_bootstrap_loops_fiber.run_steps
+           ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
+           [ "check_run_notices", (fun () -> Keeper_check_run_service.settle_owed service)
+           ; "check_run_sweep", (fun () -> Keeper_check_run_service.sweep service)
+           ]))
+    (Keeper_check_run_service.global ());
   (* A Task move or a webhook delivery the previous server committed and did
      not route is routed here. *)
   Patchbay_runtime.recover_sources ~config;

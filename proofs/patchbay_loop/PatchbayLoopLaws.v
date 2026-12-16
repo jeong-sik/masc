@@ -1311,9 +1311,8 @@ Variable same : G -> G -> bool.
 Hypothesis exact : forall a b, same a b = true <-> a = b.
 
 Inductive test :=
-| Other
 | Fixed (value : bool)
-| Idle (group : G)
+| Atom (key : G)
 | Invert (part : test)
 | Both (left right : test).
 Record claims := Claims { yes : list G; no : list G }.
@@ -1324,8 +1323,8 @@ Definition add (g : G) xs := if mem G same g xs then xs else g :: xs.
     false. No obligations may be imposed merely by choosing one. *)
 Fixpoint require (t : test) (truth : bool) (prior : claims) : claims :=
   match t with
-  | Other | Fixed _ => prior
-  | Idle g => if truth then Claims (add g (yes prior)) (no prior)
+  | Fixed _ => prior
+  | Atom g => if truth then Claims (add g (yes prior)) (no prior)
               else Claims (yes prior) (add g (no prior))
   | Invert part => require part (negb truth) prior
   | Both a b => if truth then require b true (require a true prior) else prior
@@ -1345,14 +1344,56 @@ Definition consistent (holds : G -> bool) d :=
   (forall g, In g (yes d) -> holds g = true) /\
   (forall g, In g (no d) -> holds g = false).
 
-(** Non-membership predicates are intentionally unconstrained here. *)
+(** Each atomic proposition has one value in this routing snapshot,
+    including approval state and assertions about a particular Goal. *)
 Inductive allows (holds : G -> bool) : test -> bool -> Prop :=
-| Other_ok : forall b, allows holds Other b
 | Fixed_ok : forall b, allows holds (Fixed b) b
-| Idle_ok : forall g, allows holds (Idle g) (holds g)
+| Atom_ok : forall g, allows holds (Atom g) (holds g)
 | Invert_ok : forall t b, allows holds t b -> allows holds (Invert t) (negb b)
 | Both_ok : forall a b x y, allows holds a x -> allows holds b y ->
     allows holds (Both a b) (x && y).
+
+
+Fixpoint value (holds : G -> bool) t :=
+  match t with
+  | Fixed b => b
+  | Atom g => holds g
+  | Invert x => negb (value holds x)
+  | Both x y => value holds x && value holds y
+  end.
+
+Theorem allows_iff holds part truth :
+  allows holds part truth <-> value holds part = truth.
+Proof.
+  split.
+  - intro Allowed. induction Allowed; simpl; congruence.
+  - intros <-. induction part; simpl; constructor; assumption.
+Qed.
+
+(** These are the two alternatives visited for a false conjunction.
+    Under a fixed reading they cover exactly the false cases, without
+    ever exploring the same concrete reading on both sides. *)
+Theorem disjoint_cases holds a b :
+  let left := allows holds a false in
+  let right := allows holds a true /\ allows holds b false in
+  (allows holds (Both a b) false <-> left \/ right) /\ ~ (left /\ right).
+Proof.
+  cbv zeta. rewrite !allows_iff. simpl.
+  destruct (value holds a), (value holds b); intuition discriminate.
+Qed.
+
+(** Different positive phase assertions can name the same Goal. *)
+Definition coherent (together : G -> G -> bool) (d : claims) :=
+  forallb (fun x => forallb (together x) (yes d)) (yes d).
+
+Theorem coherent_witness together holds d :
+  (forall x y, holds x = true -> holds y = true -> together x y = true) ->
+  consistent holds d -> coherent together d = true.
+Proof.
+  intros Compatible [Yes _]. unfold coherent.
+  apply forallb_forall. intros x X. apply forallb_forall. intros y Y.
+  apply Compatible; auto.
+Qed.
 
 Lemma add_in g x xs : In x (add g xs) -> g = x \/ In x xs.
 Proof. unfold add. destruct (mem G same g xs); simpl; auto. Qed.
@@ -1361,9 +1402,8 @@ Theorem demand_sound holds t truth :
   allows holds t truth ->
   forall prior, consistent holds prior -> consistent holds (require t truth prior).
 Proof.
-  intros Allowed. induction Allowed as [b|b|g|t b H IH|a b x y A IH B JH];
+  intros Allowed. induction Allowed as [b|g|t b H IH|a b x y A IH B JH];
     intros prior S; simpl.
-  - exact S.
   - exact S.
   - destruct S as [Y N]. destruct (holds g) eqn:Value; split; simpl; auto;
       intros k InK; apply add_in in InK; destruct InK as [<-|InK]; auto.
@@ -1450,11 +1490,10 @@ Variable accepts : claims -> bool.
 Fixpoint explore (part : test) (truth : bool) (d : claims)
     (finish : claims -> bool) : bool :=
   match part with
-  | Other => finish d
   | Fixed b => if Bool.eqb b truth then finish d else false
-  | Idle g =>
+  | Atom g =>
       if mem G same g (if truth then yes d else no d) then finish d
-      else let next := require (Idle g) truth d in
+      else let next := require (Atom g) truth d in
            if accepts next then finish next else false
   | Invert t => explore t (negb truth) d finish
   | Both a b =>
@@ -1485,12 +1524,11 @@ Theorem explore_keeps t truth :
     (forall next, witnessed next -> finish next = true) ->
     explore t truth d finish = true.
 Proof.
-  intros Allowed. induction Allowed as [b|b|g|t b H IH|a b x y A IH B JH];
+  intros Allowed. induction Allowed as [b|g|t b H IH|a b x y A IH B JH];
     intros d finish W Done; cbn [explore].
-  - auto.
   - destruct b; simpl; auto.
   - destruct (mem G same g (if holds g then yes d else no d)); [auto|].
-    pose proof (extends _ _ _ (Idle_ok holds g) W) as Next.
+    pose proof (extends _ _ _ (Atom_ok holds g) W) as Next.
     rewrite successful by exact Next. auto.
   - rewrite negb_involutive. auto.
   - destruct x, y; cbn [andb].

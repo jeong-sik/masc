@@ -13,6 +13,8 @@ val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val firstn : int -> 'a1 list -> 'a1 list
@@ -266,9 +268,8 @@ module Declaration :
 module Joint :
  sig
   type 'g test =
-  | Other
   | Fixed of bool
-  | Idle of 'g
+  | Atom of 'g
   | Invert of 'g test
   | Both of 'g test * 'g test
 
@@ -290,6 +291,8 @@ module Joint :
   val fits :
     ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 claims -> int -> 'a1 option
     -> int -> bool
+
+  val coherent : ('a1 -> 'a1 -> bool) -> 'a1 claims -> bool
 
   val explore :
     ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool -> 'a1

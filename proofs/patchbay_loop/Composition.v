@@ -495,7 +495,7 @@ Theorem idle_seat {G K : Type} (same : G -> G -> bool) (key : K -> K -> bool)
   let from := group_origin H.SK_Tasks H.FK_Task_submitted true true false in
   let read := A.idle key false None A.Listed [candidate] in
   let action := C.route from C.Matches (fun _ => read) in
-  let claims := J.require same (J.Idle gate) true J.empty in
+  let claims := J.require same (J.Atom gate) true J.empty in
   let seats := J.deficit (fun _ => true) (S present) present [candidate] in
   let check := fun gid files => C.restrict action
     (fun _ => J.fits same (fun _ => true) claims files (Some gid) seats) in
@@ -511,7 +511,7 @@ Theorem impossible_gate {G : Type} (same : G -> G -> bool) gate slots known
     possible condition read needs target seats :
   same gate gate = true ->
   let from := group_origin H.SK_Tasks H.FK_Task_submitted true known possible in
-  let d := J.require same (J.Both (J.Idle gate) (J.Invert (J.Idle gate))) true J.empty in
+  let d := J.require same (J.Both (J.Atom gate) (J.Invert (J.Atom gate))) true J.empty in
   let action := C.restrict (C.route from condition read)
     (fun _ => J.fits same needs d slots target seats) in
   action = C.Pass \/ action = C.Shut \/ action = C.Skip.
@@ -525,9 +525,10 @@ Qed.
     eligible recipient capacity) are taken as successful here. *)
 Theorem keep_assignment {G K B : Type} (same : G -> G -> bool)
     (assign : K -> G) names needs part (holds : G -> bool) target seats
-    (accept : option K -> bool) known condition read (why : B) rule stop pre post :
+    (together : G -> G -> bool) (accept : option K -> bool) known condition read (why : B) rule stop pre post :
   (forall a b, same a b = true <-> a = b) ->
   J.allows holds part true ->
+  (forall x y, holds x = true -> holds y = true -> together x y = true) ->
   (forall g, holds g = true -> needs g = true ->
      exists k, In k names /\ assign k = g) ->
   seats <= length (filter (fun k => negb (J.separate same target (assign k))) names) ->
@@ -537,7 +538,7 @@ Theorem keep_assignment {G K B : Type} (same : G -> G -> bool)
   (known = false \/ condition = C.Needs_links \/ read tt = C.Gate_unread) ->
   let origin := group_origin H.SK_Tasks H.FK_Task_submitted true known true in
   let check := fun d =>
-    J.fits same needs d (length names) target seats &&
+    J.coherent together d && J.fits same needs d (length names) target seats &&
     match target with
     | Some gid => accept (J.essential same needs d gid names)
     | None => true
@@ -546,7 +547,7 @@ Theorem keep_assignment {G K B : Type} (same : G -> G -> bool)
     (fun _ => J.permits same check part) in
   P.run rule stop (pre ++ report why pending ++ post) <> P.Advance.
 Proof.
-  intros Exact Allowed Members Count Free Owner Filter Open Gap. cbv zeta.
+  intros Exact Allowed Compatible Members Count Free Owner Filter Open Gap. cbv zeta.
   rewrite C.keep_possible.
   - apply retained; try assumption.
     + destruct known; discriminate.
@@ -557,7 +558,9 @@ Proof.
                     exists k, In k names /\ assign k = g).
     { intros g Required. apply Members. apply (proj1 Consistent g Required). }
     apply andb_true_iff. split.
-    + eapply (J.assignment_fits same Exact assign names needs d target seats holds); auto.
+    + apply andb_true_iff. split.
+      * eapply (J.coherent_witness together holds d); auto.
+      * eapply (J.assignment_fits same Exact assign names needs d target seats holds); auto.
     + destruct target as [gid|]; [|reflexivity].
       destruct (J.essential same needs d gid names) as [k|] eqn:Forced; [|exact Free].
       apply (Owner gid k eq_refl).

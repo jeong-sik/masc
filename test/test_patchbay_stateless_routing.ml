@@ -796,6 +796,41 @@ let test_gate_alternatives () =
     (group ~accept:(fun forced -> forced <> Some "a") 1);
   check "quorum" (List.exists (member "b") matching) (group 2)
 
+(* An unknown approval reading is a single fact for the entire pass.
+   A Goal can have one phase or be absent from the recovered listing. *)
+let test_gate_observations () =
+  let module C = Patchbay_capacity in
+  let start = C.start ~source:None ~scan:(fun _ -> Patchbay_loop_laws.Roles.Absent)
+      ~read:(fun _ -> E.Gate_unread) ~unread:[] in
+  let phase goal_id phase = S.Gate_goal_phase_is {goal_id; phase} in
+  let a = phase "goal-1" S.Goal_executing in
+  let b = phase "goal-1" S.Goal_completed in
+  let c = phase "goal-2" S.Goal_completed in
+  let values = [None; Some S.Goal_executing; Some S.Goal_completed] in
+  let rec holds clear first second = function
+    | S.Gate_const value -> value
+    | S.Gate_approval_clear -> clear
+    | S.Gate_goal_phase_is {goal_id; phase} ->
+        let selected = if goal_id = "goal-1" then first else second in
+        Option.fold ~none:false ~some:(S.equal_goal_phase phase) selected
+    | S.Gate_all parts -> List.for_all (holds clear first second) parts
+    | S.Gate_not part -> not (holds clear first second part)
+    | S.Gate_group_has_idle _ -> Alcotest.fail "no group test in fixture" in
+  let terms = List.concat_map (fun x -> [x; S.Gate_not x]) [S.Gate_approval_clear; a; b; c] in
+  let check left right =
+    let expected = List.exists (fun clear ->
+        List.exists (fun first -> List.exists (fun second ->
+          holds clear first second left && holds clear first second right) values) values)
+        [true;false] in
+    let actual = C.direct (C.require (C.require start left) right) in
+    if actual <> expected then
+      Alcotest.failf "%s and %s expected %b"
+        (Patchbay_toml.gate_to_string left) (Patchbay_toml.gate_to_string right) expected in
+  List.iter (fun x -> List.iter (fun y -> List.iter (fun z ->
+    let both = S.Gate_all [x;y] in
+    check both z;
+    check (S.Gate_not both) z) terms) terms) terms
+
 let test_unknown_utility_inputs () =
   let route ~actor ~branch ~outer =
     let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
@@ -978,6 +1013,7 @@ let () =
           Alcotest.test_case "shared declarations across groups" `Quick test_joint_assignments;
           Alcotest.test_case "the gate can require a restricted owner" `Quick test_idle_owner;
           Alcotest.test_case "idle alternatives match concrete assignments" `Quick test_gate_alternatives;
+          Alcotest.test_case "approval and phase readings agree across a path" `Quick test_gate_observations;
           Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;

@@ -39,6 +39,14 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 (** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let filter f =
@@ -776,9 +784,8 @@ module Declaration =
 module Joint =
  struct
   type 'g test =
-  | Other
   | Fixed of bool
-  | Idle of 'g
+  | Atom of 'g
   | Invert of 'g test
   | Both of 'g test * 'g test
 
@@ -810,9 +817,8 @@ module Joint =
   let require same =
     let rec require0 t truth prior =
       match t with
-      | Other -> prior
       | Fixed _ -> prior
-      | Idle g ->
+      | Atom g ->
         if truth
         then { yes = (add same g prior.yes); no = prior.no }
         else { yes = prior.yes; no = (add same g prior.no) }
@@ -841,6 +847,11 @@ module Joint =
         ((fun a b -> if a <= b then 0 else a - b) slots
           (Stdlib.List.length (filter (separate same target0) groups))))
 
+  (** val coherent : ('a1 -> 'a1 -> bool) -> 'a1 claims -> bool **)
+
+  let coherent together d =
+    forallb (fun x -> forallb (together x) d.yes) d.yes
+
   (** val explore :
       ('a1 -> 'a1 -> bool) -> ('a1 claims -> bool) -> 'a1 test -> bool -> 'a1
       claims -> ('a1 claims -> bool) -> bool **)
@@ -848,12 +859,11 @@ module Joint =
   let explore same accepts =
     let rec explore0 part truth d finish =
       match part with
-      | Other -> finish d
       | Fixed b -> if eqb b truth then finish d else false
-      | Idle g ->
+      | Atom g ->
         if mem same g (if truth then d.yes else d.no)
         then finish d
-        else let next = require same (Idle g) truth d in
+        else let next = require same (Atom g) truth d in
              if accepts next then finish next else false
       | Invert t -> explore0 t (negb truth) d finish
       | Both (a, b) ->

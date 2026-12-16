@@ -12,7 +12,9 @@ val start :
   t
 (** [unread] contains file identities of unresolved declarations.
     [source] is the membership required to have heard the event.
-    [read] uses the same source assumption and observations as routing. *)
+    [read] uses the same source assumption and observations as routing.
+    A repeated question about a group, approval or Goal phase shares
+    one answer, even when the initial observation was unreadable. *)
 
 val source : t -> (Patchbay_first_class.slug * string) option
 

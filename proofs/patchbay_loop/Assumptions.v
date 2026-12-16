@@ -101,3 +101,6 @@ Print Assumptions Joint.extends.
 Print Assumptions Joint.explore_keeps.
 Print Assumptions Joint.permits_keeps.
 Print Assumptions Joint.forced_member.
+Print Assumptions Joint.allows_iff.
+Print Assumptions Joint.disjoint_cases.
+Print Assumptions Joint.coherent_witness.

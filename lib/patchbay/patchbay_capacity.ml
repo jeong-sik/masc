@@ -7,12 +7,33 @@ module Joint = Patchbay_loop_laws.Joint
 module Roles = Patchbay_loop_laws.Roles
 module Names = Set.Make (String)
 
+(* Every occurrence uses the same snapshot. In particular, a second
+   question about an unread approval cannot choose a different answer. *)
+type fact =
+  | Idle of FC.slug
+  | Phase of string * Signal.goal_phase
+  | Approvals_clear
+
+let same a b =
+  match a, b with
+  | Idle x, Idle y -> FC.equal_slug x y
+  | Phase (x,p), Phase (y,q) -> String.equal x y && Signal.equal_goal_phase p q
+  | Approvals_clear, Approvals_clear -> true
+  | Idle _, (Phase _ | Approvals_clear)
+  | Phase _, (Idle _ | Approvals_clear)
+  | Approvals_clear, (Idle _ | Phase _) -> false
+
+let together a b =
+  match a, b with
+  | Phase (x,p), Phase (y,q) when String.equal x y -> Signal.equal_goal_phase p q
+  | (Idle _ | Approvals_clear | Phase _), (Idle _ | Approvals_clear | Phase _) -> true
+
 type t = {
   source : (FC.slug * string) option;
-  condition : FC.slug Joint.test option;
+  condition : fact Joint.test option;
   read : Signal.gate_condition -> Patchbay_loop_laws.Cable.gate;
   pool : Names.t Lazy.t;
-  needs_file : FC.slug -> bool;
+  needs_file : fact -> bool;
 }
 
 let start ~scan ~read ~unread ~source =
@@ -22,7 +43,7 @@ let start ~scan ~read ~unread ~source =
     | None -> files
     | Some (_, sender) -> Names.remove sender files)
   in
-  let needs_file gid =
+  let needs_member gid =
     (* The sender can also be the idle member of its own group. An
        unlisted directory supplies no upper bound. A pending definition
        may already have members naming it in readable declarations. *)
@@ -33,6 +54,9 @@ let start ~scan ~read ~unread ~source =
         | Roles.Listed | Roles.Pending [] -> true
         | Roles.Pending (_ :: _) | Roles.Unlisted | Roles.Absent -> false
   in
+  let needs_file = function
+    | Idle gid -> needs_member gid
+    | Approvals_clear | Phase _ -> false in
   { source; condition = None; read; pool; needs_file }
 
 let source t = t.source
@@ -43,7 +67,7 @@ let observed read atom unknown =
   match read atom with
   | Patchbay_loop_laws.Cable.Gate_opens -> Joint.Fixed true
   | Gate_shuts -> Joint.Fixed false
-  | Gate_unread -> unknown
+  | Gate_unread -> Joint.Atom unknown
 
 let rec test read = function
   | Signal.Gate_const value -> Joint.Fixed value
@@ -52,9 +76,10 @@ let rec test read = function
   | Signal.Gate_all (first :: rest) ->
       List.fold_left (fun right left -> Joint.Both (test read left, right))
         (test read first) rest
-  | Signal.Gate_group_has_idle gid as atom -> observed read atom (Joint.Idle gid)
-  | (Signal.Gate_goal_phase_is _ | Signal.Gate_approval_clear) as atom ->
-      observed read atom Joint.Other
+  | Signal.Gate_group_has_idle gid as atom -> observed read atom (Idle gid)
+  | Signal.Gate_goal_phase_is {goal_id;phase} as atom ->
+      observed read atom (Phase (goal_id,phase))
+  | Signal.Gate_approval_clear as atom -> observed read atom Approvals_clear
 
 let require t gate =
   let next = test t.read gate in
@@ -68,8 +93,9 @@ let direct t =
   | None -> true
   | Some condition ->
       let size = lazy (Names.cardinal (Lazy.force t.pool)) in
-      Joint.permits FC.equal_slug (fun claims ->
-        Joint.fits FC.equal_slug t.needs_file claims (Lazy.force size) None 0)
+      Joint.permits same (fun claims ->
+        Joint.coherent together claims
+        && Joint.fits same t.needs_file claims (Lazy.force size) None 0)
         condition
 
 let group ?(accept = fun _ -> true) t ~scan ~gid ~required ~eligible ~possible =
@@ -90,7 +116,9 @@ let group ?(accept = fun _ -> true) t ~scan ~gid ~required ~eligible ~possible =
         | Roles.Unlisted -> 0
         | Roles.Absent | Roles.Listed | Roles.Pending _ ->
             Joint.deficit flexible required eligible usable in
-      Joint.permits FC.equal_slug (fun claims ->
-        Joint.fits FC.equal_slug t.needs_file claims size (Some gid) missing
-        && accept (Joint.essential FC.equal_slug t.needs_file claims gid names))
+      let target = Idle gid in
+      Joint.permits same (fun claims ->
+        Joint.coherent together claims
+        && Joint.fits same t.needs_file claims size (Some target) missing
+        && accept (Joint.essential same t.needs_file claims target names))
         condition

@@ -432,6 +432,10 @@ val recover_fusion_runs : config:Workspace.config -> unit
     cannot be read, the next deliberation tries again. Non-fatal on error
     (logs a warning). *)
 
+val recover_walks : config:Workspace.config -> unit
+(** Takes up the walk receipts the previous server left
+    ({!Patchbay_walk_host.recover}), once at the start. *)
+
 val recover_addon_acts : config:Workspace.config -> unit
 (** Settles every add-on act receipt a stopped server left open: a confirmed
     action publishes its completed signal, and a request the worker never

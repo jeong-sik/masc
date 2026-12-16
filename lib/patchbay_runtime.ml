@@ -2345,7 +2345,9 @@ let drain_fusion_signals =
 
 let drain_walk_signals =
   coalesced_drain ~label:"walk end signals" (fun ~config ->
-      Patchbay_walk_host.publish_owed ~config ~exits:(walk_exits ~config);
+      Patchbay_walk_host.publish_owed
+        ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+        ~config ~exits:(walk_exits ~config);
       Ok ())
 
 let offer_host_signals ~config =
@@ -2592,6 +2594,11 @@ let recover_fusion_runs ~(config : Workspace.config) =
   Patchbay_fusion_host.recover ~config
     ~emit:(fun ~happened_at ~outcome envelope ->
       emit_for_host ~config ~happened_at ~outcome:(Some outcome) envelope)
+
+let recover_walks ~(config : Workspace.config) =
+  Patchbay_walk_host.recover
+    ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+    ~config ~exits:(walk_exits ~config)
 
 (* A moment of an approval request, as the approval queue tells it. The
    request's Keeper is the source, so the moment is heard at that Keeper's

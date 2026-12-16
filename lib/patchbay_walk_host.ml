@@ -3,6 +3,7 @@ module Laws = Patch_walk_laws
 module OS = Patchbay_owed_signals
 module R = Patch_walk_receipt_record
 module Rc = Patch_walk_receipt
+module Rs = Patch_walk_restart
 module Run = Keeper_patch_walk_run
 
 let ( let* ) = Result.bind
@@ -60,6 +61,11 @@ let live_ground ~config =
 
 (* The receipts this server knows still owe their result, by key hex. *)
 let owed_signals = OS.create ()
+
+(* The receipts a stopped server left claimed that this server has not taken
+   up yet, by key hex. A list apart from [owed_signals]: a walk run again from
+   one lists its own end there, and may end before this list lets it go. *)
+let left_claims = OS.create ()
 
 (* How the walks of this server ended that their receipts do not say yet. A
    receipt settles with the cables its result goes out on, and the patches may
@@ -304,6 +310,11 @@ let held ~masc_dir ~exits (receipt : R.t) =
   | R.Claimed _ | R.Emitted _ -> ());
   Patchbay_passage.Already_held { row_id = K.receipt_id receipt.key }
 
+let policy_of (walk : Patchbay_walks.walk) =
+  K.make_policy
+    ~decl_hash:(Patchbay_walks.declaration_hash walk)
+    ~tools:walk.tools ~memory_rev:None
+
 (* Takes the walk for the event. The records are read first: the receipt
    keeps the text the walk is given, and a walk run again after a restart
    gets that text. *)
@@ -319,11 +330,7 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
              pointer.id
              (Patchbay_fusion_brief.cause_to_string cause))
   in
-  let* policy =
-    K.make_policy
-      ~decl_hash:(Patchbay_walks.declaration_hash walk)
-      ~tools:walk.tools ~memory_rev:None
-  in
+  let* policy = policy_of walk in
   let* admission =
     stored
       (Rc.claim ~masc_dir ~key ~policy
@@ -365,8 +372,119 @@ let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
       | exception exn ->
           Patchbay_passage.Refused { detail = Printexc.to_string exn })
 
-let publish_owed ~(config : Workspace.config) ~exits =
+(* The walk the receipt was taken for, when the patch still declares it as it
+   did then and still holds the operator authority a walk needs. *)
+let walk_taken patch (receipt : R.t) =
+  match patch with
+  | None -> None
+  | Some (patch : Patchbay_toml.patch_doc) when not patch.operator_authority ->
+      None
+  | Some (patch : Patchbay_toml.patch_doc) ->
+      List.find_opt
+        (fun (walk : Patchbay_walks.walk) ->
+          Patchbay_first_class.equal_slug walk.id receipt.key.walk_id
+          &&
+          match policy_of walk with
+          | Ok policy -> K.equal_policy policy receipt.claim.policy
+          | Error (_ : string) -> false)
+        patch.walks
+
+(* Takes up one receipt a stopped server left claimed. The patch and the
+   ground come first: a receipt taken for a rerun is this server's from then
+   on, so nothing that may fail for now stands between the take and the run.
+   A result found here settles as a walk's end does, on the next step that
+   can read the patches. *)
+let resume_claim ~masc_dir ~ground ~exits hex =
+  let ended result =
+    Unsettled.note ~masc_dir hex result;
+    publish_listed ~masc_dir ~exits [ hex ];
+    Ok ()
+  in
+  let* receipt = stored (Rc.read_hex ~masc_dir hex) in
+  match receipt with
+  | None | Some { R.stage = R.Settled _ | R.Emitted _; _ } -> Ok ()
+  | Some { R.stage = R.Claimed _; key; claim = _ } -> (
+      let* patch = exits.wiring ~patch_id:(patch_id_of key) in
+      let* ground = ground () in
+      let* restart = stored (Rs.on_restart ~masc_dir key) in
+      match restart with
+      | Rs.Restart_none _ | Rs.Restart_already_taken _ -> Ok ()
+      | Rs.Restart_resend _ ->
+          publish_listed ~masc_dir ~exits [ hex ];
+          Ok ()
+      | Rs.Restart_recover { receipt = _; answer } -> ended (R.Answered answer)
+      | Rs.Restart_rerun receipt -> (
+          match walk_taken patch receipt with
+          | Some walk ->
+              ground.fork (fun () ->
+                  run_claimed ~masc_dir ~exits ~ground ~walk receipt);
+              Ok ()
+          | None ->
+              Log.Keeper.warn
+                "patchbay_walk_host: walk not run again receipt=%s: the patch \
+                 does not declare it as it was taken"
+                (K.receipt_id key);
+              ended (R.Failed Laws.Walk_error)))
+
+let publish_owed ~ground ~(config : Workspace.config) ~exits =
   let masc_dir = Workspace.masc_dir config in
+  List.iter
+    (fun hex ->
+      report ~hex
+        (OS.publish_once left_claims ~masc_dir ~request_id:hex (fun () ->
+             resume_claim ~masc_dir ~ground ~exits hex)))
+    (OS.listed left_claims ~masc_dir);
   match OS.listed owed_signals ~masc_dir with
   | [] -> ()
   | _ :: _ as hexes -> publish_listed ~masc_dir ~exits hexes
+
+(* It runs on a fiber of the server switch, where an escaping exception would
+   stop the server. *)
+let recover ~ground ~(config : Workspace.config) ~exits =
+  let masc_dir = Workspace.masc_dir config in
+  try
+    match Rs.scan ~masc_dir with
+    | Error error ->
+        Log.Keeper.warn "patchbay_walk_host: receipts not read: %s"
+          (Patch_walk_store_error.to_string error)
+    | Ok { receipts; unread } ->
+        List.iter
+          (fun (hex, error) ->
+            report ~hex (Error (Patch_walk_store_error.to_string error)))
+          unread;
+        List.iter
+          (fun (receipt : R.t) ->
+            let hex = K.hex receipt.key in
+            match receipt.stage with
+            | R.Claimed _ -> OS.note left_claims ~masc_dir hex
+            | R.Settled _ -> OS.note owed_signals ~masc_dir hex
+            | R.Emitted _ -> ())
+          receipts;
+        publish_owed ~ground ~config ~exits
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn "patchbay_walk_host: recover raised: %s"
+        (Printexc.to_string exn)
+
+let prune ~(config : Workspace.config) ~retention_days =
+  match
+    Patch_walk_answer_prune.prune
+      ~masc_dir:(Workspace.masc_dir config)
+      ~now:(Time_compat.now ()) ~retention_days
+  with
+  | Error error ->
+      Log.Keeper.warn "patchbay_walk_host: answers not pruned: %s"
+        (Patch_walk_store_error.to_string error)
+  | Ok { removed; unread } -> (
+      List.iter
+        (fun (hex, error) ->
+          report ~hex (Error (Patch_walk_store_error.to_string error)))
+        unread;
+      match removed with
+      | [] -> ()
+      | _ :: _ ->
+          Log.Keeper.info
+            "patchbay_walk_host: removed the answers of %d walk(s) past %d \
+             day(s)"
+            (List.length removed) retention_days)

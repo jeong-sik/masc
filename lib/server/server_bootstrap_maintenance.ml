@@ -533,6 +533,10 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
            ; "check_run_sweep", (fun () -> Keeper_check_run_service.sweep service)
            ]))
     (Keeper_check_run_service.global ());
+  (* A patch walk the previous server was running runs again, unless its
+     answer was stored; a result it had not sent is sent. The run bases it
+     left are gone by now ([sweep_patch_walks]). *)
+  Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_walks ~config);
   (* A Task move or a webhook delivery the previous server committed and did
      not route is routed here. *)
   Patchbay_runtime.recover_sources ~config;
@@ -1034,7 +1038,19 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
             with
             | Eio.Cancel.Cancelled _ as e -> raise e
             | exn ->
-              Log.Server.error "daily task gc failed: %s" (Printexc.to_string exn))
+              Log.Server.error "daily task gc failed: %s" (Printexc.to_string exn));
+           (* Its own try: a walk prune failure must not stop the next day's
+              task archival, nor the other way round. *)
+           (try
+              Patchbay_walk_host.prune
+                ~config:(Mcp_server.workspace_config state)
+                ~retention_days:
+                  (Env_config_keeper.KeeperPatchWalks.answer_retention_days ())
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn ->
+              Log.Server.error "patch walk answer prune failed: %s"
+                (Printexc.to_string exn))
          end;
          (* Dual-write consistency audit of the chat event
             journal against keeper_chat_store. Runs hourly — far more often

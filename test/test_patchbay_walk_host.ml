@@ -35,7 +35,7 @@ let create_task config title =
   | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
 
 (* Two walks of one host, a Gate that is always open, and [cables]. *)
-let patch_text cables =
+let patch_text ?(second = "Read the answer.") cables =
   let cable (id, from, to_, wake) =
     Printf.sprintf
       "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = %S\nwhen = \"any\"\n\
@@ -47,8 +47,8 @@ let patch_text cables =
    [[utilities]]\nid = \"door\"\nkind = \"gate\"\ngate = \"true\"\n\n\
    [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"masc_web_search\"]\n\
    instructions = \"Answer.\"\n\n\
-   [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n\
-   instructions = \"Read the answer.\"\n\n"
+   [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n"
+  ^ Printf.sprintf "instructions = %S\n\n" second
   ^ String.concat "" (List.map cable cables)
 
 let patch_id = "walks"
@@ -283,6 +283,9 @@ let test_one_event_runs_one_walk () =
   | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
       Alcotest.fail "an event that points at nothing is not delivered"
 
+(* No receipt is left by a stopped server here: nothing asks for a run. *)
+let nothing_left () = Alcotest.fail "no receipt waits to be taken up"
+
 (* A walk that ends while the patches cannot be read keeps its result for the
    next tick. A cable that could not deliver waits and is sent again alone,
    with the same event. Once the patch is edited a waiting cable gets
@@ -333,7 +336,7 @@ let test_only_waiting_cables_are_sent_again () =
   check_statuses "the cables are not known yet" ("claimed", [])
     (receipt ~config ~walk ~event_id:"ev-1");
   wired := Ok first;
-  Host.publish_owed ~config ~exits;
+  Host.publish_owed ~ground:nothing_left ~config ~exits;
   Alcotest.(check int) "the walk ran once" 1 (List.length !given);
   check_statuses "two cables wait"
     ("settled", [ ("a", "accepted"); ("b", "pending"); ("c", "pending") ])
@@ -342,13 +345,13 @@ let test_only_waiting_cables_are_sent_again () =
      function
      | "b" -> Laws.Send_accepted
      | _ -> Laws.Send_retry_later);
-  Host.publish_owed ~config ~exits;
+  Host.publish_owed ~ground:nothing_left ~config ~exits;
   check_statuses "one more cable got it"
     ("settled", [ ("a", "accepted"); ("b", "accepted"); ("c", "pending") ])
     (receipt ~config ~walk ~event_id:"ev-1");
   wired := Ok without_c;
   answer := Fun.const Laws.Send_accepted;
-  Host.publish_owed ~config ~exits;
+  Host.publish_owed ~ground:nothing_left ~config ~exits;
   let ended = receipt ~config ~walk ~event_id:"ev-1" in
   check_statuses "an edited patch ends the waiting cable"
     ( "emitted"
@@ -361,8 +364,128 @@ let test_only_waiting_cables_are_sent_again () =
     ; ([ "b"; "c" ], Some "ship it", event_id)
     ]
     (List.rev !sent);
-  Host.publish_owed ~config ~exits;
+  Host.publish_owed ~ground:nothing_left ~config ~exits;
   Alcotest.(check int) "a closed receipt sends nothing" 2 (List.length !sent)
+
+(* What a stopped server leaves: its claim names a process that is gone. *)
+let left_by_a_stopped_server ~config (r : R.t) =
+  let module I = Patch_walk_incarnation in
+  let path =
+    R.path_of_hex ~masc_dir:(Workspace.masc_dir config) (K.hex r.key)
+  in
+  let gone =
+    let zeros = String.make 32 '0' in
+    if String.equal zeros (I.to_string (I.this_process ())) then
+      String.make 32 '1'
+    else zeros
+  in
+  let stage =
+    `Assoc [ ("state", `String "claimed"); ("incarnation", `String gone) ]
+  in
+  match Yojson.Safe.from_string (Fs_compat.load_file path) with
+  | `Assoc fields ->
+      let fields =
+        List.map
+          (fun (name, value) ->
+            if String.equal name "stage" then (name, stage) else (name, value))
+          fields
+      in
+      Out_channel.with_open_bin path (fun out ->
+          output_string out (Yojson.Safe.to_string (`Assoc fields)))
+  | _ -> Alcotest.fail "a receipt is an object"
+
+(* A start takes up the three walks a stopped server left: one whose answer
+   was stored settles with it, one with no answer runs again with the text
+   its receipt keeps, and one whose walk the patch now declares otherwise
+   ends failed without a run. While the patches do not read, nothing is
+   taken. *)
+let test_a_start_takes_up_left_walks () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let cables =
+    [ ("tell", "walk:lookup.out.answered", "keeper:watcher.in.inbox", "now")
+    ; ("second-sorry", "walk:second.out.failed", "keeper:alpha.in.inbox", "now")
+    ]
+  in
+  let taken = read_patch (patch_text cables) in
+  let now = read_patch (patch_text ~second:"Read it twice." cables) in
+  let wired = ref (Ok taken) in
+  let sent = ref [] in
+  let exits =
+    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
+    ; send =
+        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
+          sent := (cable_ids, outcome) :: !sent;
+          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
+    }
+  in
+  let lookup = walk_named taken "lookup" and second = walk_named taken "second" in
+  let task_id = create_task config "Ship the importer" in
+  let stopped () =
+    Ok
+      { Host.fork = (fun (_ : unit -> unit) -> ())
+      ; run =
+          (fun ~patch_id:_ _ ~event:_ ~record_tool_call:_ ->
+            Alcotest.fail "a stopped server runs nothing")
+      }
+  in
+  let left =
+    List.map
+      (fun (walk, event_id) ->
+        let (_ : string) =
+          delivered_row
+            (dispatch ~ground:stopped ~config ~exits ~walk
+               (task_event ~event_id ~task_id))
+        in
+        let r = receipt ~config ~walk ~event_id in
+        left_by_a_stopped_server ~config r;
+        (walk, event_id))
+      [ (lookup, "ev-stored"); (lookup, "ev-left"); (second, "ev-changed") ]
+  in
+  let stored = receipt ~config ~walk:lookup ~event_id:"ev-stored" in
+  (match
+     Patch_walk_answer_store.write
+       ~masc_dir:(Workspace.masc_dir config)
+       ~key:stored.key
+       ~input_rev:(R.input_rev stored.claim.input)
+       ~policy:stored.claim.policy ~body:"kept from before"
+   with
+  | Ok (_ : Patch_walk_answer_store.answer_ref) -> ()
+  | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error));
+  let given = ref [] in
+  let ground = ground ~given (Laws.Answered "ship it") in
+  wired := Error "a patch file is not read";
+  Host.recover ~ground ~config ~exits;
+  List.iter
+    (fun (walk, event_id) ->
+      check_statuses ("not taken while the patches do not read: " ^ event_id)
+        ("claimed", []) (receipt ~config ~walk ~event_id))
+    left;
+  wired := Ok now;
+  Host.publish_owed ~ground ~config ~exits;
+  (match !given with
+  | [ event ] ->
+      Alcotest.(check bool)
+        "the walk runs again with its text" true
+        (contains ~part:"Ship the importer" event)
+  | [] | _ :: _ :: _ -> Alcotest.fail "one walk ran again");
+  check_statuses "the stored answer settles" ("emitted", [ ("tell", "accepted") ])
+    (receipt ~config ~walk:lookup ~event_id:"ev-stored");
+  check_statuses "the run answers" ("emitted", [ ("tell", "accepted") ])
+    (receipt ~config ~walk:lookup ~event_id:"ev-left");
+  check_statuses "a walk declared otherwise fails"
+    ("emitted", [ ("second-sorry", "accepted") ])
+    (receipt ~config ~walk:second ~event_id:"ev-changed");
+  Alcotest.(check (list (pair (list string) (option string))))
+    "each result went out once"
+    [ ([ "second-sorry" ], None)
+    ; ([ "tell" ], Some "kept from before")
+    ; ([ "tell" ], Some "ship it")
+    ]
+    (List.sort compare !sent);
+  Host.recover ~ground ~config ~exits;
+  Host.publish_owed ~ground ~config ~exits;
+  Alcotest.(check int) "a second start runs nothing" 1 (List.length !given);
+  Alcotest.(check int) "a second start sends nothing" 3 (List.length !sent)
 
 let () =
   Alcotest.run "Patchbay_walk_host"
@@ -371,5 +494,9 @@ let () =
             test_one_event_runs_one_walk
         ; Alcotest.test_case "only waiting cables are sent again" `Quick
             test_only_waiting_cables_are_sent_again
+        ] )
+    ; ( "restart"
+      , [ Alcotest.test_case "a start takes up left walks" `Quick
+            test_a_start_takes_up_left_walks
         ] )
     ]

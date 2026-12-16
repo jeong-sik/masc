@@ -162,9 +162,11 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판(digest revision).
   - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
   - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.
-- 답 본문은 walk 답 저장소에 먼저 쓰고, 그 ref 로 `Settled` 를 적는다. `out.answered` 는 그 ref 를 싣는다. ref 는 `walk_result` 포인터이고 `id` 는 영수증 id, `revision_digest` 는 답 파일의 digest 다. `out.blocked` 와 `out.failed` 는 까닭 코드만 싣고 포인터는 싣지 않는다. 저장소는 워크스페이스의 walk 폴더이고, 보관 일수는 TOML 에 둔다.
+- 답 본문은 walk 답 저장소에 먼저 쓰고, 그 ref 로 `Settled` 를 적는다. `out.answered` 는 그 ref 를 싣는다. ref 는 `walk_result` 포인터이고 `id` 는 영수증 id, `revision_digest` 는 답 파일의 digest 다. `out.blocked` 와 `out.failed` 는 까닭 코드만 싣고 포인터는 싣지 않는다. 저장소는 워크스페이스의 walk 폴더이고, 보관 일수는 TOML(`[patch_walks] answer_retention_days`)에 둔다. 서버가 하루에 한 번 지난 답 폴더를 지운다. 도구 호출 기록도 그 폴더에 있어 같이 지워진다. 영수증은 지우지 않는다.
 - 서버가 다시 켜지면 영수증 키와 입력·정책 판본이 일치하는 저장 결과부터 확인한다.
   - `Claimed` 단계에서 저장을 마친 결과가 있으면 그 결과로 `Settled` 를 복구한다. 검토가 필요한데 초안만 저장됐다면 결과가 미완성이다. 완성된 결과가 없는 경우에만 다시 실행할 수 있다.
+  - 다시 돌릴 때는 패치가 그 walk 를 가져갈 때와 같게 선언해야 한다(선언 해시, 도구, 기억판이 영수증과 같다). 패치가 꺼졌거나, 지워졌거나, 운영자 권한을 잃었거나, 선언이 바뀌었으면 모델을 부르지 않고 `out.failed`(`walk_error`)로 끝낸다. 바뀐 선언으로 돈 답이 옛 영수증의 답으로 나가지 않게 하려는 것이다.
+  - 패치를 못 읽거나 서버 스위치가 아직 없으면 그 영수증은 가져가지 않고 다음 유지보수 틱에 다시 본다.
   - `Settled` 인데 `Emitted` 가 아니면 저장된 결과와 같은 출력 사건 ID 로 전달을 다시 시도한다. walk 나 검토를 다시 실행하지 않는다.
 - 출력 사건 ID 는 영수증 키에서 정한다. `Settled` 에 수신처 목록과 배선 판본을 함께 남긴다. 수신처는 같은 ID 의 수락과 처리 항목을 함께 저장한다. 전송을 다시 시도해도 처리 항목은 수신처마다 최대 한 건이다.
 - 출력 사건은 이 walk 를 선언한 패치의 케이블로만 나간다. walk 이름은 패치 안에서만 통하고, 다른 패치가 같은 이름의 walk 를 선언할 수 있기 때문이다. 보통 라우팅(`Patchbay_engine.step_trigger`)은 walk 가 낸 사건을 어느 케이블로도 보내지 않는다. 호스트는 영수증에서 아직 기다리는 수신처 케이블을 모아 `Patchbay_engine.step_walk_end` 로 한 걸음에 보낸다. 케이블 여럿이 같은 Keeper 에 닿으면 보통 사건처럼 한 줄로 합치고, 가장 급한 때를 쓴다. 케이블마다 따로 보내면 먼저 닿은 케이블의 때로 굳는다.

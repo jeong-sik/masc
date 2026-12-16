@@ -105,8 +105,8 @@ type refusal_cause =
           source is read-only. Nothing was written. *)
   | Write_outcome_unknown
       (** The write began and its result is not known: the file may hold the
-          old text, the new text, or neither. This is the only refusal after
-          which the file can have changed. *)
+          old text or the new text. This is the only refusal after which the
+          file can have changed. *)
 
 type error =
   | Not_installed

@@ -16,7 +16,9 @@ let default_source_id = Update.default_source_id
 
 (* The editor's own error variant, grouped by what a Keeper should do next.
    [Revision_conflict] and [Reference_not_current] mean the text the Keeper
-   read is gone: re-read, redo the edit, do not retry the same arguments. *)
+   read is gone: redo the edit on the text the refusal returns, and do not
+   retry the same arguments. A refusal that returns no text means the file is
+   off the published catalog, where reading again does not help. *)
 let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
   function
   | Server_skill_editor.Revision_conflict _

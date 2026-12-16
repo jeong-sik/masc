@@ -105,8 +105,8 @@
 #                   (default <repo>/_build/default/bin)
 #   --base-path     workspace whose runtime.toml the new build must accept, and
 #                   whose browser Add-on is declared
-#                   (default: the one masc would use -- MASC_BASE_PATH, a current
-#                   directory holding .masc/config, then the recorded default)
+#                   (default: the one masc would use -- a current directory
+#                   holding .masc/config, then the recorded default)
 #   --no-browser-addon do not build or install the browser Add-on programs, and
 #                   leave the workspace's browser Add-on package and declaration
 #                   as they are. Without the Add-on no browser route works.

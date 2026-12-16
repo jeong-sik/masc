@@ -18,7 +18,7 @@
 #   3  binary did not reach `MASC MCP Server listening` within timeout
 #   4  README references a subcommand that --help does not list
 #   5  argument / setup error
-#   6  argv parsing depends on MASC_BASE_PATH
+#   6  --help resolved a workspace before parsing argv
 
 set -euo pipefail
 
@@ -44,20 +44,19 @@ trap 'rm -rf "$tmp"; [ -n "${PID:-}" ] && kill "$PID" 2>/dev/null || true' EXIT
 mkdir -p "$tmp/.masc/config"
 cp config/runtime.toml "$tmp/.masc/config/runtime.toml"
 
-# --- --base-path must stand on its own ---------------------------------------
+# --- --help must not need a workspace -----------------------------------------
 # Cmdliner builds every term before it reads argv, so a term default that
-# resolves the workspace root runs on every invocation — --help included — and
-# answers from the environment no matter what --base-path carries. masc#27347:
-# the binary logged the environment's base path for a command that had chosen
-# the flag's, and with MASC_BASE_PATH unset it exited 1 before the flag was
-# ever parsed. Both entry points now accept --base-path as an option and reach
-# for the environment only when it is absent.
+# resolves the workspace root runs on every invocation — --help included.
+# masc#27347: the binary logged another base path than the one a command had
+# chosen with the flag, and with no workspace to find it exited 1 before the
+# flag was ever parsed. Both entry points now accept --base-path as an option
+# and look for a workspace only when it is absent.
 argv_help="$tmp/argv-help.txt"
 argv_status=0
-env -u MASC_BASE_PATH MASC_OTEL_ENABLED=0 TERM=dumb \
+MASC_OTEL_ENABLED=0 TERM=dumb \
   "$BINARY" --help=plain >"$argv_help" 2>&1 || argv_status=$?
 if [ "$argv_status" -ne 0 ]; then
-  echo "smoke: --help exited $argv_status with MASC_BASE_PATH unset" >&2
+  echo "smoke: --help exited $argv_status" >&2
   tail -5 "$argv_help" >&2
   exit "$EXIT_ARGV"
 fi
@@ -66,12 +65,11 @@ if grep -q 'MASC base:' "$argv_help"; then
   grep 'MASC base:' "$argv_help" >&2
   exit "$EXIT_ARGV"
 fi
-echo "smoke: --base-path independent of MASC_BASE_PATH OK"
+echo "smoke: --help needs no workspace OK"
 
 log="$tmp/boot.log"
 echo "smoke: booting $BINARY on :$PORT under $tmp"
 # Release smoke validates boot/listening and README drift; CI has no OTLP collector.
-MASC_BASE_PATH="$tmp" \
 MASC_OTEL_ENABLED=0 \
   "$BINARY" --base-path "$tmp" --port "$PORT" >"$log" 2>&1 &
 PID=$!
@@ -135,7 +133,6 @@ esac
 
 # --- README ↔ CLI subcommand drift -------------------------------------------
 help_txt="$tmp/help.txt"
-MASC_BASE_PATH="$tmp" \
 MASC_OTEL_ENABLED=0 \
 TERM=dumb \
   "$BINARY" --help=plain >"$help_txt" 2>/dev/null || true

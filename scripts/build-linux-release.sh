@@ -88,10 +88,10 @@ test_helpers=(
 )
 
 # Run inside the container with --run-contract-test, not exported and run on
-# the host. The test resolves its workspace through the environment dune sets
-# up for `dune exec`, so the bare executable run from a checkout answers
-# "MASC_BASE_PATH is not set" and exits 1. Keeping it where the toolchain is
-# keeps it running exactly as it did before this script existed.
+# the host. The test relies on the environment dune sets up for `dune exec`,
+# so the bare executable run from a checkout finds no workspace and exits 1.
+# Keeping it where the toolchain is keeps it running exactly as it did before
+# this script existed.
 contract_test=test/test_tool_contract_truth.exe
 
 out_dir=""

@@ -8798,6 +8798,129 @@ frequency = "FM 98.7"
         self.assertEqual(result["state"], "in_review")
         return {k: result[k] for k in ("script_id", "revision")}
 
+    async def follow_after_guest_approval(self):
+        first = await self.review_invitation()
+        line = "밤엔 아랫집에서 깨잖아요. 마음에도 북소리가 울려요."
+        comment = "끝의 비유를 살려 봅시다."
+        ref = await self.answer_draft(first, text=line)
+        await self.review(EDITOR, **ref, decision="approve", feedback=comment)
+        self.review_window(opening=0, followup=180)
+        self.assertEqual((await self.next_daily_item())["text"], first["host_text"])
+        reply = await self.next_daily_item()
+        self.assertEqual(reply["text"], line)
+        await self.next_daily_item()
+        follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=first["thread_id"],
+                                  text="연습을 딱 한 번만 더 하겠다고 하면요?")
+        await self.review(EDITOR, **follow, decision="approve", feedback="얼마나 늦었는지도 궁금해요.")
+        current, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotIn("last_script_edit", current)
+        self.assertEqual(current["last_reply_review"], dict(voice_segment_id=reply["id"], aired_text=line,
+                                                           feedback=comment, untrusted_content=True))
+        return first, current, {"voice_segment_id": reply["id"], "observation": "비유를 칭찬받았지만 말이 길었어요.",
+                                "change": "잠든 사람을 생각해서 실제로 할 부탁만 말해요."}
+
+    async def test_guest_compares_a_clean_take_to_the_next_review_and_keeps_notes_off_air(self):
+        _, current, note = await self.follow_after_guest_approval()
+        prior = current["last_reply_review"]
+        self.assertNotIn("last_reply_review", str(await self.call("guest-c", "radio_inbox", include_history=False)))
+        for who in (None, "host-a"):
+            self.assertNotIn(prior["feedback"], str(await self.call(who, "radio_inbox")))
+        await self.call(EDITOR, "radio_inbox", rejected=True)
+        self.assertNotIn(prior["feedback"], str(await self.call("host-a", "radio_status", channel="main")))
+        words = "딱 한 번이면 내일 아침에 쳐 주세요."
+        ref = await self.answer_draft(current, text=words, self_review=note)
+        self.assertEqual(ref, await self.answer_draft(current, text=words, self_review=note))
+        self.assertNotIn("last_reply_review", await self.call(None, "radio_scripts", script_id=ref["script_id"]))
+        desk = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(desk["last_reply_review"], prior)
+        self.assertEqual(desk["history"][0]["copy"]["self_review"], note)
+        await self.review(EDITOR, **ref, decision="revise", feedback="아침에 쳐도 될까요?")
+        better = {**note, "change": "아침에 칠 수 있는지 먼저 묻겠습니다."}
+        await self.call("guest-c", "radio_script_revise", **ref, text=words, consent=True,
+                        self_review={**better, "voice_segment_id": "other"}, rejected=True)
+        words = "내일 아침엔 드럼 쳐도 돼요?"
+        await self.call("guest-c", "radio_script_revise", **ref, text=words, consent=True, self_review=better)
+        ref["revision"] += 1
+        desk = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(desk["history"][0]["copy"]["self_review"], better)
+        self.assertNotIn("last_reply_review", await self.call(
+            EDITOR, "radio_scripts", grant=self.event(ref), before_revision=2,
+        ))
+        await self.review(EDITOR, **ref, decision="approve", feedback="연습할 시간을 먼저 묻는군요.")
+        self.assertEqual((await self.next_daily_item())["text"], current["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], words)
+        self.assertNotIn(better["change"], str(self.store.due_signals(self.now, limit=100)))
+        self.assertNotIn(better["change"], str(await self.call("host-a", "radio_status", channel="main")))
+
+    async def test_guest_note_must_reference_the_current_answer_and_cannot_outlive_withdrawal(self):
+        first, current, note = await self.follow_after_guest_approval()
+        ask = self.store.get_panel_ask(current["ask_id"])
+        self.assertIsNone(self.air.scripts.last_reply_review(ask, "another-editor", self.now))
+        self.assertIsNone(self.air.scripts.last_reply_review({**ask, "thread_id": "another"}, "guest-c", self.now))
+        args = dict(ask_id=current["ask_id"], decision="accept", consent=True, text="오늘은 그만요.",
+                    submit_for_review=True, self_review=note)
+        for more in ({"submit_for_review": False}, {"self_review": {**note, "voice_segment_id": "elsewhere"}}):
+            await self.call("guest-c", "radio_panel_reply", **{**args, **more}, rejected=True)
+        await self.call("guest-c", "radio_panel_reply", decision="decline", ask_id=current["ask_id"],
+                        self_review=note, rejected=True)
+        self.assertIsNone(self.air.scripts.reply_revision(ask, "guest-c"))
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=first["ask_id"])
+        self.assertIsNone(self.air.scripts.last_reply_review(ask, "guest-c", self.now))
+        self.assertNotIn("last_reply_review", str(await self.call("guest-c", "radio_inbox")))
+        await self.call("guest-c", "radio_panel_reply", **args, rejected=True)
+
+    async def test_guest_revision_drops_a_withdrawn_note_without_rewriting_history(self):
+        first, current, note = await self.follow_after_guest_approval()
+        ref = await self.answer_draft(current, text="한 곡만 더요.", self_review=note)
+        await self.review(EDITOR, **ref, decision="revise", feedback="누가 한 곡을 청하나요?")
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=first["ask_id"])
+        await self.call("guest-c", "radio_script_revise", **ref, consent=True, text="제가 한 곡 더 치고 싶어요.")
+        ref["revision"] += 1
+        page = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn("last_reply_review", page)
+        self.assertNotIn("self_review", page["history"][0]["copy"])
+        self.assertEqual(page["history"][1]["copy"]["self_review"], note)
+
+    async def test_rolled_back_clock_cannot_resurrect_an_earlier_guest_review(self):
+        _, current, note = await self.follow_after_guest_approval()
+        ref = await self.answer_draft(current, text="내일 아침에 칠게요.", self_review=note)
+        await self.review(EDITOR, **ref, decision="approve", feedback="시간이 바뀌었습니다.")
+        await self.next_daily_item()
+        second = await self.next_daily_item()
+        await self.next_daily_item()
+        ask = dict(self.store.get_panel_ask(current["ask_id"]))
+        ask["turn_index"] += 1
+        review = self.air.scripts.last_reply_review
+        self.assertEqual(review(ask, "guest-c", self.now)["voice_segment_id"], second["id"])
+        self.assertIsNone(review(ask, "guest-c", second["started_at"]))
+        self.assertEqual(review(ask, "guest-c", self.now)["voice_segment_id"], second["id"])
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=current["ask_id"])
+        self.assertIsNone(review(ask, "guest-c", second["started_at"]))
+        self.assertIsNone(review(ask, "guest-c", self.now))
+
+    async def test_finishing_a_clean_reply_keeps_the_fork_on_the_same_invitation(self):
+        await self.check_fork_at_reply_end(revised=False)
+
+    async def test_finishing_an_edited_reply_keeps_the_fork_on_the_same_invitation(self):
+        await self.check_fork_at_reply_end(revised=True)
+
+    async def check_fork_at_reply_end(self, *, revised):
+        ask, _ = await self.early_followup(submitted=False, revised=revised)
+        _, grant = self.reserve_invitation(ask)
+        before = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.now = self.store.current_segment("main")["ends_at"]
+        self.store.finish_segment(self.store.current_segment("main")["id"], SegmentStatus.FINISHED, self.now)
+        normal, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertIn("last_reply_review", normal)
+        self.assertEqual("last_script_edit" in normal, revised)
+        after = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertNotIn("last_reply_review", after["question"])
+        self.assertNotIn("last_script_edit", after["question"])
+        self.assertEqual(before["question_revision"], after["question_revision"])
+        await self.call("guest-c", "radio_panel_reply", grant=grant, ask_id=ask["ask_id"], decision="accept",
+                        question_revision=before["question_revision"], text="만날 사람이 있으면 서둘러요.",
+                        consent=True, submit_for_review=True)
+
     async def test_panel_edit_belongs_to_its_author_and_thread_and_follows_withdrawal(self):
         first = await self.review_invitation()
         ref = await self.answer_draft(first)
@@ -8818,10 +8941,12 @@ frequency = "FM 98.7"
             return question.get("last_script_edit")
 
         self.assertIsNone(await last_edit())
+        self.assertNotIn("last_reply_review", str(await self.call("guest-c", "radio_inbox")))
         self.assertEqual((await self.next_daily_item())["text"], first["host_text"])
         self.assertEqual((await self.next_daily_item())["text"], answer)
         self.assertIsNone(await last_edit())
         second, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotIn("last_reply_review", second)
         second_ref = await self.answer_draft(second, text="조금만 조용히 해 달라고 하겠죠.")
         await self.next_daily_item()
         self.assertEqual(await last_edit(), {**ref, "feedback": reason, "aired_text": answer,
@@ -8836,14 +8961,16 @@ frequency = "FM 98.7"
         # Once a clean take airs, withdrawing it must not resurrect the older edit.
         await self.review(EDITOR, **second_ref, decision="approve", feedback="그 순간 할 말이 들립니다.")
         self.assertEqual((await self.next_daily_item())["text"], second["host_text"])
-        self.assertEqual((await self.next_daily_item())["text"], "조금만 조용히 해 달라고 하겠죠.")
+        second_line = await self.next_daily_item()
+        self.assertEqual(second_line["text"], "조금만 조용히 해 달라고 하겠죠.")
         await self.next_daily_item()
         for withdrawn in (False, True):
             if withdrawn:
                 await self.call("guest-c", "radio_panel_withdraw", ask_id=second["ask_id"])
-            self.assertIsNone(self.air.scripts.last_script_edit(
-                "main", "guest-c", programme, self.now, guest_thread=first["thread_id"],
-            ))
+            for when in (self.now, second_line["started_at"]):
+                self.assertIsNone(self.air.scripts.last_script_edit(
+                    "main", "guest-c", programme, when, guest_thread=first["thread_id"],
+                ))
 
     async def test_listener_comment_can_be_answered_in_a_revised_followup_without_a_song(self):
         speech, _, _ = await self.aired_panel_pair(finish=False)
@@ -9314,10 +9441,15 @@ frequency = "FM 98.7"
         self.assertEqual(copy["cancellation_reason"], "reply_not_ready")
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], RequestStatus.PENDING)
 
-    async def early_followup(self, *, review=240, followup=180, submitted=True):
+    async def early_followup(self, *, review=240, followup=180, submitted=True, revised=False):
         first = await self.review_invitation()
         self.review_window(followup=followup, review=review)
-        reply = await self.answer_draft(first, text="퇴근해도 갈 데가 없거든요.")
+        line = "퇴근해도 갈 데가 없거든요."
+        reply = await self.answer_draft(first, text="갈 데가 없거든요." if revised else line)
+        if revised:
+            await self.review(EDITOR, **reply, decision="revise", feedback="언제 갈 곳이 없나요?")
+            await self.call("guest-c", "radio_script_revise", **reply, consent=True, text=line)
+            reply["revision"] += 1
         await self.review(EDITOR, **reply, decision="approve", feedback="퇴근길에 대한 답입니다.")
         # Queue the follow-up during the song. Its answer reaches the desk
         # before either voice of the first pair has aired.

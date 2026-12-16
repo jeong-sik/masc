@@ -146,7 +146,8 @@ then checks for immediate work. If only a `Coalesce` input remains, the
 check leaves it for a later turn. When the schedule stays pending, the loop
 waits and the entry rotates for another opportunity.
 [Checkpoint tests](../../test/test_keeper_connector_attention_batch.ml)
-exercise both input orders and same-ID reinsertion. The
+exercise both input orders and a priority change back to the original
+value. The admitted generation changes on both edits. The
 [Board integration test](../../test/test_keeper_board_turn_ack.ml) exercises
 a Board-only request, a completed mixed turn and cancellation while the
 loopback provider holds its request.

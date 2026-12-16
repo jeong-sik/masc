@@ -259,15 +259,19 @@ let test_only_scheduled_writes_publish_schedule_notice () =
         List.iter (fun key -> ignore (Dashboard_cache.get_or_compute key ~ttl:60.0
           (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "old schedule list")))) keys;
         let result = write () in
+        check bool "both owner cache entries retire synchronously" true
+          (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) keys);
         check bool label true (Eio.Stream.take delivered);
         result
       in
+      let alias = Common.masc_dir_from_base_path ~base_path in
       expect_notice "scheduled stimulus retires both lists before the workspace notice"
-        (fun () -> Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name stimulus);
-      expect_notice "scheduled turn start retires both lists before the workspace notice"
-        (fun () -> Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name stimulus);
+        (fun () -> Keeper_reaction_ledger.record_event_queue_stimulus ~base_path:alias ~keeper_name stimulus);
+      expect_notice "a scheduled turn started through an alias retires both owner lists"
+        (fun () -> Keeper_reaction_ledger.record_event_queue_turn_started
+            ~base_path:alias ~keeper_name stimulus);
       expect_notice "scheduled turn finish retires both lists before the workspace notice"
-        (fun () -> Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
+        (fun () -> Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path:alias ~keeper_name
           ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed stimulus);
       let target_keeper = "schedule-transfer-target" in
       let selection = pending_selection ~keeper_name stimulus in

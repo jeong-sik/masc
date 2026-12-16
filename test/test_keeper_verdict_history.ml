@@ -310,6 +310,9 @@ let two_returns kind order () =
       sent
     in
     let out1 = move keeper_name other "there" in
+    if kind = `Schedule && order = `Immediate then
+      Alcotest.(check bool) "ordinary input cannot impersonate a return" true
+        (Result.is_error (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name original));
     let back1 = move other keeper_name "back" in
     let first = one keeper_name in
     let urgency = if first.source.urgency = Q.Low then Q.Immediate else Q.Low in

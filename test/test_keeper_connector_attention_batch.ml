@@ -650,9 +650,14 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
     let admitted, withdrawn = validate captured |> require in
     check int "absent cancelled source is no longer admitted" 0 (Batch.count admitted);
     check int "absent cancelled source is explicitly withdrawn" 1 (List.length withdrawn);
-    (* Even byte-identical reinsertion has a new durable incarnation. It must
-       not inherit the old turn's exclusion or completion authority. *)
-    enqueue_exn ~base_path keeper_name original;
+    check bool "an ordinary enqueue cannot reopen a cancellation" true
+      (Result.is_error
+         (Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name original));
+    (* A snapshot written by an earlier producer can contain this
+       replacement. The captured turn still has no authority over it. *)
+    Keeper_event_queue_persistence.For_testing.checkpoint_with_sync
+      ~base_path ~keeper_name ~sync:Fs_compat.sync_file_and_parent_strict
+      (`Add original) |> require;
     let reinserted = Keeper_registry_event_queue.pending_selections_result
       ~base_path keeper_name |> require in
     check int "reinserted occurrence is pending once" 1 (List.length reinserted);
@@ -803,7 +808,16 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
       (match admission with
        | `Retained -> ()
        | `Withdrawn -> withdrawn ()
-       | `Reinserted -> withdrawn (); enqueue_exn ~base_path keeper_name schedule);
+       | `Reprioritized ->
+         let change urgency =
+           let selection = Queue.pending_selections_result ~base_path keeper_name |> require
+             |> List.find (fun (s : Keeper_event_queue_state.pending_selection) ->
+               String.equal s.source.post_id schedule.post_id) in
+           ignore (Queue.reprioritize_pending_result ~base_path keeper_name
+                     ~selection ~urgency |> require : int64)
+         in
+         change Q.Low;
+         change schedule.urgency);
       (* A later ready source is already queued without a second wake hint. *)
       let follow =
         if immediate then scheduled_wake_stimulus ~occurrence:2 ~arrived_at:4.
@@ -824,7 +838,7 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
           ~base_path ~keeper_name ~record_failure ~complete (Batch.selections admitted) in
       check (list string) "only attention can be acknowledged" [attention.post_id] !visits;
       check bool "replacement is never mistaken for a withdrawal"
-        (admission = `Reinserted) (not (List.is_empty !failures));
+        (admission = `Reprioritized) (not (List.is_empty !failures));
       let released = Loop.batch_settled settled in
       check bool "only confirmed withdrawal releases the remaining batch"
         (admission = `Withdrawn) released;
@@ -849,7 +863,7 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
         match admission with
         | `Withdrawn -> [follow.post_id, 0]
         | `Retained -> [follow.post_id, 0; schedule.post_id, 1]
-        | `Reinserted -> [schedule.post_id, 0; follow.post_id, 0]
+        | `Reprioritized -> [schedule.post_id, 0; follow.post_id, 0]
       in
       check (list (pair string int)) "only the original pending entry can rotate"
         expected remaining;
@@ -858,7 +872,7 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
           (ids (Batch.stimuli (intake ()).source_batch)))
   in
   List.iter (fun order ->
-    List.iter (run order) [`Withdrawn; `Retained; `Reinserted];
+    List.iter (run order) [`Withdrawn; `Retained; `Reprioritized];
     run ~immediate:false order `Withdrawn) [true; false]
 ;;
 

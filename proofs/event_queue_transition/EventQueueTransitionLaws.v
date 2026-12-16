@@ -1251,6 +1251,46 @@ End VerdictArchive.
 Module Generation.
 Inductive choice := Keep | Replace | Conflict.
 
+(** Ordinary insertion has no receiving transfer binding. Check the
+    owner's pending, outbox and projected rows before opening the
+    archive. An unreadable file is not evidence of absence. *)
+Section Intake.
+Context {W E : Type} (archive : unit -> Handoff.outcome (option W) E).
+
+Definition ordinary (occupied : bool) : Handoff.outcome bool E :=
+  if occupied then Handoff.Stored false else
+    match archive tt with
+    | Handoff.Stored None => Handoff.Stored true
+    | Handoff.Stored (Some _) => Handoff.Stored false
+    | Handoff.Failed reason => Handoff.Failed reason
+    end.
+
+Theorem fresh_iff occupied :
+  ordinary occupied = Handoff.Stored true <->
+    occupied = false /\ archive tt = Handoff.Stored None.
+Proof.
+  unfold ordinary. destruct occupied, (archive tt) as [[w|]|e]; intuition discriminate.
+Qed.
+
+Theorem occupied_or_archived occupied :
+  ordinary occupied = Handoff.Stored false <->
+    occupied = true \/ exists w, archive tt = Handoff.Stored (Some w).
+Proof.
+  unfold ordinary. destruct occupied; [intuition|].
+  destruct (archive tt) as [[w|]|e].
+  - split; auto. intro. right. now exists w.
+  - split; [discriminate|]. intros [H|[w H]]; discriminate.
+  - split; [discriminate|]. intros [H|[w H]]; discriminate.
+Qed.
+
+Theorem archive_failure occupied reason :
+  ordinary occupied = Handoff.Failed reason <->
+    occupied = false /\ archive tt = Handoff.Failed reason.
+Proof.
+  unfold ordinary. destruct occupied, (archive tt) as [[w|]|e]; intuition congruence.
+Qed.
+End Intake.
+
 Section Order.
 Context {A : Type} (before : A -> A -> bool).
 
@@ -1314,6 +1354,21 @@ Proof.
   intros L M Match.
   split; [apply (proj2 (order_independent _ _ f exact compatible M Match)) |
     apply (proj2 (order_independent _ _ f exact compatible (transitive _ _ _ L M) Match))].
+Qed.
+(** Even a valid transfer return must use the projection path.
+    With a previous receipt held only in the archive, an unbound
+    insertion cannot claim a new generation under the same post. *)
+Theorem return_only {W E} (archive : unit -> Handoff.outcome (option W) E)
+                     old recent f exact compatible w :
+  before old recent = true -> compatible tt = true ->
+  archive tt = Handoff.Stored (Some w) ->
+  ordinary archive false = Handoff.Stored false /\
+  select old recent true f exact compatible = Replace /\
+  select old recent false f exact compatible = Conflict.
+Proof.
+  intros Lt Match Stored. split.
+  - apply occupied_or_archived. right. now exists w.
+  - unfold select. now rewrite Lt, Match.
 Qed.
 End Order.
 End Generation.

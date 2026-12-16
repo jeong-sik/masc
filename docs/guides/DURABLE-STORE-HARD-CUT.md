@@ -247,10 +247,28 @@ or incompatible entries in both. Follow the first refusal's path.
 
 - A path ending in `occurrence-<digest>.json` points to a consumed wake.
   Check the file against that Keeper and occurrence. Preserve the ledger.
+  Queue reads and writes resolve the workspace path and its `.masc` alias
+  to one owner. An older writer could place a receipt under a second or
+  third `.masc` directory. Preflight reports those files even if there is
+  no canonical receipt. The queue holds that occurrence for repair.
+  With writers stopped, preserve both trees and compare the occurrence,
+  owner, source generation, transfer bindings and disposition with the
+  queue and ledger. Reconcile the evidence at the canonical path and
+  archive the misplaced copies outside the store before repeating the
+  check. A newer timestamp does not establish which disposition is valid.
 - A ledger directory is followed by the counts and first reason logged
   by the server. For example, an ACK row whose transition receipt holds
   a Board stimulus without `audience` (#47996) reports
   `first_reason=invalid_transition_receipt`.
+
+The same owner path governs regular reaction rows. If a nested
+`reaction-ledger/<generation>` directory exists, reads for that Keeper
+cannot establish delivery or absence. The reader reports the misplaced
+directory. Keep the old ledger and compare it with the canonical ledger
+and the owner's queue before recovery. A nested file that blocks lookup
+of a known Keeper also fails preflight. The resolver rejects inputs
+whose owner changes on a second resolution. A queue or WAL left under
+such an input needs separate inspection before restarting its writer.
 
 The ledger records which once-only wakes were delivered. While a refused
 ledger row is on disk, a wake the ledger does not show delivered is not

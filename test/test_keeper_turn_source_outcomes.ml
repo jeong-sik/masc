@@ -148,6 +148,29 @@ let cancelled_source () = with_source (fun config ->
   check string "operator cancellation remains distinct from turn completion" "cancelled"
     (receipts (project config ()) |> List.hd |> member "kind" |> to_string))
 
+let misplaced_ledger () = with_source (fun config ->
+  let selection = enqueue config in
+  start config 7 selection;
+  terminalize config selection;
+  let base_path = config.Workspace.base_path in
+  let original = Ledger.store_dir ~base_path ~keeper_name in
+  let alias = Common.masc_dir_from_base_path ~base_path in
+  let misplaced = Dated_jsonl.Store.reaction_ledger
+      (Dated_jsonl.Store.root_of_base_path ~base_path:alias)
+      ~keeper:keeper_name ~generation:(Filename.basename original) |> Dated_jsonl.Store.dir in
+  Fs_compat.mkdir_p (Filename.dirname misplaced);
+  Unix.rename original misplaced;
+  let unavailable = project config () in
+  let coverage = unavailable |> member "coverage" in
+  check int "zero rows inspected" 0 (coverage |> member "rows_inspected" |> to_int);
+  check int "no available receipt" 0 (List.length (receipts unavailable));
+  check string "misplaced evidence is unavailable" "unavailable"
+    (coverage |> member "state" |> to_string);
+  check bool "the read did not establish absence" true
+    (coverage |> member "storage_error" |> to_bool);
+  Unix.rename misplaced original;
+  check int "the original receipt is visible after repair" 1 (List.length (receipts (project config ()))))
+
 let storage_and_manifest_gaps () = with_source (fun config ->
   let selection = enqueue config in
   start config 7 selection;
@@ -281,6 +304,7 @@ let () = run "keeper turn source outcomes"
       ; test_case "receipts match the requested turn within its trace" `Quick receipts_belong_to_requested_turn
       ; test_case "retained trace evidence has one bounded window" `Quick retained_trace_window
       ; test_case "cancelled source is not a completed turn" `Quick cancelled_source
+      ; test_case "misplaced evidence is unavailable" `Quick misplaced_ledger
       ; test_case "storage and manifest gaps remain unavailable" `Quick storage_and_manifest_gaps
       ]
   ]

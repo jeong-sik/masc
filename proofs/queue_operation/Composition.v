@@ -433,6 +433,85 @@ Proof.
       now apply confirmed_iff, All.
 Qed.
 
+(** Receipt visibility for one scheduled post at one owner, from the
+    WAL or exact replay observation onwards. [projected] can fail even
+    though the queue already holds the receipt. *)
+Definition recorded a :=
+  match inspected a with
+  | None => false
+  | Some r =>
+    match prepare r with
+    | Replay => true
+    | Write =>
+      match persisted a with No_receipt => false | _ => true end
+    | Gone | Reject => false
+    end
+  end.
+
+Theorem recorded_iff a :
+  recorded a = true <->
+    terminal a = R.Confirmed \/ terminal a = R.Followup_failed.
+Proof.
+  unfold recorded, terminal, visible.
+  destruct (inspected a) as [r|]; [|intuition discriminate].
+  destruct (prepare r), (persisted a), (projected a); intuition discriminate.
+Qed.
+
+Record copies := Copies { local : bool; archived : bool }.
+Record replacement := Replace { saved : bool; removed : bool }.
+
+(** The ledger callback confirms the old occurrence before a checkpoint
+    can retire the last local copy. An unsuccessful checkpoint can leave
+    both copies. The next transaction still checks the local one. *)
+Definition displace c d :=
+  if local c && saved d then Copies (negb (removed d)) true else c.
+Definition ordinary c (readable : bool) :=
+  Q.Generation.ordinary
+    (fun _ => if readable then H.Stored (if archived c then Some tt else None)
+              else H.Failed tt) (local c).
+
+Theorem fresh_after_displacement c history readable :
+  ordinary (fold_left displace history c) readable = H.Stored true <->
+  local c = false /\ archived c = false /\ readable = true.
+Proof.
+  revert c. induction history as [|d ds IH]; intros [here there].
+  - unfold ordinary. rewrite Q.Generation.fresh_iff.
+    destruct here, there, readable; cbn; intuition discriminate.
+  - cbn [fold_left]. rewrite IH. destruct d as [written retired].
+    destruct here, written, retired; cbn; intuition discriminate.
+Qed.
+
+Theorem retained_after_ack a history readable :
+  terminal a = R.Confirmed \/ terminal a = R.Followup_failed ->
+  ordinary (fold_left displace history (Copies (recorded a) false)) readable
+    <> H.Stored true.
+Proof.
+  rewrite <- recorded_iff. intros Seen Fresh.
+  apply fresh_after_displacement in Fresh as [Missing _]. cbn in Missing. congruence.
+Qed.
+
+Theorem served_stays_closed {Meta Route} (x : K.Exit.outcome Meta Route) failed rows :
+  S.served x failed (map project rows) = true ->
+  (exists u, In u rows /\ family u = S.Schedule) /\
+  forall u, In u rows -> family u = S.Schedule -> forall history readable,
+      ordinary (fold_left displace history (Copies (recorded (observed u)) false)) readable
+        <> H.Stored true.
+Proof.
+  rewrite serves_iff. intros [_ [_ [Due All]]].
+  split; [exact Due|]. intros u I _ history readable.
+  apply retained_after_ack. left. now apply confirmed_iff, All.
+Qed.
+
+(** Keeping the checkpoint and dropping the archive write instead
+    would let the same ordinary producer recreate the occurrence. *)
+Theorem retirement_order_control :
+  let start := Copies true false in
+  let unsafe := Copies false (archived start) in
+  ordinary (displace start (Replace false true)) true = H.Stored false /\
+  ordinary (displace start (Replace true true)) true = H.Stored false /\
+  ordinary unsafe true = H.Stored true.
+Proof. repeat split; reflexivity. Qed.
+
 Theorem replaced_selection r persistence ledger :
   prior r = Q.PD_None -> identities r = Q.CC_One -> metadata_equal r = false ->
   prepare r = Reject /\

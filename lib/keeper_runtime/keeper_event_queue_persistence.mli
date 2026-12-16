@@ -681,7 +681,9 @@ val update_checked_for_owner :
   after_commit:(Keeper_event_queue.t -> unit) ->
   (Keeper_event_queue.t -> (Keeper_event_queue.t, string) result) ->
   (unit, string) result
-(** Commit and publish under the same resolved queue owner. *)
+(** Commit and publish under the same resolved queue owner. New scheduled
+    entries require a fresh occurrence at that owner, including its archive.
+    Existing entries may be retained. Returns use transfer projection. *)
 
 val reprioritize_pending_result :
   ?after_commit:(Keeper_event_queue.t -> unit) ->
@@ -737,7 +739,8 @@ val enqueue_stimulus_if_absent_result :
   (enqueue_stimulus_result, string) result
 (** Atomically enqueue only when the same typed stimulus is absent from the
     full durable state, pending and transition outbox. Retry a visible but
-    unconfirmed write through the same strict snapshot and publication path. *)
+    unconfirmed write through the same strict snapshot and publication path.
+    A new scheduled entry also needs a fresh occurrence at this owner. *)
 
 val enqueue_or_claim_once_result :
   already_delivered:(unit -> (bool, string) result) ->

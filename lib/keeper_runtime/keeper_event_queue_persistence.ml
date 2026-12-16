@@ -1535,16 +1535,53 @@ let confirm_pending_result ~after_commit ~refresh ~base_path ~keeper_name
     (confirm_pending_transform ~source_incarnation source)
 ;;
 
+(* Called only on new ordinary admissions while holding this owner's
+   durable lock. A dispatch can have observed absence before another
+   writer finished the same occurrence. Only the transfer projector
+   can introduce a returning generation. *)
+let check_schedule_admissions owner state = function
+  | [] -> Ok ()
+  | additions ->
+    let open Result.Syntax in
+    let base_path = Owner_lock.base_path owner and keeper_name = keeper_name_of_owner owner in
+    let module Posts = Set.Make (String) in
+    let occupied = List.fold_left
+        (fun posts (row : State.schedule_occurrence) -> Posts.add row.occurrence_id posts)
+        Posts.empty (State.schedule_occurrences state) in
+    let rec check posts = function
+      | [] -> Ok ()
+      | occurrence_id :: rest ->
+        let archive () = Keeper_queue_receipt_store.schedule ~base_path ~keeper_name ~occurrence_id in
+        let* fresh = Keeper_event_queue_transition_laws.Generation.ordinary
+            archive (Posts.mem occurrence_id posts) in
+        if fresh then check (Posts.add occurrence_id posts) rest
+        else Error ("scheduled occurrence already belongs to the queue history: " ^ occurrence_id)
+    in
+    check occupied additions
+;;
+
+(* The general update callback may add several entries at once.
+   Reconciliation preserves the local arrival of every retained entry. *)
+let added_schedules current next =
+  let module Arrivals = Set.Make (Int64) in
+  let held = lazy (List.fold_left
+      (fun seen (entry : State.pending_selection) -> Arrivals.add entry.arrival seen)
+      Arrivals.empty (State.pending_selections current)) in
+  List.filter_map
+    (fun (entry : State.pending_selection) ->
+      if is_scheduled_source entry.source && not (Arrivals.mem entry.arrival (Lazy.force held))
+      then Some entry.source.post_id else None)
+    (State.pending_selections next)
+;;
+
 let update_checked_for_owner owner ~after_commit f =
-  commit_transform_for_owner owner ~after_commit
-    (fun state ->
-       match f (State.pending state) with
-       | Error _ as error -> error
-       | Ok pending ->
-         let open Result.Syntax in
-         let* next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state in
-         let+ () = Keeper_fork_receipt.validate_replacement ~current:state ~next in
-         next, ())
+  commit_transform_for_owner owner ~after_commit (fun state ->
+    let open Result.Syntax in
+    let* pending = f (State.pending state) in
+    let* next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state in
+    let* () = Keeper_fork_receipt.validate_replacement ~current:state ~next in
+    let+ () = check_schedule_admissions owner state (added_schedules state next) in
+    next, ())
 ;;
 
 let update_checked_result ?(after_commit = fun () -> ()) ~base_path ~keeper_name f =
@@ -1620,6 +1657,17 @@ let recorded ~owner state source otherwise =
     ~source ~otherwise
 ;;
 
+let insert_ordinary owner state stimulus insert =
+  let open Result.Syntax in
+  let* () =
+    if is_scheduled_source stimulus then
+      check_schedule_admissions owner state [stimulus.post_id]
+    else Ok ()
+  in
+  let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+  next, Enqueued
+;;
+
 let enqueue_stimulus_if_absent_result
       ?(after_commit = fun _ -> ())
       ~base_path
@@ -1637,9 +1685,7 @@ let enqueue_stimulus_if_absent_result
     | Admit insert ->
       let* seen = recorded ~owner state stimulus (fun () -> Ok false) in
       if seen then Ok (state,Already_present)
-      else
-        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-        next, Enqueued)
+      else insert_ordinary owner state stimulus insert)
 ;;
 
 let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
@@ -1653,8 +1699,8 @@ let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
     if delivered then Ok present
     else
       absent state (fun () ->
-        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-        next, queued Enqueued)
+        let+ next, result = insert_ordinary owner state stimulus insert in
+        next, queued result)
 ;;
 
 let enqueue_once_transform ~owner ~already_delivered stimulus =

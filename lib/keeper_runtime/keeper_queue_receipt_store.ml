@@ -9,6 +9,16 @@ let paused_directory ~root ~keeper_name =
 let paused_path ~directory ~operator_operation_id =
   Filename.concat directory ("operation-" ^ digest operator_operation_id ^ ".json")
 
+(* Older writers could append the runtime directory to a base that
+   already included it. The resolver strips a final .masc both before
+   and after making a path absolute. Both old locations are evidence
+   to investigate, never alternative stores to write or trust. *)
+let owner_roots ~base_path =
+  let module Owner = Keeper_event_queue_owner_lock in
+  let* root = Owner.canonical_base_path base_path |> Result.map_error Owner.resolve_error_to_string in
+  let once = Common.masc_dir_from_base_path ~base_path:root in
+  Ok (root, [once; Common.masc_dir_from_base_path ~base_path:once])
+
 let schedule_directory ~base_path ~keeper_name =
   let keepers = Common.keepers_runtime_dir_of_base ~base_path in
   Filename.concat (Filename.concat keepers keeper_name) "consumed-schedule-occurrences-v1"
@@ -45,8 +55,22 @@ let read_schedule ~base_path ~keeper_name ~path ~matches =
 (* A point lookup checks the actual ID as well as using its hash to
    select the file. The inventory has only the path to compare. *)
 let schedule ~base_path ~keeper_name ~occurrence_id =
-  let path = schedule_path ~base_path ~keeper_name ~occurrence_id in
-  read_schedule ~base_path ~keeper_name ~path ~matches:(String.equal occurrence_id)
+  let* base_path, aliases = owner_roots ~base_path in
+  let read root =
+    let path = schedule_path ~base_path:root ~keeper_name ~occurrence_id in
+    read_schedule ~base_path ~keeper_name ~path ~matches:(String.equal occurrence_id)
+  in
+  let rec check = function
+    | [] -> read base_path
+    | root :: rest ->
+      let* misplaced = read root in
+      match misplaced with
+      | None -> check rest
+      | Some _ ->
+        Error ("misplaced schedule receipt at " ^
+               schedule_path ~base_path:root ~keeper_name ~occurrence_id)
+  in
+  check aliases
 
 let check_schedule_file ~base_path ~keeper_name ~path =
   let matches occurrence_id =

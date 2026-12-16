@@ -91,11 +91,49 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
          ])
 ;;
 
-let location ~base_path ~keeper_name =
+let location_at ~base_path ~keeper_name =
   Dated_jsonl.Store.reaction_ledger
     (Dated_jsonl.Store.root_of_base_path ~base_path)
     ~keeper:keeper_name
     ~generation:storage_generation
+;;
+
+let owner_base ~base_path =
+  match Keeper_queue_receipt_store.owner_roots ~base_path with
+  | Ok (root, _) -> root
+  | Error detail -> invalid_arg detail
+;;
+
+let location ~base_path ~keeper_name =
+  location_at ~base_path:(owner_base ~base_path) ~keeper_name
+;;
+
+(* A previous writer may have stored the only terminal for a one-shot
+   delivery in a nested ledger. Absence from the canonical ledger then
+   proves nothing. Do not merge histories by timestamp or adopt a second
+   writer's path. The owner and all other Keepers retain their files. *)
+let checked_store ~base_path ~keeper_name =
+  let open Result.Syntax in
+  let error path detail = Dated_jsonl.Io_error {operation = Inspect; path; detail} in
+  let* base_path, aliases = Keeper_queue_receipt_store.owner_roots ~base_path
+      |> Result.map_error (error base_path) in
+  let ownership_root = Common.masc_dir_from_base_path ~base_path in
+  let rec check = function
+    | [] -> Ok (Dated_jsonl.open_store (location_at ~base_path ~keeper_name))
+    | alias :: rest ->
+      let path = Dated_jsonl.Store.dir (location_at ~base_path:alias ~keeper_name) in
+      match Fs_compat.inspect_owned_directory_chain ~ownership_root path with
+      | Ok Fs_compat.Owned_directory_missing -> check rest
+      | Ok (Fs_compat.Owned_directory _) -> Error (error path "misplaced reaction ledger")
+      | Error reason -> Error (error path (Fs_compat.owned_directory_chain_rejection_to_string reason))
+      | exception Unix.Unix_error (code, _, _) -> Error (error path (Unix.error_message code))
+  in
+  check aliases
+;;
+
+let iter_all_entries_result ~base_path ~keeper_name observe =
+  Result.bind (checked_store ~base_path ~keeper_name) (fun store ->
+    Dated_jsonl.iter_all_entries_result store observe)
 ;;
 
 let store_dir ~base_path ~keeper_name =
@@ -357,11 +395,15 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
        ])
 ;;
 
-let record_event_queue_stimulus ~base_path ~keeper_name stimulus =
-  Dated_jsonl.append
-    (store_for_base_path ~base_path ~keeper_name)
-    (stimulus_json ~keeper_name stimulus);
+let append_observed ~base_path ~keeper_name stimulus row =
+  let base_path = owner_base ~base_path in
+  Dated_jsonl.append (Dated_jsonl.open_store (location_at ~base_path ~keeper_name)) row;
   notify_state_change_observer ~base_path ~keeper_name (stimulus_kind_of_event_queue stimulus)
+;;
+
+let record_event_queue_stimulus ~base_path ~keeper_name stimulus =
+  append_observed ~base_path ~keeper_name stimulus
+    (stimulus_json ~keeper_name stimulus)
 ;;
 
 let event_queue_turn_started_json ~keeper_name stimulus =
@@ -406,10 +448,8 @@ let event_queue_turn_finished_json ~keeper_name ~disposition stimulus =
 ;;
 
 let record_event_queue_turn_started ~base_path ~keeper_name stimulus =
-  Dated_jsonl.append
-    (store_for_base_path ~base_path ~keeper_name)
-    (event_queue_turn_started_json ~keeper_name stimulus);
-  notify_state_change_observer ~base_path ~keeper_name (stimulus_kind_of_event_queue stimulus)
+  append_observed ~base_path ~keeper_name stimulus
+    (event_queue_turn_started_json ~keeper_name stimulus)
 ;;
 
 (* The other end of the turn the stimulus opened. Without it a schedule's
@@ -418,10 +458,8 @@ let record_event_queue_turn_started ~base_path ~keeper_name stimulus =
    [disposition] is the turn boundary's own typed outcome rendered as its
    canonical token; this ledger never decides what a turn did. *)
 let record_event_queue_turn_finished ~base_path ~keeper_name ~disposition stimulus =
-  Dated_jsonl.append
-    (store_for_base_path ~base_path ~keeper_name)
-    (event_queue_turn_finished_json ~keeper_name ~disposition stimulus);
-  notify_state_change_observer ~base_path ~keeper_name (stimulus_kind_of_event_queue stimulus)
+  append_observed ~base_path ~keeper_name stimulus
+    (event_queue_turn_finished_json ~keeper_name ~disposition stimulus)
 ;;
 
 let reaction_kind_of_transition = function
@@ -487,7 +525,13 @@ let project_event_queue_transition_outbox_result
       ~expected_transition_id
   =
   let open Result.Syntax in
-  Keeper_event_queue_persistence.project_transition_outbox_entry_result
+  let module Queue = Keeper_event_queue_persistence in
+  (* The checkpoint, receipt, directory sync and ledger append must all
+     describe the same queue even if the caller passed its .masc path. *)
+  let* owner = Queue.resolve_owner_identity ~base_path ~keeper_name
+    |> Result.map_error Queue.owner_identity_error_to_string in
+  let base_path = Queue.owner_identity_base_path owner in
+  Queue.project_transition_outbox_entry_result
     ~transition_id:expected_transition_id
     ~retain_previous:(Keeper_event_queue_operation_owner.keep ~keeper_name)
     ~append_before_retire:(fun
@@ -797,7 +841,9 @@ let event_queue_reaction_evidence_batch_result
     match stimulus_ids with
     | [] -> Ok []
     | _ ->
-      let store = store_for_base_path ~base_path ~keeper_name in
+      let open Result.Syntax in
+      let* store = checked_store ~base_path ~keeper_name |> Result.map_error
+          (fun error -> Evidence_read_error error) in
       let base_dir = Dated_jsonl.base_dir store in
       let until = Jsonl_writer.day_key ~ts:(Time_compat.now ()) in
       (* The incremental reader uses native channels/stat. Keep that I/O and
@@ -998,8 +1044,7 @@ let event_queue_turn_attempts_result
        by a time the caller guesses is how #33798 showed "no evidence" for a
        reaction that happened. *)
     let scan () =
-      Dated_jsonl.iter_all_entries_result
-        (store_for_base_path ~base_path ~keeper_name)
+      iter_all_entries_result ~base_path ~keeper_name
         (function
           | Dated_jsonl.Parsed row -> note_parsed_row row
           | Dated_jsonl.Malformed_json _ -> ())
@@ -1059,9 +1104,8 @@ let event_queue_reaction_seen_for_source_result
              ~expected_stimulus_kind row then reaction_seen := true
       | Error _ -> ()
     in
-    let store = store_for_base_path ~base_path ~keeper_name in
     match
-      Dated_jsonl.iter_all_entries_result store (function
+      iter_all_entries_result ~base_path ~keeper_name (function
         | Dated_jsonl.Parsed row -> note_parsed_row row
         | Dated_jsonl.Malformed_json _ -> ())
     with
@@ -1361,8 +1405,8 @@ let read_delivery_evidence ~keeper_name store ~not_before =
 type strict_source_delivery_snapshot = delivery_evidence
 
 let strict_source_delivery_snapshot_result ~base_path ~keeper_name ~since =
-  let store = store_for_base_path ~base_path ~keeper_name in
-  read_delivery_evidence ~keeper_name store ~not_before:since
+  Result.bind (checked_store ~base_path ~keeper_name) (fun store ->
+    read_delivery_evidence ~keeper_name store ~not_before:since)
   |> Result.map_error (fun error -> Delivery_evidence_unavailable (Evidence_read_error error))
 ;;
 
@@ -1397,7 +1441,9 @@ let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
    queue lock, and a worker of the shared pool can be waiting on that lock,
    so the read runs on its own thread, as the verdict history's does. *)
 let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.stimulus) =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
   match
     Eio_guard.run_in_systhread ~label:"keeper-transfer-finished" (fun () ->
       read_delivery_evidence_uncached ~keeper_name store ~not_before:0.)
@@ -1417,12 +1463,16 @@ let encode_one ~keeper_name receipt stimulus =
     ~transition_source:(transition_source_of_stimulus stimulus) receipt stimulus
 
 let retained_board_result ~base_path ~keeper_name source =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
   Keeper_verdict_history.retained_board_result ~store ~keeper_name
     ~encode:(encode_one ~keeper_name) source
 
 let retained_verdict_result ~base_path ~keeper_name source =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
   Keeper_verdict_history.retained_result ~store ~keeper_name
     ~encode:(encode_one ~keeper_name) source
 ;;
@@ -1988,7 +2038,8 @@ let equal_reaction_tail_stamp a b =
        b.rts_files
 
 let read_recent_cached ~base_path ~keeper_name ~limit =
-  let store = store_for_base_path ~base_path ~keeper_name in
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name in
   let base_dir = Dated_jsonl.base_dir store in
   let now = Time_compat.now () in
   let stamp_opt = reaction_tail_stamp_of_dir ~now base_dir in

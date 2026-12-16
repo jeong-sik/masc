@@ -118,8 +118,7 @@ let observe_sources ~base_path ~keeper_name sources =
   let read_result = match sources with
     | [] -> Ok ()
     | _ :: _ ->
-      let store = Dated_jsonl.open_store (Ledger.location ~base_path ~keeper_name) in
-      Dated_jsonl.iter_all_entries_result store observe in
+      Ledger.iter_all_entries_result ~base_path ~keeper_name observe in
   let storage_error = Result.is_error read_result in
   let coverage =
     if sources = [] then "not_needed"

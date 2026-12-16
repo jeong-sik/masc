@@ -872,14 +872,42 @@ let keeper_tool_outbox_store =
    ledger, and its verdict is the one those wakes get. *)
 (* A scheduled wake may have left the queue and its full receipt slot.
    The runtime also looks up that occurrence's independent receipt. *)
-let audit_schedule_occurrences ~base_path ~keeper_name report =
+(* A Keeper named by metadata in one root also owns the corresponding
+   lookup path in every other root. A file blocking it cannot prove absence. *)
+let inspect_ledger_directory ~ownership_root path =
+  try
+    Fs_compat.inspect_owned_directory_chain ~ownership_root path
+    |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string
+  with Unix.Unix_error (code, _, _) -> Error (path ^ ": " ^ Unix.error_message code)
+;;
+
+let ledger_owners ~ownership_root roots =
+  let* names = List.fold_left (fun names base_path ->
+    let* names = names in
+    let root = runtime_keepers_dir ~base_path in
+    let* _ = inspect_ledger_directory ~ownership_root root in
+    let* paths = store_directories ~include_metadata_owners:true root in
+    Ok (List.rev_append (List.map Filename.basename paths) names))
+    (Ok []) roots in
+  Ok (List.sort_uniq String.compare names)
+;;
+
+let audit_schedule_occurrences ~base_path ~aliases ~keeper_name report =
   let module Store = Keeper_queue_receipt_store in
   let ownership_root = Common.masc_dir_from_base_path ~base_path in
-  let dir = Store.schedule_directory ~base_path ~keeper_name in
-  let* paths = receipt_paths ~ownership_root ~optional:true dir ~prefix:"occurrence-" ~suffix:".json" in
-  Ok (List.fold_left (fun report path ->
-      count_row report (Store.check_schedule_file ~base_path ~keeper_name ~path))
-      report paths)
+  List.fold_left (fun report root ->
+    let* report = report in
+    let dir = Store.schedule_directory ~base_path:root ~keeper_name in
+    let* _ = inspect_ledger_directory ~ownership_root dir in
+    let* paths = receipt_paths ~ownership_root ~optional:true dir
+        ~prefix:"occurrence-" ~suffix:".json" in
+    Ok (List.fold_left (fun report path ->
+      let checked =
+        if String.equal root base_path then Store.check_schedule_file ~base_path ~keeper_name ~path
+        else Error ("misplaced schedule receipt at " ^ path)
+      in
+      count_row report checked) report paths))
+    (Ok report) (base_path :: aliases)
 ;;
 
 let keeper_reaction_ledger_store =
@@ -894,14 +922,13 @@ let keeper_reaction_ledger_store =
   ; scan =
       (fun ~base_path ->
          let module Ledger = Keeper_reaction_ledger in
-         let* directories =
-           store_directories ~include_metadata_owners:true (runtime_keepers_dir ~base_path)
-         in
+         let* base_path, aliases = Keeper_queue_receipt_store.owner_roots ~base_path in
+         let ownership_root = Common.masc_dir_from_base_path ~base_path in
+         let* owners = ledger_owners ~ownership_root (base_path :: aliases) in
          List.fold_left
-           (fun report keeper_dir ->
+           (fun report keeper_name ->
               let* report = report in
-              let keeper_name = Filename.basename keeper_dir in
-              let* report = audit_schedule_occurrences ~base_path ~keeper_name report in
+              let* report = audit_schedule_occurrences ~base_path ~aliases ~keeper_name report in
               (* [0.] reads every day partition, as connector attention and
                  owned job completions do. *)
               let* snapshot =
@@ -932,7 +959,7 @@ let keeper_reaction_ledger_store =
                                 (Ledger.Evidence_incomplete incomplete)))
                   })
            (Ok empty_report)
-           directories)
+           owners)
   }
 ;;
 

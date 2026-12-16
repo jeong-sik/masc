@@ -54,3 +54,8 @@ Print Assumptions Composition.Terminal.replaced_selection.
 Print Assumptions Composition.Terminal.siblings.
 Print Assumptions Composition.Terminal.committed_then_replayed.
 Print Assumptions Composition.Terminal.displaced.
+Print Assumptions Composition.Terminal.recorded_iff.
+Print Assumptions Composition.Terminal.fresh_after_displacement.
+Print Assumptions Composition.Terminal.retained_after_ack.
+Print Assumptions Composition.Terminal.served_stays_closed.
+Print Assumptions Composition.Terminal.retirement_order_control.

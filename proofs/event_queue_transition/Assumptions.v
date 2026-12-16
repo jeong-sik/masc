@@ -177,3 +177,7 @@ Print Assumptions Composition.BoardWalk.no_progress_without_evidence.
 Print Assumptions Composition.BoardWalk.continuation_after_capture.
 Print Assumptions Composition.BoardWalk.concurrent_finish_requires_consumption.
 Print Assumptions BoardDelivery.unavailable_iff.
+Print Assumptions Generation.fresh_iff.
+Print Assumptions Generation.occupied_or_archived.
+Print Assumptions Generation.archive_failure.
+Print Assumptions Generation.return_only.

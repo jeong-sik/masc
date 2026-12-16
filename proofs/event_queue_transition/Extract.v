@@ -31,7 +31,7 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Destination.same_key Destination.decide
   ReturnedVerdict.route
   VerdictArchive.store VerdictArchive.route
-  Generation.select
+  Generation.select Generation.ordinary
   Observation.reusable Observation.resolve
   TransferAdmission.plan
   Restoration.decide

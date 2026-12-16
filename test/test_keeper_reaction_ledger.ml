@@ -920,11 +920,12 @@ let test_fleet_duplicate_scheduled_queue_entries_require_attention () =
     with_temp_base @@ fun base_path ->
     let keeper_name = "duplicate-scheduled-queue-entries" in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name original;
+    (* Reproduce durable rows from a writer that admitted separate
+       priorities for the same occurrence. *)
     List.iter (fun entry ->
-      match Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
-              ~base_path ~keeper_name entry |> require_ok "enqueue selection" with
-      | Keeper_event_queue_persistence.Enqueued -> ()
-      | Already_present -> fail "different priorities must be separate queue entries") entries;
+      Keeper_event_queue_persistence.For_testing.checkpoint_with_sync
+        ~sync:Fs_compat.sync_file_and_parent_strict ~base_path ~keeper_name (`Add entry)
+      |> require_ok "seed legacy queue") entries;
     let pending = Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
       |> require_ok "load pending selections" in
     check int "both durable entries were observed" 2 (List.length pending);
@@ -1939,6 +1940,72 @@ let require_strict_delivery label expected = function
       (Keeper_reaction_ledger.strict_delivery_evidence_error_to_string error)
 ;;
 
+let test_projection_refuses_an_unstable_owner () =
+  with_temp_base @@ fun base_path ->
+  let module P = Keeper_event_queue_persistence in
+  let module S = Keeper_event_queue_state in
+  let keeper_name = "projection-owner" in
+  let require what result = require_ok what result in
+  let source = board_stimulus ~post_id:"project-once" () in
+  ignore (require "enqueue" (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+  let load () = require "load" (P.load_state_result ~base_path ~keeper_name) in
+  let selection = List.hd (S.pending_selections (load ())) in
+  let receipt =
+    match require "commit" (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+           ~selection ~applied_at:(Unix.gettimeofday ()) ()) with
+    | P.Turn_terminal_committed (P.Transition_applied receipt) -> receipt
+    | _ -> fail "expected a new terminal" in
+  let project base_path = Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+      ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id in
+  let runtime base_path = Common.masc_dir_from_base_path ~base_path in
+  let alias = runtime (runtime base_path) in
+  let before = load () in
+  check bool "the owner cannot switch during projection" true
+    (Result.is_error (project (runtime alias)));
+  check bool "the original outbox is unchanged" true (before = load ());
+  check bool "no nested state created" false (Sys.file_exists alias);
+  require "project through a stable alias" (project alias);
+  check int "the exact pending transition retired" 0 (List.length (S.transition_outbox (load ())));
+  require_strict_delivery "the correct queue was projected" true
+    (delivery_seen_strict ~base_path ~keeper_name source)
+;;
+
+let test_once_delivery_uses_one_owner () =
+  List.iter (fun write_alias ->
+    with_temp_base @@ fun base_path ->
+    let module Queue = Keeper_registry_event_queue in
+    let keeper_name = "once-owner" in
+    let source = board_stimulus ~post_id:"once-across-names" () in
+    let alias = Common.masc_dir_from_base_path ~base_path in
+    let nested = Common.masc_dir_from_base_path ~base_path:alias in
+    let root = if write_alias then alias else base_path in
+    consume_delivery_source ~base_path:root ~keeper_name source;
+    List.iter (fun reader ->
+      require_strict_delivery "same ACK across base aliases" true
+        (delivery_seen_strict ~base_path:reader ~keeper_name source);
+      match Queue.enqueue_stimulus_once_durable_result ~base_path:reader keeper_name source with
+      | Queue.Stimulus_already_present -> ()
+      | Queue.Stimulus_storage_error detail -> fail detail
+      | _ -> fail "an alias reopened one-shot delivery")
+      [ alias; base_path; nested ];
+    let ledger = Keeper_reaction_ledger.store_dir ~base_path ~keeper_name in
+    let misplaced = Dated_jsonl.Store.reaction_ledger
+        (Dated_jsonl.Store.root_of_base_path ~base_path:alias)
+        ~keeper:keeper_name ~generation:(Filename.basename ledger)
+        |> Dated_jsonl.Store.dir in
+    Fs_compat.mkdir_p (Filename.dirname misplaced);
+    Unix.rename ledger misplaced;
+    check bool "detached evidence cannot prove absence" true
+      (Result.is_error (delivery_seen_strict ~base_path ~keeper_name source));
+    (match Queue.enqueue_stimulus_once_durable_result ~base_path keeper_name source with
+     | Queue.Stimulus_storage_error _ -> ()
+     | _ -> fail "a misplaced ledger permitted an ordinary retry");
+    check int "no readmission" 0
+      (Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
+       |> require_ok "read once-only queue" |> List.length))
+    [true; false]
+;;
+
 let corrupt_exact_ack ~base_path ~keeper_name ~source corruption =
   let store = reaction_ledger_store ~base_path ~keeper_name in
   let paths = match Dated_jsonl.range_day_file_paths_result store
@@ -2642,6 +2709,8 @@ let () =
             "quarantine remains keeper-local"
             `Quick
             test_quarantine_is_keeper_local
+        ; test_case "a projection cannot change queue owner" `Quick test_projection_refuses_an_unstable_owner
+        ; test_case "one-shot delivery across base aliases" `Quick test_once_delivery_uses_one_owner
         ; test_case
             "consumed delivery syntax damage never approves absence"
             `Quick test_consumed_delivery_syntax_corruption_is_incomplete

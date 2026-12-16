@@ -37,10 +37,15 @@ let resolve_error_to_string = function
 ;;
 
 let canonical_base_path raw =
-  Config_dir_resolver.canonical_base_path raw
-  |> Result.map_error (fun error ->
-    Invalid_base_path
-      (Config_dir_resolver.canonical_base_path_error_to_string error))
+  match Config_dir_resolver.canonical_base_path raw with
+  | Error error ->
+    Error (Invalid_base_path (Config_dir_resolver.canonical_base_path_error_to_string error))
+  | Ok base_path ->
+    (* A durable owner is passed to the projector and the receipt
+       reader. Resolving its key again must never select another queue. *)
+    (match Config_dir_resolver.canonical_base_path base_path with
+     | Ok stable when String.equal base_path stable -> Ok base_path
+     | Ok _ | Error _ -> Error (Invalid_base_path "ambiguous workspace root"))
 ;;
 
 let resolve ~base_path ~keeper_name =

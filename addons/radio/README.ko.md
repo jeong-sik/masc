@@ -1776,6 +1776,12 @@ bpm = 76
   `radio_status(channel="main", music_reserve_only=true)`로 예비곡과 다음 진행 상태만
   읽을 수 있습니다. 이때는 다른 조회 옵션을 생략하세요. 일반 조회에서 현재 역할이
   확인할 수 있는 정보만 담습니다.
+- 한 데스크에 여러 제작 요청이 와도 채널을 지정한 `radio_newsroom(action="list")`와
+  현재 방송의 `action="brief"`에서 `my_reserve_request`를 확인할 수 있습니다.
+  현재 편성 담당에게 전달됐고 아직 제안할 수 있는 의뢰만 표시합니다.
+  `suggested_call`로 최신 판본을 여세요. 이 조회는 기존 기사 목록과 건수를 유지하며
+  담당자를 다시 호출하거나 재생을 예약하지 않습니다.
+  응답 크기 제한에 걸리면 이 안내를 생략합니다. `music_reserve_only=true`로 직접 조회할 수 있습니다.
 - 편성 담당은 `reserve_needed`를 받으면 `radio_status`의 `channel.music_reserve.curation.edition`으로
   `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`에
   검색한 곡과 비공개 사유 한 줄을 보냅니다. 진행자는 `reserve_offer`를 받거나 패널 답변이 끝나면

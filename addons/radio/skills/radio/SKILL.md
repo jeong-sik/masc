@@ -13,6 +13,12 @@ Patchbay에서 `reserve_needed` 또는 `reserve_offer`를 받으면
 여기서 마칩니다. 선곡을 판단하기 전에는 `radio_status(channel=..., discussion=true)`로
 실제 대담을 확인하세요. 사연, 진행 중인 대담과 예약을 먼저 존중하세요.
 
+같은 편성 데스크에 일반 제작 요청과 선곡 의뢰가 함께 옵니다. 각 알림의 원문은
+해당 Work Events 행의 `webhook_event_id`로 확인하세요. 다른 제작 요청을 읽는 중에도
+채널을 지정한 `radio_newsroom` 목록이나 현재 기획에 `my_reserve_request`가 있으면
+`suggested_call`로 지금 남은 선곡 의뢰를 열 수 있습니다. 이미 곡이 바뀌었다면
+새 판본의 기획과 재생 기록을 다시 살펴보세요.
+
 - 편성 담당은 `reserve_needed`를 받으면 방송 흐름과 주제에 맞는 곡을 `radio_search`로
   찾아보세요. `airplay`의 최근 한 달 기록, `auto_sources`, `min_seconds`와 남은 시간을
   함께 살피세요. 곡을 다시 권한다면 지금 들을 이유와 확인할 수 있는 근거가 있어야 합니다.

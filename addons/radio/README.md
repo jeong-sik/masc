@@ -1439,6 +1439,13 @@ private. While `curation.mic_ready` is false, the desk sends no separate
 notification to the presenter. Once the guest has finished speaking, the
 returning presenter can read a prepared offer in `radio_status`. A pending
 callout, listener request, script or handover takes priority.
+A later bulletin can arrive on the same Patchbay route. On a channel-scoped
+`radio_newsroom(action="list")` or the current show's `action="brief"`, the
+assigned curator can still see `my_reserve_request` for a delivered invitation
+that remains open. Follow its `suggested_call` to read the current edition.
+This field leaves the item count unchanged and sends no further notification.
+If the frame would overflow, the worker omits the link. The compact reserve read remains available.
+
 The curator checks `radio_status.channel.music_reserve.curation`
 and `radio_search`, then may send a single private suggestion with
 `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`.

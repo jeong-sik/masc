@@ -132,6 +132,28 @@ def _retained_request(air, assignment):
     return {"delivery_id": row["id"], "retained_at": row["delivered_at"]}
 
 
+def newsroom_request(air, actor, channel, now, *, slot_start=None):
+    """Keep this curator's open assignment visible across other newsroom deliveries."""
+    if not actor or not channel:
+        return {}
+    plan = air.reserve._read_policy()
+    if not plan or actor != plan.curator:
+        return {}
+    station = air.config.station
+    ch = station.channel(channel)
+    if slot_start is not None and ch.current_show(now, station.tz())[1] != slot_start:
+        return {}
+    assignment = _assignment(air, ch, now, plan)
+    if not assignment or _saved(air, assignment.edition) or not _retained_request(air, assignment):
+        return {}
+    # A later bulletin may use the same desk. Point back to the authoritative
+    # read without copying the operator's delivery ID or issuing another signal.
+    return {"my_reserve_request": {
+        "reason": Reason.NEEDED, "host": assignment.host, "deadline": assignment.deadline,
+        "suggested_call": {"tool": "radio_status", "channel": ch.id, "music_reserve_only": True},
+    }}
+
+
 def _valid(air, assignment, offer, now):
     song = offer["recording"]
     return song == _recording(air, assignment, song["id"], now)

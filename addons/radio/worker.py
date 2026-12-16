@@ -546,6 +546,8 @@ TOOL_SPECS = {
         "Newsroom desk tool: submit editorial bulletins, promo spots, topic pitches, or schedule notes; "
         "list pending items, approve, air or dismiss an item. Airing requires consent=true. "
         "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review. "
+        "A channel list or a current brief can include my_reserve_request for the assigned curator even "
+        "when a different brief arrived later. Follow suggested_call for the current assignment. "
         "On reserve_needed the assigned curator may use offer_music with channel, edition from "
         "radio_status.channel.music_reserve.curation, track_id from radio_search and body (one private line "
         "on why it fits). No booking or speech. Check recent airplay, automatic sources and min_seconds first. "
@@ -2292,7 +2294,13 @@ class RadioWorker:
         if "track_id" in args:
             raise Refusal("invalid_fields", "Only offer_music accepts track_id")
         if action in BRIEF_ACTIONS:
-            return await self.briefs.handle(actor, args, mark_effect)
+            report = await self.briefs.handle(actor, args, mark_effect)
+            if action == "brief":
+                request = reserve_desk.newsroom_request(
+                    self.air, actor, report["channel"], float(self.air.clock()), slot_start=report["slot_start"],
+                )
+                return {**request, **report}
+            return report
         if {"slot_start", "brief_revision", "story_after_songs", "years_ago",
                 "music_sources", "music_check", "excerpt"}.intersection(args):
             raise Refusal("invalid_fields", "Only programme preparation accepts a slot or brief revision")
@@ -2348,7 +2356,8 @@ class RadioWorker:
                 channel=ch_id, status=status_filter, kind=kind, limit=lim, now=now,
                 sources=active_sources(self.config.data_dir),
             )
-            return {"count": len(items), "items": items}
+            request = reserve_desk.newsroom_request(self.air, actor, ch_id, now)
+            return {**request, "count": len(items), "items": items}
 
         if action == "submit":
             ch = (st.channel(slug(require_str(args["channel"], "channel", max_len=64), "channel"))

@@ -81,6 +81,22 @@ val decide_external_service :
   request ->
   decision
 
+(** What {!decide} would answer for [request] in the workspace lane with
+    [intent=Auto], no one-shot grant and no box to observe in, without acting
+    on it: no audit receipt, no approval row, no Auto Judge start, no log of
+    an exact-rule store problem. The order is {!decide}'s own (the Keeper
+    profile switch, the workspace mode, an exact Always Allow rule, then the
+    mode's own answer), computed by the same function.
+    [Would_be_unavailable] is the base path that does not resolve; {!decide}
+    alone can also fail to enqueue. A caller that has no one to answer an
+    approval, such as a patch walk, decides over this answer itself. *)
+type standing =
+  | Would_allow of authorization_source
+  | Would_ask of deferred_reason
+  | Would_be_unavailable of unavailable_reason
+
+val standing : keeper_always_allow:bool -> request -> standing
+
 (** Recover durable Auto Judge work for exactly one workspace. Each exact
     [(base_path, keeper_name)] owner activates up to its configured bounded
     concurrency, in durable sequence order. An oldest entry that is failed,

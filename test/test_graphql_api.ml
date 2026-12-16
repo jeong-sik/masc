@@ -8284,9 +8284,20 @@ let test_check_harness_and_cancel_mutations () =
   let refused what json =
     Alcotest.(check bool) what true (error_messages json <> [])
   in
+  (* A field missing from the permission table fails for every caller, so
+     the worker's refusal must carry the code a CanAdmin denial gives. *)
+  let forbidden what json =
+    Alcotest.(check (list (option string))) what [ Some "FORBIDDEN" ]
+      (List.map
+         (fun e ->
+           match gql_member "extensions" e with
+           | `Null -> None
+           | ext -> Some (gql_string (gql_member "code" ext)))
+         (gql_list (gql_member "errors" json)))
+  in
   let bundle = "HARNESS\000BYTES" in
-  refused "a worker cannot upload a harness" (upload ~caller:worker (Base64.encode_string bundle));
-  refused "a worker cannot cancel a check run" (cancel ~caller:worker);
+  forbidden "a worker cannot upload a harness" (upload ~caller:worker (Base64.encode_string bundle));
+  forbidden "a worker cannot cancel a check run" (cancel ~caller:worker);
   let uploaded =
     upload ~caller:admin (Base64.encode_string bundle)
     |> gql_member "data" |> gql_member "uploadCheckHarness"

@@ -8365,7 +8365,8 @@ let test_check_harness_and_cancel_mutations () =
   Alcotest.(check string) "a group to read runs of" "SaveKeeperGroupSuccess"
     (exec_ok ~config ~caller:admin
        {|mutation { saveKeeperGroup(id: "page-desk", name: "Page desk", description: "",
-           instructions: "", goals: []) { __typename } }|}
+           instructions: "", goals: [],
+           checks: [{ name: "page", argv: ["sh", "harness/check.sh"], steps: ["render"] }]) { __typename } }|}
      |> gql_member "data" |> gql_member "saveKeeperGroup" |> gql_member "__typename"
      |> gql_string);
   let check_runs () =

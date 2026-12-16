@@ -3400,12 +3400,12 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
             prior = air.breaks.notice_order if air.breaks else {}
             store = air.store
 
-            def restore_notices(channel: str) -> dict[str, None]:
+            def restore_notices(channel: str) -> tuple[dict[str, None], bool]:
                 try:
-                    return store.notice_order(channel, list(notices))
+                    return store.notice_order(channel, list(notices)), True
                 except sqlite3.Error:
                     LOG.warning("No stored notice order on %s", channel)
-                    return dict.fromkeys(n for n in prior.get(channel, {}) if n in notices)
+                    return dict.fromkeys(n for n in prior.get(channel, {}) if n in notices), False
 
             replacement.restore_notices = restore_notices
             lengths = {name: clip.duration for name, clip in replacement.by_filename.items()}

@@ -6164,6 +6164,30 @@ models = ["runtime", "eleven_flash_v2_5"]
                 self.assertEqual(fresh.select("other", **args), first)
             self.assertEqual(recover.call_count, 2)
 
+    def test_notice_history_retries_a_failed_read_on_a_real_start_only(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        self._add_breaks()
+        a = self.air.breaks.short[0]
+        b = replace(a, filename="another-notice.mp3")
+        c = replace(a, filename="third-notice.mp3")
+        for clip in (b, c):
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3NOTICE")
+        reel = StationBreaks(self.store.audio_dir, [a, b, c] + self.air.breaks.music)
+        restore = Mock(side_effect=[({}, False), ({}, False), ({a.filename: None, b.filename: None}, True)])
+        reel.restore_notices = restore
+        args = dict(music=False, remaining=10, now=self.now, tz=self.config.station.tz(), preferred=a)
+        for _ in range(3):
+            self.assertEqual(reel.select("main", **args), a)
+        restore.assert_called_once_with("main")
+        reel.started("main", a)
+        self.assertNotEqual(reel.select("main", **args), a)
+        reel.started("main", b)
+        self.assertEqual(reel.select("main", **args), c)
+        reel.started("main", c)
+        self.assertEqual(restore.call_count, 3)
+        self.assertEqual(list(reel.notice_order["main"]), [a.filename, b.filename, c.filename])
+
     def test_monthly_transition_music_keeps_choices_without_immediate_repeats(self):
         self._add_breaks()
         clips = [StationClip(str(i), "Our music", f"station-{i}.mp3", 37, 6,

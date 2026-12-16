@@ -174,7 +174,6 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         # Another slot follows immediately. There is no final script to carry a note.
         self.observed_host()
         final = self.piece(7170)
-        saved = await self.reflect(final)
         self.air.config.station_path.write_text(self.air.config.station_path.read_text() + """
   [[channels.shows]]
   start_hour = 18
@@ -194,7 +193,34 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         view = await status("host-b")
         self.assertEqual(view["my_active_shift"]["previous_shift_id"], self.shift["id"])
         self.assertNotIn("recent_host_lines", view["channel"])
-        self.assertNotIn(saved["reflection"]["change"], str(view))
+
+        async def use(request, **more):
+            args = dict(request, **more)
+            envelope = {"tool": args.pop("tool"), "arguments": args,
+                        "caller": {"kind": "keeper", "name": "host-b"}}
+            answer = await self.worker.call("lane_call", envelope)
+            self.assertFalse(answer.get("isError"), answer)
+            return answer["structuredContent"]
+
+        report = view["my_active_shift"]["previous_report"]
+        short = await use({"tool": "radio_status", "desk_only": True})
+        self.assertEqual(short["my_active_shift"]["previous_report"], report)
+        self.assertEqual(short["my_active_shift"]["channel"], "cinema")
+        self.assertNotIn("next_break", str(short))
+        self.assertNotIn("last_script_edit", str(short))
+        self.assertNotIn("previous_report", str(await status("editor")))
+        check = (await use(report))["my_aircheck"]
+        write = check["suggested_call"]
+        self.assertNotIn("self_review", write)
+        self.assertNotIn("my_aircheck", await self.report("editor"))
+        lesson = {"voice_segment_id": final, "observation": "대답 속 시간은 제가 짐작한 것보다 짧았어요.",
+                  "change": "다음에는 얼마나 기다렸는지 먼저 묻습니다."}
+        saved = await use(write, self_review=lesson)
+        self.assertEqual(saved["reflection"], lesson)
+        self.assertEqual(saved, (await use(report))["my_aircheck"])
+        self.assertNotIn("suggested_call", saved)
+        self.assertNotIn(saved["reflection"]["change"], str(await status("host-b")))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM shift_reflections").fetchone()[0], 1)
         self.assertNotIn("previous_shift_id", str(await status("editor")))
         self.assertNotIn("previous_shift_id", str(await status("host-a")))
         self.assertNotIn("previous_shift_id", str(self.air.public_on_air("cinema")))

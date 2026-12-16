@@ -395,14 +395,39 @@ class ProgrammeBriefs:
         _, note = self._latest(slot)
         return {"preparation": note} if note else {}
 
+    def _active_desk(self, st, ch, now, assignments):
+        assignment = assignments.get(ch.id)
+        if assignment and (desk := self._music_desk(st, ch, now)) and desk[2] == assignment[0]:
+            return desk[0], assignment[1]
+        return None
+
+    def music_assignments(self, actor, st, now):
+        # A status read must never page the desk or include a displaced
+        # assignment. The other channel may be the one that sent the notice.
+        if not actor or not st.is_newsroom(actor) or self.store.mode() != PlaybackMode.LIVE:
+            return []
+        assignments = self._assignments()
+        work = []
+        for ch in st.channels:
+            active = self._active_desk(st, ch, now, assignments)
+            if not active or active[0].music_editor != actor:
+                continue
+            slot, _ = active
+            _, note = self._latest(slot)
+            work.append({
+                "state": "working" if (note or {}).get("music_research") else "assigned",
+                "suggested_call": {"tool": "radio_newsroom", "action": "brief",
+                                   "channel": slot.channel, "slot_start": slot.start},
+            })
+        return work
+
     def _revision(self, slot, version, st, now):
         # A transfer, withdrawal, or start of playout retires the pre-show
         # assignment. Keep the team's work but require a fresh read.
         if slot.music_editor and self.store.mode() == PlaybackMode.LIVE:
-            desk = self._music_desk(st, st.channel(slot.channel), now)
-            assignment = self._assignments().get(slot.channel)
-            if desk and desk[0] == slot and assignment and assignment[0] == desk[2]:
-                return {"brief_revision": identity(slot.key, version, assignment[1]),
+            active = self._active_desk(st, st.channel(slot.channel), now, self._assignments())
+            if active and active[0] == slot:
+                return {"brief_revision": identity(slot.key, version, active[1]),
                         "music_editor": slot.music_editor}
         return {"brief_revision": identity(slot.key, version)}
 

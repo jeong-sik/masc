@@ -491,9 +491,13 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* A group check the previous server was running is read back as
      interrupted. Its folder on the checker box is removed in the background,
      since a box may be slow or gone. A run that ended before that server
-     could wake its Keeper is told here. *)
+     could wake its Keeper is told here. A group's runs are part of
+     Query.patchbay, so a change to them is announced as a patchbay change. *)
   let start_check_runs () =
-    match Keeper_check_run_service.boot ~base_path:config.Workspace.base_path with
+    match
+      Keeper_check_run_service.boot ~base_path:config.Workspace.base_path
+        ~on_change:(fun () -> Workspace_dataset_event.announce Workspace_dataset_event.Patchbay)
+    with
     | Ok service ->
       Eio.Fiber.fork ~sw (fun () ->
         Server_bootstrap_loops_fiber.run_steps

@@ -1,6 +1,6 @@
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { getObserverSseInstanceId } from '../../core/observer'
-import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import { isObserverInstance, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { apiGet } from '../../core/transport'
 import { Schema } from '../../lib/wire-schema'
 
@@ -90,7 +90,7 @@ export function decodeKeeperForks(raw: unknown, keeper: string, view: ForkView, 
       || (row.latest_opening !== null && (!settled || report.turn_log === 'unavailable' || report.turn_log === 'not_needed'))
       || (isChannelReply(row) && (row.latest_opening !== null || row.observed_turns !== 0
         || row.task_id !== null || row.installation !== null || row.ask_id !== null
-        || row.phase === 'awaiting_snapshot' || row.result === 'proposed'))
+        || row.phase === 'awaiting_snapshot' || row.result === 'proposed' || row.held !== (row.result === 'uncertain')))
       || (row.station_state !== null && (row.kind !== 'panel' || row.result !== 'applied'))
       || (view === 'outstanding' && row.joined_at !== null && !row.held)) {
       throw new Error('분기별 기록을 대조할 수 없습니다.')
@@ -110,10 +110,13 @@ export function readKeeperForks(keeper: string, view: ForkView, before: string |
   return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/forks?${query}`, {
     signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     headers: instance ? { [OBSERVER_INSTANCE_HEADER]: instance } : undefined,
-    decode: raw => {
+    decode: (raw, _status, received = null) => {
       const current = getObserverSseInstanceId()
-      if (current !== null && current !== instance) throw new Error('작업공간이 변경됐습니다.')
-      return decodeKeeperForks(raw, keeper, view, before)
+      if (!isObserverInstance(received)) throw new Error('분기 기록의 작업공간을 확인할 수 없습니다.')
+      if ((instance !== null && received !== instance) || (current !== null && current !== received)) {
+        throw new Error('작업공간이 변경됐습니다.')
+      }
+      return { report: decodeKeeperForks(raw, keeper, view, before), instance: received }
     },
   })
 }

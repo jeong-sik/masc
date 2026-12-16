@@ -4203,7 +4203,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('shows a received Keeper task while other reads are pending and preserves edits across note reads and writes', async () => {
     const keeper = 'code-reviewer-sister'
     const json = (data: unknown, status = 200) =>
-      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      new Response(JSON.stringify(data), {
+        status, headers: { 'Content-Type': 'application/json', 'x-masc-sse-instance-id': 'sandbox' },
+      })
     let resolveSandbox!: (response: Response) => void
     let resolveNote!: (response: Response) => void
     let resolveSave!: (response: Response) => void

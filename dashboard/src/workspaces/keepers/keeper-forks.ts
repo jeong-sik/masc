@@ -29,15 +29,18 @@ function Scope({ keeper }: { keeper: string }) {
   return html`<${Browser} key=${instance} instance=${instance} keeper=${keeper} />`
 }
 
+interface Cursor { before: string; instance: string }
+
 function Browser({ keeper, instance }: { keeper: string; instance: string | null }) {
   const [view, setView] = useState<ForkView>('recent')
-  const [pages, setPages] = useState<string[]>([])
-  const before = pages.at(-1) ?? null
+  const [pages, setPages] = useState<Cursor[]>([])
+  const cursor = pages.at(-1)
+  const before = cursor?.before ?? null
   const switchTo = (next: ForkView) => { setPages([]); setView(next) }
-  return html`<${Page} key=${JSON.stringify([view, before])} instance=${instance} keeper=${keeper} view=${view}
+  return html`<${Page} key=${JSON.stringify([view, cursor])} instance=${cursor?.instance ?? instance} keeper=${keeper} view=${view}
     before=${before} switchTo=${switchTo}
     back=${() => setPages(p => p.slice(0, -1))}
-    next=${(cursor: string) => setPages(p => [...p, cursor])} />`
+    next=${(next: Cursor) => setPages(p => [...p, next])} />`
 }
 
 // Invalidations carry no observations. Collapse a burst during IO to one
@@ -105,16 +108,18 @@ function Overview({ report }: { report: ForkSnapshot }) {
 
 function Page({ keeper, view, before, switchTo, back, next, instance }: {
   keeper: string; view: ForkView; before: string | null; instance: string | null
-  switchTo: (view: ForkView) => void; back: () => void; next: (cursor: string) => void
+  switchTo: (view: ForkView) => void; back: () => void; next: (cursor: Cursor) => void
 }) {
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
     readKeeperForks(keeper, view, before, instance, signal), [keeper, view, before, instance]), false, true, { retainOnError: false })
   useChanges(keeper, read.refresh)
-  const [choice, setChoice] = useState<string | null>(null)
-  const report = read.data
-  const selected = choice === null ? report?.rows[0] : report?.rows.find(r => r.fork_id === choice)
+  const [choice, setChoice] = useState<{ instance: string; id: string } | null>(null)
+  const snapshot = read.data
+  const report = snapshot?.report
+  const selected = choice === null || choice.instance !== snapshot?.instance
+    ? report?.rows[0] : report?.rows.find(r => r.fork_id === choice.id)
   const empty = report?.journal === 'absent' || (report?.rows.length === 0 && view === 'recent' && before === null)
-  const cursor = report?.next_before
+  const cursor = snapshot && report?.next_before ? { before: report.next_before, instance: snapshot.instance } : null
   return html`<section className="kp-card kf-panel" aria-label="Fork 흐름">
     <div className="kp-card-head">
       <div className="kf-head">
@@ -148,7 +153,7 @@ function Page({ keeper, view, before, switchTo, back, next, instance }: {
           <span>이전 생애 포함 · 보류 중인 대화는 다른 항목과 겹칠 수 있습니다</span>
         </div>
         ${report.rows.length > 0 ? html`<div className="kf-split">
-          <${ForkTimeline} report=${report} selected=${selected?.fork_id ?? null} select=${setChoice} />
+          <${ForkTimeline} report=${report} selected=${selected?.fork_id ?? null} select=${(id: string) => snapshot && setChoice({ instance: snapshot.instance, id })} />
           ${selected ? html`<${ForkDetail} row=${selected} report=${report} />`
             : html`<div className="kf-detail" role="status">선택한 분기가 이 페이지를 벗어났습니다. 목록에서 다시 선택하세요.</div>`}
         </div>` : html`<p role="status">${before !== null ? '이 페이지에 남은 분기가 없습니다.' : '미해결 분기가 없습니다.'}</p>`}

@@ -28,8 +28,8 @@ function page(overrides: Partial<ForkSnapshot> = {}): ForkSnapshot {
   }
 }
 
-function response(snapshot: unknown, status = 200) {
-  return new Response(JSON.stringify(snapshot), { status, headers: { 'content-type': 'application/json' } })
+function response(snapshot: unknown, status = 200, instance = 'scope-one') {
+  return new Response(JSON.stringify(snapshot), { status, headers: { 'content-type': 'application/json', 'x-masc-sse-instance-id': instance } })
 }
 
 function show(keeper = 'vesper') {
@@ -67,11 +67,12 @@ describe('Keeper Fork evidence', () => {
       ...slack, kind: 'discord', fork_id: 'c'.repeat(64), ticket: '9', result: 'uncertain', held: true,
     }
     for (const invalid of [
-      { ...slack, result: 'proposed' as const },
+      { ...slack, result: 'proposed' as const }, { ...discord, held: false }, { ...slack, held: true },
       { ...discord, installation: 'station' },
       { ...slack, observed_turns: 1, latest_opening: { turn: '1', at: 7 } },
     ]) expect(() => decodeKeeperForks(page({ rows: [invalid] }), 'vesper', 'recent', null)).toThrow()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(page({
+      outstanding: { ...page().outstanding, total: 1, held_destinations: 1 },
       rows: [slack, discord, { ...base, ticket: '6', fork_id: 'd'.repeat(64) }],
     }))))
     const view = render(show())
@@ -139,6 +140,31 @@ describe('Keeper Fork evidence', () => {
     await waitFor(() => expect(view.queryByRole('button', { name: /older/ })).toBeNull())
     await view.findByRole('alert')
     expect(fetcher.mock.calls[2]?.[0]).not.toContain('before=')
+  })
+
+  it('pins an initial HTTP cursor before the observer handshake and rejects another workspace', async () => {
+    const other = page({ rows: [{ ...base, ticket: '4', task_id: 'foreign' }] })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response(page({ next_before: base.ticket })))
+      .mockResolvedValueOnce(response(other, 200, 'scope-two'))
+      .mockResolvedValueOnce(response(page(), 200, 'scope-two'))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(show())
+    fireEvent.click(await view.findByRole('button', { name: /다음/ }))
+    await view.findByRole('alert')
+    expect(new Headers(fetcher.mock.calls[1]?.[1].headers).get('x-masc-sse-instance-id')).toBe('scope-one')
+    expect(view.queryByRole('button', { name: /foreign/ })).toBeNull()
+    act(() => observer.setObserverSseInstanceId('scope-two'))
+    await view.findByRole('button', { name: /outline/ })
+    expect(fetcher.mock.calls[2]?.[0]).not.toContain('before=')
+  })
+
+  it('will not offer an unscoped cursor', async () => {
+    const payload = page({ next_before: base.ticket })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(payload, 200, 'scope-one, scope-two')))
+    const view = render(show())
+    await view.findByRole('alert')
+    expect(view.queryByRole('button', { name: /다음/ })).toBeNull()
   })
 
   it('a late response cannot replace another Keeper', async () => {

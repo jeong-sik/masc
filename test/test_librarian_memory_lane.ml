@@ -76,7 +76,7 @@ let init_runtime path =
   | Error detail -> failf "runtime initialization: %s" detail
 
 let with_registry runtime_text f =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network") @@ fun () ->

@@ -1,9 +1,10 @@
 /* A group's checks on its rack card, under its members. A definition and a run each read as one line;
-   a narrow card wraps a line's fields rather than cutting them. */
+   a narrow card wraps a line's fields rather than cutting them. Wrapped fields sit closer to their own
+   line than to the next one, so a run's status is not read as the status of the run below it. */
 .pb-group-checks {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--pb-hairline);
   font-size: 12px;
@@ -17,7 +18,7 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
 }
 
 .pb-group-check,
@@ -25,7 +26,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 0 10px;
 }
 
 .pb-group-check-name,

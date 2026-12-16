@@ -5,8 +5,6 @@
 
 type source = Activity | Audit
 
-type availability = Observed | Not_created
-
 val sources : source list
 
 val source_name : source -> string

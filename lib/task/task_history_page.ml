@@ -72,7 +72,6 @@ type range_scan_outcome =
       stopped_from : int;
       row_count : int;
       first_row_offset : int;
-      anchor_line : string;
       collected : found list;
       by_task : int list String_map.t;
       conflicting : int list String_map.t;
@@ -137,7 +136,6 @@ let scan_range_raw ~task_id ~file ~reader ~start_before ~stop_at ~max_events ~co
                      stopped_from = offset;
                      row_count;
                      first_row_offset;
-                     anchor_line = line;
                      collected;
                      by_task = task_table_to_map table;
                      conflicting = String_map.map List.rev rev_conflicting;
@@ -174,7 +172,6 @@ let scan_range_raw ~task_id ~file ~reader ~start_before ~stop_at ~max_events ~co
                     stopped_from = offset;
                     row_count;
                     first_row_offset;
-                    anchor_line = line;
                     collected;
                     by_task = task_table_to_map table;
                     conflicting = String_map.map List.rev rev_conflicting;
@@ -192,13 +189,10 @@ let rec take_up_to n acc = function
   | x :: rest -> take_up_to (n - 1) (x :: acc) rest
 
 type file_step =
-  | Step_done of found list * cursor option
+  | Step_done of found list
   | Step_next_file of found list * int
 
 type event = { source : source; file : string; offset : int; row : Yojson.Safe.t; after : cursor }
-
-type page = { task_id : string; cursor : cursor option; sources : (source * availability) list;
-  events : event list; next_cursor : cursor option }
 
 let read ~config ~task_id ~max_events ?cursor () =
   if task_id="" || task_id<>String.trim task_id || max_events<=0 then Error Invalid_request
@@ -227,19 +221,7 @@ let read ~config ~task_id ~max_events ?cursor () =
               | file::rest as files -> if file.relative=cursor.position.file then Ok files else find rest in
             find files in
         let cursor_at position = { task=task_id; workspace; ceilings; inventory=fingerprint; position } in
-        let make_next_cursor (file : file) rest offset anchor_line =
-          if offset=0 && rest=[] then None
-          else
-            Some (cursor_at {
-              file=file.relative;
-              device=file.snapshot.device;
-              inode=file.snapshot.inode;
-              before=offset;
-              anchor=hash anchor_line;
-            })
-        in
-        (* The cursor after a row continues with the rows older than it: the
-           same position [make_next_cursor] gives the last row of a full page. *)
+        (* The cursor after a row continues with the rows older than it. *)
         let event_of (f : found) : event =
           { source=f.found_in.source; file=f.found_in.relative; offset=f.found_at; row=f.found_row;
             after=cursor_at {
@@ -250,7 +232,7 @@ let read ~config ~task_id ~max_events ?cursor () =
               anchor=f.found_anchor;
             } }
         in
-        let scan_one_file ~first ~file ~rest initial_collected initial_count =
+        let scan_one_file ~first ~file initial_collected initial_count =
           let ceiling_opt = List.find_opt (fun (c : ceiling) -> c.file = file.relative) ceilings in
           let is_ceiling = Option.is_some ceiling_opt in
           (* Scans, block digests, and index construction run unlocked so a slow
@@ -294,9 +276,9 @@ let read ~config ~task_id ~max_events ?cursor () =
                     Ok (store_cached_segment ~root ~relative:file.relative seg)
                 in
                 match outcome with
-                | Filled_page { stopped_from; row_count; first_row_offset; anchor_line; collected; by_task; conflicting } ->
+                | Filled_page { stopped_from; row_count; first_row_offset; collected; by_task; conflicting } ->
                   let* () = cache_cold ~stopped_from ~row_count ~first_row_offset ~by_task ~conflicting in
-                  Ok (Step_done (List.rev collected, make_next_cursor file rest stopped_from anchor_line))
+                  Ok (Step_done (List.rev collected))
                 | Reached_stop { stopped_from; row_count; first_row_offset; collected; count; by_task; conflicting } ->
                   let* () = cache_cold ~stopped_from ~row_count ~first_row_offset ~by_task ~conflicting in
                   Ok (Step_next_file (collected, count))
@@ -323,7 +305,7 @@ let read ~config ~task_id ~max_events ?cursor () =
                     if lower_first >= 0 then lower_first else upper_first
                   in
                   (match outcome with
-                   | Filled_page { stopped_from; row_count; first_row_offset; anchor_line; collected; by_task; conflicting } ->
+                   | Filled_page { stopped_from; row_count; first_row_offset; collected; by_task; conflicting } ->
                      if stopped_from < cached.scanned_to then
                        Ok `Fallback_cold
                      else
@@ -341,7 +323,7 @@ let read ~config ~task_id ~max_events ?cursor () =
                            Ok (store_cached_segment ~root ~relative:file.relative seg)
                          else Ok ()
                        in
-                       Ok (`Done (Step_done (List.rev collected, make_next_cursor file rest stopped_from anchor_line)))
+                       Ok (`Done (Step_done (List.rev collected)))
                    | Reached_stop { stopped_from; row_count; first_row_offset; collected; count; by_task; conflicting } ->
                      if stopped_from <> cached.scanned_to then
                        Ok `Fallback_cold
@@ -395,8 +377,8 @@ let read ~config ~task_id ~max_events ?cursor () =
                      | c_off :: _ when c_off > lower_bound ->
                        Ok `Fallback_cold
                      | _ ->
-                       let rec materialize collected count last_line = function
-                         | [] -> Ok (`Materialized (collected, count, last_line))
+                       let rec materialize collected count = function
+                         | [] -> Ok (`Materialized (collected, count))
                          | off :: more ->
                            let* start_ok =
                              if off = 0 then Ok true
@@ -422,17 +404,16 @@ let read ~config ~task_id ~max_events ?cursor () =
                                  match classify_row ~source:file.source line with
                                  | Row_task { task_id = row_tid; json } when String.equal row_tid task_id ->
                                    let event = found ~file ~offset:off ~line json in
-                                   materialize (event :: collected) (count + 1) line more
+                                   materialize (event :: collected) (count + 1) more
                                  | Row_task _ | Row_unrelated | Row_conflicting _ | Row_invalid ->
                                    Ok `Invalidated
                        in
-                       let* mat_result = materialize collected count "" taken in
+                       let* mat_result = materialize collected count taken in
                        match mat_result with
                        | `Invalidated -> Ok `Fallback_cold
-                       | `Materialized (collected, count, last_line) ->
+                       | `Materialized (collected, count) ->
                          (match stop_offset_opt with
-                          | Some stop_off ->
-                            Ok (`Done (Step_done (List.rev collected, make_next_cursor file rest stop_off last_line)))
+                          | Some _ -> Ok (`Done (Step_done (List.rev collected)))
                           | None ->
                             if cached.scanned_from = 0 then
                               Ok (`Continue (0, collected, count, Some cached))
@@ -482,34 +463,24 @@ let read ~config ~task_id ~max_events ?cursor () =
                         | Some _ -> Ok ()
                     in
                     (match outcome with
-                     | Filled_page { stopped_from; row_count; first_row_offset; anchor_line; collected; by_task; conflicting } ->
+                     | Filled_page { stopped_from; row_count; first_row_offset; collected; by_task; conflicting } ->
                        let* () = cache_lower ~stopped_from ~row_count ~first_row_offset ~by_task ~conflicting in
-                       Ok (Step_done (List.rev collected, make_next_cursor file rest stopped_from anchor_line))
+                       Ok (Step_done (List.rev collected))
                      | Reached_stop { stopped_from; row_count; first_row_offset; collected; count; by_task; conflicting } ->
                        let* () = cache_lower ~stopped_from ~row_count ~first_row_offset ~by_task ~conflicting in
                        Ok (Step_next_file (collected, count))))
         in
         let rec scan_files first collected count = function
-          | [] -> Ok (List.rev collected, None)
+          | [] -> Ok (List.rev collected)
           | file :: rest ->
-            let* step = scan_one_file ~first ~file ~rest collected count in
+            let* step = scan_one_file ~first ~file collected count in
             match step with
-            | Step_done (events, next_cursor) -> Ok (events, next_cursor)
+            | Step_done events -> Ok events
             | Step_next_file (collected, count) -> scan_files false collected count rest
         in
-        let* rows,next_cursor=scan_files true [] 0 files in
+        let* rows=scan_files true [] 0 files in
         let* after=inventory ~root ~held in
         if inventory_hash ~ceilings after<>fingerprint then Error Source_changed
-        else Ok {task_id;cursor;sources=all.observations;events=List.map event_of rows;next_cursor} in
+        else Ok (List.map event_of rows) in
       Ok (run ()))
     |> function Ok result -> result | Error _ -> Error Source_unavailable
-
-let to_json page =
-  let token = function None -> `Null | Some cursor -> `String (cursor_to_string cursor) in
-  let sources=List.map (fun (source,availability) -> `Assoc ["source",`String (source_name source);
-    "state",`String (match availability with Observed -> "observed" | Not_created -> "not-created")]) page.sources in
-  let event (e : event) = `Assoc ["source",`String (source_name e.source);"file",`String e.file;
-    "offset",`Int e.offset;"event",e.row] in
-  `Assoc ["schema",`String "masc.task-history.page/v2";"task_id",`String page.task_id;
-    "cursor",token page.cursor;"sources",`List sources;"events",`List (List.map event page.events);
-    "next_cursor",token page.next_cursor]

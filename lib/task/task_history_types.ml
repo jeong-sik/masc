@@ -1,7 +1,6 @@
 module Layout = Dated_jsonl.Layout
 
 type source = Activity | Audit
-type availability = Observed | Not_created
 let sources = [Activity; Audit]
 let store = function Activity -> Dated_jsonl.Store.Root.Activity_events | Audit -> Events
 let source_name source = Dated_jsonl.Store.Root.relative_path (store source)

@@ -3,7 +3,7 @@ module Layout = Dated_jsonl.Layout
 open Task_history_types
 
 type file = { source : source; relative : string; path : string; snapshot : Fs_compat.owned_regular_file_snapshot }
-type inventory = { files : file list; observations : (source * availability) list; roots : Yojson.Safe.t list }
+type inventory = { files : file list; roots : Yojson.Safe.t list }
 let owned result = Result.map_error (fun _ -> Source_unavailable) result
 let root_entry_is_metadata source name = match source with
   | Activity -> Activity_graph.root_entry_is_metadata name
@@ -44,14 +44,14 @@ let inspect_owned_dir ~root path =
 
 let inventory ~root ~held =
   let owner_uid = Unix.geteuid () in
-  let* observations,roots,files=List.fold_left (fun result source ->
-    let* observations,roots,files=result in
+  let* any_store,roots,files=List.fold_left (fun result source ->
+    let* any_store,roots,files=result in
     let name=source_name source in
     let directory=Filename.concat root name in
     let* months=Fs_compat.read_owned_directory_if_present ~owner_uid
       ~inventory_root:held ~ownership_root:root directory |> owned in
     match months with
-    | None -> Ok ((source,Not_created)::observations,`Assoc ["source",`String name;"state",`String "not-created"]::roots,files)
+    | None -> Ok (any_store,`Assoc ["source",`String name;"state",`String "not-created"]::roots,files)
     | Some months ->
       let* stat=inspect_owned_dir ~root directory in
       let* files=List.fold_left (fun result month ->
@@ -80,11 +80,11 @@ let inventory ~root ~held =
           if not (same_stat_identity month_before month_after) then Error Source_changed
           else Ok collected
       ) (Ok files) months in
-      Ok ((source,Observed)::observations,`Assoc ["source",`String name;"state",`String "observed";
+      Ok (true,`Assoc ["source",`String name;"state",`String "observed";
         "device",`Int stat.st_dev;"inode",`Int stat.st_ino]::roots,files)
-  ) (Ok ([],[],[])) sources in
-  if List.for_all (fun (_,availability) -> availability=Not_created) observations then Error Source_unavailable
-  else Ok {observations=List.rev observations;roots=List.rev roots;
+  ) (Ok (false,[],[])) sources in
+  if not any_store then Error Source_unavailable
+  else Ok {roots=List.rev roots;
     files=List.sort (fun left right -> compare_relative right.relative left.relative) files}
 
 let capture files = List.filter_map (fun source ->

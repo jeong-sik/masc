@@ -78,7 +78,6 @@ let read ~(config : Workspace.config) ~task_id ~first ~after =
     let events max_events =
       Result.bind cursor (fun cursor ->
         History.read ~config ~task_id ~max_events ?cursor ())
-      |> Result.map (fun (page : History.page) -> page.events)
     in
     let failed error = Result.map stopped (problem_of_error error) in
     (* The event past [first] only shows that another page exists; its edge

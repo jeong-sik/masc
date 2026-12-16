@@ -7,7 +7,7 @@ open Task_history_types
 
 type file = { source : source; relative : string; path : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 
-type inventory = { files : file list; observations : (source * availability) list; roots : Yojson.Safe.t list }
+type inventory = { files : file list; roots : Yojson.Safe.t list }
 
 val same_stat_identity : Unix.stats -> Unix.stats -> bool
 

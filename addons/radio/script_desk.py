@@ -433,9 +433,10 @@ class ScriptDesk:
             return start, end, key
         return None
 
-    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
+    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float,
+                          *, for_author: bool = False) -> dict | None:
         if window := self._presenter_window(ch, actor, now):
-            return recent_host_lines(self.store, ch.id, *window, actor, now)
+            return recent_host_lines(self.store, ch.id, *window, actor, now, for_author=for_author)
         return None
 
     def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:

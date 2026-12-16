@@ -163,7 +163,7 @@ participating Keepers through Patchbay cables.
   For a scheduled show, the current presenter can compare up to three
   completed mic turns in `radio_status.channel.recent_host_lines`, also in
   the discussion view. The editor opening the current host draft with its
-  review event sees the same `recent_host_lines` in `radio_scripts`.
+  review event sees the same spoken lines and presenter notes in `radio_scripts`.
   The `lines` array lists spoken text, end time and duration in seconds,
   newest first by actual playout order. `song_started` uses the artist and
   title recorded when the linked song started. A queued song has no such
@@ -176,15 +176,19 @@ participating Keepers through Patchbay cables.
 
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
-  presenter missed and a `change` made in this script. Each note is one line
+  line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line
   of up to 240 characters. On `stale_self_review` read the current lines again.
   Omit it for ad libs and openings. Retrying the same pending script with a
   different note preserves the original receipt and note.
   The editor compares `history[0].copy.self_review` against the referenced
-  line and the proposed text. With `radio_script_revise`, supply a new note
-  when the intent changes. Removing a guest, dropping a track or changing
+  line and the proposed text. If the note misremembers a question or treats
+  an abandoned draft as aired, request a revision. The presenter can keep the
+  words and send a corrected note with fresh consent via `radio_script_revise`.
+  Removing a guest, dropping a track or changing
   the pick leaves the earlier note on the earlier version only. After
   the approved voice finishes, its line shows the plan beside `aired_text`.
+  If the final version has both a note and approval feedback, only the
+  presenter's `radio_status` adds `self_review_feedback` to this line.
   Check what the next answer revealed before deciding what to try again.
   Keep private answers and review comments out of these notes.
 

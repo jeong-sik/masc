@@ -106,8 +106,9 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
     return result
 
 
-def recent_host_lines(store, channel: str, start: int, end: int, programme: str, host: str, now: float) -> dict | None:
-    """The same three finished mic turns for the presenter and their current editor."""
+def recent_host_lines(store, channel: str, start: int, end: int, programme: str, host: str, now: float,
+                      *, for_author: bool = False) -> dict | None:
+    """Three finished mic turns. Only the author gets the approving editor's comments."""
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
@@ -135,7 +136,7 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
                 GROUP BY i.intro_segment_id HAVING COUNT(*)=1
            )
            SELECT l.id AS voice_segment_id, l.text AS aired_text, l.ends_at AS ended_at, l.duration AS seconds,
-                  s.artist, s.title, json_extract(v.copy_json,'$.self_review') AS self_review
+                  s.artist, s.title, json_extract(v.copy_json,'$.self_review') AS self_review, v.feedback
              FROM lines l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
              LEFT JOIN radio_scripts r ON r.voice_segment_id=l.id AND r.author=:host
                   AND r.channel=:channel AND r.state='queued'
@@ -157,6 +158,8 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
         line = {key: row[key] for key in ("voice_segment_id", "aired_text", "ended_at", "seconds")}
         if row["self_review"] is not None:
             line["self_review"] = json.loads(row["self_review"])
+            if for_author and row["feedback"]:
+                line["self_review_feedback"] = row["feedback"]
         if row["title"] is not None:
             line["song_started"] = {"artist": row["artist"], "title": row["title"]}
         lines.append(line)

@@ -445,6 +445,11 @@ class ReadingClockAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.at(intro["ends_at"]))
         self.assertTrue(self.station.air.readings_stale)
 
+    async def test_the_introduction_does_not_start_without_the_opening_lines_copy(self):
+        (self.station.store.audio_dir / self.approved().books[0].chapters[0].opening.filename).unlink()
+        self.assertIsNone(await self.at(kst(DAY, 0)))
+        self.assertTrue(self.station.air.readings_stale)
+
     async def test_receivers_buffer_the_next_piece_and_the_boundary_airs_that_id(self):
         a = await self.first_piece()
         st = self.station.config.station

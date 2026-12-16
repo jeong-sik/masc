@@ -860,7 +860,7 @@ chapter by chapter. A book opens with its introduction and its first chapter's
 opening line. Every later chapter opens with its own opening line. A piece
 inside a chapter follows the piece before it directly; after anything else
 aired, the book's resume line comes first. A piece cut off is read again
-without a preface. A unit is these prefaces and one piece. A unit starts only if it ends before the
+without a preface when nothing else aired after it. A unit is these prefaces and one piece. A unit starts only if it ends before the
 programme and before any hourly ad or campaign that would air on its way; an ad
 resting since its last airing does not hold it back. Short station notices fill
 the rest. Between pieces the station airs no excerpt music and no weather.
@@ -878,7 +878,7 @@ reads the list again, which restores the copy from its master or refuses the
 book. The weekly audio cleanup keeps the playback copies of listed books.
 
 A block ends with the last piece of a chapter, which includes a book's last
-piece. Then the station plays one song: of the songs a presenter played to the end on that
+piece. A piece passed after failing twice counts as read. Then the station plays one song: of the songs a presenter played to the end on that
 channel in the last seven days, the one aired least recently. A song a script
 has reserved, or one blocked by either repeat rule, is left out.
 While the block's last piece airs, the station records one line, "책을 잠시 덮고
@@ -893,7 +893,7 @@ is cut at the scheduled time. If the service restarts during the introduction,
 the same recording can follow it. If the introduction was interrupted,
 its deadline passed during the restart, or the recording can no longer be
 confirmed, the station returns to the book. After a song it opens the next
-chapter. On restart the block counts from the programme's last song.
+chapter, or the next book with its introduction. On restart the block counts from the programme's last song.
 
 A presenter's programme can read from the same list after a quiet period.
 Set `reading_after_silence_seconds` under `[station]` to 60–3,600 seconds

@@ -61,6 +61,14 @@ class BlockClosedTest(unittest.TestCase):
         self.assertFalse(block_closed((b,), plays(body(b, 1, ReadingEnd.CUT))))
         self.assertFalse(block_closed((b,), ()))
 
+    def test_a_chapters_last_piece_passed_after_failing_twice_closes_the_block(self):
+        b = book("unsu", "A", "B", "C", starts=(0, 2))
+        failed = body(b, 1, ReadingEnd.FAILED)
+        self.assertFalse(block_closed((b,), plays(body(b, 0, FINISHED), failed)))
+        self.assertTrue(block_closed((b,), plays(body(b, 0, FINISHED), failed, failed)))
+        # Two failures of different pieces pass neither.
+        self.assertFalse(block_closed((b,), plays(body(b, 0, ReadingEnd.FAILED), failed)))
+
     def test_a_piece_of_another_edition_does_not_close_the_block(self):
         b = book("unsu", "A", "B", "C", starts=(0, 2))
         stale = body(b, 1, FINISHED, ed="old")

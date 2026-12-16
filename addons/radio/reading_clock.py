@@ -104,6 +104,12 @@ class PreparedReading:
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 
+def _failed_twice(newer: ReadingPlay, older: ReadingPlay) -> bool:
+    """The same piece failed twice in a row. It is passed, and counts as read."""
+    return (newer.end is ReadingEnd.FAILED and older.end is ReadingEnd.FAILED
+            and (older.book_id, older.edition, older.position) == (newer.book_id, newer.edition, newer.position))
+
+
 def _bookmark(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...]) -> tuple[int, int, bool]:
     """(list index, body position, whether the book opens afresh) of the next body piece."""
     if not bodies:
@@ -118,11 +124,7 @@ def _bookmark(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...]) -> tuple
     if (edition(book) != last.edition or position >= len(book.pieces)
             or book.pieces[position].sha256 != last.sha256):
         return index, 0, True
-    failed_twice = (last.end is ReadingEnd.FAILED and len(bodies) > 1
-                    and bodies[1].end is ReadingEnd.FAILED
-                    and (bodies[1].book_id, bodies[1].edition, bodies[1].position)
-                    == (last.book_id, last.edition, last.position))
-    if last.end in READ_ENDS or failed_twice:
+    if last.end in READ_ENDS or (len(bodies) > 1 and _failed_twice(last, bodies[1])):
         position += 1
     if position >= len(book.pieces):
         # The next book, or this one again when it is the only one.
@@ -165,17 +167,18 @@ def next_cue(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
                     if opening is None or previous.position == position:
                         return cue(ReadingRole.BODY)
                     return cue(ReadingRole.CHAPTER, opening)
+            # A preface introduces the bookmark's position: a body that aired after it would be `previous`.
             case ReadingRole.INTRO:
-                if previous.position == position and heard:
+                if heard:
                     return cue(ReadingRole.BODY) if opening is None else cue(ReadingRole.CHAPTER, opening)
             case ReadingRole.CHAPTER:
-                if previous.position == position and heard:
+                if heard:
                     return cue(ReadingRole.BODY)
-                if previous.position == position and opening is not None:
+                if opening is not None:
                     # The introduction, if any, was heard before this opening. Say the opening alone.
                     return cue(ReadingRole.CHAPTER, opening)
             case ReadingRole.RESUME:
-                if previous.position == position and heard:
+                if heard:
                     return cue(ReadingRole.BODY)
             case _:
                 assert_never(previous.role)
@@ -190,9 +193,10 @@ def block_closed(books: tuple[Book, ...], block: tuple[ReadingPlay, ...]) -> boo
     """A block ends when the last piece it read ends a chapter (RFC #60115 §2.4).
 
     `block` holds the body plays since the block opened, oldest first. A piece
-    cut off and read again counts once, when it is read.
+    cut off and read again counts once, when it is read; a piece passed after
+    failing twice in a row counts as read, as the bookmark counts it.
     """
-    read = [b for b in block if b.end in READ_ENDS]
+    read = [b for i, b in enumerate(block) if b.end in READ_ENDS or (i > 0 and _failed_twice(b, block[i - 1]))]
     if not read:
         return False
     last = read[-1]

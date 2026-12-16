@@ -1,0 +1,192 @@
+type run_id = string
+
+let run_id_max_length = 64
+
+let run_id_of_string value =
+  let allowed = function
+    | 'a' .. 'z' | '0' .. '9' | '-' -> true
+    | _ -> false
+  in
+  let length = String.length value in
+  if length = 0 || length > run_id_max_length
+  then
+    Error
+      (Printf.sprintf
+         "check_run_id_invalid: %S must be 1 to %d characters"
+         value
+         run_id_max_length)
+  else if Char.equal value.[0] '-'
+  then Error (Printf.sprintf "check_run_id_invalid: %S starts with '-'" value)
+  else if not (String.for_all allowed value)
+  then
+    Error
+      (Printf.sprintf "check_run_id_invalid: %S may hold only a-z, 0-9 and '-'" value)
+  else Ok value
+;;
+
+let run_id_to_string id = id
+
+type step =
+  | Prepare
+  | Upload_harness
+  | Upload_deliverable
+
+type outcome =
+  | Exited of
+      { status : Unix.process_status
+      ; stdout : string
+      ; stderr : string
+      }
+  | Timed_out of
+      { stdout : string
+      ; stderr : string
+      }
+  | Box_failed of
+      { step : step
+      ; reason : string
+      }
+  | Command_unreached of string
+
+type report =
+  { runner : string
+  ; run_root : string
+  ; outcome : outcome
+  ; cleanup : (unit, string) result
+  }
+
+type refusal =
+  | Box_refused of Keeper_sandbox_ssh.check_box_refusal
+  | Destination_invalid of string
+  | Timeout_invalid of int
+
+let refusal_to_string = function
+  | Box_refused refusal -> Keeper_sandbox_ssh.check_box_refusal_to_string refusal
+  | Destination_invalid detail -> detail
+  | Timeout_invalid seconds ->
+    Printf.sprintf "check_timeout_invalid: timeout_sec must be at least 1, got %d" seconds
+;;
+
+let checks_dir = ".masc-checks"
+
+(* The RFC names the two files; the harness's command reads them by these
+   names in the run's folder. *)
+let harness_file = "harness.tar"
+let deliverable_file = "deliverable.tar"
+
+let join root name =
+  if String.ends_with ~suffix:"/" root then root ^ name else root ^ "/" ^ name
+;;
+
+let status_text = function
+  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
+  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
+  | Unix.WSTOPPED signal -> Printf.sprintf "stopped by signal %d" signal
+;;
+
+let send ?stdin run argv =
+  run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:stdin ~argv ~env:[||]
+    ~cwd:None
+;;
+
+(* The box steps succeed only on a clean exit: a folder that was not made or
+   a file that was not written leaves the command nothing to read. *)
+let box_step ~step (outcome : Masc_exec.Sandbox_target.run_outcome) =
+  match outcome with
+  | Ran { status; stderr; _ } ->
+    (match status with
+     | Unix.WEXITED 0 -> Ok ()
+     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+       Error (Box_failed { step; reason = status_text status ^ ": " ^ String.trim stderr }))
+  | Transport_failed { reason; _ } -> Error (Box_failed { step; reason })
+;;
+
+let command_outcome (outcome : Masc_exec.Sandbox_target.run_outcome) =
+  match outcome with
+  | Ran { status; stdout; stderr; _ } -> Exited { status; stdout; stderr }
+  | Transport_failed { failure = Payload_timed_out; stdout; stderr; _ } ->
+    Timed_out { stdout; stderr }
+  | Transport_failed { failure = Lane_unavailable; reason; _ } -> Command_unreached reason
+;;
+
+let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliverable () =
+  let open Result.Syntax in
+  let* () = if timeout_sec >= 1 then Ok () else Error (Timeout_invalid timeout_sec) in
+  let* endpoint =
+    Keeper_sandbox_ssh.resolve_check_box ~base_path ~runner
+    |> Result.map_error (fun refusal -> Box_refused refusal)
+  in
+  let* () =
+    Exec_ssh_endpoint.validate_destination ~host:endpoint.host ~user:endpoint.user
+    |> Result.map_error (fun detail -> Destination_invalid detail)
+  in
+  let box =
+    Keeper_sandbox_remote.of_check_box ~base_path
+      (Keeper_sandbox_ssh.openssh_configuration ?ssh_bin ~base_path ~endpoint ())
+  in
+  let root =
+    Keeper_remote_path.normalize_remote (Keeper_sandbox_remote.check_box_remote_root box)
+  in
+  let dir = join root checks_dir in
+  let run_root = join dir run_id in
+  let runner_at request_root =
+    Keeper_sandbox_remote.check_box_runner ~request_root
+      ~timeout_sec:(Float.of_int timeout_sec) box
+  in
+  let prepare () =
+    match runner_at root with
+    | Error reason -> Error (Box_failed { step = Prepare; reason })
+    | Ok at_root ->
+      (* [mkdir] without [-p] for the run's own folder: a folder already
+         there is not this run's to fill. *)
+      send at_root
+        [ "sh"; "-c"; "mkdir -p -- \"$1\" && mkdir -- \"$2\""; "sh"; dir; run_root ]
+      |> box_step ~step:Prepare
+  in
+  let in_run_folder () =
+    match runner_at run_root with
+    | Error reason -> Box_failed { step = Upload_harness; reason }
+    | Ok in_run ->
+      let upload step name bytes =
+        send in_run ~stdin:bytes [ "sh"; "-c"; "cat > \"$1\""; "sh"; name ]
+        |> box_step ~step
+      in
+      (match upload Upload_harness harness_file harness with
+       | Error outcome -> outcome
+       | Ok () ->
+         (match upload Upload_deliverable deliverable_file deliverable with
+          | Error outcome -> outcome
+          | Ok () -> command_outcome (send in_run argv)))
+  in
+  let work () =
+    match prepare () with
+    | Error outcome -> outcome
+    | Ok () -> in_run_folder ()
+  in
+  (* A folder half made by a failed [prepare] is this run's too, since run
+     ids are not reused, so removal follows every path. *)
+  let cleanup () =
+    match runner_at root with
+    | Error reason -> Error reason
+    | Ok at_root ->
+      (match send at_root [ "rm"; "-rf"; "--"; run_root ] with
+       | Ran { status; stderr; _ } ->
+         (match status with
+          | Unix.WEXITED 0 -> Ok ()
+          | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+            Error (status_text status ^ ": " ^ String.trim stderr))
+       | Transport_failed { reason; _ } -> Error reason)
+  in
+  match work () with
+  | outcome -> Ok { runner; run_root; outcome; cleanup = Eio.Cancel.protect cleanup }
+  | exception exn ->
+    (* Cancellation reaches here as an exception. The removal runs protected
+       from it, bounded by [timeout_sec], and the exception goes on. Its
+       result has no report to ride in, so a failure is logged. *)
+    let backtrace = Printexc.get_raw_backtrace () in
+    (match Eio.Cancel.protect cleanup with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Keeper.warn "check_run_cleanup_failed: runner %s left %s: %s" runner run_root
+         detail);
+    Printexc.raise_with_backtrace exn backtrace
+;;

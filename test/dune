@@ -4382,6 +4382,11 @@
  (libraries masc_test_deps exec_ssh_protocol eio_main masc.build_version))
 
 (test
+ (name test_keeper_check_box_run)
+ (modules test_keeper_check_box_run)
+ (libraries masc_test_deps exec_ssh_protocol eio_main))
+
+(test
  (name test_browser_lane)
  (modules test_browser_lane)
  (libraries alcotest eio_main eio yojson masc.browser_lane masc.time_compat masc.monotonic_deadline))

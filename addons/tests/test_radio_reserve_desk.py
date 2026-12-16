@@ -346,7 +346,8 @@ class Curation(ReserveStation):
         await self.prepare()
         need, = self.signals()
         await self.air.speak(actor="host-a", text="어떤 소리가 들렸죠?", consent=True, ask_guest="guest-c")
-        self.assertFalse(self.air.receipt_current(need))
+        self.assertTrue(self.air.receipt_current(need))
+        self.assertFalse((await self.reserve_status("curator"))["curation"]["mic_ready"])
         await self.prepare()
         self.assertNotIn("curation", await self.reserve_status())
         self.assertEqual(len(self.signals()), 1)
@@ -404,3 +405,35 @@ class Curation(ReserveStation):
             await self.prepare()
         self.assertEqual((await self.boundary())["speaker"], "station")
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+
+    async def test_prepare_in_private_while_a_song_and_panel_are_already_in_progress(self):
+        self.air.prepare_panel = True
+        other = self.store.upsert_track(track_id="ZBCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                        artist="바다", title="먼 하늘", seconds=231)
+        await self.air.speak(actor="host-a", consent=True, text="먼저 {song}", track_id=other["id"])
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["track_id"], other["id"])
+        q = await self.air.speak(actor="host-a", text="어떤 소리가 들렸죠?", consent=True, ask_guest="guest-c")
+        await self.prepare()
+        need, = self.signals()
+        await self.deliver(need, "desk-curator", "reserve_needed")
+        edition = (await self.reserve_status("curator"))["curation"]["edition"]
+        await self.call("curator", "radio_newsroom", channel="main", action="offer_music",
+                        track_id=self.track["id"], edition=edition, body="패널의 대화 뒤에 검토할 곡")
+        reply = await self.air.panel_reply(actor="guest-c", ask_id=q["panel_ask"]["ask_id"],
+                                           decision="accept", text="파도 소리예요.", consent=True)
+        close = await self.air.speak(actor="host-a", text="첫 소절이군요.", consent=True,
+                                     thread_id=q["panel_ask"]["thread_id"], no_reply=True)
+        for part in (q["voice_segment"], reply["segment"], close["voice_segment"]):
+            await self.prepare()
+            self.assertNotIn("curation", await self.reserve_status())
+            self.assertEqual(len(self.signals()), 1)
+            self.assertEqual((await self.boundary())["id"], part["id"])
+        await self.prepare()
+        self.assertEqual(len(self.signals()), 1)
+        await self.boundary()
+        await self.prepare()
+        _, offer = self.signals()
+        await self.deliver(offer, "mic-host-a", "reserve_offer")
+        self.assertEqual((await self.reserve_status())["curation"]["edition"], edition)
+        self.assertIsNone(self.store.next_queued())

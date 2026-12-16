@@ -1583,7 +1583,9 @@ bpm = 76
   `desk-*`, `mic-*` 전용 출력과 `script_review`, `script-*`가 연결되어야 합니다.
   원고 검수는 진행자와 편성 담당 양쪽과 다른 Keeper가 맡습니다.
   해당 채널에서 현재 곡이 나가는 동안에도 요청할 수 있으며 같은 회차의 같은 곡 뒤에는
-  안내가 반복돼도 재호출하지 않습니다. 설정을 빼면 새 요청과 미전달 제안이 중단됩니다.
+  안내가 반복돼도 재호출하지 않습니다. 대담 중에도 편성 담당은 비공개로 준비할 수 있습니다.
+  `curation.mic_ready`가 거짓이면 진행자에게 제안을 보여 주거나 알림을 보내지 않고
+  발언과 대담이 끝나기를 기다립니다. 설정을 빼면 새 요청과 미전달 제안이 중단됩니다.
 - 편성 담당은 `reserve_needed`를 받으면 `radio_status`의 `channel.music_reserve.curation.edition`으로
   `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`에
   검색한 곡과 비공개 사유 한 줄을 보냅니다. 진행자는 `reserve_offer`를 받은 뒤

@@ -31,6 +31,7 @@ class Assignment:
     start: float
     deadline: float
     minimum: int
+    mic_ready: bool
 
     def fits(self, seconds):
         return self.minimum <= seconds and self.start + seconds + AIR_TICK_SECONDS < self.deadline
@@ -70,19 +71,20 @@ def _assignment(air, ch, now, plan, *, empty=False):
     mic = air._host_binding(host)
     if mic == "cue" or mic not in air.wired_outputs:
         return None
-    # Prepare during a song, before waiting for an announcement run. Do
-    # not steal the presenter's turn from a conversation or a booking.
     playing = air.current_air(ch, now)
-    turn = air._host_turns.get(ch.id)
-    if (not playing or playing["kind"] not in (SegmentKind.TRACK, SegmentKind.SPOT)
-            or (turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-            or air.listener_has_priority(ch, now, for_fill=True) or air.store.next_queued(ch.id)
-            or air.scripts.pending_host_script(ch.id, host, now) or air.scripts.next_song_reserved(ch.id)
-            or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, air._programme_key(ch, now))
-            or air.story_due(ch, host, now)):
+    if (not playing or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
+            or air.listener_has_priority(ch, now, for_fill=True) or air.scripts.next_song_reserved(ch.id)):
         return None
+    # A curator can listen and prepare in private while the presenter
+    # interviews a guest. Only the handoff to the mic needs an open turn.
+    turn = air._host_turns.get(ch.id)
+    busy = (playing["kind"] == SegmentKind.VOICE or (turn and turn.lock.locked())
+            or air.store.next_queued(ch.id) or air.scripts.pending_host_script(ch.id, host, now)
+            or air.store.count_open_panel_asks(ch.id)
+            or air.store.panel_pickup_pending(ch.id, air._programme_key(ch, now))
+            or air.story_due(ch, host, now))
     assignment = Assignment(_edition(air, ch, host, now, plan), ch.id, host, plan.curator, desk, mic,
-                            playing["ends_at"], deadline, plan.min_seconds)
+                            playing["ends_at"], deadline, plan.min_seconds, mic_ready=not busy)
     if not assignment.fits(plan.min_seconds):
         return None
     if not empty and air.reserve.inventory(air, ch.id, now, day, plan.min_seconds).available:
@@ -116,15 +118,19 @@ def view(air, ch, now, plan, actor):
     assignment = _assignment(air, ch, now, plan, empty=True)
     if not assignment or actor not in (None, assignment.host, assignment.curator):
         return None
+    if actor == assignment.host and not assignment.mic_ready:
+        return None
     offer = _saved(air, assignment.edition)
     if offer and not _valid(air, assignment, offer, now):
         return None
     return {"edition": assignment.edition, "curator": assignment.curator, "host": assignment.host,
-            "deadline": assignment.deadline, "offer": offer}
+            "mic_ready": assignment.mic_ready, "deadline": assignment.deadline, "offer": offer}
 
 
 def _notify(air, assignment, reason, now):
     desk = reason == Reason.NEEDED
+    if not desk and not assignment.mic_ready:
+        return
     key = f"{reason}:{assignment.channel}"
     return air.store.enqueue_signal(
         binding=assignment.desk if desk else assignment.mic, kind=SignalKind.NEWSROOM_BRIEF,
@@ -153,7 +159,7 @@ def current(air, ch, binding, payload, now):
     if not offer:
         return (payload.get("reason") == Reason.NEEDED and payload.get("recipient") == assignment.curator
                 and binding == assignment.desk)
-    return (payload.get("reason") == Reason.OFFER and payload.get("recipient") == assignment.host
+    return (assignment.mic_ready and payload.get("reason") == Reason.OFFER and payload.get("recipient") == assignment.host
             and binding == assignment.mic and _valid(air, assignment, offer, now))
 
 

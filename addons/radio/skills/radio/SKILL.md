@@ -14,6 +14,7 @@ Patchbay에서 `reserve_needed` 또는 `reserve_offer`를 받으면 해당 채�
 - 편성 담당은 `reserve_needed`를 받으면 방송 흐름과 주제에 맞는 곡을 `radio_search`로
   찾아보세요. `airplay`의 최근 한 달 기록, `auto_sources`, `min_seconds`와 남은 시간을
   함께 살피세요. 곡을 다시 권한다면 지금 들을 이유와 확인할 수 있는 근거가 있어야 합니다.
+  `mic_ready=false`일 때도 제안할 수 있습니다. 진행자에게 알릴 시점은 송출기가 확인합니다.
   제안할 만한 곡이 있으면 `radio_newsroom(action="offer_music", channel=..., edition=...,
   track_id=..., body=...)`에 현재 판본과 선곡 이유 한 줄을 보냅니다. 이미 제안했거나
   마땅한 녹음이 없으면 여기서 마칩니다.

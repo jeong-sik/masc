@@ -1319,7 +1319,9 @@ of both the curator and the presenter. This is off by default. Removing
 
 An empty reserve can signal `reserve_needed` during the current song, without
 waiting for a run of announcements. Repeated spots and restarts do not renew
-the same invitation. The curator checks `radio_status.channel.music_reserve.curation`
+the same invitation. During a panel conversation the desk can prepare in
+private. While `curation.mic_ready` is false, the presenter receives no
+offer or notification. The curator checks `radio_status.channel.music_reserve.curation`
 and `radio_search`, then may send a single private suggestion with
 `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`.
 Use the current edition and give one line of context. The presenter reads

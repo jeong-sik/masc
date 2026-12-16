@@ -332,7 +332,7 @@ let interrupted_handoff db reopen _ =
   run ~outage:false
 ;;
 
-let hidden_correction db _ path =
+let hidden_correction ~edit db _ path =
   let first,auth = dialogue "1" in
   ignore (create db first);
   ignore (ack db (delivery db auth (some (claim db)) "superseded"));
@@ -342,8 +342,7 @@ let hidden_correction db _ path =
   check "a cancellation is a barrier" (ok (S.previous_exchange question) = None);
   let handle = Sqlite3.db_open path in
   Sqlite3.Rc.check (Sqlite3.exec handle (Printf.sprintf
-    "UPDATE forks SET input=json_set(input,'$[2]','elsewhere') WHERE ticket=%Ld"
-    correction.ticket));
+    "UPDATE forks SET %s WHERE ticket=%Ld" edit correction.ticket));
   check "a valid JSON edit moved the cancelled ticket" (Sqlite3.changes handle=1 && Sqlite3.db_close handle);
   check "the surviving candidate cannot hide damage in its interval"
     (match S.previous_exchange question with Error (Corrupt _) -> true | _ -> false)
@@ -1077,7 +1076,10 @@ let () =
     "conversations", [case "scope, transcript and replay" conversations;
                       case "uncertain send blocks only one channel" held_dialogue;
                       case "delayed handoff and recovery" interrupted_handoff;
-                      case "an edited route cannot hide a correction" hidden_correction];
+                      case "an edited route cannot hide a correction"
+                        (hidden_correction ~edit:"input=json_set(input,'$[2]','elsewhere')");
+                      case "a moved owner cannot hide a correction"
+                        (hidden_correction ~edit:"keeper='elsewhere'")];
     "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
                   Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];

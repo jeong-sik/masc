@@ -1,0 +1,269 @@
+(* The group check tools a Keeper calls: start packs the named files into
+   deliverable.tar and runs the group's check on the stub box of
+   {!Check_box_fixture}; status and cancel are for the Keeper that started the
+   run. *)
+
+open Alcotest
+open Masc
+open Check_box_fixture
+module Record = Keeper_check_run_record
+module Service = Keeper_check_run_service
+module Tool = Keeper_check_run_tool
+module Deliverable = Keeper_check_deliverable
+
+let deep_path = "site/" ^ String.make 110 'd' ^ "/note.txt"
+
+let files =
+  [ "site/index.html", "<h1>hi</h1>"; "site/a.css", "body{}\n"; deep_path, "deep" ]
+;;
+
+let packed files =
+  match Deliverable.pack files with
+  | Ok bytes -> bytes
+  | Error error -> fail (Deliverable.error_to_string error)
+;;
+
+let refusal files =
+  match Deliverable.pack files with
+  | Ok _ -> "packed"
+  | Error error -> Deliverable.error_to_string error
+;;
+
+let test_the_same_files_make_the_same_archive () =
+  check string "the order the files are named in does not matter" (packed files)
+    (packed (List.rev files));
+  check bool "an archive is whole 512-byte blocks" true
+    (String.length (packed files) mod 512 = 0);
+  check bool "no files is refused" true
+    (String.starts_with ~prefix:"check_deliverable_empty" (refusal []));
+  check bool "a path named twice is refused" true
+    (String.starts_with ~prefix:"check_deliverable_duplicate_path"
+       (refusal [ "a.txt", "1"; "a.txt", "2" ]));
+  check bool "a file name over 100 bytes is refused" true
+    (String.starts_with ~prefix:"check_deliverable_path_too_long"
+       (refusal [ "site/" ^ String.make 101 'n', "x" ]))
+;;
+
+let channel =
+  match Keeper_continuation_channel.dashboard ~thread_id:"thread-1" with
+  | Ok channel -> channel
+  | Error error -> fail error
+;;
+
+let group_id raw =
+  match Patchbay_first_class.validate_slug raw with
+  | Ok id -> id
+  | Error error -> fail error
+;;
+
+(* The box unpacks the archive with the system's tar and passes only when
+   every file came through with its bytes, the long path included. *)
+let check_argv =
+  [ "sh"
+  ; "-c"
+  ; String.concat " && "
+      [ "tar -xf deliverable.tar"
+      ; "test \"$(cat site/index.html)\" = '<h1>hi</h1>'"
+      ; "test \"$(cat site/a.css)\" = 'body{}'"
+      ; Printf.sprintf "test \"$(cat %s)\" = deep" deep_path
+      ; "echo '{\"result\":\"passed\"}'"
+      ]
+  ]
+;;
+
+let page_check ~harness_sha256 argv =
+  match
+    Keeper_group_check.make ~name:"page" ~runner:(Some "web-checker")
+      ~harness_sha256:(Some harness_sha256) ~timeout_sec:(Some 10) ~argv ~steps:[ "render" ]
+  with
+  | Ok definition -> definition
+  | Error error -> fail error
+;;
+
+(* [keeper-d] is a Docker Keeper in group [pages], whose check [page] runs
+   [argv]; its files are on the host. [keeper-a], the fixture's remote
+   Keeper, is in no group. *)
+let setup argv =
+  let base_path, _box_root, ssh_bin = fixture () in
+  let blobs = Tool_blob_store.create ~base_path in
+  let harness_sha256 =
+    (Tool_blob_store.put_durable blobs ~bytes:"HARNESS-BYTES" ~mime:"application/x-tar").sha256
+  in
+  save_keeper ~base_path "keeper-d"
+    "[keeper]\ninstructions = \"docker test keeper\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ngroup = \"pages\"\n";
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let group : Keeper_group_config.t =
+    { id = group_id "pages"
+    ; name = "Pages"
+    ; description = ""
+    ; instructions = ""
+    ; goals = []
+    ; required_identities = []
+    ; checks = [ page_check ~harness_sha256 argv ]
+    }
+  in
+  (match Keeper_group_config.save_atomic ~config_root group with
+   | Ok () -> ()
+   | Error error -> fail error);
+  let config = Workspace.default_config base_path in
+  let root =
+    match Verification_producer.resolve ~config ~producer:"keeper-d" with
+    | Ok (Verification_producer.Host (host, _)) -> Workspace_verification_store.bound_host_root host
+    | Ok (Verification_producer.Endpoint _) -> fail "a Docker Keeper's files are on the host"
+    | Error error -> fail error
+  in
+  List.iter
+    (fun (path, content) ->
+       let file = Filename.concat root path in
+       Fs_compat.mkdir_p (Filename.dirname file);
+       save file content)
+    files;
+  let record =
+    Record.replay
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename)
+  in
+  let service = Service.create ~ssh_bin ~base_path ~record ~blobs () in
+  config, service
+;;
+
+let call service ~sw ~config ~keeper name args =
+  Tool.run service ~sw ~config ~keeper ~continuation_channel:(Some channel) ~name ~args
+;;
+
+let answer (execution : Keeper_tool_execution.t) =
+  match execution.disposition with
+  | Tool_result.Completed () ->
+    (match execution.data with
+     | Some data -> data
+     | None -> fail "the answer has no data")
+  | Tool_result.Deferred () | Tool_result.Failed _ ->
+    fail ("the call did not complete: " ^ execution.raw_output)
+;;
+
+let refused what ~prefix (execution : Keeper_tool_execution.t) =
+  match execution.disposition with
+  | Tool_result.Failed _ ->
+    let contains =
+      let n = String.length prefix and h = String.length execution.raw_output in
+      let rec at i = i + n <= h && (String.equal (String.sub execution.raw_output i n) prefix || at (i + 1)) in
+      at 0
+    in
+    if not contains then failf "%s: expected %S in %s" what prefix execution.raw_output
+  | Tool_result.Completed () | Tool_result.Deferred () ->
+    failf "%s: expected a refusal, got %s" what execution.raw_output
+;;
+
+let start_args ?(check = "page") artifacts =
+  `Assoc
+    [ "check", `String check
+    ; "task", `String "task-1"
+    ; "artifacts", `List (List.map (fun reference -> `String reference) artifacts)
+    ]
+;;
+
+let artifacts = List.map (fun (path, _) -> "artifact:" ^ path) files
+
+let until_ended env service run_id =
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+    let rec poll () =
+      match Record.find (Service.record service) ~run_id with
+      | Some ({ status = Ended completion; _ } as run) -> run, completion
+      | Some { status = Running; _ } | None ->
+        Eio.Time.sleep (Eio.Stdenv.clock env) 0.05;
+        poll ()
+    in
+    poll ())
+;;
+
+let string_member name json =
+  match json with
+  | `Assoc fields ->
+    (match List.assoc_opt name fields with
+     | Some (`String value) -> value
+     | Some _ | None -> failf "no string %s in %s" name (Yojson.Safe.to_string json))
+  | _ -> failf "not an object: %s" (Yojson.Safe.to_string json)
+;;
+
+let test_a_member_checks_its_files () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let config, service = setup check_argv in
+  let started =
+    answer (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start" (start_args artifacts))
+  in
+  check string "a started run is running" "running" (string_member "state" started);
+  let run_id = string_member "run_id" started in
+  let run, completion = until_ended env service run_id in
+  (match completion.outcome with
+   | Record.Judged { verdict = Keeper_check_verdict.Passed; _ } -> ()
+   | Record.Judged
+       { verdict = Keeper_check_verdict.Failed _ | Keeper_check_verdict.Stopped _; _ }
+   | Record.Not_judged _ | Record.Timed_out | Record.Box_failed _ | Record.Command_unreached _
+   | Record.Cancelled _ | Record.Interrupted | Record.Run_raised _ ->
+     failf "the box did not get the files whole: %s"
+       (Yojson.Safe.to_string (Record.outcome_to_yojson completion.outcome)));
+  check (list string) "the run keeps the paths, sorted"
+    (List.sort String.compare (List.map fst files))
+    run.registration.artifacts;
+  check string "the run keeps the archive's address"
+    Agent_core_sha256.(digest_string (packed files) |> to_hex)
+    run.registration.deliverable_sha256;
+  check string "the starter reads how it ended" "ended"
+    (string_member "state"
+       (answer
+          (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_status"
+             (`Assoc [ "run_id", `String run_id ]))));
+  refused "another Keeper reads it" ~prefix:"check_run_not_yours"
+    (call service ~sw ~config ~keeper:"keeper-a" "keeper_check_status"
+       (`Assoc [ "run_id", `String run_id ]));
+  refused "another Keeper cancels it" ~prefix:"check_run_not_yours"
+    (call service ~sw ~config ~keeper:"keeper-a" "keeper_check_cancel"
+       (`Assoc [ "run_id", `String run_id ]));
+  check string "cancelling an ended run leaves it" "already_ended"
+    (string_member "cancel"
+       (answer
+          (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_cancel"
+             (`Assoc [ "run_id", `String run_id ]))))
+;;
+
+let test_a_start_is_refused_before_anything_runs () =
+  with_eio_env
+  @@ fun _env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let config, service = setup check_argv in
+  refused "a Keeper in no group" ~prefix:"check_not_a_member"
+    (call service ~sw ~config ~keeper:"keeper-a" "keeper_check_start" (start_args artifacts));
+  refused "a check the group does not define" ~prefix:"Unknown_check: group pages has no check \"spelling\"; its checks are page"
+    (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+       (start_args ~check:"spelling" artifacts));
+  refused "a path without artifact:" ~prefix:"is not artifact:<path"
+    (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+       (start_args [ "site/index.html" ]));
+  refused "a file that is not there" ~prefix:"check_file_unread: artifact:site/gone.html"
+    (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+       (start_args [ "artifact:site/gone.html" ]));
+  refused "a path named twice" ~prefix:"artifact:site/a.css is named twice"
+    (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+       (start_args [ "artifact:site/a.css"; "artifact:site/a.css" ]));
+  check int "nothing ran" 0 (List.length (Record.runs (Service.record service)))
+;;
+
+let () =
+  if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--box-stub"
+  then box_stub_main ()
+  else
+    run "keeper_check_run_tool"
+      [ ( "deliverable"
+        , [ test_case "the same files make the same archive" `Quick
+              test_the_same_files_make_the_same_archive
+          ] )
+      ; ( "tools"
+        , [ test_case "a member checks its files" `Quick test_a_member_checks_its_files
+          ; test_case "a start is refused before anything runs" `Quick
+              test_a_start_is_refused_before_anything_runs
+          ] )
+      ]
+;;

@@ -4396,6 +4396,11 @@
  (libraries masc_test_deps check_box_fixture masc.patchbay eio_main))
 
 (test
+ (name test_keeper_check_run_tool)
+ (modules test_keeper_check_run_tool)
+ (libraries masc_test_deps check_box_fixture masc.patchbay masc.patchbay_stage eio_main))
+
+(test
  (name test_browser_lane)
  (modules test_browser_lane)
  (libraries alcotest eio_main eio yojson masc.browser_lane masc.time_compat masc.monotonic_deadline))

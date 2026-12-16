@@ -44,7 +44,9 @@ val run :
   (finished, error) result
 (** Runs [walk] once on the text of [event]. The walk's [keeper] must be a
     registered operator Keeper with a runtime; its persona and [always_allow]
-    are read the way its own turns read them. The run's ending maps to
+    are read the way its own turns read them, once the run has its slot of
+    [pool], so a run that waited starts on what they are then. The run's
+    ending maps to
     {!Patch_walk_laws.walk_end}:
     - a complete, non-blank visible answer: [Walk_answer];
     - a host that is not an operator Keeper or has no runtime, and a refusal
@@ -78,12 +80,13 @@ module For_testing : sig
     base_path:string ->
     config_dir:string option ->
     patch_id:string ->
-    host:host ->
+    host:(unit -> host) ->
     Patchbay_walks.walk ->
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     (finished, error) result
-  (** {!run} with a resolved host and [drive] in place of the model run.
+  (** {!run} with [host] in place of reading the walk's Keeper, called once
+      the run has its slot, and [drive] in place of the model run.
       [drive] answers [Ok (Some text)] for a complete visible answer and
       [Ok None] for a run that ended without one. *)
 end

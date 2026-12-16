@@ -145,8 +145,8 @@ let walk_end_of_result ~patch_id ~walk = function
 
 (* [host] came from [resolve_host], or from a test standing in for it, so it
    is a registered operator Keeper. *)
-let run_with ~drive ~pool ~base_path ~config_dir ~patch_id ~host ~(walk : Patchbay_walks.walk)
-    ~event ~record_tool_call =
+let run_on_host ~drive ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.walk) ~event
+    ~record_tool_call host =
   let decide = decide ~patch_id ~walk ~host_is_operator:true in
   let crashed detail =
     log_ending ~patch_id ~walk detail;
@@ -164,24 +164,43 @@ let run_with ~drive ~pool ~base_path ~config_dir ~patch_id ~host ~(walk : Patchb
     match Tools.tools context walk.tools with
     | Error error -> crashed ("tools not built: " ^ Tool_bridge.schema_error_to_string error)
     | Ok tools ->
-      walk_end_of_result ~patch_id ~walk (drive ~workspace ~system_prompt ~goal:event ~tools)
+      walk_end_of_result
+        ~patch_id
+        ~walk
+        (drive ~host ~workspace ~system_prompt ~goal:event ~tools)
   in
+  (* Each run gets a base of its own, named by a fresh id. *)
+  match Walk.base (Patch_walks { base_path }) ~walk_id:(Random_id.uuid_v7 ()) with
+  | Error detail -> decide ~cleanup:(Ok ()) (crashed detail)
+  | Ok base ->
+    (match Walk.with_workspace ~config_dir Patch base use with
+     | Ok (walk_end, cleanup) ->
+       (match cleanup with
+        | Ok () -> ()
+        | Error failure -> log_ending ~patch_id ~walk (Walk.cleanup_failure_to_string failure));
+       decide ~cleanup walk_end
+     | Error (Walk.Not_created (path, detail)) ->
+       decide ~cleanup:(Ok ()) (crashed (path ^ ": " ^ detail))
+     | Error (Walk.Unresolved removal) ->
+       let failure = Walk.Walk_base_unresolved removal in
+       decide ~cleanup:(Error failure) (crashed (Walk.cleanup_failure_to_string failure)))
+;;
+
+(* The host is read once the run has its slot: a run can wait long for one,
+   and it starts on the runtime, persona and switch the host has then. *)
+let run_with ~resolve ~drive ~pool ~base_path ~config_dir ~patch_id ~walk ~event ~record_tool_call =
   with_slot pool (fun () ->
-    (* Each run gets a base of its own, named by a fresh id. *)
-    match Walk.base (Patch_walks { base_path }) ~walk_id:(Random_id.uuid_v7 ()) with
-    | Error detail -> decide ~cleanup:(Ok ()) (crashed detail)
-    | Ok base ->
-      (match Walk.with_workspace ~config_dir Patch base use with
-       | Ok (walk_end, cleanup) ->
-         (match cleanup with
-          | Ok () -> ()
-          | Error failure -> log_ending ~patch_id ~walk (Walk.cleanup_failure_to_string failure));
-         decide ~cleanup walk_end
-       | Error (Walk.Not_created (path, detail)) ->
-         decide ~cleanup:(Ok ()) (crashed (path ^ ": " ^ detail))
-       | Error (Walk.Unresolved removal) ->
-         let failure = Walk.Walk_base_unresolved removal in
-         decide ~cleanup:(Error failure) (crashed (Walk.cleanup_failure_to_string failure))))
+    match resolve () with
+    | Ok host ->
+      run_on_host ~drive ~base_path ~config_dir ~patch_id ~walk ~event ~record_tool_call host
+    | Error refusal ->
+      log_ending ~patch_id ~walk (host_refusal_to_string refusal);
+      decide
+        ~patch_id
+        ~walk
+        ~host_is_operator:(admitted_as_operator refusal)
+        ~cleanup:(Ok ())
+        (walk_end_of_host_refusal refusal))
 ;;
 
 let drive_model ~patch_id ~(walk : Patchbay_walks.walk) ~host ~workspace ~system_prompt ~goal
@@ -199,26 +218,16 @@ let drive_model ~patch_id ~(walk : Patchbay_walks.walk) ~host ~workspace ~system
 ;;
 
 let run ~pool ~config ~patch_id walk ~event ~record_tool_call =
-  match resolve_host ~config walk.Patchbay_walks.keeper with
-  | Error refusal ->
-    log_ending ~patch_id ~walk (host_refusal_to_string refusal);
-    decide
-      ~patch_id
-      ~walk
-      ~host_is_operator:(admitted_as_operator refusal)
-      ~cleanup:(Ok ())
-      (walk_end_of_host_refusal refusal)
-  | Ok host ->
-    run_with
-      ~drive:(drive_model ~patch_id ~walk ~host)
-      ~pool
-      ~base_path:config.Workspace.base_path
-      ~config_dir:(Env_config_core.masc_config_dir_opt ())
-      ~patch_id
-      ~host
-      ~walk
-      ~event
-      ~record_tool_call
+  run_with
+    ~resolve:(fun () -> resolve_host ~config walk.Patchbay_walks.keeper)
+    ~drive:(drive_model ~patch_id ~walk)
+    ~pool
+    ~base_path:config.Workspace.base_path
+    ~config_dir:(Env_config_core.masc_config_dir_opt ())
+    ~patch_id
+    ~walk
+    ~event
+    ~record_tool_call
 ;;
 
 let sweep ~base_path =
@@ -247,6 +256,15 @@ module For_testing = struct
   let pool = make_pool
 
   let run ~drive ~pool ~base_path ~config_dir ~patch_id ~host walk ~event ~record_tool_call =
-    run_with ~drive ~pool ~base_path ~config_dir ~patch_id ~host ~walk ~event ~record_tool_call
+    run_with
+      ~resolve:(fun () -> Ok (host ()))
+      ~drive:(fun ~host:(_ : host) -> drive)
+      ~pool
+      ~base_path
+      ~config_dir
+      ~patch_id
+      ~walk
+      ~event
+      ~record_tool_call
   ;;
 end

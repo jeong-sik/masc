@@ -52,9 +52,10 @@ let outcome_label : string Laws.outcome -> string = function
       | Laws.Review_many_verdicts ) -> "failed review"
 ;;
 
-let run_case ?(walk = walk ()) ?(event = "EVENT TEXT") ?(record = ignore) ~drive ~pool ~base_path () =
+let run_case ?(walk = walk ()) ?(event = "EVENT TEXT") ?(record = ignore)
+    ?(read_host = fun () -> host) ~drive ~pool ~base_path () =
   match
-    Run.For_testing.run ~drive ~pool ~base_path ~config_dir:None ~patch_id ~host walk ~event
+    Run.For_testing.run ~drive ~pool ~base_path ~config_dir:None ~patch_id ~host:read_host walk ~event
       ~record_tool_call:record
   with
   | Ok finished -> finished
@@ -132,7 +133,8 @@ let test_owner_and_input_pair () =
   | Runtime.Operator_keeper_spill -> fail "a patch walk spilled into the spare lane"
 ;;
 
-(* With one slot, a second run waits for the first to end, and then runs. *)
+(* With one slot, a second run waits for the first to end, and then runs. Its
+   host is read only then, so it starts on what the host is at that time. *)
 let test_a_full_pool_waits () =
   with_temp_dir "patch-walk-pool-" (fun base_path ->
     Eio_main.run (fun _env ->
@@ -140,6 +142,11 @@ let test_a_full_pool_waits () =
       let first_started, set_first_started = Eio.Promise.create () in
       let release_first, set_release_first = Eio.Promise.create () in
       let second_started = ref false in
+      let host_read = ref false in
+      let read_host () =
+        host_read := true;
+        host
+      in
       let first ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
         Eio.Promise.resolve set_first_started ();
         Eio.Promise.await release_first;
@@ -152,9 +159,11 @@ let test_a_full_pool_waits () =
       Eio.Switch.run (fun sw ->
         let a = Eio.Fiber.fork_promise ~sw (fun () -> run_case ~drive:first ~pool ~base_path ()) in
         Eio.Promise.await first_started;
-        let b = Eio.Fiber.fork_promise ~sw (fun () -> run_case ~drive:second ~pool ~base_path ()) in
+        let b = Eio.Fiber.fork_promise ~sw (fun () ->
+          run_case ~read_host ~drive:second ~pool ~base_path ()) in
         for _ = 1 to 20 do Eio.Fiber.yield () done;
         check bool "the second run has not started" false !second_started;
+        check bool "the second run has not read its host" false !host_read;
         check bool "the second run has not ended" true (Option.is_none (Eio.Promise.peek b));
         Eio.Promise.resolve set_release_first ();
         let a = Eio.Promise.await_exn a and b = Eio.Promise.await_exn b in

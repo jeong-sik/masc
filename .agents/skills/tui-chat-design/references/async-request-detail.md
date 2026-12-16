@@ -117,8 +117,8 @@
   원자적 snapshot이나 Task 완료 증명이 아니다. 기존 완전한 Task 문서 렌더러를 실제 두
   consumer가 공유하며, 문구·배치·snapshot·PTY 검사를 새로 만들지 않는다.
 - Task 이력의 최근 배열을 전체 이력으로 부르지 않는다. 이어읽기는
-  `/api/v1/dashboard/tasks/history/page`의 원본 Task·요청 cursor echo·다음 cursor를 사용하고,
-  파일 교체·변경된 행 경계·해석 실패를 빈 이력이나 종결로 바꾸지 않는다. continuation을
+  GraphQL `Task.history`의 원본 Task·마지막 edge cursor·`pageInfo.hasNextPage`를 사용하고,
+  파일 교체·변경된 행 경계·해석 실패(`problem`)를 빈 이력이나 종결로 바꾸지 않는다. continuation을
   다른 Task/workspace에 빌려주거나 실패 시 기존 slice로 조용히 대체하지 않는다. 서버 경로가
   있어도 실제 TUI 소비자·재조회·소유권·이전 관측 연결 전에는 화면 개선 완료로 세지 않는다.
 - 이어읽기의 물리 중복 검사는 검증된 prefix에 속한 불변 source/file/byte-offset 집합을 쓴다.

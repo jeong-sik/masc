@@ -137,8 +137,8 @@ let connection_typ ~page_info_typ =
             ~resolve:(fun _ (e : History.event Graphql_relay_connection.edge) -> e.node)
         ]
   in
-  (* A union member needs one field. [detail] keeps the error code the REST
-     page answers with; a client tells the members apart by __typename. *)
+  (* A union member needs one field. [detail] is a fixed code for people
+     and logs; a client tells the members apart by __typename. *)
   let detail_only name detail =
     Schema.obj name
       ~fields:

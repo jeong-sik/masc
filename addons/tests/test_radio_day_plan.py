@@ -252,12 +252,13 @@ id = "lounge"''')
         self.clock.advance(-2)
         self.assertFalse(self.air.signal_current(original, json.loads(original["payload_json"]), self.clock()))
         self.assertTrue((await self.call("news-cal", args=self.plan))["isError"])
-        self.air.briefs.request_day_plans()
+        # Simulate an exit before the next pass through the production desk.
         reopened = RadioStore(self.root / "state")
         self.addCleanup(reopened.close)
         air = AirEngine(reopened, LiveConfig(self.root), self.voice, clock=self.clock)
         self.addAsyncCleanup(air.shutdown)
         air.wired_outputs = {"desk-news-cal"}
+        air.briefs.request_day_plans()
         self.assertFalse(air.signal_current(original, json.loads(original["payload_json"]), self.clock()))
 
     async def test_restoring_a_past_draft_instead_requires_new_copy(self):
@@ -272,6 +273,29 @@ id = "lounge"''')
         self.assertNotEqual(restored["edition"], first["edition"])
         self.assertTrue((await self.file_from_plan(first))["isError"])
         self.assertFalse((await self.file_from_plan(restored))["isError"])
+
+    async def test_clock_only_records_the_first_observation_and_survives_a_desk_failure(self):
+        original = self.store.set_meta
+        writes = []
+        def count(key, value):
+            if key == "production_day_start":
+                writes.append(value)
+                if len(writes) == 1:
+                    raise OSError("temporary failure")
+            return original(key, value)
+        with patch.object(self.store, "set_meta", side_effect=count):
+            await self.air.tick()
+            self.assertFalse(writes)
+            self.assign()
+            with self.assertLogs("radio.air", level="WARNING"):
+                await self.air.tick()
+            self.assertIsNotNone(self.air.heartbeat_summary()["heartbeat_at"])
+            await self.air.tick()
+            self.air.briefs.request_day_plans()
+            self.clock.advance(61)
+            await self.air.tick()
+            self.assertEqual(len(writes), 2)
+            self.assertEqual(writes[0], writes[1])
 
     async def test_requires_enabled_private_assignment_and_live_station(self):
         self.air.briefs.request_day_plans()

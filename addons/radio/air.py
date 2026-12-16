@@ -1752,6 +1752,10 @@ class AirEngine:
         enabled_ids = {c.id for c in st.channels if c.enabled}
         await self._discard_standby(self._standby.keys() - enabled_ids)
         ts = float(self.clock()) if now is None else now
+        try:
+            self.briefs.observe_production_day(st, ts)
+        except Exception as exc:
+            LOG.warning("Could not record the production day (%s)", type(exc).__name__)
         if ts - self._last_news_check >= 10.0:
             self._last_news_check = ts
             self.publisher_previews.retire(ts)

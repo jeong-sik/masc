@@ -88,6 +88,20 @@ class ProgrammeBriefs:
         self.air = air
         self.store = air.store
         self.allow_youtube = False
+        self._observed_zone = None
+        self._observe_after = 0
+
+    def observe_production_day(self, st, now):
+        """Retire yesterday's plan even across a crash between two desk passes."""
+        if self._observed_zone == st.timezone and now < self._observe_after:
+            return
+        if (self.air.config.last_error or not any(ch.brief_editor for ch in st.channels)
+                or self.store.mode() != PlaybackMode.LIVE):
+            return
+        today, end = st.broadcast_day(now)
+        if today > int(self.store.get_meta("production_day_start", "0")):
+            self.store.set_meta("production_day_start", str(today))
+        self._observed_zone, self._observe_after = st.timezone, end
 
     def _next_day(self, st, ch, now):
         if (not ch.enabled or not ch.brief_editor or not st.is_newsroom(ch.brief_editor)
@@ -161,9 +175,7 @@ class ProgrammeBriefs:
         now = self.air.clock()
         # Also retain the last completed tick if midnight fell between
         # planning passes and the wall clock has since stepped back.
-        today = st.broadcast_day(max(now, self.air.heartbeat_summary(now)["heartbeat_at"] or now))[0]
-        if today > int(self.store.get_meta("production_day_start", "0")):
-            self.store.set_meta("production_day_start", str(today))
+        self.observe_production_day(st, max(now, self.air.heartbeat_summary(now)["heartbeat_at"] or now))
         for ch in st.channels:
             binding = desk_binding(self.air, ch.brief_editor)
             if not binding or not (day := self._next_day(st, ch, now)):

@@ -92,7 +92,7 @@ let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
               ^ "assert any(a.startswith('--session-id=') for a in args); "
               ^ "assert not any(a.startswith('--resume') for a in args); "
               ^ "assert '--no-session-persistence' in args and '--strict-mcp-config' in args; "
-              ^ "assert args[args.index('--tools')+1] == ''")
+              ^ "assert args[args.index('--tools')+1] == 'ToolSearch', 'unexpected fork tool set'")
            ^ " \"$@\"" ]
        else [])
     @ [ "session=''"

@@ -791,7 +791,8 @@ let cleanup_dir path =
 
 let test_registry_nested_masc_path () =
   let workspace = temp_dir "registry_nested_masc_path" in
-  let child = Filename.concat workspace ".masc" in
+  (* Keep the nested workspace distinct after its config suffix is resolved. *)
+  let child = Filename.concat workspace "nested" in
   let config_dir = Filename.concat child ".masc" in
   let supplied_path = Filename.concat config_dir ".masc" in
   KR.For_testing.clear ();
@@ -869,7 +870,7 @@ let test_nested_keeper_directives_and_event_intake () =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio.Switch.run @@ fun sw ->
       KR.For_testing.clear ();
-      let child = Filename.concat workspace Common.masc_dirname in
+      let child = Filename.concat workspace "nested" in
       let root_dir = Filename.concat child Common.masc_dirname in
       let child_input = Filename.concat root_dir Common.masc_dirname in
       List.iter (fun dir -> Unix.mkdir dir 0o700) [ child; root_dir; child_input ];

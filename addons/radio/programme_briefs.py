@@ -263,15 +263,26 @@ class ProgrammeBriefs:
         _, note = self._latest(slot)
         return note.get("story_after_songs", 0) if note else 0
 
-    def for_show(self, actor, st, ch, start, *, at):
+    def for_show(self, actor, st, ch, start, *, at, upcoming=False):
         slot = occurrence(self.air, st, ch, start)
         if not slot:
             return {}
         if not st.is_newsroom(actor) and actor != slot.host:
-            if actor not in slot.panel or actor in self.air.busy_hosts(st, at, ch.id):
+            if actor not in slot.panel or actor in self.air.busy_hosts(st, start if upcoming else at, ch.id):
                 return {}
-        _, note = self._latest(slot)
-        return {"preparation": note} if note else {}
+        version, note = self._latest(slot)
+        result = {"preparation": note} if note else {}
+        # Use the same live assignment as a fresh brief. Delivery does not
+        # mean the research was filed, and a read must never page the editor.
+        if (upcoming and actor and actor == slot.music_editor
+                and self._revision(slot, version, st, at).get("music_editor") == actor):
+            research = (note or {}).get("music_research")
+            result["my_music_assignment"] = {
+                "state": "working" if research else "assigned",
+                "suggested_call": {"tool": "radio_newsroom", "action": "brief",
+                                   "channel": slot.channel, "slot_start": slot.start},
+            }
+        return result
 
     def _revision(self, slot, version, st, now):
         # A transfer, withdrawal, or start of playout retires the pre-show

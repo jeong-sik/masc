@@ -46,6 +46,41 @@ class PreparationTests(NewsDeskCase):
             "SELECT * FROM signals WHERE json_extract(payload_json,'$.reason')='music_research'"
         ).fetchall()
 
+    async def test_assigned_editor_can_resume_the_next_show_after_a_delivered_notice(self):
+        self._plan_evening_music()
+        with patch("worker.deliver", return_value=("accepted", False)):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        notice, = self.music_calls()
+        self.assertIsNotNone(notice["delivered_at"])
+        for who in ("host-a", "news-ed", "guest-c"):
+            self.assertNotIn("my_music_assignment", str(await self.status(who)))
+        self.assertNotIn("my_music_assignment", str(self.air.public_on_air("main")))
+
+        async def resume(who="news-cal"):
+            return (await self.status(who))["next_show"].get("my_music_assignment")
+
+        hint = await resume()
+        self.assertTrue(hint)
+        call = dict(hint["suggested_call"])
+        self.assertEqual(hint["state"], "assigned")
+        self.assertNotIn("brief_revision", call)
+        result = await self.call("news-cal", call.pop("tool"), call)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"], await self.read("news-cal"))
+        self.assertEqual(hint, await resume())
+        self.assertEqual([x["id"] for x in self.music_calls()], [notice["id"]])
+        self.assertFalse(self.store.next_queued("main"))
+
+        self.air.wired_outputs.remove("desk-news-cal")
+        self.assertIsNone(await resume())
+        self.assign_music("news-ed")
+        self.assertIsNone(await resume("news-ed"))
+        self.air.briefs.request_music()
+        self.assertIsNone(await resume())
+        self.assertTrue(await resume("news-ed"))
+        self.store.set_mode(PlaybackMode.REHEARSAL)
+        self.assertIsNone(await resume("news-ed"))
+
     async def test_next_show_commissions_one_private_desk_without_overwriting_existing_work(self):
         self.clock.advance(-1200)
         original = await self.write((await self.read())["brief_revision"])
@@ -298,6 +333,7 @@ class PreparationTests(NewsDeskCase):
         self.clock.advance(-3)
         self.assertFalse(self.air.signal_current(first, json.loads(first["payload_json"]), self.clock()))
         self.assertNotIn("music_editor", await self.read())
+        self.assertNotIn("my_music_assignment", str(await self.status("news-cal")))
         stale = await self.call("news-cal", args={"action": "prepare", **self.slot, "body": self.copy,
                                                  "brief_revision": original["brief_revision"]})
         self.assertEqual(stale["structuredContent"]["code"], "stale_brief")
@@ -431,6 +467,9 @@ class PreparationTests(NewsDeskCase):
         first = await self.write(before["brief_revision"], editor, music_sources=sources, music_check=check)
         self.assertEqual(first["preparation"]["music_research"]["check"], check)
         self.assertEqual(first["music_editor"], editor)
+        assignment = (await self.status(editor))["next_show"]["my_music_assignment"]
+        self.assertEqual(assignment["state"], "working")
+        self.assertNotIn("music_sources", assignment["suggested_call"])
         updated = await self.write(first["brief_revision"], "host-a", body="원래 질문을 더 짧게")
         self.assertEqual(updated["preparation"]["music_research"], first["preparation"]["music_research"])
         self.air.briefs.request_music()
@@ -456,6 +495,7 @@ class PreparationTests(NewsDeskCase):
         submitted = await self.write(updated["brief_revision"], editor, music_sources=sources, music_check=done,
                                      body=updated["preparation"]["body"])
         self.assertNotIn("music_editor", submitted)
+        self.assertNotIn("my_music_assignment", (await self.status(editor))["next_show"])
         note = submitted["preparation"]["music_research"]
         self.assertEqual((note["sources"], note["check"]), (sources, done))
         self.assertEqual((await self.status())["next_show"]["preparation"]["music_research"], note)

@@ -19,6 +19,7 @@ val start :
 
 val deliver :
   base_path:string -> Keeper_fork_store.row -> receipt:string -> (string, string) result
-(** Strict queue admission under the original owner's shutdown fence.
+(** Durable handoff under the original owner's shutdown fence.
     A successful return names the exact receipt durably accepted by the
-    parent queue. It does not imply a completed parent turn. *)
+    parent queue or the original channel transcript. A transcript handoff
+    does not enqueue another turn. Neither proves a completed parent turn. *)

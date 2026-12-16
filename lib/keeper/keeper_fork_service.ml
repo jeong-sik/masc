@@ -38,7 +38,7 @@ let publish ~instance ~keeper =
 
 type no_claim = |
 
-let deliver ~base_path (row : Store.row) ~receipt =
+let deliver_parent ~base_path (row : Store.row) ~receipt =
   let keeper = row.input.keeper in
   let* stimulus = Keeper_fork_join.stimulus row ~receipt in
   let check_owner () =
@@ -62,6 +62,12 @@ let deliver ~base_path (row : Store.row) ~receipt =
   | Ordinary (Stimulus_shutdown_reserved op) -> Error (Queue.shutdown_reserved_detail op)
   | Ordinary (Stimulus_storage_error why) -> Error why
   | Claimed _ -> .
+;;
+
+let deliver ~base_path (row : Store.row) ~receipt =
+  match row.input.source with
+  | Dialogue _ -> Keeper_fork_transcript.deliver ~base_path row ~receipt
+  | Thought _ | Panel _ | Panel_delivery _ -> deliver_parent ~base_path row ~receipt
 ;;
 
 let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~authorize =

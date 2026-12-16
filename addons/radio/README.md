@@ -1461,7 +1461,22 @@ Each has `artist`, `title`, `publisher`, a direct HTTPS `url` and a short `fact`
   for daily or weekly, YYYY-MM for monthly). Identify the chart and dates
   in `fact`. Both archived charts must fall in the requested month.
 - `review` takes the article's publication `date` (YYYY-MM-DD).
-- `discovery` takes a `reason` for following a verified lead to a deeper cut.
+- `discovery` takes a `reason` for following a verified lead to a different song.
+- `comparison` takes a `reason` for comparing another recording of the same
+  song, such as a cover, a live take or a remaster.
+
+An assigned producer can save partial sources with
+`music_check={"state":"working","note":"Still checking the singles chart."}`
+on the same `prepare` call. The assignment and delivery ID stay in place.
+Check the latest assignment, copy and revision again, then send all retained
+sources with `state="ready"` and a short `note` on what changed or could
+not be confirmed. A single final submission works too. Read the check in
+`preparation.music_research.check`. A working copy still needs editorial
+review. An explicit submission cannot reopen the desk.
+
+A text-only edit preserves the check. Replacing a working list requires a
+fresh check. Existing clients filing new sources without a check retain the
+original one-step submission. To clear the list, omit the check.
 
 Send the complete set to replace it. Omit it to keep the existing research,
 or send an empty object without `years_ago` to clear just the sources.

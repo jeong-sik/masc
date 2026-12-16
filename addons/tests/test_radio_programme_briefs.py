@@ -416,6 +416,107 @@ class PreparationTests(NewsDeskCase):
                                               "music_sources": notes}))["isError"])
         self.assertEqual(await self.read(), cleared)
 
+    async def test_working_notes_keep_the_single_assignment_until_explicit_submission(self):
+        self._plan_evening_music()
+        editor = "news-cal"
+        before = await self.read(editor)
+        self.assertEqual(before["music_editor"], editor)
+        job, = self.music_calls()
+        ledger = self.air.briefs._assignments()
+        album = dict(artist="노을", title="첫 음반", publisher="주간 차트", rank=21,
+                     market="영국", period="weekly", date=before["music_window"]["archive_month"] + "-10",
+                     url="https://chart.example/albums", fact="21위는 음반 순위")
+        sources = {"archive_album_chart": album}
+        check = {"state": "working", "note": "싱글 차트와 이 음반의 다른 수록곡을 확인 중"}
+        first = await self.write(before["brief_revision"], editor, music_sources=sources, music_check=check)
+        self.assertEqual(first["preparation"]["music_research"]["check"], check)
+        self.assertEqual(first["music_editor"], editor)
+        updated = await self.write(first["brief_revision"], "host-a", body="원래 질문을 더 짧게")
+        self.assertEqual(updated["preparation"]["music_research"], first["preparation"]["music_research"])
+        self.air.briefs.request_music()
+        self.assertEqual(ledger, self.air.briefs._assignments())
+        self.assertEqual([row["id"] for row in self.music_calls()], [job["id"]])
+        with patch("worker.deliver", return_value=("accepted", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_awaited_once()
+            self.assertNotIn(check["note"], str(send.await_args))
+        # An old client can edit the text but cannot accidentally certify a partial source list.
+        request = {"action": "prepare", **self.slot, "body": self.copy,
+                   "brief_revision": updated["brief_revision"], "music_sources": sources}
+        self.assertTrue((await self.call(editor, args=request))["isError"])
+        self.assertEqual(await self.read(), updated)
+        same_work = dict(artist="다른 밴드", title="첫눈 (라이브)", publisher="제작사",
+                         url="https://label.example/takes", fact="같은 곡의 공연판", reason="후렴을 누가 부르는지 비교")
+        lesser = dict(same_work, title="아랫집", fact="같은 음반의 일곱 번째 곡",
+                      reason="싱글과 같은 연주자가 다른 악기를 맡았다")
+        sources = dict(sources, comparison=same_work, discovery=lesser,
+                       archive_chart=dict(album, title="첫눈", rank=1, url="https://chart.example/singles",
+                                          fact="그 주의 싱글 1위"))
+        done = {"state": "ready", "note": "리마스터는 비교판으로 돌리고 다른 곡을 골랐다"}
+        submitted = await self.write(updated["brief_revision"], editor, music_sources=sources, music_check=done,
+                                     body=updated["preparation"]["body"])
+        self.assertNotIn("music_editor", submitted)
+        note = submitted["preparation"]["music_research"]
+        self.assertEqual((note["sources"], note["check"]), (sources, done))
+        self.assertEqual((await self.status())["next_show"]["preparation"]["music_research"], note)
+        self.air.briefs.request_music()
+        self.assertEqual(len(self.music_calls()), 1)
+        self.assertFalse(self.store.next_queued("main"))
+        self.assertFalse(self.voice.calls)
+        self.assertNotIn(done["note"], str(self.air.public_on_air("main")))
+        replay = dict(request, brief_revision=submitted["brief_revision"], music_check=check)
+        self.assertTrue((await self.call(editor, args=replay))["isError"])
+        self.assertEqual(await self.read(), submitted)
+
+    async def test_research_check_has_a_real_desk_and_cannot_hide_a_withdrawal(self):
+        self._plan_evening_music()
+        first = await self.read()
+        ref = dict(artist="한밤", title="두 사람", publisher="레이블", url="https://label.example/a",
+                   fact="공연판의 연주 명단", reason="두 녹음의 편곡을 비교한다")
+        working = {"state": "working", "note": "다른 수록곡을 찾는 중"}
+        args = dict(self.slot, action="prepare", brief_revision=first["brief_revision"], body=self.copy,
+                    music_sources={"comparison": ref}, music_check=working)
+        self.assertTrue((await self.call("host-a", args=args))["isError"])
+        for edit in ({"music_sources": {}}, {"music_check": {}}, {"music_check": dict(working, state="guess")},
+                     {"music_check": dict(working, note=" ")}, {"music_check": dict(working, note="x" * 301)},
+                     {"music_sources": {"comparison": dict(ref, url="file:///music")}}):
+            self.assertTrue((await self.call("news-cal", args={**args, **edit}))["isError"])
+        self.assertEqual(await self.read(), first)
+        saved = await self.write(first["brief_revision"], "news-cal", music_sources=args["music_sources"],
+                                 music_check=working)
+        cleared = await self.write(saved["brief_revision"], "news-cal", music_sources={})
+        self.assertNotIn("music_editor", cleared)
+        self.assertNotIn("music_research", cleared["preparation"])
+        self.air.briefs.request_music()
+        self.assertEqual(len(self.music_calls()), 1)
+
+    async def test_a_partial_save_survives_rotation_but_cannot_renew_an_expired_assignment(self):
+        self._plan_evening_music()
+        book = await self.read()
+        partial = {"comparison": dict(artist="빛", title="얕은 바다", publisher="레이블",
+                                      url="https://label.example/take", fact="공연 실황", reason="도입부의 악기 비교")}
+        check = {"state": "working", "note": "공연 음반의 다른 수록곡을 찾는다."}
+        saved = await self.write(book["brief_revision"], "news-cal", music_sources=partial, music_check=check)
+        # Only an explicitly filed or withdrawn note can retire a commission.
+        self._insert_earlier_show()
+        self.assertNotIn("music_editor", await self.read())
+        self.clock.advance(600)
+        self.air.briefs.request_music()
+        self.assertEqual(await self.read(), saved)
+        self.clock.advance(3600)
+        await self.air.tick()
+        self.assertNotIn("music_editor", await self.read())
+        stale = dict(self.slot, action="prepare", body=self.copy, brief_revision=saved["brief_revision"],
+                     music_sources=partial, music_check=check)
+        self.assertEqual((await self.call("news-cal", args=stale))["structuredContent"]["code"], "stale_brief")
+        current = await self.read()
+        late = await self.call("news-cal", args=dict(stale, brief_revision=current["brief_revision"]))
+        self.assertEqual(late["structuredContent"]["code"], "no_music_assignment")
+        ready = {"state": "ready", "note": "싱글 자료는 확인하지 못해 비교용 공연판만 남긴다."}
+        resolved = await self.write(current["brief_revision"], "news-cal", music_sources=partial, music_check=ready)
+        self.assertEqual(resolved["preparation"]["music_research"]["check"], ready)
+        self.assertNotIn("music_editor", resolved)
+
     async def test_album_chart_does_not_supply_a_song_rank_or_bypass_the_archive_month(self):
         empty = await self.read()
         album = dict(artist="여울", title="여울", publisher="월간 음반 차트",

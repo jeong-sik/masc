@@ -84,14 +84,16 @@
       const cut = run.cue;
       try {
         const id = p.getVideoData()?.video_id;
-        const at = p.getCurrentTime() * 1000;
+        // Keep the same seconds passed to loadVideoById. Multiplying
+        // 32.001 by 1000 again can put it strictly before its own cue.
+        const at = p.getCurrentTime();
         const duration = p.getDuration() * 1000;
         if (id && id !== cut.video_id) return close();
         // A publisher can trim a video without changing its ID. Verify the
         // player clock in the same milliseconds as the reviewed recording.
         if (Math.round(duration) !== cut.duration_ms) return unavailable(run);
-        if (at >= cut.end_ms) return close();
-        if (!Number.isFinite(at) || at < cut.start_ms) return unavailable(run);
+        if (at >= cut.end_ms / 1000) return close();
+        if (!Number.isFinite(at) || at < cut.start_ms / 1000) return unavailable(run);
         // PLAYING, BUFFERING and UNSTARTED can alternate without advancing.
         // Only actual progress or a listener pause extends the stall window.
         const fraction = loaded(p);
@@ -160,7 +162,7 @@
                 if (!run.started) {
                   run.started = true;
                   run.advancedAt = performance.now();
-                  run.position = cue.start_ms;
+                  run.position = cue.start_ms / 1000;
                   run.loaded = loaded(run.player);
                   watch(run);
                 }

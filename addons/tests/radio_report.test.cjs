@@ -144,3 +144,37 @@ test("return on a seek outside the cut, a different recording, a hidden page or 
     assert.deepEqual(r.calls.slice(2), ["destroy", "resume"]);
   }
 });
+
+test("a cut can start at the exact reviewed millisecond but not just before it", async () => {
+  const r = setup();
+  const cue = { ...cut, start_ms: 32001, end_ms: 48200 };
+  const p = await r.ready(cue);
+  r.session.open(cue);
+  p.state(states.PLAYING);
+  assert.equal(r.session.active(), true, "the exact start is playable");
+  p.time = cue.start_ms / 1000 - 0.00001;
+  r.tick(16);
+  assert.equal(r.session.active(), false, "an actual seek below the start is rejected");
+});
+
+test("the player closes at the exact end even when converting back to milliseconds loses precision", async () => {
+  const r = setup();
+  const cue = { ...cut, end_ms: 32001 };
+  const p = await r.ready(cue);
+  r.session.open(cue);
+  p.state(states.PLAYING);
+  assert.equal(r.session.active(), true);
+  p.time = cue.end_ms / 1000;
+  r.tick(16);
+  assert.equal(r.session.active(), false, "the exact end must close");
+});
+
+test("a valid passage can end at the exact source duration", async () => {
+  const r = setup();
+  const cue = { ...cut, start_ms: 31000, end_ms: 32001, duration_ms: 32001 };
+  const p = await r.ready(cue);
+  p.duration = cue.duration_ms / 1000;
+  r.session.open(cue);
+  p.state(states.PLAYING);
+  assert.equal(r.session.active(), true, "the exact source duration is sufficient");
+});

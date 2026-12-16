@@ -12,7 +12,7 @@
      reference at the source of truth.
 
    Same workspace setup as
-   test_tool_help_registry_shard_coverage_10101.ml — module init
+   test_tool_help_registry_shard_coverage_10101.ml — the registry
    resolves the runtime base path, which the #9903 prod-guard
    rejects under HOME. *)
 

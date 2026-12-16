@@ -203,13 +203,10 @@ let rec remove_tree path =
 
 let test_direct_messages_row_listed_as_a_workspace_surface () =
   Channel_gate_connector.register (module Channel_gate_slack_state);
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   let dir = Filename.temp_dir "gate-surface-base" "" in
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
   Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:"");
-      remove_tree dir)
+    ~finally:(fun () -> remove_tree dir)
     (fun () ->
       (match
          Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
@@ -243,17 +240,15 @@ let test_own_slack_app_listed_with_own_liveness () =
   Channel_gate_connector.register (module Channel_gate_slack_state);
   (* Earlier presence cases leave the Discord connector registered, so
      connected_surfaces_for_keeper also reads the Discord binding store under
-     MASC_BASE_PATH. This case needs a base path like the other Slack presence
-     cases; without one the presence snapshot raises. *)
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
+     the adopted workspace. This case needs a workspace like the other Slack
+     presence cases; without one the presence snapshot raises. *)
   let dir = Filename.temp_dir "gate-surface-own-app" "" in
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
   Slack_apps.set_keeper_apps ~folder_problems:[]
     [ "own-keeper", Slack_apps.Starting { bot_token = "xoxb-own" } ];
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:"");
       remove_tree dir)
     (fun () ->
       (* While verifying, no Slack surface is exposed yet. *)
@@ -290,13 +285,10 @@ let test_own_slack_app_listed_with_own_liveness () =
 
 let test_corrupt_dm_file_preserves_slack_channel_surfaces () =
   Channel_gate_connector.register (module Channel_gate_slack_state);
-  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   let dir = Filename.temp_dir "gate-surface-dm-corrupt" "" in
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
   Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:"");
-      remove_tree dir)
+    ~finally:(fun () -> remove_tree dir)
     (fun () ->
       (match
          Channel_gate_slack_state.bind ~channel_id:"C123"

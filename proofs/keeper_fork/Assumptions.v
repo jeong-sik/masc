@@ -71,3 +71,6 @@ Print Assumptions Composition.Handoff.invariant.
 Print Assumptions Composition.Handoff.one_admission_one_consumption.
 Print Assumptions Composition.Handoff.crash_then_consume.
 Print Assumptions Composition.Handoff.late_confirmation.
+Print Assumptions Composition.Handoff.replacement_iff.
+Print Assumptions Composition.Handoff.replacement_history.
+Print Assumptions Composition.Handoff.replacement_preserves_answer.

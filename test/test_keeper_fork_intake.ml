@@ -234,6 +234,57 @@ let retired mode ~base_path ~keeper_name =
            ~base_path ~keeper_name:"other" source) = Enqueued)
 ;;
 
+let schedules_and_forks ~base_path ~keeper_name =
+  let result = stimulus completion in
+  let wake : Q.stimulus =
+    { post_id="scheduled"; urgency=Normal; arrived_at=1.
+    ; payload=Schedule_due
+        { occurrence_id="scheduled"; schedule_id="daily"; schedule_instance_id="today"
+        ; due_at=1.; payload_digest="wake"; message="check"; title=None; result_delivery=None } } in
+  let ordinary = Queue.enqueue_stimulus_if_absent_result ~base_path ~keeper_name in
+  let once row = Queue.enqueue_stimulus_once_result ~base_path ~keeper_name
+      ~already_delivered:(fun () -> Ok false) row in
+  let replace = Queue.update_result ~base_path ~keeper_name in
+  let pending () =
+    Queue.For_testing.reset_snapshot_cache_for_testing ();
+    ok (Queue.pending_selections_result ~base_path ~keeper_name) in
+  let row source = List.find (fun (e : State.pending_selection) -> e.source = source) (pending ()) in
+  let bodies () = List.map (fun (e : State.pending_selection) -> e.source) (pending ()) in
+  check "scheduled admission" (ok (once wake) = Enqueued);
+  let first = row wake in
+  check "ordinary insertion cannot inject a fork through a queue callback"
+    (Result.is_error (replace (fun q -> Q.enqueue q result)));
+  check "fork arrives beside the schedule" (ok (ordinary result) = Enqueued);
+  check "a queue callback cannot discard its schedule"
+    (Result.is_error (replace (fun _ -> Q.enqueue Q.empty result)));
+  check "both survived rejection" (row wake = first && (row result).source = result);
+  ok (replace (fun _ -> Q.enqueue Q.empty wake));
+  check "removing only the fork preserved the scheduled admission" (pending () = [first]);
+  check "the ordinary path sees the consumed fork" (ok (ordinary result) = Already_present);
+  check "the one-shot path sees the consumed fork" (ok (once result) = Already_present);
+  check "a replacement still cannot restore it"
+    (Result.is_error (replace (fun q -> Q.enqueue q result)));
+  ignore (ok (Queue.terminalize_pending_turn_completed_result
+    ~base_path ~keeper_name ~applied_at:3. ~selection:first ()));
+  ok (Queue.project_transition_outbox_result ~append_before_retire:(fun _ _ -> Ok ())
+        ~retain_previous:(fun _ -> false) ~base_path ~keeper_name);
+  check "the completed wake cannot be inserted" (Result.is_error (ordinary wake));
+  check "one-shot insertion checks the same schedule history" (Result.is_error (once wake));
+  check "the callback cannot restore a completed wake"
+    (Result.is_error (replace (fun q -> Q.enqueue q wake)));
+  let claim_called = ref false in
+  let claim row = Queue.enqueue_or_claim_once_result ~base_path ~keeper_name
+    ~already_delivered:(fun () -> Ok false) ~claim:(fun () -> claim_called := true; Ok (Some ()))
+    ~after_commit:ignore row in
+  check "a consumed fork never reaches a second claimant"
+    (ok (claim result) = Either.Left Already_present && not !claim_called);
+  check "a completed schedule cannot be claimed outside the queue"
+    (Result.is_error (claim wake) && not !claim_called);
+  check "all retired work stays out of the queue" (bodies () = []);
+  let next = stimulus {completion with fk_id=String.make 64 '2'} in
+  check "a different fork can still arrive" (ok (once next) = Enqueued && bodies () = [next])
+;;
+
 let () =
   let case label run = Alcotest.test_case label `Quick run in
   Alcotest.run "Keeper fork delivery"
@@ -242,7 +293,8 @@ let () =
                 case "only the unclaimed source can be forked" admission;
                 case "conflicting snapshot" conflicting_snapshot;
                 case "regular work is not starved by results" served_in_turn];
-      "receipt", [case "unreadable receipt then recovery" (with_queue unavailable_receipt);
+      "receipt", [case "shared queue with a scheduled wake" (with_queue schedules_and_forks);
+                  case "unreadable receipt then recovery" (with_queue unavailable_receipt);
                   case "direct ACK" (with_queue (retired `Direct));
                   case "guarded ACK" (with_queue (retired `Guarded));
                   case "interrupted strict write" (with_queue (retired `Interrupted));

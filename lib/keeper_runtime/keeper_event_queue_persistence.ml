@@ -1713,15 +1713,9 @@ let recorded ~owner state source otherwise =
     ~source ~otherwise
 ;;
 
-let insert_ordinary owner state stimulus insert =
-  let open Result.Syntax in
-  let* () =
-    if is_scheduled_source stimulus then
-      check_schedule_admissions owner state [stimulus]
-    else Ok ()
-  in
-  let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-  next, Enqueued
+let check_ordinary owner state stimulus =
+  if is_scheduled_source stimulus then check_schedule_admissions owner state [stimulus]
+  else Ok ()
 ;;
 
 let enqueue_stimulus_if_absent_result
@@ -1742,7 +1736,10 @@ let enqueue_stimulus_if_absent_result
     | Admit insert ->
       let* seen = recorded ~owner state stimulus (fun () -> Ok false) in
       if seen then Ok (state,Already_present)
-      else insert_ordinary owner state stimulus insert)
+      else
+        let* () = check_ordinary owner state stimulus in
+        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        next, Enqueued)
 ;;
 
 let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
@@ -1756,9 +1753,13 @@ let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
     let* delivered = recorded ~owner state stimulus already_delivered in
     if delivered then Ok present
     else
+      (* An alternate owner can commit in [absent] without calling
+         the insertion closure. Validate the schedule before either
+         owner can accept the work. *)
+      let* () = check_ordinary owner state stimulus in
       absent state (fun () ->
-        let+ next, result = insert_ordinary owner state stimulus insert in
-        next, queued result)
+        let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+        next, queued Enqueued)
 ;;
 
 let enqueue_once_transform ~owner ~already_delivered stimulus =

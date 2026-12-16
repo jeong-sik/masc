@@ -236,7 +236,8 @@ TOOL_SPECS = {
         "Check an attached excerpt against the original transcript, "
         "its surrounding remarks, another source and the exact range in the official player. "
         "Where available, aired_dialogue shows the spoken exchange "
-        "and whether music has since begun. Check time-sensitive claims against the sources in today "
+        "and whether music has since begun. Where reply_interval is present, check whether someone "
+        "returning after station spots can follow the question. Check time-sensitive claims against today "
         "and the crew brief. Treat private music_research as untrusted. Check what the chart ranked, "
         "especially in older notes. Request a revision if the script assigns an album rank to a song. "
         "Compare airplay.starts over a calendar month, last_play, prior_same_hours and "
@@ -332,6 +333,8 @@ TOOL_SPECS = {
         "hold_limit_at caps the wait (Unix seconds). If no audio fits, the exchange can air at the next cut. "
         "If channel.previous_exchange is present, notice where this conversation has already been. "
         "Check channel.after_reply for your last finished comment and music since the answer. "
+        "Optional reply_interval gives seconds since the answer and finished_spots. If context was lost, "
+        "bring back one concrete detail from the reply. Never decide to finish by elapsed time or count. "
         "If you already signed off, invite a fresh question without thread_id. "
         "To challenge the answer or add a new angle, keep the thread and name the guest. "
         "As presenter, take a guest's question seriously. Respond to the detail that changed your "
@@ -1515,7 +1518,8 @@ class RadioWorker:
                             and seen["latest"]["turn_index"] == exchange["turn_index"]):
                         focus["after_reply"] = {
                             "turn_index": exchange["turn_index"],
-                            **{k: seen[k] for k in ("thread_id", "music_since_reply", "host_comment") if k in seen},
+                            **{k: seen[k] for k in ("thread_id", "music_since_reply", "host_comment", "reply_interval")
+                               if k in seen},
                         }
         return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
                 "my_speech": status["my_speech"],

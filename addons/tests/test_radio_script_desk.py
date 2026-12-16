@@ -893,6 +893,55 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         view = await self.call(actor, "radio_status", channel="main", discussion=True)
         return view["channel"].get("after_reply")
 
+    async def test_after_reply_measures_finished_station_breaks_without_deciding_the_next_turn(self):
+        self.music_review_show()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        speech, ask_id, _ = await self.aired_panel_pair(implicit=True)
+        reply = self.store.db.execute(
+            "SELECT * FROM segments WHERE id=?", (self.store.get_panel_ask(ask_id)["reply_segment_id"],),
+        ).fetchone()
+        end = reply["ends_at"]
+        seen = await self.after_reply()
+        self.assertNotIn("reply_interval", seen)
+
+        def spot(n, start, *, channel="main", status="finished", fill=1, legacy=False):
+            self.store.db.execute(
+                """INSERT INTO segments(id, channel, kind, status, speaker, station_fill, created_at,
+                                        started_at, ends_at, duration, start_seq, programme_key, text, audio_file)
+                   VALUES (?, ?, 'spot', ?, 'station', ?, ?, ?, ?, 10, ?, ?, 'private-announcement', 'clip.wav')""",
+                (f"notice-{n}", channel, status, fill, start, start, start + 10,
+                 0 if legacy else reply["start_seq"] + n, reply["programme_key"]),
+            )
+
+        spot(1, end)
+        spot(2, end + 10, channel="cinema")
+        spot(3, end + 20, status="skipped")
+        spot(4, end + 30, fill=0)
+        spot(5, end + 40, legacy=True)
+        spot(6, end + 50)
+        spot(7, end + 60)
+        self.store.db.execute("INSERT INTO interludes VALUES ('notice-7', ?)", (end + 63,))
+        self.now = end + 9
+        self.assertEqual(await self.after_reply(), seen)
+        self.now = end + 55
+        self.assertEqual((await self.after_reply())["reply_interval"], {"seconds": 55, "finished_spots": 1})
+        self.now = end + 60
+        interval = {"seconds": 60, "finished_spots": 2}
+        self.assertEqual(await self.after_reply(), {**seen, "reply_interval": interval})
+        self.assertIsNone(await self.after_reply("guest-c"))
+        self.assertNotIn("reply_interval", str(self.air.public_on_air("main")))
+        draft = await self.draft(track_id=None, thread_id=speech["thread_id"], ask_guest="guest-c",
+                                 text="발소리가 멈췄을 때는 좀 안심이 됐나요?")
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(detail["aired_dialogue"]["reply_interval"], interval)
+        self.assertNotIn("private-announcement", str(detail["aired_dialogue"]))
+        self.assertNotIn("reply_interval", str(detail["history"]))
+        self.now = end + 70
+        with_music = await self.after_reply()
+        self.assertTrue(with_music["music_since_reply"])
+        self.assertEqual(with_music["reply_interval"], {"seconds": 70, "finished_spots": 2})
+
     async def test_after_reply_distinguishes_a_finished_answer_from_the_host_return(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false\nexplicit_panel_turns = true", 1))
         self.cfg_live.reload_strict()
@@ -982,6 +1031,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 await self.air.tick()
         await self.air.shutdown()
         # Earlier workers persisted only the last three actual starts.
+        self.store.db.execute("DROP INDEX idx_segments_notice")
         self.store.db.execute("DROP INDEX idx_segments_start_seq")
         self.store.db.execute("ALTER TABLE segments DROP COLUMN start_seq")
         self.store.close()

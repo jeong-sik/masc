@@ -205,6 +205,20 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
         "latest": spoken(latest),
         "music_since_reply": music is not None,
     }
+    # A long wait for a writer can sound seamless on paper. Only count
+    # complete station spots with known playout order. Wall time includes
+    # everything since the answer, not just these spots or dead air.
+    ended = latest["reply_ended_at"]
+    spots = store.db.execute(
+        """SELECT COUNT(*) FROM segments
+           WHERE channel=? AND kind='spot' AND started_at BETWEEN ? AND ? AND programme_key=?
+             AND station_fill=1 AND status='finished' AND start_seq>? AND duration>0
+             AND NOT EXISTS (SELECT 1 FROM interludes WHERE segment_id=segments.id)
+             AND ends_at>=started_at+duration AND ends_at<=?""",
+        (channel, ended, now, programme, latest["reply_seq"], now),
+    ).fetchone()[0] if latest["reply_seq"] > 0 else 0
+    if spots:
+        result["reply_interval"] = {"seconds": int(now - ended), "finished_spots": spots}
     # A solo turn may be a rebuttal, a song introduction or a sign-off.
     # Only a known start after the reply is evidence. Earlier stores have
     # zero for starts outside their saved tail. Select before checking the

@@ -133,6 +133,10 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 진행자는 `radio_status(discussion=true)`의 `channel.after_reply`가 있으면 마지막 답변 뒤에
 본인이 한 말도 함께 보세요. `host_comment.text`는 그 대담에서 끝까지 나간 최근 단독 멘트입니다.
 `music_since_reply`가 참이면 그 사이에 음악도 시작됐습니다. 검수자는 `aired_dialogue`에서 확인합니다.
+`reply_interval`이 있으면 그 답이 끝난 뒤 흐른 초와 끝까지 나간 안내 수를 같이 봅니다.
+안내 뒤에 라디오를 켠 사람도 질문을 알아들을까요? “그때는요?”가 막연하다면
+“계단에서 발소리가 멎고 나니 좀 안심이 됐어요?”처럼 답에 있던 단서 하나를 살리세요.
+말이 잘 이어졌다면 요약을 붙이지 마세요. 시간이나 안내 수로 대담을 끝내지 않습니다.
 같은 대담에서 다른 생각이 들었다면 그 이유를 털어놓고 상대의 생각을 물어보세요. 상대도 반박하거나
 생각을 바꿀 수 있습니다. 이미 인사까지 나눴다면 오늘의 기획에서 아직 건드리지 않은 장면이나 새 사연을
 골라 보세요. 새 화제로 초대할 때는 `ask_guest`를 쓰고 `thread_id`는 생략합니다. 같은 논점을 더

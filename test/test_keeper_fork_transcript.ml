@@ -360,9 +360,9 @@ let owned result = require (Result.map_error Owner.error_to_string result)
 
 (* Park execution so a replay sees precisely the durable admission.
    The installed supervisor is removed again before the final replay. *)
-let with_intake ~uid ~base_path ~database f =
+let with_intake ?(io:Keeper_fork_runner.io={run=(fun f -> f ())}) ~uid ~base_path ~database f =
   let hooks : Keeper_fork_runner.hooks =
-    { now=Unix.gettimeofday; io={run=(fun read -> read ())}; slots=(fun ~keeper:_ -> 0)
+    { now=Unix.gettimeofday; io; slots=(fun ~keeper:_ -> 0)
     ; active_owner=(fun ~keeper:_ -> Some {trace;uid=Some (Keeper_id.Uid.to_string uid);current=(fun () -> true)})
     ; capture=(fun _ -> Alcotest.fail "unexpected radio event")
     ; panel=(fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "unexpected panel")
@@ -447,6 +447,53 @@ let race ~uid ~base_path ~database =
   done
 ;;
 
+let aliases ~uid ~base_path ~database:_ =
+  let owner = owner_for ~base_path in
+  let generic operation_id d =
+    let _,source,input = ordinary d in
+    Owner.submit_operation owner ~operation_id ~source ~input in
+  let submit first_new event =
+    let _,d,_,_ = envelope ~uid ~network:`Slack ~event () in
+    let scoped,_,_ = ordinary d in
+    let old = require (Id.of_string (D.legacy_slack_operation ~message:event)) in
+    let first,other = if first_new then scoped,old else old,scoped in
+    ignore (owned (generic first d));
+    check "generic alias cannot create a second row" (Result.is_error (generic other d));
+    check "the alias rejection leaves the original receipt available"
+      (Id.equal (native ~base_path d |> accepted |> expect_turn).operation.operation_id first);
+    check "only the first id exists" (owned (Owner.exact_operation owner other)=None) in
+  submit true "1.0"; submit false "2.0";
+  check "one operation per event" ((Owner.operation_projection owner).queued_count=2)
+;;
+
+let lost_ack ~uid ~base_path ~database =
+  let failures = ref 0 in
+  let io : Keeper_fork_runner.io = { run=(fun f ->
+    let result = f () in
+    if !failures > 0 then (decr failures; failwith "lost result after I/O");
+    result) } in
+  with_intake ~io ~uid ~base_path ~database @@ fun owner offer ->
+  let attempt failures_left event =
+    let _,d,_,_ = envelope ~uid ~network:`Discord ~event () in
+    let current () = failures := failures_left; true in
+    let first = native ~base_path ~offer:(offer ~current d) d in
+    let repeated = native ~base_path d |> accepted |> expect_fork in
+    check "matching retry finds the same durable event" (repeated.existing && !failures=0);
+    first,repeated in
+  let confirmed,after = attempt 1 "333" in
+  check "read back the original admission instead of resubmitting"
+    ((accepted confirmed |> expect_fork).id=after.id);
+  let unknown,_ = attempt 2 "334" in
+  check "a missing commit and read acknowledgement cannot be classified as rejection"
+    (match unknown with
+     | Error (Registry.Command_rejected (Owner.Store_unavailable _)) -> true
+     | _ -> false);
+  let projection = Owner.operation_projection owner in
+  check "the independent chat journal remains available"
+    (not projection.store_unavailable && projection.queued_count=0);
+  check "one journal row per interrupted receipt" (List.length (ok (S.pending_for (database ()) ~keeper))=2)
+;;
+
 let mixed ~uid ~base_path ~database =
   let slack ?channel ?root event =
     let _,d,_,_ = envelope ?channel ?root ~uid ~network:`Slack ~event () in d in
@@ -460,6 +507,13 @@ let mixed ~uid ~base_path ~database =
   check "an older receipt survives an upgrade" (seen.existing && Id.equal legacy seen.operation.operation_id);
   let other = slack ~channel:"111" "1.0" in
   check "same time, different channel" (not (expect_fork (submit other)).existing);
+  let _,source,input = ordinary other in
+  check "the alternate Slack id cannot acquire an existing channel fork"
+    (Result.is_error (Owner.submit_operation owner ~operation_id:legacy ~source ~input));
+  check "the old wire id reads the existing scoped fork"
+    (match Owner.submit_connector_operation owner ~offer:None ~operation_id:legacy ~source ~input with
+     | Ok (Channel_fork {existing=true;_}) -> true
+     | _ -> false);
   let queued = slack ~root:"1.0" "1.1" in
   check "a queued ordinary turn cannot be overtaken" (not (expect_turn (submit queued)).existing);
   ignore (Option.get (owned (Owner.claim_next_operation owner)));
@@ -480,5 +534,7 @@ let () =
                  case "transient journal read failure rearms observation" transient;
                  case "simultaneous admissions and lost acknowledgements" simultaneous;
                  case "racing a generic operation with a native receipt" race;
+                 case "Slack aliases in both arrival orders" aliases;
+                 case "lost commit and read acknowledgements" lost_ack;
                  case "legacy Slack receipts and mixed-order admission" mixed]]
 ;;

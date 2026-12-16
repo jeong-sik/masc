@@ -24,7 +24,7 @@ let offer ~runner ~current ~(meta:Keeper_meta_contract.keeper_meta) ~route ~addr
 
 type state = Queued | Running | Delivered | Failed | Cancelled | Unconfirmed
 type receipt = { id:string; state:state; existing:bool }
-type decision = Queue | Existing of Op.t | Start of offer | Reuse of receipt
+type decision = Queue | Existing of Op.t | Start of offer | Reuse of receipt | Journal_fault of string
 
 let receipt ~existing (row:S.row) =
   let state = match row.phase with
@@ -45,7 +45,6 @@ let record ~base_path ~keeper ~operation =
   let installed = Option.map R.store (Keeper_fork_installation.find ~base_path) in
   let directory = Common.masc_dir_from_base_path ~base_path in
   S.dialogue_record installed ~directory ~keeper ~operation
-  |> Result.map_error (fun error -> invalid (S.describe error))
 ;;
 
 (* Prior Slack releases only used the timestamp. An older receipt may
@@ -62,43 +61,39 @@ let slack source =
       None
 ;;
 
-let previous_turn store ~source ~operation_id =
-  let* exact = Chat.get store operation_id in
+let original ~source ~operation_id =
+  let key = Id.to_string operation_id in
   match slack source with
-  | Some ((team,channel,message) as key)
-    when String.equal (Id.to_string operation_id) (D.slack_operation ~team ~channel ~message) ->
-    let* alias = Id.of_string (D.legacy_slack_operation ~message) |> Result.map_error invalid in
-    let* earlier = Chat.get store alias in
-    (match earlier with
-     | None -> Ok exact
-     | Some old ->
-       match slack old.source with
-       | Some other when other <> key -> Ok exact
-       | Some _ when Option.is_none exact -> Ok earlier
-       | None | Some _ -> Error (Chat.Idempotency_conflict operation_id))
-  | None | Some _ -> Ok exact
+  | None -> Ok (operation_id,None)
+  | Some ((team,channel,message) as coordinates) ->
+    let canonical = D.slack_operation ~team ~channel ~message in
+    let legacy = D.legacy_slack_operation ~message in
+    if String.equal key canonical || String.equal key legacy then
+      let* scoped = Id.of_string canonical |> Result.map_error invalid in
+      let* alias = Id.of_string legacy |> Result.map_error invalid in
+      Ok (scoped,Some (alias,coordinates))
+    else Ok (operation_id,None)
 ;;
 
-let guard_ordinary ~base_path ~keeper ~operation_id ~source =
-  let operation = Id.to_string operation_id in
-  if not (D.is_channel_operation operation) then Ok ()
-  else
-    let operation = match slack source with
-      | Some (team,channel,message) when String.equal operation (D.legacy_slack_operation ~message) ->
-        D.slack_operation ~team ~channel ~message
-      | None | Some _ -> operation in
-    let* row = record ~base_path ~keeper ~operation in
-    match row with
-    | None -> Ok ()
-    | Some _ -> Error (Chat.Idempotency_conflict operation_id)
+let previous_turn store scoped alias =
+  let* exact = Chat.get store scoped in
+  match alias with
+  | None -> Ok exact
+  | Some (older,((_,_,message) as key)) ->
+    let* earlier = Chat.get store older in
+    match earlier with
+    | None -> Ok exact
+    | Some old ->
+      match slack old.source with
+      | Some (_,_,stored) when not (String.equal stored message) -> Error (Chat.Idempotency_conflict scoped)
+      | Some other when other <> key -> Ok exact
+      | Some _ when Option.is_none exact -> Ok earlier
+      | None | Some _ -> Error (Chat.Idempotency_conflict scoped)
 ;;
 
-let choose ~base_path ~keeper ~offer ~operation_id ~source ~input store =
+let decide ~keeper ~offer ~operation_id ~digest ~(turn:Op.t option) ~(fork:S.row option) store =
   let operation = Id.to_string operation_id in
   let conflict () = Error (Chat.Idempotency_conflict operation_id) in
-  let* digest = Op.admission_digest ~source ~input |> Result.map_error invalid in
-  let* turn = previous_turn store ~source ~operation_id in
-  let* fork = record ~base_path ~keeper ~operation in
   let matches observed = if String.equal digest observed then L.Matching else L.Conflict in
   let ordinary = match turn with None -> L.Unseen | Some op -> matches op.admission_digest in
   let channel = match fork with
@@ -123,6 +118,15 @@ let choose ~base_path ~keeper ~offer ~operation_id ~source ~input store =
   | Refuse_operation -> conflict ()
 ;;
 
+let choose ~base_path ~keeper ~offer ~operation_id ~source ~input store =
+  let* scoped,alias = original ~operation_id ~source in
+  let* digest = Op.admission_digest ~source ~input |> Result.map_error invalid in
+  let* turn = previous_turn store scoped alias in
+  match record ~base_path ~keeper ~operation:(Id.to_string scoped) with
+  | Error error -> Ok (Journal_fault (S.describe error))
+  | Ok fork -> decide ~keeper ~offer ~operation_id ~digest ~turn ~fork store
+;;
+
 let commit ~base_path ~meta offer =
   let same (m:Keeper_meta_contract.keeper_meta) =
     (* The profile may override the raw Owner instructions. The executor
@@ -137,7 +141,13 @@ let commit ~base_path ~meta offer =
     match R.submit offer.runner offer.snapshot with
     | Ok (Created row) -> Ok (receipt ~existing:false row)
     | Ok (Existing row) -> Ok (receipt ~existing:true row)
-    | Error error -> Error (invalid (S.describe error))
+    | Error (S.Invalid detail) -> Error (invalid detail)
+    | Error Input_conflict ->
+      let* id = Id.of_string (D.operation offer.dialogue.address) |> Result.map_error invalid in
+      Error (Chat.Idempotency_conflict id)
+    | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
+              | Invalid_transition) as error) ->
+      Error (Chat.Store_unavailable (S.describe error))
 ;;
 
 let submit ~base_path ~meta offer =
@@ -146,5 +156,5 @@ let submit ~base_path ~meta offer =
   | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
   | exception exn ->
     Log.Keeper.warn ~keeper_name:offer.snapshot.keeper "channel admission raised: %s" (Printexc.to_string exn);
-    Error (invalid "could not confirm channel admission")
+    Error (Chat.Store_unavailable "could not confirm channel admission")
 ;;

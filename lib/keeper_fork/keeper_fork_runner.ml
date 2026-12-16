@@ -112,12 +112,32 @@ let committed t = function
   | Ok (row : Store.row) as result -> notify t ~keeper:row.input.keeper; result
 ;;
 
+(* A lost return from the I/O host is not proof of rejection. Only the
+   original immutable input in this exact store can recover the receipt.
+   Never reissue a write as part of that check. *)
+let recover_submit t (input:Keeper_fork.input) error =
+  let keeper = input.keeper and id = Keeper_fork.id input in
+  match t.hooks.io.run (fun () -> Store.get t.store ~keeper ~id) with
+  | Ok (Some row) ->
+    if String.equal row.admission_digest (Keeper_fork.digest (Keeper_fork.input_to_json input)) then (
+      notify t ~keeper;
+      Ok (Store.Existing row))
+    else Error Store.Input_conflict
+  | Ok None | Error _ -> Error error
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+  | exception _ -> Error error
+;;
+
 let submit t input =
   let now = t.hooks.now () in
-  let result = t.hooks.io.run (fun () -> Store.submit t.store ~now input) in
-  (match result with Ok (Created _) -> notify t ~keeper:input.keeper | Ok (Existing _) | Error _ -> ());
-  signal t;
-  result
+  Fun.protect ~finally:(fun () -> signal t) (fun () ->
+    match t.hooks.io.run (fun () -> Store.submit t.store ~now input) with
+    | Ok (Created _) as result -> notify t ~keeper:input.keeper; result
+    | Error (Unavailable _ as error) -> recover_submit t input error
+    | Ok (Existing _) | Error (Invalid _ | Corrupt _ | Input_conflict | Stale_revision
+                               | Invalid_transition | Receipt_mismatch) as result -> result
+    | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+    | exception _ -> recover_submit t input (Store.Unavailable "fork admission acknowledgement lost"))
 ;;
 
 let released t (r:Store.row) =

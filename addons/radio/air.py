@@ -2423,7 +2423,7 @@ class AirEngine:
         return binding_id("panel", guest) in self.wired_outputs or "cue" in self.wired_outputs
 
     def check_panel_choice(self, ch: ChannelConfig, host: str, thread: str, guest: str | None,
-                           reply_id: str, now: float):
+                           reply_id: str, now: float, *, delivery: Delivery):
         """Recheck a versioned choice after retry matching and before accepting new work."""
         if self.scripts.pending_host_script(ch.id, host, now):
             raise Refusal("pending_script", "Check your current draft before continuing this discussion")
@@ -2434,6 +2434,8 @@ class AirEngine:
             raise Refusal("queue_changed", "Read the current panel exchange before replying.")
         reply = self.store.get_segment(reply_id)
         if reply and reply["status"] == SegmentStatus.QUEUED:
+            if delivery != Delivery.SCRIPTED:
+                raise Refusal("review_required", "Send a prepared follow-up with delivery=scripted.")
             if (guest and self.scripts.has_review_outputs(host)
                     and any(p["handle"] == guest for p in self.preparable_panelists(ch, host, now))
                     and self.prepared_followup_ready(ch, ask, now)):
@@ -4530,7 +4532,7 @@ class AirEngine:
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
             if panel_reply_id is not None:
-                self.check_panel_choice(current, actor, thread_id, clean_guest, panel_reply_id, at)
+                self.check_panel_choice(current, actor, thread_id, clean_guest, panel_reply_id, at, delivery=delivery)
             if track:
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)

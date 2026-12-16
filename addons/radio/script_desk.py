@@ -1077,7 +1077,7 @@ class ScriptDesk:
                           "or false to keep this recording. Use false for comparisons.")
 
     def _matching_submission(self, channel: str, programme: str, author: str, version: dict,
-                             now: float, *, revising: str | None = None, panel_choice: bool = False) -> dict | None:
+                             now: float, *, revising: str | None = None) -> dict | None:
         """Compare outstanding copies, never earlier broadcasts or different callers."""
         story = (not version["track_id"] and not version["request_id"]
                  and "newsroom" not in version and "panel_reply" not in version)
@@ -1085,7 +1085,7 @@ class ScriptDesk:
             return None
         # Preserve reservation checks on ordinary picks. On a retry the
         # optional observation may appear or disappear in either direction.
-        compare = panel_choice or story or "repeat_of_ask_id" in version or "self_review" in version
+        compare = story or "panel_reply_id" in version or "repeat_of_ask_id" in version or "self_review" in version
         submission = _submitted_copy(version)
         awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
@@ -1129,15 +1129,14 @@ class ScriptDesk:
             version = {**copy, "recording": _recording(track)}
             if panel_reply_id is not None:
                 version["panel_reply_id"] = panel_reply_id
-            if pending := self._matching_submission(channel, programme, author, version, now,
-                                                    panel_choice=panel_reply_id is not None):
+            if pending := self._matching_submission(channel, programme, author, version, now):
                 return self._summary(pending)
             # The queue version tracks recordings. A second choice with
             # different words can still race the first draft before approval.
             station = self.air.config.station
             if panel_reply_id is not None:
                 self.air.check_panel_choice(station.channel(channel), author, copy["thread_id"], copy["ask_guest"],
-                                            panel_reply_id, now)
+                                            panel_reply_id, now, delivery=delivery)
             if "self_review" in copy:
                 self._check_self_review(channel, author, copy["self_review"], now)
             if track:
@@ -1534,6 +1533,10 @@ class ScriptDesk:
                 latest = self.store.thread_meta(copy["thread_id"])
                 if not latest or latest["reply_segment_id"] != reply_id:
                     return "panel_context_changed"
+                reply = self.store.get_segment(reply_id)
+                if not reply or (reply["status"] == SegmentStatus.FINISHED
+                                 and not self._return_to_reply(row["channel"], copy, now)):
+                    return "panel_context_changed"
         if copy["request_id"] and not self._request_pending(copy["request_id"]):
             return "request_handled"
         return None
@@ -1587,6 +1590,14 @@ class ScriptDesk:
         request = json.loads(row["copy_json"]).get("request_id")
         return bool(request and self._request_pending(request))
 
+    def _return_to_reply(self, channel: str, copy: dict, now: float) -> bool:
+        """An approved follow-up creates a new turn. Check actual airtime at the microphone."""
+        key = self.air._programme_key(self.air.config.station.channel(channel), now)
+        pickup = key and self.store.panel_pickup(channel, key)
+        return bool(pickup and self.store.completed_panel_return(
+            channel, pickup["ask_id"], copy["thread_id"], now, reply_id=copy["panel_reply_id"],
+        ))
+
     def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False,
                       projected_segment: str | None = None) -> str | None:
         """Validate the pending pair without resolving the air queue recursively."""
@@ -1619,6 +1630,8 @@ class ScriptDesk:
                 return "bulletin_too_late"
             if row["author"] in self.air.busy_hosts(station, now, channel):
                 return "presenter_unavailable"
+        if starting and copy.get("panel_reply_id") and not self._return_to_reply(channel, copy, now):
+            return "panel_context_changed"
         if starting and copy.get("previous_segment_id"):
             recent = self.store.recent_segments(channel, limit=1)
             if not recent or recent[0]["id"] != copy["previous_segment_id"]:

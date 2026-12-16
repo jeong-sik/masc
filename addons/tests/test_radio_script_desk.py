@@ -5103,6 +5103,38 @@ frequency = "FM 98.7"
         self.assertNotIn("panel_followup", await self.panel_choices())
         nxt, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.assertEqual((nxt["thread_id"], nxt["turn_index"], nxt["host_text"]), (ask["thread_id"], 2, words))
+        followup = await self.answer_draft(nxt, text="세 번째에는 먼저 나가서 기다렸어요.")
+        accepted = await self.review(EDITOR, **followup, decision="approve", feedback="먼저 나간 이유가 들립니다.")
+        played = [await self.next_daily_item() for _ in range(4)]
+        self.assertEqual([s["speaker"] for s in played], ["host-a", "guest-c", "host-a", "guest-c"])
+        self.assertEqual(played[1]["id"], cue["reply_segment_id"])
+        self.assertEqual(played[2]["text"], words)
+        self.assertEqual(played[3]["id"], accepted["voice_segment_id"])
+
+    async def test_prepared_choice_stays_at_the_desk_even_when_the_station_defaults_to_ad_lib(self):
+        self.cfg.write_text(STATION.replace('script_delivery = "scripted"', 'script_delivery = "ad_lib"')
+                            .replace("[station]", "[station]\nreview_prepared_replies = true"))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ref = await self.draft(track_id=None, text="비가 그친 건 어떻게 알았나요?",
+                               ask_guest="guest-c", delivery="scripted")
+        await self.review(EDITOR, decision="approve", feedback="소리 이야기를 들어봅시다.", **ref)
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        draft = await self.answer_draft(ask, text="우산을 접는 소리가 났어요.")
+        await self.review(EDITOR, **draft, decision="approve", feedback="우산 소리가 구체적입니다.")
+        args = dict((await self.panel_choices())["panel_followup"]["suggested_call"],
+                    text="그런데 왜 혼자만 안 접었어요?", consent=True)
+        args.pop("delivery")
+        rendered = len(self.voice.calls)
+        for option in (args, {**args, "delivery": "ad_lib"}):
+            result = await self.call("host-a", **option, rejected=True)
+            self.assertEqual(result["code"], "review_required")
+        self.assertEqual(len(self.voice.calls), rendered)
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        result = await self.call("host-a", **args, delivery="scripted")
+        self.assertEqual(result["state"], "in_review")
 
     async def test_prepared_choice_needs_a_live_route_and_withdrawal_invalidates_the_invitation(self):
         ask = await self.review_invitation()
@@ -5153,7 +5185,7 @@ frequency = "FM 98.7"
         retry = await self.call("host-a", tool, **args)
         self.assertEqual(retry["script_id"], item["script_id"])
 
-    async def _older_panel_choice_cannot_follow_a_new_answer(self, option):
+    async def _older_panel_choice_cannot_follow_a_new_answer(self, option, *, revising=False):
         self.music_review_show()
         speech, _, _ = await self.aired_panel_pair()
         choice = (await self.panel_choices())[option]
@@ -5164,6 +5196,8 @@ frequency = "FM 98.7"
         ref = {"script_id": item["script_id"], "revision": item["revision"]}
         grant = self.event(ref)
         self.assertIsNotNone(grant)
+        if revising:
+            await self.review(EDITOR, **ref, decision="revise", feedback="발소리 얘기만 살려 주세요.")
         # A presenter may reconnect and speak without taking the offered choice.
         new = await self.call("host-a", "radio_speak", channel="main", thread_id=speech["thread_id"],
                               queue_revision=choice["suggested_call"]["queue_revision"], consent=True,
@@ -5176,8 +5210,12 @@ frequency = "FM 98.7"
         latest = self.store.thread_meta(speech["thread_id"])
         self.assertNotEqual(latest["reply_segment_id"], choice["suggested_call"]["panel_reply_id"])
         before = list(self.voice.calls)
-        await self.call(EDITOR, "radio_script_review", grant=grant, **ref, decision="approve",
-                        feedback="발소리와 걸음을 한 번 더 짚습니다.", rejected=True)
+        if revising:
+            await self.call("host-a", "radio_script_revise", **ref, rejected=True,
+                            text="발소리는 어디서 끊겼어요?", consent=True)
+        else:
+            await self.call(EDITOR, "radio_script_review", grant=grant, **ref, decision="approve",
+                            feedback="발소리와 걸음을 한 번 더 짚습니다.", rejected=True)
         self.assertEqual(self.voice.calls, before)
         self.assertIsNone(self.air.scripts._get(item["script_id"])["voice_segment_id"])
 
@@ -5186,6 +5224,9 @@ frequency = "FM 98.7"
 
     async def test_pending_panel_song_stays_with_the_answer_that_prompted_it(self):
         await self._older_panel_choice_cannot_follow_a_new_answer("panel_song_intro")
+
+    async def test_revision_cannot_move_a_question_to_the_next_answer(self):
+        await self._older_panel_choice_cannot_follow_a_new_answer("panel_followup", revising=True)
 
     async def test_same_answer_cannot_reserve_both_a_followup_and_a_song(self):
         self.music_review_show()

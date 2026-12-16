@@ -117,7 +117,8 @@ class ProgrammeBriefs:
                                  (ch.id, start)).fetchone():
             return None
         start, end = st.broadcast_day(start)
-        return start, end, identity("radio-day-plan", ch.id, ch.brief_editor, start, end)
+        date = datetime.fromtimestamp(start, st.tz()).date().isoformat()
+        return start, end, identity("radio-day-plan", ch.id, ch.brief_editor, date)
 
     def _plan_entry(self, slot, day):
         row = self.store.db.execute(
@@ -150,7 +151,8 @@ class ProgrammeBriefs:
                 continue
             yield {"slot_start": slot.start, "slot_end": slot.end, "programme": slot.title, "host": slot.host,
                    "topic": show.topic, "aim": show.aim, "concept": show.concept, "audience": show.audience,
-                   "sound": show.sound, "lens": show.lens, **self._plan_entry(slot, day)}
+                   "direction": show.direction, "sound": show.sound, "lens": show.lens,
+                   **self._plan_entry(slot, day)}
 
     def _day_plan(self, actor, args):
         fields(args, ("action", "channel"), ("slot_start",))
@@ -165,6 +167,12 @@ class ProgrammeBriefs:
         return {"channel": ch.id, "date": datetime.fromtimestamp(start, st.tz()).date().isoformat(),
                 "timezone": st.timezone, "slot_start": start, "slot_end": end,
                 "shows": list(self._day_shows(st, ch, day)), "untrusted_content": True}
+
+    def _day_plan_received(self, edition):
+        return self.store.db.execute(
+            """SELECT 1 FROM signals WHERE coalesce_key GLOB 'day_plan:*' AND delivered_at IS NOT NULL
+               AND json_extract(payload_json,'$.edition')=? LIMIT 1""", (edition,),
+        ).fetchone() is not None
 
     def request_day_plans(self):
         """One private call per editor, channel and next broadcast day. Never page per show."""
@@ -181,8 +189,11 @@ class ProgrammeBriefs:
             if not binding or not (day := self._next_day(st, ch, now)):
                 continue
             start, end, edition = day
-            key = f"day_plan:{edition}"
+            # A timezone edit may move a pending call. Retry bytes belong to
+            # the exact interval, but a receipt covers the local calendar date.
+            key = f"day_plan:{identity(edition, start, end)}"
             if (self.store.needs_signal(binding, SignalKind.NEWSROOM_BRIEF, key)
+                    and not self._day_plan_received(edition)
                     and any(row["status"] == "missing" for row in self._day_shows(st, ch, day))):
                 self.store.enqueue_signal(
                     binding=binding, kind=SignalKind.NEWSROOM_BRIEF, dedup_key=key,
@@ -194,6 +205,7 @@ class ProgrammeBriefs:
     def day_plan_current(self, st, ch, binding, payload, now):
         day = self._next_day(st, ch, now)
         return bool(day and day == (payload.get("slot_start"), payload.get("slot_end"), payload.get("edition"))
+                    and not self._day_plan_received(day[2])
                     and ch.brief_editor == payload.get("recipient")
                     and desk_binding(self.air, ch.brief_editor) == binding
                     and any(row["status"] == "missing" for row in self._day_shows(st, ch, day)))

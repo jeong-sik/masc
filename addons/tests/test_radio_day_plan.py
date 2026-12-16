@@ -354,3 +354,89 @@ id = "lounge"''')
                                                    'format = "reading"'))
         self.air.briefs.request_day_plans()
         self.assertFalse(self.calls())
+
+    async def test_date_change_with_identical_instants_retires_previous_plan(self):
+        self.clock.now = datetime(2026, 12, 30, 12, tzinfo=ZoneInfo("Pacific/Honolulu")).timestamp()
+        self.assign(schedule=self.schedule.replace("Asia/Seoul", "Pacific/Honolulu"))
+        start = self.cfg.station.broadcast_day(self.clock())[1]
+        before = await self.get(slot_start=start)
+        self.air.briefs.request_day_plans()
+        original, = self.calls()
+        self.assign(schedule=self.schedule.replace("Asia/Seoul", "Pacific/Kiritimati"))
+        after = await self.get(slot_start=start)
+        self.assertEqual((before["date"], after["date"]), ("2026-12-31", "2027-01-01"))
+        self.assertEqual(before["slot_end"], after["slot_end"])
+        self.assertFalse(self.air.signal_current(original, json.loads(original["payload_json"]), self.clock()))
+        self.assertTrue((await self.file_from_plan(before["shows"][0]))["isError"])
+        self.air.briefs.request_day_plans()
+        fresh, = self.store.due_signals(self.clock())
+        self.assertNotEqual(original["id"], fresh["id"])
+        self.assertFalse((await self.file_from_plan(after["shows"][0]))["isError"])
+
+    async def test_same_date_reschedules_only_undelivered_notices(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        self.assign(schedule=self.schedule.replace("Asia/Seoul", "Asia/Shanghai"))
+        start = self.cfg.station.broadcast_day(self.clock())[1]
+        self.assertEqual((await self.get(slot_start=start))["date"], "2026-12-14")
+        with patch("worker.deliver", return_value=("accepted", False)) as send:
+            self.air.briefs.request_day_plans()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+            self.assertEqual(send.call_args.kwargs["context"]["slot_start"], start)
+            self.assign()
+            self.air.briefs.request_day_plans()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+
+    async def test_editor_can_read_the_direction_that_changed_the_programme(self):
+        def schedule(direction):
+            return self.schedule.replace('title = "Evening Talk"', f'title = "Evening Talk"\ndirection = "{direction}"')
+
+        self.assign(schedule=schedule("First question"))
+        first, = (await self.get())["shows"]
+        self.assertFalse((await self.file_from_plan(first))["isError"])
+        self.assign(schedule=schedule("New angle"))
+        changed, = (await self.get())["shows"]
+        self.assertEqual(changed["status"], "missing")
+        self.assertEqual(changed["direction"], "New angle")
+        self.assertNotIn("New angle", str(self.air.public_on_air("main")))
+
+    async def test_late_receipt_prevents_second_call_after_timezone_edit(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        original, = self.calls()
+
+        async def move_station(*args, **kwargs):
+            self.assign(schedule=self.schedule.replace("Asia/Seoul", "Asia/Shanghai"))
+            self.air.briefs.request_day_plans()
+            return "accepted-original", False
+
+        with patch("worker.deliver", side_effect=move_station) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.briefs.request_day_plans()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_awaited_once()
+        settled, = [r for r in self.calls() if r["id"] == original["id"]]
+        self.assertEqual(settled["receipt_id"], "accepted-original")
+        self.assertFalse(self.store.due_signals(self.clock()))
+
+    async def test_late_refusal_survives_temporarily_switching_editors(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        original, = self.calls()
+
+        async def change_editor(*args, **kwargs):
+            self.assign("news-ed")
+            self.air.briefs.request_day_plans()
+            return None, True
+
+        with patch("worker.deliver", side_effect=change_editor) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assign()
+            self.air.briefs.request_day_plans()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_awaited_once()
+        settled, = [r for r in self.calls() if r["id"] == original["id"]]
+        self.assertEqual(settled["terminal_error"], "rejected_or_unconfigured")

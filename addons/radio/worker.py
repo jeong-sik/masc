@@ -1206,10 +1206,16 @@ class RadioWorker:
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
 
         shift_remaining_min = max(0, int((slot_end - now + 59) // 60)) if slot_end > now else 0
+        programme = self.air._programme_key(ch, now)
         handover = self.air.show_handover(ch, st, slot_start)
         if handover is not None:
             _, prior_start, prior_end = ch.current_show(slot_start - 1, tz)
-            handover["panel_recap"] = self.store.panel_recap(ch.id, prior_start, prior_end)
+            # On a continuous channel the question can precede its answer's
+            # clock hour. A different show's handover keeps its own history.
+            handover["panel_recap"] = self.store.panel_recap(
+                ch.id, prior_start, prior_end,
+                airtime_key=programme if not ch.shows and handover.get("previous_host") == active_host else None,
+            )
         if shift_row and (shift_row["host"] != active_host or shift_row["status"] == ShiftStatus.INVITED):
             shift_row = None
         active_shift = {
@@ -1340,7 +1346,7 @@ class RadioWorker:
         # A slot can be reassigned without changing its hours. Only the
         # current programme supplies the presenter and relief discussion.
         recap = self.store.panel_recap(
-            ch.id, slot_start, slot_end, airtime_key=self.air._programme_key(ch, now) if show else None,
+            ch.id, slot_start, slot_end, airtime_key=programme,
             closed_through=int(self.store.get_meta(f"panel_closed_through:{ch.id}", "0")),
         )
         # A restart of the same slot keeps historical counts, but its old
@@ -1553,7 +1559,6 @@ class RadioWorker:
             except ValueError:
                 pass
             else:
-                programme = self.air._programme_key(ch, now)
                 focus["previous_exchange"] = self.store.previous_panel_answer(
                     channel=ch.id, programme=programme, thread_id=exchange["thread_id"],
                     host=actor, guest=exchange["guest"], before_turn=exchange["turn_index"],

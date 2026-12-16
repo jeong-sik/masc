@@ -516,6 +516,21 @@ class Curation(DeskStation):
         await self.air.tick()
         self.assertEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
 
+    async def test_a_continuous_question_and_answer_can_straddle_the_hour(self):
+        self.continuous()
+        self.now = _kst_ts(17, 59) + 46
+        args = await self.ask()
+        thread = await self.panel_return(offer=args)
+        channel = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+        exchange = channel["panel_recap"]["last_exchange"]
+        self.assertLess(exchange["asked_at"], _kst_ts(18, 0))
+        self.assertGreaterEqual(exchange["replied_at"], _kst_ts(18, 0))
+        self.assertEqual(exchange["thread_id"], thread)
+        self.assertEqual(channel["music_reserve"]["curation"]["edition"], args["edition"])
+        self.now = _kst_ts(19, 1)
+        await self.air.tick()
+        self.assertEqual((await self.reserve_status())["curation"]["edition"], args["edition"])
+
     async def test_continuous_panel_callout_beats_the_offer_after_the_hour(self):
         self.continuous()
         self.now = _kst_ts(17, 56)
@@ -526,6 +541,14 @@ class Curation(DeskStation):
         channel = (await self.call("host-a", "radio_status", channel="main"))["channel"]
         self.assertEqual(channel["pending_panel_callout"]["callout_guest"], "host-b")
         self.assertNotIn("curation", channel["music_reserve"])
+        original = self.station.read_text()
+        for host in ("host-b", "host-a"):
+            self.station.write_text(original.replace('default_host = "host-a"', f'default_host = "{host}"'))
+            self.config.reload_strict()
+            await self.air.tick()
+            channel = (await self.call(host, "radio_status", channel="main"))["channel"]
+            self.assertEqual(channel["active_host"], host)
+            self.assertIsNone(channel["pending_panel_callout"])
 
     async def test_prepare_in_private_while_a_song_and_panel_are_already_in_progress(self):
         self.air.prepare_panel = True

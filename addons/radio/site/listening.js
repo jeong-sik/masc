@@ -415,9 +415,11 @@
       const airing = !pendingSelection && features.find(item => item.promo && item.resume);
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
       const tail = [...features, wait];
-      // Keep a single original retry behind the specific feature attempting
-      // to take over. Its removal or failure puts the retry back in front.
-      if (retry) tail.splice(tail[0].key === ready.idleBackup ? 1 : 0, 0, retry);
+      // Let the chosen feature play through. Once heard or failed, retry
+      // the original before spending a newly available station recording.
+      if (retry && ready.idleBackup && (slot.promos.has(ready.idleBackup) || unavailable.has(ready.idleBackup))) {
+        available.push(retry);
+      } else if (retry) tail.splice(tail[0].key === ready.idleBackup ? 1 : 0, 0, retry);
       if (airing) return [airing, ...available, ...permitted, ...tail.filter(item => item !== airing)];
       if (keep) return [...permitted, ...available, ...tail];
       if (checkApple(available)) return [probe];
@@ -455,6 +457,8 @@
       segmentId = seg.id;
       awaitingBackup = null;
       unavailable.clear();
+      // A resumed feature still owns its failed video until the next origin poll.
+      if (ready.deferredVideo && !pendingSelection) unavailable.add(ready.deferredVideo);
     }
     // A stalled tab can lose the selector before the station confirms this
     // interval. Check a grant only after binding the live song again.

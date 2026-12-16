@@ -85,6 +85,7 @@
   const standaloneFailures = new Set();
 
   let lastSyncOnAir = null;
+  let missingRelay = null;
   let lastSyncAt = 0;
   let lastSyncExtraDrift = 0;
   let songCut = null;
@@ -400,13 +401,38 @@
     turn.timer = window.setTimeout(() => finishHandoff(turn), Math.ceil(remaining) + 100);
   }
 
+  function relayNotice(data) {
+    return (data.state === "waiting" && !data.playing)
+      || (data.state === "live" && data.playing?.kind === "spot" && data.playing.music_after == null);
+  }
+
+  function keepStationSpot(data, drift) {
+    // A relay notice can be revoked before the client even fetches it.
+    // Keep only an audible station spot inside its confirmed airtime.
+    const spot = lastSyncOnAir?.playing;
+    const holding = data?.continuity && !lastSyncOnAir?.continuity && !awaitingFirstSnapshot
+      && data.channel?.id === activeChannelId && relayNotice(data)
+      && spot?.kind === "spot" && spot.id === activeSegId && !spot.programme_music && spot.music_after == null
+      && data.now >= spot.started_at && data.now + drift < spot.ends_at
+      && voiceSource && voiceClock?.bus === "station" && audioCtx?.state === "running"
+      && audioCtx.currentTime > voiceClock.first && audioCtx.currentTime < voiceClock.end
+      && !outputSilent() && mixer?.gain("station") !== 0;
+    if (!holding) return false;
+    // A delayed decode can leave more audio than the slot permits. The
+    // source's ended handler requests a fresh poll even when JS timers lag.
+    const clock = playbackClock(spot);
+    const left = Math.min(spot.ends_at - data.now - drift, clock.end - clock.position());
+    if (left <= 0) return false;
+    voiceClock.end = Math.min(voiceClock.end, audioCtx.currentTime + left);
+    voiceSource.stop(voiceClock.end);
+    return true;
+  }
+
   function holdThroughRelay(turn, data) {
     // A timeout can bring a short notice instead of an authoritative poll.
     // Only finish words already audible past their advertised slot.
     const line = lastSyncOnAir?.playing;
-    const filling = (data.state === "waiting" && !data.playing)
-      || (data.state === "live" && data.playing?.kind === "spot" && data.playing.music_after == null);
-    if (!filling || awaitingFirstSnapshot || lastSyncOnAir?.continuity
+    if (!relayNotice(data) || awaitingFirstSnapshot || lastSyncOnAir?.continuity
         || line?.kind !== "voice" || line.id !== turn.id || !Number.isFinite(line.ends_at)
         || !Number.isFinite(data.now) || data.now < line.ends_at
         || !voiceSource || !voiceClock || mixer?.gain(voiceClock.bus) === 0
@@ -2240,7 +2266,7 @@
       try {
         const response = await fetch(url, { credentials: "same-origin", signal });
         if (response.ok) return await response.arrayBuffer();
-        if (response.status >= 400 && response.status < 500) controller.abort();
+        if (response.status >= 400 && response.status < 500) controller.abort(response.status);
       } catch (_) {
         // A short network interruption can recover before the next live event.
       } finally {
@@ -2418,7 +2444,11 @@
       const buf = await download.bytes;
       if (voiceAbort === download.controller) voiceAbort = null;
       if (!currentTurn()) return null;
-      if (!buf) throw new Error("Voice unavailable");
+      if (!buf) {
+        const err = new Error("Voice unavailable");
+        err.status = download.controller.signal.reason;
+        throw err;
+      }
       const voice = await decodeAudioCompat(ctx, buf);
       if (!currentTurn()) return null;
       setCachedVoiceBuffer(cacheKey, voice);
@@ -2808,7 +2838,12 @@
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
       directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
       directAnnounced.once = route.once;
-      if (route.promo) directAnnounced.promoKey = route.key;
+      if (route.promo) {
+        directAnnounced.promoKey = route.key;
+        // A paused deck can outlive its selector. Resume only the retry
+        // belonging to this exact feature of the same song and channel.
+        if (currentYouTubeRetry()?.idleBackup === route.key) directAnnounced.videoRetry = ytRetry;
+      }
       directAnnounced.clock = () => clock;
       directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
@@ -2816,9 +2851,9 @@
       if (directStartup) window.clearTimeout(directStartup);
       directStartup = null;
     }
-    function finishInterval() {
+    function finishInterval(recheck = false) {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
-      if (!lastSyncOnAir) return retireExpiredTrack(null);
+      if (!lastSyncOnAir && !recheck) return retireExpiredTrack(null);
       rememberIntervalCut();
       stopDirectAudio();
       activeDeckKey = null;
@@ -2826,7 +2861,18 @@
         gestureSeq = null;
         if (hearBtn) hearBtn.hidden = true;
       }
-      onTrackEndedCb?.();
+      if (recheck) {
+        if (lastSyncOnAir) expiredSongCards.add(lastSyncOnAir);
+        else listening?.reset();
+        lastSyncOnAir = null;
+        onTrackEndedCb?.({ discardSnapshot: true });
+      } else onTrackEndedCb?.();
+    }
+    function finishFeature() {
+      listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
+      // Get the current song and position before spending the original retry.
+      if (route.promo && currentYouTubeRetry()?.idleBackup === route.key) return finishInterval(true);
+      if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
     }
     function missedNotice() {
       // Metadata or play() can arrive after the last complete notice would fit.
@@ -2846,6 +2892,10 @@
       }
       if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (repeat && clock.position() >= clock.end) return finishInterval();
+      if (route?.promo && directAudioPlaying && currentYouTubeRetry()?.idleBackup === route.key) {
+        listening.failed(clock.end - clock.position(), null, false, ytRetry.deferred);
+        return finishInterval(true);
+      }
       clearStartup();
       directAudioPlaying = false;
       if (directAudio !== directElement) releaseDirectMedia();
@@ -2879,11 +2929,7 @@
       // An announced interlude belongs to this listener. Always start with
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
-        if (route.once && directAnnounced.at >= directAudio.duration) {
-          listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
-          if (!retryPlayer(mySeq)) finishInterval();
-          return;
-        }
+        if (route.once && directAnnounced.at >= directAudio.duration) return finishFeature();
         const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
         if (clock.end - clock.position() <= Math.max(0, musicAfter - start)) return missedNotice();
         if (!route.promo && directAudio.duration <= musicAfter) return failed();
@@ -2911,7 +2957,9 @@
           return;
         }
         directAudioPlaying = true;
-        if (ytRetry?.deferred) ytRetry = null;
+        // A short spoken feature gives a stalled video time to recover.
+        // A substitute song or another recording has already taken its place.
+        if (ytRetry?.deferred && !(route?.promo && ytRetry.idleBackup === route.key)) ytRetry = null;
       } catch (error) {
         if (directAudioActive) failed(error);
         return;
@@ -2927,11 +2975,7 @@
       if (directAudio !== directElement && directAudio.cutReached) return;
       directAudioPlaying = false;
       clearStartup();
-      if (directAnnounced && route.once) {
-        listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
-        if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
-        return;
-      }
+      if (directAnnounced && route.once) return finishFeature();
       // A long slot may need another pass, but the spoken notice belongs
       // only at the start. A truncated file must not trigger a tight loop.
       if (directAnnounced && directAudio.currentTime >= directAudio.duration - 0.1
@@ -3740,6 +3784,7 @@
       // Finishing the previous voice ages the playback clock, but the listener
       // already witnessed this poll, even if it showed a brief standby.
       const observedDrift = opts?.observedDrift ?? extraDrift;
+      if (tuned && keepStationSpot(onAir, observedDrift)) return "deferred";
       if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDrift, observedDrift)) {
         mixer?.finishCue(activeSegId);
         if (awaitingFirstSnapshot) {
@@ -3911,6 +3956,8 @@
       const position = pausedInterval || intervalPosition();
       const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
+      const retry = sameSong ? currentYouTubeRetry() : announced?.videoRetry;
+      if (!sameSong && retry) ytRetry = retry;
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && (ytBufferPause?.seq === seq || Boolean(heldWidget));
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
@@ -3926,8 +3973,8 @@
       const route = listening?.choose(seg, {
         channel: activeChannelId,
         videoVisible,
-        deferredVideo: sameSong && currentYouTubeRetry()?.deferred,
-        idleBackup: sameSong && currentYouTubeRetry()?.idleBackup,
+        deferredVideo: retry?.deferred,
+        idleBackup: retry?.idleBackup,
         continuity: onAir.continuity === true,
         relayFallback,
         relaySignal: relay && joining !== null,
@@ -4178,8 +4225,16 @@
         playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed || tunedBeforeOpening, opts?.download, buffered, {
           panelHandoff, musicIntro, bus, national: window.RadioWeather?.nationalFor(seg),
           instrumental: seg.kind === "spot" && seg.programme_music,
-        }).catch(() => {
-          if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
+        }).catch(err => {
+          if (mySeq !== seq || finishHandoff(continuousVoice)) return;
+          clearOnError();
+          // A successful origin read retires the emergency notice for all
+          // listeners. Ask for the new programme once, never replay the 404.
+          if (err?.status === 404 && onAir.continuity && seg.kind === "spot" && missingRelay !== seg.id
+              && tuned && !awaitingFirstSnapshot) {
+            missingRelay = seg.id;
+            onProviderRetryCb?.();
+          }
         });
       } else if (route?.checkApple) {
         // An existing MusicKit grant may need restoring on a fresh page.

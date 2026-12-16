@@ -786,6 +786,103 @@ const bridge = (now, id = "relay", ch = "main") => ({
   continuity: true,
 });
 
+test("a transient relay cannot cut away from an audible station spot and restart it", async () => {
+  for (const recovery of ["same", "song", "ended", "withdrawn"]) {
+    const r = receiver();
+    let refreshes = 0;
+    r.radio.setOnTrackEnded(() => { refreshes++; });
+    const spot = { ...voice(48, 0), kind: "spot", ends_at: 148 };
+    r.radio.sync(station(100, spot));
+    await flush();
+    r.decodes.shift()(speech(48));
+    await flush();
+    const src = r.starts[0].source;
+    r.advance(14);
+    assert.equal(r.radio.sync(bridge(114)), "deferred");
+    assert.equal(r.radio.sync({ ...station(115, null), continuity: true }), "deferred");
+    assert.ok(src.until <= 48, "do not extend the station spot while a relay is active");
+    await flush();
+    assert.ok(!src.stopped);
+    assert.equal(r.decodes.length, 0);
+    if (recovery === "same") {
+      r.advance(4);
+      r.radio.sync(station(118, { ...spot, elapsed: 18 }));
+      await flush();
+      assert.ok(!src.stopped);
+      assert.equal(r.starts.length, 1);
+    } else if (recovery === "ended") {
+      r.advance(34);
+      src.onended();
+      assert.equal(refreshes, 1);
+    } else {
+      r.radio.sync(station(115, recovery === "song" ? song(1) : null));
+      assert.ok(src.stopped);
+      assert.deepEqual(r.audio.plays, recovery === "song" ? [1] : []);
+    }
+    r.radio.stop();
+  }
+});
+
+test("a late decode cannot push a station spot beyond the live cut on a relay", async () => {
+  const r = receiver();
+  let reads = 0;
+  r.radio.setOnTrackEnded(() => { reads++; });
+  r.radio.sync(station(99, null));
+  r.radio.sync(station(100, { ...voice(48, 0), kind: "spot", ends_at: 148 }));
+  await flush();
+  r.advance(5);
+  r.decodes.shift()(speech(48));
+  await flush();
+  r.advance(42);
+  const src = r.starts[0].source;
+  assert.equal(r.radio.sync(bridge(147)), "deferred");
+  assert.equal(src.until, 48);
+  r.advance(1);
+  src.onended();
+  assert.equal(reads, 1);
+  r.radio.stop();
+});
+
+test("a station spot yields to signoff, another channel, the end of its slot or a relay song", async () => {
+  for (const change of ["signoff", "channel", "expired", "song", "music", "return", "silent"]) {
+    const r = receiver();
+    r.radio.sync(station(100, { ...voice(48, 0), kind: "spot", ends_at: 148 }));
+    await flush();
+    r.decodes.shift()(speech(48));
+    await flush();
+    const src = r.starts[0].source;
+    r.advance(14);
+    const cut = bridge(114);
+    if (change === "signoff") Object.assign(cut, { state: "off_schedule", playing: null });
+    if (change === "channel") cut.channel.id = "cinema";
+    if (change === "expired") cut.now = 148;
+    if (change === "song") cut.playing = song(1);
+    if (change === "music") cut.playing.music_after = 2;
+    if (change === "return") r.radio.onVisible();
+    if (change === "silent") r.mixer.toggleMute("station");
+    r.radio.sync(cut);
+    assert.ok(src.stopped, change);
+    r.radio.stop();
+  }
+});
+
+test("an expired relay recording requests a fresh programme once without a click", async () => {
+  let reads = 0;
+  const r = receiver({ fetch: async () => ({ ok: false, status: 404 }) });
+  r.radio.setOnProviderRetry(() => { reads++; });
+  for (const now of [100, 101, 102]) {
+    r.radio.sync(bridge(now));
+    await flush();
+    assert.equal(reads, 1);
+  }
+  r.radio.sync(bridge(110, "next"));
+  await flush();
+  assert.equal(reads, 2);
+  r.radio.sync(station(111, song(1)));
+  assert.deepEqual(r.audio.plays, [1]);
+  r.radio.stop();
+});
+
 test("a run of station breaks cannot turn a tuned listener into a late join for a new voice", async () => {
   for (const is_panel of [false, true]) {
     const r = receiver();
@@ -2378,6 +2475,121 @@ function timedVideoView(t) {
   }
   return { ...r, until };
 }
+
+test("an unstarted original gets its single live retry after a whole short feature", async t => {
+  for (const change of ["same", "cut", "withdrawn", "hidden", "next", "error", "master", "select"]) {
+    const r = timedVideoView(t);
+    const item = { track: onScreenSong(), station_fallback: null };
+    const song = remaining => withPromos(remaining, item);
+    let reads = 0;
+    r.radio.setOnTrackEnded(event => { reads++; assert.equal(event?.discardSnapshot, true); });
+    r.radio.sync(song(118));
+    await flush();
+    r.buffer();
+    r.unstarted();
+    await r.until(3000)();
+    assert.match(r.audio.src, /b{64}/);
+    r.audio.duration = 24;
+    r.audio.readyState = 4;
+    r.advance(5);
+    r.audio.currentTime = 5;
+    const cached = song(110);
+    r.radio.sync(cached);
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    assert.deepEqual(r.loads, [2]);
+    const late = r.audio.onended;
+    r.advance(19);
+    r.audio.currentTime = 24;
+    if (change === "error") r.audio.onerror();
+    else {
+      r.audio.ended = true;
+      r.audio.onended();
+    }
+    await flush();
+    assert.equal(reads, 1, change);
+    if (change === "select") r.listening.select("auto");
+    r.radio.sync(cached);
+    await flush();
+    assert.deepEqual(r.loads, [2], "wait for the new programme");
+    assert.deepEqual(r.audio.plays, [0]);
+    const next = song(change === "cut" ? 0 : 90);
+    if (change === "withdrawn" || change === "select") next.playing.track = { source: "youtube" };
+    if (change === "master") next.playing.station_fallback = ordinary(90).playing.station_fallback;
+    if (change === "hidden") r.hide();
+    r.audio.ended = false;
+    r.radio.sync(change === "next" ? station(130, voice(15, 1)) : next);
+    await flush();
+    late();
+    if (["same", "error", "master"].includes(change)) {
+      assert.deepEqual(r.loads, [2, 30]);
+      r.failed(5);
+      await flush();
+      if (change === "master") assert.equal(r.audio.src, next.playing.station_fallback.audio_url);
+      else assert.match(r.audio.src, /c{64}/, "do not repeat the previous station feature");
+      assert.deepEqual(r.loads, [2, 30], "no third attempt");
+    } else {
+      assert.deepEqual(r.loads, [2], change);
+    }
+  }
+});
+
+test("a feature resumed after a tab or connection loss keeps the original's only retry", async t => {
+  for (const loss of ["offline", "tab", "interrupted", "other-channel"]) {
+    const r = timedVideoView(t);
+    const song = n => withPromos(n, { track: onScreenSong(), station_fallback: null });
+    const reads = [];
+    r.radio.setOnTrackEnded(event => reads.push(event?.discardSnapshot));
+    r.radio.sync(song(118));
+    await flush();
+    r.unstarted();
+    await r.until(3000)();
+    assert.match(r.audio.src, /b{64}/);
+    r.audio.duration = 24;
+    r.audio.readyState = 4;
+    r.advance(5);
+    r.audio.currentTime = 5;
+    if (loss === "tab" || loss === "interrupted") {
+      if (loss === "tab") {
+        r.hide();
+        r.audio.paused = true;
+        r.show();
+        r.audio.paused = false;
+      } else r.radio.stop({ interrupted: true });
+      r.radio.sync(song(110));
+      await flush();
+      assert.deepEqual(r.audio.plays, [0, 5]);
+    } else {
+      assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+    }
+    r.advance(19);
+    r.audio.currentTime = 24;
+    r.audio.ended = true;
+    r.audio.onended();
+    await flush();
+    assert.deepEqual(reads, [true], loss);
+    assert.deepEqual(r.loads, [2], loss);
+    r.audio.ended = false;
+    const next = song(91);
+    if (loss === "other-channel") next.channel.id = "cinema";
+    else {
+      const relay = song(91);
+      relay.continuity = true;
+      delete relay.playing.station_fallback;
+      delete relay.playing.station_promos;
+      r.radio.sync(relay);
+      await flush();
+      assert.deepEqual(r.loads, [2], "wait for the origin");
+    }
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(r.loads, [2, 29]);
+    const plays = r.audio.plays.length;
+    r.unstarted();
+    await r.until(3000)();
+    assert.equal(r.audio.plays.length, plays + Number(loss === "other-channel"), loss);
+  }
+});
 
 test("unstarted video after a tab return yields to the next complete feature without replaying the last", async t => {
   const r = timedVideoView(t);

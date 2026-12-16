@@ -74,5 +74,6 @@ transactions. An end-to-end property needs a theorem relating those values.
 | --- | --- | --- |
 | `patchbay_heard_at`, `patchbay_loop` | [Routing.group_authority](patchbay_loop/Composition.v) | Given the same roster, a live group target without wake authority must be unrestricted and its group must be heard. |
 | `patch_walk`, `patchbay_loop` | [ReturnPath.withheld_through_walk](patch_walk/Composition.v) | The loop reader follows a possible return through an action and a named Walk in its owning patch. The graph is an input to this check. |
+| `runtime_concurrency`, `turn_fsm` | [TurnDrain.coverage_iff](runtime_concurrency/Composition.v) | A skipped poll leaves the retained tail for the last read. The final count is the sum of per-invocation waits. A complete manifest also requires zero lost events and unmatched returns. |
 | `runtime_concurrency`, `server_state_product` | [Startup.readiness_barrier](runtime_concurrency/Composition.v) | Bootstrap consumes results for the current batch. Serving and completion of every required task have separate state. |
 | `runtime_concurrency`, `verification_report` | [Observation.rebound_rejects_old_answer](verification_report/Composition.v) | When a recovery notice reaches the client, a response for the old ticket cannot restore freshness. Notification delivery is an assumption. |

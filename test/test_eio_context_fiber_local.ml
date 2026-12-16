@@ -26,6 +26,8 @@ let test_get_switch_opt_returns_binding_inside_with_turn_switch () =
   Eio_context.set_switch outer_sw;
   Eio.Switch.run @@ fun turn_sw ->
   Eio_context.with_turn_switch turn_sw @@ fun () ->
+  Alcotest.(check bool) "local fork belongs to the turn" true
+    (Option.fold ~none:false ~some:(fun sw -> sw == turn_sw) (Eio_context.get_fork_switch_opt ()));
   match Eio_context.get_switch_opt () with
   | Some sw ->
     Alcotest.(check bool)
@@ -128,10 +130,12 @@ let test_root_switch_ownership_is_domain_local () =
     "owner domain owns the root switch"
     true
     (Eio_context.root_switch_on_current_domain ());
-  let worker_saw_ownership, worker_saw_live_switch =
+  let worker_saw_ownership, worker_saw_live_switch, visible, forkable =
     Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
       ( Eio_context.root_switch_on_current_domain ()
-      , Option.is_some (Eio_context.get_owner_root_switch_opt ()) ))
+      , Option.is_some (Eio_context.get_owner_root_switch_opt ())
+      , Option.is_some (Eio_context.get_switch_opt ())
+      , Option.is_some (Eio_context.get_fork_switch_opt ()) ))
   in
   Alcotest.(check bool)
     "worker domain does not own the root switch"
@@ -139,6 +143,8 @@ let test_root_switch_ownership_is_domain_local () =
     worker_saw_ownership;
   Alcotest.(check bool) "worker cannot acquire a switch to fork into" false
     worker_saw_live_switch;
+  Alcotest.(check bool) "the worker can still observe the root" true visible;
+  Alcotest.(check bool) "the worker cannot fork into the root" false forkable;
   Alcotest.(check bool) "owner can still acquire the same live switch" true
     (match Eio_context.get_owner_root_switch_opt () with
      | Some switch -> switch == root_sw

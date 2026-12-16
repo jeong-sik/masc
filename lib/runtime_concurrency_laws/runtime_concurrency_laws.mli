@@ -10,6 +10,9 @@ val resolve_switch_source : bool -> bool -> switch_resolution
 
 val resolve_switch_lazy : 'a1 option -> (unit -> 'a1 option) -> 'a1 option
 
+val fork_switch :
+  ('a1 -> bool) -> 'a1 option -> (unit -> (bool * 'a1) option) -> 'a1 option
+
 type claim_holder =
 | Ch_unclaimed
 | Ch_owner_job

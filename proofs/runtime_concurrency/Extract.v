@@ -7,7 +7,7 @@ Extraction Language OCaml.
 Extraction "runtime_concurrency_laws.ml"
   all_switch_resolutions
   resolve_switch_source
-  resolve_switch_lazy
+  resolve_switch_lazy fork_switch
   all_claim_holders
   all_claim_actors
   holder_of_actor

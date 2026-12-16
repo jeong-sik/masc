@@ -456,8 +456,7 @@ let test_interruption_sources () =
     check bool "cooperative stop" true (stop true = F.Supervisor)
 ;;
 
-let test_last_drain stop completed expected () =
-  Eio_main.run @@ fun _env ->
+let check_stop_trace ~turn_id expected run =
   let path = Filename.temp_file "keeper-stop-fsm-" ".jsonl" in
   let key = "MASC_KEEPER_TRANSITION_LOG" in
   let previous = Sys.getenv_opt key in
@@ -465,6 +464,24 @@ let test_last_drain stop completed expected () =
   Fun.protect ~finally:(fun () ->
     (match previous with Some value -> Unix.putenv key value | None -> Unix.unsetenv key);
     Sys.remove path) (fun () ->
+    run ();
+    let read row =
+      let json = Yojson.Safe.Util.member "turn_fsm_transition" (Yojson.Safe.from_string row) in
+      match Masc.Keeper_transition_audit.turn_fsm_transition_of_json json with
+      | Error e -> fail e
+      | Ok record ->
+        check int "turn" turn_id record.turn_fsm_turn_id;
+        record.turn_fsm_prev_state,
+        Masc.Keeper_transition_audit.fsm_action_to_string record.turn_fsm_action
+    in
+    check (list (pair string string)) "stop is last, from actual tool state"
+      (("streaming", "StreamYieldsTool") :: expected)
+      (List.map read (In_channel.with_open_text path In_channel.input_lines)))
+;;
+
+let test_last_drain stop completed expected () =
+  Eio_main.run @@ fun _env ->
+  check_stop_trace ~turn_id:17 expected (fun () ->
     let bus = Agent_core.Event_bus.create () in
     let scope = Scope.create ~keeper_turn_id:17 ~keeper_name:"a" in
     let producer = Scope.bus bus ~scope in
@@ -476,19 +493,7 @@ let test_last_drain stop completed expected () =
     Agent_core.Event_bus.publish producer (tool_completed "pending");
     ignore (EB.drain t);
     check int "post-close delivery does not change the count"
-      (if completed then 0 else 1) (EB.pending_tool_count t);
-    let read row =
-      let json = Yojson.Safe.Util.member "turn_fsm_transition" (Yojson.Safe.from_string row) in
-      match Masc.Keeper_transition_audit.turn_fsm_transition_of_json json with
-      | Error e -> fail e
-      | Ok record ->
-        check int "turn" 17 record.turn_fsm_turn_id;
-        record.turn_fsm_prev_state,
-        Masc.Keeper_transition_audit.fsm_action_to_string record.turn_fsm_action
-    in
-    check (list (pair string string)) "stop is last, from actual tool state"
-      (("streaming", "StreamYieldsTool") :: expected)
-      (List.map read (In_channel.with_open_text path In_channel.input_lines)))
+      (if completed then 0 else 1) (EB.pending_tool_count t))
 ;;
 
 let test_zero_pending_history mode () =
@@ -603,6 +608,57 @@ let test_concurrent_drains_preserve_tool_order_and_count () =
        check bool "no unmatched completion integrity error" true (EB.integrity_error t = None))
 ;;
 
+(* A worker can see the server's switch across domains. Only a local
+   switch can start its poller. The same subscription still has to
+   correlate the final return in either case. *)
+let test_background_owner scope_kind () =
+  check_stop_trace ~turn_id:101
+    ["awaiting_tool", "ToolReturned"; "streaming", "ExternalCancel"]
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw
+  @@ fun () ->
+  let check_turn ~poll =
+    let bus = Agent_core.Event_bus.create () in
+    let scope = Scope.create ~keeper_turn_id:101 ~keeper_name:"a" in
+    let publish event = Agent_core.Event_bus.publish (Scope.bus bus ~scope) event in
+    let polled, signal = Eio.Promise.create () in
+    let on_pending_count_change n =
+      if n = 1 then ignore (Eio.Promise.try_resolve signal ()) in
+    let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope ~on_pending_count_change () in
+    Fun.protect ~finally:(fun () -> EB.unsubscribe ~stop:F.External t) (fun () ->
+      publish (tool_called "late");
+      EB.start_background_drain ~clock:env#clock t;
+      if poll then
+        Eio.Time.with_timeout_exn env#clock 2.0 (fun () -> Eio.Promise.await polled);
+      let active = match EB.For_testing.get_drain_cancel t with
+        | EB.For_testing.Active _ -> true
+        | EB.For_testing.Inactive | EB.For_testing.Closed -> false in
+      check bool "background owned by this domain" poll active;
+      check int "call before the final drain" (if poll then 1 else 0) (EB.pending_tool_count t);
+      publish (tool_completed "late"));
+    publish (tool_completed "late");
+    EB.start_background_drain ~clock:env#clock t;
+    let summary = EB.drain t in
+    check int "one retained pair" 2 summary.event_count;
+    check int "final return once" 1 (EB.tool_completed_count t);
+    check int "no pending tools" 0 (EB.pending_tool_count t);
+    check bool "no unmatched return" true (Option.is_none (EB.integrity_error t))
+  in
+  match scope_kind with
+  | `Root -> check_turn ~poll:true
+  | `Worker ->
+    Eio.Domain_manager.run env#domain_mgr (fun () -> check_turn ~poll:false)
+  | `Worker_turn ->
+    Eio.Domain_manager.run env#domain_mgr (fun () ->
+      Eio.Switch.run (fun local ->
+        Eio_context.with_turn_switch local (fun () -> check_turn ~poll:true)))
+  | `Finished_turn ->
+    let finished = Eio.Switch.run Fun.id in
+    Eio_context.with_turn_switch finished (fun () -> check_turn ~poll:false)
+;;
+
 let test_background_drain_cancelled_switch_unsubscribe_does_not_deadlock () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -677,6 +733,13 @@ let () =
     ; ( "background-drain"
       , [ test_case "continues across multiple polls" `Quick
             test_background_drain_continues_across_multiple_polls
+        ; test_case "server root owns the poller" `Quick (test_background_owner `Root)
+        ; test_case "foreign root leaves final read to the worker" `Quick
+            (test_background_owner `Worker)
+        ; test_case "local turn on a worker owns its poller" `Quick
+            (test_background_owner `Worker_turn)
+        ; test_case "finished turn never borrows a live root" `Quick
+            (test_background_owner `Finished_turn)
         ; test_case "cancelled switch unsubscribe does not deadlock" `Quick
             test_background_drain_cancelled_switch_unsubscribe_does_not_deadlock
         ] )

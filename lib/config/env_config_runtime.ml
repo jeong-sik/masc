@@ -19,6 +19,8 @@ module Keeper_oauth = struct
   let registration_name = text "registration_name"
   let callback_path = text "callback_path"
   let login_window_sec = setting get_int Shipped_runtime_toml.int "login_window_sec"
+  let request_timeout_sec = setting get_float Shipped_runtime_toml.float "request_timeout_sec"
+  let user_agent_product = text "user_agent_product"
   let cimd_enabled = flag "cimd_enabled"
   let cimd_name = text "cimd_name"
   let cimd_path = text "cimd_path"
@@ -28,6 +30,22 @@ module Keeper_oauth = struct
     if String.equal value "" || not (String.equal value (String.trim value))
        || String.exists Char.Ascii.is_control value
     then Error "expected a non-empty client name without surrounding whitespace or control characters"
+    else Ok ()
+  ;;
+
+  (* RFC 9110 §5.6.2 token = 1*tchar (no spaces, slashes, or control chars). *)
+  let is_http_token_char = function
+    | '0' .. '9' | 'A' .. 'Z' | 'a' .. 'z'
+    | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.'
+    | '^' | '_' | '`' | '|' | '~' -> true
+    | _ -> false
+  ;;
+
+  let validate_user_agent_product value =
+    if String.equal value "" || not (String.for_all is_http_token_char value)
+    then
+      Error
+        "expected a non-empty HTTP token product name (letters, digits, or - . _ ~ without spaces or '/')"
     else Ok ()
   ;;
 
@@ -61,6 +79,33 @@ module Keeper_oauth = struct
     then Ok ()
     else validate_route ~document:false value
   ;;
+end
+
+module Mcp_client_config = struct
+  type 'a setting =
+    { store_name : string
+    ; toml_key : string
+    ; read : unit -> 'a
+    }
+
+  (* Registered as Toml_only. These names identify slots in the boot store. *)
+  let text ~store_name field =
+    let toml_key = "mcp_client." ^ field in
+    { store_name
+    ; toml_key
+    ; read = (fun () -> get_string ~default:(Shipped_runtime_toml.string toml_key) store_name)
+    }
+  ;;
+
+  let client_name = text ~store_name:"MASC_MCP_CLIENT_NAME" "client_name"
+  let client_title = text ~store_name:"MASC_MCP_CLIENT_TITLE" "client_title"
+
+  let user_agent_product =
+    text ~store_name:"MASC_MCP_CLIENT_USER_AGENT_PRODUCT" "user_agent_product"
+  ;;
+
+  let validate_name = Keeper_oauth.validate_name
+  let validate_user_agent_product = Keeper_oauth.validate_user_agent_product
 end
 
 (** {1 Session Configuration} *)
@@ -831,8 +876,8 @@ end
 (** {1 Server memory log} *)
 
 module Official_clients = struct
-  (* [Toml_only]: the name is only where the boot load stores the runtime.toml
-     value. *)
+  (* [Toml_only]: the names are only where the boot load stores the runtime.toml
+     values. *)
   let muse_permission_profile_env = "MASC_MUSE_PERMISSION_PROFILE"
   let muse_permission_profile_toml_key = "official_clients.muse_permission_profile"
 
@@ -840,6 +885,24 @@ module Official_clients = struct
     get_string
       ~default:(Shipped_runtime_toml.string muse_permission_profile_toml_key)
       muse_permission_profile_env
+  ;;
+
+  let client_name_env = "MASC_OFFICIAL_CLIENTS_CLIENT_NAME"
+  let client_name_toml_key = "official_clients.client_name"
+
+  let client_name () =
+    get_string
+      ~default:(Shipped_runtime_toml.string client_name_toml_key)
+      client_name_env
+  ;;
+
+  let client_title_env = "MASC_OFFICIAL_CLIENTS_CLIENT_TITLE"
+  let client_title_toml_key = "official_clients.client_title"
+
+  let client_title () =
+    get_string
+      ~default:(Shipped_runtime_toml.string client_title_toml_key)
+      client_title_env
   ;;
 end
 

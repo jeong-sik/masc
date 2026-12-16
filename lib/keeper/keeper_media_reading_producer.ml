@@ -281,7 +281,11 @@ let invoke t retained prepared =
     let* channel = Channel.create ~input ~output ()
         |> Result.map_error (fun detail -> Media.Channel_unavailable detail) in
     close_channel channel (fun () ->
-      let* () = Channel.initialize channel ~client_version:Build_version.current
+      let* () =
+        Channel.initialize
+          ~client_name:(Env_config_runtime.Mcp_client_config.client_name.read ())
+          channel
+          ~client_version:Build_version.current
           |> Result.map_error (fun error -> Media.Mcp_failed error) in
       let* tools = Channel.list_tools_full channel
           |> Result.map_error (fun error -> Media.Mcp_failed error) in

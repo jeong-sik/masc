@@ -4,9 +4,9 @@
     Two files, decoded once each at module initialization:
 
     - [mcp/resources.toml] — the static [resources/list] and
-      [resources/templates/list] catalogue, the [serverInfo.description]
-      carried in every initialize result, and the name suffix [resources/list]
-      composes onto each per-tool help resource.
+      [resources/templates/list] catalogue, the [serverInfo.description] and
+      [serverInfo.websiteUrl] carried in every initialize result, and the name
+      suffix [resources/list] composes onto each per-tool help resource.
     - [mcp/prompts.toml] — the [prompts/list] / [prompts/get] catalogue
       (names, titles, descriptions, argument prose).
 
@@ -42,6 +42,7 @@ type template_entry =
 (** The whole [resources.toml] declaration. *)
 type surface =
   { server_description : string  (** From the [\[server\]] table. *)
+  ; server_website_url : string  (** From [\[server\] website_url]. *)
   ; tool_help_name_suffix : string
       (** From [\[tool_help\] name_suffix] — the suffix [resources/list]
           appends to a tool name for its per-tool help resource. *)
@@ -50,6 +51,7 @@ type surface =
   }
 
 val server_description : string
+val server_website_url : string
 val tool_help_name_suffix : string
 val resources : resource_entry list
 val resource_templates : template_entry list

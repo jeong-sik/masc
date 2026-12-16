@@ -41,15 +41,20 @@ type t = {
 
 type get = url:string -> (int * string, string) result
 
-(* The shared client adds the User-Agent to a request that has none. *)
-let discovery_headers = [ "Accept", "application/json, */*" ]
+(* The shared client adds a default User-Agent when none is supplied. *)
+let discovery_headers user_agent =
+  let base = [ "Accept", "application/json, */*" ] in
+  match user_agent with
+  | Some ua when String.trim ua <> "" -> ("User-Agent", String.trim ua) :: base
+  | Some _ | None -> base
 
 (* The production transports, each one short JSON round trip bounded by
    [timeout_sec] on [clock]. No defaults: the shared client's default arm is
    unbounded, and discovery runs on a keeper's turn when a token is renewed. *)
-let http_get ~clock ~timeout_sec : get =
+let http_get ?user_agent ~clock ~timeout_sec () : get =
+  let headers = discovery_headers user_agent in
   fun ~url ->
-    Masc_http_client.get_sync ~clock ~timeout_sec ~url ~headers:discovery_headers ()
+    Masc_http_client.get_sync ~clock ~timeout_sec ~url ~headers ()
 
 type ask_outcome =
   | Answered of (string * string) list
@@ -74,11 +79,12 @@ let ask_outcome_of_failure (failure : Masc_http_client.failure) : ask_outcome =
      | Masc_http_client.Pool.Exchange_failed _ ->
        Unanswered)
 
-let http_ask ~clock ~timeout_sec : ask =
+let http_ask ?user_agent ~clock ~timeout_sec () : ask =
+  let headers = discovery_headers user_agent in
   fun ~url ->
     match
       Masc_http_client.request
-        ~clock ~timeout_sec ~method_:`GET ~url ~headers:discovery_headers ()
+        ~clock ~timeout_sec ~method_:`GET ~url ~headers ()
     with
     | Error failure -> ask_outcome_of_failure failure
     | Ok response -> Answered response.Masc_http_client.headers

@@ -933,8 +933,8 @@ let initialize_protocol io =
       (`Assoc
          [ ( "clientInfo"
            , `Assoc
-               [ "name", `String "masc"
-               ; "title", `String "MASC"
+               [ "name", `String (Env_config_runtime.Official_clients.client_name ())
+               ; "title", `String (Env_config_runtime.Official_clients.client_title ())
                ; "version", `String Build_version.current
                ] )
          ; "capabilities", `Assoc [ "experimentalApi", `Bool true ]
@@ -2741,8 +2741,8 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
       (`Assoc
          [ ( "clientInfo"
            , `Assoc
-               [ "name", `String "masc"
-               ; "title", `String "MASC"
+               [ "name", `String (Env_config_runtime.Official_clients.client_name ())
+               ; "title", `String (Env_config_runtime.Official_clients.client_title ())
                ; "version", `String client_version
                ] )
          ; "capabilities", `Assoc [ "experimentalApi", `Bool true ]

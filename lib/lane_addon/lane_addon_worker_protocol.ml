@@ -102,7 +102,10 @@ let initialize t client =
   let result = try
     let protocol_error error = Protocol_failed (Agent_core.Error.to_string error) in
         let* () =
-          Agent_core.Mcp.initialize client ~client_version:Build_version.current
+          Agent_core.Mcp.initialize
+            ~client_name:(Env_config_runtime.Mcp_client_config.client_name.read ())
+            client
+            ~client_version:Build_version.current
           |> Result.map_error protocol_error
         in
         let* tools = Agent_core.Mcp.list_tools_full client |> Result.map_error protocol_error in

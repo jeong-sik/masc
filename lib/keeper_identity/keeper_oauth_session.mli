@@ -30,6 +30,15 @@ type start_error =
 
 val start_error_to_string : start_error -> string
 
+val format_start_error :
+  ?provider_label:string ->
+  ?client_name:string ->
+  ?redirect_uri:string ->
+  start_error ->
+  string
+(** Format a {!start_error} with optional registration context ([provider_label],
+    [client_name], [redirect_uri]) and status-specific next steps. *)
+
 type started = {
   authorize_url : string;  (** where the operator has to go *)
   state : string;

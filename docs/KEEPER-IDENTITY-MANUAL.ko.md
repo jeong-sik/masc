@@ -45,23 +45,39 @@ MASC에서 새로 등록하면 `mcp` 권한만 요청합니다. 호주 리전은
 
 외부에서 HTTPS로 접근할 수 있는 MASC라면 워크스페이스의
 `<base-path>/.masc/config/runtime.toml`에 공개 주소를 지정하세요.
-이미 있는 섹션은 그 자리에서 수정합니다. 아래 `[keeper_oauth]` 값은
-제품에 포함된 [기본 설정](../config/runtime.toml)입니다.
+이미 있는 섹션은 그 자리에서 수정합니다. 아래 `[keeper_oauth]`, `[mcp_client]`,
+`[official_clients]` 값은 제품에 포함된 [기본 설정](../config/runtime.toml)입니다. 각 클라이언트 이름은
+항상 자신의 MASC 설치를 사실대로 나타내야 하며, 제공자의 허용 목록을 우회하려고
+`"Claude Code"`나 `"Codex"` 같은 타 클라이언트 이름으로 변경하지 마세요.
 
 ```toml
 [transport]
 http_base_url = "https://masc.example.org"
 
 [keeper_oauth]
-registration_name = "masc"
+registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600
+request_timeout_sec = 10.0
+user_agent_product = "masc"
 cimd_enabled = true
 cimd_name = "MASC"
 cimd_path = "/oauth/masc-client.json"
 cimd_loopback = true
+
+[mcp_client]
+client_name = "MASC"
+client_title = "MASC"
+user_agent_product = "masc"
+
+[official_clients]
+client_name = "masc"
+client_title = "MASC"
 ```
 
+`[mcp_client]`는 MASC가 외부 원격 MCP 서버에 접속할 때 보내는 `clientInfo.name`,
+`clientInfo.title`, HTTP `User-Agent` 제품 토큰(`<product>/<version>`)을 지정하고,
+`[official_clients]`는 ACP 및 Codex app-server 호스트의 `clientInfo`를 지정합니다.
 설정을 바꾼 뒤 서버를 재시작합니다. 위 예시라면 로그인하지 않은 상태로
 `https://masc.example.org/oauth/masc-client.json`을 열어 HTTP 200 응답과
 동일한 주소의 `client_id`가 담긴 JSON을 확인하세요. 프록시가 로그인 화면으로
@@ -706,6 +722,12 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | 메시지 | 뜻 | 할 일 |
 |---|---|---|
 | `offers no registration endpoint` | 사용할 앱이나 메타데이터 문서가 없음 | HTTPS 주소와 콜백을 확인하거나 앱을 저장하세요 |
+| `could not register a client ... (HTTP 403)` | 서비스가 동적 클라이언트 등록을 사전 승인/허용 목록 클라이언트로 제한함 | 해당 등록 이름의 승인 여부를 확인하거나, 승인된 앱을 **앱 설정** 또는 `POST /api/v1/keepers/oauth/client`로 저장하세요 |
+| `could not register a client ... (HTTP 404/405/501)` | 서비스가 해당 엔드포인트에서 RFC 7591 동적 등록을 지원하지 않음 | 제공자 개발자 콘솔에서 OAuth 앱을 만들어 **앱 설정** 또는 `POST /api/v1/keepers/oauth/client`로 저장하세요 |
+| `could not register a client ... (HTTP 401)` | 등록 엔드포인트가 별도 초기 접근 토큰(인증)을 요구함 | 사전 등록한 OAuth 앱을 **앱 설정** 또는 `POST /api/v1/keepers/oauth/client`로 저장하세요 |
+| `could not register a client ... invalid_redirect_uri` | 인증 서버가 콜백 URL을 거절함 | `runtime.toml`의 `transport.http_base_url`·`keeper_oauth.callback_path` 및 HTTPS/로컬 콜백 정책을 확인하거나 해당 콜백을 등록한 앱을 저장하세요 |
+| `could not register a client ... invalid_client_metadata` | 인증 서버가 등록 메타데이터(`client_name`, `scope`, `token_endpoint_auth_method`)를 거절함 | 제공자 TOML과 `runtime.toml`의 `keeper_oauth.registration_name`을 확인하거나 사전 등록 앱을 저장하세요 |
+| `could not register a client ... (HTTP 429 / 5xx)` | 등록 엔드포인트가 요청을 제한했거나 일시적인 서버 오류를 반환함 | 잠시 후 다시 시도하거나 사전 등록 앱을 저장하세요 |
 | `publishes no S256` | 이 서버는 PKCE 를 안 씀 | 붙일 수 없음 |
 | `could not find out where authorization lives` | 서비스가 안내 문서를 안 냄 | 주소가 맞는지 확인 |
 | `the provider refused the exchange` | 서비스가 거절함 | 뒤에 붙은 서비스 쪽 이유를 읽기 |

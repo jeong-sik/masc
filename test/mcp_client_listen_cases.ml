@@ -172,7 +172,7 @@ let probe () =
       Ok { Masc_http_client.status=200; headers=["content-type","application/json"];
            body=Yojson.Safe.to_string answer }
     in
-    Client.discover_changes ~post:{deadline_s=10.;send} ~url ~access_token:"fixture" in
+    Client.discover_changes ~post:{deadline_s=10.;send} ~url ~access_token:"fixture" () in
   check bool "legacy method error" true
     (discover (Wire.make_error ~id:(`Int 1) (-32601) "method not found") = Ok None);
   check bool "an operational failure is not proof of missing support" true

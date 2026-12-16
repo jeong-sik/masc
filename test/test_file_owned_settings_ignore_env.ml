@@ -98,10 +98,15 @@ let file_owned_keys =
   ; "keeper_oauth.registration_name"
   ; "keeper_oauth.callback_path"
   ; "keeper_oauth.login_window_sec"
+  ; "keeper_oauth.request_timeout_sec"
+  ; "keeper_oauth.user_agent_product"
   ; "keeper_oauth.cimd_enabled"
   ; "keeper_oauth.cimd_name"
   ; "keeper_oauth.cimd_path"
   ; "keeper_oauth.cimd_loopback"
+  ; "mcp_client.client_name"
+  ; "mcp_client.client_title"
+  ; "mcp_client.user_agent_product"
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"
   ; "transport.h2_initial_window_size"
@@ -127,6 +132,8 @@ let file_owned_keys =
   ; "sandbox.memory"
   ; "sandbox.tmpfs_size"
   ; "official_clients.muse_permission_profile"
+  ; "official_clients.client_name"
+  ; "official_clients.client_title"
   ; "sandbox.microvm_remove_timeout_sec"
   ; "sandbox.microvm_work_volume_size"
   ; "sandbox.microvm_build_volume_size"
@@ -366,6 +373,16 @@ let refused_meanings =
   ; "keeper_oauth.callback_path", "[keeper_oauth]\ncallback_path = \"/oauth/masc-client.json\"\n"
   ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/api/v1/keepers/oauth/providers\"\n"
   ; "keeper_oauth.cimd_path", "[keeper_oauth]\ncimd_path = \"/oauth/app.json?user=name\"\n"
+  ; "keeper_oauth.user_agent_product", "[keeper_oauth]\nuser_agent_product = \"masc/1.0\"\n"
+  ; "keeper_oauth.user_agent_product", "[keeper_oauth]\nuser_agent_product = \"Claude Code\"\n"
+  ; "mcp_client.client_name", "[mcp_client]\nclient_name = \" \"\n"
+  ; "mcp_client.client_name", "[mcp_client]\nclient_name = \"a\\nb\"\n"
+  ; "mcp_client.client_title", "[mcp_client]\nclient_title = \" \"\n"
+  ; "mcp_client.user_agent_product", "[mcp_client]\nuser_agent_product = \"masc/1.0\"\n"
+  ; "mcp_client.user_agent_product", "[mcp_client]\nuser_agent_product = \"Claude Code\"\n"
+  ; "official_clients.client_name", "[official_clients]\nclient_name = \" \"\n"
+  ; "official_clients.client_name", "[official_clients]\nclient_name = \"a\\nb\"\n"
+  ; "official_clients.client_title", "[official_clients]\nclient_title = \" \"\n"
   ; ( "autonomous.wake_prompt"
     , Printf.sprintf
         "[autonomous]\nwake_prompt = \"%s\"\n"
@@ -428,6 +445,8 @@ let test_the_text_check_accepts_what_the_rows_accept () =
 
 let test_keeper_oauth_uses_workspace_toml () =
   let module Oauth = Env_config_runtime.Keeper_oauth in
+  let module Mcp_cfg = Env_config_runtime.Mcp_client_config in
+  let module Official = Env_config_runtime.Official_clients in
   Config_boot_overrides.reset_for_tests ();
   Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
     with_runtime_toml
@@ -435,10 +454,21 @@ let test_keeper_oauth_uses_workspace_toml () =
 registration_name = "MASC Workspace"
 callback_path = "/oauth/return"
 login_window_sec = 420
+request_timeout_sec = 25.0
+user_agent_product = "masc-workspace"
 cimd_enabled = false
 cimd_name = "MASC Desktop"
 cimd_path = "/oauth/desktop.json"
 cimd_loopback = false
+
+[mcp_client]
+client_name = "MASC Client"
+client_title = "MASC Client Title"
+user_agent_product = "masc-mcp"
+
+[official_clients]
+client_name = "masc-host"
+client_title = "MASC Host"
 |}
       (fun base_path ->
         (match Keeper_runtime_config.load_and_apply ~base_path with
@@ -447,10 +477,20 @@ cimd_loopback = false
         check string "dynamic client" "MASC Workspace" (Oauth.registration_name.read ());
         check string "callback" "/oauth/return" (Oauth.callback_path.read ());
         check int "consent window" 420 (Oauth.login_window_sec.read ());
+        check (float 0.0) "oauth timeout" 25.0 (Oauth.request_timeout_sec.read ());
+        check string "oauth user-agent product" "masc-workspace"
+          (Oauth.user_agent_product.read ());
         check bool "publication" false (Oauth.cimd_enabled.read ());
         check string "document name" "MASC Desktop" (Oauth.cimd_name.read ());
         check string "document path" "/oauth/desktop.json" (Oauth.cimd_path.read ());
-        check bool "external callbacks only" false (Oauth.cimd_loopback.read ())))
+        check bool "external callbacks only" false (Oauth.cimd_loopback.read ());
+        check string "outbound MCP client" "MASC Client" (Mcp_cfg.client_name.read ());
+        check string "outbound MCP client title" "MASC Client Title"
+          (Mcp_cfg.client_title.read ());
+        check string "outbound MCP user-agent product" "masc-mcp"
+          (Mcp_cfg.user_agent_product.read ());
+        check string "official clients name" "masc-host" (Official.client_name ());
+        check string "official clients title" "MASC Host" (Official.client_title ())))
 ;;
 
 let test_a_value_its_reader_accepts_stays_applied () =

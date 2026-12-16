@@ -27,20 +27,29 @@ type transports = {
    server cannot renew the window by returning another catalog page, and
    an explicit continuation retains the initial operation's deadline. The
    OAuth hops a renewal makes -- discovery and the token endpoint -- are
-   short JSON round trips of the same class as the Slack and Discord REST
-   calls, and run under the shared request timeout those use. *)
+   short JSON round trips bounded by [keeper_oauth.request_timeout_sec]
+   and identified by [keeper_oauth.user_agent_product] from runtime.toml. *)
 let http_transports ~clock =
-  let rest_timeout_sec = Masc_http_client.default_request_timeout_sec in
+  let rest_timeout_sec = Env_config_runtime.Keeper_oauth.request_timeout_sec.read () in
+  let oauth_user_agent =
+    Env_config_runtime.Keeper_oauth.user_agent_product.read () ^ "/" ^ Build_version.current
+  in
   let deadline_s = Keeper_runtime_resolved.provider_call_deadline_sec () in
   { mcp_post = Mcp_client.http_post ~clock ~deadline_s;
     endpoint_post =
       (fun endpoint -> Keeper_github_login_lane.endpoint_post endpoint ~deadline_s);
-    token_post = Keeper_oauth_flow.http_post ~clock ~timeout_sec:rest_timeout_sec;
+    token_post =
+      Keeper_oauth_flow.http_post ~user_agent:oauth_user_agent ~clock
+        ~timeout_sec:rest_timeout_sec ();
     discover =
       (fun ~mcp_url ->
         Keeper_oauth_discovery.discover
-          ~get:(Keeper_oauth_discovery.http_get ~clock ~timeout_sec:rest_timeout_sec)
-          ~ask:(Keeper_oauth_discovery.http_ask ~clock ~timeout_sec:rest_timeout_sec)
+          ~get:
+            (Keeper_oauth_discovery.http_get ~user_agent:oauth_user_agent ~clock
+               ~timeout_sec:rest_timeout_sec ())
+          ~ask:
+            (Keeper_oauth_discovery.http_ask ~user_agent:oauth_user_agent ~clock
+               ~timeout_sec:rest_timeout_sec ())
           ~mcp_url ());
   }
 
@@ -438,16 +447,24 @@ let credential_place_of = function
 
 (* The session and the post every later request of it goes through: a
    session the endpoint opened has to keep sending from the endpoint. *)
+let mcp_client_identity () =
+  let module Cfg = Env_config_runtime.Mcp_client_config in
+  ( Cfg.client_name.read ()
+  , Cfg.client_title.read ()
+  , Cfg.user_agent_product.read () ^ "/" ^ Build_version.current )
+;;
+
 let connect_presented ~transports ~(provider : Provider.t) presented =
   let url = provider.Provider.mcp_url in
+  let client_name, client_title, user_agent = mcp_client_identity () in
   match presented with
   | Bearer access_token ->
     let post = transports.mcp_post in
-    Mcp_client.connect ~post ~url ~access_token ()
+    Mcp_client.connect ~client_name ~client_title ~user_agent ~post ~url ~access_token ()
     |> Result.map (fun client -> client, post)
   | Endpoint endpoint ->
     let post = transports.endpoint_post endpoint in
-    Mcp_client.connect_authorized_by_transport ~post ~url ()
+    Mcp_client.connect_authorized_by_transport ~client_name ~client_title ~user_agent ~post ~url ()
     |> Result.map (fun client -> client, post)
 ;;
 
@@ -1687,8 +1704,9 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
   let send ~deadline ~url ~headers ~body =
     if current () then post.send ~deadline ~url ~headers ~body
     else Error (Mcp_client.Unsent superseded_operation : Mcp_client.send_error) in
-  let* peer = match Mcp_client.discover_changes ~post:{post with send}
-      ~url:provider.mcp_url ~access_token:stored_token with
+  let client_name, client_title, user_agent = mcp_client_identity () in
+  let* peer = match Mcp_client.discover_changes ~client_name ~client_title ~user_agent
+      ~post:{post with send} ~url:provider.mcp_url ~access_token:stored_token () with
     | _ when not (current ()) -> Error Watch_changed
     | Error (Mcp_client.Unauthorized _) -> Error Watch_login_required
     | Error (Mcp_client.Http {status = 403; _}) -> Error Watch_refused

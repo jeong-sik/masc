@@ -7,6 +7,7 @@
 
 [server]
 description = "Multi-agent MCP server exposing MASC workspace state, tools, prompts, and resources."
+website_url = "https://github.com/yousleepwhen/masc"
 
 [tool_help]
 name_suffix = " Help"

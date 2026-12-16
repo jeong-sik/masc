@@ -1064,6 +1064,111 @@ let test_structured_only_tool_result_is_preserved () =
         (Option.map Yojson.Safe.to_string result.structured_content)
   | Error error -> Alcotest.failf "call failed: %s" (Mcp_client.error_to_string error)
 
+let test_client_name_flows_to_legacy_and_modern_client_info () =
+  let extract_info ~modern body =
+    let open Yojson.Safe.Util in
+    let params = Yojson.Safe.from_string body |> member "params" in
+    if modern then params |> member "_meta" |> member "io.modelcontextprotocol/clientInfo"
+    else params |> member "clientInfo"
+  in
+  let extract_field ~modern field body =
+    let open Yojson.Safe.Util in
+    extract_info ~modern body |> member field |> to_string
+  in
+  (* Default client_name/client_title ("MASC") reach both server/discover _meta and legacy initialize. *)
+  let post, sent, answer = recording () in
+  let _ = connect_or_fail post answer in
+  (match sent_bodies sent with
+   | discover_body :: init_body :: _ ->
+     check str "modern probe defaults to MASC" Mcp_client.default_client_name
+       (extract_field ~modern:true "name" discover_body);
+     check str "modern probe title defaults to MASC" Mcp_client.default_client_title
+       (extract_field ~modern:true "title" discover_body);
+     check str "legacy initialize defaults to MASC" Mcp_client.default_client_name
+       (extract_field ~modern:false "name" init_body);
+     check str "legacy initialize title defaults to MASC" Mcp_client.default_client_title
+       (extract_field ~modern:false "title" init_body);
+     check (Alcotest.option str) "default connect omits User-Agent header" None
+       (header_of sent "User-Agent")
+   | _ -> Alcotest.fail "expected server/discover and initialize requests");
+  (* Custom ~client_name, ~client_title, and ~user_agent flow through every request in both eras. *)
+  let post, sent, answer = recording () in
+  (answer :=
+     fun body ->
+       if String.equal (method_of body) "initialize"
+       then response (initialize_answer supported_version)
+       else response "{}");
+  (match
+     Mcp_client.connect ~client_name:"MASC Custom" ~client_title:"MASC Display"
+       ~user_agent:"masc-custom/1.0" ~post
+       ~url:"https://mcp.example.com/v1/mcp" ~access_token:"the-token" ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.failf "connect with custom client_name failed: %s" (Mcp_client.error_to_string err));
+  (match sent_bodies sent with
+   | discover_body :: init_body :: _ ->
+     check str "modern probe carries custom client_name" "MASC Custom"
+       (extract_field ~modern:true "name" discover_body);
+     check str "modern probe carries custom client_title" "MASC Display"
+       (extract_field ~modern:true "title" discover_body);
+     check str "legacy initialize carries custom client_name" "MASC Custom"
+       (extract_field ~modern:false "name" init_body);
+     check str "legacy initialize carries custom client_title" "MASC Display"
+       (extract_field ~modern:false "title" init_body);
+     check (Alcotest.list (Alcotest.option str))
+       "custom User-Agent sent on every connect request"
+       [ Some "masc-custom/1.0"; Some "masc-custom/1.0"; Some "masc-custom/1.0" ]
+       (List.rev_map (fun (_, headers, _) -> List.assoc_opt "User-Agent" headers) !sent)
+   | _ -> Alcotest.fail "expected server/discover and initialize requests");
+  (* connect_authorized_by_transport normalizes blank name/title/user_agent cleanly. *)
+  let post, sent, answer = recording () in
+  (answer :=
+     fun body ->
+       if String.equal (method_of body) "initialize"
+       then response (initialize_answer supported_version)
+       else response "{}");
+  (match
+     Mcp_client.connect_authorized_by_transport ~client_name:"   " ~client_title:"\t "
+       ~user_agent:"   " ~post ~url:"https://mcp.example.com/v1/mcp" ()
+   with
+   | Ok _ -> ()
+   | Error err ->
+     Alcotest.failf "connect_authorized_by_transport with blank overrides failed: %s"
+       (Mcp_client.error_to_string err));
+  (match sent_bodies sent with
+   | discover_body :: init_body :: _ ->
+     check str "blank client_name falls back to default" Mcp_client.default_client_name
+       (extract_field ~modern:true "name" discover_body);
+     check str "blank client_title falls back to default" Mcp_client.default_client_title
+       (extract_field ~modern:false "title" init_body);
+     check (Alcotest.list (Alcotest.option str))
+       "blank User-Agent is omitted on every request"
+       [ None; None; None ]
+       (List.rev_map (fun (_, headers, _) -> List.assoc_opt "User-Agent" headers) !sent)
+   | _ -> Alcotest.fail "expected server/discover and initialize requests");
+  (* discover_changes also forwards ~client_name, ~client_title, and ~user_agent. *)
+  let seen_discover = ref None in
+  let discover_post =
+    bounded (fun ~url:_ ~headers ~body ->
+      seen_discover :=
+        Some
+          ( extract_field ~modern:true "name" body
+          , extract_field ~modern:true "title" body
+          , List.assoc_opt "User-Agent" headers );
+      Ok (response {|{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"not found"}}|}))
+  in
+  (match
+     Mcp_client.discover_changes ~client_name:"MASC Watch" ~client_title:"MASC Watcher"
+       ~user_agent:"masc-watch/1.0" ~post:discover_post
+       ~url:"https://mcp.example.com/v1/mcp" ~access_token:"the-token" ()
+   with
+   | Ok None ->
+     check (Alcotest.option (Alcotest.triple str str (Alcotest.option str)))
+       "discover_changes carries custom client_name, title, and User-Agent"
+       (Some ("MASC Watch", "MASC Watcher", Some "masc-watch/1.0")) !seen_discover
+   | Ok (Some _) -> Alcotest.fail "expected legacy fallback None"
+   | Error err -> Alcotest.failf "discover_changes failed: %s" (Mcp_client.error_to_string err))
+
 let test_text_and_structured_content_stay_in_their_own_fields () =
   let post, _, answer = recording () in
   let client = connect_or_fail post answer in
@@ -1084,6 +1189,8 @@ let () =
       ( "handshake",
         [ Alcotest.test_case "initialize then initialized" `Quick
             test_the_handshake_is_initialize_then_initialized;
+          Alcotest.test_case "client_name flows to legacy and modern clientInfo" `Quick
+            test_client_name_flows_to_legacy_and_modern_client_info;
           Alcotest.test_case "the token travels as a bearer" `Quick
             test_the_token_travels_as_a_bearer;
           Alcotest.test_case "both answer shapes are accepted" `Quick

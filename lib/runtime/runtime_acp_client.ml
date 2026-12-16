@@ -4037,7 +4037,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
         ; "clientCapabilities", `Assoc []
         ; ( "clientInfo"
           , `Assoc
-              [ "name", `String "masc"
+              [ "name", `String (Env_config_runtime.Official_clients.client_name ())
               ; "version", `String Build_version.current
               ] )
         ]

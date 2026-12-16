@@ -24,3 +24,7 @@ renew_before_sec = 600
 client_name = "MASC"
 scope = "mcp:connect"
 token_endpoint_auth_method = "client_secret_post"
+# Measured quirk: Figma advertises authorization_response_iss_parameter_supported = true
+# in its AS metadata yet omits the iss parameter from callback redirects. Keep strict
+# mismatch rejection when iss is present, while allowing an absent iss on callback.
+allow_missing_callback_iss = true

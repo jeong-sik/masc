@@ -20,10 +20,24 @@ type error =
           reachable and answered, but refused this request. The document is not
           known to be absent, so "publishes no such metadata" would misread it *)
   | Malformed of { url : string; detail : string }
+  | Issuer_mismatch of { url : string; expected : string; actual : string }
+      (** RFC 8414 §3.3: the authorization-server metadata document named an
+          [issuer] that does not match the advertised authorization server. *)
   | No_authorization_server of string
       (** the resource published metadata but named no authorization server *)
 
 val error_to_string : error -> string
+
+val issuers_equal : expected:string -> actual:string -> bool
+(** Exact authorization-server issuer equality after trimming and removing a
+    single trailing slash. Does not expand Entra [{tenantid}] templates; use
+    this for persisted client/refresh/revocation issuer binding so a multi-tenant
+    binding cannot be redirected to an arbitrary single tenant. *)
+
+val callback_issuer_matches : expected:string -> actual:string -> bool
+(** Whether RFC 9207 callback [actual] names the same authorization server as
+    [expected]: {!issuers_equal}, or a concrete Microsoft Entra tenant issuer
+    matching Entra's [{tenantid}] multi-tenant template issuer. *)
 
 type t = {
   resource : string;  (** the MCP endpoint this authorizes *)
@@ -40,6 +54,10 @@ type t = {
           means the provider offers no way to withdraw a token: a disconnect
           then deletes the local copy and says the provider was not asked. *)
   scopes_supported : string list;
+  token_endpoint_auth_methods_supported : string list;
+      (** RFC 8414 [token_endpoint_auth_methods_supported], empty when omitted. *)
+  iss_parameter_supported : bool;
+      (** RFC 9207 [authorization_response_iss_parameter_supported]. *)
   supports_pkce_s256 : bool;
       (** Absent S256 is disqualifying rather than a weaker default: without
           it the authorization code is bearer material in a redirect. *)

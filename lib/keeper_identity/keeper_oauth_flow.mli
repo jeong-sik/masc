@@ -67,6 +67,28 @@ val begin_authorization :
     is the correct outcome, because a code that arrives with no verifier to
     match it cannot be proven to belong to this request. *)
 
+(** Structured RFC 6749 §5.2 token endpoint error code. *)
+type oauth_token_error =
+  | Invalid_request
+  | Invalid_client
+  | Invalid_grant
+  | Unauthorized_client
+  | Unsupported_grant_type
+  | Invalid_scope
+  | Other_token_error of string
+
+val oauth_token_error_to_string : oauth_token_error -> string
+
+type token_error_detail = {
+  oauth_error : oauth_token_error option;
+  description : string option;
+  raw_summary : string;
+}
+
+val parse_token_error_body : string -> token_error_detail
+(** Parse an RFC 6749 §5.2 JSON error object when present and return a bounded,
+    HTML-stripped, control-character-stripped UTF-8 summary of the body. *)
+
 type exchange_error =
   | Transport of string  (** the request did not complete *)
   | Provider_rejected of { status : int; body : string }
@@ -82,8 +104,41 @@ type exchange_error =
       (** the provider answered with something this cannot read *)
   | State_mismatch
       (** the callback echoed a state that is not this exchange's *)
+  | Issuer_mismatch of { expected : string; actual : string }
+      (** RFC 9207: the callback carried an [iss] parameter that does not
+          match the discovered authorization server. *)
+  | Missing_issuer of string
+      (** RFC 9207: the authorization server advertised
+          [authorization_response_iss_parameter_supported = true] and the
+          callback omitted [iss]. *)
+
+val is_invalid_client : exchange_error -> bool
+(** [true] when [error] is a provider rejection whose RFC 6749 §5.2 error code
+    is [invalid_client]. *)
 
 val exchange_error_to_string : exchange_error -> string
+
+val select_token_auth_method :
+  ?preferred:Keeper_oauth_provider.token_endpoint_auth_method ->
+  discovered:Keeper_oauth_discovery.t ->
+  client_secret:string option ->
+  unit ->
+  Keeper_oauth_provider.token_endpoint_auth_method
+(** Choose the token endpoint authentication method for a request.
+    With no secret, returns [Public_client]. With a secret, honors an explicit
+    [Client_secret_basic] or [Client_secret_post] preference; otherwise selects
+    [Client_secret_basic] when the server advertises it without
+    [client_secret_post], else [Client_secret_post] (preserving form-body
+    compatibility when discovery omits [token_endpoint_auth_methods_supported]). *)
+
+val verify_callback_iss :
+  discovered:Keeper_oauth_discovery.t ->
+  allow_missing_iss:bool ->
+  string option ->
+  (unit, exchange_error) result
+(** RFC 9207 §2.4 callback [iss] check. A present [iss] (including an empty or
+    blank value) must match [discovered.issuer]; an absent [iss] is rejected
+    only when [discovered.iss_parameter_supported && not allow_missing_iss]. *)
 
 (** How the exchange reaches the provider. Injected so the token-endpoint
     contract can be exercised against recorded answers rather than a live
@@ -107,9 +162,16 @@ val http_post :
 val complete :
   post:post ->
   ?client_secret:string ->
-      (** Sent in the form body when registration returned one. Absent rather
-          than empty when it did not: a server that issued no secret refuses
-          a redemption carrying an empty one. *)
+      (** Sent via [client_secret_post] or HTTP Basic ([client_secret_basic])
+          according to [auth_method] and discovered metadata. Absent rather
+          than empty when registration issued no secret. *)
+  ?auth_method:Keeper_oauth_provider.token_endpoint_auth_method ->
+  ?iss:string ->
+      (** Optional RFC 9207 [iss] parameter from the callback query string. *)
+  ?allow_missing_iss:bool ->
+      (** When [true], permits an absent [iss] even if the server advertised
+          [authorization_response_iss_parameter_supported = true]. A present
+          mismatched [iss] is still rejected. Defaults to [false]. *)
   discovered:Keeper_oauth_discovery.t ->
   client_id:string ->
   pending:pending ->
@@ -118,13 +180,13 @@ val complete :
   now:float ->
   unit ->
   (tokens, exchange_error) result
-(** Redeem the code the callback carried. [state] is what the callback
-    echoed, checked against the pending exchange's own before anything is
-    sent. *)
+(** Redeem the code the callback carried. [state] and optional RFC 9207 [iss]
+    are checked against the pending exchange before anything is sent. *)
 
 val refresh :
   post:post ->
   ?client_secret:string ->
+  ?auth_method:Keeper_oauth_provider.token_endpoint_auth_method ->
   discovered:Keeper_oauth_discovery.t ->
   client_id:string ->
   refresh_token:string ->
@@ -152,6 +214,7 @@ val revoke_error_to_string : revoke_error -> string
 val revoke :
   post:post ->
   ?client_secret:string ->
+  ?auth_method:Keeper_oauth_provider.token_endpoint_auth_method ->
   url:string ->
       (** the server's revocation endpoint, from
           {!Keeper_oauth_discovery.revocation_endpoint}. Taken as an argument

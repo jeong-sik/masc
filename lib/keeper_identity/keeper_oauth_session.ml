@@ -182,7 +182,12 @@ let start
       Result.map_error
         (fun Pending.Newer_start_admitted -> Superseded_by_newer_start)
         (Pending.remember pending admission ~now:(now ()) ~ttl_sec
-           { Pending.pending = flow_pending; discovered; client })
+           { Pending.pending = flow_pending
+           ; discovered
+           ; client
+           ; token_auth_method = provider.Provider.oauth.token_endpoint_auth_method
+           ; allow_missing_callback_iss = provider.Provider.oauth.allow_missing_callback_iss
+           })
     in
     Ok
       { authorize_url = flow_pending.Flow.authorize_url
@@ -194,6 +199,11 @@ let start
 type finish_error =
   | Unknown_state
   | Exchange_failed of Flow.exchange_error
+  | Cimd_rejected of
+      { provider_id : string
+      ; client_id : string
+      ; error : Flow.exchange_error
+      }
 
 let finish_error_to_string = function
   | Unknown_state ->
@@ -202,6 +212,12 @@ let finish_error_to_string = function
   | Exchange_failed err ->
     Printf.sprintf "the exchange did not complete: %s"
       (Flow.exchange_error_to_string err)
+  | Cimd_rejected { client_id; error; _ } ->
+    Printf.sprintf
+      "the provider rejected MASC's public client metadata document (%s): %s. \
+       Start the login again to automatically fall back to dynamic client registration."
+      client_id
+      (Flow.exchange_error_to_string error)
 
 type expiry =
   | Never
@@ -227,22 +243,35 @@ type finished = {
   keeper : string;
   provider_id : string;
   account : Keeper_oauth_account.t;
+  issuer : string;
   access_token : string;
   expiry : expiry;
   client : Store.login_client;
 }
 
-let finish ~post ~pending ~state ~code ~now () =
+let finish ~post ?iss ~pending ~state ~code ~now () =
   match Pending.take pending ~now ~state with
   | None -> Error Unknown_state
   | Some in_flight ->
     let flow_pending = in_flight.Pending.pending in
+    let map_exchange_error err =
+      ignore (Pending.finish pending ~state (Error ()));
+      match in_flight.Pending.client with
+      | Store.Metadata_document { client_id }
+        when Flow.is_invalid_client err
+             && Option.is_some in_flight.Pending.discovered.Discovery.registration_url ->
+        Cimd_rejected { provider_id = flow_pending.Flow.provider_id; client_id; error = err }
+      | Store.Metadata_document _ | Store.Operator_app _ | Store.Registered _ ->
+        Exchange_failed err
+    in
     let* tokens =
-      Result.map_error
-        (fun err -> ignore (Pending.finish pending ~state (Error ())); Exchange_failed err)
+      Result.map_error map_exchange_error
         (match Flow.complete ~post ~discovered:in_flight.Pending.discovered
            ~client_id:(Store.login_client_id in_flight.Pending.client)
            ?client_secret:(Store.login_client_secret in_flight.Pending.client)
+           ~auth_method:in_flight.Pending.token_auth_method
+           ?iss
+           ~allow_missing_iss:in_flight.Pending.allow_missing_callback_iss
            ~pending:flow_pending
            ~code ~state ~now () with
          | result -> result
@@ -265,6 +294,7 @@ let finish ~post ~pending ~state ~code ~now () =
       { keeper = flow_pending.Flow.keeper
       ; provider_id = flow_pending.Flow.provider_id
       ; account = flow_pending.Flow.account
+      ; issuer = in_flight.Pending.discovered.Discovery.issuer
       ; access_token = tokens.Flow.access_token
       ; expiry
       ; client = in_flight.Pending.client

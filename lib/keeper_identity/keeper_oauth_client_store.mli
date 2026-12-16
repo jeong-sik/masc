@@ -140,17 +140,57 @@ type binding =
   | Bound_to_registered of Registered.t
       (** The login registered this client for itself. *)
 
+type stored_binding = {
+  binding : binding;
+  issuer : string option;
+      (** Authorization server issuer that minted this login's grant
+          (SEP-2352). [None] on bindings written before issuer recording;
+          when present, renewals and revocations refuse a different issuer. *)
+}
+
 val binding_of_login_client : login_client -> binding
 
 val load_binding : path:string -> (binding option, string) result
 (** Strict: an unknown kind, an unknown field, a [null] or a blank string is an
     [Error], never a different binding. *)
-val save_binding : path:string -> binding -> (unit, string) result
+
+val load_binding_record : path:string -> (stored_binding option, string) result
+(** Like {!load_binding}, preserving the recorded [issuer] when present. *)
+
+val save_binding : ?issuer:string -> path:string -> binding -> (unit, string) result
 (** Written whole and then renamed, so a reader finds the previous binding
-    or this one, never half of either. *)
+    or this one, never half of either. When [issuer] is supplied and non-blank,
+    it is recorded alongside the binding. *)
 
 val delete_binding : path:string -> (unit, string) result
 (** Removing a binding that is not there is not an error. *)
+
+(** {1 Per-provider CIMD rejection tracking} *)
+
+val cimd_rejected :
+  identity_dir:string ->
+  provider:Keeper_oauth_provider.t ->
+  client_id:string ->
+  bool
+(** [true] when this provider previously rejected [client_id] (our public
+    Client ID Metadata Document URL) with [invalid_client]. Changing the
+    deployment's document URL automatically yields [false] so the new URL is
+    tried again. *)
+
+val mark_cimd_rejected :
+  identity_dir:string ->
+  provider:Keeper_oauth_provider.t ->
+  client_id:string ->
+  now:float ->
+  (unit, string) result
+(** Durably record that [provider] refused [client_id] so the next login
+    automatically falls back to dynamic client registration. *)
+
+val clear_cimd_rejected :
+  identity_dir:string ->
+  provider:Keeper_oauth_provider.t ->
+  (unit, string) result
+(** Clear any recorded CIMD rejection for [provider] (no-op if absent). *)
 
 val secret_expired : Registered.t -> now:float -> bool
 (** Whether the deadline registration stated for this secret is behind us.
@@ -167,6 +207,9 @@ type redeem_error =
   | App_replaced of { bound : string; current : string }
       (** The app on file is a different app from the one the login used. *)
   | Registration_lapsed of { client_id : string }
+  | Issuer_changed of { bound : string; current : string }
+      (** The authorization server discovered now does not match the issuer
+          that minted this binding's tokens. *)
 
 val redeem_error_to_string : redeem_error -> string
 
@@ -178,6 +221,16 @@ val redeeming_client :
   (string * string option, redeem_error) result
 (** The original login's id and optional secret. Only a binding to an
     operator app consults the app filed under the recorded account. *)
+
+val redeeming_client_for_issuer :
+  identity_dir:string ->
+  provider:Keeper_oauth_provider.t ->
+  stored:stored_binding ->
+  expected_issuer:string ->
+  now:float ->
+  (string * string option, redeem_error) result
+(** Like {!redeeming_client}, refusing with {!Issuer_changed} when [stored]
+    records an issuer that does not match [expected_issuer]. *)
 
 val write_whole : string -> string -> (unit, string) result
 (** Atomically write [contents] to [path] via a unique 0600 temporary file in

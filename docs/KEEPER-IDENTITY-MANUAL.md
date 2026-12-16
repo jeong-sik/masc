@@ -102,7 +102,13 @@ changing `callback_path`.
 current redirect URI is listed. No registration request or client secret is
 needed. Consent still uses PKCE S256. The consent window begins after
 discovery and any registration. Renewal and revocation keep using the original
-identifier. A rejected authorization ends the attempt.
+identifier and verify the bound authorization server `issuer` (fail-closed if
+discovery later names a different issuer). If a provider rejects MASC's public
+CIMD document with `invalid_client` on the callback or token exchange, MASC
+records that rejection for the current CIMD URL under
+`.masc/identity/cimd-rejected/<provider>.json` and automatically falls back to
+dynamic registration (DCR) on the next login attempt; disconnecting clears the
+marker. A rejected authorization ends the attempt.
 
 ## Figma and other remote MCP clients
 
@@ -806,8 +812,11 @@ The message names the cause.
 | `could not register a client ... invalid_client_metadata` | the provider rejected the registration metadata (`client_name`, `scope`, `token_endpoint_auth_method`) | check the provider declaration and `keeper_oauth.registration_name` in `runtime.toml`, or save an app |
 | `could not register a client ... (HTTP 429 / 5xx)` | the registration endpoint rate-limited or failed temporarily | wait briefly and retry, or save a pre-registered app |
 | `publishes no S256` | the server does not do PKCE | cannot be attached |
-| `could not find out where authorization lives` | the service publishes no metadata | check the URL |
-| `the provider refused the exchange` | the service said no | read the service's own reason, which follows |
+| `could not find out where authorization lives` | the service publishes no RFC 8414 or OIDC discovery metadata (or an issuer mismatch failed RFC 8414 §3.3) | check the URL and provider discovery endpoints |
+| `the provider refused the exchange` | the token endpoint refused the code/refresh (e.g. `invalid_client`, `invalid_grant`, `invalid_scope`, or HTTP 403 WAF block) | follow the error detail and guidance appended to the message |
+| `the callback named issuer ... / omitted the iss parameter` | RFC 9207 `iss` check failed against the discovered authorization server | retry the login; if a provider advertises `authorization_response_iss_parameter_supported` without sending `iss`, set `oauth.allow_missing_callback_iss = true` in its declaration |
+| `provider rejected MASC's public client metadata document` | the provider returned `invalid_client` for CIMD | start the login again; MASC automatically falls back to DCR |
+| `this keeper logged in with authorization server ...` | the discovered authorization server `issuer` changed since login | disconnect and re-attach so tokens are never sent to a different issuer |
 | `returned no refresh token` | a warning, not a failure: the service is attached, but its token expires and cannot be renewed | attach it again when it expires |
 | `callback echoed a state this exchange did not send` | the approval window sat too long, or the server restarted | press it again |
 
@@ -818,7 +827,8 @@ The message names the cause.
 | access token / expiry | environment entries in that Keeper's secrets (the declaration names them) |
 | refresh token | a file entry in that Keeper's secrets |
 | app you made (id / secret / scopes) | `.masc/identity/apps/<client_group>.json` -- shared by the whole masc |
-| client a login used | `.masc/identity/clients/<keeper>/<service>.json` -- renewal and detach use this one, because a refresh token belongs to the client it was issued to |
+| client a login used | `.masc/identity/clients/<keeper>/<service>.json` -- stores the client and bound authorization server `issuer`; renewal and detach verify the issuer before sending credentials |
+| CIMD fallback marker | `.masc/identity/cimd-rejected/<service>.json` -- remembers that the current CIMD URL returned `invalid_client` so the next login skips to DCR (cleared on disconnect) |
 | tool catalog | `.masc/identity/catalogs/<keeper>/<service>.json` |
 | detach receipt | `.masc/identity/disconnects/<keeper>/<service>.json` |
 | another account's | the same with `<account>/` before `<service>.json`; its env entries end in `__<ACCOUNT>` and its refresh token file in `.<account>` |
@@ -841,7 +851,8 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `oauth.client_name` | Display name for dynamic registration. Defaults to `keeper_oauth.registration_name` in runtime.toml. A top-level `client_name` is also accepted. Specify only one. |
 | `oauth.alternative_client_names` | Optional list of other names for an operator to choose for a single login. Requires a default name. |
 | `oauth.scope` | Optional space-separated scopes for dynamic registration and consent. Without this key, consent uses the resource's published scopes. A filed app keeps its own scopes. |
-| `oauth.token_endpoint_auth_method` | Defaults to `none`. Use `client_secret_post` to require a secret from the registration server for the token exchange and renewal. Keep secrets out of TOML. |
+| `oauth.token_endpoint_auth_method` | Defaults to `none`. Use `client_secret_post` or `client_secret_basic` (RFC 6749 §2.3.1 HTTP Basic) to require a secret from the registration server for token exchange, renewal, and revocation. Confidential saved apps automatically negotiate `client_secret_basic` when the server only advertises Basic auth. Keep secrets out of TOML. |
+| `oauth.allow_missing_callback_iss` | Defaults to `false`. Set to `true` only for providers that advertise `authorization_response_iss_parameter_supported = true` (RFC 9207) in discovery metadata but omit `iss` from the authorization redirect. A present but mismatched `iss` is always rejected. |
 | `callback` | `"loopback"` selects the RFC 8252 local callback. `"https"` requires HTTPS. `"https_or_loopback"` prefers HTTPS and allows local HTTP on `127.0.0.1` or `localhost`. Omit to follow the request origin. |
 | `[authorize_params]` | anything the service asks for beyond the specs |
 | `client_setup = "group"` | Load the shared guide from `config/identity-client-setup/<client_group>.toml` with top-level `url`, `limits` and `[[steps]]`. |

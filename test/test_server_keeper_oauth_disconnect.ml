@@ -428,8 +428,8 @@ let binding_path base_path provider =
   Masc.Keeper_identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:keeper
     ~provider_id:provider.Keeper_oauth_provider.id
 
-let registered client_id =
-  { Store.Registered.client_id; client_secret = None; secret_expires_at = None }
+let registered ?secret client_id =
+  { Store.Registered.client_id; client_secret = secret; secret_expires_at = None }
 
 let workspace_config () =
   match Server_auth.current_server_state () with
@@ -454,6 +454,7 @@ let test_a_finished_login_records_the_client_that_redeemed_it () =
     { Keeper_oauth_session.keeper
     ; provider_id = provider.Keeper_oauth_provider.id
     ; account = Keeper_oauth_account.default
+    ; issuer = "https://auth.example.com"
     ; access_token = "new-access"
     ; expiry = Keeper_oauth_session.Renewable { expires_at = Some 100.; refresh_token = "new-refresh" }
     ; client = Store.Registered (registered "this-login")
@@ -518,6 +519,8 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
             ; registration_url = None
             ; revocation_endpoint = Some "https://auth.example.com/revoke"
             ; scopes_supported = []
+            ; token_endpoint_auth_methods_supported = []
+            ; iss_parameter_supported = false
             ; supports_public_cimd = false
             ; supports_pkce_s256 = true
             })
@@ -582,6 +585,8 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
               ; registration_url = None
               ; revocation_endpoint = Some "https://auth.example.com/revoke"
               ; scopes_supported = []
+              ; token_endpoint_auth_methods_supported = []
+              ; iss_parameter_supported = false
               ; supports_public_cimd = false
               ; supports_pkce_s256 = true
               })
@@ -759,6 +764,8 @@ module Fake_provider = struct
       ; registration_url = Some "https://auth.example.com/register"
       ; revocation_endpoint = None
       ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
       ; supports_public_cimd = false
       ; supports_pkce_s256 = true
       }
@@ -1461,6 +1468,207 @@ let test_google_drive_quota_401_refreshes_and_rbac_enforced () =
          && member answer "email" = Some (`String "retry@example.com")))
 ;;
 
+let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router ~headers:_ ->
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
+  with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
+  let dcr_calls = ref 0 in
+  let registration_post ~url:_ ~headers:_ ~body:_ =
+    incr dcr_calls;
+    Ok (201, Printf.sprintf {|{"client_id":"dcr-fallback-%d"}|} !dcr_calls)
+  in
+  let reg_url = ref (Some "https://auth.example.com/register") in
+  let discover ~mcp_url =
+    Fake_provider.discover ~mcp_url
+    |> Result.map (fun (metadata : Keeper_oauth_discovery.t) ->
+         { metadata with supports_public_cimd = true; registration_url = !reg_url })
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send = (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected mcp")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "unexpected endpoint")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Ok (200, "{}"))
+    ; discover
+    }
+  in
+  let start_linear () =
+    match
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default
+        ~request_authority:(loopback_request_authority ()) ~transports ~registration_post
+        ~clock ~config:(workspace_config ()) ~keeper ~provider_id:"linear"
+        ~now:(fun () -> 10.0) ()
+    with
+    | Ok answer ->
+      let open Yojson.Safe.Util in
+      let url = member "authorize_url" answer |> to_string |> Uri.of_string in
+      ( Uri.get_query_param url "client_id"
+      , Uri.get_query_param url "state" )
+    | Error msg -> Alcotest.failf "start failed: %s" msg
+  in
+  let expected_cimd = "https://masc.example.org" ^ Server_keeper_oauth.client_metadata_path () in
+  (* 1. First start picks CIMD. *)
+  let cid1, state1_opt = start_linear () in
+  check (option string) "first start picks CIMD" (Some expected_cimd) cid1;
+  check int "no DCR on first start" 0 !dcr_calls;
+  let state1 =
+    match state1_opt with
+    | Some s -> s
+    | None -> Alcotest.fail "missing state in authorize_url"
+  in
+  (* 2. Token endpoint rejects CIMD with invalid_client -> finish records the rejection. *)
+  let reject_post ~url:_ ~headers:_ ~body:_ =
+    Ok (400, {|{"error":"invalid_client","error_description":"CIMD rejected"}|})
+  in
+  (match
+     Server_keeper_oauth.finish ~token_post:reject_post ~clock ~config:(workspace_config ())
+       ~state:state1 ~code:"c1" ~now:11.0 ()
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "finish succeeded on invalid_client");
+  (* 3. Next start skips CIMD and falls back to DCR automatically. *)
+  let cid2, _ = start_linear () in
+  check (option string) "second start falls back to DCR" (Some "dcr-fallback-1") cid2;
+  check int "DCR invoked once" 1 !dcr_calls;
+  (* 4. Disconnect clears the CIMD rejection marker so CIMD is tried again. *)
+  (match
+     Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock
+       ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~now:12.0 ()
+   with
+   | Ok _ -> ()
+   | Error msg -> Alcotest.failf "disconnect failed: %s" msg);
+  (* 5. Forged ?iss= on reject_callback must NOT poison the CIMD marker. *)
+  let cid3, state3_opt = start_linear () in
+  check (option string) "after disconnect CIMD is tried again" (Some expected_cimd) cid3;
+  let state3 =
+    match state3_opt with
+    | Some s -> s
+    | None -> Alcotest.fail "missing state after disconnect"
+  in
+  check bool "forged iss does not record CIMD rejection" false
+    (Server_keeper_oauth.reject_callback ~provider_error:"invalid_client"
+       ~iss:"https://evil.example.com" ~base_path ~state:state3 ~now:13.0 ());
+  (* 6. A CIMD-only provider (registration_url = None) never records CIMD lockout. *)
+  reg_url := None;
+  let cid_only, state_only_opt = start_linear () in
+  check (option string) "CIMD-only start picks CIMD" (Some expected_cimd) cid_only;
+  let state_only =
+    match state_only_opt with
+    | Some s -> s
+    | None -> Alcotest.fail "missing state for CIMD-only"
+  in
+  (match
+     Server_keeper_oauth.finish ~token_post:reject_post ~clock ~config:(workspace_config ())
+       ~state:state_only ~code:"c2" ~now:13.5 ()
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "finish succeeded on invalid_client");
+  let cid_only_again, state_mismatch_opt = start_linear () in
+  check (option string) "CIMD-only provider is not permanently locked out"
+    (Some expected_cimd) cid_only_again;
+  (* 7. Mismatched ?iss= fails finish AND transitions pending state so replay is rejected. *)
+  let state_mismatch =
+    match state_mismatch_opt with
+    | Some s -> s
+    | None -> Alcotest.fail "missing state for iss mismatch"
+  in
+  (match
+     Server_keeper_oauth.finish ~iss:"https://evil.example.com" ~token_post:reject_post
+       ~clock ~config:(workspace_config ()) ~state:state_mismatch ~code:"c3" ~now:14.0 ()
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "finish succeeded on mismatched iss");
+  (match
+     Server_keeper_oauth.finish ~iss:"https://auth.example.com"
+       ~token_post:(fun ~url:_ ~headers:_ ~body:_ ->
+         Alcotest.fail "replayed state reached token endpoint")
+       ~clock ~config:(workspace_config ()) ~state:state_mismatch ~code:"c3" ~now:14.1 ()
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "replayed state succeeded after iss mismatch");
+  (* 8. Valid callback ?error=invalid_client with DCR available records CIMD rejection. *)
+  reg_url := Some "https://auth.example.com/register";
+  let _, state4_opt = start_linear () in
+  let state4 =
+    match state4_opt with
+    | Some s -> s
+    | None -> Alcotest.fail "missing state for valid reject_callback"
+  in
+  check bool "reject_callback flags valid CIMD invalid_client" true
+    (Server_keeper_oauth.reject_callback ~provider_error:"invalid_client"
+       ~iss:"https://auth.example.com" ~base_path ~state:state4 ~now:15.0 ());
+  let cid4, _ = start_linear () in
+  check (option string) "next start after callback invalid_client falls back to DCR"
+    (Some "dcr-fallback-2") cid4;
+  (* 9. HTTP callback rejects duplicate OAuth query parameters (RFC 9207 §2 / RFC 6749 §3.1). *)
+  let dup_status, _ =
+    dispatch_response ~meth:"GET" ~router
+      ~path:"/api/v1/keepers/oauth/callback?code=c1&state=s1&iss=https://auth.example.com&iss=https://evil.example.com"
+      ~body:"" ()
+  in
+  check int "duplicate iss query parameter returns 400" 400 dup_status
+;;
+
+let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  let provider = provider_or_fail "slack" in
+  seed_attachment base_path provider;
+  let binding_file = binding_path base_path provider in
+  (match
+     Store.save_binding ~path:binding_file ~issuer:"https://auth.example.com"
+       (Store.Bound_to_registered (registered ~secret:"s3cret" "bound-client"))
+   with
+   | Ok () -> ()
+   | Error msg -> Alcotest.failf "save_binding failed: %s" msg);
+  let posted = ref 0 in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send = (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected mcp")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "unexpected endpoint")
+    ; token_post =
+        (fun ~url:_ ~headers:_ ~body:_ ->
+          incr posted;
+          Ok (200, "{}"))
+    ; discover =
+        (fun ~mcp_url:_ ->
+          Ok
+            { Keeper_oauth_discovery.resource = "https://mcp.example.com/mcp"
+            ; issuer = "https://different-auth.example.com"
+            ; authorize_url = "https://different-auth.example.com/authorize"
+            ; token_url = "https://different-auth.example.com/token"
+            ; registration_url = None
+            ; revocation_endpoint = Some "https://different-auth.example.com/revoke"
+            ; scopes_supported = []
+            ; token_endpoint_auth_methods_supported = []
+            ; iss_parameter_supported = false
+            ; supports_public_cimd = false
+            ; supports_pkce_s256 = true
+            })
+    }
+  in
+  let receipt =
+    match
+      Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock
+        ~config:(workspace_config ()) ~keeper ~provider_id:provider.Keeper_oauth_provider.id
+        ~now:0. ()
+    with
+    | Ok r -> r
+    | Error msg -> Alcotest.failf "disconnect failed: %s" msg
+  in
+  check int "never posts revoke to a changed issuer" 0 !posted;
+  let open Yojson.Safe.Util in
+  let revocation = member "revocation" receipt in
+  check string "revocation is not_sent" "not_sent" (member "kind" revocation |> to_string);
+  check bool "local binding was still removed" true
+    (Store.load_binding ~path:binding_file = Ok None)
+;;
+
 let () =
   Alcotest.run "server_keeper_oauth_disconnect"
     [ ( "detaching a Keeper from a provider",
@@ -1501,5 +1709,9 @@ let () =
             `Quick test_google_drive_quota_route_and_cache;
           Alcotest.test_case "google drive quota refreshes on 401 and enforces CanAdmin RBAC"
             `Quick test_google_drive_quota_401_refreshes_and_rbac_enforced;
+          Alcotest.test_case "CIMD invalid_client falls back to DCR and clears on disconnect"
+            `Quick test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect;
+          Alcotest.test_case "disconnect refuses revoke when discovered issuer changes"
+            `Quick test_disconnect_refuses_revoke_when_discovered_issuer_changes;
         ] );
     ]

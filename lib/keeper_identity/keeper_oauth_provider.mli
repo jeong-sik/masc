@@ -90,7 +90,10 @@ type client_setup = {
     Declared, like everything else here, because the screen that asks for
     the client id is the one place an operator looks for it. *)
 
-type token_endpoint_auth_method = Public_client | Client_secret_post
+type token_endpoint_auth_method =
+  | Public_client
+  | Client_secret_post
+  | Client_secret_basic
 
 type oauth = private {
   client_name : string option;
@@ -100,11 +103,18 @@ type oauth = private {
       (** Additional names for a single login. Never tried in sequence. *)
   token_endpoint_auth_method : token_endpoint_auth_method;
       (** [Public_client] requests [none]. [Client_secret_post] requires a
-          secret from registration and sends it in the token form. *)
+          secret from registration and sends it in the token form.
+          [Client_secret_basic] requires a secret and sends HTTP Basic auth
+          at the token endpoint (RFC 6749 §2.3.1). *)
   scopes : string list;
       (** Scopes for registration and consent. Empty requests no explicit
           registration scope and uses the resource's scopes for consent.
           Pre-registered apps supply their own scopes. *)
+  allow_missing_callback_iss : bool;
+      (** RFC 9207 compatibility flag for providers that advertise
+          [authorization_response_iss_parameter_supported = true] yet omit
+          [iss] from callback redirects. A present-but-mismatched [iss] is
+          still strictly rejected. *)
 }
 
 type t = private {

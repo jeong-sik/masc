@@ -168,6 +168,7 @@ let finished ~provider ~account ~tag =
   { Keeper_oauth_session.keeper
   ; provider_id = provider.Provider.id
   ; account
+  ; issuer = "https://auth.example.com"
   ; access_token = tag ^ "-access"
   ; expiry =
       Keeper_oauth_session.Renewable

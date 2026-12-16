@@ -113,6 +113,9 @@ type local_detachment = private {
           the same best-effort revocation as [refresh_token]: [Ok None] when
           there was no record, [Error] when the record could not be read.
           Deletion never depends on it. *)
+  client_issuer : string option;
+      (** Authorization server issuer recorded beside [client] when present
+          (SEP-2352), so revocation refuses a mismatched issuer. *)
   tools_removed : bool;
 }
 val detach_local :

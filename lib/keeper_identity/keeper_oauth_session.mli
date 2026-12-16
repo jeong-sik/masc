@@ -95,6 +95,15 @@ type finish_error =
           to whoever is looking at the browser, and none of which can be
           redeemed. *)
   | Exchange_failed of Keeper_oauth_flow.exchange_error
+  | Cimd_rejected of
+      { provider_id : string
+      ; client_id : string
+      ; error : Keeper_oauth_flow.exchange_error
+      }
+      (** The token endpoint rejected MASC's public Client ID Metadata Document
+          URL with [invalid_client]. Callers can durably record this rejection
+          so the next login automatically falls back to dynamic client
+          registration. *)
 
 val finish_error_to_string : finish_error -> string
 
@@ -131,6 +140,10 @@ type finished = {
   account : Keeper_oauth_account.t;
       (** The account the start named, not one read from the provider:
           masc does not learn which account the browser signed in as. *)
+  issuer : string;
+      (** Authorization server issuer discovered for this login (SEP-2352),
+          stored beside the client binding so later renewals refuse a
+          different issuer. *)
   access_token : string;
   expiry : expiry;
   client : Keeper_oauth_client_store.login_client;
@@ -142,6 +155,8 @@ val finish :
   post:Keeper_oauth_flow.post ->
       (** The token endpoint, clock-bound in production
           ({!Keeper_oauth_flow.http_post}). *)
+  ?iss:string ->
+      (** Optional RFC 9207 [iss] parameter echoed by the provider callback. *)
   pending:Keeper_oauth_pending.t ->
   state:string ->
   code:string ->

@@ -46,6 +46,9 @@ let summarize_text text =
   let buf = Buffer.create (min len max_raw_summary_bytes) in
   let is_dropped_codepoint cp =
     (cp >= 0x80 && cp <= 0x9F)
+    || cp = 0x061C
+    || cp = 0x200E
+    || cp = 0x200F
     || (cp >= 0x202A && cp <= 0x202E)
     || (cp >= 0x2066 && cp <= 0x2069)
   in
@@ -55,10 +58,14 @@ let summarize_text text =
       let decode = String.get_utf_8_uchar text i in
       let step = max 1 (Uchar.utf_decode_length decode) in
       let valid = Uchar.utf_decode_is_valid decode in
-      let is_ascii_ws = step = 1 && Char.Ascii.is_white text.[i] in
+      let cp = if valid then Uchar.to_int (Uchar.utf_decode_uchar decode) else -1 in
+      let is_ascii_ws =
+        (step = 1 && Char.Ascii.is_white text.[i])
+        || (valid && (cp = 0x2028 || cp = 0x2029))
+      in
       let is_dropped_control =
         if step = 1 then (not is_ascii_ws) && Char.Ascii.is_control text.[i]
-        else valid && is_dropped_codepoint (Uchar.to_int (Uchar.utf_decode_uchar decode))
+        else valid && is_dropped_codepoint cp
       in
       if is_ascii_ws then
         loop (i + step) (Buffer.length buf > 0)
@@ -198,6 +205,7 @@ let request_body ~(oauth : Provider.oauth) ~application_type ~client_name ~redir
     match oauth.token_endpoint_auth_method with
     | Provider.Public_client -> "none"
     | Provider.Client_secret_post -> "client_secret_post"
+    | Provider.Client_secret_basic -> "client_secret_basic"
   in
   let scope =
     match oauth.scopes with
@@ -268,7 +276,10 @@ let register
           (match oauth.token_endpoint_auth_method, client_secret with
            | Provider.Client_secret_post, None ->
              Error (Malformed "registration requested client_secret_post but received no client secret")
-           | Provider.Client_secret_post, Some _ | Provider.Public_client, _ ->
+           | Provider.Client_secret_basic, None ->
+             Error (Malformed "registration requested client_secret_basic but received no client secret")
+           | (Provider.Client_secret_post | Provider.Client_secret_basic), Some _
+           | Provider.Public_client, _ ->
              Ok { client_id; client_secret; secret_expires_at; issued_at })
         | Some _ | None ->
           Error (Malformed "the answer carries no non-empty client_id"))

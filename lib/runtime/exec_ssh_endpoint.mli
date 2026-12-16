@@ -71,7 +71,9 @@ type t =
         keeper on this endpoint may run [Observe] or [guest_local] without the
         judge: [guest_local] lets writes land inside the account, and the
         [Observe] box reads the whole account and returns what it reads.
-        Default [false]: a shared account keeps the judge for both. *)
+        Default [false]: a shared account keeps the judge for both. A group
+        check runs only on a private account, since a call can name a shared
+        one from any remote Keeper. *)
   ; allowed_paths : string list
     (** Extra endpoint-side roots an Execute command on this endpoint may
         name, beyond the keeper workdir and [/tmp] (for example [/app] on a

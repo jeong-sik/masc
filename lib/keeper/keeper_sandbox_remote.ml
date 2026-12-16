@@ -2001,6 +2001,8 @@ let check_box_remote_root (t : check_box) = t.remote_root
    with, never above it. Each request names its own root: making and
    removing a run's folder happens at the endpoint root, the run itself in
    its folder. *)
+let check_box_dispatch_overhead_sec (t : check_box) = dispatch_overhead_sec t
+
 let check_box_runner ?stdout_mode ?on_receipt ?deadline ~request_root ~timeout_sec
       (t : check_box) =
   let root = Keeper_remote_path.normalize_remote t.remote_root in

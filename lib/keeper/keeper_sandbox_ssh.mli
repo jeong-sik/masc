@@ -121,6 +121,44 @@ val resolve_call_endpoint :
     caller's manifest and runtime.toml are read, and nothing is contacted: a
     caller carries the result to path resolution, the Gate and dispatch. *)
 
+(** Why an endpoint cannot carry a group check run. *)
+type check_box_refusal =
+  | Check_box_registry_unread of string
+      (** runtime.toml could not be read. *)
+  | Runner_unknown of string
+      (** The registry does not declare the name. *)
+  | Runner_open_to_keepers of string
+      (** No name of the account declares [private_home = true], so any
+          remote_ssh Keeper's call can name it and change what is there. *)
+  | Runner_shared_with_keeper of
+      { runner : string
+      ; keeper : string
+      }  (** [keeper]'s own endpoint is the same account. *)
+  | Runner_claim_unread of
+      { runner : string
+      ; keeper : string
+      ; detail : string
+      }
+      (** No readable declaration runs there, and [keeper]'s declaration does
+          not read, so it may. *)
+
+val check_box_refusal_to_string : check_box_refusal -> string
+
+val resolve_check_box :
+  base_path:string -> runner:string -> (Exec_ssh_endpoint.t, check_box_refusal) result
+(** The endpoint a group check names as its [runner] (RFC
+    a-production-template-brings-qualified-desks-and-typed-checks, D3), when
+    no Keeper reaches its account through masc's SSH lane: the account is
+    private, so no call can name it from elsewhere, and no Keeper's own
+    endpoint is that account, compared by host, port and user rather than by
+    name. Only the declarations under [base_path] are read; a Keeper declared
+    under another base path that reads the same runtime.toml is not seen.
+    Nothing is contacted.
+
+    This answers for the SSH lane alone. A Keeper whose runtime reads files
+    on the masc host can read the endpoint's key file, as it can any
+    endpoint's; the RFC's section 8 states that limit. *)
+
 val openssh_configuration :
   ?ssh_bin:string ->
   base_path:string ->

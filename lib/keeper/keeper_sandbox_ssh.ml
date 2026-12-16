@@ -271,6 +271,16 @@ type call_endpoint_error =
   | Endpoint_unavailable of string
   | Endpoint_refused of string
 
+(* An account is private when any of its names declares it so: the
+   registry may hold several names for one account, and one private name is
+   enough to close the account to a call that names it from elsewhere. *)
+let account_is_private ~runtime_config endpoint =
+  List.exists
+    (fun (candidate : Exec_ssh_endpoint.t) ->
+      candidate.private_home && Exec_ssh_endpoint.same_account candidate endpoint)
+    runtime_config.Runtime_schema.exec_ssh_endpoints
+;;
+
 (* A call that names an endpoint reaches no account the Keeper does not
    already run on. An account is private when any registry name for it
    declares [private_home = true], so another name for the same account does
@@ -286,12 +296,7 @@ let named_endpoint ~runtime_config ~keeper_name ~home requested =
          "remote_ssh_endpoint_unknown: endpoint %s is not declared in [exec.ssh.endpoints]"
          requested)
   | Some endpoint ->
-    let account_is_private =
-      List.exists
-        (fun (candidate : Exec_ssh_endpoint.t) ->
-          candidate.private_home && Exec_ssh_endpoint.same_account candidate endpoint)
-        runtime_config.Runtime_schema.exec_ssh_endpoints
-    in
+    let account_is_private = account_is_private ~runtime_config endpoint in
     let keeper_runs_there =
       Runtime_schema.exec_ssh_endpoint runtime_config home
       |> Option.exists (Exec_ssh_endpoint.same_account endpoint)
@@ -323,6 +328,113 @@ let resolve_call_endpoint ~base_path ~keeper_name ~requested =
     in
     named_endpoint ~runtime_config ~keeper_name ~home requested
     |> Result.map_error (fun detail -> Endpoint_refused detail)
+;;
+
+type check_box_refusal =
+  | Check_box_registry_unread of string
+  | Runner_unknown of string
+  | Runner_open_to_keepers of string
+  | Runner_shared_with_keeper of
+      { runner : string
+      ; keeper : string
+      }
+  | Runner_claim_unread of
+      { runner : string
+      ; keeper : string
+      ; detail : string
+      }
+
+let check_box_refusal_to_string = function
+  | Check_box_registry_unread detail -> detail
+  | Runner_unknown runner ->
+    Printf.sprintf
+      "runner_unknown: endpoint %s is not declared in [exec.ssh.endpoints]"
+      runner
+  | Runner_open_to_keepers runner ->
+    Printf.sprintf
+      "runner_open_to_keepers: endpoint %s is not a private account, so any remote_ssh Keeper can name it in a call; declare private_home = true on it"
+      runner
+  | Runner_shared_with_keeper { runner; keeper } ->
+    Printf.sprintf
+      "runner_shared_with_keeper: keeper %s's own endpoint is the account of %s"
+      keeper
+      runner
+  | Runner_claim_unread { runner; keeper; detail } ->
+    Printf.sprintf
+      "runner_claim_unread: keeper %s's declaration does not read, so whether its own endpoint is the account of %s is unknown: %s"
+      keeper
+      runner
+      detail
+;;
+
+(* Where a group check may run (RFC
+   a-production-template-brings-qualified-desks-and-typed-checks, D3): an
+   account no Keeper can reach. A Keeper reaches an account two ways. Its own
+   endpoint runs there, and that is decided by account, since the registry
+   may hold two names for one account. Or a call of a remote_ssh Keeper names
+   it, and only a private account closes that path ({!named_endpoint}).
+   A Keeper whose own endpoint is the account could still name it, so the
+   private account alone does not settle it; both are asked. A declaration
+   that does not read may name the account, so it stands against the run. A
+   Keeper known to run there is reported before one that may. *)
+let resolve_check_box ~base_path ~runner =
+  let* runtime_config =
+    read_runtime_config ~base_path ~context:("check runner " ^ runner)
+    |> Result.map_error (fun detail -> Check_box_registry_unread detail)
+  in
+  let* endpoint =
+    Runtime_schema.exec_ssh_endpoint runtime_config runner
+    |> Option.to_result ~none:(Runner_unknown runner)
+  in
+  let* () =
+    if account_is_private ~runtime_config endpoint
+    then Ok ()
+    else Error (Runner_open_to_keepers runner)
+  in
+  let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let claims =
+    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+    |> List.map (fun keeper ->
+      ( keeper
+      , Keeper_types_profile.snapshot_profile_defaults snapshot keeper
+        |> Result.map (fun (defaults : Keeper_types_profile.keeper_profile_defaults) ->
+          Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint) ))
+  in
+  let runs_there
+        (_, (claim : (string option, Keeper_types_profile.keeper_toml_load_error) result))
+    =
+    match claim with
+    | Ok (Some home) ->
+      Runtime_schema.exec_ssh_endpoint runtime_config home
+      |> Option.exists (Exec_ssh_endpoint.same_account endpoint)
+    | Ok None | Error (_ : Keeper_types_profile.keeper_toml_load_error) -> false
+  in
+  let unread
+        (keeper, (claim : (string option, Keeper_types_profile.keeper_toml_load_error) result))
+    =
+    match claim with
+    | Ok (_ : string option) -> None
+    | Error { Keeper_types_profile.kind = Keeper_types_profile.Declaration_not_found _; _ } ->
+      (* The name was listed and its file is gone: no declaration, no
+         endpoint. *)
+      None
+    | Error
+        ({ Keeper_types_profile.kind =
+             ( Keeper_types_profile.Read_error
+             | Keeper_types_profile.Parse_error
+             | Keeper_types_profile.Profile_error
+             | Keeper_types_profile.Invalid_name
+             | Keeper_types_profile.Unknown_deny_tool _ )
+         ; _
+         } as error) ->
+      Some (keeper, Keeper_types_profile.keeper_toml_load_error_to_string error)
+  in
+  match List.find_opt runs_there claims with
+  | Some (keeper, _) -> Error (Runner_shared_with_keeper { runner; keeper })
+  | None ->
+    (match List.find_map unread claims with
+     | Some (keeper, detail) -> Error (Runner_claim_unread { runner; keeper; detail })
+     | None -> Ok endpoint)
 ;;
 
 let ssh_bin_override : string option Atomic.t = Atomic.make None

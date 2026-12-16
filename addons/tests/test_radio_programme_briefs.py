@@ -497,8 +497,17 @@ class PreparationTests(NewsDeskCase):
                                       url="https://label.example/take", fact="공연 실황", reason="도입부의 악기 비교")}
         check = {"state": "working", "note": "공연 음반의 다른 수록곡을 찾는다."}
         saved = await self.write(book["brief_revision"], "news-cal", music_sources=partial, music_check=check)
-        # Only an explicitly filed or withdrawn note can retire a commission.
-        self._insert_earlier_show()
+        # Put the earlier show first in the file. Keep the evening show's
+        # existing index even though its position in the list moves.
+        original = self.station.read_text()
+        heading = '[[channels.shows]]'
+        self.assertIn(heading + '\nindex = 0', original)
+        self.station.write_text(original.replace(
+            heading, heading + '\nindex = 1\nstart_hour = 17\nend_hour = 18\ntitle = "Earlier"\n'
+            'host = "host-a"\nmusic_editor = "news-ed"\n' + heading, 1,
+        ))
+        self.cfg.reload_strict()
+        self.air.briefs.request_music()
         self.assertNotIn("music_editor", await self.read())
         self.clock.advance(600)
         self.air.briefs.request_music()

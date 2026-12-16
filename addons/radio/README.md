@@ -1435,6 +1435,10 @@ Use the name of a newsroom member with a dedicated Patchbay desk output.
 The same optional field works on individual slots of the operator's
 `set_schedule` command, which replaces the channel's **entire** schedule.
 Reading slots have no music editor. There is no default or shared cue fallback.
+For both TOML and `set_schedule`, keep the explicit `index` of each existing
+slot when inserting or rearranging shows. Give new shows unused indices.
+Without an index the list position becomes part of the programme identity,
+so a reorder can hide working copy and commission the same research again.
 
 The live station sends a private `radio_newsroom_brief` with
 `reason="music_research"`, channel and slot times. The recipient opens

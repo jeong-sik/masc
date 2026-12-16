@@ -763,7 +763,9 @@ TOOL_SPECS = {
     ),
     "radio_configure": (
         "Operator-only tool: inspect status, reload external station.toml/spots.json/spotify.toml, "
-        "open/close pop-up channels, or set/clear per-channel multi-slot timetables.",
+        "open/close pop-up channels, or set/clear per-channel multi-slot timetables. "
+        "When inserting or reordering slots, keep each existing index and assign an unused index to new slots. "
+        "Omitted indices default to list position and can reset a show's private brief and research assignment.",
         closed({
             "action": {
                 "type": "string",

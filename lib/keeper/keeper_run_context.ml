@@ -288,7 +288,7 @@ let prepare_run_context
     let inputs = Config_dir_resolver.inputs_from_env () in
     let resolution =
       Config_dir_resolver.resolve_with
-        { inputs with env_base_path = Some config.base_path }
+        { inputs with base_path = Some config.base_path }
     in
     resolution.Config_dir_resolver.config_root.path
   in

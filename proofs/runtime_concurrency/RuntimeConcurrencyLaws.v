@@ -55,6 +55,32 @@ Definition resolve_switch_lazy {A : Type}
   | None => read_root tt
   end.
 
+(** A local turn owns its lifetime even while it closes. The fallback
+    reads the server switch and its domain from one binding. A worker
+    must never inspect or fork into a foreign root. *)
+Definition fork_switch {A : Type} (live : A -> bool) (turn : option A)
+    (root : unit -> option (bool * A)) : option A :=
+  let local := fun _ : unit =>
+    match root tt with
+    | Some (true, sw) => Some sw
+    | Some (false, _) | None => None
+    end in
+  match resolve_switch_lazy turn local with
+  | Some sw => if live sw then Some sw else None
+  | None => None
+  end.
+
+Theorem fork_switch_iff {A : Type} live turn root (sw : A) :
+  fork_switch live turn root = Some sw <->
+  live sw = true /\ (turn = Some sw \/ (turn = None /\ root tt = Some (true,sw))).
+Proof.
+  unfold fork_switch, resolve_switch_lazy.
+  destruct turn as [t|].
+  - destruct (live t) eqn:L; intuition congruence.
+  - destruct (root tt) as [[[|] r]|]; try (intuition congruence).
+    destruct (live r) eqn:L; intuition congruence.
+Qed.
+
 Inductive claim_holder : Type :=
 | Ch_unclaimed
 | Ch_owner_job

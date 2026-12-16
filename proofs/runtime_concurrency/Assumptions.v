@@ -50,3 +50,10 @@ Print Assumptions Composition.Startup.accounting.
 Print Assumptions Composition.Startup.canonical.
 Print Assumptions Composition.Startup.barrier_exact.
 Print Assumptions Composition.Startup.readiness_barrier.
+Print Assumptions fork_switch_iff.
+Print Assumptions Composition.TurnDrain.split.
+Print Assumptions Composition.TurnDrain.worker_iff.
+Print Assumptions Composition.TurnDrain.exactly_once.
+Print Assumptions Composition.TurnDrain.stopped.
+Print Assumptions Composition.TurnDrain.coverage_iff.
+Print Assumptions Composition.TurnDrain.failed_claim_returns.

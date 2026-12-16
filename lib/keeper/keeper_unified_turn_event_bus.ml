@@ -245,8 +245,8 @@ let tool_completed_count t =
 let pending_tool_count t = (Atomic.get t.state).pending_tool_count
 
 let start_background_drain ~clock t =
-  match Atomic.get t.event_bus_subscription, Eio_context.get_switch_opt () with
-  | Subscribed _, Some sw when Option.is_none (Eio.Switch.get_error sw) ->
+  match Atomic.get t.event_bus_subscription, Eio_context.get_fork_switch_opt () with
+  | Subscribed _, Some sw ->
     (match Atomic.get t.drain_cancel with
      | Closed | Active _ -> ()
      | Inactive ->
@@ -315,7 +315,7 @@ let start_background_drain ~clock t =
            ignore (Atomic.compare_and_set t.background_done completion None);
            ignore (Eio.Promise.try_resolve done_r ());
            raise exn))
-  | (Subscribed _, (Some _ | None)) | (No_event_bus, _) -> ()
+  | Subscribed _, None | No_event_bus, _ -> ()
 ;;
 
 (* Atomically claim the [Closed] state and hand back any background drain

@@ -40,6 +40,8 @@ val coverage : t -> Turn_fsm_laws.ToolBus.coverage
     [Streaming]. *)
 val pending_tool_count : t -> int
 
+(** Poll under a live local switch when available. A turn without a
+    poller still drains its subscription at {!unsubscribe}. *)
 val start_background_drain
   :  clock:float Eio.Time.clock_ty Eio.Resource.t
   -> t

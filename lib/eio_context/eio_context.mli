@@ -129,6 +129,12 @@ val get_switch_opt : unit -> Eio.Switch.t option
     {!with_turn_switch}, otherwise the root switch. [None] when the root
     switch is unset or no longer live. *)
 
+val get_fork_switch_opt : unit -> Eio.Switch.t option
+(** Use the current fiber's local turn switch for a fork. Only an
+    unbound fiber can fall back to the server root, on its owner domain.
+    A closing turn masks a live root. Bind turn switches on their owner
+    domain. As with any switch, cancellation can race a later fork. *)
+
 val get_clock : unit -> (float Eio.Time.clock_ty Eio.Resource.t, string) result
 (** Get the Eio clock.
     Returns Error if not initialized. *)

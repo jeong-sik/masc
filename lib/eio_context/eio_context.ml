@@ -175,12 +175,15 @@ let get_root_switch_opt () =
      | () -> Some binding.switch
      | exception _ -> None)  (* cancel-guard-ok: reports on another switch, not on the caller's fiber; every reason check raises means the same thing to someone asking for a switch to fork into *)
 
-let get_owner_root_switch_opt () =
+(* Ownership and the switch must come from the same root publication. *)
+let root_for_fork () =
   match Atomic.get current_sw with
-  | Some { owner_domain; switch; _ }
-    when owner_domain = Domain.self () && Option.is_none (Eio.Switch.get_error switch) ->
-    Some switch
-  | Some _ | None -> None
+  | Some { owner_domain; switch; _ } -> Some (owner_domain = Domain.self (), switch)
+  | None -> None
+;;
+
+let get_owner_root_switch_opt () =
+  Runtime_concurrency_laws.fork_switch takes_fibers None root_for_fork
 ;;
 
 let root_switch_on_current_domain () =
@@ -304,27 +307,17 @@ let get_net_opt () : eio_net option =
 let get_clock_opt () =
   Atomic.get current_clock
 
+let turn_switch_opt () =
+  (* No fiber binding outside an Eio scheduler, e.g. during bootstrap. *)
+  try Eio.Fiber.get sw_key with
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | _ -> None
+
 let get_switch_opt () =
-  (* Fiber-local first, then atomic fallback.
+  Runtime_concurrency_laws.resolve_switch_lazy (turn_switch_opt ()) get_root_switch_opt
 
-     - Inside [with_turn_switch] (keeper_agent_run.run_turn body): returns
-       the turn_sw → resources opened during the turn attach to turn_sw
-       and are released when the turn ends.
-     - Outside any binding (server/dashboard fibers, bootstrap path):
-       returns the global atomic = server root_sw
-       → long-lived resources (dashboard fibers) survive
-       turn boundaries as intended.
-
-     [Eio.Fiber.get] raises if called outside any Eio fiber context
-     (e.g. test setup before [Eio_main.run]). In that case there is no
-     fiber-local state to consult, so we fall through to the atomic. *)
-  let from_fiber =
-    try Eio.Fiber.get sw_key
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | _ -> None
-  in
-  Runtime_concurrency_laws.resolve_switch_lazy from_fiber get_root_switch_opt
+let get_fork_switch_opt () =
+  Runtime_concurrency_laws.fork_switch takes_fibers (turn_switch_opt ()) root_for_fork
 
 let get_clock () : (float Eio.Time.clock_ty Eio.Resource.t, string) result =
   match Atomic.get current_clock with

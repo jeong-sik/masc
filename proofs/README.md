@@ -70,7 +70,7 @@ the product.
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 76 |
 | `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 28 |
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
-| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 48 |
+| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
 | `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 73 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
@@ -306,6 +306,19 @@ also marked incomplete. A gap alone does not establish a pending
 tool, and it does not erase a confirmed provider completion.
 The extracted counter assumes a nonnegative count that fits an OCaml integer for
 the whole turn.
+
+[TurnDrain](runtime_concurrency/Composition.v) relates
+`Eio_context.get_fork_switch_opt` to `Keeper_unified_turn_event_bus`.
+The extracted `fork_switch` sees only the current turn binding or an
+atomic root and its owner. A finished turn masks the root. A foreign
+root cannot host the poller. A skipped poll leaves its retained items
+for a foreground read or the closing drain. For the same retained
+tool events, the partition preserves invocation counts, audit edges
+and unmatched completions. Dropped events keep the manifest incomplete
+even at zero pending calls. The model assumes local turn bindings,
+serialized dequeues, a completed join and a final subscription close.
+It does not bound scheduler delay or guarantee equal overflow across
+different polling rates.
 
 [Settlement](turn_phase/Composition.v) joins an interrupted audit to
 a separate manifest history. `Keeper_turn_finish` uses the extracted

@@ -470,3 +470,34 @@ let certified verified mode s =
 let recallable same earlier verified mode target origin position prior s =
   (&&) ((&&) (same target origin) (earlier prior position))
     (certified verified mode s)
+
+type exposure =
+| Inline_proposal
+| Historical_link
+| Capacity_link
+
+(** val project_previous : basis -> bool -> bool -> exposure **)
+
+let project_previous b same_task room =
+  match relevance_of b with
+  | Current ->
+    if same_task
+    then if room then Inline_proposal else Capacity_link
+    else Historical_link
+  | Historical -> Historical_link
+
+(** val read_proposal :
+    bool -> bool -> ('a1, 'a2, 'a3) phase -> 'a1 option **)
+
+let read_proposal explicit authorized s =
+  if (&&) explicit authorized
+  then (match settled s with
+        | Some o ->
+          (match o with
+           | Proposed d -> Some d
+           | Applied (_, _) -> None
+           | Failed _ -> None
+           | Cancelled -> None
+           | Uncertain (_, _) -> None)
+        | None -> None)
+  else None

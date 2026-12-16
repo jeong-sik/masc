@@ -1019,3 +1019,48 @@ Theorem acknowledgement_preserves_context m a b now past o :
   recallable m a b now past (Joined o).
 Proof. reflexivity. Qed.
 End Recall.
+
+(** Previous results are optional. A successfully authenticated pocket is
+    the current event, even if the local evidence for a past answer expired.
+    Do not put the stale value beside its warning in the model's input.
+    Only an explicit, independently authorized read can reopen history. *)
+Inductive exposure := Inline_proposal | Historical_link | Capacity_link.
+
+Definition project_previous (b : basis) (same_task room : bool) :=
+  match relevance_of b, same_task, room with
+  | Current, true, true => Inline_proposal
+  | Current, true, false => Capacity_link
+  | _, _, _ => Historical_link
+  end.
+
+Theorem inline_previous_exact b t room :
+  project_previous b t room = Inline_proposal <->
+  b = Same_basis /\ t = true /\ room = true.
+Proof. destruct b, t, room; simpl; intuition discriminate. Qed.
+
+Theorem changed_previous_hidden b t room :
+  relevance_of b = Historical -> project_previous b t room = Historical_link.
+Proof. destruct b; simpl; intuition discriminate. Qed.
+
+Theorem reproject_previous_once b t :
+  project_previous b t true = Inline_proposal ->
+  project_previous b t false = Capacity_link.
+Proof. rewrite inline_previous_exact. intros [-> [-> _]]. reflexivity. Qed.
+
+Definition read_proposal {D R P} (explicit authorized : bool) (s : phase D R P) :=
+  match explicit && authorized, settled s with
+  | true, Some (Proposed d) => Some d
+  | _, _ => None
+  end.
+
+Theorem read_proposal_exact {D R P} a b (s : phase D R P) d :
+  read_proposal a b s = Some d <->
+  a = true /\ b = true /\ settled s = Some (Proposed d).
+Proof.
+  split.
+  - unfold read_proposal. destruct (a && b) eqn:E; try discriminate.
+    apply andb_true_iff in E as [-> ->].
+    destruct (settled s) as [[x|x r|p| |x p]|]; try discriminate.
+    intros H. inversion H. auto.
+  - intros [-> [-> E]]. unfold read_proposal. now rewrite E.
+Qed.

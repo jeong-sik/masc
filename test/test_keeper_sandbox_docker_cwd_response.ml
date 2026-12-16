@@ -29,18 +29,6 @@ let cleanup_dir path =
   in
   rm path
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-
-let with_env name value f =
-  let previous = Sys.getenv_opt name in
-  Fun.protect
-    ~finally:(fun () -> restore_env name previous)
-    (fun () ->
-      restore_env name value;
-      f ())
-
 let make_docker_meta ~name : Keeper_meta_contract.keeper_meta =
   let json =
     `Assoc
@@ -279,7 +267,7 @@ let test_prompt_keeps_caller_owned_workspace_generation () =
       cleanup_dir admitted_base;
       cleanup_dir divergent_base)
     (fun () ->
-      with_env "MASC_BASE_PATH" None @@ fun () ->
+      Adopted_workspace.with_adopted None @@ fun () ->
       Workspace.reset_default_config_cache ();
       let config = Workspace.default_config admitted_base in
       let meta =

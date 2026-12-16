@@ -8,7 +8,7 @@ let allowed_basic_envs () =
     ; "XDG_CONFIG_HOME"; "XDG_CACHE_HOME"; "XDG_DATA_HOME"
     ; "DOCKER_HOST"; "DOCKER_TLS_VERIFY"; "DOCKER_CERT_PATH"
     ; "HTTP_PROXY"; "HTTPS_PROXY"; "NO_PROXY"; "SSL_CERT_FILE"
-    ; "MASC_BASE_PATH"; "MASC_CONFIG_DIR"
+    ; "MASC_CONFIG_DIR"
     ]
   in
   List.iter
@@ -46,7 +46,7 @@ let filter_environment_keeps_only_allowed () =
      ; "MASC_TOKEN=operator-pat"
      ; "PATH=/usr/bin:/bin"
      ; "HOME=/tmp"
-     ; "MASC_BASE_PATH=/app"
+     ; "MASC_CONFIG_DIR=/app/.masc/config"
      ; "LANG=C.UTF-8"
     |]
   in
@@ -64,8 +64,8 @@ let filter_environment_keeps_only_allowed () =
     (List.mem "MASC_TOKEN" keys);
   Alcotest.(check bool) "PATH preserved" true (List.mem "PATH" keys);
   Alcotest.(check bool) "HOME preserved" true (List.mem "HOME" keys);
-  Alcotest.(check bool) "MASC_BASE_PATH preserved" true
-    (List.mem "MASC_BASE_PATH" keys);
+  Alcotest.(check bool) "MASC_CONFIG_DIR preserved" true
+    (List.mem "MASC_CONFIG_DIR" keys);
   Alcotest.(check bool) "LANG preserved" true
     (List.mem "LANG" keys)
 ;;

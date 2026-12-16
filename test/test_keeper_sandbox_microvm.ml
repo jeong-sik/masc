@@ -1233,6 +1233,12 @@ let test_guest_env_names_exactly_the_config_env () =
       "pairs carry the allowlisted names, in order"
       Masc.Keeper_sandbox_runtime.config_env_names
       (List.map fst (microvm_env ~base_path)));
+  (* The guest learns where its config is and nothing else from the
+     environment: a workspace reaches a masc process as a flag. *)
+  Alcotest.(check (list string))
+    "the config directory is the only name the guest is given"
+    [ "MASC_CONFIG_DIR" ]
+    Masc.Keeper_sandbox_runtime.config_env_names;
   Alcotest.(check bool)
     "the guest has no workspace-state mounts to name"
     false
@@ -4854,7 +4860,7 @@ let test_shim_travels_read_only_with_its_config () =
   Alcotest.(check string) "the whole config for the ocaml layout"
     "remote_root=/masc-work\n\
      path=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n\
-     env_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n\
+     env_allowlist=MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n\
      read_roots=/home/opam/.opam\n\
      write_roots=/masc-build\n"
     content;
@@ -5160,16 +5166,13 @@ esac
 |} (Filename.quote calls) (Filename.quote mode));
   Unix.chmod cli 0o700;
   let previous_path = Sys.getenv "PATH" in
-  let previous_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
   Fun.protect
     ~finally:(fun () ->
       Unix.putenv "PATH" previous_path;
-      (match previous_base_path with
-       | Some value -> Unix.putenv "MASC_BASE_PATH" value
-       | None -> Unix.unsetenv "MASC_BASE_PATH");
       remove_snapshot_fixture base)
   @@ fun () ->
+  Masc_test_deps.with_workspace base @@ fun () ->
   let module Turn = Masc.Keeper_turn_sandbox_runtime in
   let config = Masc.Workspace.default_config base in
   let meta = microvm_meta ~name:"lane-smith" in

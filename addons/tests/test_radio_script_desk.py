@@ -232,6 +232,27 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertNotIn(source["url"], str(self.air.public_on_air("main")))
 
+    async def test_review_preserves_old_chart_evidence_until_the_desk_separates_songs_and_albums(self):
+        slot, _, brief = await self.prepare_music_review()
+        month = brief["music_window"]["archive_month"]
+        album = dict(artist="하늘", title="하늘", publisher="음반 차트", market="한국",
+                     period="monthly", rank=21, date=month, url="https://chart.example/albums",
+                     fact=f"{month} 월간 음반 순위")
+        song = dict(album, title="먼 바다", rank=9, publisher="곡 차트",
+                    fact=f"{month} 월간 곡 순위", url="https://chart.example/songs")
+        old = await self.call("host-a", "radio_newsroom", action="prepare", **slot, body="곡명 확인",
+                              brief_revision=brief["brief_revision"], music_sources={"archive_chart": album})
+        grant = self.event(await self.draft())
+        review = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(review["music_research"]["sources"], {"archive_chart": album})
+        split = {"archive_chart": song, "archive_album_chart": album}
+        await self.call("host-a", "radio_newsroom", action="prepare", **slot, body="곡명 확인",
+                        brief_revision=old["brief_revision"], music_sources=split)
+        review = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(review["music_research"]["sources"], split)
+        for card in split.values():
+            self.assertNotIn(card["url"], str(review["history"]))
+
     async def test_short_review_frames_keep_current_sources_and_paginate_whole_drafts(self):
         _, source, _ = await self.prepare_music_review()
         await self.intro_and_song()

@@ -1405,9 +1405,13 @@ ends the assignment. Reconnecting it can commission work again.
 On `prepare`, `music_sources` can include any of these private references.
 Each has `artist`, `title`, `publisher`, a direct HTTPS `url` and a short `fact`.
 
-- `chart` and `archive_chart` also take `market`, `rank`, `period` and the
-  issue `date` (YYYY-MM-DD for daily or weekly, YYYY-MM for monthly).
-  The archive issue must fall in the requested month.
+- Start with singles or songs in `chart` and `archive_chart`. For album
+  rankings use `album_chart` and `archive_album_chart` separately. Leave
+  song ranks out if only an album position is known. Check the original
+  chart when using older notes. The station does not reclassify them.
+  Each chart takes `market`, `rank`, `period` and the issue `date` (YYYY-MM-DD
+  for daily or weekly, YYYY-MM for monthly). Identify the chart and dates
+  in `fact`. Both archived charts must fall in the requested month.
 - `review` takes the article's publication `date` (YYYY-MM-DD).
 - `discovery` takes a `reason` for following a verified lead to a deeper cut.
 

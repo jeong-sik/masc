@@ -132,7 +132,7 @@ let reverse ~base_path ~open_db ~child:_ =
   check "producer recorded both queue acknowledgements" (stored (S.pending db) = [])
 ;;
 
-let restored_context ~base_path:_ ~open_db ~child:_ =
+let restored_context ~base_path ~open_db ~child:_ =
   let db = open_db () in
   let submit ?(parent="turn-4") ?(owner=keeper) ?(life=trace) ?(task="outline")
       ?(target=Some (channel "one")) call =
@@ -157,14 +157,14 @@ let restored_context ~base_path:_ ~open_db ~child:_ =
   let slow = submit "slow" in
   let fast = finish (submit "fast") in
   let prior = finish (submit "third") in
-  ignore (finish (submit ~target:(Some (channel "other")) "another-thread"));
+  let other = finish (submit ~target:(Some (channel "other")) "another-thread") in
   ignore (finish (submit ~parent:"other-turn" "another-turn"));
   ignore (finish (submit ~owner:"other" "another-keeper"));
   ignore (finish (submit ~life:"other" "another-life"));
   ignore (finish (submit ~target:None "private"));
   ignore (finish ~answer:false (submit "failed"));
   let last = finish slow in
-  ignore (finish (submit "future"));
+  let future = finish (submit "future") in
   let previous r = J.member "previous_proposal" (receive r) in
   check "cannot read a future sibling" (previous fast = `Null);
   check "settlement sequence, not admission order" (J.member "fork_id" (previous prior) = `String fast.id);
@@ -174,7 +174,30 @@ let restored_context ~base_path:_ ~open_db ~child:_ =
     (J.member "result" known |> J.member "answer" |> J.member "text" = `String prior.id);
   check "no transitive nesting, original context or persona"
     (List.for_all (fun key -> J.member key known = `Null) ["previous_proposal";"context";"persona"]);
-  check "old work stays historical" (J.member "basis" known = `String "historical")
+  check "old work stays historical" (J.member "basis" known = `String "historical");
+  let sql stmt =
+    let file = Filename.concat (Filename.concat base_path ".masc") "keeper-forks.sqlite3" in
+    let h = Sqlite3.db_open file in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close h : bool))
+      (fun () -> Sqlite3.Rc.check (Sqlite3.exec h stmt)) in
+  sql "DROP TRIGGER remember_fork_proposal; DROP TABLE fork_proposals;";
+  check "existing v1 receipts are found after upgrade" (previous last = known);
+  sql (Printf.sprintf "UPDATE forks SET digest='wrong' WHERE ticket=%Ld;
+                       UPDATE fork_events SET event='{' WHERE ticket=%Ld;" other.ticket future.ticket);
+  check "another route or future damage cannot block a verified proposal" (previous last = known);
+  sql (Printf.sprintf "UPDATE forks SET digest='wrong' WHERE ticket=%Ld" prior.ticket);
+  let degraded = receive last in
+  check "damaged prior does not hide or substitute the current result"
+    (J.member "fork_id" degraded = `String last.id
+     && J.member "previous_proposal" degraded = `Null
+     && J.member "previous_proposal_status" degraded = `String "unavailable");
+  let event = require (Join.stimulus last ~receipt:(Option.get (S.receipt last))) in
+  let c = Option.get (Q.fork_completion event) in
+  let reject altered =
+    check "damaged prior cannot relax current receipt validation"
+      (Result.is_error (Join.restore last ~keeper ~trace ~post_id:event.post_id ~basis:None altered)) in
+  reject {c with fk_receipt="wrong"};
+  reject {c with fk_channel=channel "other"}
 ;;
 
 let late_confirmation ~base_path ~open_db ~child:_ =

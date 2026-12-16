@@ -357,14 +357,42 @@ let check_schema db =
     Ok ()
 ;;
 
-(* [input_to_json] fixes the positions of trace and parent. The derived
-   index carries no prompt or answer, and an existing v1 journal needs no
-   event rewrite. Read-only inspection never attempts to install it. *)
-let family_index = {|
-  CREATE INDEX IF NOT EXISTS fork_family ON forks
-    (keeper,json_extract(input,'$[1]'),json_extract(input,'$[2]'),ticket)
-    WHERE json_valid(input)
-|}
+(* A derived position points to a ticket, never to a prompt or answer.
+   Install and backfill once, atomically, including for v1 workspaces. A
+   trigger covers a v1 writer after rollback. Replay the selected row and
+   recheck its audience and sequence before trusting this search index. *)
+let install_positions db =
+  let* installed = query db {|
+    SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='remember_fork_proposal'
+  |} [] in
+  if installed <> [] then Ok ()
+  else exec db {|
+    CREATE TABLE IF NOT EXISTS fork_proposals (
+      sequence INTEGER PRIMARY KEY REFERENCES fork_events(sequence),
+      ticket INTEGER NOT NULL REFERENCES forks(ticket),
+      keeper TEXT NOT NULL, lifetime TEXT NOT NULL, parent TEXT NOT NULL, route TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS fork_predecessor
+      ON fork_proposals(keeper,lifetime,parent,route,sequence);
+    DELETE FROM fork_proposals;
+    INSERT INTO fork_proposals
+      SELECT e.sequence, f.ticket, f.keeper, json_extract(f.input,'$[1]'),
+             json_extract(f.input,'$[2]'), json_extract(f.input,'$[9][4]')
+        FROM fork_events e JOIN forks f ON e.ticket=f.ticket
+       WHERE CASE WHEN json_valid(f.input) AND json_valid(e.event)
+             THEN json_extract(e.event,'$[0]')='proposal'
+              AND json_extract(f.input,'$[9][0]')='turn'
+              AND json_type(f.input,'$[1]')='text' AND json_type(f.input,'$[2]')='text' END;
+    CREATE TRIGGER remember_fork_proposal AFTER INSERT ON fork_events
+      WHEN json_extract(NEW.event,'$[0]')='proposal'
+      BEGIN
+        INSERT INTO fork_proposals
+          SELECT NEW.sequence, ticket, keeper, json_extract(input,'$[1]'),
+                 json_extract(input,'$[2]'), json_extract(input,'$[9][4]')
+            FROM forks WHERE ticket=NEW.ticket AND json_extract(input,'$[9][0]')='turn';
+      END;
+  |}
+;;
 
 let open_store ~directory =
   guard (fun () ->
@@ -375,7 +403,7 @@ let open_store ~directory =
     let t = { path; device = stat.st_dev; inode = stat.st_ino } in
     use t ~write:true (fun db ->
       let* () = check_schema db in
-      let* () = exec db family_index in
+      let* () = transact db ~write:true install_positions in
       Ok t))
 ;;
 
@@ -497,14 +525,24 @@ let partition t db ~keeper =
   select t db "WHERE f.pending=1 AND f.keeper=? ORDER BY f.ticket" [Data.TEXT keeper]
 ;;
 
-let family (row:row) =
+let previous_proposal (row:row) ~position =
   let i = row.input in
   read row.database (fun db ->
-    select row.database db {|
-      WHERE json_valid(f.input) AND f.keeper=? AND json_extract(f.input,'$[1]')=?
-        AND json_extract(f.input,'$[2]')=? AND f.ticket<>?
-      ORDER BY f.ticket
-    |} Data.[TEXT i.keeper; TEXT i.trace; TEXT i.parent; INT row.ticket])
+    let* hits = query db {|
+      SELECT ticket,sequence FROM fork_proposals WHERE keeper=? AND lifetime=? AND parent=?
+        AND route IS json_extract(?,'$[9][4]') AND sequence < ?
+      ORDER BY sequence DESC LIMIT 1
+    |} Data.[TEXT i.keeper; TEXT i.trace; TEXT i.parent;
+              TEXT (Yojson.Safe.to_string (Fork.input_to_json i)); INT position] in
+    match hits with
+    | [] -> Ok None
+    | [[|key;clock|]] ->
+      let ticket = Data.to_int64_exn key and sequence = Data.to_int64_exn clock in
+      let* candidates = select row.database db "WHERE f.ticket=?" [Data.INT ticket] in
+      (match candidates with
+       | [{settled=Some (prior,_);_} as peer] when Int64.equal prior sequence -> Ok (Some peer)
+       | _ -> Error (Corrupt "fork proposal position disagrees with receipt"))
+    | _ -> Error (Corrupt "invalid fork proposal position"))
 ;;
 
 let pending_for t ~keeper = read t (fun db -> partition t db ~keeper)

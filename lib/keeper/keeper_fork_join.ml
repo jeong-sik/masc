@@ -53,32 +53,28 @@ let same_audience (a:Keeper_fork.input) (b:Keeper_fork.input) =
 ;;
 
 let previous (row:Store.row) ~position ~basis =
-  let* family = Store.family row |> Result.map_error Store.describe in
-  let latest best (peer:Store.row) =
-    match peer.settled with
-    | Some (prior, _) when Keeper_fork_laws.recallable same_audience
-        (fun x y -> Int64.compare x y < 0) (Fun.const false)
-        Private row.input peer.input position prior peer.phase ->
-      (match best with
-       | Some (seen,_) when seen >= prior -> best
-       | Some _ | None -> Some (prior,peer))
-    | Some _ | None -> best in
-  match List.fold_left latest None family with
+  let* peer = Store.previous_proposal row ~position in
+  match peer with
   | None -> Ok None
-  | Some (sequence,peer) ->
-    let* result = Keeper_fork_laws.settled peer.phase
-      |> Option.to_result ~none:"missing sibling result" in
-    Ok (Some (Keeper_fork.pocket peer.input ~sequence ~basis result))
+  | Some peer ->
+    match peer.settled, Keeper_fork_laws.settled peer.phase with
+    | Some (sequence,_), Some result when Keeper_fork_laws.recallable same_audience
+        (fun x y -> Int64.compare x y < 0) (Fun.const false)
+        Private row.input peer.input position sequence peer.phase ->
+      Ok (Some (Keeper_fork.pocket peer.input ~sequence ~basis result))
+    | _ -> Error (Store.Corrupt "unverified previous proposal")
 ;;
 
 let restore (row:Store.row) ~keeper ~trace ~post_id ~basis c =
   let* current = pocket row ~keeper ~trace ~post_id ~basis c in
   match row.input.source,row.settled,current with
   | Thought _,Some (position,_),`Assoc fields ->
-    let* previous = previous row ~position ~basis in
-    (match previous with
-     | None -> Ok current
-     | Some prior -> Ok (`Assoc (fields @ ["previous_proposal", prior])))
+    (* The current receipt is mandatory. An unavailable prior must neither
+       obstruct it nor cause a search for an older, superseded answer. *)
+    (match previous row ~position ~basis with
+     | Ok None -> Ok current
+     | Ok (Some prior) -> Ok (`Assoc (fields @ ["previous_proposal", prior]))
+     | Error _ -> Ok (`Assoc (fields @ ["previous_proposal_status", `String "unavailable"])))
   | (Panel _ | Panel_delivery _),_,_ -> Ok current
   | Thought _,_,_ -> Error "invalid thought settlement"
 ;;

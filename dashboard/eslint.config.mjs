@@ -81,10 +81,20 @@ export default tseslint.config(
       ],
     },
   },
-  // The shell (app.ts, shell/) sits outside the screen WorkspaceHost keeps on display, so it may read the address of the moment.
+  // app.ts and the parts of the shell drawn beside main (top bar, nav rail, mobile nav) sit outside the
+  // screen WorkspaceHost keeps on display, so they may read the address of the moment. Screens use other
+  // shell modules (icons, shell-state), so the rule covers the rest of shell/.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/app.ts', 'src/shell/**', 'src/routes/**', 'src/**/*.test.{ts,tsx}', 'src/test-support/**'],
+    ignores: [
+      'src/app.ts',
+      'src/shell/top-bar.ts',
+      'src/shell/nav-rail.ts',
+      'src/shell/mobile-nav.ts',
+      'src/routes/**',
+      'src/**/*.test.{ts,tsx}',
+      'src/test-support/**',
+    ],
     languageOptions: {
       parser: tseslint.parser,
     },

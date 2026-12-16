@@ -200,3 +200,23 @@ module Cable :
 
   val restrict : decision -> (unit -> bool) -> decision
  end
+
+module Roles :
+ sig
+  val free : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool
+
+  val capacity :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> int -> int -> 'a1 list -> bool
+
+  type 'k target =
+  | Named of 'k
+  | Restricted of 'k
+  | Unresolved
+  | By_rank
+
+  val owner :
+    'a1 option -> ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> bool ->
+    'a1 target
+
+  val viable : ('a1 -> bool) -> bool -> 'a1 target -> bool
+ end

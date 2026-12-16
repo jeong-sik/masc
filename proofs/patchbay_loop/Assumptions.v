@@ -61,3 +61,10 @@ Print Assumptions Recipients.enough_iff.
 Print Assumptions Cable.keep_possible.
 Print Assumptions Cable.reject_impossible.
 Print Assumptions Composition.Listening.insufficient.
+Print Assumptions Roles.single_group.
+Print Assumptions Roles.singleton_short.
+Print Assumptions Roles.restricted_owner.
+Print Assumptions Roles.uncertain_owner.
+Print Assumptions Roles.fallback.
+Print Assumptions Composition.Listening.double_count.
+Print Assumptions Composition.Listening.owner_wait.

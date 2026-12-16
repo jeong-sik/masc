@@ -92,7 +92,7 @@ let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
               ^ "assert any(a.startswith('--session-id=') for a in args); "
               ^ "assert not any(a.startswith('--resume') for a in args); "
               ^ "assert '--no-session-persistence' in args and '--strict-mcp-config' in args; "
-              ^ "assert args[args.index('--tools')+1] == ''")
+              ^ "assert args[args.index('--tools')+1] == 'ToolSearch', 'unexpected fork tool set'")
            ^ " \"$@\"" ]
        else [])
     @ [ "session=''"
@@ -235,7 +235,7 @@ let entries dir = if exists dir then Array.to_list (Sys.readdir dir) else []
 
 (* Runs [f] in an Eio context with the runtimes of [toml], by default the
    fake CLI as runtime [claude.claude]. *)
-let with_runtime ?toml ~cli_path f =
+let with_runtime_config ?toml ~cli_path f =
   let runtime_path = Filename.temp_file "masc-guest-walk-runtime-" ".toml" in
   Out_channel.with_open_bin runtime_path (fun output ->
     output_string
@@ -260,7 +260,11 @@ let with_runtime ?toml ~cli_path f =
              (fun () ->
                 match Runtime.init_default ~config_path:runtime_path with
                 | Error error -> fail error
-                | Ok () -> f env))))
+                | Ok () -> f env runtime_path))))
+;;
+
+let with_runtime ?toml ~cli_path f =
+  with_runtime_config ?toml ~cli_path (fun env _runtime_path -> f env)
 ;;
 
 let run_walk
@@ -442,7 +446,7 @@ let test_fork_has_its_own_input_and_no_parent_files () =
       let folder = Isolated.base (Forks {base_path}) ~walk_id:(Keeper_fork.id input) |> Result.get_ok in
       let name = Isolated.throwaway_keeper_name Fork folder in
       Unix.mkdir (Filename.concat config_dir "official-clients") 0o700;
-      with_runtime ~cli_path (fun _env ->
+      with_runtime_config ~cli_path (fun _env runtime_path ->
         let stores = host_stores ~base_path in
         let snapshot () = host_snapshot ~skip:(Filename.dirname (folder :> string))
             ~base_path ~config_dir stores in
@@ -472,9 +476,8 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         (* Replace the binding under the same runtime id while the
            initial client is waiting for its first question. *)
         let publish command =
-          let config_path = Option.get (Runtime.config_path ()) in
-          Out_channel.with_open_bin config_path (fun ch -> output_string ch (claude_runtime_toml command));
-          match Runtime.init_default ~config_path with Ok () -> () | Error why -> fail why in
+          Out_channel.with_open_bin runtime_path (fun ch -> output_string ch (claude_runtime_toml command));
+          match Runtime.init_default ~config_path:runtime_path with Ok () -> () | Error why -> fail why in
         let changed = ref false in
         let other = fixture_script ~config_dir ~cwd_marker:(cwd_marker ^ ".other") Exit_before_initialize in
         Fun.protect ~finally:(fun () -> Sys.remove other; publish cli_path) (fun () ->

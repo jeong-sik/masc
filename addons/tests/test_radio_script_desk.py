@@ -4884,6 +4884,29 @@ frequency = "FM 98.7"
         self.assertEqual(ask["panel_report"]["url"], newer["url"])
         self.assertNotIn(speech["panel_report"]["url"], str(ask))
 
+    async def test_panel_report_source_check_only_guides_the_current_editor_view(self):
+        speech = self.current_affairs()
+        ref = await self.draft(track_id=None, **speech)
+        await self.review(EDITOR, **ref, decision="revise", feedback="Use the updated report.")
+        corrected = {**speech["panel_report"], "url": "https://press.example/politics/2"}
+        await self.call("host-a", "radio_script_revise", **ref, text=speech["text"],
+                        consent=True, panel_report=corrected)
+        ref["revision"] += 1
+        grant = self.event(ref)
+        current = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(current["history"][0]["copy"]["panel_report"], corrected)
+        self.assertIn("source_check", current)
+        older = await self.call(EDITOR, "radio_scripts", grant=grant, before_revision=2)
+        self.assertEqual(older["history"][0]["copy"]["panel_report"], speech["panel_report"])
+        self.assertNotIn("source_check", older)
+        empty = await self.call(EDITOR, "radio_scripts", grant=grant, before_revision=1)
+        self.assertEqual(empty["history"], [])
+        self.assertNotIn("source_check", empty)
+        author = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertNotIn("source_check", author)
+        operator = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertNotIn("source_check", operator)
+
     async def test_panel_report_requires_dated_public_reference_on_opening(self):
         speech = self.current_affairs()
         for change in ({"publisher": ""}, {"fact": ""}, {"published_on": "9999-01-01"},

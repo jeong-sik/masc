@@ -650,11 +650,6 @@ class ScriptDesk:
                 detail["excerpt"] = self.air.briefs.current_excerpt(
                     row["channel"], host, copy["excerpt_id"], float(self.air.clock()),
                 )
-            if copy.get("panel_report") and row["state"] == State.REVIEW:
-                detail["source_check"] = (
-                    "Verify the linked report and date against the spoken claim. For approval send "
-                    "verified_source=true and feedback. If unsupported, return revise with a specific correction."
-                )
             if reply := copy.get("panel_reply"):
                 ask = self.store.get_panel_ask(reply["ask_id"])
                 if ask and row["state"] != State.CANCELLED:
@@ -673,6 +668,11 @@ class ScriptDesk:
                         brief = self.air.briefs.for_show(actor, station, ch, start, at=now)
                         if sources := brief.get("preparation", {}).get("music_research"):
                             detail["music_research"] = sources
+                if copy.get("panel_report") and row["state"] == State.REVIEW:
+                    detail["source_check"] = (
+                        "Verify the linked report and date against the spoken claim. For approval send "
+                        "verified_source=true and feedback. If unsupported, return revise with a specific correction."
+                    )
                 if answer := self._prepared_answer(row, copy, station):
                     detail["prepared_answer"] = answer
             if song := copy.get("recording"):

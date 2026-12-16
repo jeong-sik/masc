@@ -511,6 +511,10 @@ let test_rendered_image_reaches_verifier_http_request () =
           check string "producer file changed independently" "changed after submission"
             (Fs_compat.load_file source);
           let module Store = Workspace_verification_store in
+          let captured ~request_id references =
+            List.map Store.submitted_evidence_item_to_yojson
+              (Store.snapshot_submitted_evidence ~request_id ~base_path:config.base_path
+                 ~worker:meta.name references) in
           (* #35170: artifact reads are complete — a known binary format is
              adopted whole regardless of size, and the delivery ceiling (not
              the reader) bounds what the judge later receives. The
@@ -520,19 +524,16 @@ let test_rendered_image_reaches_verifier_http_request () =
              missing-file case below still proves. *)
           Fs_compat.save_file source
             (png ^ String.make Store.verification_evidence_max_bytes 'x');
-          let oversized = Store.snapshot_submitted_evidence_json
-              ~request_id:"vrf-oversized-image" ~base_path:config.base_path
-              ~worker:meta.name ["artifact:render.PNG"] in
-          let oversized_item = oversized |> to_list |> List.hd in
+          let oversized_item =
+            captured ~request_id:"vrf-oversized-image" ["artifact:render.PNG"] |> List.hd in
           check string "oversized known binary is adopted whole"
             "artifact_binary" (oversized_item |> member "kind" |> to_string);
           Unix.unlink source;
-          let missing = Store.snapshot_submitted_evidence_json
-              ~request_id:"vrf-missing-image" ~base_path:config.base_path
-              ~worker:meta.name ["artifact:render.PNG"] in
+          let missing =
+            captured ~request_id:"vrf-missing-image" ["artifact:render.PNG"] in
           check string "unreadable artifact is explicitly typed"
             "artifact_unreadable"
-            (missing |> to_list |> List.hd |> member "kind" |> to_string)))
+            (missing |> List.hd |> member "kind" |> to_string)))
 
 
 let test_completion_with_evidence_refs_succeeds () =

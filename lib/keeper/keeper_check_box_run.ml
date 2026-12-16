@@ -94,6 +94,19 @@ let status_text = function
   | Unix.WSTOPPED signal -> Printf.sprintf "stopped by signal %d" signal
 ;;
 
+(* The run's record, the queue of the Keeper that started it and a Task's
+   evidence each keep what the box wrote about a step that failed. *)
+let box_words_max_bytes = 8 * 1024
+
+let step_failure status stderr =
+  let words, cut =
+    Keeper_text_processing.truncate_utf8_prefix ~max_bytes:box_words_max_bytes
+      (String.trim stderr)
+  in
+  let end_ = if cut then Printf.sprintf " (cut at %d bytes)" box_words_max_bytes else "" in
+  status_text status ^ ": " ^ words ^ end_
+;;
+
 let send ?stdin run argv =
   run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:stdin ~argv ~env:[||]
     ~cwd:None
@@ -107,7 +120,7 @@ let box_step ~step (outcome : Masc_exec.Sandbox_target.run_outcome) =
     (match status with
      | Unix.WEXITED 0 -> Ok ()
      | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-       Error (Box_failed { step; reason = status_text status ^ ": " ^ String.trim stderr }))
+       Error (Box_failed { step; reason = step_failure status stderr }))
   | Transport_failed { reason; _ } -> Error (Box_failed { step; reason })
 ;;
 
@@ -202,7 +215,7 @@ let remove_folder (box : box) =
          (match status with
           | Unix.WEXITED 0 -> Removed
           | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-            Left (status_text status ^ ": " ^ String.trim stderr))
+            Left (step_failure status stderr))
        | Transport_failed { reason; _ } -> Left reason
        | exception exn -> Left ("check_run_cleanup_raised: " ^ Printexc.to_string exn))
   in

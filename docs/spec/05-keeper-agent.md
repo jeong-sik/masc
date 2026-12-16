@@ -316,6 +316,7 @@ agent core Agent.run의 hook lifecycle에 keeper 동작을 주입:
   그룹과 그 Keeper 의 패치베이 잭 하나를 울린다
   (`out.check_passed`·`check_failed`·`check_stopped`·`check_invalid`). 취소한 실행, 검사
   상자가 실패한 실행, 서버 재시작으로 끊긴 실행은 잭을 울리지 않는다.
+  끝난 실행은 Task 제출에 `check:<run-id>` 증거로 낸다.
 
 Keeper, runtime, provider, credential 상태는 기본 카탈로그를 임의로 줄이지 않으며
 per-turn ranking, Top-K, allow/deny list, affinity, discovery overlay를 적용하지

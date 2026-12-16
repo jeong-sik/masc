@@ -3178,9 +3178,11 @@ status: reference
 
 **Evidence Reference (증거 참조)**
 : 관찰·검증·제출·상태 전환에 다는 근거. `evidence_refs` 같은 필드로 나른다.
-  검증 저장소가 읽는 형식은 `artifact:`, `note:`, `board:`, `fusion:` 넷이다.
+  검증 저장소가 읽는 형식은 `artifact:`, `note:`, `board:`, `fusion:`, `task:` 다섯이다.
   `note:<text>`는 허용된 서술형 근거다. Task 전이에 붙이는 `handoff_context.evidence_refs`는
-  이 넷만 받고, 다른 형식이 하나라도 있으면 전이를 거절한다. Task 인계 요약과 완료 메모도
+  이 다섯과 그룹 검사 실행 `check:` 만 받고, 다른 형식이 하나라도 있으면 전이를 거절한다.
+  제출은 끝난 실행의 `check:` 만 받는다.
+  Task 인계 요약과 완료 메모도
   이 형식으로 바뀌어 붙는다. `note:` 근거는 파일이나 Board 글, Fusion 실행이 실제로
   있다는 증명이 아니다. 다른 곳의 `evidence_refs`는 각자 규칙을 따른다. 예를 들어
   운영자 판정(`Operator_judgment`)은 앞뒤 공백을 자르고 빈 줄만 버릴 뿐 형식은 보지 않는다.
@@ -3328,10 +3330,15 @@ status: reference
   운영자가 GraphQL `uploadCheckHarness` 로 올린 하네스 묶음이다. 묶음은 운영자 설정 폴더의
   `check-harnesses/<sha256>.tar` 에 있다. 운영자는 `cancelCheckRun` 으로 어느 실행이든 끊는다.
   `PatchbayGroup.checkRuns` 는 그룹의 돌고 있는 실행과 검사마다 마지막으로 끝난 실행을 준다.
-  돌고 있는 실행에는 누가 멈춤을 청했는지가 실린다.
+  돌고 있는 실행에는 누가 멈춤을 청했는지가 실린다. 끝난 실행은 Task 제출의 `evidence_refs` 에
+  `check:<run-id>` 로 낸다. masc 는 기록을 사본으로 잡고, 그 실행이 본 파일이 그대로 제출됐는지
+  내용 주소로 견주어 적는다. 값은 `same_as_checked`, `partly_checked`(실행이 보지 않은 제출 파일이
+  더 있다), `differs_from_checked`(실행이 본 파일이 빠졌거나 바뀌었다), `not_compared` 다.
+  Goal 측정과 Goal 증명에는 쓰지 않는다.
   → [Keeper_check_run_service](../../lib/keeper/keeper_check_run_service.mli) ·
   [도구](../../lib/keeper/keeper_check_run_tool.mli) ·
-  [하네스 저장](../../lib/keeper/keeper_check_harness_store.mli)
+  [하네스 저장](../../lib/keeper/keeper_check_harness_store.mli) ·
+  [제출 증거](../../lib/verification_check_evidence.mli)
 
 **Skill Reference**
 : source, package, name으로 이뤄진 신원과 content revision의 조합

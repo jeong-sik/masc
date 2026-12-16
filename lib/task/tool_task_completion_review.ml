@@ -28,11 +28,12 @@ let unresolvable_evidence_ref value =
   | Workspace_verification_store.Artifact_reference path ->
     not (Workspace_verification_store.valid_producer_relative_path path)
   | Workspace_verification_store.Note_reference _
-  | Workspace_verification_store.Collaboration_reference _ -> false
+  | Workspace_verification_store.Collaboration_reference _
+  | Workspace_verification_store.Check_reference _ -> false
 ;;
 
 let resolvable_evidence_ref_forms =
-  String.concat " or " Workspace_verification_store.resolvable_reference_forms
+  String.concat " or " Workspace_verification_store.submission_reference_forms
 ;;
 
 let note_evidence_ref_form = Workspace_verification_store.note_reference_form

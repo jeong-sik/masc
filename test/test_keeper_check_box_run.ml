@@ -201,6 +201,21 @@ let test_signal_after_prepare_still_cleans_up () =
   check_removed ~box_root ~id report
 ;;
 
+(* The record, the Keeper's queue and a Task's evidence keep the reason. *)
+let test_a_box_failure_keeps_a_bounded_reason () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, _, ssh_bin = fixture () in
+  let report = run_check ~base_path ~ssh_bin ~id:wordy_run [ "true" ] |> report_of in
+  match report.outcome with
+  | Box_failed { step = Prepare; reason } ->
+    check string "how the step ended, the start of what the box said, and the cut"
+      (Printf.sprintf "exit 1: %s (cut at 8192 bytes)" (String.make 8192 'x'))
+      reason
+  | Box_failed _ | Exited _ | Timed_out _ | Command_unreached _ | Stopped () | Raised _ ->
+    fail "expected the box to fail at its first step"
+;;
+
 let test_a_refused_box_is_not_contacted () =
   with_eio_env
   @@ fun _ ->
@@ -275,6 +290,8 @@ let () =
               test_a_failing_command_is_its_own_result
           ; test_case "a run past its limit is timed out" `Quick
               test_a_run_past_its_limit_is_timed_out
+          ; test_case "a box failure keeps a bounded reason" `Quick
+              test_a_box_failure_keeps_a_bounded_reason
           ; test_case "a folder already there stops the run" `Quick
               test_a_folder_already_there_stops_the_run
           ; test_case "prepare interrupted after mkdir still removes its folder" `Quick

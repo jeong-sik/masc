@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a6f4f69cb5295cf133311e2877f53720>>
+ * @generated SignedSource<<aa49f319dce3b0a8c3ac4b493bdf44a4>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type CompletionAuthorityKind = "HUMAN_OPERATOR" | "SYSTEM_LLM_AGENT" | "%future added value";
 export type VerificationEvidenceUnreadableCode = "CHANGED_DURING_READ" | "INVALID_UTF8" | "MISSING" | "NOT_REGULAR_FILE" | "OUTSIDE_WORKER_PLAYGROUND" | "READ_ERROR" | "STORAGE_FAILED" | "SYMBOLIC_LINK" | "TOO_LARGE" | "%future added value";
+export type VerificationSubmittedFilesState = "DIFFERS_FROM_CHECKED" | "NOT_COMPARED" | "PARTLY_CHECKED" | "SAME_AS_CHECKED" | "%future added value";
 export type TasksTabVerificationEvidenceQuery$variables = {
   taskId: string;
   verificationId: string;
@@ -30,6 +31,16 @@ export type TasksTabVerificationEvidenceQuery$data = {
         readonly format: string;
         readonly reference: string;
         readonly sha256: string;
+      } | {
+        readonly __typename: "VerificationEvidenceCheck";
+        readonly reference: string;
+        readonly run: string;
+        readonly submittedFiles: VerificationSubmittedFilesState;
+        readonly uncheckedFiles: ReadonlyArray<string>;
+        readonly uncomparedFile: {
+          readonly reason: string;
+          readonly reference: string;
+        } | null | undefined;
       } | {
         readonly __typename: "VerificationEvidenceCollaboration";
         readonly content: string;
@@ -126,7 +137,14 @@ v5 = {
   "name": "sha256",
   "storageKey": null
 },
-v6 = [
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "reason",
+  "storageKey": null
+},
+v7 = [
   {
     "alias": null,
     "args": [
@@ -258,6 +276,48 @@ v6 = [
                     "kind": "InlineFragment",
                     "selections": [
                       (v3/*:: as any*/),
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "run",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "submittedFiles",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "uncheckedFiles",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "VerificationUncomparedFile",
+                        "kind": "LinkedField",
+                        "name": "uncomparedFile",
+                        "plural": false,
+                        "selections": [
+                          (v3/*:: as any*/),
+                          (v6/*:: as any*/)
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "VerificationEvidenceCheck",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v3/*:: as any*/),
                       (v2/*:: as any*/),
                       (v5/*:: as any*/)
                     ],
@@ -324,13 +384,7 @@ v6 = [
           {
             "kind": "InlineFragment",
             "selections": [
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "reason",
-                "storageKey": null
-              }
+              (v6/*:: as any*/)
             ],
             "type": "VerificationEvidenceUnavailable",
             "abstractKey": null
@@ -348,7 +402,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "TasksTabVerificationEvidenceQuery",
-    "selections": (v6/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -357,19 +411,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "TasksTabVerificationEvidenceQuery",
-    "selections": (v6/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "df93eaae97f0aae54be5f372862dd2bd",
+    "cacheID": "4e0c562d9ab3ee624b6a6602a2b410e7",
     "id": null,
     "metadata": {},
     "name": "TasksTabVerificationEvidenceQuery",
     "operationKind": "query",
-    "text": "query TasksTabVerificationEvidenceQuery(\n  $taskId: String!\n  $verificationId: String!\n) {\n  verificationEvidence(taskId: $taskId, verificationId: $verificationId) {\n    taskId\n    verificationId\n    producer\n    authorityKind\n    authorityActor\n    access {\n      __typename\n      ... on VerificationEvidenceAvailable {\n        items {\n          __typename\n          ... on VerificationEvidenceNote {\n            content\n          }\n          ... on VerificationEvidenceArtifact {\n            reference\n            content\n            bytes\n          }\n          ... on VerificationEvidenceStoredBody {\n            reference\n            bytes\n            sha256\n          }\n          ... on VerificationEvidenceBinary {\n            reference\n            bytes\n            sha256\n            format\n            body\n          }\n          ... on VerificationEvidenceCollaboration {\n            reference\n            content\n            sha256\n          }\n          ... on VerificationEvidenceUnreadable {\n            reference\n            code\n            detail\n            cap\n            atLeast\n          }\n          ... on VerificationEvidenceInvalidReference {\n            invalidReference\n          }\n        }\n      }\n      ... on VerificationEvidenceUnavailable {\n        reason\n      }\n    }\n  }\n}\n"
+    "text": "query TasksTabVerificationEvidenceQuery(\n  $taskId: String!\n  $verificationId: String!\n) {\n  verificationEvidence(taskId: $taskId, verificationId: $verificationId) {\n    taskId\n    verificationId\n    producer\n    authorityKind\n    authorityActor\n    access {\n      __typename\n      ... on VerificationEvidenceAvailable {\n        items {\n          __typename\n          ... on VerificationEvidenceNote {\n            content\n          }\n          ... on VerificationEvidenceArtifact {\n            reference\n            content\n            bytes\n          }\n          ... on VerificationEvidenceStoredBody {\n            reference\n            bytes\n            sha256\n          }\n          ... on VerificationEvidenceBinary {\n            reference\n            bytes\n            sha256\n            format\n            body\n          }\n          ... on VerificationEvidenceCheck {\n            reference\n            run\n            submittedFiles\n            uncheckedFiles\n            uncomparedFile {\n              reference\n              reason\n            }\n          }\n          ... on VerificationEvidenceCollaboration {\n            reference\n            content\n            sha256\n          }\n          ... on VerificationEvidenceUnreadable {\n            reference\n            code\n            detail\n            cap\n            atLeast\n          }\n          ... on VerificationEvidenceInvalidReference {\n            invalidReference\n          }\n        }\n      }\n      ... on VerificationEvidenceUnavailable {\n        reason\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "117c37205fd00e3b11ab24ff1ca1464c";
+(node as any).hash = "7978d9916894cbd2e13db4930e8c6dd8";
 
 export default node;

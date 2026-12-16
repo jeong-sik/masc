@@ -120,6 +120,16 @@ const tasksTabVerificationEvidenceQuery = graphql`
               format
               body
             }
+            ... on VerificationEvidenceCheck {
+              reference
+              run
+              submittedFiles
+              uncheckedFiles
+              uncomparedFile {
+                reference
+                reason
+              }
+            }
             ... on VerificationEvidenceCollaboration {
               reference
               content
@@ -155,6 +165,11 @@ type RelayUnreadableCode = Extract<
   RelayEvidenceItem,
   { readonly __typename: 'VerificationEvidenceUnreadable' }
 >['code']
+
+type RelaySubmittedFilesState = Extract<
+  RelayEvidenceItem,
+  { readonly __typename: 'VerificationEvidenceCheck' }
+>['submittedFiles']
 
 function mapAuthorityKind(kind: RelayVerificationEvidence['authorityKind']): string {
   switch (kind) {
@@ -196,6 +211,32 @@ function mapEvidenceUnreadableCode(code: RelayUnreadableCode): string {
   }
 }
 
+function mapSubmittedFilesState(state: RelaySubmittedFilesState): string {
+  switch (state) {
+    case 'SAME_AS_CHECKED':
+      return 'same_as_checked'
+    case 'PARTLY_CHECKED':
+      return 'partly_checked'
+    case 'DIFFERS_FROM_CHECKED':
+      return 'differs_from_checked'
+    case 'NOT_COMPARED':
+      return 'not_compared'
+    default: {
+      const unnamed: '%future added value' = state
+      return String(unnamed).toLowerCase()
+    }
+  }
+}
+
+/** 검사 기록은 JSON 글자로 온다. 펼쳐 볼 수 있게 값으로 바꾸고, 못 읽으면 받은 글자를 그대로 보여 준다. */
+function checkRunRecord(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return text
+  }
+}
+
 function mapEvidenceItem(item: RelayEvidenceItem): Record<string, unknown> {
   switch (item.__typename) {
     case 'VerificationEvidenceNote':
@@ -212,6 +253,17 @@ function mapEvidenceItem(item: RelayEvidenceItem): Record<string, unknown> {
         sha256: item.sha256,
         format: item.format,
         ...(item.body != null ? { body: item.body } : {}),
+      }
+    case 'VerificationEvidenceCheck':
+      return {
+        kind: 'check',
+        reference: item.reference,
+        submitted_files: {
+          state: mapSubmittedFilesState(item.submittedFiles),
+          ...(item.uncheckedFiles.length > 0 ? { unchecked: item.uncheckedFiles } : {}),
+          ...(item.uncomparedFile ?? {}),
+        },
+        run: checkRunRecord(item.run),
       }
     case 'VerificationEvidenceCollaboration':
       return {

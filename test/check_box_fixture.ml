@@ -44,6 +44,9 @@ let read_file path =
     (fun () -> really_input_string ic (in_channel_length ic))
 ;;
 
+(* A run of this id finds a box whose first step fails with a long text. *)
+let wordy_run = "wordy-prepare"
+
 (* Runs one request the way the shim would, without its box: the argv in
    the request's cwd, stdin from the frame, killed at the request's limit.
    Each request's jail, cwd and program go to a log, one line each, so a
@@ -108,14 +111,21 @@ let box_stub_main () =
       ignore (Unix.waitpid [] pid : int * Unix.process_status);
       None)
   in
+  let prepares id =
+    match request.argv with
+    | [ "sh"; "-c"; _; "sh"; _; folder ] -> String.equal (Filename.basename folder) id
+    | _ -> false
+  in
   let status =
-    match wait (), request.argv with
-    | Some (Unix.WEXITED 0), [ "sh"; "-c"; _; "sh"; _; folder ]
-      when String.equal (Filename.basename folder) "signal-after-mkdir" ->
+    match wait () with
+    | Some (Unix.WEXITED 0) when prepares "signal-after-mkdir" ->
       (* The directory has been created, but prepare reports a signal
          before the shell can return a successful status. *)
       Some (Unix.WSIGNALED 15)
-    | result, _ -> result
+    | Some (Unix.WEXITED 0) when prepares wordy_run ->
+      (* The box fails and says more about it than anyone keeps. *)
+      Some (Unix.WEXITED 1)
+    | result -> result
   in
   let trailer ?exit ?signal ?(timed_out = false) () =
     Exec_ssh_protocol.render_trailer
@@ -123,7 +133,7 @@ let box_stub_main () =
       { v = request.v; exit; signal; timed_out; shim_error = None; observed_syscalls = [] }
   in
   write_all Unix.stdout (read_file stdout_path);
-  let stderr = read_file stderr_path in
+  let stderr = if prepares wordy_run then String.make 20_000 'x' ^ "\n" else read_file stderr_path in
   List.iter Sys.remove [ stdin_path; stdout_path; stderr_path ];
   (match status with
    | None -> write_all Unix.stderr (stderr ^ trailer ~signal:9 ~timed_out:true ())

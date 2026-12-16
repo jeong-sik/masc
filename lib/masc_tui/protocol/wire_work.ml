@@ -3375,6 +3375,11 @@ type verification_evidence_item =
       format : string;
       body : string option;
     }
+  | Verif_ev_check of {
+      reference : string;
+      run : string;
+      files : string;
+    }
   | Verif_ev_collab of {
       reference : string;
       content : string;
@@ -3464,6 +3469,19 @@ let unreadable_detail (u : Verification_evidence_graphql_t.evidence_unreadable) 
     | Code_read_error | Code_too_large | Code_storage_failed ), _, _ ->
       evidence_optional_text u.detail
 
+(* What a reader needs to know before weighing the run's outcome. *)
+let submitted_files_line (c : Verification_evidence_graphql_t.evidence_check) =
+  match c.submitted_files, c.uncompared_file with
+  | Files_same_as_checked, _ -> "the run saw these files"
+  | Files_partly_checked, _ ->
+      Printf.sprintf "the run saw these files, but not %s"
+        (String.concat ", " c.unchecked_files)
+  | Files_differ_from_checked, _ ->
+      "a file the run saw was left out or changed since"
+  | Files_not_compared, Some { reference; reason } ->
+      Printf.sprintf "not compared with these files: %s: %s" reference reason
+  | Files_not_compared, None -> "not compared with these files"
+
 let verification_evidence_item_of_graphql
     : Verification_evidence_graphql_t.evidence_item -> verification_evidence_item
   = function
@@ -3475,6 +3493,8 @@ let verification_evidence_item_of_graphql
   | VerificationEvidenceBinary { reference; bytes; sha256; format; body } ->
       Verif_ev_binary
         { reference; bytes; sha256; format; body = evidence_optional_text body }
+  | VerificationEvidenceCheck ({ reference; run; _ } as check) ->
+      Verif_ev_check { reference; run; files = submitted_files_line check }
   | VerificationEvidenceCollaboration { reference; content; sha256 } ->
       Verif_ev_collab { reference; content; sha256 }
   | VerificationEvidenceUnreadable u ->

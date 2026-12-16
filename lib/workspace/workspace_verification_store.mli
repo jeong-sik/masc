@@ -28,8 +28,19 @@ type evidence_read_failure = Workspace_verification_snapshot.evidence_read_failu
 
 type collaboration_kind = Board_source | Fusion_source | Task_source
 
+type checked_files = Workspace_verification_snapshot.checked_files =
+  | Same_as_checked
+  | Partly_checked of { unchecked : string list }
+  | Differs_from_checked
+  | Not_compared of { reference : string; reason : string }
+
 type submitted_evidence_item = Workspace_verification_snapshot.submitted_evidence_item =
   | Evidence_collaboration of { reference : string; content : string; sha256 : string }
+  | Evidence_check of
+      { reference : string
+      ; run : (string * Yojson.Safe.t) list
+      ; files : checked_files
+      }
   | Evidence_note of string
   | Evidence_artifact of
       { reference : string
@@ -136,11 +147,15 @@ type reference_form =
   | Artifact_reference of string
   | Note_reference of string
   | Collaboration_reference of collaboration_kind * string
+  | Check_reference of string
+      (** The id of a check run. Only a Task submission takes one: the run is
+          read against the files submitted beside it. *)
   | Unresolvable_reference
 
 val classify_evidence_reference : string -> reference_form
-(** Shared submission grammar. Collaboration sources are captured by the
-    application submit boundary before calling the artifact/note snapshotter. *)
+(** Shared submission grammar. Collaboration sources and check runs are
+    captured by the application submit boundary, not by the artifact/note
+    snapshotter. *)
 
 val note_reference_form : string
 (** The accepted form for narrative evidence, spelled from the prefix this
@@ -149,8 +164,15 @@ val note_reference_form : string
     name both uses {!resolvable_reference_forms}. *)
 
 val resolvable_reference_forms : string list
-(** The accepted forms, spelled for an error message that has to tell a caller
-    what to write instead. *)
+(** The forms every evidence surface accepts, spelled for an error message
+    that has to tell a caller what to write instead. *)
+
+val check_reference_of_run_id : string -> string
+(** The reference that names a check run, the inverse of [Check_reference]. *)
+
+val submission_reference_forms : string list
+(** {!resolvable_reference_forms} and the check form, which only a Task
+    submission accepts. *)
 
 val valid_producer_relative_path : string -> bool
 (** Whether the path of an [Artifact_reference] can be read at all: relative,
@@ -268,17 +290,37 @@ val read_binary_body_for_operator_base64 :
     reader, but the model's inline delivery ceiling does not cap an explicit
     operator download. A body larger than its recorded size is refused. *)
 
-val snapshot_submitted_evidence_json :
+type captured_copy =
+  { bytes : int  (** the size recorded at submission *)
+  ; read : unit -> (string, string) result
+        (** The whole copy, read back from where the capture put it. [Error]
+            says why it does not come back as it was recorded. *)
+  }
+
+type captured_file =
+  { reference : string  (** as submitted, [artifact:<path>] *)
+  ; path : string  (** the producer-relative path the reference names *)
+  ; copy : (captured_copy, string) result
+        (** [Error] is the code of the read failure that left the submission
+            without the file's bytes. *)
+  }
+
+val captured_files :
+  base_path:string -> submitted_evidence_item list -> captured_file list
+(** The files a submission names, in order, each with the copy taken at
+    submission. The producer's own file is not read again: it may have changed
+    since. An invalid reference names no file and is left out. *)
+
+val snapshot_submitted_evidence :
   ?artifact_read:(worker:string -> relative:string -> artifact_read_result) ->
   ?request_id:string ->
-  ?collaboration:submitted_evidence_item list ->
   base_path:string ->
   worker:string ->
   string list ->
-  Yojson.Safe.t
-(** Materialize submitted evidence once at the producer's submit boundary.
-    The items for the references come first, then the [collaboration] items,
-    already resolved by the caller.
+  submitted_evidence_item list
+(** Materialize submitted evidence once at the producer's submit boundary, one
+    item per reference in order. A collaboration or check reference does not
+    belong here: the submit boundary captures those itself.
     ["artifact:<relative-path>"] is rooted at the producer's declared sandbox;
     ["note:<text>"] preserves non-file evidence explicitly. A text artifact
     is captured whole: inline up to {!verification_evidence_max_bytes}, above
@@ -309,7 +351,9 @@ val submission_receipt :
     artifact contents. Internal submission adapters call
     this before notifying the verifier, then publish it only after commit.
     This does not reread the producer's files or decide submission acceptance.
-    An unreadable item is listed with its reason, [Too_large] among them. *)
+    An unreadable item is listed with its reason, [Too_large] among them. A
+    check run is listed when the submitted files differ from the ones it saw or
+    could not be compared. *)
 
 val inspect_submitted_evidence_for_authority :
   base_path:string ->

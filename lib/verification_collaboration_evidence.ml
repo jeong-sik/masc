@@ -221,7 +221,7 @@ let submitted_source ~submitted_evidence reference =
     | Store.Evidence_collaboration item when item.reference = reference ->
         Some (Store.Evidence_collaboration item)
     | Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact _
-    | Store.Evidence_artifact_body _
+    | Store.Evidence_artifact_body _ | Store.Evidence_check _
     | Store.Evidence_artifact_unreadable _ | Store.Evidence_artifact_binary _
     | Evidence_collaboration _ -> None) submitted_evidence in
   match matches with
@@ -233,7 +233,7 @@ let submitted_source ~submitted_evidence reference =
       (match item with
        | Store.Evidence_collaboration {content; _} -> Ok (Yojson.Safe.from_string content)
        | Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact _
-       | Store.Evidence_artifact_body _
+       | Store.Evidence_artifact_body _ | Store.Evidence_check _
        | Store.Evidence_artifact_unreadable _ | Store.Evidence_artifact_binary _ -> Error (Storage_failed "invalid submitted collaboration kind"))
   | [] -> Error (Access_denied "source was not captured in this verification submission")
   | _ -> Error (Storage_failed "duplicate submitted collaboration identity")
@@ -336,6 +336,7 @@ let read_artifact ~submitted_evidence ~args = protect (fun () ->
     | Store.Evidence_artifact { reference = submitted; _ }
     | Store.Evidence_artifact_body { reference = submitted; _ } -> String.equal submitted reference
     | Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact_unreadable _
+    | Store.Evidence_check _
     | Store.Evidence_artifact_binary _ | Store.Evidence_collaboration _ -> false) submitted_evidence with
   | Some (Store.Evidence_artifact { content; bytes }) ->
     page_source ~args ~select:None (`Assoc
@@ -349,6 +350,7 @@ let read_artifact ~submitted_evidence ~args = protect (fun () ->
          "this artifact was stored whole under sha256 %s; read it with this tool by that sha256"
          blob.Tool_output.sha256))
   | Some (Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact_unreadable _
+         | Store.Evidence_check _
          | Store.Evidence_artifact_binary _ | Store.Evidence_collaboration _)
   | None ->
     Error (Access_denied "artifact was not captured in this verification submission"))

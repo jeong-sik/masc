@@ -10,7 +10,10 @@ then no Keeper can start the same check of the same paths for the same Task \
 again. When a run fails, its failed steps are compared with those of the last \
 run recorded as failed since the check last passed, whichever Keeper started \
 it. Unless they are some, and not all, of those steps, the run is recorded as \
-stopped. Read keeper_check_status with the run_id for the details."""
+stopped. Read keeper_check_status with the run_id for the details. When you \
+submit the work, put check:<run_id> in evidence_refs beside every artifact: file \
+the run saw. masc records whether those files are submitted unchanged, and names \
+the submitted files the run did not see."""
 defer_loading = true
 
 [[params]]

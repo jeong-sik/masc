@@ -7178,6 +7178,14 @@ let test_wave3_live_wire_codecs () =
                       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
                     { "__typename": "VerificationEvidenceBinary", "reference": "shot.png", "bytes": 9, "sha256": "ab",
                       "format": "png", "body": "/tmp/shot.png" },
+                    { "__typename": "VerificationEvidenceCheck", "reference": "check:run-1", "run": "{\"run_id\":\"run-1\"}",
+                      "submittedFiles": "DIFFERS_FROM_CHECKED", "uncheckedFiles": [], "uncomparedFile": null },
+                    { "__typename": "VerificationEvidenceCheck", "reference": "check:run-3", "run": "{}",
+                      "submittedFiles": "PARTLY_CHECKED",
+                      "uncheckedFiles": ["artifact:b.txt", "artifact:c.txt"], "uncomparedFile": null },
+                    { "__typename": "VerificationEvidenceCheck", "reference": "check:run-2", "run": "{}",
+                      "submittedFiles": "NOT_COMPARED", "uncheckedFiles": [],
+                      "uncomparedFile": { "reference": "artifact:a.css", "reason": "missing" } },
                     { "__typename": "VerificationEvidenceCollaboration", "reference": "board:p1", "content": "thread", "sha256": "cd" },
                     { "__typename": "VerificationEvidenceUnreadable", "reference": "missing.bin", "code": "READ_ERROR",
                       "detail": "deleted", "cap": null, "atLeast": null },
@@ -7190,7 +7198,7 @@ let test_wave3_live_wire_codecs () =
   in
   Alcotest.(check bool) "verif evidence available" true vev.available;
   Alcotest.(check (option string)) "verif evidence producer" (Some "alpha") vev.producer;
-  Alcotest.(check int) "8 evidence items" 8 (List.length vev.items);
+  Alcotest.(check int) "11 evidence items" 11 (List.length vev.items);
   (* A text too large for the record is [VerificationEvidenceStoredBody]: the
      decoder keeps its reference, size and digest. An unreadable artifact keeps
      the word the server names the reason by, and an item with no parseable
@@ -7206,6 +7214,15 @@ let test_wave3_live_wire_codecs () =
      ; Wire_work.Verif_ev_binary
          { reference = "shot.png"; bytes = 9; sha256 = "ab"; format = "png"
          ; body = Some "/tmp/shot.png" }
+     ; Wire_work.Verif_ev_check
+         { reference = "check:run-1"; run = {|{"run_id":"run-1"}|}
+         ; files = "a file the run saw was left out or changed since" }
+     ; Wire_work.Verif_ev_check
+         { reference = "check:run-3"; run = "{}"
+         ; files = "the run saw these files, but not artifact:b.txt, artifact:c.txt" }
+     ; Wire_work.Verif_ev_check
+         { reference = "check:run-2"; run = "{}"
+         ; files = "not compared with these files: artifact:a.css: missing" }
      ; Wire_work.Verif_ev_collab
          { reference = "board:p1"; content = "thread"; sha256 = "cd" }
      ; Wire_work.Verif_ev_unreadable { reference = Some "missing.bin"; code = "read_error"; detail = Some "deleted" }

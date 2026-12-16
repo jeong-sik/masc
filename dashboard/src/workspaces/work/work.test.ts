@@ -5091,7 +5091,25 @@ describe('workspaces/work', () => {
               authorityActor: 'admin',
               access: {
                 __typename: 'VerificationEvidenceAvailable',
-                items: [{ __typename: 'VerificationEvidenceNote', content: 'Verified locally' }],
+                items: [
+                  { __typename: 'VerificationEvidenceNote', content: 'Verified locally' },
+                  {
+                    __typename: 'VerificationEvidenceCheck',
+                    reference: 'check:cr-1',
+                    run: '{"run_id":"cr-1","outcome":{"kind":"judged"}}',
+                    submittedFiles: 'NOT_COMPARED',
+                    uncheckedFiles: [],
+                    uncomparedFile: { reference: 'artifact:page/index.html', reason: 'evidence_missing' },
+                  },
+                  {
+                    __typename: 'VerificationEvidenceCheck',
+                    reference: 'check:cr-2',
+                    run: '{"run_id":"cr-2"}',
+                    submittedFiles: 'PARTLY_CHECKED',
+                    uncheckedFiles: ['artifact:page/notes.txt'],
+                    uncomparedFile: null,
+                  },
+                ],
               },
             },
           },
@@ -5212,7 +5230,33 @@ describe('workspaces/work', () => {
     const evidenceBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '증거 조회')!
     evidenceBtn.click()
     await flushUi(8)
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ kind: 'verification_evidence' }))
+    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'verification_evidence',
+      data: expect.objectContaining({
+        evidence: {
+          access: 'available',
+          items: [
+            { kind: 'note', content: 'Verified locally' },
+            {
+              kind: 'check',
+              reference: 'check:cr-1',
+              submitted_files: {
+                state: 'not_compared',
+                reference: 'artifact:page/index.html',
+                reason: 'evidence_missing',
+              },
+              run: { run_id: 'cr-1', outcome: { kind: 'judged' } },
+            },
+            {
+              kind: 'check',
+              reference: 'check:cr-2',
+              submitted_files: { state: 'partly_checked', unchecked: ['artifact:page/notes.txt'] },
+              run: { run_id: 'cr-2' },
+            },
+          ],
+        },
+      }),
+    }))
 
     const approveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '검증 승인')!
     approveBtn.click()

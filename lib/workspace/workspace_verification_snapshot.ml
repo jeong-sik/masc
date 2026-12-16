@@ -40,6 +40,13 @@ type binary_format =
   | Bmp_flac
   | Bmp_mp4
   | Bmp_zip
+  | Bmp_avif
+  | Bmp_ico
+  | Bmp_woff
+  | Bmp_woff2
+  | Bmp_ttf
+  | Bmp_otf
+  | Bmp_webm
   | Bmp_raw of string
 
 let binary_format_to_string = function
@@ -55,6 +62,13 @@ let binary_format_to_string = function
   | Bmp_flac -> "flac"
   | Bmp_mp4 -> "mp4"
   | Bmp_zip -> "zip"
+  | Bmp_avif -> "avif"
+  | Bmp_ico -> "ico"
+  | Bmp_woff -> "woff"
+  | Bmp_woff2 -> "woff2"
+  | Bmp_ttf -> "ttf"
+  | Bmp_otf -> "otf"
+  | Bmp_webm -> "webm"
   | Bmp_raw word -> word
 
 let binary_format_of_string = function
@@ -70,6 +84,13 @@ let binary_format_of_string = function
   | "flac" -> Some Bmp_flac
   | "mp4" -> Some Bmp_mp4
   | "zip" -> Some Bmp_zip
+  | "avif" -> Some Bmp_avif
+  | "ico" -> Some Bmp_ico
+  | "woff" -> Some Bmp_woff
+  | "woff2" -> Some Bmp_woff2
+  | "ttf" -> Some Bmp_ttf
+  | "otf" -> Some Bmp_otf
+  | "webm" -> Some Bmp_webm
   | _ -> None
 
 let binary_format_of_word word =
@@ -77,8 +98,27 @@ let binary_format_of_word word =
   | Some format -> format
   | None -> Bmp_raw word
 
+(* Whether the files a check run saw are submitted as it saw them. masc packs
+   the captured copies of those files as the check packed them and compares the
+   two content addresses. [Partly_checked] names the submitted files the run
+   did not see; they change nothing for the ones it saw. [Not_compared] names a
+   file the submission holds no bytes for: the address is unknown, which is not
+   a difference. *)
+type checked_files =
+  | Same_as_checked
+  | Partly_checked of { unchecked : string list }
+  | Differs_from_checked
+  | Not_compared of { reference : string; reason : string }
+
 type submitted_evidence_item =
   | Evidence_collaboration of { reference : string; content : string; sha256 : string }
+  | Evidence_check of
+      { reference : string
+      ; run : (string * Yojson.Safe.t) list
+      (* The members of one JSON object: the check run's record as it stood at
+         submission. *)
+      ; files : checked_files
+      }
   | Evidence_note of string
   | Evidence_artifact of
       { reference : string
@@ -212,6 +252,19 @@ let collaboration_reference reference =
      | Some _ as value -> value
      | None -> parse Task_source)
 
+(* A check run is not a collaboration source: what its evidence says is about
+   the files of the same submission, so only a Task submission takes one. *)
+let check_reference_prefix = "check:"
+let check_reference_of_run_id run_id = check_reference_prefix ^ run_id
+let check_reference_form = check_reference_of_run_id "<run-id>"
+
+let check_reference reference =
+  if String.starts_with ~prefix:check_reference_prefix reference then
+    let start = String.length check_reference_prefix in
+    let run_id = String.sub reference start (String.length reference - start) in
+    if run_id <> "" && String.trim run_id = run_id then Some run_id else None
+  else None
+
 (* A summary names a captured collaboration source by its reference, the
    handle the judge and Keepers open it with. The capture's digest guards the
    durable record and is verified when that record is parsed. A summary
@@ -222,10 +275,45 @@ let collaboration_metadata ~reference ~content =
   `Assoc ["kind", `String "collaboration"; "reference", `String reference;
     "bytes", `Int (String.length content); "content_omitted", `Bool true]
 
+let checked_files_word = function
+  | Same_as_checked -> "same_as_checked"
+  | Partly_checked _ -> "partly_checked"
+  | Differs_from_checked -> "differs_from_checked"
+  | Not_compared _ -> "not_compared"
+
+let checked_files_to_yojson files =
+  let state = "state", `String (checked_files_word files) in
+  match files with
+  | Same_as_checked | Differs_from_checked -> `Assoc [ state ]
+  | Partly_checked { unchecked } ->
+    `Assoc [ state; "unchecked", Json_util.json_string_list unchecked ]
+  | Not_compared { reference; reason } ->
+    `Assoc [ state; "reference", `String reference; "reason", `String reason ]
+
+let checked_files_of_yojson = function
+  | `Assoc fields ->
+    (match List.sort (fun (left, _) (right, _) -> String.compare left right) fields with
+     | [ "state", `String "same_as_checked" ] -> Ok Same_as_checked
+     | [ "state", `String "partly_checked"; "unchecked", `List (_ :: _) ] ->
+       Json_util.require_field_string_list ~surface:"submitted check evidence" "unchecked" fields
+       |> Result.map (fun unchecked -> Partly_checked { unchecked })
+     | [ "state", `String "differs_from_checked" ] -> Ok Differs_from_checked
+     | [ "reason", `String reason; "reference", `String reference
+       ; "state", `String "not_compared" ] ->
+       Ok (Not_compared { reference; reason })
+     | _ -> Error "submitted check evidence has an invalid file comparison")
+  | _ -> Error "submitted check evidence file comparison must be an object"
+
 let submitted_evidence_item_fields = function
   | Evidence_collaboration {reference; content; sha256} ->
     ["kind", `String "collaboration"; "reference", `String reference;
       "content", `String content; "sha256", `String sha256]
+  | Evidence_check { reference; run; files } ->
+    [ "kind", `String "check"
+    ; "reference", `String reference
+    ; "run", `Assoc run
+    ; "submitted_files", checked_files_to_yojson files
+    ]
   | Evidence_note note ->
     [ "kind", `String "note"; "content", `String note ]
   | Evidence_artifact { reference; content; bytes } ->
@@ -326,6 +414,21 @@ let submitted_evidence_access_to_yojson = function
       ]
 ;;
 
+let checked_files_note = function
+  | Same_as_checked ->
+    "masc packed this submission's artifact: files as the check packed its own \
+     and got the same content address: the run saw exactly these files"
+  | Partly_checked _ ->
+    "every file the run saw is submitted as it was, so the outcome is about \
+     those files. The run did not see the files listed under unchecked, and its \
+     outcome says nothing of them"
+  | Differs_from_checked ->
+    "a file the run saw was left out of this submission or changed since, so \
+     the run's outcome is not about the files as submitted"
+  | Not_compared _ ->
+    "every file the run saw is named in this submission, but it holds no bytes \
+     for the one named here, so masc does not know whether they are the same"
+
 (* Judge-transport projection. An inline artifact travels with its content; a
    stored body travels as its size and content address. No text is ever sent
    as a prefix: a prefix ships bytes the judgement cannot read in full, and one
@@ -335,6 +438,12 @@ let submitted_evidence_access_to_yojson = function
 let submitted_evidence_item_transport_to_yojson = function
   | Evidence_collaboration {reference; content; _} ->
     collaboration_metadata ~reference ~content
+  | Evidence_check { files; _ } as item ->
+    (* The record is small and its point is the comparison, so both travel
+       here; no tool opens them. *)
+    `Assoc
+      (submitted_evidence_item_fields item
+       @ [ "submitted_files_note", `String (checked_files_note files) ])
   | Evidence_note note ->
     `Assoc [ "kind", `String "note"; "content", `String note ]
   | Evidence_artifact { reference; content; bytes } ->
@@ -423,10 +532,12 @@ let submitted_evidence_item_withheld_to_yojson = function
   | (Evidence_note _ | Evidence_invalid_reference | Evidence_artifact_unreadable _
     | Evidence_artifact_body _
     | Evidence_artifact_binary _
+    | Evidence_check _
     | Evidence_collaboration _) as item ->
-    (* Only an inline artifact can be withheld for the aggregate budget; the
-       rest carry no content on the wire. A stored body and a binary item are
-       already payload-free -- their bytes live outside the request. *)
+    (* Only an inline artifact can be withheld for the aggregate budget. A
+       stored body, a binary item and a collaboration source are already
+       payload-free -- their bytes live outside the request -- and a note and a
+       check run's record always travel. *)
     submitted_evidence_item_transport_to_yojson item
 ;;
 
@@ -460,6 +571,7 @@ let carried_artifact_indices items =
              | Evidence_invalid_reference
              | Evidence_artifact_unreadable _
              | Evidence_artifact_binary _
+             | Evidence_check _
              | Evidence_collaboration _ ) ) -> None)
   in
   let sorted =
@@ -496,6 +608,7 @@ let submitted_evidence_items_transport_to_yojson items =
       | Evidence_invalid_reference
       | Evidence_artifact_unreadable _
       | Evidence_artifact_binary _
+      | Evidence_check _
       | Evidence_collaboration _ -> submitted_evidence_item_transport_to_yojson item)
     items
 ;;
@@ -518,6 +631,12 @@ let submitted_evidence_access_transport_to_yojson = function
 let submitted_evidence_item_metadata_to_yojson = function
   | Evidence_collaboration {reference; content; _} ->
     collaboration_metadata ~reference ~content
+  | Evidence_check { reference; run = _; files } ->
+    `Assoc
+      [ "kind", `String "check"
+      ; "reference", `String reference
+      ; "submitted_files", checked_files_to_yojson files
+      ]
   | Evidence_note note ->
     `Assoc [ "kind", `String "note"; "bytes", `Int (String.length note) ]
   | Evidence_artifact { reference; bytes; _ } ->
@@ -608,6 +727,31 @@ let submitted_evidence_item_of_yojson = function
          | `Assoc _ -> Ok (Evidence_collaboration {reference; content; sha256})
          | _ -> Error "submitted collaboration content must be an object"
          | exception Yojson.Json_error detail -> Error detail)
+     | Some (`String "check") ->
+       let* () =
+         Json_util.reject_unknown_fields
+           ~surface:"submitted check evidence"
+           ~allowed:[ "kind"; "reference"; "run"; "submitted_files" ]
+           fields
+       in
+       let* reference = string_field "reference" in
+       let* () =
+         match check_reference reference with
+         | Some _ -> Ok ()
+         | None -> Error "invalid check reference"
+       in
+       let* run =
+         match List.assoc_opt "run" fields with
+         | Some (`Assoc run) -> Ok run
+         | Some _ -> Error "submitted check evidence run must be an object"
+         | None -> Error "submitted check evidence is missing its run"
+       in
+       let* files =
+         match List.assoc_opt "submitted_files" fields with
+         | Some json -> checked_files_of_yojson json
+         | None -> Error "submitted check evidence is missing its file comparison"
+       in
+       Ok (Evidence_check { reference; run; files })
      | Some (`String "note") ->
        let open Result.Syntax in
        let* () =
@@ -837,6 +981,16 @@ let submitted_evidence_identity_line (item : Yojson.Safe.t) =
   match submitted_evidence_item_of_yojson item with
   | Error detail -> Error detail
   | Ok (Evidence_collaboration {reference; _}) -> Ok reference
+  | Ok (Evidence_check { reference; run = _; files }) ->
+    let compared =
+      match files with
+      | Same_as_checked | Differs_from_checked -> checked_files_word files
+      | Partly_checked { unchecked } ->
+        Printf.sprintf "%s: not %s" (checked_files_word files) (String.concat ", " unchecked)
+      | Not_compared { reference; reason } ->
+        Printf.sprintf "%s: %s: %s" (checked_files_word files) reference reason
+    in
+    Ok (Printf.sprintf "%s (%s)" reference compared)
   | Ok (Evidence_note note) -> Ok (note_reference_prefix ^ note)
   | Ok (Evidence_artifact { reference; _ }) -> Ok reference
   | Ok (Evidence_artifact_body { reference; blob }) ->

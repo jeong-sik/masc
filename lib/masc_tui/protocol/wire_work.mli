@@ -892,6 +892,13 @@ type verification_evidence_item =
       format : string;
       body : string option;
     }
+  | Verif_ev_check of {
+      reference : string;
+      run : string;  (** The run's record at submission, JSON text. *)
+      files : string;
+          (** Whether the submission's files are the ones the run saw, in
+              words. *)
+    }
   | Verif_ev_collab of {
       reference : string;
       content : string;

@@ -13,7 +13,11 @@
    unreadable artifact is [VerificationEvidenceUnreadable] with a [code];
    [cap] and [at_least] are set for [Code_too_large] and [detail] for
    [Code_read_error] and [Code_storage_failed]. An item whose reference did not
-   parse is [VerificationEvidenceInvalidReference], which has no reference. *)
+   parse is [VerificationEvidenceInvalidReference], which has no reference.
+
+   [VerificationEvidenceCheck.run] is a JSON object as text. [unchecked_files]
+   names files for [Files_partly_checked], and [uncompared_file] is set for
+   [Files_not_compared]. *)
 
 type authority_kind = [
   | Authority_system_llm_agent <json name="SYSTEM_LLM_AGENT">
@@ -30,6 +34,13 @@ type unreadable_code = [
   | Code_read_error <json name="READ_ERROR">
   | Code_too_large <json name="TOO_LARGE">
   | Code_storage_failed <json name="STORAGE_FAILED">
+] <ocaml repr="classic">
+
+type submitted_files_state = [
+  | Files_same_as_checked <json name="SAME_AS_CHECKED">
+  | Files_partly_checked <json name="PARTLY_CHECKED">
+  | Files_differ_from_checked <json name="DIFFERS_FROM_CHECKED">
+  | Files_not_compared <json name="NOT_COMPARED">
 ] <ocaml repr="classic">
 
 type evidence_note = { content : string }
@@ -54,6 +65,19 @@ type evidence_binary = {
   body : string nullable;
 }
 
+type uncompared_file = {
+  reference : string;
+  reason : string;
+}
+
+type evidence_check = {
+  reference : string;
+  run : string;
+  submitted_files <json name="submittedFiles"> : submitted_files_state;
+  unchecked_files <json name="uncheckedFiles"> : string list;
+  uncompared_file <json name="uncomparedFile"> : uncompared_file nullable;
+}
+
 type evidence_collaboration = {
   reference : string;
   content : string;
@@ -75,6 +99,7 @@ type evidence_item = [
   | VerificationEvidenceArtifact <json name="VerificationEvidenceArtifact"> of evidence_artifact
   | VerificationEvidenceStoredBody <json name="VerificationEvidenceStoredBody"> of evidence_stored_body
   | VerificationEvidenceBinary <json name="VerificationEvidenceBinary"> of evidence_binary
+  | VerificationEvidenceCheck <json name="VerificationEvidenceCheck"> of evidence_check
   | VerificationEvidenceCollaboration <json name="VerificationEvidenceCollaboration"> of evidence_collaboration
   | VerificationEvidenceUnreadable <json name="VerificationEvidenceUnreadable"> of evidence_unreadable
   | VerificationEvidenceInvalidReference <json name="VerificationEvidenceInvalidReference"> of evidence_invalid_reference

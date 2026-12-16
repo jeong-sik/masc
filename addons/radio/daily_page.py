@@ -237,12 +237,15 @@ class Book:
         cards, rows = [], []
         for row in reviews:
             submitted = self.when(row["submitted_at"], "%m.%d %H:%M:%S")
-            result = results.get(row["decision"], "검수 대기" if row["awaiting"] else "판정 없음")
+            # Cancellations have no timestamp. A closed day's only reliable
+            # fact is whether a verdict had been recorded by midnight.
+            pending = row["awaiting"] and self.edition.at < self.edition.end
+            result = results.get(row["decision"], "검수 대기" if pending else "판정 없음")
             reviewed = self.when(row["reviewed_at"], "%m.%d %H:%M:%S")
             by = self.credit(row["author"])
             editor = self.credit(row["reviewer"])
             elapsed = ""
-            if reviewed or row["awaiting"]:
+            if reviewed or pending:
                 elapsed = max(0, round((row["reviewed_at"] or self.edition.at) - row["submitted_at"], 1))
             body = paragraph("제출", submitted) + paragraph("판정", reviewed) + paragraph("편집 의견", row["feedback"])
             timing = " · " + duration(elapsed) if elapsed != "" else ""

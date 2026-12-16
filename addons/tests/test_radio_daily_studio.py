@@ -439,8 +439,13 @@ class DailyTests(NewsDeskCase):
                       VALUES('late', 'main', 'host-a', 'show', '{}', 1, 'in_review')""")
         db.execute("""INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
                       VALUES('late', 1, '{}', ?)""", (day.end - 31,))
+        self.clock.advance(day.end - self.clock() - 20)
+        await self.refresh()
+        self.assertEqual(self.csv("reviews")[1][4], "검수 대기")
         self.clock.advance(day.end - self.clock() + 1)
         await self.refresh()
+        self.assertEqual(self.csv("reviews")[1][4], "판정 없음")
+        self.assertEqual(self.csv("reviews")[1][-1], "")
         db.execute("""UPDATE radio_script_versions SET reviewer='desk', decision='revise',
                       feedback='발언 출처를 확인해 주세요', reviewed_at=? WHERE script_id='late'""", (day.end - 4,))
         await self.refresh()

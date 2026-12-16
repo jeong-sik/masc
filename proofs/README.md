@@ -994,8 +994,10 @@ can name the same walk in two patches. The reader uses the extracted
 that group. Add-ons and Fusions can still connect patches. The current
 grammar requires a record reference to enter a walk. The actual
 `Patchbay_producer.envelope` for `Keeper_turn_closed` carries no references.
-The three walk outputs carry no record reference in this grammar.
-Revisit the filter and payload rules when an answer reference ships.
+A walk's answer carries one `walk_result` reference; its blocked and failed
+ends carry none. The model gives the three ends one port, so it counts each
+of them as carrying the reference. A cycle that only a blocked or failed end
+would close is then also reported, and none through an answer is missed.
 
 [ReturnPath.following_iff](patch_walk/Composition.v) connects that
 selection to the first jack, filters through relays, wake mode, receiver

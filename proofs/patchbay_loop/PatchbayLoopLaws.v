@@ -220,16 +220,18 @@ Definition follows (w : work) (h : heard) (same_action : bool) : bool :=
       end
   end.
 
-(** Both deliberate and walk inputs require a record reference.
-    A turn end and the present three walk outputs carry none. *)
+(** Both deliberate and walk inputs require a record reference. A turn end
+    carries none. A walk's answer carries one and its other two ends carry
+    none: [hears] reads the three as one, so a walk's end counts as carrying
+    it, and a cycle through a walk's answer stays in sight. *)
 Definition asks (w : work) (s : started) : bool :=
   match s with
   | S_Nothing => false
   | S_Turn | S_Action | S_Refresh => true
   | S_Deliberation | S_Walk =>
       match w with
-      | W_Turn | W_Walk => false
-      | W_Action | W_Refresh | W_Deliberation => true
+      | W_Turn => false
+      | W_Action | W_Refresh | W_Deliberation | W_Walk => true
       end
   end.
 
@@ -314,15 +316,14 @@ Theorem walk_hearing_iff owner port filter :
 Proof. destruct owner, port, filter; simpl; intuition congruence. Qed.
 
 Theorem walk_input_iff work wake :
-  asks work (starts IP_Walk_run wake) = true <->
-    work = W_Action \/ work = W_Refresh \/ work = W_Deliberation.
+  asks work (starts IP_Walk_run wake) = true <-> work <> W_Turn.
 Proof. destruct work; simpl; intuition congruence. Qed.
 
 Theorem walk_end_iff owner port filter same next wake exclude actor :
   continues W_Walk (hears owner port filter) same (starts next wake) exclude actor = true <->
   (owner = OK_Walk /\ port = OP_Walk_end /\
      (filter = FL_None \/ filter = FL_Walk_result_ref)) /\
-    (starts next wake = S_Turn \/ starts next wake = S_Action \/ starts next wake = S_Refresh).
+    starts next wake <> S_Nothing.
 Proof.
   rewrite <- walk_hearing_iff.
   unfold continues. destruct (hears owner port filter), (starts next wake); simpl; intuition congruence.
@@ -333,6 +334,7 @@ Theorem a_turn_end_asks_no_fusion :
   asks W_Action S_Deliberation = true /\
   asks W_Refresh S_Deliberation = true /\
   asks W_Deliberation S_Deliberation = true /\
+  asks W_Walk S_Deliberation = true /\
   (forall w, asks w S_Nothing = false) /\
   (forall w, asks w S_Turn = true) /\
   (forall w, asks w S_Action = true) /\

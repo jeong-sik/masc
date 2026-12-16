@@ -392,7 +392,7 @@ val walk_end_cables :
 
 val step_walk_end :
   patch_id:string ->
-  cable_id:string ->
+  cable_ids:string list ->
   patches:Patchbay_toml.patch_doc list ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
@@ -409,11 +409,14 @@ val step_walk_end :
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   dispatched_effect list
-(** Routes an event a walk made through the one cable [cable_id] of the
-    patch [patch_id], as {!step_trigger} routes any other event through
-    every cable: the cable's filter, its gate, its delivery, and on through
-    the Gates and Switches it reaches in that patch. The patch is chosen
-    among the enabled patches {!step_trigger} would route through with
-    [Patch_walk_laws.Fanout.on_patch]. Nothing when no such patch has that
-    id, the patch has no cable [cable_id], the cable does not leave the jack
-    the event rings, or the event is not a walk's. *)
+(** Routes an event a walk made through the cables [cable_ids] of the patch
+    [patch_id], as {!step_trigger} routes any other event through every
+    cable: each cable's filter, its gate, its delivery, and on through the
+    Gates and Switches it reaches in that patch. It is one step, so wakes of
+    one Keeper by several of the cables merge as {!step_trigger} merges them;
+    a step per cable would leave the row with the wake of the cable that came
+    first. The patch is chosen among the enabled patches {!step_trigger}
+    would route through with [Patch_walk_laws.Fanout.on_patch]. A cable the
+    patch does not have, or that does not leave the jack the event rings,
+    sends nothing. Nothing at all when no such patch has the id or the event
+    is not a walk's. *)

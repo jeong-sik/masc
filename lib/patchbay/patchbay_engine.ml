@@ -452,11 +452,11 @@ let walk_end_cables ~(patch : Patchbay_toml.patch_doc)
         patch.cables
 
 (* Which cables a routing step starts from. Every event but a walk's end
-   reaches every cable of every enabled patch. A walk's end reaches one cable
-   of its own patch, one recipient at a time. *)
+   reaches every cable of every enabled patch. A walk's end reaches the cables
+   of its own patch that still wait for it, in one step. *)
 type reach =
   | Every_cable
-  | One_walk_cable of { patch_id : string; cable_id : string }
+  | Walk_cables of { patch_id : string; cable_ids : string list }
 
 let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(operator_patch_only = fun (_ : string) -> false)
@@ -1183,7 +1183,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | Every_cable, None ->
         (enabled_patches, fun (patch : Patchbay_toml.patch_doc) -> patch.cables)
     | Every_cable, Some (_ : Patchbay_first_class.slug) -> ([], fun _ -> [])
-    | One_walk_cable { patch_id; cable_id }, Some (_ : Patchbay_first_class.slug)
+    | Walk_cables { patch_id; cable_ids }, Some (_ : Patchbay_first_class.slug)
       ->
         ( Patch_walk_laws.Fanout.on_patch String.equal
             (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
@@ -1191,9 +1191,9 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
           fun (patch : Patchbay_toml.patch_doc) ->
             List.filter
               (fun (cable : Patchbay_signal.cable) ->
-                String.equal cable.id cable_id)
+                List.exists (String.equal cable.id) cable_ids)
               patch.cables )
-    | One_walk_cable { patch_id = _; cable_id = _ }, None -> ([], fun _ -> [])
+    | Walk_cables { patch_id = _; cable_ids = _ }, None -> ([], fun _ -> [])
   in
   List.concat_map
     (fun (patch : Patchbay_toml.patch_doc) ->
@@ -1209,5 +1209,5 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
 
 let step_trigger = route ~reach:Every_cable
 
-let step_walk_end ~patch_id ~cable_id =
-  route ~reach:(One_walk_cable { patch_id; cable_id })
+let step_walk_end ~patch_id ~cable_ids =
+  route ~reach:(Walk_cables { patch_id; cable_ids })

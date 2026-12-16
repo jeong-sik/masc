@@ -1,3 +1,4 @@
+module A = Patch_walk_answer_store
 module R = Patch_walk_receipt_record
 module E = Patch_walk_store_error
 module I = Patch_walk_incarnation
@@ -217,35 +218,27 @@ let mark_emitted ~masc_dir ~key ~now =
         Io.disagrees ~receipt_id "a receipt that is not settled was let emit")
 
 let read_pointed_answer ~masc_dir ~receipt_id ~digest =
-  match Patch_walk_key.hex_of_receipt_id receipt_id with
+  match K.hex_of_receipt_id receipt_id with
   | None ->
-      Error
-        (Patch_walk_store_error.Bad_input
-           (Printf.sprintf "not a walk receipt id: %S" receipt_id))
+    Error (E.Bad_input (Printf.sprintf "not a walk receipt id: %S" receipt_id))
   | Some hex -> (
-      match read_hex ~masc_dir hex with
-      | Error _ as failed -> failed
-      | Ok None -> Ok None
-      | Ok (Some (receipt : R.t)) -> (
-          match Patch_walk_answer_store.answer_ref ~key:receipt.key ~digest with
-          | Error detail -> Error (Patch_walk_store_error.Bad_input detail)
-          | Ok answer_ref -> (
-              match Patch_walk_answer_store.read ~masc_dir answer_ref with
-              | Ok answer -> Ok (Some answer)
-              | Error (Patch_walk_store_error.Answer_missing { path = _ }) ->
-                  Ok None
-              | Error
-                  ( Patch_walk_store_error.Bad_input _
-                  | Patch_walk_store_error.Io _
-                  | Patch_walk_store_error.Corrupt _
-                  | Patch_walk_store_error.Identity_mismatch _
-                  | Patch_walk_store_error.Digest_mismatch _
-                  | Patch_walk_store_error.Answer_conflict _
-                  | Patch_walk_store_error.Answer_off_claim _
-                  | Patch_walk_store_error.Receipt_missing _
-                  | Patch_walk_store_error.Step_refused _
-                  | Patch_walk_store_error.Not_settled _
-                  | Patch_walk_store_error.Unknown_recipient _
-                  | Patch_walk_store_error.Recipient_not_pending _
-                  | Patch_walk_store_error.Law_disagrees _ ) as failed ->
-                  failed)))
+    let* receipt = read_hex ~masc_dir hex in
+    let settled_answer (r : R.t) =
+      match r.stage with
+      | R.Claimed _ -> None
+      | R.Settled { settlement; _ } | R.Emitted { settlement; _ } ->
+        R.answer_of settlement.result
+    in
+    match Option.bind receipt settled_answer with
+    | Some answer when String.equal answer.A.digest digest -> (
+      match A.read ~masc_dir answer with
+      | Ok answer -> Ok (Some answer)
+      | Error (E.Answer_missing { path = _ }) -> Ok None
+      | Error
+          ( E.Bad_input _ | E.Io _ | E.Corrupt _ | E.Identity_mismatch _
+          | E.Digest_mismatch _ | E.Answer_conflict _ | E.Answer_off_claim _
+          | E.Receipt_missing _ | E.Step_refused _ | E.Not_settled _
+          | E.Unknown_recipient _ | E.Recipient_not_pending _
+          | E.Law_disagrees _ ) as failed ->
+        failed)
+    | Some _ | None -> Ok None)

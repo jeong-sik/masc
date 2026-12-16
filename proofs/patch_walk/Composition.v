@@ -65,17 +65,15 @@ Definition following owner bucket :=
   flat_map targets (W.Fanout.on_patch eqb patch owner bucket).
 
 Definition accepts w n :=
-  let start := L.starts (inlet w) (wake w) in
   Forall passing (first w :: filters w) /\
-  (start = L.S_Turn \/ start = L.S_Action \/ start = L.S_Refresh) /\
+  L.starts (inlet w) (wake w) <> L.S_Nothing /\
   In n (receivers w) /\ allowed w n = true /\
   enough w (L.Recipients.eligible (allowed w) (continues w) (receivers w)) = true.
 
 Lemma continues_iff w n :
   continues w n = true <->
   Forall passing (first w :: filters w) /\
-  let start := L.starts (inlet w) (wake w) in
-  start = L.S_Turn \/ start = L.S_Action \/ start = L.S_Refresh.
+  L.starts (inlet w) (wake w) <> L.S_Nothing.
 Proof.
   unfold continues. rewrite filters_exact.
   assert (Clean : forall gs, Forall passing gs <-> forallb passes gs = true).
@@ -98,7 +96,7 @@ Proof.
     unfold accepts. tauto.
   - destruct Evidence as [Member [Scope A]]. unfold accepts in A.
     split; [now apply (W.Fanout.on_patch_iff _ exact)|].
-    unfold targets. rewrite L.Recipients.targets_iff, continues_iff. cbn zeta in *. tauto.
+    unfold targets. rewrite L.Recipients.targets_iff, continues_iff. tauto.
 Qed.
 
 (** On a fully checked declaration set each way has a first

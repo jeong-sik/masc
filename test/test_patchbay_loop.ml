@@ -780,6 +780,8 @@ let test_walk_scope_and_return () =
     check "other patch with the same name" false
       [patch "p" [start; call]; patch "q" [wake ending]];
     check "carry waits for a turn" false [patch "p" [start; call; wake ~wake:FC.Wake_carry ending]];
+    check "a filter on the walk's answer" true
+      [patch "p" [start; call; wake ~filter:(S.Filter_has_ref FC.Walk_result_ref) ending]];
     check "the walk did not forward the add-on reference" false
       [patch "p" [start; call; wake ~filter:(S.Filter_has_ref FC.Addon_output_ref) ending]])
     ["answered"; "blocked"; "failed"];
@@ -802,6 +804,14 @@ let test_walk_scope_and_return () =
   in
   check "switch accepts the failure" true [switch S.Filter_any];
   check "switch expects an absent reference" false [switch (S.Filter_has_ref FC.Task_ref)];
+  let into_fusion = wire "judge" "walk:inspect.out.answered" "fusion:f.in.deliberate" in
+  check "the answer starts a Fusion that wakes the Keeper" true
+    [patch "p" [start; call; into_fusion;
+       wire "judged" "fusion:f.out.settled" "keeper:a.in.inbox"]];
+  check "the answer starts another walk that wakes the Keeper" true
+    [patch "p" [start; call;
+       wire "next" "walk:inspect.out.answered" "walk:review.in.run";
+       wire "reviewed" "walk:review.out.answered" "keeper:a.in.inbox"]];
   let second = wire "second" "addon:ops/y.out.action_completed:go" "walk:inspect.in.run" in
   check "two separately triggered walks with the same name" false
     [patch "p" [start; call]; patch "q" [second; wake "answered"]];

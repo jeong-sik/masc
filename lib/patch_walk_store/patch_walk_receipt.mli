@@ -107,10 +107,11 @@ val read_hex :
 
 (** The answer a [walk_result] pointer names: [receipt_id] is the walk
     receipt's id ({!Patch_walk_key.receipt_id}) and [digest] the digest of
-    the answer file. The receipt gives the key, and the file is read as
-    {!Patch_walk_answer_store.read} reads it. [None] when no receipt has the
-    id, or its key holds no answer file of that digest. An id that is no
-    receipt id, or a digest that is no answer digest, is [Bad_input]. *)
+    the answer file. The file is read as {!Patch_walk_answer_store.read}
+    reads it. [None] when no receipt has the id, when the receipt is not
+    settled with the answer of that digest, whatever other files its key
+    holds, or when that answer's file is gone. An id that is no receipt id is
+    [Bad_input]. *)
 val read_pointed_answer :
   masc_dir:string ->
   receipt_id:string ->

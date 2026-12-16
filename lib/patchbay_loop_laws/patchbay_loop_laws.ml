@@ -324,14 +324,14 @@ let asks w = function
    | W_Action -> true
    | W_Refresh -> true
    | W_Deliberation -> true
-   | W_Walk -> false)
+   | W_Walk -> true)
 | S_Walk ->
   (match w with
    | W_Turn -> false
    | W_Action -> true
    | W_Refresh -> true
    | W_Deliberation -> true
-   | W_Walk -> false)
+   | W_Walk -> true)
 
 (** val leaves_out : heard -> bool -> bool -> bool **)
 

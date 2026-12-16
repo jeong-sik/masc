@@ -497,8 +497,8 @@ let goal_phase_words = function
 let webhook_evidence_tool =
   Tool_schemas_misc.misc_tool_name Tool_schemas_misc.Misc_lane_evidence
 
-let keeper_note ~event_id ~source ~(fact : Patchbay_signal.trigger_fact) ~refs
-    ~subject ~actor =
+let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
+    ~actor =
   let by = match actor with Some actor -> " by " ^ actor | None -> "" in
   let task change =
     Work_changed { work = named_task ~refs ~subject; change = change ^ by }
@@ -575,17 +575,21 @@ let keeper_note ~event_id ~source ~(fact : Patchbay_signal.trigger_fact) ~refs
         (Printf.sprintf "A deliberation about %s ended without an answer"
            (named_work ~refs ~subject))
   | Patchbay_signal.Walk_ended ending -> (
-      let walk = Patchbay_first_class.module_addr_to_string source in
+      let work = named_work ~refs ~subject in
       match ending with
-      | Patchbay_signal.Walk_answered -> seen (walk ^ " answered")
+      | Patchbay_signal.Walk_answered ->
+          seen (Printf.sprintf "A walk about %s answered" work)
       | Patchbay_signal.Walk_blocked reason ->
           seen
-            (Printf.sprintf "%s did not answer: its reviewer blocked the draft (%s)"
-               walk
+            (Printf.sprintf
+               "A walk about %s ended without an answer: its reviewer blocked \
+                the draft (%s)"
+               work
                (Patch_walk_names.block_reason_name reason))
       | Patchbay_signal.Walk_failed failure ->
           seen
-            (Printf.sprintf "%s did not answer: it failed (%s)" walk
+            (Printf.sprintf "A walk about %s ended without an answer: it failed (%s)"
+               work
                (Patch_walk_names.failure_name failure)))
 
 (* What happened, in one sentence. *)
@@ -603,8 +607,7 @@ let keeper_note_sentence note =
   | Event_seen _ -> note_sentence note ^ " Check whether there is work for you."
 
 let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
-  keeper_note ~event_id:envelope.event_id ~source:envelope.source
-    ~fact:envelope.fact
+  keeper_note ~event_id:envelope.event_id ~fact:envelope.fact
     ~refs:envelope.refs ~subject:envelope.subject_key ~actor:envelope.actor
 
 (* ------------------------------------------------------------------------- *)

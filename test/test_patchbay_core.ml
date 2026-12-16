@@ -4455,8 +4455,10 @@ let test_a_walks_end_leaves_only_by_its_own_patch () =
           "[[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
            to = \"keeper:%s.in.inbox\"\n\
            [[cables]]\nid = \"block\"\nfrom = \"walk:imp-guest.out.blocked\"\n\
-           to = \"keeper:%s.in.inbox\"\n"
-          keeper keeper)
+           to = \"keeper:%s.in.inbox\"\n\
+           [[cables]]\nid = \"later\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:%s.in.inbox\"\nwake = \"carry\"\n"
+          keeper keeper keeper)
   in
   let first = patch "first" "ana" and second = patch "second" "bo" in
   let answered =
@@ -4469,8 +4471,10 @@ let test_a_walks_end_leaves_only_by_its_own_patch () =
   let woken effects =
     List.map
       (function
-        | Patchbay_engine.Wake_keeper { keeper_name; patch_id; cable_id; _ } ->
-            Printf.sprintf "%s by %s/%s" keeper_name patch_id cable_id
+        | Patchbay_engine.Wake_keeper { keeper_name; patch_id; cable_id; wake; _ }
+          ->
+            Printf.sprintf "%s by %s/%s, %s" keeper_name patch_id cable_id
+              (Patchbay_first_class.wake_mode_to_string wake)
         | _ -> "another effect")
       effects
   in
@@ -4483,24 +4487,29 @@ let test_a_walks_end_leaves_only_by_its_own_patch () =
     (woken
        (Patchbay_engine.step_trigger ~patches:[ first; second ] ~rosters:[]
           ~owner_of_subject:owner ~eval_gate:opens answered));
-  let through ~patch_id ~cable_id =
+  let through ~patch_id ~cable_ids =
     woken
-      (Patchbay_engine.step_walk_end ~patch_id ~cable_id
+      (Patchbay_engine.step_walk_end ~patch_id ~cable_ids
          ~patches:[ first; second ] ~rosters:[] ~owner_of_subject:owner
          ~eval_gate:opens answered)
   in
   Alcotest.(check (list string))
     "the first patch's answer reaches its own Keeper"
-    [ "ana by first/answer" ]
-    (through ~patch_id:"first" ~cable_id:"answer");
+    [ "ana by first/answer, now" ]
+    (through ~patch_id:"first" ~cable_ids:[ "answer" ]);
+  Alcotest.(check (list string))
+    "two cables into one Keeper give one wake, the most urgent"
+    [ "ana by first/answer, now" ]
+    (through ~patch_id:"first" ~cable_ids:[ "later"; "answer" ]);
   Alcotest.(check (list string))
     "an answer does not leave by the cable of a block" []
-    (through ~patch_id:"first" ~cable_id:"block");
+    (through ~patch_id:"first" ~cable_ids:[ "block" ]);
   Alcotest.(check (list string))
     "a patch that is not there sends nothing" []
-    (through ~patch_id:"third" ~cable_id:"answer");
+    (through ~patch_id:"third" ~cable_ids:[ "answer" ]);
   Alcotest.(check (list string))
-    "the cables of the first patch an answer may leave by" [ "answer" ]
+    "the cables of the first patch an answer may leave by"
+    [ "answer"; "later" ]
     (Patchbay_engine.walk_end_cables ~patch:first answered);
   Alcotest.(check (list string))
     "an ordinary event leaves by no walk's cable" []

@@ -929,10 +929,10 @@ let test_walk_jacks () =
           Alcotest.failf "expected walk address '%s' to be rejected, got %s"
             raw (FC.module_addr_to_string a))
     [ "walk:"; "walk:BadUpper"; "walk:bad--hyphen"; "walk:a/b" ];
-  (* Each walk end parses, prints back, passes once declared, and carries no
-     ref until the walk answer store adds one. *)
+  (* Each walk end parses, prints back and passes once declared. Only the
+     answer carries a ref. *)
   List.iter
-    (fun raw ->
+    (fun (raw, refs) ->
       let j = out_exn raw in
       Alcotest.(check string) ("out roundtrip " ^ raw) raw (FC.out_jack_to_string j);
       (match FC.validate_out_jack ~walks j with
@@ -941,14 +941,14 @@ let test_walk_jacks () =
           Alcotest.failf "declared walk out jack %s: %s" raw
             (jack_errors_to_string errs));
       Alcotest.(check (list string))
-        ("walk end carries no ref yet: " ^ raw)
-        []
+        ("the refs of " ^ raw)
+        refs
         (List.map FC.payload_ref_kind_to_string
            (FC.produced_ref_kinds j.FC.port)))
     [
-      "walk:imp-guest.out.answered";
-      "walk:imp-guest.out.blocked";
-      "walk:imp-guest.out.failed";
+      ("walk:imp-guest.out.answered", [ "walk_result" ]);
+      ("walk:imp-guest.out.blocked", []);
+      ("walk:imp-guest.out.failed", []);
     ];
   let run = in_exn "walk:imp-guest.in.run" in
   Alcotest.(check string)

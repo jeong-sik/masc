@@ -745,31 +745,24 @@ let test_every_fact_reads_as_work () =
          Some "ana", "Board post post-1 was upvoted by ana." ^ look)
       ; (S.Walk_ended S.Walk_answered, "task-1",
          [ (FC.Walk_result_ref, "patch-walk:1") ], None,
-         "walk:imp-guest answered." ^ look)
+         "A walk about task-1 answered." ^ look)
       ; (S.Walk_ended (S.Walk_blocked Patch_walk_laws.Secret), "task-1", [],
          None,
-         "walk:imp-guest did not answer: its reviewer blocked the draft \
-          (secret)." ^ look)
+         "A walk about task-1 ended without an answer: its reviewer blocked \
+          the draft (secret)." ^ look)
       ; (S.Walk_ended (S.Walk_failed Patch_walk_laws.Walk_error), "task-1", [],
-         None, "walk:imp-guest did not answer: it failed (walk_error)." ^ look)
+         None,
+         "A walk about task-1 ended without an answer: it failed (walk_error)."
+         ^ look)
       ]
   in
   let event_id i = Printf.sprintf "ev-%d" i in
-  let guest_walk =
-    match FC.validate_slug "imp-guest" with
-    | Ok slug -> FC.Mod_walk slug
-    | Error reason -> Alcotest.fail reason
-  in
   List.iteri
     (fun i (fact, subject_key, refs, actor, _) ->
       let envelope : S.trigger_envelope =
         {
           event_id = event_id i;
-          source =
-            (* A walk's end is the only fact whose sentence names its source. *)
-            (match fact with
-            | S.Walk_ended _ -> guest_walk
-            | _ -> FC.Mod_tasks);
+          source = FC.Mod_tasks;
           subject_key;
           fact;
           refs =

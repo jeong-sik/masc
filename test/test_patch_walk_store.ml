@@ -248,10 +248,19 @@ let test_a_pointer_reads_the_stored_answer () =
         ~digest:answer.digest;
       absent "an answer of another digest" ~receipt_id:(K.receipt_id k)
         ~digest:(String.make 64 '0');
+      let written_only = key ~event:"evt-3" () in
+      ignore (claim ~masc_dir written_only);
+      let draft = write_answer ~masc_dir written_only in
+      absent "an answer whose receipt is not settled"
+        ~receipt_id:(K.receipt_id written_only) ~digest:draft.digest;
+      ignore
+        (ok "settle as blocked"
+           (settle ~masc_dir written_only
+              (R.Blocked Patch_walk_laws.Secret) []));
+      absent "an answer its receipt was blocked over"
+        ~receipt_id:(K.receipt_id written_only) ~digest:draft.digest;
       expect_error "an id that is no receipt's" "bad_input"
-        (pointed ~receipt_id:"run-1" ~digest:answer.digest);
-      expect_error "a digest that is no digest" "bad_input"
-        (pointed ~receipt_id:(K.receipt_id k) ~digest:"abc"))
+        (pointed ~receipt_id:"run-1" ~digest:answer.digest))
 
 let () =
   Alcotest.run "patch_walk_store"

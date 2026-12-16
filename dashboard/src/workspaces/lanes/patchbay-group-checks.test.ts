@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { h } from '../../lib/html'
+import { ok } from '../../lib/result'
+import { GROUP_CHECKS_TEXT, PatchbayGroupChecks, type PatchbayGroupChecksProps } from './patchbay-group-checks'
+import type { PatchbayCheckRun, PatchbayGroupCheck } from './patchbay-model'
+
+const NOW = 1_700_000_600
+
+const READY: PatchbayGroupCheck = {
+  name: 'page',
+  runner: 'web-checker',
+  harnessSha256: 'a'.repeat(64),
+  timeoutSec: 600,
+  argv: ['sh', 'harness/check.sh'],
+  steps: ['render', 'text-overlap'],
+}
+
+const AS_SHIPPED: PatchbayGroupCheck = { ...READY, name: 'links', runner: null, harnessSha256: null, timeoutSec: null }
+
+function run(id: string, status: PatchbayCheckRun['status']): PatchbayCheckRun {
+  return {
+    id,
+    check: 'page',
+    keeper: 'keeper-a',
+    task: 'task-7',
+    runner: 'web-checker',
+    artifacts: ['index.html'],
+    startedAt: NOW - 180,
+    timeoutSec: 600,
+    status,
+  }
+}
+
+describe('PatchbayGroupChecks', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    cleanup()
+    container.remove()
+  })
+
+  async function mount(props: Partial<PatchbayGroupChecksProps> = {}) {
+    const full: PatchbayGroupChecksProps = {
+      groupTitle: 'Page desk',
+      checks: [READY],
+      runs: { kind: 'listing', runs: [], unreadableRows: 0 },
+      nowSec: NOW,
+      cancel: null,
+      ...props,
+    }
+    let show: (ui: ReturnType<typeof h>) => void = () => {}
+    await act(async () => {
+      show = render(h(PatchbayGroupChecks, full), { container }).rerender
+    })
+    return async (next: Partial<PatchbayGroupChecksProps>) => {
+      await act(async () => {
+        show(h(PatchbayGroupChecks, { ...full, ...next }))
+      })
+    }
+  }
+
+  /** A line's fields, each as the reader sees it, in order. */
+  const text = (testId: string) => {
+    const line = container.querySelector(`[data-testid="${testId}"]`)
+    if (line === null) return undefined
+    return Array.from(line.children, (field) => (field.textContent ?? '').replace(/\s+/g, ' ').trim()).join(' ')
+  }
+
+  it('says which fields a definition leaves out, since a start of it is refused until they are set', async () => {
+    await mount({ checks: [READY, AS_SHIPPED] })
+    expect(container.querySelector('[data-testid="pb-group-check-page"]')?.getAttribute('data-unset')).toBe('false')
+    expect(text('pb-group-check-page')).toBe('page 상자 web-checker 하네스 aaaaaaaaaaaa 한도 10분 단계 render, text-overlap')
+    expect(container.querySelector('[data-testid="pb-group-check-links"]')?.getAttribute('data-unset')).toBe('true')
+    expect(text('pb-group-check-links')).toBe(
+      `links ${GROUP_CHECKS_TEXT.runnerUnset} ${GROUP_CHECKS_TEXT.harnessUnset} ${GROUP_CHECKS_TEXT.timeoutUnset} `
+      + `단계 render, text-overlap ${GROUP_CHECKS_TEXT.unsetNote}`,
+    )
+  })
+
+  it('shows when a running run started, who asked a run to stop, and which endings are no verdict', async () => {
+    await mount({
+      runs: {
+        kind: 'listing',
+        unreadableRows: 2,
+        runs: [
+          run('live', { kind: 'running', stopRequestedBy: null }),
+          run('stopping', { kind: 'running', stopRequestedBy: 'KEEPER' }),
+          run('failed', { kind: 'ended', endedAt: NOW - 60, ending: 'FAILED', failedSteps: ['render'], sentence: 's' }),
+          run('cut', { kind: 'ended', endedAt: NOW - 30, ending: 'INTERRUPTED', failedSteps: [], sentence: 's' }),
+        ],
+      },
+    })
+    expect(text('pb-group-check-run-live')).toBe('page keeper-a · task-7 도는 중 · 3분 전 시작')
+    expect(text('pb-group-check-run-stopping')).toBe('page keeper-a · task-7 멈추는 중 · Keeper 요청')
+    expect(text('pb-group-check-run-failed')).toBe('page keeper-a · task-7 실패 · render 1분 전')
+    expect(text('pb-group-check-run-cut')).toBe('page keeper-a · task-7 판정 아님 · 끝이 기록되지 않음 30초 전')
+    expect(container.querySelector('[data-testid="pb-group-check-runs-unreadable"]')?.textContent?.trim())
+      .toBe('검사 기록 2줄을 읽지 못했습니다. 그 줄의 실행은 목록에 없습니다.')
+    expect(container.querySelector('button')).toBeNull()
+  })
+
+  it('lets the operator stop a running run and keeps the request on screen until the server shows it', async () => {
+    const cancel = vi.fn(async (_runId: string) => ok('stop_requested' as const))
+    const live = run('live', { kind: 'running', stopRequestedBy: null })
+    const show = await mount({ cancel, runs: { kind: 'listing', unreadableRows: 0, runs: [live] } })
+    const stop = container.querySelector<HTMLButtonElement>('[data-testid="pb-group-check-run-stop-live"]')
+    expect(stop).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(stop!)
+    })
+    expect(cancel).toHaveBeenCalledWith('live')
+    expect(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')).toBeNull()
+    expect(text('pb-group-check-run-live')).toContain(GROUP_CHECKS_TEXT.stopSent)
+
+    await show({ cancel, runs: { kind: 'listing', unreadableRows: 0, runs: [{ ...live, status: { kind: 'running', stopRequestedBy: 'OPERATOR' } }] } })
+    expect(text('pb-group-check-run-live')).toBe('page keeper-a · task-7 멈추는 중 · 운영자 요청')
+  })
+
+  it('says when the run had already ended, and offers the stop again while the card still shows it running', async () => {
+    const cancel = vi.fn(async (_runId: string) => ok('already_ended' as const))
+    await mount({ cancel, runs: { kind: 'listing', unreadableRows: 0, runs: [run('live', { kind: 'running', stopRequestedBy: null })] } })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')!)
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(GROUP_CHECKS_TEXT.alreadyEnded)
+    expect(container.querySelector('[data-testid="pb-group-check-run-stop-live"]')).not.toBeNull()
+  })
+
+  it('says the server reads no runs instead of listing none', async () => {
+    await mount({ runs: { kind: 'unavailable', reason: 'check_runs_unavailable: this server has no check run service' } })
+    expect(container.textContent).toContain(GROUP_CHECKS_TEXT.unavailable)
+    expect(container.textContent).not.toContain(GROUP_CHECKS_TEXT.noRuns)
+  })
+})

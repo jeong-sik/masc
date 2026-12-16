@@ -219,6 +219,7 @@ import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchb
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView } from './patchbay-stage-view'
+import { PatchbayGroupChecks } from './patchbay-group-checks'
 import { memberQualification, qualificationNote, qualificationRank } from './patchbay-group-qualification'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import './patchbay.css'
@@ -4410,6 +4411,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
           label: m.name,
         }))
     const memberMoves = takesMembers && joins.length + leaves.length > 0 ? [...joins, ...leaves] : null
+    // A group the server read shows its checks once it defines one or a run of it is on record. Stopping a
+    // run is the operator's, on a stored group, like moving its members.
+    const checkRuns = group.checkRuns
+    const showsChecks = checkRuns !== null
+      && (group.checks.length > 0 || (checkRuns.kind === 'listing' && checkRuns.runs.length > 0))
+    const stopsRuns = props.isAdmin
+      && !viewing
+      && activePreset === null
+      && !inWalkthrough
+      && liveGroups.some((g) => g.id === group.id)
+      ? transport.cancelCheckRun ?? null
+      : null
     summaryModules.set(key, {
       kicker: '그룹',
       title: titleText,
@@ -4538,6 +4551,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
               inboundTo="group"
               inbound=${inboundCables(key)}
               onClose=${() => setOpenKeeperKey(null)}
+            />
+          `}
+
+          ${showsChecks && checkRuns !== null && html`
+            <${PatchbayGroupChecks}
+              groupTitle=${titleText}
+              checks=${group.checks}
+              runs=${checkRuns}
+              nowSec=${nowSec}
+              cancel=${stopsRuns}
             />
           `}
 

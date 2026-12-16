@@ -57,6 +57,7 @@ type t =
   ; blobs : Tool_blob_store.t
   ; live : (string, live) Hashtbl.t
   ; live_mutex : Stdlib.Mutex.t
+  ; sweeping : bool Atomic.t
   }
 
 let create ?ssh_bin ~base_path ~record ~blobs () =
@@ -66,6 +67,7 @@ let create ?ssh_bin ~base_path ~record ~blobs () =
   ; blobs
   ; live = Hashtbl.create 8
   ; live_mutex = Stdlib.Mutex.create ()
+  ; sweeping = Atomic.make false
   }
 ;;
 
@@ -275,21 +277,33 @@ let sweep_one t (run : Record.run) =
     Log.Keeper.error "check_run_sweep_unrecorded: run %s: %s" run.run_id detail
 ;;
 
-let sweep t =
-  match Record.unreadable_rows t.record with
-  | 0 ->
+let sweep_pending t =
+  match Record.replay_reached_end t.record, Record.unreadable_rows t.record with
+  | false, _ ->
+    Log.Keeper.error
+      "check_run_sweep_skipped: startup could not read %s to the end; inspect the file before retrying"
+      Record.storage_filename
+  | true, 0 ->
     List.iter
       (fun (run : Record.run) ->
          match run.status with
          | Ended { cleanup = Awaiting_sweep; _ } -> sweep_one t run
          | Ended { cleanup = Removed | Nothing_made | Left _; _ } | Running -> ())
       (Record.runs t.record)
-  | rows ->
+  | true, rows ->
     (* One of them may be the completion of a run that reads as interrupted.
        A row written now would be the later one and hide it. *)
     Log.Keeper.error
       "check_run_sweep_skipped: %d rows of %s do not read, so no interrupted run is settled; stop the server and run deployment_preflight_helper cut-run-registries"
       rows Record.storage_filename
+;;
+
+let sweep t =
+  if Atomic.compare_and_set t.sweeping false true
+  then
+    Fun.protect
+      ~finally:(fun () -> Atomic.set t.sweeping false)
+      (fun () -> sweep_pending t)
 ;;
 
 let installed : t option Atomic.t = Atomic.make None

@@ -364,6 +364,13 @@ let storage_filename = "keeper-check-runs.jsonl"
 let replay path = Store.replay path
 let cut_replay_log = Store.cut_replay_log
 
+let replay_reached_end t =
+  match Store.replay_status t with
+  | Not_replayed -> false
+  | Log_absent -> true
+  | Replayed { reached_end; _ } -> reached_end
+;;
+
 let unreadable_rows t =
   match Store.replay_status t with
   | Not_replayed | Log_absent -> 0

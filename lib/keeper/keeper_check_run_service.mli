@@ -96,9 +96,12 @@ val sweep : t -> unit
     not answer: the sweep asks each box once. Each removal is bounded
     by the run's [timeout_sec] and the box's dispatch overhead. A cancelled
     sweep leaves the runs it did not settle for the next server.
+    Calls that overlap an active sweep return immediately.
 
-    Nothing is removed or written while the record has rows that do not read
-    ({!Keeper_check_run_record.unreadable_rows}). *)
+    A sweep removes no folders and writes no rows when startup could not
+    verify the end of the record or a row did not read
+    ({!Keeper_check_run_record.replay_reached_end},
+    {!Keeper_check_run_record.unreadable_rows}). *)
 
 val boot : base_path:string -> (t, [ `Already_installed ]) result
 (** Read the workspace's record, make the server's service and install it

@@ -401,6 +401,19 @@ let test_the_sweep_removes_an_interrupted_runs_folder () =
     (run_status (Record.replay path) id)
 ;;
 
+let test_overlapping_sweeps_settle_once () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, box_root, ssh_bin = fixture () in
+  let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
+  ok_or_fail (Record.register (Record.replay path) ~run_id:(run_id id) ~started_at:1. registration);
+  let service = restarted ~base_path ~ssh_bin path in
+  Eio.Fiber.both (fun () -> Service.sweep service) (fun () -> Service.sweep service);
+  check int "one cleanup" 1 (List.length (requests base_path));
+  check int "registration and one completion" 2
+    (String.split_on_char '\n' (read_file path) |> List.filter (fun s -> s <> "") |> List.length)
+;;
+
 (* A second restart during the sweep: the removal it cut is not written as a
    folder left for good, and the next server removes the folder. *)
 let test_a_cancelled_sweep_leaves_the_run_to_the_next_server () =
@@ -447,6 +460,32 @@ let test_a_moved_box_is_not_swept () =
   check string "the record"
     "interrupted; left: check_run_box_moved: runner web-checker now names another account or root than when the run started"
     (run_status (Service.record service) id)
+;;
+
+(* The reader counts only newline-terminated rows. Even an otherwise valid
+   final completion can be invisible when its last newline was lost. *)
+let test_an_incomplete_replay_stops_the_sweep () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, box_root, ssh_bin = fixture () in
+  let path, id, registration = interrupted_run ~base_path ~box_root ~ssh_bin in
+  let record = Record.replay path in
+  ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at:1. registration);
+  ok_or_fail
+    (Record.complete record ~run_id:id (fun _ ->
+       { ended_at = 2.
+       ; outcome = Judged { verdict = Passed; status = Unix.WEXITED 0 }
+       ; cleanup = Removed
+       }));
+  let written = read_file path in
+  let prefix = String.sub written 0 (String.length written - 1) in
+  save path prefix;
+  let service = restarted ~base_path ~ssh_bin path in
+  check int "no complete row failed to decode" 0
+    (Record.unreadable_rows (Service.record service));
+  Service.sweep service;
+  check (list string) "the box is not contacted" [] (requests base_path);
+  check string "the tail stays untouched" prefix (read_file path)
 ;;
 
 (* A completion this build does not read may be a verdict. The sweep writes no
@@ -515,9 +554,13 @@ let () =
               test_a_refused_start_writes_nothing
           ; test_case "the sweep removes an interrupted run's folder" `Quick
               test_the_sweep_removes_an_interrupted_runs_folder
+          ; test_case "overlapping sweeps settle once" `Quick
+              test_overlapping_sweeps_settle_once
           ; test_case "a cancelled sweep leaves the run to the next server" `Quick
               test_a_cancelled_sweep_leaves_the_run_to_the_next_server
           ; test_case "a moved box is not swept" `Quick test_a_moved_box_is_not_swept
+          ; test_case "an incomplete replay stops the sweep" `Quick
+              test_an_incomplete_replay_stops_the_sweep
           ; test_case "an unreadable completion is not overwritten" `Quick
               test_an_unreadable_completion_is_not_overwritten
           ] )

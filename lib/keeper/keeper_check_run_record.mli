@@ -96,6 +96,10 @@ val replay : string -> t
     empty record; both are logged. The caller holds the workspace, as the
     server does with its base-path lease. *)
 
+val replay_reached_end : t -> bool
+(** False when startup could not verify the end of the file, including a
+    final line without a newline. Such a line is absent from the row count. *)
+
 val unreadable_rows : t -> int
 (** How many rows {!replay} could not read. When it is not 0, a run read back
     as {!Interrupted} may have a completion among them. *)

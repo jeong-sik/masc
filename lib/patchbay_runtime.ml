@@ -691,7 +691,7 @@ let operator_patch_only (owner : Runtime_account_access.engine_keeper_admission)
       false
 
 (* A Keeper is its declaration. A failed lookup for its name settles
-   absence only if the parent is still a directory. The declaration
+   absence only if the parent can still be searched. The declaration
    itself may be unreadable even though this Keeper has a durable queue. *)
 module Declaration = Patchbay_loop_laws.Declaration
 
@@ -704,8 +704,10 @@ let keeper_declaration ~(config : Workspace.config) keeper_name =
     Printf.sprintf "stat %s: %s" path (Unix.error_message code) in
   let parent_error () =
     let dir = Filename.dirname path in
-    match Unix.stat dir with
-    | stat -> if stat.Unix.st_kind = Unix.S_DIR then None else Some (detail dir Unix.ENOTDIR)
+    (* Looking up the directory itself only checks its own parent.
+       Resolve an entry inside it to verify search access as well. *)
+    match Unix.stat (Filename.concat dir ".") with
+    | (_ : Unix.stats) -> None
     | exception Unix.Unix_error (code, _, _) -> Some (detail dir code)
   in
   let file =

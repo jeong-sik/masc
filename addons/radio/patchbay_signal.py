@@ -82,6 +82,7 @@ def delivery_body(delivery_id: str, kind: str, *, context: dict | None, script_r
         # signed bytes unchanged and describe the fill only on the new reminder.
         if (reason in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
                        "calendar_review", "news_review", "news_unavailable")
+                or (kind == SignalKind.NEWSROOM_BRIEF and reason == "music_research")
                 or (kind == SignalKind.BREAK_REMINDER and reason == "station_fill")):
             payload["reason"] = reason
         if (kind == SignalKind.BREAK_REMINDER and reason == "station_fill"

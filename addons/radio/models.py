@@ -584,8 +584,11 @@ class ShowSlot:
     panelists: tuple[str, ...] = ()
     review_music_breaks: bool = False
     format: SlotFormat = SlotFormat.HOSTED
+    music_editor: str | None = None
 
     def __post_init__(self):
+        if self.format is SlotFormat.READING and self.music_editor:
+            raise ValueError("Reading programmes cannot assign a music editor")
         if self.format is SlotFormat.READING and (self.host or self.panelists or self.review_music_breaks):
             raise ValueError("A reading programme has no host, panelists or music-break review")
 
@@ -1175,7 +1178,7 @@ class StationConfig:
         allowed_show_keys = {
             "index", "start_hour", "end_hour", "title", "host", "credit",
             "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists", "review_music_breaks",
-            "format",
+            "format", "music_editor",
         }
         shows: list[ShowSlot] = []
         occupied: set[int] = set()
@@ -1237,6 +1240,7 @@ class StationConfig:
                 panelists=show_panels,
                 review_music_breaks=review_breaks,
                 format=slot_format,
+                music_editor=handle(entry["music_editor"]) if "music_editor" in entry else None,
             ))
         shows.sort(key=lambda s: s.start_hour)
         return tuple(shows)
@@ -1589,6 +1593,8 @@ class StationConfig:
 
         ch_tuple = tuple(channels)
         cls._validate_cross_channel_hosts(ch_tuple)
+        if any(s.music_editor and s.music_editor not in newsroom for ch in ch_tuple for s in ch.shows):
+            raise ValueError("Each music_editor must be a member of participants.newsroom")
         cfg = cls(
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
@@ -1620,6 +1626,10 @@ class StationConfig:
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
         snapshot = asdict(cfg)
+        for channel in snapshot["channels"]:
+            for slot in channel["shows"]:
+                if slot["music_editor"] is None:
+                    slot.pop("music_editor")
         if not buffer_returns:
             snapshot.pop("buffer_panel_after_song")
         if not panel_start:

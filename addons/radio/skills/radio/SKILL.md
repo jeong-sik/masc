@@ -252,6 +252,11 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 ### 선곡하기 전에 원문부터
 
+`reason="music_research"`인 `radio_newsroom_brief`를 받으면 알림의 `channel`과
+`slot_start`로 `radio_newsroom(action="brief")`를 엽니다. `music_editor`가 본인일 때만 맡습니다.
+제출 전에도 같은 배정과 판본인지 확인합니다. 기존 기획을 살리고, 준비한 자료가 다음
+질문을 어떻게 바꿨는지 짚어 보세요. 들어 보지 못한 부분은 남겨 두고, 자료를 예약하거나 방송하지 않습니다.
+
 제작 담당은 회차에 어울리는 질문을 고르고 `radio_newsroom(action="brief", channel=…, slot_start=…)`의
 `music_window.archive_month`를 봅니다. 방송일과 같은 달의 20년 전입니다. 다른 간격은 읽기와 저장 모두 `years_ago`를 지정합니다.
 허용된 WebSearch와 WebFetch 등으로 차트 발행처, Pitchfork나 IZM 등 음악지, 음반사 수록표를 직접 대조합니다.

@@ -74,3 +74,9 @@ Print Assumptions Composition.Terminal.closed_copy.
 Print Assumptions Composition.Terminal.return_control.
 Print Assumptions Composition.Terminal.prior_service_blocks_reissue.
 Print Assumptions Composition.Terminal.post_and_revision.
+Print Assumptions Composition.Cancellation.Retained.projection_step.
+Print Assumptions Composition.Cancellation.Retained.carries.
+Print Assumptions Composition.Cancellation.Retained.displaced.
+Print Assumptions Composition.Cancellation.Retained.skip_unrelated.
+Print Assumptions Composition.Cancellation.Retained.across_history.
+Print Assumptions Composition.Cancellation.Retained.shadowed.

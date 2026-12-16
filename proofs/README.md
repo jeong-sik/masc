@@ -95,7 +95,7 @@ the product.
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
-| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 73 |
+| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` scopes walk outputs by patch | 67 |
 
 ### Keeper fork
@@ -1270,6 +1270,27 @@ for this pair and separation by the two commitments. The
 `digest_collision_control` witness shows why the latter matters.
 The HTTP compact path checks those commitments without reconstructing
 the source from a digest.
+
+[Cancellation.Retained.across_history](queue_operation/Composition.v)
+follows an operator cancellation from the FIFO through any number of
+later projections, including a first projection into an empty queue
+history or a ledger with no full slot. The proof keeps the original
+request as ghost data.
+The compact lookup sees only the fields returned by `project`. Each
+displacement follows the actual `keep` rule. A later cancellation adds
+a new witness ahead of the old one. Automatic turn completions can
+leave the full slot without adding a witness.
+
+The earlier and later lookups use the same operation ID. No unrelated
+entry examined first can claim that ID. `Cancellation.Retained.shadowed`
+shows the conflict if a different operation takes priority in the FIFO.
+The model assumes the same Keeper, a validated finite source and
+faithful wire decoding. Given the
+two-commitment separation above, the request is already applied exactly
+when all its fields agree. Any other request for that ID conflicts.
+A matching full receipt can still require outbox publication. The proof
+classifies the retry without assuming that publication or its HTTP
+response succeeds.
 
 The HTTP and paused-work handlers check the issuer before replay. An
 external id can replay the same committed operation. For a new claim,

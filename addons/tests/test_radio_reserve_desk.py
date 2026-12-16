@@ -468,6 +468,42 @@ class Curation(DeskStation):
         self.assertNotIn("curation", await self.reserve_status())
         self.assertEqual(len(self.signals()), 1)
 
+    async def test_short_reserve_report_projects_only_the_callers_authorized_status(self):
+        args = await self.ask()
+        args["body"] = "제안 배경 " * 199 + "선곡 메모"
+        await self.panel_return(offer=args)
+        before = self.signals()
+        writes = self.store.db.total_changes
+        for who in ("host-a", "curator", "guest-c", "editor"):
+            full = await self.call(who, "radio_status", channel="main")
+            short = await self.call(who, "radio_status", channel="main", music_reserve_only=True)
+            channel = full["channel"]
+            self.assertEqual(short["now"], full["now"])
+            self.assertEqual(short["queue_revision"], full["queue_revision"])
+            self.assertNotIn("panel_thread", short["channel"])
+            self.assertNotIn("my_active_shift", short)
+            for field in ("id", "active_host", "next_break"):
+                self.assertEqual(short["channel"][field], channel[field])
+            self.assertEqual(short["channel"].get("music_reserve"), channel.get("music_reserve"))
+            self.assertEqual("music_reserve" in short["channel"], who != "guest-c")
+            reserve = short["channel"].get("music_reserve", {})
+            if who in ("host-a", "curator"):
+                self.assertEqual(reserve["curation"]["offer"]["note"], args["body"])
+            else:
+                self.assertNotIn("curation", reserve)
+        self.assertEqual(self.signals(), before)
+        self.assertEqual(self.store.db.total_changes, writes)
+        self.configure()
+        plain = await self.call("host-a", "radio_status", channel="main", music_reserve_only=True)
+        self.assertNotIn("curation", plain["channel"]["music_reserve"])
+
+    async def test_short_reserve_report_is_separate_from_other_reports(self):
+        for options in ({"discussion": True}, {"queue_offset": 0}, {"airplay_offset": 0},
+                        {"chart": "apple_music"}, {"airplay_at": self.now}):
+            await self.call("host-a", "radio_status", channel="main", music_reserve_only=True,
+                            rejected=True, **options)
+        await self.call("host-a", "radio_status", channel="main", music_reserve_only="true", rejected=True)
+
     async def test_panel_callout_still_has_the_floor_on_return(self):
         self.now = _kst_ts(14)
         self.air.wired_outputs.add("panel-host-b")

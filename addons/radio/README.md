@@ -1359,6 +1359,11 @@ and carries no consent. It can
 qualify for the reserve only after independent review, a complete airing,
 a new broadcast day and the applicable rotation interval.
 
+If a long conversation leaves the suggestion outside the tool preview, use
+`radio_status(channel="main", music_reserve_only=true)` without other report
+options. This short view includes the queue revision, time, channel ID, active
+presenter, next break and the same reserve information available to the caller.
+
 Changing or removing the desk may retire a notification. It does not erase
 who recommended a recording. Within the same show, presenter and broadcast
 day, until another track actually starts, every curator who proposed that

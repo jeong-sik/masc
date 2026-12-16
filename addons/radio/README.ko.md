@@ -1626,6 +1626,10 @@ bpm = 76
   패널 답변이 끝나고 진행자가 다음 순서를 정할 때는 `radio_status`에서 준비된 제안을
   볼 수 있습니다. 다음 패널 지명, 사연, 대기 원고와 방송 인계가 우선합니다.
   설정을 빼면 새 요청과 미전달 제안이 중단됩니다.
+- 긴 대담 기록 때문에 도구 결과가 미리보기로 표시되면
+  `radio_status(channel="main", music_reserve_only=true)`로 예비곡과 다음 진행 상태만
+  읽을 수 있습니다. 이때는 다른 조회 옵션을 생략하세요. 일반 조회에서 현재 역할이
+  확인할 수 있는 정보만 담습니다.
 - 편성 담당은 `reserve_needed`를 받으면 `radio_status`의 `channel.music_reserve.curation.edition`으로
   `radio_newsroom(action="offer_music", channel=..., edition=..., track_id=..., body=...)`에
   검색한 곡과 비공개 사유 한 줄을 보냅니다. 진행자는 `reserve_offer`를 받거나 패널 답변이 끝나면

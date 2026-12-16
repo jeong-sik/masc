@@ -1,0 +1,244 @@
+"""Tomorrow's production desk uses the running station's private Patchbay outbox."""
+from datetime import datetime
+import json
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_news_handoff import NewsDeskCase
+from air import AirEngine
+from models import LiveConfig, PlaybackMode
+from store import RadioStore
+from patchbay_signal import delivery_body
+from worker import pump_signals_once
+
+
+class DayPlanTests(NewsDeskCase):
+    def setUp(self):
+        super().setUp()
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed"}
+        self.midnight = self.cfg.station.broadcast_day(self.clock())[1]
+        self.plan = {"action": "day_plan", "channel": "main", "slot_start": self.midnight}
+
+    def assign(self, editor="news-cal", schedule=None):
+        text = (schedule or self.schedule).replace('id = "main"', f'id = "main"\nbrief_editor = "{editor}"')
+        self.station.write_text(text)
+        self.cfg.reload_strict()
+
+    def calls(self):
+        return self.store.db.execute(
+            "SELECT * FROM signals WHERE json_extract(payload_json,'$.reason')='day_plan' ORDER BY rowid"
+        ).fetchall()
+
+    async def get(self, actor="news-cal", **extra):
+        out = await self.call(actor, args={**self.plan, **extra})
+        self.assertFalse(out["isError"], out)
+        return out["structuredContent"]
+
+    async def file(self, start, *, withdraw=False):
+        address = {"channel": "main", "slot_start": start}
+        r = await self.call(args={"action": "brief", **address})
+        self.assertFalse(r["isError"], r)
+        args = ({"action": "withdraw_brief"} if withdraw else
+                {"action": "prepare", "body": "내일 한 번만 확인할 비공개 첫 질문"})
+        r = await self.call(args={**args, **address, "brief_revision": r["structuredContent"]["brief_revision"]})
+        self.assertFalse(r["isError"], r)
+
+    def two_shows(self):
+        return self.schedule.replace('[[channels]]\nid = "lounge"', '''[[channels.shows]]
+index = 1
+start_hour = 0
+end_hour = 2
+title = "Midnight show"
+host = "host-a"
+topic = "Tomorrow at midnight"
+[[channels]]
+id = "lounge"''')
+
+    async def test_one_notice_for_multiple_shows_reader_gets_current_needs(self):
+        self.assign(schedule=self.two_shows())
+        self.air.briefs.request_day_plans()
+        self.air.briefs.request_day_plans()
+        signal, = self.calls()
+        self.assertEqual(signal["binding"], "desk-news-cal")
+        result = await self.get()
+        self.assertEqual(result["date"], "2026-12-14")
+        self.assertEqual([r["slot_start"] for r in result["shows"]],
+                         [self.midnight, self.midnight + 18 * 3600])
+        self.assertEqual([r["status"] for r in result["shows"]], ["missing", "missing"])
+        self.assertEqual(result["shows"][0]["topic"], "Tomorrow at midnight")
+        await self.file(self.midnight)
+        self.assertEqual([r["status"] for r in (await self.get())["shows"]], ["prepared", "missing"])
+        with patch("worker.deliver", return_value=("accepted", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+            body = delivery_body("test", signal["kind"], context=send.call_args.kwargs["context"], script_ref=None)
+            self.assertEqual(json.loads(body)["payload"], {
+                "channel": "main", "kind": "radio_newsroom_brief", "reason": "day_plan",
+                "slot_start": self.midnight, "slot_end": self.midnight + 86400})
+            self.air.briefs.request_day_plans()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+        self.assertNotIn("내일 한 번만", str(await self.get()))
+        self.assertNotIn("brief_editor", str(self.air.public_on_air("main")))
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.next_queued("main"))
+
+    async def test_withdrawn_or_already_filed_does_not_request_replacement(self):
+        self.assign()
+        start = self.midnight + 18 * 3600
+        await self.file(start)
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        await self.file(start, withdraw=True)
+        self.assertEqual((await self.get())["shows"][0]["status"], "withdrawn")
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        self.assign(schedule=self.schedule.replace("Evening Talk", "Different show"))
+        self.assertEqual((await self.get())["shows"][0]["status"], "missing")
+        self.air.briefs.request_day_plans()
+        self.assertEqual(len(self.calls()), 1)
+
+    async def file_from_plan(self, row, actor="news-cal", **more):
+        address = {"channel": "main", "slot_start": row["slot_start"]}
+        r = await self.call(actor, args={"action": "brief", **address})
+        self.assertFalse(r["isError"], r)
+        return await self.call(actor, args={"action": "prepare", **address,
+                                            "brief_revision": r["structuredContent"]["brief_revision"],
+                                            "edition": row["edition"], "body": "내일 확인할 쟁점", **more})
+
+    async def test_editor_can_fill_each_gap_once_and_only_with_text(self):
+        self.assign(schedule=self.two_shows())
+        first, last = (await self.get())["shows"]
+        self.assertTrue((await self.file_from_plan(first, actor="news-ed"))["isError"])
+        self.assertTrue((await self.file_from_plan(first, edition=last["edition"]))["isError"])
+        self.assertTrue((await self.file_from_plan(first, story_after_songs=3))["isError"])
+        self.assertFalse((await self.file_from_plan(first))["isError"])
+        self.assertTrue((await self.file_from_plan(first, body="덮어쓰면 안 됨"))["isError"])
+        self.assertFalse((await self.file_from_plan(last))["isError"])
+        await self.file(first["slot_start"], withdraw=True)
+        self.assertTrue((await self.file_from_plan(first))["isError"])
+        completed = (await self.get())["shows"]
+        self.assertEqual([r["status"] for r in completed], ["withdrawn", "prepared"])
+        self.assertTrue(all("edition" not in row for row in completed))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM programme_briefs").fetchone()[0], 3)
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.next_queued("main"))
+
+    async def test_fresh_brief_revision_cannot_repurpose_an_old_plan(self):
+        self.assign()
+        original, = (await self.get())["shows"]
+        self.assign("news-ed")
+        self.assertTrue((await self.file_from_plan(original, actor="news-ed"))["isError"])
+        self.assign(schedule=self.schedule.replace("Evening Talk", "Different show"))
+        self.assertTrue((await self.file_from_plan(original))["isError"])
+        replacement, = (await self.get())["shows"]
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertTrue((await self.file_from_plan(replacement))["isError"])
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.clock.advance(self.midnight - self.clock())
+        self.assertTrue((await self.file_from_plan(replacement))["isError"])
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM programme_briefs").fetchone()[0], 0)
+
+    async def test_durable_receipt_and_two_channels_share_an_editor_without_crossing(self):
+        self.assign(schedule=self.schedule.replace('id = "lounge"', 'id = "lounge"\nbrief_editor = "news-cal"'))
+        self.air.briefs.request_day_plans()
+        self.assertEqual({json.loads(r["payload_json"])["channel"] for r in self.calls()}, {"main", "lounge"})
+        with patch("worker.deliver", side_effect=[("main-receipt", False), ("lounge-receipt", False)]) as send:
+            # The delivery pump serializes requests on a shared desk binding.
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 2)
+        reopened = RadioStore(self.root / "state")
+        self.addCleanup(reopened.close)
+        air = AirEngine(reopened, LiveConfig(self.root), self.voice, clock=self.clock)
+        self.addAsyncCleanup(air.shutdown)
+        air.wired_outputs = {"desk-news-cal"}
+        air.briefs.request_day_plans()
+        self.assertFalse(reopened.due_signals(self.clock()))
+        self.assertEqual(len(self.calls()), 2)
+        other, = (await self.get(channel="lounge"))["shows"]
+        self.assertEqual(other["host"], "host-b")
+        self.assertTrue((await self.file_from_plan(other))["isError"])
+
+    async def test_clock_rollback_does_not_reopen_started_day(self):
+        self.assign(schedule=self.two_shows())
+        self.air.briefs.request_day_plans()
+        original, = self.calls()
+        self.clock.now = self.midnight + 1
+        await self.air.tick()
+        self.assertEqual(self.store.get_shift("main", self.midnight)["status"], "on_air")
+        self.clock.advance(-2)
+        self.assertFalse(self.air.signal_current(original, json.loads(original["payload_json"]), self.clock()))
+        self.assertTrue((await self.call("news-cal", args=self.plan))["isError"])
+        self.air.briefs.request_day_plans()
+        self.assertEqual(len(self.calls()), 1)
+
+    async def test_submission_before_delivery_retires_the_notice(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        await self.file(self.midnight + 18 * 3600)
+        with patch("worker.deliver") as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_not_called()
+        self.assertEqual(self.calls()[0]["terminal_error"], "superseded")
+
+    async def test_requires_enabled_private_assignment_and_live_station(self):
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        with self.assertRaises(ValueError):
+            self.assign("host-a")
+        self.assign()
+        self.air.wired_outputs = {"cue", "desk-news-ed"}
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        self.air.wired_outputs.add("desk-news-cal")
+        self.store.set_mode(PlaybackMode.REHEARSAL)
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assign(schedule=self.schedule.replace('id = "main"', 'id = "main"\nenabled = false'))
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())
+        self.assign()
+        self.air.briefs.request_day_plans()
+        original, = self.calls()
+        payload = json.loads(original["payload_json"])
+        self.assertTrue(self.air.signal_current(original, payload, self.clock()))
+        self.assign("news-ed")
+        self.assertFalse(self.air.signal_current(original, payload, self.clock()))
+        self.air.briefs.request_day_plans()
+        self.assertEqual([r["binding"] for r in self.store.due_signals(self.clock())], ["desk-news-ed"])
+        for actor in ("news-cal", "guest-c", "host-a"):
+            self.assertTrue((await self.call(actor, args=self.plan))["isError"])
+        self.assertEqual((await self.get("news-ed"))["shows"][0]["status"], "missing")
+        for extra in ({"body": "never submit"}, {"slot_start": self.midnight + 1}, {"channel": "lounge"}):
+            self.assertTrue((await self.call("news-ed", args={**self.plan, **extra}))["isError"])
+
+    async def test_station_midnight_retires_yesterdays_assignment(self):
+        self.assign()
+        self.air.briefs.request_day_plans()
+        old, = self.calls()
+        self.clock.advance(self.midnight - self.clock())
+        self.assertFalse(self.air.signal_current(old, json.loads(old["payload_json"]), self.clock()))
+        self.assertTrue((await self.call("news-cal", args=self.plan))["isError"])
+        self.air.briefs.request_day_plans()
+        new, = self.store.due_signals(self.clock())
+        self.assertNotEqual(old["id"], new["id"])
+        self.assertEqual(json.loads(new["payload_json"])["slot_start"], self.midnight + 86400)
+
+    async def test_local_calendar_days_and_reading_only_shows(self):
+        self.assign(schedule=self.schedule.replace("Asia/Seoul", "America/New_York"))
+        tz = ZoneInfo("America/New_York")
+        for before, hours in [((2026, 3, 7), 23), ((2026, 10, 31), 25)]:
+            self.clock.now = datetime(*before, 19, tzinfo=tz).timestamp()
+            start = self.cfg.station.broadcast_day(self.clock())[1]
+            today = await self.get(slot_start=start)
+            self.assertEqual(today["slot_end"] - today["slot_start"], hours * 3600)
+            self.assertEqual(datetime.fromtimestamp(today["shows"][0]["slot_start"], tz).hour, 18)
+        self.assign(schedule=self.schedule.replace('host = "host-a"\npanelists = ["guest-c", "guest-d"]',
+                                                   'format = "reading"'))
+        self.air.briefs.request_day_plans()
+        self.assertFalse(self.calls())

@@ -544,6 +544,11 @@ TOOL_SPECS = {
         "radio_status.channel.music_reserve.curation, track_id from radio_search and body (one private line "
         "on why it fits). No booking or speech. Check recent airplay, automatic sources and min_seconds first. "
         "Newsroom members can read calendar with channel and month (YYYY-MM) for dated station material. "
+        "On a day_plan notice the assigned editor reads day_plan with channel and the notice's slot_start. "
+        "For a missing show read brief with its own slot_start. Pass that row's edition, the show's "
+        "brief_revision, channel, slot_start and body to prepare. This can only fill an empty slot. "
+        "Give a sourced angle, opening question and follow-ups. Recheck news on air day. Leave speech "
+        "and song choices live. Never refill withdrawn notes. "
         "For private working copy, assigned presenters and editors read brief with channel and slot_start "
         "(show.start in Unix seconds). Send the returned brief_revision with prepare and body or withdraw_brief. "
         "For music research, brief returns the local broadcast and archive months (saved years_ago or 20). "
@@ -3660,6 +3665,10 @@ async def prepare_handover(air: AirEngine, ffmpeg: str | None):
 
 async def station_break_loop(air, data_dir, revision):
     while True:
+        try:
+            air.briefs.request_day_plans()
+        except Exception as exc:
+            LOG.warning("Next day's production assignment unavailable (%s)", type(exc).__name__)
         try:
             air.briefs.request_music()
         except Exception as exc:

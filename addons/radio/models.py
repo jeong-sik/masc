@@ -640,6 +640,7 @@ class ChannelConfig:
     enabled: bool = True
     dynamic: bool = False
     shows: tuple[ShowSlot, ...] = ()
+    brief_editor: str | None = None
 
     def schedule_mode(self) -> str:
         if self.shows:
@@ -1327,7 +1328,7 @@ class StationConfig:
         new_channels = tuple(merged)
         self._validate_cross_channel_hosts(new_channels)
         updated = replace(self, channels=new_channels, revision="")
-        return replace(updated, revision=identity("station-config-v2", asdict(updated)))
+        return replace(updated, revision=identity("station-config-v2", updated._revision_fields()))
 
     def with_channel_slots(
         self,
@@ -1358,13 +1359,22 @@ class StationConfig:
         new_channels = tuple(updated_channels)
         self._validate_cross_channel_hosts(new_channels)
         updated = replace(self, channels=new_channels, revision="")
-        return replace(updated, revision=identity("station-config-v2", asdict(updated)))
+        return replace(updated, revision=identity("station-config-v2", updated._revision_fields()))
+
+    def _revision_fields(self):
+        # Preserve the existing identity of stations without a day desk,
+        # including the dynamic-channel and schedule overlay paths.
+        snapshot = asdict(self)
+        for channel in snapshot["channels"]:
+            if channel["brief_editor"] is None:
+                channel.pop("brief_editor")
+        return snapshot
 
     @classmethod
     def load(cls, path: Path | None) -> "StationConfig":
         if path is None:
             base = cls(allow_open_hosting=True)
-            return replace(base, revision=identity("station-config-v2", asdict(base)))
+            return replace(base, revision=identity("station-config-v2", base._revision_fields()))
         try:
             raw_bytes = read_private_file(path, max_bytes=MAX_CONFIG_BYTES, secret=False)
             raw = tomllib.loads(raw_bytes.decode("utf-8"))
@@ -1580,7 +1590,8 @@ class StationConfig:
             if not isinstance(ch_list, list) or not ch_list:
                 raise ValueError("[[channels]] must be a non-empty array")
             seen_ids: set[str] = set()
-            allowed_ch_keys = {"id", "name", "frequency", "description", "default_host", "enabled", "shows"}
+            allowed_ch_keys = {"id", "name", "frequency", "description", "default_host", "enabled", "shows",
+                               "brief_editor"}
             for i, entry in enumerate(ch_list):
                 if not isinstance(entry, dict):
                     raise ValueError(f"channels[{i}] must be a table")
@@ -1594,6 +1605,9 @@ class StationConfig:
                 if type(enabled) is not bool:
                     raise ValueError(f"channels[{i}].enabled must be a boolean")
                 shows = cls._parse_shows(entry.get("shows", []), ch_default_host)
+                brief_editor = handle(entry["brief_editor"]) if "brief_editor" in entry else None
+                if brief_editor and brief_editor not in newsroom:
+                    raise ValueError(f"channels[{i}].brief_editor must be a member of participants.newsroom")
                 channels.append(ChannelConfig(
                     id=cid,
                     name=plain(entry["name"], 80),
@@ -1602,6 +1616,7 @@ class StationConfig:
                     default_host=ch_default_host,
                     enabled=enabled,
                     shows=shows,
+                    brief_editor=brief_editor,
                 ))
         else:
             shows = cls._parse_shows(raw.get("shows", []), default_host)
@@ -1645,7 +1660,7 @@ class StationConfig:
             standby_hosts=standby_hosts, newsroom=newsroom, channels=ch_tuple,
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
-        snapshot = asdict(cfg)
+        snapshot = cfg._revision_fields()
         for channel in snapshot["channels"]:
             for slot in channel["shows"]:
                 if slot["music_editor"] is None:
@@ -1755,7 +1770,7 @@ class LiveConfig:
         else:
             # Fail-closed when an operator data-dir was explicitly configured without station.toml
             base = StationConfig(allow_open_hosting=False)
-            self._station = replace(base, revision=identity("station-config-v2", asdict(base)))
+            self._station = replace(base, revision=identity("station-config-v2", base._revision_fields()))
             self._file_error = "station.toml missing in configured data directory"
         self._spots: list[Spot] = load_spots(self.spots_path)
         self._record_mtimes()

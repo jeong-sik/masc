@@ -323,6 +323,20 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 ### 선곡하기 전에 원문부터
 
+`reason="day_plan"`인 `radio_newsroom_brief`를 받으면 알림의 `channel`과
+`slot_start`로 `radio_newsroom(action="day_plan")`을 엽니다. 내일 편성 전체에서
+`missing`인 회차를 이른 순으로 맡으세요. `prepared`와 `withdrawn`은 건드리지 않습니다.
+각 회차의 **자체 시작 시각**으로 `brief`를 열고 출연진과 주제, 청취자, 선곡 방향을 대조합니다.
+같은 소재를 돌려 쓰지 마세요. 확인한 원문과 날짜, 아직 모르는 점, 첫 질문과 답에 따라
+다르게 이어 갈 질문을 적습니다. 시사·문화 쟁점은 확인한 당사자별 입장을 구분하고
+방송 직전에 다시 확인할 내용을 남깁니다. 없는 입장이나 가상 사건을 덧붙이지 마세요.
+발언, 신청곡, 최종 선곡은 생방송에 맡깁니다.
+
+회차마다 `radio_newsroom(action="prepare")`에 그 행의 `edition`, `channel`,
+회차의 `slot_start`, 방금 읽은 `brief_revision`, 직접 쓴 `body`만 보냅니다.
+담당자가 바뀌거나 날짜가 지나면 멈춥니다. `stale_brief`가 오면 해당 날짜의 목록을
+다시 열어 남은 회차만 확인합니다. 저장한 회차와 남아 있는 회차를 나눠 보고하세요.
+
 `reason="music_research"`인 `radio_newsroom_brief`를 받으면 알림의 `channel`과
 `slot_start`로 `radio_newsroom(action="brief")`를 엽니다. `music_editor`가 본인일 때만 맡습니다.
 제출 전에도 같은 배정과 판본인지 확인합니다. 기존 기획을 살리고, 준비한 자료가 다음

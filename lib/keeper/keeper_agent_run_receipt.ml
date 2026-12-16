@@ -63,8 +63,9 @@ let degraded_retry_taken_up
   | Provider_attempt_observed -> hint
 ;;
 
-(* The driver calls this after writing the turn record. Retirement
-   failure leaves the evidence available for another committed turn. *)
+(* Called after the turn record attempt, before exiting the turn log
+   wrapper. An error can follow a successful rename. A later committed
+   turn retries only the notices still pending in the store. *)
 let retire_delivered ~keeper_name ~turn_result ~settled delivered =
   match (delivered : Keeper_run_tools_hook_accumulator.delivered_source_invalidations option) with
   | None | Some { invalidations = []; _ } -> ()

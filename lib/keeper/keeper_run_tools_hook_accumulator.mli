@@ -3,10 +3,10 @@
 
 type delivered_source_invalidations =
   { keepers_dir : string
-    (** Exact memory store directory captured when automatic recall delivered
-        [invalidations]. Turn-end settlement retires against this directory
-        even if a symlink or writer table changes during the turn. *)
-  ; invalidations : Keeper_memory_source_current.invalidation list
+    (** Directory supplied by the active writer during recall. Settlement
+        uses this directory even after a handover. Each receipt also
+        checks the canonical store path in case a link was retargeted. *)
+  ; invalidations : Keeper_memory_source_current.delivered_invalidation list
   }
 
 type hook_accumulator =
@@ -63,7 +63,7 @@ val clear_delivered_source_invalidations : hook_accumulator -> unit
 val set_delivered_source_invalidations :
   hook_accumulator ->
   keepers_dir:string ->
-  Keeper_memory_source_current.invalidation list ->
+  Keeper_memory_source_current.delivered_invalidation list ->
   unit
 (** Overwrite the delivered source-bound invalidations for the active runtime
     attempt alongside the exact [keepers_dir] from which they were read

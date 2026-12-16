@@ -491,6 +491,99 @@ Qed.
 End Serial.
 End Revision.
 
+(** A path, reason and clock reading can recur after a rebind. A
+    delivered notice is evidence only for the source-store snapshot
+    that provided it. No new on-disk identifier is needed. *)
+Module Retirement.
+Section Receipts.
+Context {Store Item : Type}.
+Record receipt := Issued { location : Store; revision : nat; notice : Item }.
+
+Definition capture store version (pending : list Item) :=
+  map (Issued store version) pending.
+
+Variable same : Store -> Store -> bool.
+Variable matches : Item -> Item -> bool.
+
+Definition acknowledged store current delivered item :=
+  existsb (fun r =>
+    same store (location r) && Nat.eqb current (revision r) &&
+    matches item (notice r)) delivered.
+
+Definition remaining store current delivered pending :=
+  filter (fun item => negb (acknowledged store current delivered item)) pending.
+
+Definition edit {Snapshot} store current delivered pending (previous : Snapshot)
+    (rebuild : nat -> list Item -> Snapshot) :=
+  let rest := remaining store current delivered pending in
+  let count := length pending - length rest in
+  match count with
+  | 0 => (Revision.Preserve previous, 0)
+  | S _ => (Revision.Replace (fun next => rebuild next rest), count)
+  end.
+
+Theorem acknowledged_iff store current delivered item :
+  acknowledged store current delivered item = true <->
+  exists r, In r delivered /\ same store (location r) = true /\
+            current = revision r /\ matches item (notice r) = true.
+Proof.
+  unfold acknowledged. rewrite existsb_exists.
+  split; intros [r [I E]]; exists r; split; auto;
+    rewrite !andb_true_iff, Nat.eqb_eq in *; tauto.
+Qed.
+
+Theorem captured_iff store current origin version shown item :
+  acknowledged store current (capture origin version shown) item = true <->
+  same store origin = true /\ current = version /\
+  exists old, In old shown /\ matches item old = true.
+Proof.
+  rewrite acknowledged_iff. unfold capture. split.
+  - intros [r [I H]]. apply in_map_iff in I. destruct I as [old [<- Seen]].
+    simpl in H. intuition eauto.
+  - intros [StoreOk [Version [old [I Match]]]].
+    exists (Issued origin version old). split; [apply in_map; auto|]. auto.
+Qed.
+
+Theorem kept_iff store current delivered pending item :
+  In item (remaining store current delivered pending) <->
+  In item pending /\ acknowledged store current delivered item = false.
+Proof. unfold remaining. rewrite filter_In, negb_true_iff. tauto. Qed.
+
+Theorem stale {Snapshot} store current origin version shown pending
+    (previous : Snapshot) rebuild :
+  same store origin = false \/ current <> version ->
+  edit store current (capture origin version shown) pending previous rebuild =
+    (Revision.Preserve previous, 0).
+Proof.
+  intro Different.
+  assert (Keep : remaining store current (capture origin version shown) pending = pending).
+  { unfold remaining. induction pending as [|item rest IH]; [reflexivity|].
+    cbn [filter]. destruct (acknowledged _ _ _ _) eqn:Ack.
+    - apply captured_iff in Ack. intuition congruence.
+    - simpl. now rewrite IH. }
+  unfold edit. rewrite Keep, Nat.sub_diag. reflexivity.
+Qed.
+
+Theorem delivered {Snapshot} store current pending (previous : Snapshot) rebuild :
+  same store store = true -> (forall item, matches item item = true) ->
+  pending <> [] ->
+  edit store current (capture store current pending) pending previous rebuild =
+    (Revision.Replace (fun next => rebuild next []), length pending).
+Proof.
+  intros Refl Matches Nonempty.
+  assert (Clear : remaining store current (capture store current pending) pending = []).
+  { destruct (remaining _ _ _ _) as [|item rest] eqn:Result; [reflexivity|].
+    assert (Seen : In item (remaining store current (capture store current pending) pending)).
+    { rewrite Result. left. reflexivity. }
+    apply kept_iff in Seen. destruct Seen as [I Absent].
+    assert (Ack : acknowledged store current (capture store current pending) item = true).
+    { apply captured_iff. split; auto. split; auto. eauto. }
+    congruence. }
+  unfold edit. rewrite Clear. destruct pending; [contradiction|reflexivity].
+Qed.
+End Receipts.
+End Retirement.
+
 (** A line of length zero is different from no line. A separator is
     charged exactly when both lists are nonempty. The extracted addition
     only runs on a branch where its sum fits a machine integer. *)

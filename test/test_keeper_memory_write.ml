@@ -4387,11 +4387,18 @@ let test_source_revision_boundary () =
   let removed = (expect (revalidate ())).invalidations in
   Alcotest.(check int) "last invalidation" 1 (List.length removed);
   let pending = read () in
+  let capture () = match expect (Source.read_for_recall ~keepers_dir ~keeper_id) with
+    | Some (_, delivered) -> delivered
+    | None -> Alcotest.fail "missing source revision"
+  in
   let other = List.map (fun (inv : Source.invalidation) -> { inv with invalidated_at = 99. }) removed in
-  Alcotest.(check int) "unrelated retirement is a no-op" 0 (expect (retire other));
-  refuses "retirement" (fun () -> retire removed);
+  Fs_compat.save_file path (Yojson.Safe.to_string (Source.to_json {pending with invalidations = other}));
+  let unrelated = capture () in
+  Fs_compat.save_file path (Yojson.Safe.to_string (Source.to_json pending));
+  Alcotest.(check int) "unrelated retirement is a no-op" 0 (expect (retire unrelated));
+  refuses "retirement" (fun () -> retire (capture ()));
   near_limit pending;
-  Alcotest.(check int) "last retirement" 1 (expect (retire removed));
+  Alcotest.(check int) "last retirement" 1 (expect (retire (capture ())));
   Alcotest.(check int) "no invalidations remain" 0 (List.length (read ()).invalidations);
   Alcotest.(check (list int)) "only the three final commits publish"
     [Int.max_int; Int.max_int; Int.max_int] !revisions
@@ -4626,11 +4633,11 @@ let test_source_recall_preserves_cancellation () =
             ~now:1700000100.0
             ()));
   let delivered =
-    match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
-    | Ok (Some snapshot) ->
+    match Source.read_for_recall ~keepers_dir ~keeper_id:meta.name with
+    | Ok (Some (snapshot, delivered)) ->
       Alcotest.(check int) "revalidation committed" 2 snapshot.revision;
       Alcotest.(check int) "one invalidation recorded" 1 (List.length snapshot.invalidations);
-      snapshot.invalidations
+      delivered
     | Ok None | Error _ -> Alcotest.fail "the revalidated snapshot was not visible"
   in
   let stop_second =
@@ -5041,6 +5048,74 @@ let test_source_invalidation_committed_turn_retirement () =
      Alcotest.(check string) "same source_path survives" source_path inv.source_path;
      Alcotest.(check bool) "newer reason survives" true (inv.reason = Source.Source_unavailable)
    | _ -> Alcotest.fail "expected newer invalidation to survive");
+  (* Rebinding the same file can produce the same path, reason and
+     timestamp. A late successful turn may only retire its own notice. *)
+  let repeated = 1700000900.125 in
+  let lose_source version =
+    write_file version;
+    upsert ~now:repeated "Rebind this file.";
+    Sys.remove host_path;
+    match Source.revalidate ~config ~meta ~keepers_dir ~now:repeated () with
+    | Ok _ -> ()
+    | Error reason -> Alcotest.fail reason in
+  lose_source "first\n";
+  let original = read_snapshot () in
+  let stale = (render_demand ~now:repeated).delivered_invalidations in
+  Alcotest.(check int) "first notice was delivered" 1 (List.length stale);
+  lose_source "second\n";
+  let replacement = read_snapshot () in
+  Alcotest.(check bool) "the notice fields alone cannot identify the write" true
+    (original.invalidations = replacement.invalidations);
+  Alcotest.(check bool) "rebinding published another revision" true
+    (original.revision < replacement.revision);
+  settle stale (Ok ()) (Ok ());
+  let after = read_snapshot () in
+  Alcotest.(check int) "a stale success cannot retire the replacement"
+    replacement.revision after.revision;
+  Alcotest.(check int) "one replacement still pending" 1 (List.length after.invalidations);
+  (* A second store can have identical bytes and revision. Change the
+     directory binding between rendering and retirement. *)
+  let alias = Filename.concat base_path "source-alias" in
+  let clone = Filename.concat base_path "source-clone" in
+  Fs_compat.mkdir_p clone;
+  let clone_path = Source.path_for_keepers_dir ~keepers_dir:clone ~keeper_id:meta.name in
+  let clone_bytes = Yojson.Safe.to_string (Source.to_json after) in
+  Fs_compat.save_file clone_path clone_bytes;
+  Unix.symlink keepers_dir alias;
+  let latest =
+    match Recall.render_if_enabled_with_delivered
+      ~memory_search_available:false ~artifact_reader_available:true ~config ~meta
+      ~keepers_dir:alias ~keeper_id:meta.name ~now:repeated () with
+    | Some rendered -> rendered.delivered_invalidations
+    | None -> Alcotest.fail "expected revalidated recall"
+  in
+  Alcotest.(check int) "revalidated recall issues a receipt" 1 (List.length latest);
+  Unix.unlink alias;
+  Unix.symlink clone alias;
+  (match Source.retire_delivered_invalidations ~keepers_dir:alias ~keeper_id:meta.name
+           ~delivered:latest () with
+   | Ok removed -> Alcotest.(check int) "a different store retires nothing" 0 removed
+   | Error detail -> Alcotest.fail detail);
+  Alcotest.(check string) "the other store is untouched" clone_bytes (Fs_compat.load_file clone_path);
+  Unix.unlink alias;
+  (* An unrelated save postpones retirement until the next delivery. *)
+  let other_path = "other.txt" in
+  Fs_compat.save_file (Filename.concat sandbox_root other_path) "still here";
+  (match Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
+           ~config ~meta ~keepers_dir ~now:repeated ~claim:"An unrelated claim."
+           ~source_path:other_path () with
+   | Ok _ -> ()
+   | Error failure -> Alcotest.fail (Source.write_error_to_string failure));
+  let changed = read_snapshot () in
+  settle latest (Ok ()) (Ok ());
+  Alcotest.(check int) "unrelated save also invalidates delivery"
+    changed.revision (read_snapshot ()).revision;
+  let fresh = (render_demand ~now:repeated).delivered_invalidations in
+  Alcotest.(check int) "pending notice is delivered again" 1 (List.length fresh);
+  settle fresh (Ok ()) (Ok ());
+  let retired = read_snapshot () in
+  Alcotest.(check int) "fresh success retires the replacement" 0 (List.length retired.invalidations);
+  Alcotest.(check int) "unrelated fact preserved" 1 (List.length retired.facts);
   (* 6. Filesystem / lock exceptions during post-commit retirement are caught
      as Error rather than aborting an already-committed turn. *)
   let not_a_dir = Filename.concat base_path "not-a-directory" in

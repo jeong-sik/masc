@@ -1212,7 +1212,7 @@ let test_recall_and_secondary_reads_follow_writer_binding () =
   check bool "auto-recall excludes B fact" false
     (String_util.string_contains_substring ~needle:"beta wrong store fact" rendered.text);
   check (list string) "auto-recall delivers A invalidation only" [ "alpha.txt" ]
-    (List.map (fun (inv : Source.invalidation) -> inv.source_path) rendered.delivered_invalidations);
+    (List.map (fun issued -> (Source.delivered_notice issued).source_path) rendered.delivered_invalidations);
   check bool "digest cache written in A" true
     (Sys.file_exists (Digest_mod.path_for_keepers_dir ~keepers_dir:a ~keeper_id));
   check bool "digest cache absent in B" false

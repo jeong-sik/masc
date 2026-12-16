@@ -97,7 +97,7 @@ let current_lookup_scope () =
 ;;
 
 let read_source ~keepers_dir ~keeper_id =
-  match Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id with
+  match Keeper_memory_source_current.read_for_recall ~keepers_dir ~keeper_id with
   | Ok None -> Absent
   | Ok (Some snapshot) -> Available snapshot
   | Error detail ->
@@ -134,7 +134,7 @@ type rendered_recall =
   { text : string
   ; inline_memory_ids : string list
   ; ordinary_digest : ordinary_digest_proof option
-  ; delivered_invalidations : Keeper_memory_source_current.invalidation list
+  ; delivered_invalidations : Keeper_memory_source_current.delivered_invalidation list
   }
 
 type turn_settlement_status =
@@ -200,7 +200,7 @@ let render_demand_notice_if_current ~writer_current
   let source, delivered_invalidations = match source_state with
     | Absent -> fragment Prompt_names.keeper_context_memory_os_recall_source_absent [], []
     | Unavailable -> fragment Prompt_names.keeper_context_memory_os_recall_source_unavailable [], []
-    | Available snapshot ->
+    | Available (snapshot, delivered) ->
       let summary =
         fragment
           Prompt_names.keeper_context_memory_os_recall_source_summary
@@ -215,7 +215,7 @@ let render_demand_notice_if_current ~writer_current
         let lines =
           List.map Keeper_memory_source_current.render_invalidation invalidations
         in
-        summary ^ "\n" ^ String.concat "\n" lines, invalidations in
+        summary ^ "\n" ^ String.concat "\n" lines, delivered in
   let selection_guidance access =
       access ^ " with a purpose describing the current question or decision and its event/environment when known. It selects current memory on demand and preserves current_decision versus comparison roles. Comparison is not evidence of the current event's state. Deferred or unavailable selection is not proof of no relevant memory. Do not enumerate all stored facts as a prerequisite for work."
       ^ (if memory_search_available then
@@ -255,14 +255,14 @@ type artifact_publication =
 
 let render_with_source_revalidation ~writer_current ~memory_search_available
     ~artifact_reader_available ~config ~meta ~keepers_dir ~keeper_id ~now ~observed =
-  let source_state =
-    match Keeper_memory_source_current.revalidate ~config ~meta ~keepers_dir ~now () with
+  let source_state, delivered =
+    match Keeper_memory_source_current.revalidate_for_recall ~config ~meta ~keepers_dir ~now () with
     | Error message ->
       Log.Keeper.warn "source-bound memory recall unavailable keeper=%s: %s" keeper_id message;
       record_unavailable Read_error;
-      Unavailable
-    | Ok { snapshot = None; _ } -> Absent
-    | Ok projection -> Available projection in
+      Unavailable, []
+    | Ok ({ snapshot = None; _ }, _) -> Absent, []
+    | Ok (projection, delivered) -> Available projection, delivered in
   (* [now] dates artifact retention and drives source revalidation. Stored state and readability
      produce stable text; a recovery changes the state back even when the facts
      are byte-identical to those delivered before an unavailable turn. *)
@@ -292,7 +292,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
         | Absent | Unavailable -> false) in
   let delivered_invalidations = match source_state with
     | Absent | Unavailable -> []
-    | Available projection -> projection.invalidations in
+    | Available _ -> delivered in
   let source_withdrawals = match source_state with
     | Absent | Unavailable -> []
     | Available projection ->

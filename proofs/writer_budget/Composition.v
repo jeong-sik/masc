@@ -4,6 +4,8 @@
 From Coq Require Import List Bool Arith Lia.
 From MascWriterProgress Require WriterProgressLaws.
 From MascWriterBudget Require WriterBudgetLaws.
+From MascTurnFsm Require TurnFsmLaws.
+From MascRowFacts Require Composition.
 Import ListNotations.
 
 Module B := WriterBudgetLaws.
@@ -291,3 +293,175 @@ Theorem unstable_threshold :
   S.schedule (needed (Some 15)) (Some tt) (M.join small large) = S.Hold M.bottom.
 Proof. split; reflexivity. Qed.
 End Growth.
+
+(** The receipt guard runs before taking the source lock. [current] and
+    [pending] are the snapshot read under that lock. A Save here is a
+    proposal to replace that snapshot. Disk failures remain possible. *)
+Module CommittedNotices.
+Module F := TurnFsmLaws.Finish.
+Module R := B.Retirement.
+Module V := B.Revision.
+Section Return.
+Context {Store Item Snapshot Answer Failure Detail : Type}.
+Variable same : Store -> Store -> bool.
+Variable matches : Item -> Item -> bool.
+Variable fail : Detail -> Failure.
+Variables original body : Answer + Failure.
+Variable append : unit + Detail.
+Variable limit : nat.
+Variable store : Store.
+Variable previous : Snapshot.
+Variable rebuild : nat -> list Item -> Snapshot.
+
+Definition decide current delivered pending :=
+  if F.may_retire original (F.settle fail body append) then
+    V.plan limit current
+      (fst (R.edit same matches store current delivered pending previous rebuild))
+  else V.Unchanged previous.
+
+Theorem failed current delivered pending :
+  F.succeeded original = false \/ F.succeeded body = false \/ append <> inl tt ->
+  decide current delivered pending = V.Unchanged previous.
+Proof.
+  intro H. unfold decide.
+  destruct (F.may_retire _ _) eqn:Allowed; [|reflexivity].
+  unfold F.may_retire in Allowed. rewrite andb_true_iff, F.success_iff in Allowed.
+  intuition congruence.
+Qed.
+
+Theorem stale current origin version shown pending :
+  same store origin = false \/ current <> version ->
+  decide current (R.capture origin version shown) pending = V.Unchanged previous.
+Proof.
+  intro Old. unfold decide.
+  destruct (F.may_retire _ _); [|reflexivity].
+  rewrite (@R.stale Store Item same matches Snapshot store current origin version shown pending previous rebuild Old).
+  reflexivity.
+Qed.
+
+(** Even when every visible field recurs after a rebind, one successful
+    write suffices. There may be any number of refused or no-op edits. *)
+Theorem intervening_save version events current shown pending :
+  V.trace limit version events current -> V.receipts events <> [] ->
+  decide current (R.capture store version shown) pending = V.Unchanged previous.
+Proof.
+  intros Trace Saved. apply stale. right. pose proof (V.history Trace) as [H _].
+  destruct (V.receipts events); [contradiction|]. simpl in H. lia.
+Qed.
+
+Theorem fresh_iff current pending row :
+  same store store = true -> (forall item, matches item item = true) ->
+  pending <> [] -> F.succeeded original = F.succeeded body ->
+  (decide current (R.capture store current pending) pending = V.Save row <->
+   F.succeeded original = true /\ append = inl tt /\
+   S current <= limit /\ rebuild (S current) [] = row).
+Proof.
+  intros Refl Matches Nonempty Agree.
+  pose proof (@F.retirement_iff Answer Failure Detail fail original body append Agree) as Gate.
+  unfold decide. destruct (F.may_retire _ _) eqn:Allowed.
+  - rewrite (@R.delivered Store Item same matches Snapshot store current pending previous rebuild Refl Matches Nonempty).
+    cbn [fst]. rewrite V.save_exact. tauto.
+  - split; [discriminate|]. intros [OK [Saved _]].
+    pose proof (proj2 Gate (conj OK Saved)). discriminate.
+Qed.
+
+Theorem exhausted current pending :
+  same store store = true -> (forall item, matches item item = true) ->
+  pending <> [] -> F.succeeded original = F.succeeded body ->
+  F.succeeded original = true -> append = inl tt -> limit <= current ->
+  decide current (R.capture store current pending) pending = V.Exhausted.
+Proof.
+  intros Refl Matches Nonempty Agree OK Saved Last.
+  unfold decide. rewrite (proj2 (@F.retirement_iff Answer Failure Detail fail original body append Agree) (conj OK Saved)).
+  rewrite (@R.delivered Store Item same matches Snapshot store current pending previous rebuild Refl Matches Nonempty).
+  apply V.last_preserved. exact Last.
+Qed.
+End Return.
+
+(** The two stores have independent locks. A receipt may be current at
+    publication even though a source save has already invalidated the
+    notice delivered in the prompt. As in [Returns.committed_return],
+    the body had an ordinary save or failed before attempting one. *)
+Module G := MascRowFacts.Composition.
+Module X := G.Returns.
+Module E := G.Receipt.
+Module D := G.D.
+
+Theorem recorded_retirement_iff {Store Item Snapshot Answer Failure Detail Id entry candidate reference : Type}
+    (same : Store -> Store -> bool) (matches : Item -> Item -> bool)
+    (decorate : Answer -> Answer) (fail : Detail -> Failure)
+    (identity : Id -> Id -> bool) (link : entry -> reference)
+    (encode : Answer + Failure -> entry) disk (s : @E.store entry) seen body
+    (active : option candidate) (tail : list (F.notice candidate reference))
+    (x : @X.H.stamp Id) gap limit store (previous : Snapshot)
+    (rebuild : nat -> list Item -> Snapshot) version events current shown pending row :
+  (forall a b, identity a b = true <-> a = b) ->
+  D.reached D.latest E.select disk s -> D.pending s = [] ->
+  seen <= D.epoch s -> In F.Close tail ->
+  same store store = true -> (forall item, matches item item = true) ->
+  shown <> [] -> V.trace limit version events current ->
+  (V.receipts events = [] -> pending = shown) ->
+  let e := encode body in
+  let '(_, (observed, recorded)) :=
+    E.committed link s (D.rows s ++ [E.parsed e]) seen false e active tail in
+  observed = Some e /\ recorded = (None, [F.Recorded (link e)]) /\
+  (decide same matches fail body (X.enrich decorate body) (inl tt)
+     limit store previous rebuild current (R.capture store version shown) pending = V.Save row <->
+   In (X.L.Close x (Some X.S.Label.Completed))
+     (X.finish decorate fail identity body (inl tt) (Some x) (X.L.Written (Some x)) gap
+        (if F.succeeded body then X.L.Closing_save X.S.Saved else X.L.Nothing_saved)
+        false (fun _ => None)) /\
+   V.receipts events = [] /\ S current <= limit /\ rebuild (S current) [] = row).
+Proof.
+  intros Exactly Trace Quiet Before Close Refl Matches Delivered Source Unchanged.
+  pose proof (X.committed_return decorate fail identity Exactly link encode disk s seen body
+                active tail x gap Trace Quiet Before Close) as Published.
+  cbv zeta. cbv zeta in Published.
+  destruct (E.committed link s _ seen false (encode body) active tail)
+    as [next [at_entry finish_row]].
+  destruct Published as [Visible [Recorded [_ [_ Closed]]]].
+  split; [exact Visible|]. split; [exact Recorded|].
+  destruct (V.receipts events) as [|j rest] eqn:History.
+  - pose proof (V.history Source) as [Current _]. rewrite History in Current. simpl in Current.
+    replace current with version in * by lia. rewrite (Unchanged eq_refl).
+    rewrite (fresh_iff same matches fail body (X.enrich decorate body) (inl tt)
+                limit store previous rebuild version shown row Refl Matches Delivered
+                (eq_sym (X.preserved decorate body))).
+    split.
+    + intros [Ok [_ [Bounds Eq]]]. rewrite Ok in Closed |- *. split; [exact Closed|auto].
+    + intros [Done [_ [Bounds Eq]]].
+      apply (X.completed_iff decorate fail identity Exactly) in Done. tauto.
+  - rewrite (intervening_save same matches fail body (X.enrich decorate body) (inl tt)
+                limit store previous rebuild version events current shown pending Source
+                ltac:(rewrite History; discriminate)).
+    split; [discriminate|]. intros [_ [Bad _]]. discriminate.
+Qed.
+
+(** [Keeper_agent_run] tries retirement before control returns to
+    [Keeper_turn_log_turn.around]. Missing admission suppresses every
+    named log close without inhibiting the earlier proposal. *)
+Theorem proposal_without_log {Store Item Snapshot Answer Failure Detail Id : Type}
+    (same : Store -> Store -> bool) (matches : Item -> Item -> bool)
+    (decorate : Answer -> Answer) (fail : Detail -> Failure) (answer : Answer)
+    (identity : Id -> Id -> bool) file gap limit store (previous : Snapshot)
+    (rebuild : nat -> list Item -> Snapshot) current pending :
+  (forall a b, identity a b = true <-> a = b) ->
+  same store store = true -> (forall item, matches item item = true) ->
+  pending <> [] -> S current <= limit ->
+  let body : Answer + Failure := inl answer in
+  decide same matches fail body (X.enrich decorate body) (inl tt)
+    limit store previous rebuild current (R.capture store current pending) pending =
+    V.Save (rebuild (S current) []) /\
+  forall x why, ~ In (X.L.Close x (Some why))
+    (X.finish decorate fail identity body (inl tt) None file gap
+       (X.L.Closing_save X.S.Saved) false (fun _ => None)).
+Proof.
+  intros Exactly Refl Matches Delivered Bound body. split.
+  - apply (proj2 (fresh_iff same matches fail body (X.enrich decorate body) (inl tt)
+              limit store previous rebuild current pending _ Refl Matches Delivered
+              (eq_sym (X.preserved decorate body)))).
+    repeat split; auto.
+  - intros x why. unfold X.finish. rewrite (X.H.names_own_turn identity Exactly).
+    intros [Impossible _]. discriminate.
+Qed.
+End CommittedNotices.

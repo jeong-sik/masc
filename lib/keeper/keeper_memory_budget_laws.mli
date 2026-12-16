@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val fst : ('a1 * 'a2) -> 'a1
 
 val snd : ('a1 * 'a2) -> 'a2
@@ -87,6 +89,33 @@ module Revision :
   | Exhausted
 
   val plan : int -> int -> 'a1 edit -> 'a1 action
+ end
+
+module Retirement :
+ sig
+  type ('store, 'item) receipt = { location : 'store; revision : int;
+                                   notice : 'item }
+
+  val location : ('a1, 'a2) receipt -> 'a1
+
+  val revision : ('a1, 'a2) receipt -> int
+
+  val notice : ('a1, 'a2) receipt -> 'a2
+
+  val capture : 'a1 -> int -> 'a2 list -> ('a1, 'a2) receipt list
+
+  val acknowledged :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1, 'a2)
+    receipt list -> 'a2 -> bool
+
+  val remaining :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1, 'a2)
+    receipt list -> 'a2 list -> 'a2 list
+
+  val edit :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1, 'a2)
+    receipt list -> 'a2 list -> 'a3 -> (int -> 'a2 list -> 'a3) -> 'a3
+    Revision.edit * int
  end
 
 module Payload :

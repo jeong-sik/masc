@@ -8,7 +8,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
+from models import LiveConfig, PlaybackMode, StationConfig
+from patchbay_signal import delivery_body
 from store import RadioStore
+from worker import pump_signals_once
 
 
 class PreparationTests(NewsDeskCase):
@@ -32,6 +35,230 @@ class PreparationTests(NewsDeskCase):
         reply = await self.call(actor, "radio_status", {"channel": "main", **args})
         self.assertFalse(reply.get("isError"), reply)
         return reply["structuredContent"]["channel"]
+
+    def assign_music(self, name="news-cal"):
+        self.station.write_text(self.schedule.replace('title = "Evening Talk"',
+                                                     f'title = "Evening Talk"\nmusic_editor = "{name}"'))
+        self.cfg.reload_strict()
+
+    def music_calls(self):
+        return self.store.db.execute(
+            "SELECT * FROM signals WHERE json_extract(payload_json,'$.reason')='music_research'"
+        ).fetchall()
+
+    async def test_next_show_commissions_one_private_desk_without_overwriting_existing_work(self):
+        self.clock.advance(-1200)
+        original = await self.write((await self.read())["brief_revision"])
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed"}
+        self.air.briefs.request_music()
+        self.assertFalse(self.music_calls())
+        self.assign_music()
+        self.air.briefs.request_music()
+        brief = await self.read()
+        self.assertEqual(brief["preparation"], original["preparation"])
+        self.assertEqual(brief["music_editor"], "news-cal")
+        self.air.briefs.request_music()
+        self.air.briefs.request_music()
+        signal, = self.music_calls()
+        self.assertEqual(signal["binding"], "desk-news-cal")
+        with patch("worker.deliver", return_value=("accepted", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+            wire = json.loads(delivery_body("evt", signal["kind"],
+                                            context=send.call_args.kwargs["context"], script_ref=None))["payload"]
+            self.assertEqual(wire, {**self.slot, "kind": signal["kind"], "slot_end": brief["slot_end"],
+                                    "reason": "music_research"})
+            self.air.briefs.request_music()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(send.await_count, 1)
+        self.assertFalse(self.store.next_queued("main"))
+        self.assertFalse(self.voice.calls)
+        self.assertNotIn("music_editor", str(self.air.public_on_air("main")))
+        self.clock.advance(600)
+        self.assertNotIn("music_editor", await self.read())
+        stale = await self.call("news-cal", args={"action": "prepare", **self.slot, "body": "낡은 조사",
+                                                "brief_revision": brief["brief_revision"]})
+        self.assertEqual(stale["structuredContent"]["code"], "stale_brief")
+        self.air.briefs.request_music()
+        self.assertEqual(len(self.music_calls()), 2)
+        self.assertEqual(json.loads(self.music_calls()[-1]["payload_json"])["slot_start"],
+                         self.slot["slot_start"] + 86400)
+
+    async def test_reassigning_before_delivery_retires_the_old_route_and_preserves_copy(self):
+        self.clock.advance(-1200)
+        self.assign_music()
+        self.air.wired_outputs = {"cue", "desk-news-ed"}
+        self.air.briefs.request_music()
+        self.assertFalse(self.music_calls())
+        self.air.wired_outputs.add("desk-news-cal")
+        self.store.set_mode(PlaybackMode.REHEARSAL)
+        self.air.briefs.request_music()
+        self.assertFalse(self.music_calls())
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.air.briefs.request_music()
+        first = await self.read()
+        previous, = self.music_calls()
+        self.assign_music("news-ed")
+        self.assertFalse(self.air.signal_current(previous, json.loads(previous["payload_json"]), self.clock()))
+        stale = await self.call("news-cal", args={"action": "prepare", **self.slot, "body": self.copy,
+                                                "brief_revision": first["brief_revision"]})
+        self.assertEqual(stale["structuredContent"]["code"], "stale_brief")
+        self.air.briefs.request_music()
+        self.assertEqual([r["binding"] for r in self.store.due_signals(self.clock())], ["desk-news-ed"])
+        updated = await self.write((await self.read())["brief_revision"])
+        self.assertEqual(updated, await self.read())
+        await self.call(args={"action": "withdraw_brief", **self.slot, "brief_revision": updated["brief_revision"]})
+        with patch("worker.deliver") as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.briefs.request_music()
+            self.assertFalse(self.store.due_signals(self.clock()))
+            send.assert_not_called()
+        self.assertNotIn("music_editor", await self.read())
+
+    async def test_signal_loop_sees_a_short_change_before_the_next_production_pass(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed"}
+        self.assign_music()
+        self.air.briefs.request_music()
+        original, = self.store.due_signals(self.clock())
+        first = await self.read()
+        self.assign_music("news-ed")
+        with patch("worker.deliver", return_value=("accepted", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_not_called()
+            self.assertFalse(self.store.due_signals(self.clock()))
+            self.assign_music()
+            self.air.briefs.request_music()
+            restored, = self.store.due_signals(self.clock())
+            self.assertEqual(restored["id"], original["id"])
+            self.assertEqual(await self.read(), first)
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.briefs.request_music()
+            self.assertFalse(self.store.due_signals(self.clock()))
+            send.assert_awaited_once()
+
+    async def test_missed_delivery_preserves_backoff_and_permanent_refusal(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        self.assign_music()
+        self.air.briefs.request_music()
+        for terminal in (False, True):
+            with patch("worker.deliver", return_value=(None, terminal)) as send:
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+                send.assert_awaited_once()
+            row, = self.music_calls()
+            self.air.briefs.request_music()
+            again, = self.music_calls()
+            self.assertEqual(dict(row), dict(again))
+            self.assertFalse(self.store.due_signals(self.clock()))
+            if not terminal:
+                self.clock.advance(row["next_attempt_at"] - self.clock() + 1)
+        self.assertEqual(row["terminal_error"], "rejected_or_unconfigured")
+
+    async def test_decline_music_research_while_keeping_the_original_brief(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        original = await self.write((await self.read())["brief_revision"])
+        self.assign_music()
+        self.air.briefs.request_music()
+        current = await self.read()
+        self.assertEqual(current["music_editor"], "news-cal")
+        cleared = await self.write(current["brief_revision"], music_sources={})
+        self.assertEqual(cleared["preparation"]["body"], original["preparation"]["body"])
+        self.assertNotIn("music_editor", cleared)
+        self.air.briefs.request_music()
+        with patch("worker.deliver") as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_not_called()
+
+    async def test_return_to_a_previous_music_editor_issues_a_fresh_receipt_after_delivery(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed"}
+        receipts = []
+        for editor in ("news-cal", "news-ed", "news-cal"):
+            self.assign_music(editor)
+            self.air.briefs.request_music()
+            notice, = self.store.due_signals(self.clock())
+            current = await self.read()
+            for prior, revision in receipts:
+                self.assertFalse(self.air.signal_current(prior, json.loads(prior["payload_json"]), self.clock()))
+                self.assertNotEqual(current["brief_revision"], revision)
+            receipts.append((notice, current["brief_revision"]))
+            with patch("worker.deliver", return_value=("received", False)):
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.briefs.request_music()
+            self.assertFalse(self.store.due_signals(self.clock()))
+        stale = await self.call("news-cal", args={"action": "prepare", **self.slot, "body": self.copy,
+                                                "brief_revision": receipts[0][1]})
+        self.assertEqual(stale["structuredContent"]["code"], "stale_brief")
+        # The desk can cancel just this assignment before the first draft.
+        cleared = await self.call(args={"action": "withdraw_brief", **self.slot,
+                                        "brief_revision": receipts[-1][1]})
+        self.assertFalse(cleared["isError"], cleared)
+        self.air.briefs.request_music()
+        self.assertIsNone((await self.read())["preparation"])
+        self.assertNotIn("music_editor", await self.read())
+        self.assertFalse(self.store.due_signals(self.clock()))
+
+    async def test_restored_programme_gets_new_research_after_another_programme_used_its_slot(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        self.assign_music()
+        ref = {"publisher": "음악지", "artist": "여울", "title": "산", "fact": "필자의 추천",
+               "url": "https://press.example/article", "date": "2006-12-01"}
+        await self.write((await self.read())["brief_revision"], music_sources={"review": ref})
+        self.station.write_text(self.schedule.replace("Evening Talk", "Guest programme"))
+        self.cfg.reload_strict()
+        await self.write((await self.read())["brief_revision"])
+        self.assign_music()
+        self.air.briefs.request_music()
+        current = await self.read()
+        self.assertIsNone(current["preparation"])
+        self.assertEqual(current["music_editor"], "news-cal")
+        await self.call(args={"action": "withdraw_brief", **self.slot, "brief_revision": current["brief_revision"]})
+        with patch("worker.deliver") as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            send.assert_not_called()
+
+    async def test_music_research_already_filed_or_removed_never_triggers_the_desk_again(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        self.assign_music()
+        ref = {"publisher": "음악지", "artist": "여울", "title": "산", "fact": "필자의 추천",
+               "url": "https://press.example/article", "date": "2006-12-01"}
+        saved = await self.write((await self.read())["brief_revision"], music_sources={"review": ref})
+        self.air.briefs.request_music()
+        self.assertFalse(self.music_calls())
+        await self.write(saved["brief_revision"], music_sources={})
+        self.air.briefs.request_music()
+        self.assertFalse(self.music_calls())
+
+    async def test_scheduled_editor_requires_newsroom_membership_and_survives_reload(self):
+        self.clock.advance(-1200)
+        self.air.wired_outputs = {"desk-news-cal"}
+        slot = dict(start_hour=18, end_hour=20, title="새 코너", host="host-a", music_editor="news-cal")
+        with self.assertRaises(ValueError):
+            StationConfig.parse_show_slots([dict(slot, host=None, format="reading")])
+        with self.assertRaises(ValueError):
+            self.assign_music("guest-c")
+        self.station.write_text(self.schedule)
+        self.cfg.reload_strict()
+        req = dict(action="set_schedule", channel_id="main", slots=[dict(slot, music_editor="guest-c")])
+        result = await self.worker.call("lane_operator", {"tool": "radio_configure", "arguments": req})
+        self.assertEqual(result["structuredContent"]["status"], "failed_before_effect")
+        self.assertFalse(self.store.list_channel_slots())
+        req["slots"] = [slot]
+        result = await self.worker.call("lane_operator", {"tool": "radio_configure", "arguments": req})
+        self.assertEqual(result["structuredContent"]["status"], "confirmed")
+        reopened = RadioStore(self.root / "state")
+        self.addCleanup(reopened.close)
+        self.air.config = LiveConfig(self.root, schedule_provider=reopened.list_channel_slots)
+        self.air.briefs.request_music()
+        saved, = self.music_calls()
+        self.assertEqual(saved["binding"], "desk-news-cal")
+        self.station.write_text(self.schedule.replace('["news-cal", "news-ed"]', '["news-ed"]'))
+        self.air.config.reload_strict()
+        self.assertFalse(self.air.signal_current(saved, json.loads(saved["payload_json"]), self.clock()))
 
     async def test_sources_stay_with_the_occurrence_and_out_of_playout(self):
         self.clock.advance(-601)

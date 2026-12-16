@@ -491,6 +491,7 @@ TOOL_SPECS = {
         "For private working copy, assigned presenters and editors read brief with channel and slot_start "
         "(show.start in Unix seconds). Send the returned brief_revision with prepare and body or withdraw_brief. "
         "For music research, brief returns the local broadcast and archive months (saved years_ago or 20). "
+        "On a music_research event, read brief for its exact slot. Proceed only if music_editor names you. "
         "On prepare, music_sources replaces private references, {} clears them, omission preserves them. "
         "Send years_ago with new sources to change the interval. Omit it to clear. Check original sources. "
         "For a solo presenter, prepare can set story_after_songs for a private story cue after that many "
@@ -750,6 +751,7 @@ TOOL_SPECS = {
                     "sound": {**STR, "maxLength": 120},
                     "panelists": {"type": "array", "items": STR, "maxItems": 16},
                     "review_music_breaks": BOOL,
+                    "music_editor": {**STR, "description": "Ask this newsroom member to research the upcoming show."},
                     "format": {"type": "string", "enum": [f.value for f in SlotFormat]},
                 }, ("start_hour", "end_hour", "title")),
             },
@@ -2409,7 +2411,9 @@ class RadioWorker:
             candidate_map[cid] = raw_slots
             dyn_rows = self.store.list_dynamic_channels()
             base_merged = self.config._station.with_dynamic_channels(dyn_rows) if dyn_rows else self.config._station
-            base_merged.with_channel_slots(candidate_map, strict_unknown=False)
+            proposed = base_merged.with_channel_slots(candidate_map, strict_unknown=False)
+            if any(s.music_editor and not proposed.is_newsroom(s.music_editor) for s in proposed.channel(cid).shows):
+                raise Refusal("invalid_input", "Choose a music_editor in participants.newsroom")
             mark_effect()
             saved = self.store.replace_channel_slots(cid, raw_slots, now=float(self.air.clock()))
             self.air.notify_change(None, "channel_config", category="config")
@@ -3477,6 +3481,10 @@ async def prepare_handover(air: AirEngine, ffmpeg: str | None):
 
 async def station_break_loop(air, data_dir, revision):
     while True:
+        try:
+            air.briefs.request_music()
+        except Exception as exc:
+            LOG.warning("Music research assignment unavailable (%s)", type(exc).__name__)
         try:
             await refresh_calendar(air)
         except Exception as exc:

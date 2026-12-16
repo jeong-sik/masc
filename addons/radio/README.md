@@ -1370,6 +1370,27 @@ newsroom access. Add the non-host producer and source reviewer to the station's
 archive, an editorial review and the album listing. Distinguish a chart issue
 from an annual critics' list. Check the actual recording before choosing it.
 
+To commission research when a hosted programme becomes the channel's next show,
+set `music_editor = "music-producer"` inside its `[[channels.shows]]` table.
+Use the name of a newsroom member with a dedicated Patchbay desk output.
+The same optional field works on individual slots of the operator's
+`set_schedule` command, which replaces the channel's **entire** schedule.
+Reading slots have no music editor. There is no default or shared cue fallback.
+
+The live station sends a private `radio_newsroom_brief` with
+`reason="music_research"`, channel and slot times. The recipient opens
+`radio_newsroom(action="brief")` for that exact start and confirms
+`music_editor` names them before researching. A delivered notification does
+not mean the sources were filed. Check the assignment and revision again
+before writing. Restarting retains a commission. A reassignment or the start
+of the programme ends it. To cancel this occurrence the team can withdraw
+the brief, even before the first draft while a commission is active.
+To stop the assignment and keep the text, send the existing body with
+`music_sources={}` even if the research is still pending. Either cancellation
+suppresses further automatic requests for this occurrence. A new broadcast
+date gets its own request. Removing the dedicated route for a planning pass
+ends the assignment. Reconnecting it can commission work again.
+
 On `prepare`, `music_sources` can include any of these private references.
 Each has `artist`, `title`, `publisher`, a direct HTTPS `url` and a short `fact`.
 

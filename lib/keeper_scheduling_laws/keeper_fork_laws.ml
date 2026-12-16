@@ -699,3 +699,21 @@ let channel_history verified = function
 | Failed _ -> Some Reply_failed
 | Cancelled -> Some Reply_cancelled
 | Uncertain (_, _) -> Some Reply_unknown
+
+(** val native_route :
+    operation_record -> operation_record -> bool -> bool -> operation_path **)
+
+let native_route t f offered pending_turn =
+  route_operation t f ((&&) offered (negb pending_turn))
+
+(** val may_claim_turn :
+    ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1
+    conversation_key list option -> bool **)
+
+let may_claim_turn eq_id target outstanding =
+  match target with
+  | Some k ->
+    (match outstanding with
+     | Some active -> negb (existsb (same_conversation eq_id k) active)
+     | None -> false)
+  | None -> true

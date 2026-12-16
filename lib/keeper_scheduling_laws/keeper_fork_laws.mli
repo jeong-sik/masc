@@ -250,3 +250,10 @@ type 'd channel_line =
 
 val channel_history :
   ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) outcome -> 'a1 channel_line option
+
+val native_route :
+  operation_record -> operation_record -> bool -> bool -> operation_path
+
+val may_claim_turn :
+  ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1 conversation_key
+  list option -> bool

@@ -134,3 +134,9 @@ Print Assumptions blocked_handoff.
 Print Assumptions history_requires_receipt.
 Print Assumptions spoken_iff_confirmed.
 Print Assumptions unknown_drafts_irrelevant.
+Print Assumptions native_start_iff.
+Print Assumptions earlier_turn_stays_serial.
+Print Assumptions native_replay_stays_put.
+Print Assumptions claim_respects_all_rooms.
+Print Assumptions unreadable_blocks_only_native.
+Print Assumptions no_overlap_from_either_side.

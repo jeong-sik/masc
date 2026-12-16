@@ -1277,9 +1277,10 @@ later projections, including a first projection into an empty queue
 history or a ledger with no full slot. The proof keeps the original
 request as ghost data.
 The compact lookup sees only the fields returned by `project`. Each
-displacement follows the actual `keep` rule. A later cancellation adds
-a new witness ahead of the old one. Automatic turn completions can
-leave the full slot without adding a witness.
+displacement follows the actual `keep` rule. When a later operator
+cancellation leaves the full slot it adds a witness ahead of the old
+one. Automatic turn completions and scheduled withdrawals leave that
+slot without adding a witness.
 
 The earlier and later lookups use the same operation ID. No unrelated
 entry examined first can claim that ID. `Cancellation.Retained.shadowed`
@@ -1289,8 +1290,11 @@ faithful wire decoding. Given the
 two-commitment separation above, the request is already applied exactly
 when all its fields agree. Any other request for that ID conflicts.
 A matching full receipt can still require outbox publication. The proof
-classifies the retry without assuming that publication or its HTTP
-response succeeds.
+uses `replay_decide` to describe the classification. The HTTP compact
+branch handles `Replay.compact` directly. A matching full cancellation
+reenters the queue's replay decision before publication. Neither
+publication nor a successful HTTP response follows from classification
+alone.
 
 The HTTP and paused-work handlers check the issuer before replay. An
 external id can replay the same committed operation. For a new claim,

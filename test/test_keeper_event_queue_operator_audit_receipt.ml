@@ -530,6 +530,12 @@ let cancellation_history () =
   check bool "the same stimulus was readmitted at a new revision" true
     (next.admitted_revision <> source_incarnation && Keeper_event_queue_time.exact next.source source);
   let before = reload () in
+  let retained = S.projected_dispositions before |> List.filter_map (function
+      | S.Projected_witness row -> Some row.operator_operation_id
+      | S.Current_receipt _ -> None)
+  in
+  check (list string) "displaced operator cancellations only, newest first"
+    ["second-cancel"; operator_operation_id] retained;
   (match S.prior_disposition_by_operation_id operator_operation_id before with
    | Some (Projected_witness w) -> check string "original compact receipt" first.transition_id w.transition_id
    | _ -> fail "the operator's displaced cancellation was lost");

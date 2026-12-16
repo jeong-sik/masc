@@ -1,8 +1,8 @@
 open Alcotest
 
-(** [Host_config.host ()] reads the data-location env vars
-    [MASC_BASE_PATH], [MASC_CONFIG_DIR] and [MASC_BASE_PATH_LEASE_DIR], and
-    reads an empty [MASC_BASE_PATH] as unset. *)
+(** [Host_config.host ()] reads the adopted workspace and the
+    data-location env vars [MASC_CONFIG_DIR] and [MASC_BASE_PATH_LEASE_DIR],
+    and reads a blank adopted workspace as unset. *)
 
 let with_env key value f =
   let original = Sys.getenv_opt key in
@@ -20,10 +20,11 @@ let with_env key value f =
   Fun.protect ~finally:restore f
 ;;
 
-let test_base_path_field_reads_env () =
-  with_env "MASC_BASE_PATH" (Some "/some/base/path") (fun () ->
+let test_base_path_field_reads_the_adopted_workspace () =
+  Adopted_workspace.with_adopted (Some "/some/base/path") (fun () ->
     let h = Host_config.host () in
-    check (option string) "base_path field reflects env" (Some "/some/base/path") h.base_path)
+    check (option string) "base_path field reflects the adopted workspace"
+      (Some "/some/base/path") h.base_path)
 ;;
 
 let test_config_dir_field_reads_env () =
@@ -56,17 +57,17 @@ let test_unset_lease_dir_puts_the_lease_beside_the_base_path () =
       h.base_path_lease_root)
 ;;
 
-let test_empty_env_yields_none () =
-  with_env "MASC_BASE_PATH" (Some "") (fun () ->
+let test_blank_adopted_workspace_yields_none () =
+  Adopted_workspace.with_adopted (Some "  ") (fun () ->
     let h = Host_config.host () in
-    check (option string) "empty MASC_BASE_PATH -> None" None h.base_path)
+    check (option string) "a blank adopted workspace -> None" None h.base_path)
 ;;
 
 let () =
   run
     "rfc-0085-pr-6-host-config-from-env"
     [ ( "env-derived fields"
-      , [ test_case "base_path" `Quick test_base_path_field_reads_env
+      , [ test_case "base_path" `Quick test_base_path_field_reads_the_adopted_workspace
         ; test_case "config_dir" `Quick test_config_dir_field_reads_env
         ; test_case
             "base path lease root override"
@@ -77,7 +78,7 @@ let () =
             `Quick
             test_unset_lease_dir_puts_the_lease_beside_the_base_path
         ] )
-    ; ( "empty env semantics"
-      , [ test_case "empty -> None" `Quick test_empty_env_yields_none ] )
+    ; ( "blank adoption semantics"
+      , [ test_case "blank -> None" `Quick test_blank_adopted_workspace_yields_none ] )
     ]
 ;;

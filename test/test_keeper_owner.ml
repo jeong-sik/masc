@@ -6872,6 +6872,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
        in
        let delivery : Gate_keeper_backend.connector_delivery =
          { continuation_channel = continuation
+         ; fork_candidate = None
          ; surface =
              Surface_ref.Discord
                { guild_id = Some "guild-1"

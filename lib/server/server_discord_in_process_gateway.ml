@@ -137,6 +137,7 @@ let discord_delivery ~(conversation : Keeper_external_attention.conversation_ref
   Result.map
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
+       ; fork_candidate = None
        ; surface = conversation.surface
        ; conversation_id = Some conversation.conversation_id
        ; external_message_id = Some message_id

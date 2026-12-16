@@ -498,6 +498,22 @@ let dialogue_record installed ~directory ~keeper ~operation =
   inspect_if_present installed ~directory ~missing:None verify
 ;;
 
+(* A replay whose team was not resolved cannot compute a scoped id.
+   Such a read can only refuse an ambiguous duplicate. It never recovers
+   content or asserts that the caller owns a particular team. *)
+let ambiguous_slack installed ~directory ~keeper ~channel ~message =
+  let inspect store = read store (fun db ->
+    let* rows = query db {|
+      SELECT 1 FROM forks WHERE keeper=? AND json_valid(input)
+        AND json_extract(input,'$[9][0]')='dialogue'
+        AND json_extract(input,'$[9][1][0][0][0]')='slack'
+        AND json_extract(input,'$[9][1][0][2]')=?
+        AND json_extract(input,'$[9][1][1]')=? LIMIT 1|}
+      Data.[TEXT keeper;TEXT channel;TEXT message] in
+    Ok (rows<>[])) in
+  inspect_if_present installed ~directory ~missing:false inspect
+;;
+
 (* A valid JSON edit can move a newer ticket out of a routing index.
    Verify the skipped interval before exposing the selected older answer.
    Reads use the same transaction. The digest covers the exact v1 bytes. *)

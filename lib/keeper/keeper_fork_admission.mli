@@ -12,7 +12,7 @@ val offer :
 type state = Queued | Running | Delivered | Failed | Cancelled | Unconfirmed
 type receipt = { id:string; state:state; existing:bool }
 type decision =
-  | Queue
+  | Queue of Keeper_operation_id.t
   | Existing of Keeper_chat_operation.t
   | Start of offer
   | Reuse of receipt

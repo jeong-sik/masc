@@ -29,6 +29,7 @@ val address : route:route -> workspace:string -> channel:string -> speaker:strin
 val make : address -> uid:string -> digest:string -> source:Yojson.Safe.t -> (t, string) result
 val network : address -> string
 val operation : address -> string
+val slack_prefix : string
 val slack_operation : team:string -> channel:string -> message:string -> string
 val legacy_slack_operation : message:string -> string
 val discord_operation : message:string -> string

@@ -19,10 +19,11 @@ type connector_delivery =
   ; external_message_id : string option
   ; workspace_id : string option
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
+  ; fork_candidate : Keeper_fork_dialogue.address option
   }
 (** Immutable projection of the connector-owned delivery coordinates. The leaf
-    parses its own protocol and supplies this value; the Keeper adapter treats
-    every field as typed opaque input and does not inspect product metadata.
+    supplies [fork_candidate] only for a verified text dialogue. The
+    adapter never derives eligibility from untrusted metadata.
     [workspace_id] is the connector workspace identity (Discord guild / Slack
     team); [None] is the explicit typed absence (e.g. a Discord DM), never an
     empty string. *)
@@ -44,8 +45,8 @@ val accept_connector :
     before returning. The connector leaf owns {!connector_delivery};
     this adapter neither identifies products nor derives routes from
     product-specific metadata. The producer's typed request identity is the
-    operation id and transcript delivery key; retries converge without a
-    derived hash namespace. The typed [delivery.workspace_id] is persisted on
+    receipt identity even when replaying an older operation. A channel
+    fork reports its journal id separately from that identity. The typed [delivery.workspace_id] is persisted on
     the durable user row like the speaker identity; any disagreement between
     the typed delivery, the gate [channel_workspace_id], or the connector
     metadata fails closed instead of guessing a workspace. *)

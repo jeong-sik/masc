@@ -267,6 +267,7 @@ let slack_delivery ~matched ~conversation ~team_id ~channel_id ~channel_name
   Result.map
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
+       ; fork_candidate = None
        ; surface =
            Surface_ref.Slack
              { team_id

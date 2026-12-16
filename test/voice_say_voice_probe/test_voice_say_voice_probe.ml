@@ -111,7 +111,7 @@ let () =
   write (Filename.concat base "template.wav") wav_bytes;
   write (Filename.concat base "catalogue.txt") catalogue;
   write runtime_toml voice_section;
-  Unix.putenv "MASC_BASE_PATH" base;
+  Adopted_workspace.adopt base;
   Unix.putenv "PATH" (bin ^ ":/bin");
   at_exit (fun () -> rm_rf base)
 

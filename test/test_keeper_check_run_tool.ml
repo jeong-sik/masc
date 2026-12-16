@@ -202,9 +202,8 @@ let test_a_member_checks_its_files () =
   let run_id = string_member "run_id" started in
   let run, completion = until_ended env service run_id in
   (match completion.outcome with
-   | Record.Judged { verdict = Keeper_check_verdict.Passed; _ } -> ()
-   | Record.Judged
-       { verdict = Keeper_check_verdict.Failed _ | Keeper_check_verdict.Stopped _; _ }
+   | Record.Judged { verdict = Record.Passed; _ } -> ()
+   | Record.Judged { verdict = Record.Failed _ | Record.Stopped _; _ }
    | Record.Not_judged _ | Record.Timed_out | Record.Box_failed _ | Record.Command_unreached _
    | Record.Cancelled _ | Record.Interrupted | Record.Run_raised _ ->
      failf "the box did not get the files whole: %s"

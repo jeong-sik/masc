@@ -8380,7 +8380,7 @@ let test_check_harness_and_cancel_mutations () =
             runs { id status {
               __typename
               ... on PatchbayCheckRunRunning { stopRequestedBy }
-              ... on PatchbayCheckRunEnded { endedAt ending failedSteps sentence } } } } } } } }|}
+              ... on PatchbayCheckRunEnded { endedAt ending failedSteps progress sentence } } } } } } } }|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups" |> gql_list
     |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
     |> gql_member "checkRuns"
@@ -8429,7 +8429,12 @@ let test_check_harness_and_cancel_mutations () =
     (Masc.Keeper_check_run_record.complete record ~run_id:ended
        (fun (_ : Masc.Keeper_check_run_record.completion option) ->
          { ended_at = 3.
-         ; outcome = Judged { verdict = Failed [ "render" ]; status = Unix.WEXITED 1 }
+         ; outcome =
+             Judged
+               { verdict =
+                   Failed { steps = Failure_progress_laws.Items ("render", []); progress = First }
+               ; status = Unix.WEXITED 1
+               }
          ; cleanup = Removed
          ; notice = Queued
          }));
@@ -8460,6 +8465,8 @@ let test_check_harness_and_cancel_mutations () =
      | other -> Alcotest.failf "expected a number, got %s" (Yojson.Safe.to_string other));
   Alcotest.(check (list string)) "its failed steps" [ "render" ]
     (List.map gql_string (gql_list (gql_member "failedSteps" (status ended))));
+  Alcotest.(check string) "its progress" "FIRST"
+    (gql_string (gql_member "progress" (status ended)));
   Alcotest.(check bool) "the sentence its Keeper reads" true
     (String.ends_with ~suffix:"failed at render."
        (gql_string (gql_member "sentence" (status ended))))

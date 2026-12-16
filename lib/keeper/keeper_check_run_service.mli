@@ -8,6 +8,10 @@
     reads the run back as interrupted, and {!sweep} removes the folder it left
     on its box.
 
+    One run of a chain ({!Keeper_check_chain}) goes at a time. A failed run's
+    steps are compared with the chain's earlier failures when it ends, and a
+    failure that did not shrink is recorded as stopped.
+
     Once a run's completion is written, the Keeper that called it is woken
     ({!Keeper_check_run_wake}) and the record says it was told. A completion
     that cannot be written stays in this server, and {!settle_owed} writes it
@@ -75,6 +79,13 @@ type start_refusal =
       (** No harness bundle has this digest in {!Keeper_check_harness_store}. *)
   | Harness_unreadable of string
   | Box_refused of Keeper_check_box_run.refusal
+  | Check_running of
+      { run_id : string
+      ; keeper : string  (** The Keeper that started it. *)
+      }
+      (** A run of the same chain has no end in the record: it still runs, also
+          after a {!cancel} that has not reached its box, or its completion
+          could not be written. *)
   | Record_unwritten of string
 
 val start_refusal_to_string : start_refusal -> string

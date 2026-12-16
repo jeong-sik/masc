@@ -13,12 +13,27 @@ let step_text : Keeper_check_box_run.step -> string = function
   | Upload_deliverable -> "sending the deliverable"
 ;;
 
-let ending (registration : Record.registration) : Record.outcome -> string = function
-  | Judged { verdict = Passed; status = (_ : Unix.process_status) } -> "passed"
-  | Judged { verdict = Failed steps; status = (_ : Unix.process_status) } ->
-    "failed at " ^ String.concat ", " steps
-  | Judged { verdict = Stopped reason; status = (_ : Unix.process_status) } ->
+let steps_text steps = String.concat ", " (Keeper_check_verdict.step_names steps)
+
+let verdict_text : Record.verdict -> string = function
+  | Passed -> "passed"
+  | Failed { steps; progress = First } -> "failed at " ^ steps_text steps
+  | Failed { steps; progress = Shrunk } ->
+    Printf.sprintf "failed at %s, fewer steps than before" (steps_text steps)
+  | Failed { steps; progress = Unread } ->
+    Printf.sprintf
+      "failed at %s; the record of check runs did not read whole, so masc could not compare that with earlier failures"
+      (steps_text steps)
+  | Stopped (By_check reason) ->
     "stopped, for a reason that fixing the work will not mend: " ^ reason_text reason
+  | Stopped (Not_shrinking { previous; current }) ->
+    Printf.sprintf
+      "stopped, because the steps it fails at did not shrink: they were %s, and now they are %s"
+      (steps_text previous) (steps_text current)
+;;
+
+let ending (registration : Record.registration) : Record.outcome -> string = function
+  | Judged { verdict; status = (_ : Unix.process_status) } -> verdict_text verdict
   | Not_judged { reason; status = (_ : Unix.process_status) } ->
     "ended without a verdict: " ^ reason_text reason
   | Timed_out ->

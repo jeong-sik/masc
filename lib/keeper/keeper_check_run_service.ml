@@ -44,16 +44,22 @@ let runnable (definition : Keeper_group_check.t) =
     Ok { definition; runner; harness_sha256; timeout_sec; definition_sha256 }
 ;;
 
-(* A run this server still holds. [stop] is resolved at most once, and
-   [stopped] answers whether it has been. *)
+(* A run this server still holds: one whose end the record does not have. No
+   other run of its chain starts meanwhile, so the record takes a chain's ends
+   in the order its runs started, and a failure is compared with every one
+   before it. *)
 type held =
+  { registration : Record.registration
+  ; state : held_state
+  }
+
+(* [stop] is resolved at most once, and [stopped] answers whether it has been. *)
+and held_state =
   | Live of
-      { keeper : string
-      ; stopped : Record.canceller Eio.Promise.t
+      { stopped : Record.canceller Eio.Promise.t
       ; stop : Record.canceller Eio.Promise.u
       }  (** Running, as {!cancel} reaches it. *)
-  | Unwritten of Record.completion
-      (** Ended, and the record does not have its completion yet. *)
+  | Unwritten of Record.completion  (** Ended; its completion could not be written. *)
 
 type t =
   { base_path : string
@@ -99,6 +105,10 @@ type start_refusal =
   | Harness_missing of string
   | Harness_unreadable of string
   | Box_refused of Keeper_check_box_run.refusal
+  | Check_running of
+      { run_id : string
+      ; keeper : string
+      }
   | Record_unwritten of string
 
 let start_refusal_to_string = function
@@ -108,6 +118,10 @@ let start_refusal_to_string = function
       Keeper_check_harness_store.dirname
   | Harness_unreadable detail -> "Harness_unreadable: " ^ detail
   | Box_refused refusal -> Keeper_check_box_run.refusal_to_string refusal
+  | Check_running { run_id; keeper } ->
+    Printf.sprintf
+      "Check_running: run %s, which %s started, checks the same files for the same Task with the same definition, and its end is not recorded yet"
+      run_id keeper
   | Record_unwritten detail -> "Record_unwritten: " ^ detail
 ;;
 
@@ -117,11 +131,14 @@ let cleanup_of_box : Keeper_check_box_run.cleanup -> Record.cleanup = function
   | Left reason -> Left reason
 ;;
 
-let outcome_of_box ~steps : Record.canceller Keeper_check_box_run.outcome -> Record.outcome
+let outcome_of_box ~record ~registration ~steps
+  : Record.canceller Keeper_check_box_run.outcome -> Record.outcome
   = function
   | Exited { status; stdout; stderr = _ } ->
     (match Keeper_check_verdict.of_output ~steps stdout with
-     | Ok verdict -> Judged { verdict; status }
+     | Ok verdict ->
+       let chain = Keeper_check_chain.of_registration registration in
+       Judged { verdict = Keeper_check_chain.verdict chain ~record verdict; status }
      | Error reason -> Not_judged { reason; status })
   | Timed_out { stdout = _; stderr = _ } -> Timed_out
   | Box_failed { step; reason } -> Box_failed { step; reason }
@@ -166,7 +183,7 @@ let tell_if_owed t (run : Record.run) =
 
 (* Write a run's completion, then wake its Keeper. The completion is known by
    now, so a server that stops does not keep it from the record. *)
-let finish t ~run_id completion =
+let finish t ~run_id ~registration completion =
   match
     Eio.Cancel.protect (fun () ->
       Record.complete t.record ~run_id (fun (_ : Record.completion option) -> completion))
@@ -179,10 +196,10 @@ let finish t ~run_id completion =
     let first_failure =
       with_held t (fun held ->
         let previous = Hashtbl.find_opt held run_id in
-        Hashtbl.replace held run_id (Unwritten completion);
+        Hashtbl.replace held run_id { registration; state = Unwritten completion };
         match previous with
-        | Some (Unwritten _) -> false
-        | Some (Live _) | None -> true)
+        | Some { state = Unwritten _; _ } -> false
+        | Some { state = Live _; _ } | None -> true)
     in
     (* The listing reads an unwritten completion as the run's end. A retry
        that fails again changes nothing a reader sees. *)
@@ -190,13 +207,14 @@ let finish t ~run_id completion =
     Log.Keeper.error "check_run_record_unwritten: run %s: %s" run_id detail
 ;;
 
-let run_to_end t ~run_id ~(runnable : runnable) ~box ~stop ~harness ~deliverable =
+let run_to_end t ~run_id ~registration ~(runnable : runnable) ~box ~stop ~harness ~deliverable
+  =
   Fun.protect
     ~finally:(fun () ->
       with_held t (fun held ->
         match Hashtbl.find_opt held run_id with
-        | Some (Live _) -> Hashtbl.remove held run_id
-        | Some (Unwritten _) | None -> ()))
+        | Some { state = Live _; _ } -> Hashtbl.remove held run_id
+        | Some { state = Unwritten _; _ } | None -> ()))
     (fun () ->
        (* [run_on] raises only a cancellation: the server is stopping, and a
           restart reads the run back as interrupted. *)
@@ -204,9 +222,11 @@ let run_to_end t ~run_id ~(runnable : runnable) ~box ~stop ~harness ~deliverable
          Keeper_check_box_run.run_on ~stop box ~argv:runnable.definition.argv ~harness
            ~deliverable
        in
-       finish t ~run_id
+       finish t ~run_id ~registration
          { Record.ended_at = Time_compat.now ()
-         ; outcome = outcome_of_box ~steps:runnable.definition.steps report.outcome
+         ; outcome =
+             outcome_of_box ~record:t.record ~registration ~steps:runnable.definition.steps
+               report.outcome
          ; cleanup = cleanup_of_box report.cleanup
          ; notice = Owed
          })
@@ -247,11 +267,25 @@ let start t ~sw (request : request) =
     ; channel = request.channel
     }
   in
+  let chain = Keeper_check_chain.of_registration registration in
   (* The run is reachable by {!cancel} before its row is written, so a cancel
      that reads the row always finds the run. *)
   let stop, resolve = Eio.Promise.create () in
-  with_held t (fun held ->
-    Hashtbl.replace held id (Live { keeper = request.keeper; stopped = stop; stop = resolve }));
+  let* () =
+    with_held t (fun held ->
+      let in_this_chain =
+        Hashtbl.to_seq held
+        |> Seq.find (fun ((_ : string), (other : held)) ->
+          Keeper_check_chain.equal chain (Keeper_check_chain.of_registration other.registration))
+      in
+      match in_this_chain with
+      | Some (run_id, other) ->
+        Error (Check_running { run_id; keeper = other.registration.keeper })
+      | None ->
+        Hashtbl.replace held id
+          { registration; state = Live { stopped = stop; stop = resolve } };
+        Ok ())
+  in
   match Record.register t.record ~run_id ~started_at:(Time_compat.now ()) registration with
   | Error detail ->
     with_held t (fun held -> Hashtbl.remove held id);
@@ -262,7 +296,7 @@ let start t ~sw (request : request) =
        may leave it. *)
     Eio.Fiber.fork ~sw (fun () ->
       match
-        run_to_end t ~run_id:id ~runnable ~box ~stop ~harness
+        run_to_end t ~run_id:id ~registration ~runnable ~box ~stop ~harness
           ~deliverable:request.deliverable
       with
       | () -> ()
@@ -294,15 +328,15 @@ let cancel t ~run_id request =
     | Operator_cancel -> By_operator
   in
   match with_held t (fun held -> Hashtbl.find_opt held run_id) with
-  | Some (Live running) ->
-    if not (allowed running.keeper)
+  | Some { registration; state = Live running } ->
+    if not (allowed registration.keeper)
     then Not_callers_run
     else (
       (* A second cancel finds the stop already resolved; the first one's
          canceller stands. *)
       if Eio.Promise.try_resolve running.stop by then t.on_change ();
       Stop_requested)
-  | Some (Unwritten _) | None ->
+  | Some { state = Unwritten _; _ } | None ->
     (* Not running in this server, whatever the record says. *)
     (match Record.find t.record ~run_id with
      | None -> Unknown_run
@@ -312,8 +346,8 @@ let cancel t ~run_id request =
 
 let stop_requested t ~run_id =
   match with_held t (fun held -> Hashtbl.find_opt held run_id) with
-  | Some (Live running) -> Eio.Promise.peek running.stopped
-  | Some (Unwritten _) | None -> None
+  | Some { state = Live running; _ } -> Eio.Promise.peek running.stopped
+  | Some { state = Unwritten _; _ } | None -> None
 ;;
 
 module String_map = Map.Make (String)
@@ -328,8 +362,8 @@ let group_runs t ~group ~checks =
   let unwritten =
     with_held t (fun held ->
       Hashtbl.fold
-        (fun run_id entry found ->
-           match entry with
+        (fun run_id { state; registration = (_ : Record.registration) } found ->
+           match state with
            | Unwritten completion -> String_map.add run_id completion found
            | Live _ -> found)
         held String_map.empty)
@@ -385,7 +419,7 @@ let sweep_one t (run : Record.run) (interrupted : Record.completion) =
                 run.registration.runner))
   in
   (* Nothing else writes a run whose folder awaits the sweep. *)
-  finish t ~run_id:run.run_id { interrupted with cleanup }
+  finish t ~run_id:run.run_id ~registration:run.registration { interrupted with cleanup }
 ;;
 
 let sweep_pending t =
@@ -425,12 +459,13 @@ let settle_owed t =
       (fun () ->
          with_held t (fun held ->
            Hashtbl.fold
-             (fun run_id entry owed ->
-                match entry with
-                | Unwritten completion -> (run_id, completion) :: owed
+             (fun run_id { state; registration } owed ->
+                match state with
+                | Unwritten completion -> (run_id, registration, completion) :: owed
                 | Live _ -> owed)
              held [])
-         |> List.iter (fun (run_id, completion) -> finish t ~run_id completion);
+         |> List.iter (fun (run_id, registration, completion) ->
+           finish t ~run_id ~registration completion);
          List.iter (tell_if_owed t) (Record.runs t.record))
 ;;
 

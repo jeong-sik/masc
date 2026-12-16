@@ -5,8 +5,11 @@ masc packs the listed files into deliverable.tar, by their paths, and runs the \
 check's fixed command on the group's checker box. You choose only which check \
 to run and which files it sees; the command and its harness are the group's. \
 The check runs in the background: you are woken with one sentence when it ends, \
-saying whether it passed, which steps failed, or why there is no verdict. Read \
-keeper_check_status with the run_id for the details."""
+saying whether it passed, which steps failed, or why there is no verdict. Until \
+then the same check of the same paths for the same Task does not start again. A \
+run that fails again is recorded as stopped unless its failed steps are some, \
+and not all, of the steps the last failure had. Read keeper_check_status with \
+the run_id for the details."""
 defer_loading = true
 
 [[params]]
@@ -21,7 +24,7 @@ name = "task"
 type = "string"
 min_length = 1
 required = true
-description = "The id of the Task this check is for. It is kept in the run's record."
+description = "The id of the Task this check is for. It is kept in the run's record, and a failure is compared only with earlier ones of the same Task."
 
 [[params]]
 name = "artifacts"

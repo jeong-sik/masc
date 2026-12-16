@@ -6,15 +6,19 @@ open Alcotest
 open Masc
 open Check_box_fixture
 module Verdict = Keeper_check_verdict
+module Chain = Keeper_check_chain
 module Record = Keeper_check_run_record
 module Service = Keeper_check_run_service
 module Wake = Keeper_check_run_wake
 
 let steps = [ "schema"; "render"; "text-overlap" ]
 
+let failed_at step rest : Verdict.failed_steps = Failure_progress_laws.Items (step, rest)
+let names failed = String.concat "," (Verdict.step_names failed)
+
 let verdict_text = function
   | Ok Verdict.Passed -> "passed"
-  | Ok (Verdict.Failed failed) -> "failed " ^ String.concat "," failed
+  | Ok (Verdict.Failed failed) -> "failed " ^ names failed
   | Ok (Verdict.Stopped reason) -> "stopped " ^ reason
   | Error (_ : string) -> "not a verdict"
 ;;
@@ -119,10 +123,22 @@ let ok_or_fail = function
   | Error error -> fail error
 ;;
 
+let recorded_text : Record.verdict -> string = function
+  | Passed -> "passed"
+  | Failed { steps; progress } ->
+    Printf.sprintf "failed %s, %s" (names steps)
+      (match progress with
+       | First -> "first"
+       | Shrunk -> "shrunk"
+       | Unread -> "unread")
+  | Stopped (By_check reason) -> "stopped by the check: " ^ reason
+  | Stopped (Not_shrinking { previous; current }) ->
+    Printf.sprintf "stopped, %s after %s" (names current) (names previous)
+;;
+
 let outcome_text : Record.outcome -> string = function
   | Judged { verdict; status } ->
-    Printf.sprintf "judged %s (%s)"
-      (Yojson.Safe.to_string (Verdict.to_yojson verdict))
+    Printf.sprintf "judged %s (%s)" (recorded_text verdict)
       (match status with
        | Unix.WEXITED code -> "exit " ^ string_of_int code
        | Unix.WSIGNALED signal -> "signal " ^ string_of_int signal
@@ -167,11 +183,35 @@ let test_the_record_reads_back_what_it_wrote () =
       , Judged { verdict = Passed; status = Unix.WEXITED 0 }
       , Removed )
     ; ( "run-failed"
-      , Judged { verdict = Failed [ "render" ]; status = Unix.WEXITED 1 }
+      , Judged
+          { verdict = Failed { steps = failed_at "render" [ "schema" ]; progress = First }
+          ; status = Unix.WEXITED 1
+          }
+      , Removed )
+    ; ( "run-failed-at-fewer"
+      , Judged
+          { verdict = Failed { steps = failed_at "render" []; progress = Shrunk }
+          ; status = Unix.WEXITED 1
+          }
+      , Removed )
+    ; ( "run-failed-uncompared"
+      , Judged
+          { verdict = Failed { steps = failed_at "render" []; progress = Unread }
+          ; status = Unix.WEXITED 1
+          }
       , Removed )
     ; ( "run-stopped"
-      , Judged { verdict = Stopped "key in page"; status = Unix.WSIGNALED 9 }
+      , Judged { verdict = Stopped (By_check "key in page"); status = Unix.WSIGNALED 9 }
       , Left "box gone" )
+    ; ( "run-not-shrinking"
+      , Judged
+          { verdict =
+              Stopped
+                (Not_shrinking
+                   { previous = failed_at "render" []; current = failed_at "schema" [ "render" ] })
+          ; status = Unix.WEXITED 1
+          }
+      , Removed )
     ; "run-not-judged", Not_judged { reason = "not JSON"; status = Unix.WEXITED 0 }, Removed
     ; "run-timed-out", Timed_out, Removed
     ; "run-box-failed", Box_failed { step = Upload_harness; reason = "disk full" }, Removed
@@ -222,10 +262,33 @@ let test_each_ending_is_one_sentence () =
          ("Check page of group pages on task-1 (run run-1) " ^ ending ^ ".")
          (Wake.sentence run { ended_at = 2.; outcome; cleanup = Removed; notice = Owed }))
     [ Judged { verdict = Passed; status = exit_0 }, "passed"
-    ; ( Judged { verdict = Failed [ "render"; "schema" ]; status = Unix.WEXITED 1 }
+    ; ( Judged
+          { verdict = Failed { steps = failed_at "render" [ "schema" ]; progress = First }
+          ; status = Unix.WEXITED 1
+          }
       , "failed at render, schema" )
-    ; ( Judged { verdict = Stopped "key in page"; status = exit_0 }
+    ; ( Judged
+          { verdict = Failed { steps = failed_at "render" []; progress = Shrunk }
+          ; status = Unix.WEXITED 1
+          }
+      , "failed at render, fewer steps than before" )
+    ; ( Judged
+          { verdict = Failed { steps = failed_at "render" []; progress = Unread }
+          ; status = Unix.WEXITED 1
+          }
+      , "failed at render; the record of check runs did not read whole, so masc could not compare that with earlier failures"
+      )
+    ; ( Judged { verdict = Stopped (By_check "key in page"); status = exit_0 }
       , "stopped, for a reason that fixing the work will not mend: key in page" )
+    ; ( Judged
+          { verdict =
+              Stopped
+                (Not_shrinking
+                   { previous = failed_at "render" []; current = failed_at "schema" [ "render" ] })
+          ; status = Unix.WEXITED 1
+          }
+      , "stopped, because the steps it fails at did not shrink: they were render, and now they are schema, render"
+      )
     ; ( Not_judged { reason = "the last line is not JSON:\n\xff"; status = exit_0 }
       , "ended without a verdict: the last line is not JSON: \u{FFFD}" )
     ; Timed_out, "ended without a verdict: it ran past its limit of 10 seconds"
@@ -239,6 +302,131 @@ let test_each_ending_is_one_sentence () =
       , "ended without a verdict: it was cut off or its result was lost, and it can be started again" )
     ; Run_raised "Failure", "ended without a verdict: masc failed while running it: Failure"
     ]
+;;
+
+(* Register a run, judge it from the record as the service does, and write
+   its end. *)
+let judge ?(registration = registration ()) ?(started_at = 1.) record id verdict =
+  ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at registration);
+  let recorded = Chain.verdict (Chain.of_registration registration) ~record verdict in
+  ok_or_fail
+    (Record.complete record ~run_id:id (fun (_ : Record.completion option) ->
+       { ended_at = started_at +. 1.
+       ; outcome = Judged { verdict = recorded; status = Unix.WEXITED 0 }
+       ; cleanup = Removed
+       ; notice = Queued
+       }));
+  recorded_text recorded
+;;
+
+let ended_otherwise record id outcome =
+  ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at:1. (registration ()));
+  ok_or_fail
+    (Record.complete record ~run_id:id (fun (_ : Record.completion option) ->
+       { ended_at = 2.; outcome; cleanup = Removed; notice = Queued }))
+;;
+
+let fresh_record () = Record.replay (Filename.concat (temp_dir ()) Record.storage_filename)
+
+(* A chain fails for as long as its failed steps shrink. A failure at any
+   other steps is a stop, and what it is compared with stays. *)
+let test_a_chain_fails_only_while_its_steps_shrink () =
+  let record = fresh_record () in
+  let judged what expected id verdict = check string what expected (judge record id verdict) in
+  judged "the first failure" "failed schema,render, first" "run-1"
+    (Failed (failed_at "schema" [ "render" ]));
+  ended_otherwise record "run-2" Timed_out;
+  ended_otherwise record "run-3" (Cancelled By_keeper);
+  judged "fewer steps, with no verdict in between" "failed render, shrunk" "run-4"
+    (Failed (failed_at "render" []));
+  judged "the same step again" "stopped, render after render" "run-5"
+    (Failed (failed_at "render" []));
+  judged "another step" "stopped, text-overlap after render" "run-6"
+    (Failed (failed_at "text-overlap" []));
+  judged "the check stops it" "stopped by the check: key in page" "run-7"
+    (Stopped "key in page");
+  judged "a stop is nothing to compare with" "stopped, schema,render after render" "run-8"
+    (Failed (failed_at "schema" [ "render" ]));
+  judged "a pass" "passed" "run-9" Passed;
+  judged "the first failure after a pass" "failed render,text-overlap, first" "run-10"
+    (Failed (failed_at "render" [ "text-overlap" ]))
+;;
+
+(* Who starts a check, from which group and by which name does not matter. *)
+let test_a_chain_is_a_task_a_definition_and_its_files () =
+  let record = fresh_record () in
+  let base = registration () in
+  let failure = Verdict.Failed (failed_at "render" []) in
+  check string "the first run" "failed render, first" (judge record "run-1" failure);
+  List.iteri
+    (fun index (what, registration, expected) ->
+       check string what expected
+         (judge ~registration record (Printf.sprintf "run-other-%d" index) failure))
+    [ "another Task", { base with task = "task-2" }, "failed render, first"
+    ; ( "another definition"
+      , { base with definition_sha256 = String.make 64 'd' }
+      , "failed render, first" )
+    ; ( "another set of files"
+      , { base with artifacts = [ "a.css"; "index.html" ] }
+      , "failed render, first" )
+    ; ( "the same definition under another name"
+      , { base with keeper = "keeper-b"; group = "posts"; check = "page-again" }
+      , "stopped, render after render" )
+    ; ( "other bytes in the same files"
+      , { base with deliverable_sha256 = String.make 64 'e' }
+      , "stopped, render after render" )
+    ]
+;;
+
+(* The clock is set back between two runs. The second run's failure is still
+   the newer one, also for the next server. *)
+let test_a_chain_goes_by_start_order_not_by_the_clock () =
+  let path = Filename.concat (temp_dir ()) Record.storage_filename in
+  let record = Record.replay path in
+  check string "before" "failed schema,render, first"
+    (judge ~started_at:100. record "run-1" (Failed (failed_at "schema" [ "render" ])));
+  check string "after the clock is set back" "failed render, shrunk"
+    (judge ~started_at:50. record "run-2" (Failed (failed_at "render" [])));
+  check string "compared with the newer one" "stopped, schema after render"
+    (judge ~started_at:60. record "run-3" (Failed (failed_at "schema" [])));
+  check string "and after a restart" "stopped, schema after render"
+    (judge ~started_at:70. (Record.replay path) "run-4" (Failed (failed_at "schema" [])))
+;;
+
+(* A row that does not read may be the failure to compare with, or the pass
+   that clears it. A failure judged then is a failure, and no later one is
+   compared with it. *)
+let test_a_failure_is_not_compared_when_the_record_did_not_read () =
+  let path = Filename.concat (temp_dir ()) Record.storage_filename in
+  let record = Record.replay path in
+  check string "a failure that reads" "failed schema,render, first"
+    (judge record "run-1" (Failed (failed_at "schema" [ "render" ])));
+  let whole = read_file path in
+  save path (whole ^ "not a row\n");
+  let damaged = Record.replay path in
+  check int "one row does not read" 1 (Record.unreadable_rows damaged);
+  check string "a failure" "failed render, unread"
+    (judge damaged "run-2" (Failed (failed_at "render" [])));
+  check string "the same failure again" "failed render, unread"
+    (judge damaged "run-3" (Failed (failed_at "render" [])));
+  check string "a stop of the check's own" "stopped by the check: key in page"
+    (judge damaged "run-4" (Stopped "key in page"));
+  let after_the_damage =
+    let written = read_file path in
+    let from = String.length whole + String.length "not a row\n" in
+    String.sub written from (String.length written - from)
+  in
+  save path (whole ^ after_the_damage);
+  check string "the bad row taken out: compared with the failure that counted"
+    "failed render, shrunk"
+    (judge (Record.replay path) "run-5" (Failed (failed_at "render" [])));
+  save path (String.sub whole 0 (String.length whole - 1));
+  let cut_short = Record.replay path in
+  check int "a last row cut short is not counted" 0 (Record.unreadable_rows cut_short);
+  check string "its failure is not compared either" "failed render, unread"
+    (recorded_text
+       (Chain.verdict (Chain.of_registration (registration ())) ~record:cut_short
+          (Failed (failed_at "render" []))))
 ;;
 
 let pending ~base_path keeper =
@@ -350,7 +538,7 @@ let test_a_run_records_its_verdict () =
       [ "sh"; "-c"; "cat harness.tar deliverable.tar; echo; echo '{\"result\":\"passed\"}'" ]
   in
   let passed = start service ~sw passed_request in
-  check string "the command's verdict" "judged {\"result\":\"passed\"} (exit 0); removed"
+  check string "the command's verdict" "judged passed (exit 0); removed"
     (until_ended env service passed);
   check bool "the run's folder is removed" false
     (Sys.file_exists (run_folder ~box_root passed));
@@ -605,11 +793,109 @@ let test_an_unwritten_completion_is_written_again () =
   Sys.rename aside path;
   Service.settle_owed service;
   check int "the written end is announced" 3 (Atomic.get changes);
-  let expected = "judged {\"result\":\"passed\"} (exit 0); removed" in
+  let expected = "judged passed (exit 0); removed" in
   check string "the record" expected (run_status (Service.record service) id);
   check string "the next server reads it" expected (run_status (Record.replay path) id);
   check_queued "the caller is told" ~base_path "keeper-a"
     [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) passed." id ]
+;;
+
+let failed_line steps =
+  Yojson.Safe.to_string
+    (`Assoc
+       [ "result", `String "failed"
+       ; "steps", `List (List.map (fun step -> `String step) steps)
+       ])
+;;
+
+(* The same check on the same files for the same Task, three failures in a
+   row. The third does not shrink, and its Keeper reads that the check
+   stopped. *)
+let test_a_failure_that_does_not_shrink_stops_the_check () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let base_path, _, harness_sha256, service = service_fixture () in
+  let verdict = Filename.concat base_path "verdict" in
+  let request = request ~harness_sha256 [ "cat"; verdict ] in
+  let run failed =
+    save verdict (failed_line failed);
+    let id = start service ~sw request in
+    until env (fun () -> String.equal (notice_text (Service.record service) id) "queued");
+    id
+  in
+  let first = run [ "schema"; "render" ] in
+  let second = run [ "render" ] in
+  let third = run [ "render" ] in
+  check (list string) "the record"
+    [ "judged failed schema,render, first (exit 0); removed"
+    ; "judged failed render, shrunk (exit 0); removed"
+    ; "judged stopped, render after render (exit 0); removed"
+    ]
+    (List.map (run_status (Service.record service)) [ first; second; third ]);
+  let told id ending =
+    id, Printf.sprintf "Check page of group pages on task-1 (run %s) %s." id ending
+  in
+  check_queued "the caller's queue" ~base_path "keeper-a"
+    [ told first "failed at schema, render"
+    ; told second "failed at render, fewer steps than before"
+    ; told third
+        "stopped, because the steps it fails at did not shrink: they were render, and now they are render"
+    ]
+;;
+
+(* One run of a chain goes at a time, until its end is in the record: the
+   next one's failure is compared with it. *)
+let test_one_run_of_a_chain_goes_at_a_time () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let base_path, _, harness_sha256, service = service_fixture () in
+  let release = Filename.concat base_path "commands-may-end" in
+  let argv =
+    [ "sh"
+    ; "-c"
+    ; Printf.sprintf "until [ -e %s ]; do sleep 0.05; done; echo '{\"result\":\"passed\"}'"
+        (shell_quote release)
+    ]
+  in
+  let request = request ~harness_sha256 argv in
+  let first = start service ~sw request in
+  let refused what (request : Service.request) =
+    match Service.start service ~sw request with
+    | Error (Check_running { run_id; keeper }) ->
+      check (pair string string) what (first, "keeper-a") (run_id, keeper)
+    | Error refusal -> failf "%s: %s" what (Service.start_refusal_to_string refusal)
+    | Ok (_ : Keeper_check_box_run.run_id) -> failf "%s: it started" what
+  in
+  refused "the same Keeper" request;
+  refused "another Keeper, the same definition under another name"
+    { request with
+      keeper = "keeper-b"
+    ; definition = definition ~name:"page-again" ~harness_sha256:(Some harness_sha256) argv
+    };
+  (* Another Task's run starts beside it. *)
+  let (_ : string) = start service ~sw { request with task = "task-2" } in
+  let path = record_path ~base_path in
+  let aside = path ^ ".aside" in
+  Sys.rename path aside;
+  Unix.mkdir path 0o700;
+  save release "";
+  until env (fun () ->
+    List.for_all
+      (fun (run : Record.run) ->
+         match run.status with
+         | Ended _ -> true
+         | Running -> false)
+      (Service.group_runs service ~group:"pages" ~checks:[ "page" ]));
+  refused "its end is known and not yet written" request;
+  Unix.rmdir path;
+  Sys.rename aside path;
+  Service.settle_owed service;
+  check string "once it is written the next one runs" "judged passed (exit 0); removed"
+    (until_ended env service (start service ~sw request))
 ;;
 
 (* A run has one row in its Keeper's queue however often it is delivered,
@@ -724,6 +1010,7 @@ let test_a_refused_start_writes_nothing () =
     | Error (Harness_missing (_ : string)) -> "harness missing"
     | Error (Harness_unreadable detail) -> "harness unreadable: " ^ detail
     | Error (Box_refused refusal) -> Keeper_check_box_run.refusal_to_string refusal
+    | Error (Check_running { run_id; keeper = (_ : string) }) -> "running: " ^ run_id
     | Error (Record_unwritten detail) -> "record unwritten: " ^ detail
   in
   let base = request ~harness_sha256 [ "true" ] in
@@ -955,6 +1242,16 @@ let () =
               test_the_record_reads_back_what_it_wrote
           ; test_case "each ending is one sentence" `Quick test_each_ending_is_one_sentence
           ] )
+      ; ( "chain"
+        , [ test_case "a chain fails only while its steps shrink" `Quick
+              test_a_chain_fails_only_while_its_steps_shrink
+          ; test_case "a chain is a Task, a definition and its files" `Quick
+              test_a_chain_is_a_task_a_definition_and_its_files
+          ; test_case "a chain goes by start order, not by the clock" `Quick
+              test_a_chain_goes_by_start_order_not_by_the_clock
+          ; test_case "a failure is not compared when the record did not read" `Quick
+              test_a_failure_is_not_compared_when_the_record_did_not_read
+          ] )
       ; ( "service"
         , [ test_case "a run records its verdict" `Quick test_a_run_records_its_verdict
           ; test_case "the caller cancels its run" `Quick test_the_caller_cancels_its_run
@@ -965,6 +1262,10 @@ let () =
               test_a_runs_end_wakes_its_keeper_once
           ; test_case "an unwritten completion is written again" `Quick
               test_an_unwritten_completion_is_written_again
+          ; test_case "a failure that does not shrink stops the check" `Quick
+              test_a_failure_that_does_not_shrink_stops_the_check
+          ; test_case "one run of a chain goes at a time" `Quick
+              test_one_run_of_a_chain_goes_at_a_time
           ; test_case "a run has one row" `Quick test_a_run_has_one_row
           ; test_case "a turn filed before the start still counts" `Quick
               test_a_turn_filed_before_the_start_still_counts

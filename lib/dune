@@ -389,7 +389,10 @@
   masc.patchbay_fusion
   masc.patchbay_stage
   masc.patch_walk_laws
-  masc.patch_walk_store)
+  masc.patch_walk_store
+  ; Keeper_check_verdict keeps a failure's steps in its [items], and
+  ; Keeper_check_chain asks it whether a failure shrank.
+  masc.failure_progress_laws)
  (preprocess
   (pps
    ppx_deriving_yojson

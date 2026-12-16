@@ -3454,6 +3454,7 @@
  (deps %{workspace_root}/schema.graphql)
  (libraries
   masc_test_deps
+  masc.failure_progress_laws
   masc.fusion_core
   masc.goal_measure
   masc.patchbay
@@ -4393,7 +4394,12 @@
 (test
  (name test_keeper_check_run)
  (modules test_keeper_check_run)
- (libraries masc_test_deps check_box_fixture masc.patchbay eio_main))
+ (libraries
+  masc_test_deps
+  check_box_fixture
+  masc.failure_progress_laws
+  masc.patchbay
+  eio_main))
 
 (test
  (name test_keeper_check_run_tool)

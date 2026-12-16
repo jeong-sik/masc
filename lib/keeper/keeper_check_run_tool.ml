@@ -298,7 +298,7 @@ let start service ~sw ~config ~keeper ~continuation_channel args =
   | Ok run_id ->
     callers_run service ~keeper ~run_id:(Keeper_check_box_run.run_id_to_string run_id)
     |> Result.map view
-  | Error ((Definition_unset _ | Harness_missing _ | Box_refused _) as refusal) ->
+  | Error ((Definition_unset _ | Harness_missing _ | Box_refused _ | Check_running _) as refusal) ->
     refuse (Service.start_refusal_to_string refusal)
   | Error (Harness_unreadable _ as refusal) -> fault (Service.start_refusal_to_string refusal)
   (* The start row may be in the file although its write failed, so whether

@@ -595,6 +595,10 @@ class ScriptDesk:
                 detail["today"] = on_air_today(self.store, station, row["channel"], float(self.air.clock()),
                                                 active_sources(self.air.config.data_dir))
             host = row["author"]
+            if before_revision is None and copy.get("excerpt_id") and row["state"] in (State.REVIEW, State.CHANGES):
+                detail["excerpt"] = self.air.briefs.current_excerpt(
+                    row["channel"], host, copy["excerpt_id"], float(self.air.clock()),
+                )
             if reply := copy.get("panel_reply"):
                 ask = self.store.get_panel_ask(reply["ask_id"])
                 if ask and row["state"] != State.CANCELLED:
@@ -1241,6 +1245,9 @@ class ScriptDesk:
         if not self._current(row, now):
             return "programme_changed"
         pending = row["state"] in (State.REVIEW, State.CHANGES)
+        if (copy.get("excerpt_id") and (pending or row["started_at"] is None)
+                and not self.air.briefs.current_excerpt(row["channel"], row["author"], copy["excerpt_id"], now)):
+            return "excerpt_withdrawn"
         if ("repeat_of_ask_id" in copy and (pending or row["started_at"] is None)
                 and not self.previous_exchange(row["author"], row["channel"], copy)):
             return "panel_exchange_changed"
@@ -1486,7 +1493,8 @@ class ScriptDesk:
             raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
 
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
-                     feedback: str | None, suggestion: str | None, grant: str | None, mark_effect) -> dict:
+                     feedback: str | None, suggestion: str | None, grant: str | None, mark_effect, *,
+                     verified_excerpt_id: str | None = None) -> dict:
         now = float(self.air.clock())
         with self.store.transaction():
             row = self._pending(script_id, revision, State.REVIEW, now)
@@ -1500,6 +1508,9 @@ class ScriptDesk:
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
             self._check_panel_feedback(submitted, note)
+            expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
+            if verified_excerpt_id != expected:
+                raise ValueError("Confirm the reviewed excerpt ID only when approving its exact script")
             if verdict == Verdict.RESELECT and (
                     not submitted.get("recording") or submitted.get("request_id") or source or reply):
                 raise ValueError("Only a presenter song without a listener request can be reselected")
@@ -1526,6 +1537,7 @@ class ScriptDesk:
         recording = copy.pop("recording")
         copy.pop("break_note", None)  # Private to the author and the reviewing desk.
         copy.pop("self_review", None)
+        copy.pop("excerpt_id", None)  # Verified separately. Never passed to the speech engine.
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:

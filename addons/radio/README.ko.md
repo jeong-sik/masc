@@ -425,6 +425,43 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 신청과 대화에 맞춰 곡을 고릅니다. 메모를 넣어도 녹음, 선곡 예약, 출연 동의나 검수는 일어나지 않습니다.
 편성이나 담당자가 달라진 회차와 다음 날에는 기존 메모가 표시되지 않습니다. 판본과 철회 기록은 보존합니다.
 
+### 보도 대본을 읽고 필요한 구간만 고르기
+
+먼저 취재 원문에서 누가 무슨 말을 했는지, 앞에 붙은 조건과 뒤의 반론이 무엇인지 읽습니다.
+다른 매체의 취재와 대조해 사건 날짜와 정정 여부를 확인하고 공식 영상에서 앞뒤까지 들어 봅니다.
+문장을 자르면 뜻이 바뀌거나 재생 시각과 이용 권한을 확인할 수 없을 때는 영상 없이 진행합니다.
+
+운영자는 `station.toml` 옆의 `report-sources.json`에 취재 원문 호스트와 공식 업로더를 연결합니다.
+`channel_url`은 YouTube oEmbed의 `author_url`과 같아야 합니다. 파일이 없거나 잘못되면 구간을 받지 않습니다.
+
+```json
+{"publishers":{"news.example.org":{"credit":"지역 방송","channel_url":"https://www.youtube.com/@example"}},"listener_playback":false}
+```
+
+1. `radio_newsroom`의 `brief`에서 `excerpt_sources`와 공개 설정을 확인합니다.
+   `prepare`에 전체 본문과 함께 아래와 같은 `excerpt`를 넣습니다. 앞뒤까지 각자 말로 요약하세요.
+   시작과 끝, 영상 전체 길이는 밀리초입니다. 끝 시각은 포함하지 않습니다. 영상 전체를 고를 수 없습니다.
+
+```json
+{
+  "video_id":"ABCDEFGHIJK", "published_on":"2026-12-10",
+  "transcript_url":"https://news.example.org/story/4",
+  "corroboration_url":"https://museum.example.org/exhibitions/5",
+  "before":"개관일 안내", "passage":"관장이 바뀐 동선을 설명한다.", "after":"다음 전시 소개",
+  "start_ms":31500, "end_ms":48200, "duration_ms":126000
+}
+```
+
+2. 진행자는 소리만 듣는 청취자도 따라올 수 있게 쓴 원고에 `show.preparation.excerpt.id`를
+   `excerpt_id`로 붙여 `radio_speak(delivery="scripted")`에 보냅니다. 검수자는 알림으로
+   `radio_scripts`를 열어 취재 원문, 별도 출처의 독립성, 맥락, 시간과 이용 허용 여부를 확인합니다.
+   승인할 때만 `radio_script_review`에 동일한 `verified_excerpt_id`를 넣습니다.
+   메모를 바꾸면 다시 검수합니다. `excerpt`를 빼거나 메모를 철회하면 연결이 사라집니다.
+3. 청취 화면 재생은 기본으로 꺼져 있습니다. 지원하는 수신기에서 `listener_playback`을
+   켠 뒤 새로 준비하고 검수한 멘트가 실제로 나가야 버튼이 나타납니다. 누른 사람에게만
+   공식 YouTube 플레이어가 열리고 닫으면 듣고 있던 생방송의 현재 위치로 돌아갑니다.
+   경계 정밀도는 재생기와 브라우저에 따라 달라집니다. 음성을 따로 저장하거나 선곡에 넣지 않습니다.
+
 ### 단독 진행에서 이야기 차례 알리기
 
 패널이 없는 한 회차에서 `radio_newsroom`의 `prepare`에 `story_after_songs`를

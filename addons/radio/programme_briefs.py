@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import secrets
 from typing import TYPE_CHECKING
 
+import report_excerpt
+
 from editorial import desk_binding
 from inputs import Refusal, fields, require_int, require_str
-from models import ChannelConfig, PlaybackMode, SignalKind, SlotFormat, StationConfig, identity, plain, slug
+from models import ChannelConfig, PlaybackMode, SegmentKind, SignalKind, SlotFormat, StationConfig, identity, plain, slug
 from music_research import DEFAULT_LOOKBACK, music_window, references
 from shift_log import HOST_LINE_WINDOW
 
@@ -52,6 +55,7 @@ class ProgrammeBriefs:
     def __init__(self, air: AirEngine):
         self.air = air
         self.store = air.store
+        self.allow_youtube = False
 
     def _music_desk(self, st, ch, now):
         if not any(show.music_editor for show in ch.shows):
@@ -140,7 +144,67 @@ class ProgrammeBriefs:
             note["story_after_songs"] = row["story_after_songs"]
         if row["music_research_json"] is not None:
             note["music_research"] = json.loads(row["music_research_json"])
+        if self.allow_youtube and row["excerpt_json"]:
+            excerpt = json.loads(row["excerpt_json"])
+            if report_excerpt.available(self.air.config.data_dir, excerpt):
+                note["excerpt"] = {**excerpt, "id": identity("radio-report", slot.key, version, excerpt)}
         return version, note
+
+    def current_excerpt(self, channel, host, excerpt_id, now):
+        st = self.air.config.station
+        ch = st.channel(channel)
+        _, start, _ = ch.current_show(now, st.tz())
+        slot = occurrence(self.air, st, ch, start)
+        if slot and slot.host == host:
+            _, note = self._latest(slot)
+            if note and (item := note.get("excerpt")) and item["id"] == excerpt_id:
+                return item
+        return None
+
+    def on_air(self, ch, start, host, now, current):
+        """Associate one approved reference with its aired introduction. Keep all production notes private."""
+        if not self.allow_youtube or not host:
+            return None
+        latest = self.store.db.execute(
+            """SELECT excerpt_json FROM programme_briefs WHERE channel=? AND slot_start=?
+               ORDER BY version DESC LIMIT 1""", (ch.id, start),
+        ).fetchone()
+        if not latest or not latest["excerpt_json"]:
+            return None
+        slot = occurrence(self.air, self.air.config.station, ch, start)
+        if not slot or slot.host != host:
+            return None
+        _, note = self._latest(slot)
+        excerpt = note and note.get("excerpt")
+        if (not excerpt or not excerpt["listener_playback"]
+                or excerpt["video_id"] in self.air.config.recording_access.unavailable_youtube_embeds):
+            return None
+        thread = current["thread_id"] if current and current["kind"] == SegmentKind.VOICE else None
+        if thread and not self.store.panel_thread_since_close(ch.id, thread, now):
+            thread = None
+        # The exact excerpt id (including brief version) had to accompany the
+        # independent review. Neither a draft nor a booking establishes air.
+        row = self.store.db.execute(
+            """SELECT seg.id, seg.thread_id, s.track_segment_id
+                 FROM segments seg JOIN radio_scripts s ON s.voice_segment_id=seg.id
+                 JOIN radio_script_versions v ON v.script_id=s.script_id AND v.revision=s.revision
+                WHERE seg.channel=? AND seg.kind='voice' AND seg.started_at BETWEEN ? AND ?
+                  AND seg.status IN ('playing','finished') AND seg.started_at<seg.ends_at
+                  AND seg.start_seq>?
+                  AND s.channel=seg.channel AND s.author=? AND s.state='queued'
+                  AND v.decision='approve' AND v.reviewer<>s.author
+                  AND json_extract(v.copy_json,'$.excerpt_id')=?
+                ORDER BY seg.start_seq DESC LIMIT 1""",
+            (ch.id, start, now, int(self.store.get_meta(f"host_lines_through:{ch.id}", "0")), host, excerpt["id"]),
+        ).fetchone()
+        if not row:
+            return None
+        # Keep an open viewer intact when the broadcast moves on. Only the
+        # matched intro, its paired recording or its own exchange gets a live button.
+        active = current is not None and (current["id"] in (row["id"], row["track_segment_id"])
+                                          or (thread is not None and row["thread_id"] == thread))
+        return {"segment_id": row["id"], "current": active, "credit": excerpt["publisher"]["credit"],
+                **{key: excerpt[key] for key in ("video_id", "published_on", "start_ms", "end_ms", "duration_ms")}}
 
     def story_after_songs(self, st, ch, start, host):
         slot = occurrence(self.air, st, ch, start)
@@ -176,7 +240,7 @@ class ProgrammeBriefs:
                 "music_window": window,
                 **self._revision(slot, version, st, now), "preparation": note}
 
-    def handle(self, actor, args, mark_effect):
+    async def handle(self, actor, args, mark_effect):
         action = args["action"]
         required = ["action", "channel", "slot_start"]
         if action != "brief":
@@ -187,7 +251,7 @@ class ProgrammeBriefs:
         if action == "brief":
             optional = ("years_ago",)
         elif action == "prepare":
-            optional = ("story_after_songs", "music_sources", "years_ago")
+            optional = ("story_after_songs", "music_sources", "years_ago", "excerpt")
             if "years_ago" in args and not args.get("music_sources"):
                 raise ValueError("Use years_ago with music_sources or a brief read")
         fields(args, required, optional)
@@ -212,10 +276,24 @@ class ProgrammeBriefs:
 
         if action == "brief":
             slot, now, version, note, st = resolve()
-            return self._view(slot, version, note, st, now, window=window_for(note, st))
+            view = self._view(slot, version, note, st, now, window=window_for(note, st))
+            if self.allow_youtube:
+                publishers, public = report_excerpt.policy(self.air.config.data_dir)
+                if publishers:
+                    view.update(excerpt_sources=publishers, listener_playback=public)
+            return view
 
         revision = require_str(args["brief_revision"], "brief_revision", max_len=64)
         body = plain(require_str(args["body"], "body", max_len=1200), 1200) if action == "prepare" else None
+        excerpt = None
+        if "excerpt" in args:
+            slot, now, version, _, st = resolve()
+            if not self.allow_youtube:
+                raise Refusal("youtube_disabled", "The station does not use YouTube")
+            if revision != self._revision(slot, version, st, now)["brief_revision"]:
+                raise Refusal("stale_brief", "Read the current programme and copy before editing")
+            today = datetime.fromtimestamp(now, st.tz()).date()
+            excerpt = await report_excerpt.verify(self.air.config.data_dir, args["excerpt"], today)
         with self.store.transaction():
             # Acquiring the SQLite writer can outlast a slot or a roster change.
             slot, now, version, note, st = resolve()
@@ -235,13 +313,16 @@ class ProgrammeBriefs:
             research = note.get("music_research") if body and note else None
             if "music_sources" in args:
                 research = references(args["music_sources"], window_for(note, st), author=author, at=now)
+            if excerpt and not report_excerpt.available(self.air.config.data_dir, excerpt):
+                raise Refusal("unknown_publisher", "The publisher selection changed")
             mark_effect()
             self.store.db.execute(
                 """INSERT INTO programme_briefs(channel, slot_start, version, programme, author, body,
-                                               created_at, story_after_songs, music_research_json, research_cancelled)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                               created_at, story_after_songs, music_research_json, research_cancelled, excerpt_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (slot.channel, start, version + 1, slot.key, author, body, now, story,
-                 json.dumps(research, ensure_ascii=False) if research else None, int(args.get("music_sources") == {})),
+                 json.dumps(research, ensure_ascii=False) if research else None, int(args.get("music_sources") == {}),
+                 json.dumps(excerpt, ensure_ascii=False) if excerpt else None),
             )
             saved_version, saved = self._latest(slot)
             return self._view(slot, saved_version, saved, st, now, window=window_for(saved, st))

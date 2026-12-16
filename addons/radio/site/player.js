@@ -2968,6 +2968,10 @@
     if (hidden) ytStage.hidden = false;
     const box = ytStage.getBoundingClientRect();
     if (hidden) ytStage.hidden = true;
+    return frameVisible(box);
+  }
+
+  function frameVisible(box) {
     // Pinch zoom and a mobile keyboard can shrink or pan the visible
     // area without changing the layout viewport used by the observer.
     const view = window.visualViewport;
@@ -3328,6 +3332,18 @@
   });
 
   window.RadioPlayer = {
+    loadYouTubeAPI,
+    providerReadyMs: PROVIDER_READY_MS,
+    youtubeLoadedFraction,
+    frameVisible,
+    suspendForReport() {
+      // A pause in a provider belongs to the listener. Let the next
+      // snapshot either keep that pause or retire it with the song.
+      if (!heldWidget && ytBufferPause?.seq !== seq) window.RadioPlayer.stop({ interrupted: true });
+    },
+    reportLevel() {
+      return outputSilent() ? 0 : volume * (mixer?.gain("station") ?? 1);
+    },
     refreshStalledMeter() {
       // Reuse the receiver's one-second progress tick for speech and embeds.
       if (tuned && performance.now() - lastMeterFrame >= 1000) refreshVisibleMeter();
@@ -3618,6 +3634,7 @@
       if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
+      if (window.RadioReport?.session?.active()) return;
       if (expiredSongCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
       observeProgramme(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);

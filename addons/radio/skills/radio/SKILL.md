@@ -71,6 +71,19 @@ The station may read from its approved books after the quiet period set by `read
 A `radio_break_reminder` with reason `station_fill` means the station is covering your break. Check the live channel, your current assignment, pending review and queue before returning. Continue any existing submission at its current revision. When the microphone is open, use the latest programme and listener context to decide what to say or play next.
 If `standby_unfilled` is true, the first round of relief offers ended without a substitute. The original shift still belongs to its presenter. Check the microphone, queue and any pending review. On a panel show, return to the last answer or open a new question from the brief when the previous discussion has closed. Do not infer that a specific colleague declined.
 
+## 취재 영상 인용
+
+- 취재 대본부터 읽고 앞의 조건, 들려줄 발언, 뒤의 반론을 각자 말로 정리합니다.
+  별도 취재와 정정 내역을 대조하고 공식 영상에서 문장 양끝을 직접 확인하세요.
+  시각이나 이용 권한이 불명확하면 확인한 사실만 설명합니다. 영상은 음악으로 등록하지 않습니다.
+- `radio_newsroom(action="brief")`에 `excerpt_sources`가 있으면 해당 회차의 `prepare`에
+  `excerpt`를 넣을 수 있습니다. 대본과 별도 근거 링크, 게시일, 영상 ID, 앞뒤와 본문 요약,
+  시작·끝·전체 길이(밀리초)를 채우세요. 메모를 교체하면서 생략하면 연결이 사라집니다.
+- 진행자는 화면 없이도 이해되는 질문을 쓰고 `radio_speak(delivery="scripted")`의
+  `excerpt_id`에 `show.preparation.excerpt.id`를 넣습니다. 검수자는 `radio_scripts.excerpt`의
+  대목을 다시 확인한 뒤 승인할 때만 같은 ID를 `verified_excerpt_id`로 보냅니다.
+  영상은 선택 사항입니다. 청취자가 봤다고 전제하지 마세요. 패널의 실제 답을 들은 뒤 선곡합니다.
+
 ## 혼자 진행할 때
 
 패널이 없는 회차에서 진행자나 제작진은 `radio_newsroom`의 `prepare`에

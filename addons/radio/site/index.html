@@ -83,7 +83,9 @@
             <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
           </div>
           <p id="listening-status" class="listening-status" role="status" hidden></p>
+          <p id="report-message" class="muted" role="status"></p>
           <div class="np-links">
+            <button type="button" id="open-report" class="btn-secondary" hidden></button>
             <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
             <button type="button" id="spotify-sync-btn" class="btn-secondary" hidden>Sync Spotify</button>
           </div>
@@ -249,6 +251,13 @@
   <script src="/mixer.js" defer></script>
   <script src="/weather.js" defer></script>
   <script src="/player.js" defer></script>
+  <dialog id="report-dialog" aria-labelledby="report-heading">
+    <h3 id="report-heading"></h3>
+    <div id="report-frame"></div>
+    <button type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
+    <button type="button" id="report-back" class="btn-secondary">영상 닫기</button>
+  </dialog>
+  <script src="/report.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

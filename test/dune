@@ -458,10 +458,6 @@
   (flags
    (:standard -w -4))
   (env-vars
-   ; Ignore shell-level workspace overrides so tests stay isolated in temp dirs.
-   ; Prevent inherited shell MASC_BASE_PATH from binding tests to real
-   ; workspace state. Tests that need a base path pass it explicitly.
-   (MASC_BASE_PATH "")
    ; Avoid non-deterministic external network calls during unit tests.
    (ZAI_API_KEY "")
    ; A key exported in the shell would turn TypeSafe AI Jev on in every
@@ -2223,7 +2219,7 @@
 (test
  (name test_voice_config)
  (modules test_voice_config)
- (libraries alcotest yojson masc.voice_config masc.string_util unix))
+ (libraries alcotest yojson masc.config masc.voice_config masc.string_util unix))
 
 ; MCP HTTP session persistence: save/forget/load round-trip through the
 ; fd-safe write path (close_out_noerr finally guard).
@@ -2887,7 +2883,6 @@
 
 (include stanzas/test_workspace_backend_cache_isolation.inc)
 
-(include stanzas/test_workspace_base_path_cache.inc)
 
 (include stanzas/test_dashboard_gate_cli_lane.inc)
 
@@ -3632,7 +3627,7 @@
 (test
  (name test_rfc_0085_pr6_host_config_from_env)
  (modules test_rfc_0085_pr6_host_config_from_env)
- (libraries alcotest masc.host_config unix))
+ (libraries alcotest masc.config masc.host_config unix))
 
 ; Verify the shared MCP dispatch finalizer fires typed observers without
 ; changing the handler result.

@@ -490,14 +490,17 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   in
   (* A group check the previous server was running is read back as
      interrupted. Its folder on the checker box is removed in the background,
-     since a box may be slow or gone. *)
+     since a box may be slow or gone. A run that ended before that server
+     could wake its Keeper is told here. *)
   let start_check_runs () =
     match Keeper_check_run_service.boot ~base_path:config.Workspace.base_path with
     | Ok service ->
       Eio.Fiber.fork ~sw (fun () ->
         Server_bootstrap_loops_fiber.run_steps
           ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
-          [ "check_run_sweep", fun () -> Keeper_check_run_service.sweep service ])
+          [ "check_run_notices", (fun () -> Keeper_check_run_service.settle_owed service)
+          ; "check_run_sweep", (fun () -> Keeper_check_run_service.sweep service)
+          ])
     | Error `Already_installed ->
       Log.Server.warn "check run service was already installed; no sweep at this start"
   in
@@ -865,6 +868,15 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     let reconcile_owned_job_completions () =
       Keeper_owned_job_completion_wake.pulse ~sw owned_job_completions
     in
+    let settle_check_runs () =
+      match Keeper_check_run_service.global () with
+      | None -> ()
+      | Some service ->
+        Eio.Fiber.fork ~sw (fun () ->
+          Server_bootstrap_loops_fiber.run_steps
+            ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "maintenance")
+            [ "check_run_notices", fun () -> Keeper_check_run_service.settle_owed service ])
+    in
     let replay_discord_passive () =
       let base_dir = (Mcp_server.workspace_config state).base_path in
       Server_discord_in_process_gateway.replay_pending_passive ~base_dir
@@ -922,6 +934,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         ; "broadcast_mentions", reconcile_broadcast_mentions
         ; "goal_events", reconcile_goal_events
         ; "owned_job_completions", reconcile_owned_job_completions
+        ; "check_runs", settle_check_runs
         ; "keeper_forks", reconcile_forks
         ; "discord_passive_replay", replay_discord_passive
         ; "unread_tool_results", reconcile_unread_tool_results

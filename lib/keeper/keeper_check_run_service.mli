@@ -8,10 +8,13 @@
     reads the run back as interrupted, and {!sweep} removes the folder it left
     on its box.
 
-    A completion that cannot be written is logged and not kept. The record
-    then says the run is running until the next server reads the file: as
-    interrupted, or with its completion when the write failed only after the
-    row was in the file. *)
+    Once a run's completion is written, the Keeper that called it is woken
+    ({!Keeper_check_run_wake}) and the record says it was told. A completion
+    that cannot be written stays in this server, and {!settle_owed} writes it
+    again; until then the record says the run is running and the Keeper is not
+    woken. A server that stops first loses it, and the next one reads the run
+    back as interrupted, or with its completion when the write failed only
+    after the row was in the file. *)
 
 (** A definition field the run needs but the group file leaves out, as a
     template ships it. *)
@@ -54,6 +57,9 @@ type request =
   ; task : string
   ; artifacts : string list  (** The submitted paths. *)
   ; deliverable : string  (** The bytes of [deliverable.tar]. *)
+  ; channel : Keeper_continuation_channel.t
+      (** Where the calling turn is; the wake at the run's end goes back
+          there. *)
   }
 
 type start_refusal =
@@ -90,7 +96,8 @@ val cancel : t -> run_id:string -> cancel_request -> cancel_result
 
 val sweep : t -> unit
 (** For each run read back as interrupted whose folder is still awaiting
-    removal, remove that folder from its box and write the result. A box the
+    removal, remove that folder from its box, write the result and wake the
+    Keeper that called the run. A box the
     server can no longer admit, or a runner that now names another account or
     root, leaves the folder, and the record says why. So does a box that does
     not answer: the sweep asks each box once. Each removal is bounded
@@ -102,6 +109,12 @@ val sweep : t -> unit
     verify the end of the record or a row did not read
     ({!Keeper_check_run_record.replay_reached_end},
     {!Keeper_check_run_record.unreadable_rows}). *)
+
+val settle_owed : t -> unit
+(** Write each completion this server could not write, then wake the Keeper of
+    each ended run whose wake has not reached its queue. A run awaiting its
+    sweep is left to {!sweep}. What fails again stays owed for the next call.
+    Calls that overlap an active one return immediately. *)
 
 val boot : base_path:string -> (t, [ `Already_installed ]) result
 (** Read the workspace's record, make the server's service and install it

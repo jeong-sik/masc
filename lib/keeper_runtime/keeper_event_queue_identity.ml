@@ -13,6 +13,10 @@ let identity_payload = function
        retries of the same cancellation; identity is the task and who ended
        it. *)
     Task_cancelled { cancellation with tc_reason = None }
+  | Check_run_finished finish ->
+    (* The sentence renders the run's record, and a later server may word it
+       differently; identity is the run. *)
+    Check_run_finished { finish with cr_sentence = "" }
   | ( Board_signal _ | Board_attention _ | Bootstrap | Fusion_completed _
     | Schedule_due _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _
@@ -102,7 +106,7 @@ let payload_identity_of_payload = function
     | Delegate_completed _
     | Composition_completed _
     | Tool_result_ready _
-    | Owned_job_completed _ | Fork_completed _
+    | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
     | Task_outcome _ ) as payload ->
     Identity_canonical_payload (identity_payload payload)
 
@@ -471,6 +475,7 @@ let stimulus_payload_rank = function
   | Owned_job_completed _ -> 14
   | Task_outcome _ -> 15
   | Patchbay_event _ -> 17
+  | Check_run_finished _ -> 19
 
 let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload) =
   match left, right with
@@ -588,6 +593,10 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
          compare_chain
            (compare_owned_job_source l.oj_source r.oj_source)
            (fun () -> compare_continuation_channel l.oj_channel r.oj_channel))
+  | Check_run_finished l, Check_run_finished r ->
+    compare_chain (String.compare l.cr_run_id r.cr_run_id) (fun () ->
+      compare_chain (String.compare l.cr_sentence r.cr_sentence) (fun () ->
+        compare_continuation_channel l.cr_channel r.cr_channel))
   | Task_outcome l, Task_outcome r ->
     compare_chain
       (String.compare l.to_task_id r.to_task_id)
@@ -634,7 +643,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Workspace_message _
       | Delegate_completed _
       | Composition_completed _
-      | Owned_job_completed _ | Fork_completed _
+      | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ )
     , ( Board_signal _
@@ -652,7 +661,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Workspace_message _
       | Delegate_completed _
       | Composition_completed _
-      | Owned_job_completed _ | Fork_completed _
+      | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ ) ) ->
     Int.compare (stimulus_payload_rank left) (stimulus_payload_rank right)
@@ -749,7 +758,8 @@ let admission_identity (stimulus : stimulus) =
      row: the first admitted row stays, with its wake. *)
   (* The operator can change a queued result's urgency before the producer
      receives its ACK. A replay preserves that decision. *)
-  | Patchbay_event _ | Fork_completed _ -> { identity with id_urgency = Normal }
+  | Patchbay_event _ | Fork_completed _ | Check_run_finished _ ->
+    { identity with id_urgency = Normal }
   | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _

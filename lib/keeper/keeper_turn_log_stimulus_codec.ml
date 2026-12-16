@@ -10,7 +10,6 @@ let f_comment = "comment"
 let f_by = "by"
 let f_candidate = "candidate"
 let f_receipt = "receipt"
-let f_run = "run"
 let f_schedule = "schedule"
 let f_occurrence = "occurrence"
 let f_attention = "attention"
@@ -27,6 +26,7 @@ let f_keeper = "keeper"
 let f_tool = "tool"
 let f_fork = "fork"
 let f_job = "job"
+let f_run = "run"
 
 type kind =
   | Kind_board
@@ -47,6 +47,7 @@ type kind =
   | Kind_composition
   | Kind_fork
   | Kind_owned_job
+  | Kind_check_run
   | Kind_patchbay_event
 
 let kind_token = function
@@ -68,6 +69,7 @@ let kind_token = function
   | Kind_composition -> "composition"
   | Kind_fork -> "fork"
   | Kind_owned_job -> "owned_job"
+  | Kind_check_run -> "check_run"
   | Kind_patchbay_event -> "patchbay_event"
 ;;
 
@@ -90,6 +92,7 @@ let kinds =
   ; Kind_composition
   ; Kind_fork
   ; Kind_owned_job
+  ; Kind_check_run
   ; Kind_patchbay_event
   ]
 ;;
@@ -174,6 +177,7 @@ let fields = function
   | Composition { request; tool } -> Kind_composition, [ f_request, request; f_tool, tool ]
   | Fork { fork; receipt } -> Kind_fork, [ f_fork, fork; f_receipt, receipt ]
   | Owned_job { job } -> Kind_owned_job, [ f_job, job ]
+  | Check_run { run } -> Kind_check_run, [ f_run, run ]
   | Patchbay_event { event } -> Kind_patchbay_event, [ f_event, event ]
 ;;
 
@@ -318,6 +322,10 @@ let of_json json =
     let* () = exact [ f_job ] in
     let* job = text f_job in
     Ok (Owned_job { job })
+  | Kind_check_run ->
+    let* () = exact [ f_run ] in
+    let* run = text f_run in
+    Ok (Check_run { run })
   | Kind_patchbay_event ->
     let* () = exact [ f_event ] in
     let* event = text f_event in

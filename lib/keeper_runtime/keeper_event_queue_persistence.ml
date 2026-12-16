@@ -2011,7 +2011,7 @@ let plan_first_projection ~owner ~history ~current ~next ~result (transfer : acc
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Owned_job_completed _ | Fork_completed _ -> Ok (fun () -> Ok ())
+  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
 ;;
 
 let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =

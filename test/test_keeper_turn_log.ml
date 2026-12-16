@@ -99,6 +99,7 @@ let every_stimulus : (Log.stimulus * string) list =
   ; Fork { fork = "fork-1"; receipt = "result" },
     {|{"kind":"fork","fork":"fork-1","receipt":"result"}|}
   ; Owned_job { job = "job-1" }, {|{"kind":"owned_job","job":"job-1"}|}
+  ; Check_run { run = "run-1" }, {|{"kind":"check_run","run":"run-1"}|}
   ; ( Patchbay_event { event = "event-1" }
     , {|{"kind":"patchbay_event","event":"event-1"}|} )
   ]
@@ -243,7 +244,7 @@ let test_every_stimulus () =
             | _ -> fail "a stimulus that is not an object")
          every_stimulus)
   in
-  check int "kinds on the wire" 19 (List.length kinds)
+  check int "kinds on the wire" 20 (List.length kinds)
 ;;
 
 let replace_once ~old ~by source =

@@ -128,6 +128,7 @@ type stimulus =
       }
   | Fork of { fork : string; receipt : string }
   | Owned_job of { job : string }
+  | Check_run of { run : string }
   | Patchbay_event of { event : string }
 
 type line =

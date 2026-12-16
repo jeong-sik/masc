@@ -503,7 +503,7 @@ let queued_patchbay_events ~base_path ~keeper_name =
       | Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Delegate_completed _
       | Keeper_event_queue.Composition_completed _
-      | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Fork_completed _
+      | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Task_outcome _ -> None)
 
 (** Walk up the directory tree from [Sys.getcwd()] until [dune-project] is

@@ -68,6 +68,7 @@ type projected_source_kind =
   | Source_composition_completed
   | Source_fork_completed
   | Source_owned_job_completed
+  | Source_check_run_finished
   | Source_tool_result_ready
   | Source_patchbay_event
 
@@ -334,6 +335,7 @@ let projected_source_kind = function
   | Keeper_event_queue.Tool_result_ready _ -> Source_tool_result_ready
   | Keeper_event_queue.Fork_completed _ -> Source_fork_completed
   | Keeper_event_queue.Owned_job_completed _ -> Source_owned_job_completed
+  | Keeper_event_queue.Check_run_finished _ -> Source_check_run_finished
   | Keeper_event_queue.Patchbay_event _ -> Source_patchbay_event
 ;;
 
@@ -586,7 +588,7 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-    | Composition_completed _ | Owned_job_completed _ | Fork_completed _ -> false
+    | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> false
   in
   let matches (entry : pending_selection) =
     String.equal entry.source.post_id transfer.source.post_id
@@ -1009,7 +1011,7 @@ let source_terminal_receipt_of_stimulus source =
   (* Same reason: an async composition's result belongs to the Keeper that
      submitted it. *)
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   (* A patchbay event carries a sentence and, for a deliberation's end, its
      outcome, and no terminal payload an operator could acknowledge in the

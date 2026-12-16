@@ -146,7 +146,7 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Patchbay_event _ ->
+  | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Patchbay_event _ ->
   let read_result = pending_board_event_of_stimulus ~base_path ~meta_after_triage stim in
   match read_result with
   | Ok _ -> classify_pending_board_event_result read_result
@@ -263,7 +263,8 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Fork_completed _ ->
+  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+  | Keeper_event_queue.Fork_completed _ ->
     (* No dedicated turn_reason: like the other async-completion wakes, the
        stimulus itself forces the keeper to re-run its cycle and proceed on its
        own state. The answer travels in the Board Activity row, so the turn
@@ -451,6 +452,12 @@ let observe_single_heartbeat_stimulus
         event.pe_event_id
         meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
+    | Keeper_event_queue.Check_run_finished finish ->
+      Log.Keeper.info
+        "turn entry: check run end observed run_id=%s (keeper=%s)"
+        finish.cr_run_id
+        meta_after_triage.name;
+      pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Workspace_message message ->
       (* The transcript row committed at the delivery boundary carries the
          content and the message lane reads it, so there is no observation to
@@ -522,7 +529,7 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ ->
@@ -605,7 +612,7 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Workspace_message _
          | Keeper_event_queue.Delegate_completed _
          | Keeper_event_queue.Composition_completed _
-         | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+         | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
          | Keeper_event_queue.Fork_completed _
          | Keeper_event_queue.Task_outcome _
          | Keeper_event_queue.Patchbay_event _ -> None)
@@ -893,7 +900,7 @@ let reconcile_spent_selection_with
   | Delegate_completed _
   (* A settled composition cannot un-settle, so the selection stays worth a
      turn. *)
-  | Composition_completed _ | Owned_job_completed _ | Fork_completed _
+  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
   (* The event happened; nothing settles the row elsewhere. *)
   | Patchbay_event _ ->
     Ok Selection_actionable
@@ -933,7 +940,7 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ ->
+  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
     match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
     | None -> General_sources
     | Some _ -> Routed_attention
@@ -1013,7 +1020,7 @@ let intake
     | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
     | Keeper_event_queue.Patchbay_event _ ->
@@ -1055,7 +1062,7 @@ let intake
            | Keeper_event_queue.Workspace_message _
            | Keeper_event_queue.Delegate_completed _
            | Keeper_event_queue.Composition_completed _
-           | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+           | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
            | Keeper_event_queue.Fork_completed _
            | Keeper_event_queue.Task_outcome _
            | Keeper_event_queue.Patchbay_event _ ->
@@ -1079,7 +1086,7 @@ let intake
     | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
     | Keeper_event_queue.Patchbay_event _ -> false
@@ -1270,7 +1277,7 @@ let intake
              | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Connector_attention _
              | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Completion_authority_rejected _
              | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-             | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+             | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
              | Keeper_event_queue.Fork_completed _
              | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
            in

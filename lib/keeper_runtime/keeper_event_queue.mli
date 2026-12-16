@@ -184,6 +184,11 @@ type stimulus_payload =
   | Owned_job_completed of owned_job_completion
       (** The original job has a complete canonical result. Only identity and
           original source/channel are carried; full output stays in its journal. *)
+  | Check_run_finished of check_run_finish
+      (** A group check this Keeper started has ended. The row carries the
+          run's id, the one sentence the Keeper reads about how it ended, and
+          the channel of the turn that started it. The whole result stays in
+          the check run record. *)
   | Task_outcome of task_outcome
       (** A completion authority approved this Keeper's submitted evidence —
           the approval twin of [Completion_authority_rejected]. Pointer-only:
@@ -274,6 +279,14 @@ and owned_job_completion =
   { oj_job_id : Keeper_owned_job_identity.Job_id.t
   ; oj_source : Keeper_owned_job_identity.source
   ; oj_channel : Keeper_continuation_channel.t
+  }
+
+and check_run_finish =
+  { cr_run_id : string
+  ; cr_sentence : string
+      (** Written from the run's record when the row was made. Not part of the
+          row's identity. *)
+  ; cr_channel : Keeper_continuation_channel.t
   }
 
 and tool_result_ready =
@@ -447,6 +460,10 @@ val fork_completion_post_id : fork_completion -> post_id
     and the result, even after the queue entry has been consumed. *)
 
 val owned_job_completion_post_id : owned_job_completion -> post_id
+
+val check_run_finish_post_id : check_run_finish -> post_id
+(** Dedup/correlation id for [Check_run_finished]: ["check-run:<run_id>"]. A
+    run ends once, so the run id alone is a complete key. *)
 
 val ask_answered_post_id : ask_answered -> post_id
 (** Dedup/correlation id for [Ask_answered]: ["keeper-ask:<ask_id>"]. One

@@ -63,10 +63,11 @@ type pending_board_event_kind =
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
-          ({!Keeper_event_queue.Patchbay_event}). The row is the one sentence
-          about the Work, and [outcome] when the event is a deliberation's
-          end: what it concluded. [wake] is the cable's wake, read back from
-          the queued row's urgency. *)
+          ({!Keeper_event_queue.Patchbay_event}), or a group check it started
+          ended ({!Keeper_event_queue.Check_run_finished}). The row is the one
+          sentence about the Work, and [outcome] when the event is a
+          deliberation's end: what it concluded. [wake] is the cable's wake,
+          read back from the queued row's urgency, and [Now] for a check. *)
 
 type pending_board_event =
   { event_kind : pending_board_event_kind
@@ -1254,26 +1255,16 @@ let pending_board_event_of_task_outcome
 
 let work_event_actor = "work_event"
 
-(* The row a patchbay cable delivered. The sentence already says which Task
-   or Goal, what changed and who did it, so there is no title and no author to
-   render beside it. A deliberation's end also carries its outcome. *)
-let pending_board_event_of_patchbay_event
-      ~post_id
-      ~(arrived_at : float)
-      ~(urgency : Keeper_event_queue.urgency)
-      (event : Keeper_event_queue.patchbay_event)
+(* The sentence already says which work, what changed and who did it, so there
+   is no title and no author to render beside it. *)
+let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcome ~wake
   : pending_board_event
   =
-  { event_kind =
-      Work_event
-        { sentence = event.pe_sentence
-        ; outcome = event.pe_outcome
-        ; wake = Keeper_stimulus_wake_policy.stimulus_wake_policy_of_urgency urgency
-        }
+  { event_kind = Work_event { sentence; outcome; wake }
   ; post_id
   ; author = work_event_actor
   ; title = None
-  ; preview = Some event.pe_sentence
+  ; preview = Some sentence
   ; hearth = None
   ; post_kind = Board.System_post
   ; updated_at = arrived_at
@@ -1282,6 +1273,36 @@ let pending_board_event_of_patchbay_event
   ; latest_external_author = None
   ; latest_external_preview = None
   }
+;;
+
+(* The row a patchbay cable delivered. A deliberation's end also carries its
+   outcome. *)
+let pending_board_event_of_patchbay_event
+      ~post_id
+      ~arrived_at
+      ~(urgency : Keeper_event_queue.urgency)
+      (event : Keeper_event_queue.patchbay_event)
+  =
+  pending_board_event_of_work
+    ~post_id
+    ~arrived_at
+    ~sentence:event.pe_sentence
+    ~outcome:event.pe_outcome
+    ~wake:(Keeper_stimulus_wake_policy.stimulus_wake_policy_of_urgency urgency)
+;;
+
+(* The Keeper started the check and waits for its end, so the row opens a turn
+   whatever urgency an operator gave it, as an owned job's result does. *)
+let pending_board_event_of_check_run_finish
+      ~arrived_at
+      (finish : Keeper_event_queue.check_run_finish)
+  =
+  pending_board_event_of_work
+    ~post_id:(Keeper_event_queue.check_run_finish_post_id finish)
+    ~arrived_at
+    ~sentence:finish.cr_sentence
+    ~outcome:None
+    ~wake:Keeper_stimulus_wake_policy.Now
 ;;
 
 let pending_board_event_of_stimulus
@@ -1375,6 +1396,8 @@ let pending_board_event_of_stimulus
             ~arrived_at:stimulus.arrived_at
             ~urgency:(Keeper_stimulus_wake_policy.effective_urgency stimulus)
             event))
+  | Keeper_event_queue.Check_run_finished finish ->
+    Ok (Some (pending_board_event_of_check_run_finish ~arrived_at:stimulus.arrived_at finish))
   | Keeper_event_queue.Delegate_completed dc ->
     Ok
       (Some

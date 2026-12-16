@@ -607,7 +607,7 @@ let stimulus_owns_turn_reaction (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ -> false
@@ -643,7 +643,7 @@ let record_replay_owned_turn_started_reactions ~ctx ~keeper_name stimuli =
        | Keeper_event_queue.Workspace_message _
        | Keeper_event_queue.Delegate_completed _
        | Keeper_event_queue.Composition_completed _
-       | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+       | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
        | Keeper_event_queue.Fork_completed _
        | Keeper_event_queue.Task_outcome _
        | Keeper_event_queue.Patchbay_event _ -> ())
@@ -832,7 +832,7 @@ let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> Checkpoint
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Fusion_completed _ | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Fork_completed _
+  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Workspace_message _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Completion_authority_rejected _ | Keeper_event_queue.Task_cancelled _
   | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Schedule_due _
@@ -960,7 +960,7 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
       | Board_attention _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
       | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
       | Workspace_message _ | Delegate_completed _ | Composition_completed _
-      | Tool_result_ready _ | Owned_job_completed _
+      | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
       | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None)
     stimuli in
   match resolutions with
@@ -1002,7 +1002,7 @@ let hitl_selection_has_recorded_continuation ~projections
   | Board_attention _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> true
+  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> true
 ;;
 
 

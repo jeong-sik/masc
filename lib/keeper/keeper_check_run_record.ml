@@ -9,6 +9,7 @@ type registration =
   ; task : string
   ; artifacts : string list
   ; deliverable_sha256 : string
+  ; channel : Keeper_continuation_channel.t
   }
 
 type canceller =
@@ -40,10 +41,15 @@ type cleanup =
   | Left of string
   | Awaiting_sweep
 
+type notice =
+  | Owed
+  | Queued
+
 type completion =
   { ended_at : float
   ; outcome : outcome
   ; cleanup : cleanup
+  ; notice : notice
   }
 
 type status =
@@ -126,6 +132,7 @@ let registration_fields =
   ; "task"
   ; "artifacts"
   ; "deliverable_sha256"
+  ; "channel"
   ]
 ;;
 
@@ -141,6 +148,7 @@ let registration_to_yojson (r : registration) =
     ; "task", `String r.task
     ; "artifacts", `List (List.map (fun path -> `String path) r.artifacts)
     ; "deliverable_sha256", `String r.deliverable_sha256
+    ; "channel", Keeper_continuation_channel.to_yojson r.channel
     ]
 ;;
 
@@ -160,6 +168,7 @@ let registration_of_yojson json =
   let* task = Json.string_field "task" fields in
   let* artifacts = string_list_field "artifacts" fields in
   let* deliverable_sha256 = sha256_field "deliverable_sha256" fields in
+  let* channel = Result.bind (field "channel" fields) Keeper_continuation_channel.of_yojson in
   Ok
     { keeper
     ; group
@@ -171,6 +180,7 @@ let registration_of_yojson json =
     ; task
     ; artifacts
     ; deliverable_sha256
+    ; channel
     }
 ;;
 
@@ -305,18 +315,30 @@ let cleanup_of_yojson json =
   | other -> Error (Printf.sprintf "unknown check run cleanup %S" other)
 ;;
 
+let notice_to_yojson = function
+  | Owed -> `String "owed"
+  | Queued -> `String "queued"
+;;
+
+let notice_of_yojson = function
+  | `String "owed" -> Ok Owed
+  | `String "queued" -> Ok Queued
+  | _ -> Error "\"notice\" is not \"owed\" or \"queued\""
+;;
+
 let completion_to_yojson completion =
   `Assoc
     [ "ended_at", `Float completion.ended_at
     ; "outcome", outcome_to_yojson completion.outcome
     ; "cleanup", cleanup_to_yojson completion.cleanup
+    ; "notice", notice_to_yojson completion.notice
     ]
 ;;
 
 let completion_of_yojson json =
   let open Result.Syntax in
   let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:[ "ended_at"; "outcome"; "cleanup" ] fields in
+  let* () = Json.exact_fields ~required:[ "ended_at"; "outcome"; "cleanup"; "notice" ] fields in
   let* ended_at = Json.float_field "ended_at" fields in
   let* () =
     if Float.is_finite ended_at && ended_at >= 0.
@@ -325,7 +347,8 @@ let completion_of_yojson json =
   in
   let* outcome = Result.bind (field "outcome" fields) outcome_of_yojson in
   let* cleanup = Result.bind (field "cleanup" fields) cleanup_of_yojson in
-  Ok { ended_at; outcome; cleanup }
+  let* notice = Result.bind (field "notice" fields) notice_of_yojson in
+  Ok { ended_at; outcome; cleanup; notice }
 ;;
 
 module Payload = struct
@@ -348,7 +371,11 @@ module Payload = struct
   let replayed_running_completion =
     Some
       (fun ~started_at:_ _ ->
-        { ended_at = Time_compat.now (); outcome = Interrupted; cleanup = Awaiting_sweep })
+        { ended_at = Time_compat.now ()
+        ; outcome = Interrupted
+        ; cleanup = Awaiting_sweep
+        ; notice = Owed
+        })
   ;;
 
   (* A chain's progress reads its earlier verdicts, so none is dropped. *)

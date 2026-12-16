@@ -26,6 +26,9 @@ type registration =
   ; task : string
   ; artifacts : string list  (** The submitted paths, sorted, each once. *)
   ; deliverable_sha256 : string  (** The content address of [deliverable.tar]. *)
+  ; channel : Keeper_continuation_channel.t
+      (** Where the turn that called the check was; the wake at the run's end
+          goes back there. *)
   }
 
 (** Who cut a run short. *)
@@ -66,11 +69,17 @@ type cleanup =
   | Awaiting_sweep
       (** The run was interrupted and its folder has not been removed yet. *)
 
+(** Whether the calling Keeper has been told that the run ended. *)
+type notice =
+  | Owed
+  | Queued  (** The wake reached the Keeper's event queue. *)
+
 type completion =
   { ended_at : float
       (** For {!Interrupted}, when the next server read the record. *)
   ; outcome : outcome
   ; cleanup : cleanup
+  ; notice : notice
   }
 
 type status =
@@ -107,7 +116,7 @@ val unreadable_rows : t -> int
 val cut_replay_log : execute:bool -> string -> Run_registry_core.cut_report
 (** Drop the rows no decoder reads, with the server stopped
     ({!Run_registry_core.Make.cut_replay_log}). A run whose completion is
-    dropped is written as {!Interrupted}, {!Awaiting_sweep}. *)
+    dropped is written as {!Interrupted}, {!Awaiting_sweep}, {!Owed}. *)
 
 val register :
   t ->

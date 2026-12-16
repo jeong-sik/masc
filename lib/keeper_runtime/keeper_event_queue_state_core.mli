@@ -86,6 +86,7 @@ type projected_source_kind =
   | Source_composition_completed
   | Source_fork_completed
   | Source_owned_job_completed
+  | Source_check_run_finished
   | Source_tool_result_ready
   | Source_patchbay_event
 

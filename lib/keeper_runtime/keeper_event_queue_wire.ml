@@ -323,6 +323,13 @@ let payload_to_yojson = function
            ; "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
            ; "source", Keeper_owned_job_identity.source_to_json completion.oj_source
            ; "channel", Keeper_continuation_channel.to_yojson completion.oj_channel ]
+  | Check_run_finished finish ->
+    `Assoc
+      [ "kind", `String "check_run_finished"
+      ; "run_id", `String finish.cr_run_id
+      ; "sentence", `String finish.cr_sentence
+      ; "channel", Keeper_continuation_channel.to_yojson finish.cr_channel
+      ]
   | Composition_completed cc ->
     let terminal =
       match cc.cc_terminal with
@@ -849,6 +856,15 @@ let payload_of_yojson json =
     let* channel = required_field ~context "channel" fields in
     let* oj_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Owned_job_completed {oj_job_id;oj_source;oj_channel})
+  | "check_run_finished" ->
+    let* () =
+      exact_fields ~context ~expected:[ "kind"; "run_id"; "sentence"; "channel" ] fields
+    in
+    let* cr_run_id = string_field ~context "run_id" fields in
+    let* cr_sentence = string_field ~context "sentence" fields in
+    let* channel = required_field ~context "channel" fields in
+    let* cr_channel = Keeper_continuation_channel.of_yojson channel in
+    Ok (Check_run_finished { cr_run_id; cr_sentence; cr_channel })
   | "patchbay_event" ->
     let* () =
       exact_fields ~context

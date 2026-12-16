@@ -8,6 +8,7 @@ open Check_box_fixture
 module Verdict = Keeper_check_verdict
 module Record = Keeper_check_run_record
 module Service = Keeper_check_run_service
+module Wake = Keeper_check_run_wake
 
 let steps = [ "schema"; "render"; "text-overlap" ]
 
@@ -85,6 +86,12 @@ let test_a_definition_runs_only_with_its_three_operator_fields () =
        (digest (definition [ "sh"; "check-v2.sh" ])))
 ;;
 
+let channel =
+  match Keeper_continuation_channel.dashboard ~thread_id:"thread-1" with
+  | Ok channel -> channel
+  | Error error -> fail error
+;;
+
 let registration ?(keeper = "keeper-a") () : Record.registration =
   { keeper
   ; group = "pages"
@@ -97,6 +104,7 @@ let registration ?(keeper = "keeper-a") () : Record.registration =
   ; task = "task-1"
   ; artifacts = [ "index.html" ]
   ; deliverable_sha256 = String.make 64 'c'
+  ; channel
   }
 ;;
 
@@ -138,7 +146,7 @@ let cleanup_text : Record.cleanup -> string = function
 
 let status_text : Record.status -> string = function
   | Running -> "running"
-  | Ended { ended_at = _; outcome; cleanup } ->
+  | Ended { ended_at = _; outcome; cleanup; notice = _ } ->
     outcome_text outcome ^ "; " ^ cleanup_text cleanup
 ;;
 
@@ -179,7 +187,7 @@ let test_the_record_reads_back_what_it_wrote () =
        ok_or_fail
          (Record.complete record ~run_id:id (fun previous ->
             check bool "a running run has no completion" true (Option.is_none previous);
-            { ended_at = 2.; outcome; cleanup })))
+            { ended_at = 2.; outcome; cleanup; notice = Owed })))
     outcomes;
   ok_or_fail
     (Record.register record ~run_id:(run_id "run-left-running") ~started_at:3.
@@ -191,7 +199,7 @@ let test_the_record_reads_back_what_it_wrote () =
          { run_id = id
          ; started_at = 1.
          ; registration = registration ()
-         ; status = Ended { ended_at = 2.; outcome; cleanup }
+         ; status = Ended { ended_at = 2.; outcome; cleanup; notice = Owed }
          }
        in
        check bool ("read back: " ^ id) true (Record.find again ~run_id:id = Some expected))
@@ -199,6 +207,78 @@ let test_the_record_reads_back_what_it_wrote () =
   check string "a run left running"
     "interrupted; awaiting sweep" (run_status again "run-left-running");
   check int "every row reads" 0 (Record.unreadable_rows again)
+;;
+
+(* Each way a run ends reads as one sentence that names the check, the Task
+   and the run. *)
+let test_each_ending_is_one_sentence () =
+  let run : Record.run =
+    { run_id = "run-1"; started_at = 1.; registration = registration (); status = Running }
+  in
+  let exit_0 = Unix.WEXITED 0 in
+  List.iter
+    (fun ((outcome : Record.outcome), ending) ->
+       check string ending
+         ("Check page of group pages on task-1 (run run-1) " ^ ending ^ ".")
+         (Wake.sentence run { ended_at = 2.; outcome; cleanup = Removed; notice = Owed }))
+    [ Judged { verdict = Passed; status = exit_0 }, "passed"
+    ; ( Judged { verdict = Failed [ "render"; "schema" ]; status = Unix.WEXITED 1 }
+      , "failed at render, schema" )
+    ; ( Judged { verdict = Stopped "key in page"; status = exit_0 }
+      , "stopped, for a reason that fixing the work will not mend: key in page" )
+    ; ( Not_judged { reason = "the last line is not JSON:\n\xff"; status = exit_0 }
+      , "ended without a verdict: the last line is not JSON: \u{FFFD}" )
+    ; Timed_out, "ended without a verdict: it ran past its limit of 10 seconds"
+    ; ( Box_failed { step = Upload_harness; reason = "disk full" }
+      , "ended without a verdict: its box failed while sending the harness: disk full" )
+    ; ( Command_unreached "lane down"
+      , "ended without a verdict: the command's result did not come back from the box: lane down" )
+    ; Cancelled By_keeper, "was cancelled by the Keeper that started it"
+    ; Cancelled By_operator, "was cancelled by the operator"
+    ; ( Interrupted
+      , "ended without a verdict: it was cut off or its result was lost, and it can be started again" )
+    ; Run_raised "Failure", "ended without a verdict: masc failed while running it: Failure"
+    ]
+;;
+
+let pending ~base_path keeper =
+  match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:keeper with
+  | Ok selections ->
+    List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source) selections
+  | Error detail -> fail detail
+;;
+
+(* What waits in the Keeper's queue, as the queue writes it. *)
+let check_queued what ~base_path keeper expected =
+  check (list string) what
+    (List.map
+       (fun (run_id, sentence) ->
+          Yojson.Safe.to_string
+            (`Assoc
+               [ "kind", `String "check_run_finished"
+               ; "run_id", `String run_id
+               ; "sentence", `String sentence
+               ; "channel", Keeper_continuation_channel.to_yojson channel
+               ]))
+       expected)
+    (List.map
+       (fun stimulus ->
+          Keeper_event_queue.stimulus_to_yojson stimulus
+          |> Yojson.Safe.Util.member "payload"
+          |> Yojson.Safe.to_string)
+       (pending ~base_path keeper))
+;;
+
+let notice_text record id =
+  match Record.find record ~run_id:id with
+  | Some { status = Ended { notice = Owed; _ }; _ } -> "owed"
+  | Some { status = Ended { notice = Queued; _ }; _ } -> "queued"
+  | Some { status = Running; _ } -> "running"
+  | None -> "absent"
+;;
+
+let record_path ~base_path =
+  Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
 ;;
 
 let blob_store ~base_path harness =
@@ -210,10 +290,7 @@ let blob_store ~base_path harness =
 let service_fixture () =
   let base_path, box_root, ssh_bin = fixture () in
   let blobs, harness_sha256 = blob_store ~base_path "HARNESS-BYTES" in
-  let record =
-    Record.replay
-      (Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename)
-  in
+  let record = Record.replay (record_path ~base_path) in
   let service = Service.create ~ssh_bin ~base_path ~record ~blobs () in
   base_path, box_root, harness_sha256, service
 ;;
@@ -225,6 +302,7 @@ let request ?(keeper = "keeper-a") ~harness_sha256 argv : Service.request =
   ; task = "task-1"
   ; artifacts = [ "site/index.html"; "site/a.css"; "site/index.html" ]
   ; deliverable = "DELIVERABLE-BYTES"
+  ; channel
   }
 ;;
 
@@ -246,11 +324,15 @@ let until_ended env service id =
     poll ())
 ;;
 
-let until_file env path =
+let until env condition =
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
-    while not (Sys.file_exists path) do
+    while not (condition ()) do
       Eio.Time.sleep (Eio.Stdenv.clock env) 0.05
     done)
+;;
+
+let until_file env path =
+  until env (fun () -> Sys.file_exists path)
 ;;
 
 let test_a_run_records_its_verdict () =
@@ -321,6 +403,198 @@ let test_the_caller_cancels_its_run () =
      | Stop_requested | Already_ended | Not_callers_run -> "found")
 ;;
 
+(* The Keeper that called the run reads its end once: neither the next pulse
+   nor the next server puts a second row in the queue. *)
+let test_a_runs_end_wakes_its_keeper_once () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let base_path, _, harness_sha256, service = service_fixture () in
+  let id =
+    start service ~sw
+      (request ~harness_sha256
+         [ "sh"; "-c"; "echo '{\"result\":\"failed\",\"steps\":[\"render\"]}'; exit 1" ])
+  in
+  until env (fun () -> String.equal (notice_text (Service.record service) id) "queued");
+  let told =
+    [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) failed at render." id ]
+  in
+  check_queued "the caller's queue" ~base_path "keeper-a" told;
+  let written = read_file (record_path ~base_path) in
+  Service.settle_owed service;
+  Service.settle_owed
+    (Service.create ~base_path ~record:(Record.replay (record_path ~base_path))
+       ~blobs:(Tool_blob_store.create ~base_path) ());
+  check_queued "after a pulse and a restart" ~base_path "keeper-a" told;
+  check string "no row is added to the record" written (read_file (record_path ~base_path));
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String "keeper-a"; "trace_id", `String "trace-keeper-a" ])
+    with
+    | Ok meta -> meta
+    | Error error -> fail error
+  in
+  match pending ~base_path "keeper-a" with
+  | [ stimulus ] ->
+    (match Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta stimulus with
+     | Ok (Some event) ->
+       check bool "the turn reads the sentence as work that wakes it" true
+         (event.event_kind
+          = Keeper_world_observation.Work_event
+              { sentence = snd (List.hd told)
+              ; outcome = None
+              ; wake = Keeper_stimulus_wake_policy.Now
+              })
+     | Ok None -> fail "the row shows the turn nothing"
+     | Error _ -> fail "the row was read as a Board post")
+  | [] | _ :: _ :: _ -> fail "expected one row"
+;;
+
+(* The record cannot be written when the run ends. Its completion waits in the
+   server, and the Keeper hears of the end once it is written. *)
+let test_an_unwritten_completion_is_written_again () =
+  with_eio_env
+  @@ fun env ->
+  let base_path, _, harness_sha256, service = service_fixture () in
+  let started = Filename.concat base_path "command-started" in
+  let release = Filename.concat base_path "command-may-end" in
+  let path = record_path ~base_path in
+  let aside = path ^ ".aside" in
+  (* The switch ends with the run, which could not write its completion. *)
+  let id =
+    Eio.Switch.run
+    @@ fun sw ->
+    let id =
+      start service ~sw
+        (request ~harness_sha256
+           [ "sh"
+           ; "-c"
+           ; Printf.sprintf
+               "touch %s; until [ -e %s ]; do sleep 0.05; done; echo '{\"result\":\"passed\"}'"
+               (shell_quote started) (shell_quote release)
+           ])
+    in
+    until_file env started;
+    Sys.rename path aside;
+    Unix.mkdir path 0o700;
+    save release "";
+    id
+  in
+  Service.settle_owed service;
+  check string "the record still says it runs" "running"
+    (run_status (Service.record service) id);
+  check_queued "no one is told" ~base_path "keeper-a" [];
+  Unix.rmdir path;
+  Sys.rename aside path;
+  Service.settle_owed service;
+  let expected = "judged {\"result\":\"passed\"} (exit 0); removed" in
+  check string "the record" expected (run_status (Service.record service) id);
+  check string "the next server reads it" expected (run_status (Record.replay path) id);
+  check_queued "the caller is told" ~base_path "keeper-a"
+    [ id, Printf.sprintf "Check page of group pages on task-1 (run %s) passed." id ]
+;;
+
+(* A run has one row in its Keeper's queue however often it is delivered,
+   also once a turn has taken that row. [started_at] places the run: the turn
+   is filed under the clock's day when it is taken, and a run that starts two
+   days later stands for a clock that was set back between the two. *)
+let has_one_row ~started_at () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, _, _ = fixture () in
+  let started_at = started_at (Unix.gettimeofday ()) in
+  let run : Record.run =
+    { run_id = "run-once"; started_at; registration = registration (); status = Running }
+  in
+  let completion : Record.completion =
+    { ended_at = started_at +. 60.; outcome = Timed_out; cleanup = Removed; notice = Owed }
+  in
+  let deliver what =
+    match Wake.deliver ~base_path run completion with
+    | Queued -> ()
+    | Held_by_shutdown _ -> fail (what ^ ": held by a shutdown")
+    | Not_queued detail -> fail (what ^ ": " ^ detail)
+  in
+  let rows () = List.length (pending ~base_path "keeper-a") in
+  deliver "first";
+  deliver "second";
+  check int "two deliveries, one row" 1 (rows ());
+  let selection =
+    match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name:"keeper-a" with
+    | Ok [ selection ] -> selection
+    | Ok _ -> fail "expected one row"
+    | Error detail -> fail detail
+  in
+  let receipt =
+    match
+      Keeper_event_queue_persistence.terminalize_pending_turn_completed_result ~base_path
+        ~keeper_name:"keeper-a" ~applied_at:(Unix.gettimeofday ()) ~selection ()
+    with
+    | Ok
+        (Turn_terminal_committed
+           (Transition_applied receipt | Transition_already_applied receipt)) -> receipt
+    | Ok (Turn_terminal_committed (Transition_committed_followup_failed { detail; _ })) ->
+      fail detail
+    | Ok Turn_selection_withdrawn -> fail "the row was withdrawn"
+    | Error detail -> fail detail
+  in
+  ok_or_fail
+    (Keeper_reaction_ledger.project_event_queue_transition_outbox_result ~base_path
+       ~keeper_name:"keeper-a" ~expected_transition_id:receipt.transition_id);
+  check int "a turn took it" 0 (rows ());
+  deliver "after the turn";
+  check int "not put back" 0 (rows ())
+;;
+
+let test_a_run_has_one_row = has_one_row ~started_at:(fun now -> now -. 60.)
+
+let seconds_per_day = 86_400.
+
+let test_a_turn_filed_before_the_start_still_counts =
+  has_one_row ~started_at:(fun now -> now +. (2. *. seconds_per_day))
+
+(* A shutdown that holds the Keeper's intake leaves the notice owed. *)
+let test_a_notice_waits_for_a_shutdown () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, _, ssh_bin = fixture () in
+  let path = record_path ~base_path in
+  let id = "run-ended" in
+  let record = Record.replay path in
+  ok_or_fail (Record.register record ~run_id:(run_id id) ~started_at:1. (registration ()));
+  ok_or_fail
+    (Record.complete record ~run_id:id (fun _ ->
+       { ended_at = 2.; outcome = Timed_out; cleanup = Removed; notice = Owed }));
+  let service =
+    Service.create ~ssh_bin ~base_path ~record ~blobs:(Tool_blob_store.create ~base_path) ()
+  in
+  let operation_id = Keeper_shutdown_types.Operation_id.generate () in
+  (match
+     Keeper_shutdown_intake_fence.begin_shutdown ~base_path ~keeper_name:"keeper-a"
+       ~operation_id
+   with
+   | Reserved _ -> ()
+   | Already_reserved _ -> fail "a fresh Keeper is already shutdown-fenced");
+  Service.settle_owed service;
+  check string "owed while the shutdown holds" "owed" (notice_text record id);
+  (match
+     Keeper_shutdown_intake_fence.rollback_shutdown ~base_path ~keeper_name:"keeper-a"
+       ~operation_id
+   with
+   | Rolled_back -> ()
+   | Not_reserved | Reserved_by_other _ -> fail "the reservation did not roll back");
+  check_queued "nothing was queued" ~base_path "keeper-a" [];
+  Service.settle_owed service;
+  check string "told after it" "queued" (notice_text record id);
+  check_queued "the caller's queue" ~base_path "keeper-a"
+    [ ( id
+      , "Check page of group pages on task-1 (run run-ended) ended without a verdict: it ran past its limit of 10 seconds."
+      )
+    ]
+;;
+
 let test_a_refused_start_writes_nothing () =
   with_eio_env
   @@ fun _ ->
@@ -359,9 +633,7 @@ let test_a_refused_start_writes_nothing () =
 (* A run the previous server left running, with the folder it made on the box:
    the record's file, the run's id and its registration. *)
 let interrupted_run ~base_path ~box_root ~ssh_bin =
-  let path =
-    Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename
-  in
+  let path = record_path ~base_path in
   let id = "run-cut-by-restart" in
   let place =
     match
@@ -394,7 +666,14 @@ let test_the_sweep_removes_an_interrupted_runs_folder () =
   let service = restarted ~base_path ~ssh_bin path in
   check string "read back after the restart" "interrupted; awaiting sweep"
     (run_status (Service.record service) id);
+  Service.settle_owed service;
+  check_queued "not told before the sweep" ~base_path "keeper-a" [];
   Service.sweep service;
+  check_queued "told after it" ~base_path "keeper-a"
+    [ ( id
+      , "Check page of group pages on task-1 (run run-cut-by-restart) ended without a verdict: it was cut off or its result was lost, and it can be started again."
+      )
+    ];
   check bool "the folder is removed" false (Sys.file_exists (run_folder ~box_root id));
   check string "the record" "interrupted; removed" (run_status (Service.record service) id);
   check string "the next restart reads the removal back" "interrupted; removed"
@@ -410,7 +689,7 @@ let test_overlapping_sweeps_settle_once () =
   let service = restarted ~base_path ~ssh_bin path in
   Eio.Fiber.both (fun () -> Service.sweep service) (fun () -> Service.sweep service);
   check int "one cleanup" 1 (List.length (requests base_path));
-  check int "registration and one completion" 2
+  check int "the registration, one completion and its notice" 3
     (String.split_on_char '\n' (read_file path) |> List.filter (fun s -> s <> "") |> List.length)
 ;;
 
@@ -476,6 +755,7 @@ let test_an_incomplete_replay_stops_the_sweep () =
        { ended_at = 2.
        ; outcome = Judged { verdict = Passed; status = Unix.WEXITED 0 }
        ; cleanup = Removed
+       ; notice = Owed
        }));
   let written = read_file path in
   let prefix = String.sub written 0 (String.length written - 1) in
@@ -502,6 +782,7 @@ let test_an_unreadable_completion_is_not_overwritten () =
        { ended_at = 2.
        ; outcome = Judged { verdict = Passed; status = Unix.WEXITED 0 }
        ; cleanup = Removed
+       ; notice = Owed
        }));
   let with_a_later_field = function
     | `Assoc fields ->
@@ -528,7 +809,9 @@ let test_an_unreadable_completion_is_not_overwritten () =
   let service = restarted ~base_path ~ssh_bin path in
   check int "one row does not read" 1 (Record.unreadable_rows (Service.record service));
   Service.sweep service;
+  Service.settle_owed service;
   check (list string) "the box is not contacted" [] (requests base_path);
+  check_queued "no one is told" ~base_path "keeper-a" [];
   check string "the file is as it was" written (read_file path)
 ;;
 
@@ -546,10 +829,20 @@ let () =
       ; ( "record"
         , [ test_case "the record reads back what it wrote" `Quick
               test_the_record_reads_back_what_it_wrote
+          ; test_case "each ending is one sentence" `Quick test_each_ending_is_one_sentence
           ] )
       ; ( "service"
         , [ test_case "a run records its verdict" `Quick test_a_run_records_its_verdict
           ; test_case "the caller cancels its run" `Quick test_the_caller_cancels_its_run
+          ; test_case "a run's end wakes its Keeper once" `Quick
+              test_a_runs_end_wakes_its_keeper_once
+          ; test_case "an unwritten completion is written again" `Quick
+              test_an_unwritten_completion_is_written_again
+          ; test_case "a run has one row" `Quick test_a_run_has_one_row
+          ; test_case "a turn filed before the start still counts" `Quick
+              test_a_turn_filed_before_the_start_still_counts
+          ; test_case "a notice waits for a shutdown" `Quick
+              test_a_notice_waits_for_a_shutdown
           ; test_case "a refused start writes nothing" `Quick
               test_a_refused_start_writes_nothing
           ; test_case "the sweep removes an interrupted run's folder" `Quick

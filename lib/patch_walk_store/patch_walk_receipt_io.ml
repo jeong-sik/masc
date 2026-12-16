@@ -1,0 +1,88 @@
+(* Reading and writing one walk receipt file, and asking the walk laws about
+   a step. The steps themselves are in [Patch_walk_receipt] and
+   [Patch_walk_restart]; each runs these inside [Patch_walk_store_lock]. *)
+
+module R = Patch_walk_receipt_record
+module E = Patch_walk_store_error
+module J = Patch_walk_store_json
+module K = Patch_walk_key
+module L = Patch_walk_laws
+
+let ( let* ) = Result.bind
+
+(* A time is written to JSON as a number; NaN and the infinities have no
+   JSON form, so they are refused before anything is written. *)
+let check_time ~what t =
+  if Float.is_finite t
+  then Ok ()
+  else Error (E.Bad_input (Printf.sprintf "walk %s must be a finite time" what))
+
+let rank = function
+  | L.Receipt_absent -> 0
+  | L.Receipt_claimed -> 1
+  | L.Receipt_settled -> 2
+  | L.Receipt_emitted -> 3
+
+(* Every step is taken only when the laws move [at] to the stage the step
+   writes. *)
+let ask_law ~receipt_id ~at ~step ~expect =
+  match L.receipt_next at step with
+  | None -> Error (E.Step_refused { receipt_id; at; step })
+  | Some next when rank next = rank expect -> Ok ()
+  | Some next ->
+    Error
+      (E.Law_disagrees
+         { receipt_id
+         ; detail =
+             Printf.sprintf "%s on %s gave %s, not %s" (J.step_to_string step)
+               (J.receipt_to_string at) (J.receipt_to_string next)
+               (J.receipt_to_string expect)
+         })
+
+let disagrees ~receipt_id detail = Error (E.Law_disagrees { receipt_id; detail })
+
+let path_of ~masc_dir key = R.path_of_hex ~masc_dir (K.hex key)
+let encode r = Yojson.Safe.to_string (R.to_yojson r) ^ "\n"
+
+let read_hex ~masc_dir hex =
+  let path = R.path_of_hex ~masc_dir hex in
+  if not (K.is_hex hex)
+  then Error (E.Bad_input (Printf.sprintf "%S is not a receipt hex" hex))
+  else
+    E.guard_io ~path (fun () ->
+        match Fs_compat.load_file_opt path with
+        | None -> Ok None
+        | Some raw -> (
+          match Result.bind (J.parse ~context:"walk_receipt" raw) R.of_yojson with
+          | Error detail -> Error (E.Corrupt { path; detail })
+          | Ok r ->
+            if String.equal (K.hex r.key) hex
+            then Ok (Some r)
+            else
+              Error
+                (E.Identity_mismatch
+                   { path; detail = "the receipt names " ^ K.receipt_id r.key })))
+
+let read ~masc_dir key =
+  let* found = read_hex ~masc_dir (K.hex key) in
+  match found with
+  | None -> Ok None
+  | Some r when K.equal r.key key -> Ok (Some r)
+  | Some r ->
+    Error
+      (E.Identity_mismatch
+         { path = path_of ~masc_dir key
+         ; detail = "the receipt names " ^ K.receipt_id r.key
+         })
+
+let current ~masc_dir key =
+  let* found = read ~masc_dir key in
+  match found with
+  | Some r -> Ok r
+  | None -> Error (E.Receipt_missing { receipt_id = K.receipt_id key })
+
+let replace ~masc_dir (r : R.t) =
+  Patch_walk_store_write.replace ~path:(path_of ~masc_dir r.key) (encode r)
+
+let create ~masc_dir (r : R.t) =
+  Patch_walk_store_write.create ~path:(path_of ~masc_dir r.key) (encode r)

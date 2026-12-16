@@ -27,9 +27,13 @@ val find : base_path:string -> Keeper_fork_runner.t option
 (** Tools and queue readers borrow the installed scheduler. They cannot
     create another SQLite writer or initiate crash recovery. *)
 
+val may_open_alone : Keeper_meta_contract.keeper_meta -> bool
+(** A fork alone needs either reactive or spontaneous turn authority. *)
+
 val may_wake :
-  base_path:string -> keeper:string -> trace:string -> Keeper_event_queue.stimulus -> bool
-(** A fork known to be missing or addressed elsewhere cannot occupy a
+  base_path:string -> keeper:string -> trace:string -> enabled:bool ->
+  Keeper_event_queue.stimulus -> bool
+(** A disabled fork or one known to be missing or addressed elsewhere cannot occupy a
     Patchbay group member. Unknown storage state remains potentially busy.
     This is an observation only, never an acknowledgement. *)
 

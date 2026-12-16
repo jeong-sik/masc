@@ -75,7 +75,9 @@ let goal_producer_file_path ~config_root =
    A queue that cannot be read is taken to hold a row that opens a turn: the
    Keeper is then not handed work ahead of a member whose queue is known to
    hold none. *)
-let turn_about_to_open ~base_path ~cycle_due ~trace keeper_name =
+let turn_about_to_open ~base_path ~cycle_due ~meta keeper_name =
+  let enabled = Keeper_fork_workspace.may_open_alone meta in
+  let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error (_ : string) -> true
   | Ok queue ->
@@ -86,7 +88,7 @@ let turn_about_to_open ~base_path ~cycle_due ~trace keeper_name =
            || (cycle_due
                && Keeper_arrived_stimuli.usable_wake_input stimulus
                && not (Keeper_keepalive_signal.carried stimulus)))
-          && Keeper_fork_workspace.may_wake ~base_path ~keeper:keeper_name ~trace stimulus)
+          && Keeper_fork_workspace.may_wake ~base_path ~keeper:keeper_name ~trace ~enabled stimulus)
         (Keeper_event_queue.to_list queue)
 
 (* Whether a wake reaches [keeper_name] now and whether it is free. The
@@ -133,8 +135,7 @@ let keeper_status ~base_path keeper_name : Patchbay_engine.member_status =
                 Atomic.get entry.fiber_wakeup
                 || Atomic.get entry.cycle_before_turn
               in
-              let trace = Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id in
-              if in_turn || turn_about_to_open ~base_path ~cycle_due ~trace keeper_name
+              if in_turn || turn_about_to_open ~base_path ~cycle_due ~meta:entry.meta keeper_name
               then Patchbay_engine.Member_busy
               else Patchbay_engine.Member_idle))
 

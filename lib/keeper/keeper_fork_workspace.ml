@@ -73,11 +73,16 @@ let lookup ~keeper runner (completion : Keeper_event_queue.fork_completion) =
     Keeper_fork_store.get store ~keeper ~id:completion.fk_id)
 ;;
 
-let may_wake ~base_path ~keeper ~trace stimulus =
+let may_open_alone meta =
+  Keeper_lifecycle_gate_env.enabled Reactive meta
+  || Keeper_lifecycle_gate_env.enabled Proactive meta
+;;
+
+let may_wake ~base_path ~keeper ~trace ~enabled stimulus =
   match Keeper_event_queue.fork_completion stimulus with
   | None -> true
   | Some c ->
-    (match find ~base_path with
+    enabled && (match find ~base_path with
      | None -> true
      | Some runner ->
        match lookup ~keeper runner c with

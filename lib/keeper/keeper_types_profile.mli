@@ -152,6 +152,10 @@ val snapshot_declarations :
     file disagrees with its declaration. Use the configured names to
     display the roster. Use this index to check an earlier identity. *)
 
+val snapshot_has_file : keeper_profile_snapshot -> string -> bool
+(** Whether this identity has a file of its own in the same listing.
+    Two refused names for one mismatched file can yield only one seat. *)
+
 val snapshot_keeper_declaration :
   keeper_profile_snapshot -> string -> (keeper_declaration, keeper_toml_load_error) result
 val snapshot_profile_defaults :

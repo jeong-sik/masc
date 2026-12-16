@@ -479,13 +479,13 @@ module Recipients =
 
   (** val allocate :
       ('a1 -> 'a1 -> bool) -> ('a1 -> receipt) -> int -> 'a1 list -> 'a1 list
-      -> (unit -> 'a1 list) -> 'a1 allocation **)
+      -> 'a1 list -> (unit -> 'a1 list) -> 'a1 allocation **)
 
-  let allocate equal lookup required names possible rank =
+  let allocate equal lookup required names possible aliases rank =
     if (<=) required (Stdlib.List.length names)
     then (match assign equal lookup required names rank with
           | Some chosen ->
-            if replaces lookup possible chosen
+            if replaces lookup (app aliases possible) chosen
             then Wait Delivery_history
             else Assigned chosen
           | None -> Wait Delivery_history)
@@ -535,4 +535,67 @@ module Source =
     else (match rule with
           | Keep_every_refusal -> Keep why
           | Keep_retryable -> Advance)
+ end
+
+module Cable =
+ struct
+  type origin =
+  | Heard
+  | Possible
+  | Silent
+
+  type gate =
+  | Gate_opens
+  | Gate_shuts
+  | Gate_unread
+
+  type condition =
+  | Matches
+  | Needs_links
+  | Filtered
+
+  type decision =
+  | Pass
+  | Skip
+  | Shut
+  | Check_source
+  | Check_gate
+  | Check_links
+
+  (** val hearing : bool -> (unit -> bool) -> origin **)
+
+  let hearing known possible =
+    if known then Heard else if possible () then Possible else Silent
+
+  (** val route : origin -> condition -> (unit -> gate) -> decision **)
+
+  let route from condition0 read =
+    match from with
+    | Heard ->
+      (match condition0 with
+       | Matches ->
+         (match read () with
+          | Gate_opens -> Pass
+          | Gate_shuts -> Shut
+          | Gate_unread -> Check_gate)
+       | Needs_links ->
+         (match read () with
+          | Gate_opens -> Check_links
+          | Gate_shuts -> Shut
+          | Gate_unread -> Check_links)
+       | Filtered -> Skip)
+    | Possible ->
+      (match condition0 with
+       | Matches ->
+         (match read () with
+          | Gate_opens -> Check_source
+          | Gate_shuts -> Skip
+          | Gate_unread -> Check_source)
+       | Needs_links ->
+         (match read () with
+          | Gate_opens -> Check_source
+          | Gate_shuts -> Skip
+          | Gate_unread -> Check_source)
+       | Filtered -> Skip)
+    | Silent -> Skip
  end

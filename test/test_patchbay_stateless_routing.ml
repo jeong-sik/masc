@@ -415,6 +415,43 @@ let test_roster_evidence () =
   let requests = [1,hand_over_patch; 2,quorum_patch 2; 3,quorum_patch 3; 4,quorum_patch 4] in
   List.iter (fun snapshot -> List.iter (check snapshot) requests) (snapshots reviewers.members)
 
+let test_uncertain_producer () =
+  let doc = patch ~id:"publisher"
+    {|[patch]
+name = "producer"
+description = ""
+enabled = true
+operator_authority = false
+[[cables]]
+id = "approved"
+from = "group:builders.out.verdict_approved"
+to = "keeper:lead.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false
+|} in
+  let group = slug "builders" in
+  let issue ?(missing="builder") ?(rosters=[]) ?(exclude=false)
+      ?(filter=S.Filter_any) envelope =
+    let cables = List.map (fun (cable : S.cable) ->
+      {cable with filter; exclude_actor=exclude}) doc.cables in
+    E.step_trigger ~patches:[{doc with cables}] ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None) ~eval_gate:(fun _ -> E.Gate_opens)
+      ~source_unread:(fun gid k -> FC.equal_slug gid group && String.equal k missing)
+      envelope in
+  let approved = verdict ~producer:" builder " S.Verdict_approved "kept" in
+  (match issue approved with
+   | [E.Withheld_delivery_unread {gap=E.Membership; _}] -> ()
+   | _ -> Alcotest.fail "the producer could be a member");
+  List.iter (function [] -> () | _ -> Alcotest.fail "no possible delivery")
+    [ issue ~missing:"verifier" approved
+    ; issue ~exclude:true {approved with actor=Some "lead"}
+    ; issue ~filter:(S.Filter_verdict S.Verdict_rejected) approved
+    ; issue (verdict ~producer:"builder" S.Verdict_rejected "other")
+    ; issue (submitted ~actor:"builder" "submission") ];
+  Alcotest.check names "a confirmed member rings its group" ["lead"]
+    (woken_names (issue ~rosters:[roster "builders" ["builder",E.Member_idle]] approved))
+
 let gated_cable_patch =
   patch ~id:"gated"
     {|[patch]
@@ -650,6 +687,7 @@ let () =
           Alcotest.test_case "group receipt combinations" `Quick test_group_receipts;
           Alcotest.test_case "only eligible missing members can close the quorum" `Quick test_incomplete_quorum;
           Alcotest.test_case "replay with incomplete rosters" `Quick test_roster_evidence;
+          Alcotest.test_case "a verdict follows the producer's group" `Quick test_uncertain_producer;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;
           Alcotest.test_case "unread owner before fallback" `Quick test_owner_declaration_on_first_pass;
         ] );

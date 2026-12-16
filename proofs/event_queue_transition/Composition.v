@@ -641,11 +641,11 @@ Qed.
 (** [allocate] adds information about omitted identities to the
     visible-roster decision. If any fresh seat is issued, every
     omitted candidate must have positive absence evidence too. *)
-Theorem allocated_iff required names possible rank chosen :
-  L.allocate equal prior required names possible rank = L.Assigned chosen <->
+Theorem allocated_iff required names possible aliases rank chosen :
+  L.allocate equal prior required names possible aliases rank = L.Assigned chosen <->
   required <= length names /\
   L.assign equal prior required names rank = Some chosen /\
-  (forall x, In x chosen -> missing x -> forall k, In k possible -> missing k).
+  (forall x, In x chosen -> missing x -> forall k, In k (aliases ++ possible) -> missing k).
 Proof.
   rewrite L.assigned_iff.
   assert (Absent : forall k, prior k = L.Receipt_absent <-> missing k).
@@ -656,12 +656,12 @@ Proof.
     rewrite <- (Absent x) in Fresh.
     assert (Contra : prior k <> L.Receipt_absent -> False).
     { intro Maybe.
-      assert (L.replaces prior possible chosen = true).
+      assert (L.replaces prior (aliases ++ possible) chosen = true).
       { rewrite (L.replacement_iff equal prior). split; [exists x|exists k]; split; assumption. }
       congruence. }
     destruct (prior k); intuition discriminate.
   - intros [Fits [Gave Safe]]. repeat split; try assumption.
-    destruct (L.replaces prior possible chosen) eqn:Replace; try reflexivity.
+    destruct (L.replaces prior (aliases ++ possible) chosen) eqn:Replace; try reflexivity.
     rewrite (L.replacement_iff equal prior) in Replace.
     destruct Replace as [[x [Selected Fresh]] [k [Hidden Could]]].
     exfalso. apply Could. rewrite Absent. apply (Safe x Selected); [rewrite <- Absent|]; assumption.
@@ -677,17 +677,17 @@ Definition waiting {Detail : Type} (detail : L.gap -> Detail)
   end.
 
 Theorem omitted_holder {Detail : Type} (detail : L.gap -> Detail)
-    rule stopping pre post required names possible rank chosen x k :
+    rule stopping pre post required names possible aliases rank chosen x k :
   required <= length names ->
   L.assign equal prior required names rank = Some chosen ->
   In x chosen -> missing x ->
-  In k possible -> known k \/ uncertain k ->
-  let plan := L.allocate equal prior required names possible rank in
+  In k (aliases ++ possible) -> known k \/ uncertain k ->
+  let plan := L.allocate equal prior required names possible aliases rank in
   plan = L.Wait L.Delivery_history /\
   Source.run rule stopping (pre ++ waiting detail plan ++ post) <> Source.Advance.
 Proof.
   intros Enough Assigned Fresh Missing Hidden Could.
-  assert (Replace : L.replaces prior possible chosen = true).
+  assert (Replace : L.replaces prior (aliases ++ possible) chosen = true).
   { rewrite (L.replacement_iff equal prior). split.
     - exists x. split; [assumption|]. now apply (proj1 (proj2 (observed x))).
     - exists k. split; [assumption|].
@@ -699,13 +699,13 @@ Proof.
 Qed.
 
 Theorem omitted_seats {Detail : Type} (detail : L.gap -> Detail)
-    rule stopping pre post required names possible rank :
+    rule stopping pre post required names possible aliases rank :
   length names < required <= length names + length possible ->
   Source.run rule stopping
-    (pre ++ waiting detail (L.allocate equal prior required names possible rank) ++ post)
+    (pre ++ waiting detail (L.allocate equal prior required names possible aliases rank) ++ post)
   <> Source.Advance.
 Proof.
-  intro Fits. rewrite (proj2 (L.recoverable_iff equal prior required names possible rank) Fits).
+  intro Fits. rewrite (proj2 (L.recoverable_iff equal prior required names possible aliases rank) Fits).
   apply Source.preserves_retry.
 Qed.
 End Members.

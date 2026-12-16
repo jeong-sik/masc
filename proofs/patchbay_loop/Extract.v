@@ -24,4 +24,5 @@ Extraction "patchbay_loop_laws.ml"
   hold
   Recipients.allowed
   Recipients.targets Recipients.assign Recipients.allocate
-  Source.combine Source.after.
+  Source.combine Source.after
+  Cable.hearing Cable.route.

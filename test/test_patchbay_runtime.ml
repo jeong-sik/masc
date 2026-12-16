@@ -2139,11 +2139,9 @@ let test_a_goal_filter_hears_the_moves_of_its_goals_tasks () =
     "the planner hears the submission of goal-1's Task only" 1
     (rows "planner");
   Alcotest.(check int) "the watcher hears both" 2 (rows "watcher");
-  (* A registry whose rows do not decode is not read; a recovery copy is not
-     consulted for it. *)
-  write_raw
-    (Workspace_goal_index.goal_task_links_path config)
-    {|{"links":"damaged"}|};
+  let primary = Workspace_goal_index.goal_task_links_path config in
+  let original = In_channel.with_open_bin primary In_channel.input_all in
+  write_raw primary {|{"links":"damaged"}|};
   with_installed_runtime ~config (fun () -> submit linked);
   Alcotest.(check int)
     "with the links unread the planner gets no row" 1 (rows "planner");
@@ -2181,7 +2179,22 @@ let test_a_goal_filter_hears_the_moves_of_its_goals_tasks () =
   Alcotest.check json "Query.patchbay counts the withheld event with its reason"
     (Yojson.Safe.from_string
        {|{"deliveredCount":1,"alreadyHeldCount":0,"undelivered":[{"reason":"GOAL_LINKS_UNREAD","count":1}],"waiting":{"rowCount":1}}|})
-    (member "passage" (List.assoc "c-goal-1" (queried_cables ~config)))
+    (member "passage" (List.assoc "c-goal-1" (queried_cables ~config)));
+  let pending () = Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  let recover () =
+    with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config) in
+  Alcotest.(check bool) "the goal filter still needs the links" true (pending ());
+  write_raw (primary ^ Common.recovery_mirror_suffix) original;
+  write_raw primary "{";
+  recover ();
+  Alcotest.(check bool) "a recovery copy cannot release the event" true (pending ());
+  Alcotest.(check int) "no assignment from recovery" 1 (rows "planner");
+  write_raw primary original;
+  recover ();
+  Alcotest.(check bool) "the primary released the event" false (pending ());
+  Alcotest.(check int) "the linked receiver got its submission" 2 (rows "planner");
+  Alcotest.(check int) "no second delivery to the watcher" 3 (rows "watcher")
 
 (* A cable into [fusion:<preset>.in.deliberate] runs one deliberation for one
    event. The deliberation is given the Task the event points at, its
@@ -2739,6 +2752,76 @@ let test_group_outbox fault () =
   List.iter (fun name -> Alcotest.(check int) "each member holds one event" 1
     (List.length (queued_events ~config name))) names
 
+(* Losing a producer declaration must not make the sending jack
+   disappear, nor make an unread gate a closed gate. *)
+let test_indirect_membership stage () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let group = Filename.concat (Filename.concat config_root "groups") "builders.toml" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let member = Filename.concat keepers "builder-a.toml" in
+  let outsider = Filename.concat keepers "outsider.toml" in
+  let restore () =
+    write_raw group "[group]\nname=\"Builders\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+    write_raw member
+      "[keeper]\nname=\"builder-a\"\ngroup=\"builders\"\ninstructions=\"build\"\n" in
+  restore ();
+  let from, gate, port = match stage with
+    | `Idle -> "domain:tasks.out.task_submitted", "gate=\"group_has_idle:builders\"\n", "watcher"
+    | `Group | `Declaration | `Unrelated | `Closed ->
+        "group:builders.out.task_submitted",
+        (if stage = `Closed then "gate=\"false\"\n" else ""), "lead" in
+  let target = "keeper:" ^ port ^ ".in.inbox" in
+  write_carry_patch ~config_root ~name:"indirect"
+    [carry_cable ~id:"indirect" ~from ~to_:target ^ gate; task_carry_cable];
+  let pending () = Option.is_some (Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
+  let rows name = List.length (queued_events ~config name) in
+  Fun.protect ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ()) (fun () ->
+    register_running ~config "builder-a";
+    (match stage with
+     | `Group | `Idle -> write_raw group "[group\n"
+     | `Declaration | `Closed -> write_raw member "[keeper\n"
+     | `Unrelated -> write_raw outsider "[keeper\n");
+    let actor = if stage = `Unrelated then "worker-1" else "builder-a" in
+    with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:actor ~task_id:"indirect" ()) ());
+    let waits = stage <> `Unrelated && stage <> `Closed in
+    Alcotest.(check int) "independent cable delivered" 1 (rows "gamma");
+    Alcotest.(check int) "no speculative delivery" 0 (rows port);
+    Alcotest.(check bool) "only a possible delivery keeps the source" waits (pending ());
+    restore ();
+    with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config);
+    Alcotest.(check bool) "the source advanced" false (pending ());
+    Alcotest.(check int) "independent recipient still holds one" 1 (rows "gamma");
+    Alcotest.(check int) "the recovered cable delivered" (if waits then 1 else 0) (rows port))
+
+let test_one_file_one_seat () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let group = Filename.concat (Filename.concat config_root "groups") "reviewers.toml" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw group "[group]\nname=\"Reviewers\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+  let write file name =
+    write_raw (Filename.concat keepers (file ^ ".toml"))
+      (Printf.sprintf "[keeper]\nname=\"%s\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n" name) in
+  write "rev-a" "alias-x";
+  write "rev-b" "rev-b";
+  let issue n =
+    write_carry_patch ~config_root ~name:"same-file"
+      [carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted"
+        ~to_:(Printf.sprintf "group:reviewers.in.quorum:%d" n)];
+    Patchbay_runtime.emit_kept ~config ~now:t0 ~happened_at:t0
+      (task_submitted ~event_id:"same-file" ~task_id:"test") in
+  (match issue 3 with
+   | Ok [Patchbay_engine.Withheld_quorum_short _] -> ()
+   | _ -> Alcotest.fail "two files cannot supply three recipients");
+  let retry = function
+    | Error (`Receiver_refused _) -> ()
+    | _ -> Alcotest.fail "this many recipients can be recovered" in
+  retry (issue 2);
+  write "alias-x" "alias-x";
+  retry (issue 3)
+
 (* A queue storage failure keeps the Task outbox row so the next recovery pass
    delivers it once the store is readable again. A single Keeper's shutdown
    fence is a settled refusal that does not stall the outbox for other
@@ -2998,6 +3081,18 @@ let () =
             `Quick (test_group_outbox `Directory)
         ; Alcotest.test_case "an unavailable Keeper directory keeps the submission"
             `Quick (test_group_outbox `Keepers)
+        ; Alcotest.test_case "a group file read failure at the sending jack"
+            `Quick (test_indirect_membership `Group)
+        ; Alcotest.test_case "a declaration read failure at the sending jack"
+            `Quick (test_indirect_membership `Declaration)
+        ; Alcotest.test_case "a closed gate rules out an uncertain source"
+            `Quick (test_indirect_membership `Closed)
+        ; Alcotest.test_case "a broken declaration for someone else cannot stop the source"
+            `Quick (test_indirect_membership `Unrelated)
+        ; Alcotest.test_case "an unread group gate keeps the submission"
+            `Quick (test_indirect_membership `Idle)
+        ; Alcotest.test_case "a file with two names can only recover one seat"
+            `Quick test_one_file_one_seat
         ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"
             `Quick (test_group_replay `Unread)
         ; Alcotest.test_case "an unread queue cannot redirect an already projected event"

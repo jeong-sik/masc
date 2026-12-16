@@ -228,6 +228,36 @@ let test_a_member_checks_its_files () =
              (`Assoc [ "run_id", `String run_id ]))))
 ;;
 
+(* While a run is going only its starter reads or stops it. *)
+let test_a_running_run_is_its_starters () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let config, service = setup [ "sh"; "-c"; "exec sleep 10" ] in
+  let run_id =
+    string_member "run_id"
+      (answer
+         (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start" (start_args artifacts)))
+  in
+  let by keeper name = call service ~sw ~config ~keeper name (`Assoc [ "run_id", `String run_id ]) in
+  check string "the starter reads it running" "running"
+    (string_member "state" (answer (by "keeper-d" "keeper_check_status")));
+  refused "another Keeper reads it" ~prefix:"check_run_not_yours"
+    (by "keeper-a" "keeper_check_status");
+  refused "another Keeper stops it" ~prefix:"check_run_not_yours"
+    (by "keeper-a" "keeper_check_cancel");
+  check string "the starter stops it" "stop_requested"
+    (string_member "cancel" (answer (by "keeper-d" "keeper_check_cancel")));
+  let _, completion = until_ended env service run_id in
+  check bool "it ends cancelled by its Keeper" true
+    (match completion.outcome with
+     | Record.Cancelled Record.By_keeper -> true
+     | Record.Cancelled Record.By_operator
+     | Record.Judged _ | Record.Not_judged _ | Record.Timed_out | Record.Box_failed _
+     | Record.Command_unreached _ | Record.Interrupted | Record.Run_raised _ -> false)
+;;
+
 let test_a_start_is_refused_before_anything_runs () =
   with_eio_env
   @@ fun _env ->
@@ -242,9 +272,17 @@ let test_a_start_is_refused_before_anything_runs () =
   refused "a path without artifact:" ~prefix:"is not artifact:<path"
     (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
        (start_args [ "site/index.html" ]));
-  refused "a file that is not there" ~prefix:"check_file_unread: artifact:site/gone.html"
-    (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
-       (start_args [ "artifact:site/gone.html" ]));
+  let gone =
+    call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+      (start_args [ "artifact:site/gone.html" ])
+  in
+  refused "a file that is not there" ~prefix:"check_file_unread: artifact:site/gone.html" gone;
+  (* Asking again names the same absent file, so it is the Keeper's to fix,
+     not a box that may answer later. *)
+  check bool "a file that is not there is refused, not unavailable" true
+    (match gone.disposition with
+     | Tool_result.Failed Tool_result.Policy_rejection -> true
+     | Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred () -> false);
   refused "a path named twice" ~prefix:"artifact:site/a.css is named twice"
     (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
        (start_args [ "artifact:site/a.css"; "artifact:site/a.css" ]));
@@ -262,6 +300,8 @@ let () =
           ] )
       ; ( "tools"
         , [ test_case "a member checks its files" `Quick test_a_member_checks_its_files
+          ; test_case "a running run is its starter's" `Quick
+              test_a_running_run_is_its_starters
           ; test_case "a start is refused before anything runs" `Quick
               test_a_start_is_refused_before_anything_runs
           ] )

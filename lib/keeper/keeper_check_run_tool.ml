@@ -13,9 +13,13 @@ let refuse detail =
        ~effect_disposition:Tool_result.Proven_pre_effect detail)
 ;;
 
-let fault detail =
+let fault ?(effect_disposition = Tool_result.Proven_pre_effect) detail =
+  Error (Result_of_call.failure ~class_:Tool_result.Runtime_failure ~effect_disposition detail)
+;;
+
+let unavailable detail =
   Error
-    (Result_of_call.failure ~class_:Tool_result.Runtime_failure
+    (Result_of_call.failure ~class_:Tool_result.Dependency_unavailable
        ~effect_disposition:Tool_result.Proven_pre_effect detail)
 ;;
 
@@ -150,6 +154,33 @@ let named_check (group : Group.t) name =
          (Slug.slug_to_string group.id) name known)
 ;;
 
+(* Why a file was not read. [Not_readable] is about the file itself: it is
+   absent, not a regular file, or outside what the Keeper owns, and asking
+   again gives the same answer. [Unreachable] is about the way to it: the
+   Keeper's box did not answer or the disk failed, and a later call may get
+   through. *)
+type file_failure =
+  | Not_readable of string
+  | Unreachable of string
+
+let host_failure (error : Fs_compat.owned_regular_file_read_error) =
+  let detail = Fs_compat.owned_regular_file_read_error_to_string error in
+  match error.failure with
+  | Owned_file_operation_failed _ -> Unreachable detail
+  | Ownership_boundary_rejected _
+  | Path_is_not_regular_file _
+  | Filesystem_identity_changed _
+  | Owned_path_owner_mismatch _
+  | Owned_path_writable_by_others _ -> Not_readable detail
+;;
+
+let endpoint_failure (error : Keeper_sandbox_read_backend.read_error) =
+  let detail = Keeper_sandbox_read_backend.read_error_to_string error in
+  match error with
+  | Read_failed _ -> Unreachable detail
+  | Missing_file _ | Not_a_file _ | Read_refused _ -> Not_readable detail
+;;
+
 (* Each file's bytes, read where the calling Keeper's files are: the same
    place submission evidence reads an [artifact:] path from. The bytes are
    read whole, not as text, so a font or an archive is packed as it is. The
@@ -159,7 +190,7 @@ let read_files ~config ~keeper paths =
   let* source =
     Verification_producer.resolve ~config ~producer:keeper
     |> Result.map_error (fun reason ->
-      Printf.sprintf "check_files_unreachable: your files cannot be found: %s" reason)
+      Unreachable (Printf.sprintf "check_files_unreachable: your files cannot be found: %s" reason))
   in
   let read ~max_bytes path =
     match source with
@@ -170,22 +201,25 @@ let read_files ~config ~keeper paths =
            (Filename.concat root path)
        with
        | Ok (Some { content; _ }) -> Ok content
-       | Ok None -> Error "no such file"
-       | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error))
+       | Ok None -> Error (Not_readable "no such file")
+       | Error error -> Error (host_failure error))
     | Verification_producer.Endpoint meta ->
       Keeper_sandbox_read_backend.read_raw_prefix ~config ~meta ~host_path:path ~max_bytes
         ~timeout_sec:endpoint_read_timeout_sec ()
-      |> Result.map_error Keeper_sandbox_read_backend.read_error_to_string
+      |> Result.map_error endpoint_failure
   in
+  let unread path reason = Printf.sprintf "check_file_unread: artifact:%s: %s" path reason in
   let rec gather left files = function
     | [] -> Ok (List.rev files)
     | path :: rest ->
       (match read ~max_bytes:(left + 1) path with
-       | Error reason -> Error (Printf.sprintf "check_file_unread: artifact:%s: %s" path reason)
+       | Error (Not_readable reason) -> Error (Not_readable (unread path reason))
+       | Error (Unreachable reason) -> Error (Unreachable (unread path reason))
        | Ok content when String.length content > left ->
          Error
-           (Keeper_check_deliverable.error_to_string
-              (Keeper_check_deliverable.Too_large { cap = Keeper_check_deliverable.max_bytes }))
+           (Not_readable
+              (Keeper_check_deliverable.error_to_string
+                 (Keeper_check_deliverable.Too_large { cap = Keeper_check_deliverable.max_bytes })))
        | Ok content -> gather (left - String.length content) ((path, content) :: files) rest)
   in
   gather Keeper_check_deliverable.max_bytes [] paths
@@ -234,7 +268,12 @@ let start service ~sw ~config ~keeper ~continuation_channel args =
   let* (_ : Service.runnable) =
     refused (Service.runnable definition |> Result.map_error Service.unset_to_string)
   in
-  let* files = refused (read_files ~config ~keeper paths) in
+  let* files =
+    match read_files ~config ~keeper paths with
+    | Ok files -> Ok files
+    | Error (Not_readable detail) -> refuse detail
+    | Error (Unreachable detail) -> unavailable detail
+  in
   let* deliverable =
     refused
       (Keeper_check_deliverable.pack files
@@ -261,8 +300,13 @@ let start service ~sw ~config ~keeper ~continuation_channel args =
     |> Result.map view
   | Error ((Definition_unset _ | Harness_missing _ | Box_refused _) as refusal) ->
     refuse (Service.start_refusal_to_string refusal)
-  | Error ((Harness_unreadable _ | Record_unwritten _) as refusal) ->
-    fault (Service.start_refusal_to_string refusal)
+  | Error (Harness_unreadable _ as refusal) -> fault (Service.start_refusal_to_string refusal)
+  (* The start row may be in the file although its write failed, so whether
+     a run now exists is not known; the next restart reads such a row as an
+     interrupted run. *)
+  | Error (Record_unwritten _ as refusal) ->
+    fault ~effect_disposition:Tool_result.Effect_outcome_unknown
+      (Service.start_refusal_to_string refusal)
 ;;
 
 let cancel service ~keeper args =
@@ -292,7 +336,9 @@ let run service ~sw ~config ~keeper ~continuation_channel ~name ~args =
 ;;
 
 let handle ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channel ~name ~args =
-  match Service.global (), Eio_context.get_root_switch_opt () with
+  (* [Service.start] forks on a switch of the calling domain, which only the
+     owner domain's root switch is. *)
+  match Service.global (), Eio_context.get_owner_root_switch_opt () with
   | Some service, Some sw ->
     run service ~sw ~config ~keeper:meta.name ~continuation_channel ~name ~args
   | None, _ | Some _, None ->

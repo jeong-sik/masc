@@ -470,16 +470,32 @@ def _preview_current(air, home, plan, revision, prepared):
         return prepared == _programme_notes(db, plan, home)
 
 
+def _unavailable_preview(home: Path) -> None:
+    # An earlier copy may now be withdrawn. Keep the bookmark usable
+    # without presenting an old recording date or the previous notes.
+    try:
+        if not enabled(home):
+            return
+        _save(directory(home / OUTPUT), "tomorrow.html", (
+            '<!doctype html><html lang="ko"><meta charset="utf-8">'
+            '<title>내일의 방송 준비실</title><p>편성을 다시 확인하고 있습니다.</p>'
+            '<a href="index.html">오늘의 방송 준비실</a> · '
+            '<a href="tomorrow.html">내일 편성 새로고침</a></html>'
+        ).encode())
+    except (OSError, ValueError, TypeError) as error:
+        LOG.warning("Could not clear the previous preview (%s)", type(error).__name__)
+
+
 async def _preview(air, home, today):
     """The next local day has no archives, close receipts or air logs."""
     for _ in range(2):
         now = float(air.clock())
         if not today.start <= now < today.end:
-            return
+            break
         revision = air.config.station.revision
         plan = await capture(air, now, tomorrow=True)
         if plan.start != today.end:
-            return
+            break
         root = directory(home / OUTPUT)
         with _staging(root) as temp:
             prepared = await asyncio.to_thread(_stage_preview, temp, home, air.store.db_path, plan)
@@ -487,7 +503,9 @@ async def _preview(air, home, today):
             # Never yield between checking the current occurrence and rename.
             if not _preview_current(air, home, plan, revision, prepared):
                 continue
-            if enabled(home) and today.start <= air.clock() < plan.start:
+            if not today.start <= air.clock() < plan.start:
+                break
+            if enabled(home):
                 os.replace(temp.name, _target(directory(root), "tomorrow.html"))
             return
     raise ValueError("Next day's plan changed during publication")
@@ -496,8 +514,13 @@ async def _preview(air, home, today):
 async def update(air, home: Path) -> Edition | None:
     if not await asyncio.to_thread(enabled, home):
         return None
-    today = await capture(air, float(air.clock()))
-    if air.clock() >= today.end:
+    try:
+        today = await capture(air, float(air.clock()))
+    except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
+        await asyncio.to_thread(_unavailable_preview, home)
+        raise
+    if not today.start <= air.clock() < today.end:
+        await asyncio.to_thread(_unavailable_preview, home)
         return today
     try:
         await asyncio.to_thread(publish, home, air.store.db_path, today, current=True)
@@ -507,6 +530,7 @@ async def update(air, home: Path) -> Edition | None:
             await _preview(air, home, today)
         except (OSError, ValueError, sqlite3.Error, TypeError, KeyError) as error:
             LOG.warning("Could not refresh tomorrow's studio (%s)", type(error).__name__)
+            await asyncio.to_thread(_unavailable_preview, home)
         finally:
             await asyncio.to_thread(_close_days, home, air.store.db_path, today)
     return today

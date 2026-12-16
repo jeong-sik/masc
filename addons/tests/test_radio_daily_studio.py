@@ -769,6 +769,76 @@ class DailyTests(NewsDeskCase):
         self.assertIn("다음 날 확인할 전시", page)
         self.assertNotIn(REPORT["transcript_url"], page)
 
+    async def test_two_withdrawals_during_preview_do_not_leave_the_old_bookmark(self):
+        self.enable()
+        first = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        second = {**first, "channel": "lounge"}
+        notes = [(first, await self.prepare("첫 비공개 원고", slot=first)),
+                 (second, await self.prepare("둘째 비공개 원고", slot=second))]
+        await self.refresh()
+        preview = self.output / "tomorrow.html"
+        self.assertIn("첫 비공개 원고", preview.read_text())
+        self.assertIn("둘째 비공개 원고", preview.read_text())
+        loop = asyncio.get_running_loop()
+        render = daily_studio.render_preview
+
+        def withdraw(edition):
+            html = render(edition)
+            slot, note = notes.pop(0)
+            response = asyncio.run_coroutine_threadsafe(self.call(args={
+                "action": "withdraw_brief", **slot, "brief_revision": note["brief_revision"],
+            }), loop).result(timeout=5)
+            self.assertFalse(response["isError"])
+            return html
+
+        with patch.object(daily_studio, "render_preview", side_effect=withdraw):
+            await self.refresh()
+        self.assertFalse(notes)
+        self.assertNotIn("비공개 원고", preview.read_text())
+        self.assertIn('href="index.html"', preview.read_text())
+        self.assertIn('href="tomorrow.html"', preview.read_text())
+        await self.refresh()
+        self.assertIn("메모 없는 회차", preview.read_text())
+        self.assertNotIn("비공개 원고", preview.read_text())
+
+    async def test_day_change_while_rendering_clears_withdrawn_copy_until_next_refresh(self):
+        self.enable()
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        note = await self.prepare("철회한 자정 원고", slot=slot)
+        today = await self.refresh()
+        preview = self.output / "tomorrow.html"
+        self.assertIn("철회한 자정 원고", preview.read_text())
+        reply = await self.call(args={"action": "withdraw_brief", **slot, "brief_revision": note["brief_revision"]})
+        self.assertFalse(reply["isError"])
+        render = daily_studio.render_preview
+
+        def cross_midnight(edition):
+            html = render(edition)
+            self.clock.advance(today.end - self.clock())
+            return html
+
+        with patch.object(daily_studio, "render_preview", side_effect=cross_midnight):
+            await self.refresh()
+        self.assertNotIn("철회한 자정 원고", preview.read_text())
+        following = await self.refresh()
+        self.assertEqual(following.start, today.end)
+        self.assertIn("메모 없는 회차", preview.read_text())
+        self.assertNotIn("철회한 자정 원고", (self.output / "index.html").read_text())
+
+    async def test_capture_failure_clears_previous_preview_and_preserves_error(self):
+        self.enable()
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        note = await self.prepare("회수한 메모", slot=slot)
+        await self.refresh()
+        preview = self.output / "tomorrow.html"
+        self.assertIn("회수한 메모", preview.read_text())
+        reply = await self.call(args={"action": "withdraw_brief", **slot, "brief_revision": note["brief_revision"]})
+        self.assertFalse(reply["isError"])
+        with patch.object(daily_studio, "front_page", side_effect=OSError("desk offline")):
+            with self.assertRaisesRegex(OSError, "desk offline"):
+                await self.refresh()
+        self.assertNotIn("회수한 메모", preview.read_text())
+
     async def test_tomorrow_uses_the_following_local_day_after_the_autumn_clock_change(self):
         from datetime import datetime
         self.enable()

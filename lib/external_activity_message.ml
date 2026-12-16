@@ -1,6 +1,7 @@
 module A = External_activity
 module Attention = Keeper_external_attention
 module By_keeper = Map.Make (String)
+module By_event = Map.Make (String)
 
 (* About 160 Hangul syllables: the two lines a timeline row has for it. The
    whole message is in the Keeper's conversation. *)
@@ -37,9 +38,10 @@ let same_place row (item : Attention.item) =
   && Option.map A.origin (Attention.activity_channel item) = Some (row.service, row.tenant)
   && External_activity_capture.room item.conversation.surface = row.room
 
-let message ~redact row (item : Attention.item) =
-  if not (same_place row item) then Withheld
-  else
+let message ~redact row items =
+  match List.find_opt (same_place row) items with
+  | None -> if items = [] then Missing else Withheld
+  | Some item ->
     (* Redact before cutting: half a secret no longer matches its pattern. *)
     let whole = String.trim (redact (Attention.activity_text item)) in
     let text = String_util.utf8_prefix ~max_bytes:preview_bytes whole in
@@ -57,19 +59,26 @@ let to_json message =
 
 (* One read of the record for all of a Keeper's rows on the page. *)
 let of_keeper ~base_path keeper wanted =
-  match Attention.recorded_items_by_event_ids ~base_path ~keeper_name:keeper
-          ~event_ids:(List.map snd wanted) with
+  match Attention.load_events_result ~base_path ~keeper_name:keeper with
   | Error error ->
       Log.Keeper.warn "activity messages left out for keeper %s: %s" keeper
         (Attention.read_error_to_string error);
       []
-  | Ok items ->
+  | Ok events ->
+      (* The routing lookup keeps the first event id globally. For display
+         retain the first matching place, even when two workspaces share
+         that id. Index only the ids requested by this page. *)
+      let selected = List.fold_left (fun index (_, id) ->
+        By_event.add id [] index) By_event.empty wanted in
+      let items = List.fold_left (fun index (Attention.Recorded item) ->
+        match By_event.find_opt item.event_id index with
+        | None -> index
+        | Some prior -> By_event.add item.event_id (item :: prior) index) selected events
+        |> By_event.map List.rev in
       let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:keeper in
       let redact = Keeper_secret_redaction.redact_text redaction in
       List.map (fun (row, event_id) ->
-        row.id, match List.assoc_opt event_id items with
-          | Some item -> message ~redact row item
-          | None -> Missing) wanted
+        row.id, message ~redact row (By_event.find event_id items)) wanted
 
 let messages ~base_path rows sources =
   let inbound = List.fold_left (fun groups row ->

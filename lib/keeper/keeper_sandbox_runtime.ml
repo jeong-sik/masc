@@ -192,7 +192,8 @@ let probe_container_name_presence ~container_name ?timeout_sec () =
     parse_names (nonempty_lines out)
 ;;
 
-let probe_container_state_optional ~container_name ?timeout_sec () =
+let rec probe_container_state_optional
+    ~container_name ?timeout_sec ?(retry_present_timeout = false) () =
   let argv =
     docker_command_argv ()
     @ [ "inspect"; "--format"; "{{json .State.Running}}"; container_name ]
@@ -228,14 +229,18 @@ let probe_container_state_optional ~container_name ?timeout_sec () =
            container_name
            (List.length lines)))
   else
+    let timed_out = st = Process_eio.timed_out_status in
     let inspect_failure =
       Printf.sprintf
-        "docker inspect state probe failed for %s: %s"
+        "docker inspect state probe %s for %s: %s"
+        (if timed_out then "timed out" else "failed")
         container_name
         (Exec_policy.truncate_for_log out)
     in
     match probe_container_name_presence ~container_name ?timeout_sec () with
     | Ok false -> Ok Docker_container_absent
+    | Ok true when timed_out && retry_present_timeout ->
+      probe_container_state_optional ~container_name ?timeout_sec ()
     | Ok true -> Error inspect_failure
     | Error inventory_failure ->
       Error (inspect_failure ^ "; " ^ inventory_failure)

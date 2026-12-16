@@ -1700,17 +1700,36 @@ fi
 case "$1" in
   info) printf '[]\n'; exit 0 ;;
   image) printf '[]\n'; exit 0 ;;
-  inspect) printf 'no such container\n' >&2; exit 1 ;;
+  inspect)
+    if [ -f "$state_dir/guest-created" ]; then
+      printf 'true\n'
+      if [ -f "$state_dir/inspect-always-times-out" ]; then exec sleep 10; fi
+      if [ ! -f "$state_dir/inspect-attempted" ]; then
+        touch "$state_dir/inspect-attempted"
+        exec sleep 10
+      fi
+      exit 0
+    fi
+    printf 'no such container\n' >&2; exit 1 ;;
   run)
     if [ -f "$state_dir/stall-after-run" ]; then touch "$state_dir/stalled"; fi
+    if [ -f "$state_dir/inspect-timeout" ]; then touch "$state_dir/guest-created"; fi
     printf 'fixture-id\n'; exit 0 ;;
-  ps) exit 0 ;;
+  ps)
+    if [ -f "$state_dir/guest-created" ]; then
+      for arg do
+        case "$arg" in name=*) printf '"%s"\n' "${arg#name=}" ;; esac
+      done
+    fi
+    exit 0 ;;
   rm) exit 0 ;;
   *) printf 'unexpected fixture command\n' >&2; exit 2 ;;
 esac
 |}
 
-let start_after_run ~stall_after_run =
+type inspect_timeouts = Once | Always
+
+let start_after_run ?inspect_timeouts ~stall_after_run () =
   with_fake_docker fake_docker_after_run_script @@ fun () ->
   setup ~sandbox:Keeper_types_profile_sandbox.Docker
   @@ fun ~config ~meta ~playground ->
@@ -1720,18 +1739,25 @@ let start_after_run ~stall_after_run =
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_CLEANUP_ENABLED" "false" @@ fun () ->
-  if stall_after_run
-  then
+  let mark name =
     write_file
-      (Filename.concat
-         (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH"))
-         "stall-after-run")
-      "";
+      (Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) name)
+      ""
+  in
+  if stall_after_run then mark "stall-after-run";
+  let timeout_sec =
+    match inspect_timeouts with
+    | None -> None
+    | Some timeouts ->
+      mark "inspect-timeout";
+      (match timeouts with Once -> () | Always -> mark "inspect-always-times-out");
+      Some 0.5
+  in
   let runtime =
     Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok "fixture:after-run") ()
   in
   let result =
-    Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true runtime
+    Keeper_turn_sandbox_runtime.exec_argv ?timeout_sec ~validate_cached_container:true runtime
       ~cwd:playground ~command_argv:[ "printf"; "probe" ]
   in
   let started =
@@ -1750,7 +1776,7 @@ let ran_and_removed lines =
 (* The daemon stalled after the run, so nobody can say whether the container
    is up. It is not removed; the next start probes the stable name again. *)
 let test_a_stall_after_docker_run_does_not_remove_the_container () =
-  let result, started, lines = start_after_run ~stall_after_run:true in
+  let result, started, lines = start_after_run ~stall_after_run:true () in
   (match result with
    | Ok _ -> Alcotest.fail "a container nobody could ask about was used"
    | Error _ -> ());
@@ -1762,7 +1788,7 @@ let test_a_stall_after_docker_run_does_not_remove_the_container () =
 
 (* The daemon answered and does not list the container: removed, as before. *)
 let test_a_container_missing_after_docker_run_is_removed () =
-  let result, started, lines = start_after_run ~stall_after_run:false in
+  let result, started, lines = start_after_run ~stall_after_run:false () in
   (match result with
    | Ok _ -> Alcotest.fail "a container the daemon does not list was used"
    | Error _ -> ());
@@ -1770,6 +1796,35 @@ let test_a_container_missing_after_docker_run_is_removed () =
   Alcotest.(check bool) "the container was created" true ran;
   Alcotest.(check bool) "the name is removed" true removed;
   Alcotest.(check bool) "the start is not recorded as running" false started
+;;
+
+let check_inspect_timeout_after_run ~inspect_timeouts () =
+  let result, started, lines =
+    start_after_run ~inspect_timeouts ~stall_after_run:false ()
+  in
+  let after_run =
+    lines
+    |> List.drop_while (fun line -> not (String.starts_with ~prefix:"run " line))
+  in
+  let inspections =
+    List.filter (String.starts_with ~prefix:"inspect ") after_run
+  in
+  Alcotest.(check int) "one post-run retry" 2 (List.length inspections);
+  let runs = List.filter (String.starts_with ~prefix:"run ") lines in
+  Alcotest.(check int) "container created once" 1 (List.length runs);
+  let _, removed = ran_and_removed lines in
+  Alcotest.(check bool) "container preserved" false removed;
+  match inspect_timeouts with
+  | Once ->
+    (match result with Ok _ -> () | Error detail -> Alcotest.fail detail);
+    Alcotest.(check bool) "running after successful inspect" true started
+  | Always ->
+    (match result with
+     | Ok _ -> Alcotest.fail "accepted stdout from a timed-out inspect"
+     | Error detail ->
+       Alcotest.(check bool) "the timeout survives captured stdout" true
+         (message_mentions "docker inspect state probe timed out" detail));
+    Alcotest.(check bool) "running state was not recorded" false started
 ;;
 
 (* A guest whose process is not up. [run] and [start] exit 0, as the daemon's
@@ -2951,6 +3006,10 @@ let () =
           Alcotest.test_case
             "a stall after docker run does not remove the container"
             `Quick test_a_stall_after_docker_run_does_not_remove_the_container;
+          Alcotest.test_case "present container recovers after one inspect timeout"
+            `Quick (check_inspect_timeout_after_run ~inspect_timeouts:Once);
+          Alcotest.test_case "repeated inspect timeouts preserve the unknown state"
+            `Quick (check_inspect_timeout_after_run ~inspect_timeouts:Always);
           Alcotest.test_case
             "a container missing after docker run is removed"
             `Quick test_a_container_missing_after_docker_run_is_removed;

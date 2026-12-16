@@ -151,7 +151,7 @@ class OverStdio(unittest.TestCase):
         opened = self.worker.act("open-1", OPEN)
         self.assertEqual(opened["status"], "confirmed")
         # after the open the table shows its characters and its status
-        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 2))
+        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 3))
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
@@ -179,8 +179,13 @@ class OverStdio(unittest.TestCase):
         resolution, = self.worker.requests()
         self.assertTrue(resolution["request_id"].endswith("-2-1"))
         self.assertFalse(self.worker.deliver(ask_id, {"status": "answered"}))
-        lanes = self.worker.lanes(self.worker.observe())
-        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/table"])
+        observed = self.worker.observe()
+        lanes = self.worker.lanes(observed)
+        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/screen", "trpg/table"])
+        # The host reads the screen as it reads the rest of the table: one row to a line, no identity twice.
+        identifiers = [row["id"] for row in observed["rows"]]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
+        self.assertEqual([row["fields"]["line"] for row in lanes["trpg/screen"]], list(range(1, len(lanes["trpg/screen"]) + 1)))
         status = lanes["trpg/table"][0]["fields"]
         # Every seat has declared round 1 and its resolution is asked for.
         self.assertEqual((status["round"], status["waiting_for"], status["ended"], status["narration_pending"]),

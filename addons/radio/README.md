@@ -1483,6 +1483,12 @@ returned by YouTube oEmbed. Missing or invalid configuration disables the featur
    position. Timing depends on the provider and browser. The station never
    copies the audio, adds the report to rotation or pauses the broadcast.
 
+If the cut ends during a YouTube song, the receiver can keep the visible
+player the listener opened. It checks the current channel and live position
+again before starting the song. A stopped song can retry once at live time.
+A paused song stays paused. If the browser requires a gesture, use the
+playback button to rejoin. The next song gets a separate player.
+
 ### Live news desk
 
 To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.

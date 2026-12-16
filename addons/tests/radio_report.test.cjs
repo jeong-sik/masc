@@ -10,7 +10,7 @@ const cut = {
 };
 const states = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
 
-function setup() {
+function setup({ rejoin } = {}) {
   let now = 0, timer, frame, player;
   const target = () => ({ addEventListener(name, handler) { this[name] = handler; } });
   const browser = {
@@ -27,18 +27,32 @@ function setup() {
   const calls = [];
   const dialog = { ...target(), showModal() { this.open = true; }, close() { this.open = false; } };
   const replay = { ...target(), focus() {} }, back = target(), heading = {}, message = {};
+  const booth = {};
+  const music = { parentElement: booth, remove() { this.removed = true; } };
+  const screen = {
+    parentElement: booth, slot: "report",
+    replaceChildren(child) { this.firstChild = child; }, getBoundingClientRect: () => ({}),
+    cloneNode() { return { ...this, firstChild: null }; },
+    before(fresh) { this.replacement = fresh; }, removeAttribute(key) { delete this[key]; },
+  };
+  if (rejoin) {
+    browser.RadioPlayer = { isTuned: () => true };
+    browser.document.getElementById = id => id === "yt-mount" ? music : null;
+  }
   const session = browser.RadioReport.create({
     dialog, replay, back, heading, message,
-    frame: { replaceChildren(child) { this.firstChild = child; }, getBoundingClientRect: () => ({}) },
+    frame: screen,
     frameVisible: () => !browser.offScreen,
-    suspend: () => calls.push("suspend"), resume: () => calls.push("resume"),
+    suspend: () => calls.push("suspend"), resume: () => { calls.push("resume"); return rejoin?.(); },
     level: () => 0.4, loaded: p => p?.loaded || 0, readyMs: 8000,
     load: async () => ({
       PlayerState: states,
       Player: class {
         constructor(_, opts) { player = this; this.events = opts.events; }
-        state(data) { this.events.onStateChange({ data }); }
-        destroy() { calls.push("destroy"); }
+        state(data) { this.playback = data; this.events.onStateChange({ data }); }
+        getPlayerState() { return this.playback; }
+        stopVideo() { calls.push("stop"); }
+        destroy() { this.destroyCount = (this.destroyCount || 0) + 1; calls.push("destroy"); }
         setVolume(v) { assert.equal(v, 40); }
         loadVideoById(item) { calls.push({ ...item }); this.time = item.startSeconds; this.id = item.videoId; }
         getVideoData() { return { video_id: this.id }; }
@@ -48,7 +62,7 @@ function setup() {
     }),
   });
   return {
-    session, browser, calls, dialog, replay, back, message, heading,
+    session, browser, calls, dialog, replay, back, message, heading, screen, music,
     async ready(cue = cut) {
       session.update(cue);
       await new Promise(resolve => setImmediate(resolve));
@@ -177,4 +191,85 @@ test("a valid passage can end at the exact source duration", async () => {
   r.session.open(cue);
   p.state(states.PLAYING);
   assert.equal(r.session.active(), true, "the exact source duration is sufficient");
+});
+
+async function returning() {
+  let settle;
+  const queued = new Promise(resolve => { settle = resolve; });
+  const r = setup({ rejoin: () => queued });
+  const p = await r.ready();
+  r.session.open(cut);
+  p.state(states.PLAYING);
+  p.state(states.ENDED);
+  assert.equal(r.dialog.open, false);
+  assert.deepEqual(r.calls.slice(2), ["stop", "resume"]);
+  const card = { state: "live", playing: { kind: "track" }, report_excerpt: { ...cut } };
+  return { ...r, settle, p, card };
+}
+
+test("only a fresh song can take the stopped report player, once and without detaching its frame", async () => {
+  const { p, session, screen, music, calls, settle, card } = await returning();
+  const id = "S".repeat(11);
+  const child = screen.firstChild;
+  assert.equal(session.takePlayer(id, card), null);
+  session.update(card.report_excerpt, card);
+  assert.equal(session.takePlayer(id, { ...card }), null);
+  assert.equal(session.takePlayer(cut.video_id, card), null);
+  const returned = session.takePlayer(id, card);
+  assert.equal(returned.player, p);
+  assert.equal(screen.firstChild, child);
+  assert.equal(screen.slot, undefined);
+  assert.equal(screen.replacement.slot, "report");
+  assert.equal(music.removed, true);
+  assert.equal(session.takePlayer(id, card), null);
+  settle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.includes("destroy"), false);
+
+  const statesSeen = [];
+  returned.notify = e => statesSeen.push(e.data);
+  p.state(states.PLAYING); // old item
+  assert.equal(calls.at(-1), "stop");
+  p.id = id;
+  p.state(states.ENDED); // the previous end can arrive after metadata switches
+  p.state(states.BUFFERING);
+  p.events.onAutoplayBlocked();
+  p.events.onError({ data: 150 });
+  assert.ok(statesSeen.length && statesSeen.every(s => s === states.BUFFERING));
+  statesSeen.length = 0;
+  p.state(states.PLAYING);
+  p.events.onStateChange({ data: states.PAUSED });
+  p.events.onStateChange({ data: states.ENDED });
+  p.events.onError({ data: 100 });
+  p.events.onAutoplayBlocked();
+  assert.deepEqual(statesSeen, [states.PLAYING]);
+  p.state(states.PAUSED);
+  p.state(states.PLAYING);
+  p.playback = states.ENDED;
+  p.events.onError({ data: 150 });
+  p.state(states.ENDED);
+  assert.deepEqual(statesSeen, [states.PLAYING, states.PAUSED, states.PLAYING, states.ENDED]);
+});
+
+test("a missed, withdrawn, hidden or non-song return cannot outlive its poll", async () => {
+  for (const revoke of [
+    r => r.settle(),
+    r => r.session.update(null, r.card),
+    r => r.session.update(cut, { ...r.card, channel: { id: "other" } }),
+    r => r.session.update({ ...cut, end_ms: 48000 }, r.card),
+    r => r.session.update(cut, { state: "live", playing: { kind: "voice" } }),
+    r => r.session.update(cut, { state: "stopped", playing: { kind: "track" } }),
+    r => r.session.close({ rejoin: false }),
+    r => r.session.discardReturn(),
+    r => r.browser.pagehide(),
+    r => { r.browser.document.hidden = true; r.browser.document.visibilitychange(); r.browser.document.hidden = false; },
+  ]) {
+    const r = await returning();
+    revoke(r);
+    await new Promise(resolve => setImmediate(resolve));
+    r.session.update(cut, r.card);
+    assert.equal(r.session.takePlayer("M".repeat(11), r.card), null);
+    assert.equal(r.p.destroyCount, 1, "the original frame is discarded exactly once");
+    r.settle();
+  }
 });

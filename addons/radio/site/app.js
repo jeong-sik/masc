@@ -186,9 +186,10 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const report = window.RadioReport && window.RadioPlayer && $("report-dialog")
+  const reportDialog = $("video-booth")?.shadowRoot?.getElementById("report-dialog") || $("report-dialog");
+  const report = window.RadioReport && window.RadioPlayer && reportDialog
     ? window.RadioReport.create({
-        dialog: $("report-dialog"), frame: $("report-frame"), heading: $("report-heading"),
+        dialog: reportDialog, frame: $("report-frame"), heading: $("report-heading"),
         back: $("report-back"), replay: $("report-replay"), message: $("report-message"), load: window.RadioPlayer.loadYouTubeAPI,
         readyMs: window.RadioPlayer.providerReadyMs, level: window.RadioPlayer.reportLevel,
         frameVisible: window.RadioPlayer.frameVisible, loaded: window.RadioPlayer.youtubeLoadedFraction,
@@ -200,7 +201,7 @@
         resume() {
           if (pageSuspended) return;
           window.RadioPlayer.onVisible();
-          refreshOnAir();
+          return refreshOnAir();
         },
       }) : null;
   if (report) window.RadioReport.session = report;
@@ -1148,7 +1149,7 @@
       if (window.RadioPlayer?.isTuned?.()) window.RadioWeather?.tune(data);
       const previousReport = latestSnapshot?.data.report_excerpt;
       latestSnapshot = { data, receivedAt: Date.now() };
-      report?.update(data.report_excerpt);
+      report?.update(data.report_excerpt, data);
       if (report && previousReport?.segment_id !== data.report_excerpt?.segment_id && scriptItems.length) {
         renderScripts();
       }

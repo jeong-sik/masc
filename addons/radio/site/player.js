@@ -104,6 +104,7 @@
   let ytBufferWatch = null;
   let ytBufferPause = null;
   let ytPlayedSeq = null;
+  let ytReturnSeq = null;
   let ytBufferedSeq = null;
   let ytRetry = null;
 
@@ -154,7 +155,11 @@
   const canvas = document.getElementById("vu-meter");
   const vuModeEl = document.getElementById("vu-mode");
   const vuDbEl = document.getElementById("vu-db");
-  const ytStage = document.getElementById("yt-stage");
+  const booth = document.getElementById("video-booth");
+  const template = booth?.querySelector?.("template");
+  if (template && !booth.shadowRoot) booth.attachShadow({ mode: "open" }).append(template.content);
+  const ytStage = (booth?.shadowRoot || document).getElementById("yt-stage");
+  const ytMount = () => document.getElementById("yt-mount") || ytStage;
   const spotifyStage = document.getElementById("spotify-stage");
   const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
@@ -1048,8 +1053,8 @@
     if (ytStage && !document.getElementById("yt-player")) {
       const mount = document.createElement("div");
       mount.id = "yt-player";
-      ytStage.textContent = "";
-      ytStage.appendChild(mount);
+      ytMount().textContent = "";
+      ytMount().appendChild(mount);
     }
   }
 
@@ -1134,6 +1139,20 @@
     return false;
   }
 
+  function retryYouTubeAtLiveTime({ replace, refresh }) {
+    ytRetry = { channel: activeChannelId, id: activeSegId, replace };
+    if (replace) ytLoadKey = null;
+    activeDeckKey = null;
+    activeSegId = null;
+    activeKind = null;
+    activeSource = null;
+    // The next observation may be a different song or a presenter.
+    // Ask now instead of leaving a dead frame until the periodic poll.
+    if (refresh && !awaitingFirstSnapshot && document.visibilityState !== "hidden") {
+      onProviderRetryCb?.();
+    }
+  }
+
   function youtubeFailed(mySeq, errorCode) {
     // A provider error can invalidate a recording even when the listener muted it.
     if (!canRecoverYouTube(mySeq) || !activeSegId || keepYouTubePause()) return;
@@ -1157,17 +1176,7 @@
       // first PLAYING. BUFFERING may have reverted to UNSTARTED and its
       // timer may have expired. Keep the same one-retry budget per song.
       const replace = errorCode === 5 && (ytPlayedSeq === mySeq || ytBufferedSeq === mySeq);
-      ytRetry = { channel: activeChannelId, id: activeSegId, replace };
-      if (replace) ytLoadKey = null;
-      activeDeckKey = null;
-      activeSegId = null;
-      activeKind = null;
-      activeSource = null;
-      // The next observation may be a different song or a presenter.
-      // Ask now instead of leaving a dead frame until the periodic poll.
-      if (errorCode === 5 && !awaitingFirstSnapshot && document.visibilityState !== "hidden") {
-        onProviderRetryCb?.();
-      }
+      retryYouTubeAtLiveTime({ replace, refresh: errorCode === 5 });
     } else {
       requestGesture();
     }
@@ -1299,7 +1308,94 @@
     }
     // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
     if (keepYouTubePause(ytLastSeek?.pending)) return;
+    // A transferred iframe cannot attribute a bare provider error. Once
+    // playback stalls, retry at live time in the listener-approved frame.
+    if (ytReturnSeq === mySeq && ytPlayedSeq === mySeq && at !== null && !currentYouTubeRetry()
+        && !musicSilent() && videoVisible() && !differentVideo(player)) {
+      return retryYouTubeAtLiveTime({ replace: false, refresh: true });
+    }
     if (musicSilent() || !retryPlayer(mySeq)) requestGesture();
+  }
+
+  function youtubeStateChanged(p, ev) {
+    const YT = window.YT;
+    if (p !== ytPlayer || ytLoadSeq !== seq || ytWaitingForView) {
+      if (ev.data === YT.PlayerState.PLAYING) {
+        try { p.stopVideo(); } catch (_) {}
+      }
+      return;
+    }
+    if (differentVideo(ev?.target)) return;
+    observeVideoStartup(p, ev.data);
+    const isPlaying = ev.data === YT.PlayerState.PLAYING;
+    // A confirmed resume supersedes the previous pause or prompt even
+    // when the tab hid between pressing Play and this callback.
+    if (isPlaying && tuned && activeSource === "youtube") {
+      ytBufferPause = null;
+      gestureSeq = null;
+      if (hearBtn) hearBtn.hidden = true;
+    }
+    if (isPlaying && (!tuned || activeSource !== "youtube" || !videoVisible())) {
+      ytPlaying = false;
+      try {
+        if (typeof p.stopVideo === "function") p.stopVideo();
+      } catch (_) {}
+      refreshVideoView();
+      return;
+    }
+    // A block or timeout can retire the watch before a user pauses.
+    const initialBuffer = ytBufferedSeq === seq && ytPlayedSeq !== seq;
+    // A pause during a source handoff wins over a later authorization.
+    const changingPlayer = activeRoute && (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir));
+    if (ev.data === YT.PlayerState.PAUSED
+        && (initialBuffer || ytBufferPause?.seq === seq || ytLastSeek?.pending || ytBufferWatch ||
+            (ytPlaying && (document.visibilityState === "visible" || changingPlayer)))) {
+      const prior = ytBufferPause?.seq === seq ? ytBufferPause : null;
+      const phase = ytBufferWatch?.phase ?? prior?.phase ?? (initialBuffer ? "loading" : undefined);
+      ytBufferPause = { seq: ytLoadSeq, phase };
+      if (prior?.retryOnReturn) requestGesture();
+      // Supersede a choice waiting for the first poll after focus.
+      // The saved preference still applies to the next song.
+      listening?.cancelPendingSelection?.();
+    }
+    // UNSTARTED and BUFFERING may alternate. State changes alone
+    // neither cancel the watch nor buy the player a fresh interval.
+    if (ev.data === YT.PlayerState.BUFFERING) ytBufferedSeq = ytLoadSeq;
+    const waiting = youtubeWaiting(ev.data);
+    if (waiting) {
+      if (!ytBufferWatch && (ytPlaying || ytLastSeek)) {
+        const idle = ev.data === YT.PlayerState.UNSTARTED && !ytLastSeek?.pending;
+        watchYouTubeBuffer(p, ytLoadSeq, idle ? "interrupted" : "rebuffering");
+      }
+      if (ytBufferWatch?.phase === "interrupted" && ev.data === YT.PlayerState.BUFFERING) {
+        ytBufferWatch.phase = "rebuffering";
+      }
+      if (!ytBufferWatch && pausedBeforePlayback()) watchYouTubeBuffer(p, ytLoadSeq, "loading");
+      if (ytBufferWatch?.phase === "starting") ytBufferWatch.phase = "loading";
+    } else if (isPlaying || ev.data === YT.PlayerState.PAUSED || ev.data === YT.PlayerState.ENDED) {
+      clearYouTubeBufferWatch();
+    }
+    ytPlaying = isPlaying;
+    if (ytLastSeek) {
+      if (waiting) {
+        // Some players acknowledge a seek before buffering it.
+        if (performance.now() - ytLastSeek.when <= 1000) ytLastSeek.pending = true;
+        return;
+      }
+      ytLastSeek.pending = false;
+    }
+    if (ytPlaying) {
+      ytPlayedSeq = ytLoadSeq;
+      if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
+        hearBtn.hidden = false;
+      }
+      catchUpYouTube();
+      if (p === ytPlayer && ytLoadSeq === seq) listening?.render(listening.slot(lastSyncOnAir));
+    } else if (ev.data === YT.PlayerState.ENDED && tuned && activeSource === "youtube") {
+      if (typeof onTrackEndedCb === "function") {
+        try { onTrackEndedCb(); } catch (_) {}
+      }
+    }
   }
 
   function ensureYouTubePlayer() {
@@ -1310,8 +1406,8 @@
       if (!target && ytStage) {
         target = document.createElement("div");
         target.id = "yt-player";
-        ytStage.textContent = "";
-        ytStage.appendChild(target);
+        ytMount().textContent = "";
+        ytMount().appendChild(target);
       }
       if (!target) {
         ytInitPromise = null;
@@ -1354,85 +1450,7 @@
             applyVolume();
             resolve(p);
           },
-          onStateChange: (ev) => {
-            if (p !== ytPlayer || ytLoadSeq !== seq || ytWaitingForView) {
-              if (ev.data === YT.PlayerState.PLAYING) {
-                try { p.stopVideo(); } catch (_) {}
-              }
-              return;
-            }
-            if (differentVideo(ev?.target)) return;
-            observeVideoStartup(p, ev.data);
-            const isPlaying = ev.data === YT.PlayerState.PLAYING;
-            // A confirmed resume supersedes the previous pause or prompt even
-            // when the tab hid between pressing Play and this callback.
-            if (isPlaying && tuned && activeSource === "youtube") {
-              ytBufferPause = null;
-              gestureSeq = null;
-              if (hearBtn) hearBtn.hidden = true;
-            }
-            if (isPlaying && (!tuned || activeSource !== "youtube" || !videoVisible())) {
-              ytPlaying = false;
-              try {
-                if (typeof p.stopVideo === "function") p.stopVideo();
-              } catch (_) {}
-              refreshVideoView();
-              return;
-            }
-            // A block or timeout can retire the watch before a user pauses.
-            const initialBuffer = ytBufferedSeq === seq && ytPlayedSeq !== seq;
-            // A pause during a source handoff wins over a later authorization.
-            const changingPlayer = activeRoute && (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir));
-            if (ev.data === YT.PlayerState.PAUSED
-                && (initialBuffer || ytBufferPause?.seq === seq || ytLastSeek?.pending || ytBufferWatch ||
-                    (ytPlaying && (document.visibilityState === "visible" || changingPlayer)))) {
-              const prior = ytBufferPause?.seq === seq ? ytBufferPause : null;
-              const phase = ytBufferWatch?.phase ?? prior?.phase ?? (initialBuffer ? "loading" : undefined);
-              ytBufferPause = { seq: ytLoadSeq, phase };
-              if (prior?.retryOnReturn) requestGesture();
-              // Supersede a choice waiting for the first poll after focus.
-              // The saved preference still applies to the next song.
-              listening?.cancelPendingSelection?.();
-            }
-            // UNSTARTED and BUFFERING may alternate. State changes alone
-            // neither cancel the watch nor buy the player a fresh interval.
-            if (ev.data === YT.PlayerState.BUFFERING) ytBufferedSeq = ytLoadSeq;
-            const waiting = youtubeWaiting(ev.data);
-            if (waiting) {
-              if (!ytBufferWatch && (ytPlaying || ytLastSeek)) {
-                const idle = ev.data === YT.PlayerState.UNSTARTED && !ytLastSeek?.pending;
-                watchYouTubeBuffer(p, ytLoadSeq, idle ? "interrupted" : "rebuffering");
-              }
-              if (ytBufferWatch?.phase === "interrupted" && ev.data === YT.PlayerState.BUFFERING) {
-                ytBufferWatch.phase = "rebuffering";
-              }
-              if (!ytBufferWatch && pausedBeforePlayback()) watchYouTubeBuffer(p, ytLoadSeq, "loading");
-              if (ytBufferWatch?.phase === "starting") ytBufferWatch.phase = "loading";
-            } else if (isPlaying || ev.data === YT.PlayerState.PAUSED || ev.data === YT.PlayerState.ENDED) {
-              clearYouTubeBufferWatch();
-            }
-            ytPlaying = isPlaying;
-            if (ytLastSeek) {
-              if (waiting) {
-                // Some players acknowledge a seek before buffering it.
-                if (performance.now() - ytLastSeek.when <= 1000) ytLastSeek.pending = true;
-                return;
-              }
-              ytLastSeek.pending = false;
-            }
-            if (ytPlaying) {
-              ytPlayedSeq = ytLoadSeq;
-              if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
-                hearBtn.hidden = false;
-              }
-              catchUpYouTube();
-              if (p === ytPlayer && ytLoadSeq === seq) listening?.render(listening.slot(lastSyncOnAir));
-            } else if (ev.data === YT.PlayerState.ENDED && tuned && activeSource === "youtube") {
-              if (typeof onTrackEndedCb === "function") {
-                try { onTrackEndedCb(); } catch (_) {}
-              }
-            }
-          },
+          onStateChange: ev => youtubeStateChanged(p, ev),
           onAutoplayBlocked: () => {
             if (p === ytPlayer) youtubeBlocked(ytLoadSeq);
           },
@@ -3051,12 +3069,25 @@
     ytJoining = true;
     ytLastSeek = null;
     listening?.render(listening.slot(lastSyncOnAir));
-    // A tab return can retire this caller while its replacement frame
-    // initializes. The next poll must inherit the failure as well as success.
-    const ready = retry?.initializing || ensureYouTubePlayer();
-    if (retry?.replace) retry.initializing = ready;
-    const p = await ready;
-    if (retry?.replace) retry.initializing = null;
+    // A returned frame is already ready. Claim it synchronously for this
+    // exact song so a second sync cannot inherit an initialization promise.
+    const returned = !ytPlayer && !ytInitPromise && !retry?.initializing
+      && window.RadioReport?.session?.takePlayer?.(videoId, lastSyncOnAir);
+    let p;
+    if (returned) {
+      p = ytPlayer = returned.player;
+      ytReturnSeq = mySeq;
+      ytLoadKey = loadKey;
+      ytLoadSeq = mySeq;
+      returned.notify = event => youtubeStateChanged(p, event);
+    } else {
+      // A tab return can retire this caller while its replacement frame
+      // initializes. The next poll must inherit the failure as well as success.
+      const ready = retry?.initializing || ensureYouTubePlayer();
+      if (retry?.replace) retry.initializing = ready;
+      p = await ready;
+      if (retry?.replace) retry.initializing = null;
+    }
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytClock) return;
     if (!videoVisible()) return refreshVideoView();
     const offset = ytClock.position();
@@ -3492,6 +3523,7 @@
       ensureAudioContext();
     },
     toggleTune() {
+      window.RadioReport?.session?.discardReturn?.();
       reportPause = null;
       tuned = !tuned;
       rememberListening();
@@ -3512,6 +3544,7 @@
       return tuned;
     },
     stop(options) {
+      window.RadioReport?.session?.discardReturn?.();
       if (!options?.interrupted) {
         songCut = null;
         reportPause = null;

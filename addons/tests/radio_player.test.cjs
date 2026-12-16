@@ -11027,3 +11027,88 @@ test("closing a short report during the same voice rejoins without replaying the
   assert.deepEqual(r.starts.map(s => s.offset), [0, 4]);
   r.radio.stop();
 });
+
+test("a report player belongs to the first live song even if another sync arrives before the next microtask", async t => {
+  for (const stop of [false, true]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const first = track("a", onScreenSong());
+    first.playing.elapsed = 14;
+    const next = track("b", { ...onScreenSong(), video: "Y".repeat(11) });
+    const loads = [];
+    let destroyed = 0;
+    const returned = { player: {
+      loadVideoById(args) { loads.push({ ...args }); },
+      destroy() { destroyed++; }, stopVideo() {}, getCurrentTime() { return 14; },
+    } };
+    let offered = true;
+    r.browser.RadioReport = { session: {
+      active: () => false,
+      takePlayer(id, snapshot) {
+        if (!offered) return null;
+        assert.equal(snapshot, first);
+        assert.equal(id, first.playing.track.video);
+        offered = false;
+        return returned;
+      },
+    } };
+    r.radio.sync(first);
+    if (stop) {
+      r.radio.toggleTune();
+      await flush();
+      r.radio.toggleTune();
+    }
+    r.radio.sync(next);
+    await flush();
+    assert.deepEqual(loads, [{ videoId: first.playing.track.video, startSeconds: 14 }]);
+    assert.equal(destroyed, 1);
+    assert.deepEqual(r.loads, [2]);
+    returned.notify({ target: returned.player, data: 1 });
+    assert.notEqual(r.radio.youtubePlayback(), "playing");
+    r.playing(2);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+  }
+});
+
+test("a confirmed stall after the report can reopen the recording once at the live position", async t => {
+  for (const outcome of ["stall", "resume", "pause", "stop"]) {
+    const r = timedVideoView(t);
+    const card = track("song", onScreenSong());
+    let at = 2, state = 1, reads = 0, taken = false;
+    const loads = [];
+    const live = { player: {
+      loadVideoById({ startSeconds }) { loads.push(startSeconds); }, stopVideo() {},
+      getCurrentTime: () => at, getPlayerState: () => state,
+      getVideoData: () => ({ video_id: card.playing.track.video }),
+    } };
+    r.browser.RadioReport = { session: {
+      active: () => false,
+      takePlayer() { if (!taken) { taken = true; return live; } },
+    } };
+    r.radio.setOnProviderRetry(() => { reads++; });
+    const change = data => { state = data; live.notify({ data, target: live.player }); };
+    r.radio.sync(card);
+    change(1);
+    at = 52;
+    r.advance(50);
+    change(-1);
+    const expire = r.until(r.radio.providerReadyMs);
+    if (outcome === "resume") change(1);
+    if (outcome === "pause") change(2);
+    if (outcome === "stop") r.radio.toggleTune();
+    assert.equal(reads, 0);
+    await expire();
+    assert.equal(reads, outcome === "stall" ? 1 : 0, outcome);
+    if (outcome !== "stall") continue;
+    r.radio.sync({ ...card, playing: { ...card.playing, elapsed: 61 } });
+    await flush();
+    assert.deepEqual(loads, [2, 61]);
+    assert.deepEqual(r.loads, []);
+    at = 61;
+    change(1);
+    change(-1);
+    await r.until(r.radio.providerReadyMs)();
+    assert.equal(reads, 1);
+    assert.equal(r.elements.hear.hidden, false);
+  }
+});

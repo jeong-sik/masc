@@ -5856,3 +5856,24 @@
 (alias
  (name runtest)
  (deps (alias runtest-test_webhook) (alias runtest-test_signal_triggers) (alias runtest-test_signal_watchers)))
+
+; Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
+; §3.5). Links only the standalone store and its deps.
+(test
+ (name test_patch_walk_store)
+ (modules
+  test_patch_walk_store
+  walk_store_support
+  walk_store_codec_cases
+  walk_store_restart_cases
+  walk_store_race_cases)
+ (libraries
+  alcotest
+  eio
+  eio_main
+  unix
+  yojson
+  fs_compat
+  masc.patch_walk_laws
+  masc.patchbay_stage
+  masc.patch_walk_store))

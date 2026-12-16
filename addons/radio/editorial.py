@@ -298,6 +298,8 @@ def editorial_current(air, st, ch, binding, payload, now):
     if air.config.last_error:
         return False
     reason = payload.get("reason")
+    if reason == "day_plan":
+        return air.briefs.day_plan_current(st, ch, binding, payload, now)
     if reason == "music_research":
         return air.briefs.music_current(st, ch, binding, payload, now)
     editor = st.calendar_editor if reason == "calendar_review" else st.news_editor

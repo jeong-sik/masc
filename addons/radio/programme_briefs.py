@@ -12,7 +12,8 @@ import report_excerpt
 
 from editorial import desk_binding
 from inputs import Refusal, fields, require_int, require_str
-from models import ChannelConfig, PlaybackMode, SegmentKind, SignalKind, SlotFormat, StationConfig, identity, plain, slug
+from models import (ChannelConfig, PlaybackMode, SegmentKind, SignalKind, SlotFormat, StationConfig,
+                    identity, plain, programme_window, slug)
 from music_research import DEFAULT_LOOKBACK, music_window, references, research_check
 from shift_log import HOST_LINE_WINDOW
 
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     from air import AirEngine
 
 
-ACTIONS = ("brief", "prepare", "withdraw_brief")
+ACTIONS = ("brief", "prepare", "withdraw_brief", "day_plan")
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,127 @@ class ProgrammeBriefs:
         self.air = air
         self.store = air.store
         self.allow_youtube = False
+        self._observed_zone = None
+        self._observe_after = 0
+
+    def observe_production_day(self, st, now):
+        """Retire yesterday's plan even across a crash between two desk passes."""
+        if self._observed_zone == st.timezone and now < self._observe_after:
+            return
+        if (self.air.config.last_error or not any(ch.brief_editor for ch in st.channels)
+                or self.store.mode() != PlaybackMode.LIVE):
+            return
+        today, end = st.broadcast_day(now)
+        if today > int(self.store.get_meta("production_day_start", "0")):
+            self.store.set_meta("production_day_start", str(today))
+        self._observed_zone, self._observe_after = st.timezone, end
+
+    def _next_day(self, st, ch, now):
+        if (not ch.enabled or not ch.brief_editor or not st.is_newsroom(ch.brief_editor)
+                or self.air.config.last_error):
+            return None
+        start = st.broadcast_day(now)[1]
+        # A plan can roll over before any host takes the mic, or while
+        # every show is already prepared and no delivery is necessary.
+        if (start <= int(self.store.get_meta("production_day_start", "0"))
+                or start <= (self.air.heartbeat_summary(now)["heartbeat_at"] or 0)):
+            return None
+        if self.store.db.execute("SELECT 1 FROM shift_airtime WHERE channel=? AND observed_at>=? LIMIT 1",
+                                 (ch.id, start)).fetchone():
+            return None
+        start, end = st.broadcast_day(start)
+        date = datetime.fromtimestamp(start, st.tz()).date().isoformat()
+        return start, end, identity("radio-day-plan", ch.id, ch.brief_editor, date)
+
+    def _plan_entry(self, slot, day):
+        row = self.store.db.execute(
+            """SELECT programme, version, body IS NULL AS withdrawn FROM programme_briefs
+               WHERE channel=? AND slot_start=? ORDER BY version DESC LIMIT 1""", (slot.channel, slot.start)
+        ).fetchone()
+        if row and row["programme"] == slot.key:
+            return {"status": "withdrawn" if row["withdrawn"] else "prepared"}
+        if row:
+            # Restoring an earlier production cannot bring its prose back.
+            # Its last explicit withdrawal still rules out a new commission.
+            previous = self.store.db.execute(
+                """SELECT body IS NULL AS withdrawn FROM programme_briefs
+                   WHERE channel=? AND slot_start=? AND programme=? ORDER BY version DESC LIMIT 1""",
+                (slot.channel, slot.start, slot.key),
+            ).fetchone()
+            if previous and previous["withdrawn"]:
+                return {"status": "withdrawn"}
+        # A new shift can occupy this hour between consultation and filing.
+        # Key each invitation to the seen production, never to the hour alone.
+        return {"status": "missing", "edition": identity("radio-plan-entry", day[2], slot.key,
+                                                         row["version"] if row else 0)}
+
+    def _day_shows(self, st, ch, day):
+        start = day[0]
+        midnight = datetime.fromtimestamp(start, st.tz()).replace(hour=0, minute=0, second=0, microsecond=0)
+        for show in sorted(ch.shows, key=lambda s: s.start_hour):
+            left, right = programme_window(midnight, show.start_hour, show.end_hour)
+            if left >= right or not (slot := occurrence(self.air, st, ch, left)):
+                continue
+            yield {"slot_start": slot.start, "slot_end": slot.end, "programme": slot.title, "host": slot.host,
+                   "topic": show.topic, "aim": show.aim, "concept": show.concept, "audience": show.audience,
+                   "direction": show.direction, "sound": show.sound, "lens": show.lens,
+                   **self._plan_entry(slot, day)}
+
+    def _day_plan(self, actor, args):
+        fields(args, ("action", "channel"), ("slot_start",))
+        st = self.air.config.station
+        ch = st.channel(require_str(args["channel"], "channel", max_len=64))
+        if actor is not None and (actor != ch.brief_editor or not st.is_newsroom(actor)):
+            raise Refusal("unauthorized_host", "Only the channel's assigned production editor can read this plan")
+        day = self._next_day(st, ch, self.air.clock())
+        if not day or ("slot_start" in args and require_int(args["slot_start"], "slot_start") != day[0]):
+            raise Refusal("no_programme", "Read the next production day for an assigned channel")
+        start, end, _ = day
+        return {"channel": ch.id, "date": datetime.fromtimestamp(start, st.tz()).date().isoformat(),
+                "timezone": st.timezone, "slot_start": start, "slot_end": end,
+                "shows": list(self._day_shows(st, ch, day)), "untrusted_content": True}
+
+    def _day_plan_received(self, edition):
+        return self.store.db.execute(
+            """SELECT 1 FROM signals WHERE coalesce_key GLOB 'day_plan:*' AND delivered_at IS NOT NULL
+               AND json_extract(payload_json,'$.edition')=? LIMIT 1""", (edition,),
+        ).fetchone() is not None
+
+    def request_day_plans(self):
+        """One private call per editor, channel and next broadcast day. Never page per show."""
+        st = self.air.config.station
+        if (self.air.config.last_error or not any(ch.brief_editor for ch in st.channels)
+                or self.store.mode() != PlaybackMode.LIVE):
+            return
+        now = self.air.clock()
+        # Also retain the last completed tick if midnight fell between
+        # planning passes and the wall clock has since stepped back.
+        self.observe_production_day(st, max(now, self.air.heartbeat_summary(now)["heartbeat_at"] or now))
+        for ch in st.channels:
+            binding = desk_binding(self.air, ch.brief_editor)
+            if not binding or not (day := self._next_day(st, ch, now)):
+                continue
+            start, end, edition = day
+            # A timezone edit may move a pending call. Retry bytes belong to
+            # the exact interval, but a receipt covers the local calendar date.
+            key = f"day_plan:{identity(edition, start, end)}"
+            if (self.store.needs_signal(binding, SignalKind.NEWSROOM_BRIEF, key)
+                    and not self._day_plan_received(edition)
+                    and any(row["status"] == "missing" for row in self._day_shows(st, ch, day))):
+                self.store.enqueue_signal(
+                    binding=binding, kind=SignalKind.NEWSROOM_BRIEF, dedup_key=key,
+                    payload={"source": "editorial", "reason": "day_plan", "recipient": ch.brief_editor,
+                             "channel": ch.id, "slot_start": start, "slot_end": end, "edition": edition},
+                    coalesce_key=f"day_plan:{ch.id}", restore_superseded=True, now=now,
+                )
+
+    def day_plan_current(self, st, ch, binding, payload, now):
+        day = self._next_day(st, ch, now)
+        return bool(day and day == (payload.get("slot_start"), payload.get("slot_end"), payload.get("edition"))
+                    and not self._day_plan_received(day[2])
+                    and ch.brief_editor == payload.get("recipient")
+                    and desk_binding(self.air, ch.brief_editor) == binding
+                    and any(row["status"] == "missing" for row in self._day_shows(st, ch, day)))
 
     def _music_desk(self, st, ch, now):
         return next(self._music_desks(st, ch, now), None)
@@ -292,6 +414,8 @@ class ProgrammeBriefs:
 
     async def handle(self, actor, args, mark_effect):
         action = args["action"]
+        if action == "day_plan":
+            return self._day_plan(actor, args)
         required = ["action", "channel", "slot_start"]
         if action != "brief":
             required.append("brief_revision")
@@ -300,6 +424,9 @@ class ProgrammeBriefs:
         optional = ()
         if action == "brief":
             optional = ("years_ago",)
+        elif action == "prepare" and "edition" in args:
+            # The grouped request can fill an empty slot with text only.
+            optional = ("edition",)
         elif action == "prepare":
             optional = ("story_after_songs", "music_sources", "music_check", "years_ago", "excerpt")
             if "music_check" in args and not args.get("music_sources"):
@@ -352,6 +479,14 @@ class ProgrammeBriefs:
             current = self._revision(slot, version, st, now)
             if revision != current["brief_revision"]:
                 raise Refusal("stale_brief", "Read the current programme and copy before editing")
+            if "edition" in args:
+                ch = st.channel(channel)
+                day = self._next_day(st, ch, now)
+                edition = require_str(args["edition"], "edition", max_len=64)
+                if (not day or not day[0] <= slot.start < day[1]
+                        or (actor is not None and actor != ch.brief_editor)
+                        or self.store.mode() != PlaybackMode.LIVE or self._plan_entry(slot, day).get("edition") != edition):
+                    raise Refusal("stale_brief", "Check the next day's missing slots and assigned editor again")
             if body is None and note is None and "music_editor" not in current:
                 raise Refusal("no_brief", "This programme has no copy to withdraw")
             # A copy edit keeps the running order. Withdrawal and a roster

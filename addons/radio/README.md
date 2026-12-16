@@ -1605,6 +1605,28 @@ a current review receipt sees the latest `music_research` separately from
 script history. These references are untrusted. The server checks the format
 and month. It never fetches these links, approves claims or schedules a song.
 
+### Collecting missing briefs for tomorrow
+
+Set `brief_editor = "news-editor"` on each participating `[[channels]]` table in
+`station.toml`, using the name of a real member of `[participants].newsroom`.
+Connect their private Patchbay desk. The default is off. During live playout
+the station sends a single `radio_newsroom_brief` with `reason="day_plan"` for
+that channel, editor and next station day when a hosted show needs copy.
+Reading slots and withdrawn notes are excluded. A change of editor can notify
+the new assignee. A change of lineup alone does not repeat a delivered request.
+
+The assigned editor or operator opens `radio_newsroom(action="day_plan",
+channel=…, slot_start=…)`. Use the day's start from the notice or omit it for
+a fresh lookup. For each `missing` row, open `brief` using **the show's** start.
+Leave `prepared` and `withdrawn` rows alone. File a text-only `prepare` with
+that row's `edition`, channel, show start, fresh `brief_revision` and body.
+Reopen the plan on a stale response. This path checks the assignment, date
+and specific programme before filling a gap. Nothing goes to air, books a
+track or confirms a guest. Use the normal production tools for later editing.
+
+Remove `brief_editor` to stop requests or before rolling back to a worker
+that does not know the setting. Existing copy remains available.
+
 ### Preparing the next show
 
 During a song the assigned presenter, newsroom or operator can use `radio_newsroom`

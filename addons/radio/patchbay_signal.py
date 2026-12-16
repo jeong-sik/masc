@@ -84,7 +84,7 @@ def delivery_body(delivery_id: str, kind: str, *, context: dict | None, script_r
         if (reason in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
                        "calendar_review", "news_review", "news_unavailable")
                 or (kind == SignalKind.NEWSROOM_BRIEF
-                    and reason in ("music_research", MusicReason.NEEDED, MusicReason.OFFER))
+                    and reason in ("music_research", "day_plan", MusicReason.NEEDED, MusicReason.OFFER))
                 or (kind == SignalKind.BREAK_REMINDER and reason == "station_fill")):
             payload["reason"] = reason
         if (kind == SignalKind.BREAK_REMINDER and reason == "station_fill"

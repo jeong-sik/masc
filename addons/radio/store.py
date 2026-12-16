@@ -588,6 +588,8 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
 CREATE INDEX IF NOT EXISTS idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_signals_day_plan ON signals(json_extract(payload_json,'$.edition'))
+    WHERE coalesce_key GLOB 'day_plan:*' AND delivered_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_signals_panel_receipt ON signals(kind, binding, receipt_id);
 
 -- One private desk. The current invitation and its wake commit together.
@@ -5472,7 +5474,7 @@ class RadioStore:
             terminal_error='primary_returned' AND kind IN (?, ?)
             AND {_RESUMABLE_BREAK_SQL})
             OR (terminal_error='superseded' AND (
-                kind=? OR (kind=? AND json_extract(payload_json,'$.reason') IN ('music_research','reserve_needed')))))
+                kind=? OR (kind=? AND json_extract(payload_json,'$.reason') IN ('music_research','day_plan','reserve_needed')))))
     """
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float, *, current=None):

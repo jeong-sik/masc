@@ -1,0 +1,78 @@
+(** The key of one walk receipt, the ids derived from it, and the run policy
+    fixed when the walk is claimed (RFC §3.5).
+
+    A key is [(patch_id, walk_id, event_id)]. No cable is in it: several
+    cables that plug the same event into the same walk share one receipt. *)
+
+type t = private
+  { patch_id : Patchbay_first_class.slug
+  ; walk_id : Patchbay_first_class.slug
+  ; event_id : string
+  }
+
+(** Refuses an [event_id] that is empty or only whitespace. *)
+val make :
+  patch_id:Patchbay_first_class.slug ->
+  walk_id:Patchbay_first_class.slug ->
+  event_id:string ->
+  (t, string) result
+
+(** {!make} after {!Patchbay_first_class.validate_slug} on both ids. *)
+val of_strings :
+  patch_id:string -> walk_id:string -> event_id:string -> (t, string) result
+
+val equal : t -> t -> bool
+
+(** Lowercase SHA-256 hex of the length-prefixed
+    [[patch_id; walk_id; event_id]]. Each part is written after its byte
+    length, so two different keys never frame to the same bytes. Receipt and
+    answer file names use it. *)
+val hex : t -> string
+
+(** ["patch-walk:" ^ hex]. *)
+val receipt_id : t -> string
+
+(** ["pb-walk-" ^ hex]: the id of the event the walk's output jack
+    publishes for this key. A resend after a restart publishes the same id,
+    so a receiver that took the first send finds it again. It never equals
+    the key's own [event_id] unless that id was made from this key. *)
+val output_event_id : t -> string
+
+(** 64 lowercase hex characters, the form {!hex} has. *)
+val is_hex : string -> bool
+
+val sha256_hex : string -> string
+
+(** The stems of the names of the form [<64-hex>.json], in the given order.
+    Staging files of the atomic writer start with a dot and are left out,
+    with every other name. *)
+val hex_json_stems : string list -> string list
+
+(** The run policy a claim fixes: the hash of the walk declaration, the
+    lookup tools the walk runs with, and the memory board revision. Layer 1
+    runs with [memory_rev = None]. *)
+type policy = private
+  { decl_hash : string
+  ; tools : Patch_walk_laws.walk_tool list
+  ; memory_rev : string option
+  }
+
+(** Stores [Patch_walk_laws.run_tools tools]: the declared tools in the
+    laws' fixed order, each once. Refuses a blank [decl_hash] or a blank
+    [memory_rev]. *)
+val make_policy :
+  decl_hash:string ->
+  tools:Patch_walk_laws.walk_tool list ->
+  memory_rev:string option ->
+  (policy, string) result
+
+val equal_policy : policy -> policy -> bool
+val policy_to_yojson : policy -> Yojson.Safe.t
+val policy_of_yojson : Yojson.Safe.t -> (policy, string) result
+
+(** The three key fields as JSON object fields, in a fixed order. *)
+val to_fields : t -> (string * Yojson.Safe.t) list
+
+(** Reads the three key fields from an object's fields. *)
+val of_fields :
+  context:string -> (string * Yojson.Safe.t) list -> (t, string) result

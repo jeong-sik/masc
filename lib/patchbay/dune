@@ -33,6 +33,8 @@
   masc.patchbay_loop_laws
   ; What a patch may declare as a walk and wire to it.
   masc.patch_walk_laws
+  ; The names walk tools are declared with, shared with the walk store.
+  masc.patch_walk_store
   masc.patchbay_task_input
   masc.masc_board
   masc.patchbay_stage

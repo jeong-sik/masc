@@ -1,0 +1,43 @@
+; Patch_walk_store — the receipt and answer store of a named Keeper walk
+; (docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md §3.5). Standalone
+; like masc.patchbay_fusion: no main masc, Keeper runtime or patchbay engine
+; deps, so its alcotest links quickly. Receipt steps ask the Rocq-extracted
+; laws in masc.patch_walk_laws.
+
+(include_subdirs no)
+
+(library
+ (name masc_patch_walk_store)
+ (public_name masc.patch_walk_store)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +27 -w +32 -w +33 -w +37 -w +69))
+ (modules
+  patch_walk_names
+  patch_walk_store_json
+  patch_walk_store_lock
+  patch_walk_store_error
+  patch_walk_store_write
+  patch_walk_key
+  patch_walk_answer_store
+  patch_walk_incarnation
+  patch_walk_receipt_record
+  patch_walk_receipt_io
+  patch_walk_receipt
+  patch_walk_restart
+  patch_walk_answer_prune)
+ (private_modules
+  patch_walk_store_json
+  patch_walk_store_lock
+  patch_walk_store_write
+  patch_walk_receipt_io)
+ (libraries
+  eio
+  unix
+  yojson
+  fs_compat
+  masc.agent_core.digest
+  ; The incarnation that names which process holds a Claimed receipt.
+  masc.masc_random_id
+  masc.patch_walk_laws
+  masc.patchbay_stage))

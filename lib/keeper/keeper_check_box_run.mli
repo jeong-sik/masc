@@ -44,9 +44,10 @@ type outcome =
 type cleanup =
   | Removed
   | Nothing_made
-      (** The box answered [Prepare] with a failure: the folder was not made
-          by this run. One already there belongs to another run and is left
-          as it is. *)
+      (** Preparation did not start or the folder creation failed with a
+          normal nonzero exit. A folder already there is left as it is.
+          An interrupted preparation may have made its folder, so it still
+          requires a cleanup attempt. *)
   | Left of string
       (** The removal failed or did not start in time. The folder holds only
           this run's files, and the next run makes its own. *)

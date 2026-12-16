@@ -138,9 +138,9 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
       ~timeout_sec:(Float.of_int timeout_sec) box
   in
   (* Whether the run's folder may be there. It starts true: a [prepare]
-     interrupted after its request left may have made it. A [prepare] that
-     the box answered with a failure made nothing, and a folder already
-     there is another run's, so removal skips it. *)
+     interrupted after its request left may have made it, including a
+     signal after mkdir succeeded. A normal nonzero exit means mkdir
+     failed, for example because another run's folder was there. *)
   let may_have_made = ref true in
   let prepare () =
     match runner_at root with
@@ -157,8 +157,8 @@ let run ?ssh_bin ~base_path ~runner ~run_id ~timeout_sec ~argv ~harness ~deliver
       (match outcome with
        | Ran { status; _ } ->
          (match status with
-          | Unix.WEXITED 0 -> ()
-          | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> may_have_made := false)
+          | Unix.WEXITED 0 | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> ()
+          | Unix.WEXITED _ -> may_have_made := false)
        | Transport_failed _ -> ());
       box_step ~step:Prepare outcome
   in

@@ -107,7 +107,15 @@ let box_stub_main () =
       ignore (Unix.waitpid [] pid : int * Unix.process_status);
       None)
   in
-  let status = wait () in
+  let status =
+    match wait (), request.argv with
+    | Some (Unix.WEXITED 0), [ "sh"; "-c"; _; "sh"; _; folder ]
+      when String.equal (Filename.basename folder) "signal-after-mkdir" ->
+      (* The directory has been created, but prepare reports a signal
+         before the shell can return a successful status. *)
+      Some (Unix.WSIGNALED 15)
+    | result, _ -> result
+  in
   let trailer ?exit ?signal ?(timed_out = false) () =
     Exec_ssh_protocol.render_trailer
       ~execution_receipt:{ mode = request.mode; boundary = Sandbox_applied }
@@ -389,6 +397,20 @@ let test_a_folder_already_there_stops_the_run () =
     (read_file (Filename.concat (run_folder ~box_root "run-4") "other-run"))
 ;;
 
+let test_signal_after_prepare_still_cleans_up () =
+  with_eio_env
+  @@ fun _ ->
+  let base_path, box_root, ssh_bin = fixture () in
+  let id = "signal-after-mkdir" in
+  let report = run_check ~base_path ~ssh_bin ~id [ "true" ] |> report_of in
+  (match report.outcome with
+   | Box_failed { step = Prepare; _ } -> ()
+   | Box_failed _ | Exited _ | Timed_out _ | Command_unreached _ ->
+     fail "expected an interrupted prepare");
+  check int "only prepare and removal" 2 (List.length (requests base_path));
+  check_removed ~box_root ~id report
+;;
+
 let test_a_refused_box_is_not_contacted () =
   with_eio_env
   @@ fun _ ->
@@ -465,6 +487,8 @@ let () =
               test_a_run_past_its_limit_is_timed_out
           ; test_case "a folder already there stops the run" `Quick
               test_a_folder_already_there_stops_the_run
+          ; test_case "prepare interrupted after mkdir still removes its folder" `Quick
+              test_signal_after_prepare_still_cleans_up
           ; test_case "a cancelled run still removes its folder" `Quick
               test_a_cancelled_run_still_removes_its_folder
           ] )

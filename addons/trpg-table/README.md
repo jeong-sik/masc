@@ -146,8 +146,7 @@ python3 scripts/install-trpg-table.py --base-path <workspace> --write
   package revision. A declaration someone edited by hand is refused, and so
   is `--run-id` when the declaration already names another.
 - `config/keepers`, `config/patches` and `config/lane-addons` are read under
-  one config root: `<workspace>/.masc/config`, or what `MASC_CONFIG_DIR` or
-  `--config-dir` names.
+  one config root: `<workspace>/.masc/config`, or what `--config-dir` names.
 - The worker needs Python 3.11 or later, from the `python3` on the server's
   `PATH`.
 - The manifest is refused unless it runs as a host process that keeps state:

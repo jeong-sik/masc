@@ -317,8 +317,7 @@ let voice_speaking json =
        voice_answer_unread "speaking endpoints")
 
 (* The ground as the running server holds it, read from its voice route: the
-   server may resolve a different configuration file than this process
-   would (MASC_CONFIG_DIR), and the changes are applied to the server's. *)
+   changes are applied to the server's. *)
 let fetch_voice_ground ~clock server =
   let open Result.Syntax in
   let* status, body =

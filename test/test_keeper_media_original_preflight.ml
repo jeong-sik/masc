@@ -139,11 +139,9 @@ let invoke helper fixture =
   let pid = Fun.protect ~finally:(fun () -> Unix.close out_fd) (fun () ->
     let err_fd = Unix.openfile err_path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC] 0o600 in
     Fun.protect ~finally:(fun () -> Unix.close err_fd) (fun () ->
-      let env = Config_dir_resolver.environment_for_workspace ~cwd:fixture.base_path
-          ~base_path:fixture.base_path ~env:(Unix.environment ()) in
-      Unix.create_process_env helper
+      Unix.create_process helper
         [|helper; "validate-stores"; "--base-path"; fixture.base_path; "--jobs"; "1"|]
-        env Unix.stdin out_fd err_fd)) in
+        Unix.stdin out_fd err_fd)) in
   let rec wait () =
     match Unix.waitpid [] pid with
     | _, status -> status

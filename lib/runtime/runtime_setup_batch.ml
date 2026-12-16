@@ -96,17 +96,13 @@ let observe_inventory ~base_path = io (fun () ->
   let _,path=paths base in
   Ok (revision files,Runtime.config_observation ~path (content files)))
 let observe ~base_path = observe_inventory ~base_path |> Result.map fst
-let stage_env base =
-  Config_dir_resolver.environment_for_workspace
-    ~cwd:(Sys.getcwd ()) ~base_path:base ~env:(Unix.environment ())
 type child = { status : Unix.process_status; stdout : string; stderr : string }
-let run ~binary ~base args =
-  match Process_eio.run_argv_with_status_split_or_refusal ~env:(stage_env base)
-          (binary :: args) with
+let run ~binary args =
+  match Process_eio.run_argv_with_status_split_or_refusal (binary :: args) with
   | Ok (status,stdout,stderr) -> Ok { status; stdout; stderr }
   | Error refusal -> Error (Child_not_started refusal)
-let validate ~binary ~base args =
-  let* child = run ~binary ~base args in
+let validate ~binary args =
+  let* child = run ~binary args in
   match child.status with
   | Unix.WEXITED 0 -> Ok ()
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
@@ -126,7 +122,7 @@ type probe = Probe_verified | Probe_usage_limited of usage_limited
 (* The child's report is the judge, read back through the same module that
    wrote it; the exit status only has to agree with a verified report. *)
 let verification ~binary ~base id =
-  let* child = run ~binary ~base ["runtime-verify";"--base-path";base;id] in
+  let* child = run ~binary ["runtime-verify";"--base-path";base;id] in
   let unreadable reason =
     Error (Verification_unreadable { runtime_id = id; exit = child.status; stderr = child.stderr; reason }) in
   let report = match Yojson.Safe.from_string child.stdout with
@@ -250,7 +246,7 @@ let stage_validated ~binary ~verify ~selected { runtime_text; specs = _; existin
     | primary::fallbacks ->
       let args = ["runtime-default-set";"--base-path";stage;primary;"--setup-lanes";"--setup-imp"]
         @ List.concat_map (fun id -> ["--fallback-runtime";id]) fallbacks in
-      let* () = validate ~binary ~base:stage args in
+      let* () = validate ~binary args in
       let rec probes limited = function
         | [] -> Ok (List.rev limited)
         | id::tail ->

@@ -104,13 +104,10 @@ sys.exit(int(os.environ['TEST_EXIT']))
 class SandboxImageCatalogCliTest(unittest.TestCase):
     """promote records a tag the chosen store holds in <base>/.masc/config/sandbox-image-builds.toml."""
 
-    def run_cli(self, root, base, *args, inspect_exit=0, config_dir=None):
+    def run_cli(self, root, base, *args, inspect_exit=0):
         env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ.get('PATH', ''),
                    TEST_INSPECT_EXIT=str(inspect_exit))
         env.pop('MASC_TEST_FAKE_DOCKER_PATH', None)
-        env.pop('MASC_CONFIG_DIR', None)
-        if config_dir is not None:
-            env['MASC_CONFIG_DIR'] = str(config_dir)
         subcommand, *rest = args
         return subprocess.run([BINARY, 'sandbox-image', subcommand, '--base-path', str(base), *rest],
                               env=env, text=True, capture_output=True)
@@ -211,21 +208,6 @@ sys.exit(0)
             self.assertNotEqual(missing.returncode, 0, 'a tag msb does not hold was promoted')
             self.assertIn('the microsandbox image store did not report', missing.stderr)
             self.assertEqual(catalog.read_text(), before)
-
-    def test_promote_writes_the_catalog_the_server_reads_under_masc_config_dir(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.install_fake_stores(root, 'container')
-            base = root / 'workspace'
-            (base / '.masc' / 'config').mkdir(parents=True)
-            config_dir = root / 'elsewhere'
-            config_dir.mkdir()
-            result = self.run_cli(root, base, 'promote', 'base', 'masc-sandbox:general',
-                                  '--runtime', 'apple_container', config_dir=config_dir)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn('[images.base.apple_container]',
-                          (config_dir / 'sandbox-image-builds.toml').read_text())
-            self.assertFalse((base / '.masc' / 'config' / 'sandbox-image-builds.toml').exists())
 
 if __name__ == '__main__':
     unittest.main()

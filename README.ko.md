@@ -325,7 +325,6 @@ Board 라우팅과는 별개입니다. Board의 직접 멘션은 `mention_target
 | `skills/<name>/SKILL.md` | Keeper가 이름으로 사용할 수 있는 절차 |
 | `wiki/` | 공유 작업 공간 위키 문서(`index.md`, `log.md`, 주제 문서) |
 
-표는 기본 위치이며, `MASC_CONFIG_DIR`로 런타임과 Keeper 설정의 루트를 바꿀 수 있습니다.
 이미지 이름은 바이너리에 포함되고, 호스트 빌드 파일은 각 이름으로 사용할 로컬 빌드를 기록합니다.
 
 Keeper는 Docker, 지원되는 microVM 백엔드 또는 설정된 원격 SSH 환경에서 실행됩니다.

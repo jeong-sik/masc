@@ -4868,13 +4868,6 @@ let configuration_directory config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
   Lane_addon_config.directory ~config_root:resolution.config_root.path
 
-let edit_directory config =
-  let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
-  match resolution.status with
-  | Config_dir_resolver.Invalid_env_status -> Error {Lane_addon_declaration.code=Io_error;
-      message=String.concat "; " resolution.warnings; current=None}
-  | Ready | Warn | Missing_status -> Ok (Lane_addon_config.directory ~config_root:resolution.config_root.path)
-
 let authorize_document m ~workspace ~access (document : Lane_addon_declaration.document) =
   match access with
   | Lane_addon_sources.Operator_configuration -> Ok ()
@@ -4906,7 +4899,7 @@ let authorize_document m ~workspace ~access (document : Lane_addon_declaration.d
 
 let read_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
   let* source_path = Lane_addon_declaration.read_request json in
-  let* directory = edit_directory config in
+  let directory = configuration_directory config in
   let m = manager config in
   Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let denied = {Lane_addon_declaration.code=Invalid_request;
@@ -4927,7 +4920,7 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
   let write = Option.value ~default:Lane_addon_declaration.write
     (Eio.Fiber.get declaration_writer_key) in
   let* request = Lane_addon_declaration.write_request json in
-  let* directory = edit_directory config in
+  let directory = configuration_directory config in
   let m = manager config in
   Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let* current = match offload (fun () -> Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory
@@ -6519,16 +6512,7 @@ let start_configuration_service ~config ~sw ~clock =
       let should_act _ = !active
       let on_beat _ =
         wake_expired_exact_waits (manager config) ~now:(Eio.Time.now clock);
-        let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
-        match resolution.status with
-        | Config_dir_resolver.Invalid_env_status ->
-            let issue = {Lane_addon_config.source_path=directory; id=None; kind=Unreadable;
-              message=String.concat "; " resolution.warnings} in
-            let snapshot = {Lane_addon_config.declarations=[];issues=[issue];paths=[];complete=false} in
-            (manager config).configuration_status <- Some {directory;snapshot;issues=[issue];superseded=None};
-            Ok ()
-        | Ready | Warn | Missing_status ->
-            Result.map (fun _ -> ()) (reconcile_configuration ~config ~directory)
+        Result.map (fun _ -> ()) (reconcile_configuration ~config ~directory)
     end) in
     (* Configuration is maintenance work. Reuse the existing maintenance
        cadence on an independent Pulse, outside Keeper sweeps and turns. *)

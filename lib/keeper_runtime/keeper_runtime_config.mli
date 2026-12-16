@@ -29,8 +29,7 @@
 (** Load TOML from [<resolved config root>/runtime.toml] and
     record any overrides in the process-local boot override store.
 
-    The resolved config root honors [MASC_CONFIG_DIR] when set; otherwise it
-    uses [<base_path>/.masc/config].
+    The resolved config root is [<base_path>/.masc/config].
 
     Process-level env vars set by the caller take precedence — the TOML
     value is only applied when the env var is unset. This preserves the

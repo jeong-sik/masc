@@ -46,8 +46,7 @@ val resolve_in_workspace :
   store:Keeper_sandbox_image_catalog.store ->
   string option ->
   (Keeper_sandbox_image_catalog.pinned, error) result
-(** {!resolve} in the config root the server resolves for [base_path], so
-    [MASC_CONFIG_DIR] counts. *)
+(** {!resolve} in the config root the server resolves for [base_path]. *)
 
 val for_keeper :
   base_path:string ->

@@ -870,7 +870,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
           text: [
             '$FOO/$BAR',
             '',
-            '경로는 $MASC_CONFIG_DIR/$KEEPER_NAME 입니다',
+            '경로는 $XDG_DATA_HOME/$KEEPER_NAME 입니다',
             '',
             '$XDG_CONFIG_HOME/$APP/config',
             '',
@@ -885,7 +885,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
       })
       // Unfenced env-var paths must remain literal text with zero math/code corruption
       expect(container.textContent).toContain('$FOO/$BAR')
-      expect(container.textContent).toContain('경로는 $MASC_CONFIG_DIR/$KEEPER_NAME 입니다')
+      expect(container.textContent).toContain('경로는 $XDG_DATA_HOME/$KEEPER_NAME 입니다')
       expect(container.textContent).toContain('$XDG_CONFIG_HOME/$APP/config')
       expect(container.textContent).toContain('$PATH:$HOME')
       expect(container.querySelectorAll('code')).toHaveLength(0)

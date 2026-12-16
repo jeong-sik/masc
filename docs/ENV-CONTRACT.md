@@ -53,7 +53,7 @@ should be treated as restart-required.
 
 | Scope | Examples | Why |
 | --- | --- | --- |
-| Runtime root and config root | `MASC_CONFIG_DIR`, `HOME` | `Config_dir_resolver` caches the resolved root for the workspace the process adopted (`<base-path>/.masc/` owns all runtime state). The workspace itself comes from `--base-path`, a current directory holding `.masc/config`, or the recorded default |
+| Runtime root and config root | `HOME` | `Config_dir_resolver` caches the resolved root for the workspace the process adopted (`<base-path>/.masc/` owns all runtime state). The workspace itself comes from `--base-path`, a current directory holding `.masc/config`, or the recorded default |
 | Server bind and socket topology | `MASC_HTTP_PORT`, `[transport] https_port` (`runtime.toml` only; the shipped `config/runtime.toml` holds `8938`), `MASC_TLS_CERT_FILE`, `MASC_TLS_KEY_FILE` | listeners and advertised base URLs are fixed during server startup |
 | HTTP listener address | `MASC_HOST` (`[transport] host`) | the server takes its address before the workspace lease: `--host`, then `MASC_HOST`, then the workspace's `runtime.toml`, then the shipped `config/runtime.toml`, which binds `127.0.0.1`. `restart`, `mcp-config` and `keeper-create` find the same address. The address is an IPv4 or IPv6 address; a name such as `localhost` is refused |
 | Backend/bootstrap wiring | `[bootstrap] startup_stall_sec`, `[maintenance] jsonl_retention_days` | boot-time stall watchdog setup (seconds without boot progress before the process ends; `runtime.toml` only, the shipped `config/runtime.toml` holds `240.0`, clamped to `[30, 600]`) and unified dated JSONL retention (`runtime.toml` only, the shipped `config/runtime.toml` holds `30` days, at least 1) |
@@ -283,22 +283,6 @@ Representative code paths:
 - [`web_search_provider.ml`](../lib/config/web_search_provider.ml)
 - [`env_config_runtime.ml`](../lib/config/env_config_runtime.ml)
 - [`keeper_runtime_config.ml`](../lib/keeper_runtime/keeper_runtime_config.ml)
-
-### 5. Test-only boot overrides
-
-The following flags exist only to make OCaml test executables deterministic:
-
-| Variable | Default test behavior | Opt-in behavior |
-| --- | --- | --- |
-| `MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE` | ignore inherited `MASC_CONFIG_DIR` captured from the parent shell | preserve an explicit config-root override for resolver coverage |
-
-These are not operator-facing runtime controls and should not be used as
-production launch knobs.
-
-Representative code paths:
-
-- [`workspace_utils_backend_setup.ml`](../lib/workspace/workspace_utils_backend_setup.ml)
-- [`config_dir_resolver.ml`](../lib/config_dir_resolver/config_dir_resolver.ml)
 
 ## Rules for New Environment Variables
 

@@ -541,7 +541,6 @@ let log_builtin_skill_reconciliation ~base_path =
 ;;
 
 type config_root_bootstrap =
-  | Config_dir_overridden
   | Bootstrap_skipped
   | Refill_existing_root
   | Existing_root_not_a_directory
@@ -570,13 +569,10 @@ let existing_root_or ~config_root ~created fresh =
 ;;
 
 let config_root_bootstrap_in_mode ~mode ~config_root ~created =
-  match Config_dir_resolver.current_env_config_dir_opt () with
-  | Some (_ : string) -> Config_dir_overridden
-  | None ->
-    (match mode with
-     | `Skip -> Bootstrap_skipped
-     | `Empty -> existing_root_or ~config_root ~created Scaffold_empty_root
-     | `Auto -> existing_root_or ~config_root ~created Seed_new_root)
+  match mode with
+  | `Skip -> Bootstrap_skipped
+  | `Empty -> existing_root_or ~config_root ~created Scaffold_empty_root
+  | `Auto -> existing_root_or ~config_root ~created Seed_new_root
 ;;
 
 let config_root_bootstrap ~base_path ~created =
@@ -595,8 +591,6 @@ type missing_runtime_toml =
 let missing_runtime_toml_at_boot ~base_path =
   match config_root_bootstrap ~base_path ~created:false with
   | Refill_existing_root | Seed_new_root -> Written_at_boot
-  | Config_dir_overridden ->
-    Left_missing "MASC_CONFIG_DIR is set, and boot writes nothing into it"
   | Bootstrap_skipped -> Left_missing "MASC_CONFIG_BOOTSTRAP=skip"
   | Existing_root_not_a_directory ->
     Left_missing "the base-path config root is not a directory"
@@ -613,7 +607,6 @@ let bootstrap_initial_config_root ~base_path ~created =
     Config_dir_resolver.reset ()
   in
   match config_root_bootstrap_in_mode ~mode ~config_root ~created with
-  | Config_dir_overridden -> ()
   | Bootstrap_skipped ->
     Log.Server.info "config bootstrap skipped via MASC_CONFIG_BOOTSTRAP=skip";
     finish ()

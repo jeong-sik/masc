@@ -263,10 +263,6 @@ val resolve_against_base_path : string -> string
     relative.  Raises [Config_error] through [base_path] when no workspace
     is adopted or recorded. *)
 
-(** {1 Config dir} *)
-
-val config_dir_env_key : string
-
 (** {1 Auth} *)
 
 val client_token_env_key : string

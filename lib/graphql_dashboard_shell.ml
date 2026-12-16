@@ -15,54 +15,42 @@ let shell_source_name = function
   | Source_live_fallback -> "LIVE_FALLBACK"
 
 type config_source =
-  | Cs_env
   | Cs_local_masc
-  | Cs_invalid_env
   | Cs_missing
 [@@deriving enumerate]
 
 let config_source_name = function
-  | Cs_env -> "ENV"
   | Cs_local_masc -> "LOCAL_MASC"
-  | Cs_invalid_env -> "INVALID_ENV"
   | Cs_missing -> "MISSING"
 
 let config_source_of_resolver = function
-  | Config_dir_resolver.Env -> Cs_env
   | Config_dir_resolver.Local_masc -> Cs_local_masc
-  | Config_dir_resolver.Invalid_env -> Cs_invalid_env
   | Config_dir_resolver.Missing -> Cs_missing
 
 let config_source_of_wire = function
-  | "env" -> Some Cs_env
   | "local_masc" -> Some Cs_local_masc
-  | "invalid_env" -> Some Cs_invalid_env
   | "missing" -> Some Cs_missing
   | _ -> None
 
 type config_status =
   | Cst_ready
   | Cst_warn
-  | Cst_invalid_env
   | Cst_missing
 [@@deriving enumerate]
 
 let config_status_name = function
   | Cst_ready -> "READY"
   | Cst_warn -> "WARN"
-  | Cst_invalid_env -> "INVALID_ENV"
   | Cst_missing -> "MISSING"
 
 let config_status_of_resolver = function
   | Config_dir_resolver.Ready -> Cst_ready
   | Config_dir_resolver.Warn -> Cst_warn
-  | Config_dir_resolver.Invalid_env_status -> Cst_invalid_env
   | Config_dir_resolver.Missing_status -> Cst_missing
 
 let config_status_of_wire = function
   | "ready" -> Some Cst_ready
   | "warn" -> Some Cst_warn
-  | "invalid_env" -> Some Cst_invalid_env
   | "missing" -> Some Cst_missing
   | _ -> None
 

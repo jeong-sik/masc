@@ -2943,9 +2943,8 @@ class ImpToolsInTheJourney(unittest.TestCase):
 
 
 def isolated_environment(root, tools):
-    """Only HOME and PATH. `masc browser-lane-setup` resolves runtime.toml from
-    MASC_CONFIG_DIR ahead of the base path, so a shell that exports it would
-    send these tests' writes to the operator's live configuration."""
+    """Only HOME and PATH, so the operator's shell settings do not reach the
+    commands these tests run."""
     return {'HOME': str(root / 'home'), 'PATH': str(tools) + os.pathsep + '/usr/bin:/bin'}
 
 
@@ -3010,19 +3009,6 @@ class ImpToolsAgainstTheBinary(unittest.TestCase):
         line = next(line for line in printed.splitlines() if line.lstrip().startswith('tavily'))
         self.assertIn('ready', line)
         self.assertNotIn('tvly-fixture', printed, 'a key is never printed')
-
-    def test_an_exported_config_dir_does_not_decide_which_runtime_toml_is_shown(self):
-        # The server `masc setup` starts reads the workspace's file, so the
-        # check shows that one even when the terminal exports MASC_CONFIG_DIR.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            tools, base = self.workspace(root)
-            other = root / 'other-config'
-            other.mkdir()
-            (other / 'runtime.toml').write_text(self.RUNTIME + '[web_search]\nsearxng_url = "http://other.invalid:8080"\n')
-            printed = self.run_web_search_check(root, base, tools, MASC_CONFIG_DIR=str(other))
-        self.assertIn(str(base / '.masc/config/runtime.toml'), printed)
-        self.assertNotIn('other.invalid', printed)
 
     def test_a_workspace_without_a_runtime_toml_is_said_and_the_journey_goes_on(self):
         with tempfile.TemporaryDirectory() as directory:

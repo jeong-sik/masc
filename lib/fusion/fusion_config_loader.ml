@@ -1,8 +1,7 @@
 (* Fusion — runtime.toml [fusion] 로딩 (구현).
    계약: fusion_config_loader.mli *)
 
-(* base_path 기준 runtime.toml 절대경로. Config_dir_resolver SSOT 재사용
-   (MASC_CONFIG_DIR override + <base_path>/.masc/config/ fallback 모두 honored). *)
+(* base_path 기준 runtime.toml 절대경로. Config_dir_resolver SSOT 재사용. *)
 let runtime_toml_path ~base_path : string =
   Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
 

@@ -21,8 +21,7 @@ side derives memory from a model-authored state envelope.
 Memory OS snapshot path:
 `<resolved-config-root>/keepers/<keeper_name>.memory-current.json`.
 `Config_dir_resolver.keepers_dir_for_base_path` resolves that directory; the
-default is `<base-path>/.masc/config/keepers`, and a configured `MASC_CONFIG_DIR`
-changes the config root.
+directory is `<base-path>/.masc/config/keepers`.
 A missing snapshot means fresh empty state. Memory OS does not import, migrate,
 or fall back to alternate store layouts. A commit is on disk when its line is
 appended to `<keeper_name>.memory-log.jsonl`. The snapshot is written after the

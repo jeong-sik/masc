@@ -65,8 +65,6 @@ type t =
         (** The same value with whitespace trimmed but no path normalisation.
             In a server this is the canonical owner it adopted; the operator's
             own spelling is {!Server_startup_state.input_base_path}. *)
-  ; config_dir : string option
-        (** Resolved [MASC_CONFIG_DIR].  [None] when unset. *)
   ; home : string option
         (** Operator [$HOME] directory, trimmed.  [None] when unset or
             empty. *)
@@ -88,7 +86,7 @@ val host : unit -> t
 
 (** [from_env ()] is an alias for [host ()] emphasising that the
     fields are read at call time: [base_path] from the adopted workspace or
-    the recorded default, [config_dir] from [MASC_CONFIG_DIR].  This surface
+    the recorded default.  This surface
     lets callers (such as [Config_dir_resolver]) route path decisions through
     [Host_config] instead of importing [Env_config_core] primitives. *)
 val from_env : unit -> t

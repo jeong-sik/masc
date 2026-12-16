@@ -177,12 +177,11 @@ class OperatorInspection(unittest.TestCase):
         self.assertIsNone(payload['source'])
 
     def workspace_runtime_toml(self, text):
-        # The workspace config root, as the server resolves it when
-        # MASC_CONFIG_DIR does not name another one.
+        # The workspace config root, as the server resolves it.
         config = self.base / '.masc/config'
         config.mkdir(parents=True, exist_ok=True)
         (config / 'runtime.toml').write_text(text)
-        return {name: value for name, value in os.environ.items() if name != 'MASC_CONFIG_DIR'}
+        return dict(os.environ)
 
     def test_workspace_runtime_toml_sets_the_page_image_limit(self):
         env = self.workspace_runtime_toml('[vision]\nmax_image_bytes = 1\n')

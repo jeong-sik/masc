@@ -1,26 +1,23 @@
 (** Config directory resolution — SSOT for locating MASC config files.
 
-    Resolution order: [MASC_CONFIG_DIR] env > [<workspace>/.masc/config] for
-    the adopted workspace ({!Adopted_workspace}), else the recorded default >
-    missing. Checked-in repo [config/] may be reported as a bootstrap seed, but
-    it is never an active config-root fallback.
+    The config root is [<workspace>/.masc/config] for the adopted workspace
+    ({!Adopted_workspace}), else the recorded default, else missing.
+    Checked-in repo [config/] may be reported as a bootstrap seed, but it is
+    never an active config-root fallback.
 
     The module caches the result of the first [resolve] call. Adopting another
     workspace starts a new reading; use [reset] to force re-evaluation after
-    env var changes (e.g. [MASC_CONFIG_DIR] in tests). *)
+    the config root changes on disk. *)
 
 (** {1 Types} *)
 
 type source =
-  | Env
   | Local_masc
-  | Invalid_env
   | Missing
 
 type status =
   | Ready
   | Warn
-  | Invalid_env_status
   | Missing_status
 
 type path_item = {
@@ -41,7 +38,6 @@ type inputs = {
   cwd : string;
   executable_name : string;
   base_path : string option;
-  env_config_dir : string option;
 }
 
 (** {1 SSOT filenames}
@@ -52,7 +48,7 @@ val runtime_toml_filename : string
 val candle_toml_filename : string
 
 val inputs_from_env : unit -> inputs
-(** Snapshot current environment (cwd, executable, env vars). *)
+(** Snapshot the current process inputs (cwd, executable, workspace). *)
 
 val current_working_dir : unit -> string
 (** Current working directory, falling back to an absolute host root when the
@@ -124,43 +120,26 @@ val identity_client_setup_dir : unit -> string
 val base_path_config_root : cwd:string -> string -> string
 (** [base_path_config_root ~cwd base_path] returns
     [<base_path>/.masc/config] after applying the same base-path normalization
-    used by resolver internals. This helper does not honor
-    [MASC_CONFIG_DIR]; callers that need env override semantics should use
-    {!resolve_for_base_path}. *)
-
-val environment_for_workspace :
-  cwd:string -> base_path:string -> env:string array -> string array
-(** Environment for a child operating on a workspace whose own configuration
-    was selected by the caller. Replaces inherited [MASC_CONFIG_DIR] with the
-    workspace's config root, retaining all other entries without changing the
-    parent environment. The environment names no workspace: the caller gives
-    the child [--base-path]. This is an explicit child-launch boundary, not a
-    change to resolver precedence: use it after selecting or validating the
-    local configuration. *)
+    used by resolver internals. *)
 
 val resolve_for_base_path : base_path:string -> resolution
-(** Resolve the config root for an explicit workspace [base_path]. Explicit
-    [MASC_CONFIG_DIR] overrides are still honored, but
-    the adopted workspace and process cwd do not replace the caller's
-    workspace. A relative override is anchored to that workspace, matching
-    global resolution of an adopted workspace. *)
+(** Resolve the config root for an explicit workspace [base_path]. The
+    adopted workspace and process cwd do not replace the caller's
+    workspace. *)
 
 val config_root_path_for_base_path : base_path:string -> string
 (** [config_root_path_for_base_path ~base_path] is the path of
     [(resolve_for_base_path ~base_path).config_root] without its existence
-    checks: [MASC_CONFIG_DIR] when set, otherwise {!base_path_config_root}.
-    A server of [base_path] reads its configuration there. *)
+    checks: {!base_path_config_root} anchored at the process cwd. A server of
+    [base_path] reads its configuration there. *)
 
 val keepers_dir_in_config_root : config_root:string -> string
 (** [keepers_dir_in_config_root ~config_root] is the Keeper declaration
-    directory under a config root the caller already chose. Setup chooses the
-    workspace's own root ({!base_path_config_root}) because it starts its
-    server with that root ({!environment_for_workspace}). *)
+    directory under a config root the caller already chose. *)
 
 val keepers_dir_for_base_path : base_path:string -> string
 (** [keepers_dir_for_base_path ~base_path] returns the keepers directory for an
-    explicit workspace base path. [MASC_CONFIG_DIR] moves it, as it moves the
-    rest of the config root. *)
+    explicit workspace base path. *)
 
 val prompts_dir_for_base_path : base_path:string -> string
 (** [prompts_dir_for_base_path ~base_path] returns the prompt markdown
@@ -170,9 +149,8 @@ val prompts_dir_for_base_path : base_path:string -> string
     workspace it is measuring. *)
 
 val runtime_toml_path_for_base_path : base_path:string -> string
-(** Canonical [runtime.toml] path for an explicit workspace, honoring the same
-    config-root override and base-path rules as {!resolve_for_base_path}. The
-    file need not exist. *)
+(** Canonical [runtime.toml] path for an explicit workspace, under the same
+    config root as {!resolve_for_base_path}. The file need not exist. *)
 
 val candle_toml_path_for_base_path : base_path:string -> string
 (** Canonical [candle.toml] path for an explicit workspace, under the same
@@ -284,12 +262,7 @@ val repositories_toml_path : base_path:string -> string
 (** [<base_path>/.masc/config/repositories.toml]. Direct derivation from
     [base_path]. *)
 
-(** {1 Env introspection}
-
-    Sanitized env var readers that strip inherited test values when running
-    under a test executable. Config paths honour
-    [MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE], which decides where settings are
-    read from rather than where state is written. *)
+(** {1 Paths} *)
 
 (** [absolute_path path] returns [path] as an absolute path, resolving
     relative [path] against the process cwd via [current_working_dir]. Prefer
@@ -310,18 +283,6 @@ val canonical_base_path : string -> (string, canonical_base_path_error) result
     [base_path/.masc] resolve to the same absolute identity. Invalid input is a
     typed error; callers must not fall back to the raw string. *)
 
-val current_env_config_dir_opt : unit -> string option
-
-(** Sanitize inherited test environment values.
-    Strips env vars captured at process start when running under a test
-    executable without [MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE]. *)
-val sanitize_inherited_test_env_opt :
-  running_under_test_executable:bool ->
-  allow_inherited:bool ->
-  initial:string option ->
-  current:string option ->
-  string option
-
 (** {1 Warnings and logging} *)
 
 val warnings : unit -> string list
@@ -329,8 +290,7 @@ val log_warnings : ?context:string -> unit -> unit
 (** Emit warnings via [Log.warn] if any. Idempotent per signature. *)
 
 val log_resolution : ?context:string -> unit -> unit
-(** Emit a single info line with the resolved config root source and path.
-    Notes [MASC_CONFIG_DIR] shadowing of local_masc overlays. *)
+(** Emit a single info line with the resolved config root source and path. *)
 
 (** {1 Serialization} *)
 

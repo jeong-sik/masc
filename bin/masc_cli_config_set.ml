@@ -18,8 +18,7 @@ let changes_of assignments =
   in
   collect [] assignments
 
-(* The file the server reads: [MASC_CONFIG_DIR] first, then the workspace's own
-   [.masc/config]. A workspace that has none yet is seeded the way server start
+(* The file the server reads: the workspace's own [.masc/config]. A workspace that has none yet is seeded the way server start
    seeds it, so a script can set a key before its first start. One that has a
    file is left alone: seeding an existing root also refills prompt seeds and
    the like, which is a start's business and not the write of one key. *)
@@ -36,8 +35,7 @@ let runtime_config_path ~base_path =
       Error
         (Printf.sprintf
            "%s does not exist, and seeding the config root did not create it. Boot \
-            writes nothing when MASC_CONFIG_DIR is set or MASC_CONFIG_BOOTSTRAP is \
-            skip or empty."
+            writes nothing when MASC_CONFIG_BOOTSTRAP is skip or empty."
            path))
 
 let report_local ~path ~changed changes =

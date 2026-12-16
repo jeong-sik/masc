@@ -2229,13 +2229,13 @@ let config_path () : string option =
   Config_dir_resolver.log_warnings ~context:"Runtime" ();
   let resolution = Config_dir_resolver.resolve () in
   match resolution.config_root.source with
-  | Env | Local_masc ->
+  | Local_masc ->
       let path =
         Filename.concat resolution.config_root.path
           Config_dir_resolver.runtime_toml_filename
       in
       if Sys.file_exists path then Some path else None
-  | Invalid_env | Missing -> None
+  | Missing -> None
 ;;
 
 (* The one spelling of "no runtime config path resolves". Two producers

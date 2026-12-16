@@ -1229,16 +1229,13 @@ type DashboardShellConfigResolution {
 }
 
 enum DashboardShellConfigSource {
-  ENV
   LOCAL_MASC
-  INVALID_ENV
   MISSING
 }
 
 enum DashboardShellConfigStatus {
   READY
   WARN
-  INVALID_ENV
   MISSING
 }
 

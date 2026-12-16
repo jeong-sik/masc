@@ -363,7 +363,7 @@ let test_promote_file_edit_and_managed_sync_end_to_end () =
        (Sys.file_exists (Filename.concat outside_dir "figma.toml"))
    | Declarations.Promoted _ | Declarations.Override_exists _ ->
      Alcotest.fail "promote_file_edit followed symlinked overrides_dir");
-  (* 4b. A symlinked parent config root (e.g. MASC_CONFIG_DIR symlink) still works cleanly. *)
+  (* 4b. A symlinked parent config root (e.g. a linked .masc/config) still works cleanly. *)
   let parent_link = Filename.concat (Filename.dirname root) (Filename.basename root ^ "-link") in
   Unix.symlink root parent_link;
   Fun.protect

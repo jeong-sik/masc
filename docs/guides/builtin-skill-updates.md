@@ -12,7 +12,7 @@ change an installed tree. Several binaries with different packages can use the
 same base path (worktree builds, an older release beside a newer one), and a
 start that replaced or removed packages would undo the other binary's
 installation every time either one started. Startup skips this pass when
-`MASC_CONFIG_DIR` is set or `MASC_CONFIG_BOOTSTRAP` is `skip` or `empty`.
+`MASC_CONFIG_BOOTSTRAP` is `skip` or `empty`.
 
 An installation receipt is a digest of the whole package, kept outside the
 Skill source at `.masc/skill-packages/PACKAGE.sha256`. The digest covers every

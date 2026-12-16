@@ -1,8 +1,8 @@
 open Alcotest
 
 (** [Host_config.host ()] reads the adopted workspace and the
-    data-location env vars [MASC_CONFIG_DIR] and [MASC_BASE_PATH_LEASE_DIR],
-    and reads a blank adopted workspace as unset. *)
+    data-location env var [MASC_BASE_PATH_LEASE_DIR], and reads a blank
+    adopted workspace as unset. *)
 
 let with_env key value f =
   let original = Sys.getenv_opt key in
@@ -25,12 +25,6 @@ let test_base_path_field_reads_the_adopted_workspace () =
     let h = Host_config.host () in
     check (option string) "base_path field reflects the adopted workspace"
       (Some "/some/base/path") h.base_path)
-;;
-
-let test_config_dir_field_reads_env () =
-  with_env "MASC_CONFIG_DIR" (Some "/etc/masc") (fun () ->
-    let h = Host_config.host () in
-    check (option string) "config_dir field reflects env" (Some "/etc/masc") h.config_dir)
 ;;
 
 let lease_root =
@@ -68,7 +62,6 @@ let () =
     "rfc-0085-pr-6-host-config-from-env"
     [ ( "env-derived fields"
       , [ test_case "base_path" `Quick test_base_path_field_reads_the_adopted_workspace
-        ; test_case "config_dir" `Quick test_config_dir_field_reads_env
         ; test_case
             "base path lease root override"
             `Quick

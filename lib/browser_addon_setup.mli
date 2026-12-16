@@ -49,7 +49,6 @@ type error =
   | Package_unwritable of { path : string; reason : string }
   | Package_unloadable of { path : string; reason : string }
       (** The written manifest does not load with this build. *)
-  | Config_root_invalid of string
   | Config_root_missing of string
       (** The workspace has no config root yet; setup does not create one. *)
   | Inventory_unreadable of { directory : string }

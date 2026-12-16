@@ -5,15 +5,12 @@ let runtime_toml_filename = "runtime.toml"
 let candle_toml_filename = "candle.toml"
 
 type source =
-  | Env
   | Local_masc
-  | Invalid_env
   | Missing
 
 type status =
   | Ready
   | Warn
-  | Invalid_env_status
   | Missing_status
 
 type path_item = {
@@ -34,50 +31,13 @@ type inputs = {
   cwd : string;
   executable_name : string;
   base_path : string option;
-  env_config_dir : string option;
 }
 
 let trim_opt = Env_config_core.trim_opt
 let existing_dir = Env_config_core.existing_dir
 let existing_file = Env_config_core.existing_file
 
-(* Typed test-mode predicate.
-   Replaces the ad-hoc [test_]-prefix substring classifier with
-   the typed [Host_config.test_mode_kind] surface.  The previous helper
-   accepted an arbitrary executable name argument but every caller
-   passed [Sys.executable_name] — the typed surface always reads the
-   current binary so the parameter is dropped.  See
-   [test_host_config_resolution] for the typed test-mode behavior. *)
-let running_under_test_executable () =
-  Host_config.is_test_mode
-    (Host_config.host ()).test_mode
-
-let test_config_path_override_env = "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"
-
-let allow_inherited_test_config_paths () =
-  Env_config_core.get_bool ~default:false
-    test_config_path_override_env
-
-let initial_env_config_dir = (Host_config.from_env ()).config_dir
 let initial_env_home = Sys.getenv_opt "HOME" |> trim_opt
-
-let sanitize_inherited_test_env_opt ~running_under_test_executable ~allow_inherited
-    ~initial ~current =
-  if running_under_test_executable && not allow_inherited then
-    match current, initial with
-    | Some current_value, Some initial_value
-      when String.equal current_value initial_value -> None
-    | _ -> current
-  else
-    current
-
-let current_env_config_dir_opt () =
-  sanitize_inherited_test_env_opt
-    ~running_under_test_executable:
-      (running_under_test_executable ())
-    ~allow_inherited:(allow_inherited_test_config_paths ())
-    ~initial:initial_env_config_dir
-    ~current:((Host_config.from_env ()).config_dir)
 
 let fallback_cwd_from_env () =
   let host = Host_config.from_env () in
@@ -144,15 +104,12 @@ let canonical_base_path raw =
 ;;
 
 let source_to_string = function
-  | Env -> "env"
   | Local_masc -> "local_masc"
-  | Invalid_env -> "invalid_env"
   | Missing -> "missing"
 
 let status_to_string = function
   | Ready -> "ready"
   | Warn -> "warn"
-  | Invalid_env_status -> "invalid_env"
   | Missing_status -> "missing"
 
 let item_to_json (item : path_item) =
@@ -193,19 +150,6 @@ let base_path_config_root ~cwd base_path =
   let base_path = resolve_workspace_base_path ~cwd base_path in
   Filename.concat (Common.masc_dir_from_base_path ~base_path) config_dirname
 
-let environment_for_workspace ~cwd ~base_path ~env =
-  let inherited =
-    Array.to_list env
-    |> List.filter (fun entry ->
-      let key = match String.index_opt entry '=' with
-        | None -> entry
-        | Some index -> String.sub entry 0 index
-      in
-      not (String.equal key Env_config_core.config_dir_env_key))
-  in
-  Array.of_list (inherited @
-    [ "MASC_CONFIG_DIR=" ^ base_path_config_root ~cwd base_path ])
-
 let path_from_local_masc (inputs : inputs) =
   match trim_opt inputs.base_path with
   | None -> None
@@ -224,28 +168,16 @@ let config_root_resolution (inputs : inputs) =
   let missing path warnings =
     ({ path; exists = false; source = Missing }, warnings)
   in
-  match trim_opt inputs.env_config_dir with
-  | Some raw ->
-      let path = absolute_path_from ~cwd:inputs.cwd raw in
-      if existing_dir path then
-        ( { path; exists = true; source = Env },
-          [] )
-      else
-        ( { path; exists = false; source = Invalid_env },
-          [ Printf.sprintf
-              "MASC_CONFIG_DIR is set but does not point to a directory: %s"
-              path ] )
+  match path_from_local_masc inputs with
+  | Some path -> ({ path; exists = true; source = Local_masc }, [])
   | None ->
-      match path_from_local_masc inputs with
-      | Some path -> ({ path; exists = true; source = Local_masc }, [])
-      | None ->
-          let path = default_missing_root inputs in
-          missing path
-            [
-              Printf.sprintf
-                "Unable to resolve config directory; set MASC_CONFIG_DIR or initialize the base-path config root: %s"
-                path;
-            ]
+      let path = default_missing_root inputs in
+      missing path
+        [
+          Printf.sprintf
+            "Unable to resolve config directory; initialize the base-path config root: %s"
+            path;
+        ]
 
 let child_item (root : path_item) name =
   let path = Filename.concat root.path name in
@@ -254,10 +186,9 @@ let child_item (root : path_item) name =
 
 let inputs_from_env () =
   let cwd = current_working_dir () in
-  (* The adopted workspace (else the recorded default) anchors relative config
-     overrides for both global readers and resolve_for_base_path writers.
+  (* The adopted workspace (else the recorded default) holds the config root.
      Resolve a relative workspace against the process cwd once, before using
-     it as that shared anchor. *)
+     it as the anchor. *)
   let cwd, base_path = match (Host_config.from_env ()).base_path with
     | None -> cwd, None
     | Some base_path ->
@@ -267,7 +198,6 @@ let inputs_from_env () =
     cwd;
     executable_name = Sys.executable_name;
     base_path;
-    env_config_dir = current_env_config_dir_opt ();
   }
 
 let resolve_with inputs =
@@ -289,10 +219,8 @@ let resolve_with inputs =
   in
   let status =
     match config_root.source with
-    | Invalid_env -> Invalid_env_status
     | Missing -> Missing_status
-    | Env | Local_masc ->
-        if warnings = [] then Ready else Warn
+    | Local_masc -> if warnings = [] then Ready else Warn
   in
   {
     status;
@@ -370,7 +298,6 @@ let inputs_for_base_path ~base_path =
     cwd = base_path;
     executable_name = Sys.executable_name;
     base_path = Some base_path;
-    env_config_dir = current_env_config_dir_opt ();
   }
 
 let resolve_for_base_path ~base_path =
@@ -380,9 +307,7 @@ let config_root_path_for_base_path ~base_path =
   let base_path =
     resolve_workspace_base_path ~cwd:(current_working_dir ()) base_path
   in
-  match trim_opt (current_env_config_dir_opt ()) with
-  | Some raw -> absolute_path_from ~cwd:base_path raw
-  | None -> base_path_config_root ~cwd:base_path base_path
+  base_path_config_root ~cwd:base_path base_path
 
 let keepers_dir_in_config_root ~config_root =
   Filename.concat config_root "keepers"
@@ -453,33 +378,13 @@ let log_warnings ?(context = "ConfigDir") () =
 let last_logged_resolution_signature : string option Atomic.t = Atomic.make None
 
 (** Emit a single info-level line stating the resolved config root source and
-    path. When [MASC_CONFIG_DIR] is set, also note whether a [<base_path>/.masc/config]
-    overlay is being silently shadowed — this is a footgun operators commonly
-    hit when they write to an overlay and then wonder why changes are ignored.
-
-    The message is a SSOT surface for "which config is actually active right
-    now?"; downstream tooling should read it instead of re-guessing via env
-    vars. *)
+    path. The message answers "which config is active right now?"; downstream
+    tooling should read it instead of guessing. *)
 let log_resolution ?(context = "ConfigDir") () =
-  let inputs = inputs_from_env () in
   let resolution = resolve () in
   let item = resolution.config_root in
   let source = source_to_string item.source in
-  let shadow_note =
-    match item.source with
-    | Env ->
-      (match path_from_local_masc inputs with
-       | Some overlay_path when overlay_path <> item.path ->
-         Printf.sprintf
-           " (MASC_CONFIG_DIR shadows local_masc overlay at %s; \
-            unset MASC_CONFIG_DIR to prefer the overlay)"
-           overlay_path
-       | _ -> "")
-    | Local_masc | Invalid_env | Missing -> ""
-  in
-  let signature =
-    Printf.sprintf "source=%s path=%s%s" source item.path shadow_note
-  in
+  let signature = Printf.sprintf "source=%s path=%s" source item.path in
   if claim_new_signature last_logged_resolution_signature signature
   then Log.Config.info "[%s] resolved: %s" context signature
 

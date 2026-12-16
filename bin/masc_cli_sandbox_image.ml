@@ -346,10 +346,9 @@ let sandbox_image_promote ~config_root ~command ~store ~name ~reference =
   in
   Ok (Printf.sprintf "%s on %s is now %s, recorded in %s." name store_name reference path)
 
-(* [masc sandbox-image promote] writes where a server this terminal starts
-   reads: [masc start] and [masc restart] run the server with the terminal's
-   environment, so its [MASC_CONFIG_DIR] counts here too. Setup does not come
-   here; it names the root it initialized ([sandbox_image_ensure_exit]). *)
+(* [masc sandbox-image promote] writes where a server of [base_path] reads.
+   Setup does not come here; it names the root it initialized
+   ([sandbox_image_ensure_exit]). *)
 let sandbox_image_promote_exit base_path runtime name reference =
   let open Result.Syntax in
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
@@ -375,7 +374,7 @@ let sandbox_image_promote_exit base_path runtime name reference =
    catalog this binary ships, so [base] is always one; a host that has not
    promoted anything yet has no builds, which is the first case. The catalog
    is read and written in [config_root], the root setup initialized and gives
-   the server it starts, whatever this terminal's [MASC_CONFIG_DIR] says. *)
+   the server it starts. *)
 let sandbox_image_ensure_exit ~config_root runtime =
   let open Result.Syntax in
   let recipe = Keeper_sandbox_image_version.base_embedded in

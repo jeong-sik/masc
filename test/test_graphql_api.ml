@@ -249,9 +249,9 @@ let test_enum_exhaustiveness () =
     ; ( "DashboardGatePreWorkerUnavailableCode"
       , [ "AUTO_JUDGE_UNAVAILABLE"; "MODE_STATE_INVALID"; "START_RESERVED" ] )
     ; ( "DashboardShellConfigSource"
-      , [ "ENV"; "LOCAL_MASC"; "INVALID_ENV"; "MISSING" ] )
+      , [ "LOCAL_MASC"; "MISSING" ] )
     ; ( "DashboardShellConfigStatus"
-      , [ "READY"; "WARN"; "INVALID_ENV"; "MISSING" ] )
+      , [ "READY"; "WARN"; "MISSING" ] )
     ; ( "DashboardShellDiskHealthStatus"
       , [ "HEALTHY"; "LOW_SPACE"; "CRITICAL_SPACE"; "EXHAUSTED_ENOSPC"
         ; "PROBE_UNAVAILABLE" ] )
@@ -6755,7 +6755,7 @@ let test_patchbay_mutations_announce_only_what_they_store () =
 let test_patchbay_fusion_template_edit_and_save () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   mkdir_p config_root;
   let runtime = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   write_raw runtime {|[fusion]
@@ -9960,7 +9960,6 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
 let test_worker_reads_admitted_keeper_records () =
   let module Log = Masc.Keeper_tool_call_log in
   let open Yojson.Safe.Util in
-  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
   with_workspace @@ fun ~base_path ~config ->
   let keeper = "alpha" in
   Masc_test_deps.declare_fixture_keeper ~base_path

@@ -17,7 +17,7 @@ val run : base_path:string -> port:int -> assignments:string list -> int
     local-operator session writes nothing.
 
     With nothing holding the lease, the file is the one the server reads for
-    [base_path], [MASC_CONFIG_DIR] included. A workspace with no runtime.toml
+    [base_path]. A workspace with no runtime.toml
     is seeded the way server start seeds it, so a script can set a key before
     the first start; a workspace that has one is left as it is.
 

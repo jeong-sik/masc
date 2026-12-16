@@ -44,7 +44,6 @@ type outcome = {
 
 type error =
   | Base_path_not_absolute of string
-  | Config_root_invalid of string
 
 val run : base_path:string -> docker:string -> scope:scope -> (outcome, error) result
 (** [docker] is the Docker command; a name without [/] is looked up on [PATH]. *)

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -17,7 +17,7 @@ import { NotificationsOverlayBody } from '../notifications-overlay'
 import { activeOverlay, resetShellStateForTests } from '../shell-state'
 import { TopBar } from '../top-bar'
 import { resetNotificationEngine } from './engine'
-import { refreshShellNotifications } from './install'
+import { installShellNotifications, refreshShellNotifications } from './install'
 import { pushPermission } from './push'
 import {
   addShellNotifications,
@@ -197,6 +197,48 @@ describe('shell notifications · feeds to badge to panel', () => {
       pill().click()
     })
     expect(activeOverlay.value).toBeNull()
+  })
+
+  it('omits the Runtime filter for a worker opening an empty panel', () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    render(h(NotificationsOverlayBody, {}), { container })
+    expect(container.querySelector('[data-testid="notifications-filter-runtime"]')).toBeNull()
+    expect(container.querySelector('[data-testid="notifications-filter-board"]')).not.toBeNull()
+  })
+
+  it('keeps history on refresh and removes only Runtime when the same account loses Admin', async () => {
+    authSession.value = { kind: 'probing' }
+    const stop = installShellNotifications()
+    try {
+      await act(async () => {
+        authSession.value = makeSignedInSession()
+        bumpSessionEpoch()
+        addShellNotifications([
+          { id: 'b', kind: 'board', title: '새 글', body: '', at: 1, href: null },
+          { id: 'r', kind: 'runtime', title: '런타임 알림', body: '', at: 2, href: null },
+        ])
+        render(h('div', {}, h(TopBar, {}), h(NotificationsOverlayBody, {})), { container })
+      })
+      const badge = () => container.querySelector('[data-testid="notifications-badge"]')?.textContent
+      const runtime = () => container.querySelector<HTMLButtonElement>('[data-testid="notifications-filter-runtime"]')
+      await act(async () => {
+        runtime()!.click()
+        bumpSessionEpoch()
+      })
+      expect(badge()).toBe('2')
+      expect(runtime()?.getAttribute('aria-pressed')).toBe('true')
+      await act(async () => {
+        authSession.value = makeSignedInSession({ role: 'worker' })
+        bumpSessionEpoch()
+      })
+      expect(shellNotifications.value.map(item => item.id)).toEqual(['b'])
+      expect(badge()).toBe('1')
+      expect(runtime()).toBeNull()
+      expect(container.querySelector('[data-testid="notifications-filter-all"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(container.querySelector('[data-testid="notification-item"]')?.textContent).toContain('새 글')
+    } finally {
+      stop()
+    }
   })
 
   it('lists rows in the panel, filters by kind, and a click opens where it happened', async () => {

@@ -1,13 +1,14 @@
 /**
  * Notification panel — the Quick-Peek body behind the top bar's notification pill.
  *
- * Lists what the four feeds produced, newest first, with a filter by kind.
+ * Lists what the current session can read, newest first, with a filter by kind.
  * A row click marks it read and opens where it happened. Browser push is
  * opt-in from here; the badge and this list never depend on it.
  */
 
 import { html } from '../lib/html'
 import { type ReactElement, useState, type SyntheticEvent } from 'react'
+import { authSession, canAccessAdmin } from '../core/auth'
 import { navigate } from '../routes/router'
 import { closeActiveOverlay } from './shell-state'
 import {
@@ -47,7 +48,9 @@ function pushNotice(): ReactElement | null {
 }
 
 export function NotificationsOverlayBody(): ReactElement {
-  const [filter, setFilter] = useState<NotificationFilter>('all')
+  const [selectedFilter, setFilter] = useState<NotificationFilter>('all')
+  const admin = canAccessAdmin(authSession.value)
+  const filter = !admin && selectedFilter === 'runtime' ? 'all' : selectedFilter
   const [requestingPush, setRequestingPush] = useState(false)
   const items = shellNotifications.value
   const unread = unreadNotificationCount.value
@@ -79,7 +82,7 @@ export function NotificationsOverlayBody(): ReactElement {
       <div className="ap-inc-toolbar ap-notif-toolbar" role="group" aria-label="알림 종류">
         ${(
           ['all', ...SHELL_NOTIFICATION_KINDS] as readonly NotificationFilter[]
-        ).map((kind) => html`
+        ).filter(kind => admin || kind !== 'runtime').map((kind) => html`
           <button
             key=${kind}
             type="button"

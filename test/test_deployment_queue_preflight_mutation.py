@@ -64,9 +64,27 @@ def invoke(executable, *arguments):
 
 
 def require_queue_refusal(result, case_name):
-    assert result.returncode > 0, f"{case_name}: expected queue refusal, got {result.returncode}"
-    assert "keeper event queue rows=1 refused=1" in result.stdout, (
+    assert result.returncode == 124, f"{case_name}: expected queue refusal, got {result.returncode}"
+    assert "keeper event queue rows=1 refused=1" in result.stdout.splitlines(), (
         f"{case_name}: failure did not come from the queue decoder")
+
+
+def require_fixture_outcome(result, case_name, *, normal):
+    # validate-stores reports all scans, but a failed scan takes precedence
+    # over refused rows on stderr. Inspect both kinds of stdout report.
+    reports = [line for line in result.stdout.splitlines() if line and not line[0].isspace()]
+    refused = [line for line in reports if " refused=" in line and not line.endswith(" refused=0")]
+    expected = ["keeper event queue rows=1 refused=1"] if normal else []
+    assert refused == expected, f"{case_name}: unexpected row refusals {refused}"
+    failures = [line for line in reports if " scan_failed=" in line]
+    if failures:
+        # The ledger independently reads the queue to bind schedule receipts.
+        assert (len(failures) == 1 and failures[0].startswith("keeper reaction ledger scan_failed=fixture: ")
+                and result.returncode == 124 and " ".join(result.stderr.split()).endswith(
+                    "store scan failed: keeper reaction ledger")), (
+            f"{case_name}: unexpected failed scans {failures}")
+    else:
+        assert result.returncode == (124 if normal else 0), f"{case_name}: unexpected exit {result.returncode}"
 
 
 def require_tool_blob_scope_report(normal, root):
@@ -146,12 +164,11 @@ def run(normal, mutant, evidence_path, source_path, mutant_source_path):
                     assert result.returncode == 0, f"{case_name}: {label} rejected the positive control"
                     print(f"POSITIVE CONTROL: {case_name} {label} accepted", flush=True)
                 elif label == "normal":
+                    require_fixture_outcome(result, case_name, normal=True)
                     require_queue_refusal(result, case_name)
                     print(f"NORMAL: {case_name} rejected by queue decoder", flush=True)
                 else:
-                    # A compiler failure, crash or another store refusal is
-                    # not evidence that this omission was caught.
-                    assert result.returncode == 0, f"{case_name}: mutant did not admit corrupt queue"
+                    require_fixture_outcome(result, case_name, normal=False)
                     assert "keeper event queue " not in result.stdout
                     try:
                         require_queue_refusal(result, case_name)

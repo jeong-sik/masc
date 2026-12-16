@@ -500,6 +500,7 @@ TOOL_SPECS = {
         "(show.start in Unix seconds). Send the returned brief_revision with prepare and body or withdraw_brief. "
         "For music research, brief returns the local broadcast and archive months (saved years_ago or 20). "
         "On a music_research event, read brief for its exact slot. Proceed only if music_editor names you. "
+        "Look for ranked songs first. Keep album ranks separate and verify what each source actually ranks. "
         "On prepare, music_sources replaces private references, {} clears them, omission preserves them. "
         "Send years_ago with new sources to change the interval. Omit it to clear. Check original sources. "
         "If brief includes excerpt_sources, read the transcript and check the timed passage on the official "

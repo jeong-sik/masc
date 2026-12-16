@@ -269,6 +269,8 @@ class PreparationTests(NewsDeskCase):
         song = {"artist": "여울", "title": "한 소절", "publisher": "주간 싱글",
                 "url": "https://chart.example/2006/12/03", "date": "2006-12-03", "fact": "첫 진입"}
         notes = {"archive_chart": dict(song, market="영국", period="weekly", rank=19),
+                 "archive_album_chart": dict(song, title="한밤", publisher="주간 음반", market="영국",
+                                             period="weekly", rank=4, url="https://chart.example/albums/20061203"),
                  "review": dict(song, publisher="음악지", url="https://press.example/list",
                                 date="2006-12-15", fact="한 필자가 연말에 고른 곡"),
                  "discovery": {"artist": "여울", "title": "다음 마디", "publisher": "발매사",
@@ -291,6 +293,8 @@ class PreparationTests(NewsDeskCase):
         inbox = await self.call("guest-c", "radio_inbox", {"include_history": False})
         question = inbox["structuredContent"]["questions"][0]
         self.assertEqual(question["show"]["preparation"]["music_research"], research)
+        for view in (self.voice.calls, self.air.public_on_air("main"), await self.worker.call("lane_observe", {})):
+            self.assertNotIn(notes["archive_album_chart"]["url"], str(view))
         self.assertNotIn(song["url"], str(self.voice.calls))
         self.assertNotIn(song["url"], str(self.air.public_on_air("main")))
         self.assertNotIn(song["url"], str(await self.worker.call("lane_observe", {})))
@@ -301,6 +305,21 @@ class PreparationTests(NewsDeskCase):
                                               "brief_revision": saved["brief_revision"],
                                               "music_sources": notes}))["isError"])
         self.assertEqual(await self.read(), cleared)
+
+    async def test_album_chart_does_not_supply_a_song_rank_or_bypass_the_archive_month(self):
+        empty = await self.read()
+        album = dict(artist="여울", title="여울", publisher="월간 음반 차트",
+                     url="https://chart.example/albums/200612", date="2006-12",
+                     fact="동명 음반", market="한국", period="monthly", rank=21)
+        notes = {"archive_album_chart": album,
+                 "album_chart": dict(album, date="2026-11", rank=8, url="https://chart.example/albums/202611")}
+        saved = await self.write(empty["brief_revision"], music_sources=notes)
+        self.assertEqual((await self.read())["preparation"]["music_research"]["sources"], notes)
+        wrong = {"archive_album_chart": dict(album, date="2006-11")}
+        response = await self.call(args={**self.slot, "action": "prepare", "body": self.copy,
+                                         "brief_revision": saved["brief_revision"], "music_sources": wrong})
+        self.assertEqual(response["structuredContent"]["code"], "wrong_chart_month")
+        self.assertEqual(await self.read(), saved)
 
     async def test_local_archive_month_is_checked_independently_of_year_end_reviews(self):
         before = await self.read(years_ago=10)

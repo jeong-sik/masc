@@ -22,8 +22,17 @@ _CHART = {**_COMMON, "market": {"type": "string", "maxLength": 80},
 # A label's track listing need not give a publication date.
 _DISCOVERY = {k: v for k, v in _COMMON.items() if k != "date"}
 _DISCOVERY["reason"] = {"type": "string", "maxLength": 300}
-_SOURCES = {"chart": _CHART, "archive_chart": _CHART, "review": _COMMON, "discovery": _DISCOVERY}
-MUSIC_SOURCES = closed({key: closed(spec, spec) for key, spec in _SOURCES.items()})
+_CHARTS = {
+    "chart": "A song on a singles or songs chart. Give the song title.",
+    "archive_chart": "A ranked song from archive_month. Check the singles or songs chart first.",
+    "album_chart": "Optional album chart context. Give the album title, never a track from it.",
+    "archive_album_chart": "Optional album rank from archive_month. A song needs its own source.",
+}
+_SOURCES = {**dict.fromkeys(_CHARTS, _CHART), "review": _COMMON, "discovery": _DISCOVERY}
+MUSIC_SOURCES = closed({
+    key: {**closed(spec, spec), "description": _CHARTS[key]} if key in _CHARTS else closed(spec, spec)
+    for key, spec in _SOURCES.items()
+})
 
 
 def music_window(start, tz, years_ago):
@@ -53,8 +62,8 @@ def references(value, window, *, author, at):
             if date.fromisoformat(day).isoformat() != day:
                 raise ValueError("Use YYYY-MM for monthly charts and YYYY-MM-DD for other dates")
             result["date"] = issued
-        if kind in ("chart", "archive_chart"):
-            if kind == "archive_chart" and result["date"][:7] != window["archive_month"]:
+        if kind in _CHARTS:
+            if kind in ("archive_chart", "archive_album_chart") and result["date"][:7] != window["archive_month"]:
                 raise Refusal("wrong_chart_month", "Use a chart dated in the programme's archive month")
             result.update(market=plain(item["market"], 80),
                           period=require_enum(item["period"], "period", set(CHART_PERIODS)),

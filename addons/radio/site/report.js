@@ -182,11 +182,11 @@
         return;
       }
       if (event && event.data !== state) return;
-      if (!event && state !== states.UNSTARTED && state !== states.BUFFERING) {
-        // The deck knows which load has played or paused. A failed start
-        // can need a gesture even before its first PLAYING.
+      if (!event) {
+        // Preserve the warning even during a buffer. Its matching pause or
+        // end can arrive later, and only the deck knows the current load.
         live.check?.(false, state);
-        return;
+        if (state !== states.UNSTARTED && state !== states.BUFFERING) return;
       }
       if (state === states.ENDED) {
         if (!live.played) return;

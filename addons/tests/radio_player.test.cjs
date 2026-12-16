@@ -11141,6 +11141,48 @@ test("a confirmed stall after the report can reopen the recording once at the li
   }
 });
 
+test("a transferred player pairs a warning with its own pause or early end in either order", async t => {
+  for (const order of [
+    "blocked during buffer", "blocked before pause callback", "pause only", "pause after playback",
+    "last tick", "buffer then error", "error then buffer", "finished", "recovered", "stop",
+  ]) {
+    const r = timedVideoView(t);
+    const card = track("song", onScreenSong());
+    let at = 2, state = -1, reads = 0;
+    const live = { player: {
+      loadVideoById() {}, stopVideo() {}, getCurrentTime: () => at,
+      getPlayerState: () => state, getDuration: () => 126,
+      getVideoData: () => ({ video_id: card.playing.track.video }),
+    } };
+    r.browser.RadioReport = { session: { active: () => false, takePlayer: () => live } };
+    r.radio.setOnProviderRetry(() => { reads++; });
+    function change(data) { state = data; live.notify({ data, target: live.player }); }
+    r.radio.sync(card);
+    change(3);
+    const blocked = order === "blocked during buffer" || order === "blocked before pause callback";
+    if (blocked || order === "pause only") {
+      if (order === "blocked before pause callback") state = 2;
+      if (blocked) live.check(false, state);
+      change(2);
+    } else {
+      change(1);
+      at = 52;
+      r.advance(50);
+      if (order === "buffer then error") change(3);
+      live.check(false, state);
+      if (order === "error then buffer") change(3);
+      at = order === "finished" ? 126 : 52.02;
+      if (order === "pause after playback") change(2);
+      else if (order === "stop") r.radio.toggleTune();
+      else if (order === "recovered") change(1);
+      else change(0);
+    }
+    await r.until(r.radio.providerReadyMs)();
+    assert.equal(reads, ["last tick", "buffer then error", "error then buffer"].includes(order) ? 1 : 0, order);
+    assert.equal(r.elements.hear.hidden, !blocked, order);
+  }
+});
+
 test("opening a report retires a pre-click song initialization including its late callbacks", async t => {
   for (const phase of ["api", "creating", "already ready"]) {
     const r = videoReceiver({ delayReady: true });

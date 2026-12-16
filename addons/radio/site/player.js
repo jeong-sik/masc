@@ -1264,7 +1264,7 @@
 
   // The initial offset can appear before any media arrives. Only use the
   // playhead as a second progress signal after the first PLAYING.
-  function watchYouTubeBuffer(player, mySeq, phase = "rebuffering") {
+  function watchYouTubeBuffer(player, mySeq, phase = "rebuffering", warned = phase === "checking") {
     let at = null;
     if (phase === "rebuffering" || phase === "interrupted" || phase === "checking") {
       try { at = player.getCurrentTime(); } catch (_) { return; }
@@ -1272,7 +1272,7 @@
     }
     // Before loadVideoById the same iframe can still report the previous attempt.
     const loaded = phase === "starting" ? 0 : youtubeLoadedFraction(player);
-    const watch = { player, mySeq, phase, at, loaded, idlePossible: phase === "starting" };
+    const watch = { player, mySeq, phase, at, loaded, warned, idlePossible: phase === "starting" };
     ytBufferWatch = watch;
     watch.timer = window.setTimeout(() => {
       if (ytBufferWatch !== watch) return;
@@ -1305,12 +1305,17 @@
       try {
         const state = player.getPlayerState();
         if (state === window.YT.PlayerState.PAUSED || !videoVisible()) return;
-        const duration = state === window.YT.PlayerState.ENDED ? player.getDuration?.() : null;
-        if (duration > 0 && at >= duration) return;
-        if (player.getCurrentTime() !== at) {
+        const position = player.getCurrentTime();
+        if (!Number.isFinite(position)) return;
+        if (state === window.YT.PlayerState.ENDED) {
+          // The last tick can land after the error. Compare it to the
+          // recording's end, not the observation made before that tick.
+          const duration = player.getDuration?.();
+          if (duration > 0 && position >= duration) return;
+        } else if (position !== at) {
           if (!youtubeWaiting(state)) return;
           ytPlaying = false;
-          return watchYouTubeBuffer(player, mySeq);
+          return watchYouTubeBuffer(player, mySeq, "rebuffering", watch.warned);
         }
       } catch (_) { return; }
       ytPlaying = false;
@@ -1322,7 +1327,7 @@
         } catch (_) { return; }
       }
       if (youtubeBufferAdvanced(watch)) {
-        return watchYouTubeBuffer(player, mySeq, at === null ? "loading" : "rebuffering");
+        return watchYouTubeBuffer(player, mySeq, at === null ? "loading" : "rebuffering", watch.warned);
       }
     }
     // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
@@ -1372,7 +1377,7 @@
       const prior = ytBufferPause?.seq === seq ? ytBufferPause : null;
       const phase = ytBufferWatch?.phase ?? prior?.phase ?? (initialBuffer ? "loading" : undefined);
       ytBufferPause = { seq: ytLoadSeq, phase };
-      if (prior?.retryOnReturn) requestGesture();
+      if (prior?.retryOnReturn || (ytBufferWatch?.warned && pausedBeforePlayback())) requestGesture();
       // Supersede a choice waiting for the first poll after focus.
       // The saved preference still applies to the next song.
       listening?.cancelPendingSelection?.();
@@ -1388,15 +1393,17 @@
       if (checking) clearYouTubeBufferWatch();
       if (!ytBufferWatch && (checking || ytPlaying || ytLastSeek)) {
         const idle = ev.data === YT.PlayerState.UNSTARTED && !ytLastSeek?.pending;
-        watchYouTubeBuffer(p, ytLoadSeq, idle ? "interrupted" : "rebuffering");
+        watchYouTubeBuffer(p, ytLoadSeq, idle ? "interrupted" : "rebuffering", checking);
       }
       if (ytBufferWatch?.phase === "interrupted" && ev.data === YT.PlayerState.BUFFERING) {
         ytBufferWatch.phase = "rebuffering";
       }
       if (!ytBufferWatch && pausedBeforePlayback()) watchYouTubeBuffer(p, ytLoadSeq, "loading");
       if (ytBufferWatch?.phase === "starting") ytBufferWatch.phase = "loading";
-    } else if (isPlaying || ev.data === YT.PlayerState.PAUSED
-        || (ev.data === YT.PlayerState.ENDED && ytBufferWatch?.phase !== "checking")) {
+    } else if (ev.data === YT.PlayerState.ENDED && ytBufferWatch?.warned && ytBufferWatch.at !== null) {
+      // Keep the same deadline through BUFFERING → error → ENDED.
+      ytBufferWatch.phase = "checking";
+    } else if (isPlaying || ev.data === YT.PlayerState.PAUSED || ev.data === YT.PlayerState.ENDED) {
       clearYouTubeBufferWatch();
     }
     ytPlaying = isPlaying;
@@ -3108,8 +3115,9 @@
         youtubeStateChanged(p, event);
       };
       returned.check = (lost, state) => {
-        if (p !== ytPlayer || ytLoadSeq !== seq || (ytPlayedSeq !== seq && !pausedBeforePlayback())
-            || !canRecoverYouTube(seq) || keepYouTubePause()) return;
+        if (p !== ytPlayer || ytLoadSeq !== seq || !canRecoverYouTube(seq) || keepYouTubePause()) return;
+        if (!lost && ytBufferWatch) ytBufferWatch.warned = true;
+        if (ytPlayedSeq !== seq) return;
         if (lost) {
           clearYouTubeBufferWatch();
           ytPlaying = false;

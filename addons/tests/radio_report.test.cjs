@@ -228,7 +228,7 @@ test("only a fresh song can take the stopped report player, once and without det
 
   const statesSeen = [], checks = [];
   returned.notify = e => statesSeen.push(e.data);
-  returned.check = lost => checks.push(lost);
+  returned.check = (lost, state) => checks.push(lost ? "lost" : state);
   p.state(states.PLAYING); // old item
   assert.equal(calls.at(-1), "stop");
   p.id = id;
@@ -238,9 +238,9 @@ test("only a fresh song can take the stopped report player, once and without det
   p.events.onError({ data: 150 });
   assert.ok(statesSeen.length && statesSeen.every(s => s === states.BUFFERING));
   p.state(states.PAUSED);
-  assert.deepEqual(checks, []);
+  assert.deepEqual(checks.splice(0), [states.BUFFERING, states.BUFFERING]);
   p.events.onAutoplayBlocked();
-  assert.deepEqual(checks.splice(0), [false], "the deck can offer a retry before first playback");
+  assert.deepEqual(checks.splice(0), [states.PAUSED], "the deck can offer a retry before first playback");
   statesSeen.length = 0;
   p.state(states.PLAYING);
   p.events.onStateChange({ data: states.PAUSED });
@@ -252,17 +252,17 @@ test("only a fresh song can take the stopped report player, once and without det
   p.state(states.PLAYING);
   p.playback = states.ENDED;
   p.events.onError({ data: 150 });
-  assert.deepEqual(checks, [false, false, false]);
+  assert.deepEqual(checks, [states.PLAYING, states.PLAYING, states.ENDED]);
   assert.equal(statesSeen.at(-1), states.PLAYING, "a bare error cannot end the song");
   p.state(states.ENDED);
   p.state(states.ENDED);
   p.events.onError({ data: 5 });
-  assert.deepEqual(checks, [false, false, false, false], "an error can arrive after the end event");
+  assert.deepEqual(checks, [states.PLAYING, states.PLAYING, states.ENDED, states.ENDED], "an error can arrive after the end event");
   assert.deepEqual(statesSeen, [states.PLAYING, states.PAUSED, states.PLAYING, states.ENDED]);
   p.state(states.PLAYING);
   p.id = "F".repeat(11);
   p.state(states.PLAYING);
-  assert.equal(checks.at(-1), true);
+  assert.equal(checks.at(-1), "lost");
   assert.equal(calls.at(-1), "stop");
 });
 

@@ -1,7 +1,6 @@
 """Exercise masc-cost through its public executable and the on-disk wire formats."""
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -56,8 +55,8 @@ def exercise(binary, base):
     day = root / "costs" / "2026-12" / "02.jsonl"
 
     def run(*args, ok=True):
-        result = subprocess.run([binary, "--json", *args], cwd=base, text=True,
-                                capture_output=True, env={**os.environ, "MASC_BASE_PATH": str(base)})
+        result = subprocess.run([binary, "--json", "--base-path", str(base), *args],
+                                cwd=base, text=True, capture_output=True)
         if ok:
             assert result.returncode == 0, result.stderr
             return json.loads(result.stdout)

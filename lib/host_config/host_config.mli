@@ -39,7 +39,7 @@ type t =
             [<tmp>] from [host ()]. *)
   ; sandbox_workspace_root : string
         (** Fleet sandbox root.  [host ()] takes the base path
-            ([MASC_BASE_PATH], else the one an install recorded), then
+            (the adopted workspace, else the one an install recorded), then
             [<tmp>/masc-fleet]. *)
   ; test_mode : test_mode_kind
         (** Typed test-mode boundary. *)
@@ -58,14 +58,13 @@ type t =
         (** Directory for runtime policy files.  Default [<tmp>] from
             [host ()]. *)
   ; base_path : string option
-        (** Resolved [MASC_BASE_PATH] in *normalised* form (path
-            normalisation applied).  [None] when unset or empty after
-            normalisation. *)
+        (** The adopted workspace ({!Adopted_workspace}), else the recorded
+            default, in *normalised* form (path normalisation applied).  [None]
+            when neither gives one or it is empty after normalisation. *)
   ; base_path_raw : string option
-        (** Raw base-path value as read from [MASC_BASE_PATH], or the recorded
-            default, with whitespace trimmed but no path normalisation. In a
-            server this is the canonical owner it published; the operator's own
-            spelling is {!Server_startup_state.input_base_path}. *)
+        (** The same value with whitespace trimmed but no path normalisation.
+            In a server this is the canonical owner it adopted; the operator's
+            own spelling is {!Server_startup_state.input_base_path}. *)
   ; config_dir : string option
         (** Resolved [MASC_CONFIG_DIR].  [None] when unset. *)
   ; home : string option
@@ -80,18 +79,18 @@ type t =
     dispatch / shell call-sites.  Tmp-directory roots are resolved via
     [Filename.get_temp_dir_name ()] (honours [TMPDIR]).
 
-    The path env-var-derived fields, including [base_path_lease_root] from
-    [MASC_BASE_PATH_LEASE_DIR], are populated from [Sys.getenv_opt] at call
-    time; [host ()] reflects the *current* process environment, not a snapshot
-    from boot. *)
+    [base_path] and [base_path_raw] are read from the adopted workspace or the
+    recorded default at call time. The env-var-derived fields, including
+    [base_path_lease_root] from [MASC_BASE_PATH_LEASE_DIR], are populated from
+    [Sys.getenv_opt] at call time; [host ()] reflects the *current* process,
+    not a snapshot from boot. *)
 val host : unit -> t
 
 (** [from_env ()] is an alias for [host ()] emphasising that the
-    [base_path]/[config_dir] fields are
-    populated by reading the corresponding [MASC_*] environment
-    variables.  This surface lets callers (such as [Config_dir_resolver])
-    route env-derived path decisions through [Host_config] instead of
-    importing [Env_config_core] primitives. *)
+    fields are read at call time: [base_path] from the adopted workspace or
+    the recorded default, [config_dir] from [MASC_CONFIG_DIR].  This surface
+    lets callers (such as [Config_dir_resolver]) route path decisions through
+    [Host_config] instead of importing [Env_config_core] primitives. *)
 val from_env : unit -> t
 
 (** [is_test_mode token] returns [true] for [Test], [false] for

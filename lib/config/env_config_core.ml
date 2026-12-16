@@ -369,29 +369,12 @@ let host_fd_pressure_poller_disabled () =
 
 (** {1 Core Path / Storage} *)
 
-(** Env var names exposed as SSOT constants so out-of-process callers
-    that read/write the variable by name (docker worker putenv, sidecar
-    lookup, config auth diagnostics, runtime-bootstrap putenv) can
-    reference the same literal. Issue 8352. *)
-let base_path_env_key = "MASC_BASE_PATH"
-
-(** How the launcher resolved the base path ([explicit_cli], [explicit_env],
-    ...). The launcher and both server binaries write it, the base-path
-    diagnostics read it, and Keeper subprocesses inherit it. *)
-let base_path_resolution_source_env_key = "MASC_BASE_PATH_RESOLUTION_SOURCE"
-
 (** Root above every Keeper's secret projection directory; unset, the
     projection lives under [<base-path>/.masc/secrets]. *)
 let secret_dir_env_key = "MASC_SECRET_DIR"
 (* http_base_url_env_key is defined above (before masc_http_base_url) so the
    SSOT constant is in scope at first use. *)
 
-(** Project base path for .masc data directory.
-    Used by board, checkpoint, voice, keeper.
-    Set at startup; may be overridden from inside the running process via
-    [Unix.putenv] before use. Parent-shell env edits do not affect an already
-    running server.
-    Returns None when MASC_BASE_PATH is unset or empty. *)
 (* Where the installer records the workspace it prepared, so a later bare
    `masc` can find it. It cannot live inside the workspace: a caller that does
    not know the base path yet cannot read a file under it. The user-level
@@ -425,10 +408,9 @@ let running_under_test_executable () =
    ~/.config/masc/default-base-path, and the next process resolved its base
    path there until the directory vanished.
 
-   Scoped to a record under the process HOME, the way
-   [sanitize_inherited_test_base_path_opt] scopes its own stripping: a suite
-   that points XDG_CONFIG_HOME at a temp dir is exercising this function and
-   writes nowhere the operator will see. *)
+   Scoped to a record under the process HOME: a suite that points
+   XDG_CONFIG_HOME at a temp dir is exercising this function and writes
+   nowhere the operator will see. *)
 let record_is_the_operators record =
   match home_dir_opt () with
   | Some home -> String.starts_with ~prefix:(home ^ Filename.dir_sep) record
@@ -486,14 +468,15 @@ let persisted_default_base_path () =
    an env var, so it is not a bare string: an earlier shape returned
    (env_key, value) pairs and a persisted record has no env key to put there. *)
 type base_path_source =
-  | From_env of string
+  | Adopted
   | From_persisted_default of string
 
 let base_path_source_opt () =
-  match raw_value_opt base_path_env_key |> trim_opt with
-  | Some value -> Some (From_env base_path_env_key, value)
+  match Adopted_workspace.root () with
+  | Some value -> Some (Adopted, value)
   | None ->
-    (* Explicit input always wins over what a past install recorded. *)
+    (* The workspace an entry point chose always wins over what a past
+       install recorded. *)
     (match persisted_default_base_path () with
      | Usable { record; base_path } ->
        Some (From_persisted_default record, base_path)
@@ -510,9 +493,8 @@ let base_path_opt () =
 
 (** #9903: production base-path safeguard for test executables.
 
-    Without this, a test whose [MASC_BASE_PATH] override fails to
-    take effect (due to any combination of dune env precedence,
-    module init-time caching, or Eio.Path absolute-path
+    Without this, a test that does not adopt its own workspace (or whose
+    adoption is lost to module init-time caching or Eio.Path absolute-path
     interpretation) silently falls through to the operator's HOME
     and appends fixture data to the live ledger — the exact
     failure mode diagnosed on [<base-path>/.masc/board_votes.jsonl]
@@ -569,10 +551,10 @@ let base_path_prod_guard path =
           raise (Config_error
             (Printf.sprintf
                "#9903 test isolation breach: Env_config_core.base_path() \
-                resolved to %S under HOME=%S in test executable %S. This \
-                indicates a MASC_BASE_PATH override failure — writing to \
+                resolved to %S under HOME=%S in test executable %S. The \
+                test did not adopt its own workspace — writing to \
                 the production ledger under HOME would corrupt real data. \
-                Fix the override path in the test, or set \
+                Adopt a temp workspace in the test, or set \
                 MASC_TEST_ALLOW_HOME_BASE_PATH=1 to bypass (not \
                 recommended)."
                path home_norm (Filename.basename Sys.executable_name)))
@@ -580,9 +562,9 @@ let base_path_prod_guard path =
   end
 
 (* Two callers report this: [base_path] here and the workspace resolver in
-   lib/workspace. They used to carry the same sentence twice, and the sentence
-   named only the env var -- not --base-path, and not the recorded default that
-   `masc setup` now writes. *)
+   lib/workspace, so the sentence lives in one place. It names --base-path,
+   a workspace directory to run in, and the recorded default that
+   `masc setup` writes. *)
 let base_path_not_set_message () =
   let record_note =
     match persisted_default_base_path () with
@@ -601,14 +583,14 @@ let base_path_not_set_message () =
         record
     | No_record | Usable _ -> ""
   in
-  "MASC_BASE_PATH is not set. Pass --base-path <workspace>, or set \
-   MASC_BASE_PATH to the project root containing the "
+  "No MASC workspace is chosen. Pass --base-path <workspace>, or run the \
+   command inside the project root containing the "
   ^ Common.masc_dirname
-  ^ "/ directory. Running `masc setup --base-path <workspace>` records that \
-     workspace as the default for later commands."
+  ^ "/config directory. Running `masc setup --base-path <workspace>` records \
+     that workspace as the default for later commands."
   ^ record_note
 
-(** Project base path. [MASC_BASE_PATH] is required. *)
+(** Project base path: the adopted workspace, else the recorded default. *)
 let base_path () =
   match base_path_opt () with
   | Some path -> base_path_prod_guard path

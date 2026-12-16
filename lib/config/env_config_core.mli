@@ -170,18 +170,16 @@ val host_fd_pressure_poller_disabled : unit -> bool
 
 (** {1 Base path / storage} *)
 
-val base_path_env_key : string
-val base_path_resolution_source_env_key : string
 val secret_dir_env_key : string
 
 type base_path_source =
-  | From_env of string
+  | Adopted  (** The workspace the process adopted ({!Adopted_workspace}). *)
   | From_persisted_default of string
-      (** Path of the record file the installer wrote, not an env var. *)
+      (** Path of the record file the installer wrote. *)
 
 val base_path_source_opt : unit -> (base_path_source * string) option
-(** Resolution order: [MASC_BASE_PATH] > the workspace a past [masc setup]
-    recorded. Explicit input always wins over the record.
+(** Resolution order: the adopted workspace > the workspace a past
+    [masc setup] recorded. The adopted workspace always wins over the record.
     A record whose path holds no [.masc/config] directory is not used: [.masc]
     alone also exists under a home directory as the user skill source. *)
 
@@ -237,9 +235,9 @@ val record_default_base_path : string -> record_outcome
 
 val base_path_not_set_message : unit -> string
 (** The sentence both base-path reporters use when nothing resolved: this
-    module and the workspace resolver in [lib/workspace]. Names the flag, the
-    env var, and how to record a default; adds why a recorded default was
-    ignored when one was found and is stale. *)
+    module and the workspace resolver in [lib/workspace]. Names the flag, a
+    workspace directory to run in, and how to record a default; adds why a
+    recorded default was ignored when one was found and is stale. *)
 
 val running_under_test_executable : unit -> bool
 val base_path_prod_guard : string -> string
@@ -262,8 +260,8 @@ val base_path : unit -> string
 val resolve_against_base_path : string -> string
 (** [resolve_against_base_path raw] returns [raw] unchanged when it is
     absolute, and [Filename.concat (base_path ()) raw] when it is
-    relative.  Raises [Config_error] through [base_path] when
-    [MASC_BASE_PATH] is unset. *)
+    relative.  Raises [Config_error] through [base_path] when no workspace
+    is adopted or recorded. *)
 
 (** {1 Config dir} *)
 

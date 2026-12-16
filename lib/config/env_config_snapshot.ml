@@ -60,7 +60,6 @@ let server_entries =
     entry ~default:shipped_http_port Env_config_core.http_port_env_key "HTTP server port";
     entry ~default:"(derived)" Env_config_core.mcp_url_env_key
       "MASC MCP endpoint URL (derived from base URL when unset)";
-    entry ~default:"(cwd)" Env_config_core.base_path_env_key "Base storage directory";
   ]
 
 (* Rows from {!Env_setting} declarations that are not already owned by
@@ -161,10 +160,6 @@ let path_entries =
   [
     entry ~default:"(none)" "MASC_ASSETS_DIR"
       "Assets directory override; None when unset";
-    entry ~default:"(none)" Env_config_core.base_path_resolution_source_env_key
-      "Base path resolution source override; None when unset";
-    entry ~default:"(none)" "MASC_BASE_PATH_STRICT"
-      "Fail-fast on base path resolution issues";
     entry ~default:"(none)" Env_config_core.config_dir_env_key
       "Config directory override; None when unset";
     entry

@@ -191,6 +191,36 @@ describe('WikiTab body links', () => {
     expect(notice).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음, 없는 그림 임베드, kind_from_a_newer_server')
   })
 
+  it('keeps unsupported-link diagnostics out of page warnings and summarizes their count', async () => {
+    const artifactLinks = Array.from({ length: 72 }, (_, index) => ({
+      kind: 'UNSUPPORTED_LINK',
+      subject: 'page-a',
+      page: 'page-a',
+      file: null,
+      line: index + 5,
+      target: `/dashboard/#/knowledge/artifacts/artifact-${String(index).padStart(32, '0')}`,
+      form: 'anchor',
+      reason: null,
+    }))
+    await openWikiWithPageA(pageALinks, pageABody, [
+      { kind: 'MISSING_SOURCES', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null },
+      ...artifactLinks,
+    ])
+
+    const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
+    const information = container.querySelector('.md-detail .kn-notice--info')?.textContent?.replace(/\s+/g, ' ').trim()
+    expect(warning).toBe('이 페이지에 Lint 경고 1건이 있습니다: 출처 없음')
+    expect(information).toBe('Lint가 따라가지 않는 링크 72건은 전체 Lint에서 확인할 수 있습니다.')
+  })
+
+  it('counts repeated warning kinds once instead of repeating their labels', async () => {
+    const repeated = (kind: string) => ({ kind, subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null })
+    await openWikiWithPageA(pageALinks, pageABody, [repeated('MISSING_SOURCES'), repeated('BROKEN_LINK'), repeated('MISSING_SOURCES')])
+
+    const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
+    expect(warning).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음 2건, 깨진 링크')
+  })
+
   it('A page lists its body headings in a table of contents that scrolls the body to each', async () => {
     const scrolled: Element[] = []
     // jsdom has no scrollIntoView.

@@ -65,7 +65,7 @@ import {
   filterSlashCommands,
   type SlashCommandOption,
 } from './unified-doc-editor'
-import { wikiLintCountLabel, wikiLintKindLabel } from './wiki-lint-kind'
+import { wikiLintCountLabel, wikiLintCountTone, wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
 import {
   WIKI_LINK_KINDS,
   WIKI_SOURCES,
@@ -391,6 +391,26 @@ function mapWikiLintCounts(
     out[mapWikiLintKind(row.kind)] = row.count
   }
   return out
+}
+
+function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
+  const warningCounts = new Map<string, number>()
+  let warningCount = 0
+  let unfollowedLinkCount = 0
+  for (const finding of findings) {
+    if (finding.kind === 'unsupported_link') {
+      unfollowedLinkCount += 1
+      continue
+    }
+    warningCount += 1
+    warningCounts.set(finding.kind, (warningCounts.get(finding.kind) ?? 0) + 1)
+  }
+  return {
+    warningCount,
+    warningLabels: [...warningCounts].map(([kind, count]) =>
+      `${wikiLintKindLabel(kind)}${count > 1 ? ` ${count}건` : ''}`),
+    unfollowedLinkCount,
+  }
 }
 
 function deriveWikiIndexFacets(pages: readonly WikiPageSummary[]): {
@@ -1554,17 +1574,17 @@ export function WikiTab(props: WorkspaceViewProps) {
             : html`
                 <div className="kn-chips">
                   ${Object.entries(lintData.counts ?? {}).map(([k, v]) => html`
-                    <span key=${k} className=${`kn-badge ${v > 0 ? 'kn-badge--warn' : 'kn-badge--ok'}`} title=${k}>
+                    <span key=${k} className=${`kn-badge ${v > 0 ? `kn-badge--${wikiLintCountTone(k)}` : 'kn-badge--ok'}`} title=${k}>
                       ${wikiLintCountLabel(k)}: ${v}
                     </span>
                   `)}
                 </div>
                 ${(lintData.duplicate_title_candidates ?? []).length > 0 && html`
-                  <div className="kn-notice kn-notice--warn">
+                  <div className="kn-notice kn-notice--info">
                     중복 제목 후보 ${(lintData.duplicate_title_candidates ?? []).length}쌍 감지됨
                   </div>
                 `}
-                ${(lintData.findings ?? []).length === 0
+                ${(lintData.findings ?? []).length === 0 && (lintData.duplicate_title_candidates ?? []).length === 0
                   ? html`<div className="kn-notice kn-notice--ok">Lint 경고가 없습니다 (0).</div>`
                   : (lintData.findings ?? []).map((f, idx) => html`
                       <button
@@ -1578,7 +1598,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                         }}
                       >
                         <div className="kn-row-top">
-                          <span className="kn-badge kn-badge--warn" title=${f.kind}>${wikiLintKindLabel(f.kind)}</span>
+                          <span className=${`kn-badge kn-badge--${wikiLintKindTone(f.kind)}`} title=${f.kind}>${wikiLintKindLabel(f.kind)}</span>
                           <span className="mono kn-sub-id">${f.page ?? f.subject}</span>
                         </div>
                         <div className="kn-body-sm">
@@ -1626,6 +1646,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     </div>
   `
 
+  const pageLintSummary = summarizeWikiPageLint(pageDetail?.lint_findings ?? [])
   // Body links the server resolved to an existing page point at that page's
   // route: the server's `raw` is the target as written, which is also the
   // rendered href because page names are [a-z0-9-] plus `.md`. The title shows
@@ -2095,10 +2116,15 @@ export function WikiTab(props: WorkspaceViewProps) {
               ${(pageDetail.frontmatter.tags ?? []).map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
             </div>
 
-            ${(pageDetail.lint_findings ?? []).length > 0 && html`
+            ${pageLintSummary.warningCount > 0 && html`
               <div className="kn-notice kn-notice--warn">
-                이 페이지에 Lint 경고 ${(pageDetail.lint_findings ?? []).length}건이 있습니다:${' '}
-                ${(pageDetail.lint_findings ?? []).map((f) => wikiLintKindLabel(f.kind)).join(', ')}
+                이 페이지에 Lint 경고 ${pageLintSummary.warningCount}건이 있습니다:${' '}
+                ${pageLintSummary.warningLabels.join(', ')}
+              </div>
+            `}
+            ${pageLintSummary.unfollowedLinkCount > 0 && html`
+              <div className="kn-notice kn-notice--info">
+                Lint가 따라가지 않는 링크 ${pageLintSummary.unfollowedLinkCount}건은 전체 Lint에서 확인할 수 있습니다.
               </div>
             `}
 

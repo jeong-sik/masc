@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { wikiLintCountLabel, wikiLintKindLabel } from './wiki-lint-kind'
+import { wikiLintCountLabel, wikiLintCountTone, wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
 
 describe('wiki lint names', () => {
   it('names a kind the server writes in Korean, and an unknown kind by its wire name', () => {
@@ -12,5 +12,13 @@ describe('wiki lint names', () => {
     expect(wikiLintCountLabel('duplicate_title_candidates')).toBe('중복 제목 후보')
     expect(wikiLintCountLabel('orphan')).toBe('고아 문서')
     expect(wikiLintCountLabel('toString')).toBe('toString')
+  })
+
+  it('classifies informational diagnostics and candidates separately from warnings', () => {
+    expect(wikiLintKindTone('unsupported_link')).toBe('info')
+    expect(wikiLintCountTone('duplicate_title_candidates')).toBe('info')
+    expect(wikiLintKindTone('broken_link')).toBe('warn')
+    expect(wikiLintCountTone('orphan')).toBe('warn')
+    expect(wikiLintKindTone('kind_from_a_newer_server')).toBe('warn')
   })
 })

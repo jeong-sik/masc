@@ -926,6 +926,54 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('로그 불러오는 중…')
   })
 
+  const duplicateTitleCandidates = [
+    { pageA: 'study-ai', titleA: '스터디 — AI 트랙 진도표', pageB: 'study-ml', titleB: '스터디 — ML 트랙 진도표', reason: 'near_duplicate_title' },
+    { pageA: 'study-ai', titleA: '스터디 — AI 트랙 진도표', pageB: 'study-rocq', titleB: '스터디 — Rocq 트랙 진도표', reason: 'near_duplicate_title' },
+    { pageA: 'study-ml', titleA: '스터디 — ML 트랙 진도표', pageB: 'study-rocq', titleB: '스터디 — Rocq 트랙 진도표', reason: 'near_duplicate_title' },
+  ]
+
+  async function mountWikiLint(overrides: Record<string, unknown>): Promise<void> {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') return gqlWikiIndex([])
+      if (gql?.op === 'WikiTabLintQuery') return gqlWikiLint(overrides)
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    selectWikiView(container, 'lint')
+    await flushUi()
+  }
+
+  it('separates informational lint and similar-title candidates from warning badges', async () => {
+    await mountWikiLint({
+      counts: [{ kind: 'UNSUPPORTED_LINK', count: 1 }, { kind: 'BROKEN_LINK', count: 1 }],
+      duplicateTitleCandidates,
+      findings: [
+        { kind: 'UNSUPPORTED_LINK', subject: 'study-rocq', page: 'study-rocq', file: null, line: 5, target: '/dashboard/#/knowledge/artifacts/artifact-5f2b45304b09a29c0148aea108a73d20', form: 'anchor', reason: null },
+        { kind: 'BROKEN_LINK', subject: 'page-a', page: 'page-a', file: null, line: 8, target: 'gone.md', form: null, reason: null },
+      ],
+    })
+
+    const master = container.querySelector('.md-master')!
+    expect(master.querySelector('.kn-chips [title="unsupported_link"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-chips [title="duplicate_title_candidates"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-chips [title="broken_link"]')?.className).toContain('kn-badge--warn')
+    expect(master.querySelector('.kn-card-row [title="unsupported_link"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-card-row [title="broken_link"]')?.className).toContain('kn-badge--warn')
+    expect(master.querySelector('.kn-notice--info')?.textContent).toContain('중복 제목 후보 3쌍')
+    expect(master.querySelector('.kn-notice--warn')).toBeNull()
+  })
+
+  it('shows similar-title candidates without a contradictory empty-warning notice', async () => {
+    await mountWikiLint({ duplicateTitleCandidates })
+
+    const master = container.querySelector('.md-master')!
+    expect(master.querySelector('.kn-notice--info')?.textContent).toContain('중복 제목 후보 3쌍')
+    expect(master.querySelector('.kn-notice--warn')).toBeNull()
+    expect(master.textContent).not.toContain('Lint 경고가 없습니다')
+  })
+
   it('Wiki aborts stale detail fetch on rapid selection switch so an earlier slow response never overwrites current selection', async () => {
     let resolveSlowA!: (resp: Response) => void
     const abortedSignals: string[] = []

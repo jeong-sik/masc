@@ -51,7 +51,7 @@ let test_playground_root_uses_config_base_path () =
        let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
        check bool "host root under config base_path" true
          (string_starts_with ~prefix:(config_base ^ "/") host_root);
-       check bool "host root ignores ambient MASC_BASE_PATH" false
+       check bool "host root ignores the adopted workspace" false
          (string_starts_with ~prefix:(env_base ^ "/") host_root);
        check string "host root suffix"
          (Filename.concat config_base ".masc/playground/runner-test")

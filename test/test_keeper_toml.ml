@@ -1593,15 +1593,13 @@ let with_config_dir f =
 
 let test_profile_defaults_materializable_for_name_uses_base_path () =
   let original_config = Sys.getenv_opt "MASC_CONFIG_DIR" in
-  let original_base_path = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect
     ~finally:(fun () ->
       restore_env "MASC_CONFIG_DIR" original_config;
-      restore_env "MASC_BASE_PATH" original_base_path;
       Config_dir_resolver.reset ())
     (fun () ->
+      Adopted_workspace.with_adopted None @@ fun () ->
       Unix.putenv "MASC_CONFIG_DIR" "";
-      Unix.putenv "MASC_BASE_PATH" "";
       Config_dir_resolver.reset ();
       with_temp_dir "keeper-materializable" @@ fun base_path ->
       let config_dir =

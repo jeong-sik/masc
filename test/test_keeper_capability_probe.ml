@@ -236,7 +236,7 @@ let test_unknown_runtime_is_named () =
    official-client runtime would be probed over HTTP and the answer would
    describe a path that runtime never takes.
 
-   The default unit-test environment pins MASC_BASE_PATH="" and resolves no
+   The default unit-test environment adopts no workspace and resolves no
    official-client runtime at all, so iterating the ambient fleet asserts
    nothing -- an earlier draft of this test did exactly that and a mutation
    removing the whole guard still passed. The fixture below loads a runtime

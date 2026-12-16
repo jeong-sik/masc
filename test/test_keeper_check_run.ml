@@ -497,17 +497,19 @@ let test_an_unwritten_completion_is_written_again () =
 ;;
 
 (* A run has one row in its Keeper's queue however often it is delivered,
-   also once a turn has taken that row. *)
-let test_a_run_has_one_row () =
+   also once a turn has taken that row. [started_at] places the run: the turn
+   is filed under the clock's day when it is taken, and a run that starts two
+   days later stands for a clock that was set back between the two. *)
+let has_one_row ~started_at () =
   with_eio_env
   @@ fun _ ->
   let base_path, _, _ = fixture () in
-  let now = Unix.gettimeofday () in
+  let started_at = started_at (Unix.gettimeofday ()) in
   let run : Record.run =
-    { run_id = "run-once"; started_at = now -. 60.; registration = registration (); status = Running }
+    { run_id = "run-once"; started_at; registration = registration (); status = Running }
   in
   let completion : Record.completion =
-    { ended_at = now; outcome = Timed_out; cleanup = Removed; notice = Owed }
+    { ended_at = started_at +. 60.; outcome = Timed_out; cleanup = Removed; notice = Owed }
   in
   let deliver what =
     match Wake.deliver ~base_path run completion with
@@ -545,6 +547,13 @@ let test_a_run_has_one_row () =
   deliver "after the turn";
   check int "not put back" 0 (rows ())
 ;;
+
+let test_a_run_has_one_row = has_one_row ~started_at:(fun now -> now -. 60.)
+
+let seconds_per_day = 86_400.
+
+let test_a_turn_filed_before_the_start_still_counts =
+  has_one_row ~started_at:(fun now -> now +. (2. *. seconds_per_day))
 
 (* A shutdown that holds the Keeper's intake leaves the notice owed. *)
 let test_a_notice_waits_for_a_shutdown () =
@@ -830,6 +839,8 @@ let () =
           ; test_case "an unwritten completion is written again" `Quick
               test_an_unwritten_completion_is_written_again
           ; test_case "a run has one row" `Quick test_a_run_has_one_row
+          ; test_case "a turn filed before the start still counts" `Quick
+              test_a_turn_filed_before_the_start_still_counts
           ; test_case "a notice waits for a shutdown" `Quick
               test_a_notice_waits_for_a_shutdown
           ; test_case "a refused start writes nothing" `Quick

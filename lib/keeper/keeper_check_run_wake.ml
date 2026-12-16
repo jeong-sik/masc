@@ -82,9 +82,14 @@ let deliver ~base_path (run : Record.run) (completion : Record.completion) =
     ; payload = Check_run_finished finish
     }
   in
+  (* Whether a turn already took the row is read from every day of the
+     Keeper's delivery evidence. A day file is named by the clock when the
+     row was written, so a clock set back can file the turn before the run's
+     start day; a bound at the start would miss it and wake the Keeper again.
+     A run ends once, so reading the whole history once per end is cheap. *)
   match
-    Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
-      ~not_before:run.started_at ~base_path keeper stimulus
+    Keeper_registry_event_queue.enqueue_stimulus_once_durable_result ~base_path keeper
+      stimulus
   with
   | Stimulus_enqueued | Stimulus_already_present ->
     wake_hint ~base_path ~keeper ~run_id:run.run_id;

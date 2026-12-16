@@ -60,3 +60,13 @@ Print Assumptions Composition.Receipt.warmed.
 Print Assumptions Composition.Receipt.crossover.
 Print Assumptions Composition.Receipt.missed_hook.
 Print Assumptions Composition.Receipt.premature_callback.
+Print Assumptions Composition.Returns.preserved.
+Print Assumptions Composition.Returns.may_retire_iff.
+Print Assumptions Composition.Returns.agrees.
+Print Assumptions Composition.Returns.succeeded_iff.
+Print Assumptions Composition.Returns.completed_iff.
+Print Assumptions Composition.Returns.unconfirmed.
+Print Assumptions Composition.Returns.save_rejected.
+Print Assumptions Composition.Returns.committed_return.
+Print Assumptions Composition.Returns.with_history.
+Print Assumptions Composition.Returns.stale_confirmation.

@@ -333,4 +333,19 @@ module Settlement =
     | Returned_error -> after_save false closing
     | Raised -> after_save false closing
     | Cancelled -> Label.Cancelled
+
+  (** val checkpoint :
+      bool -> ('a1 option, 'a2) result -> closing_save * ('a1 option, 'a2)
+      result **)
+
+  let checkpoint rollover saved0 =
+    let label =
+      match saved0 with
+      | Ok history ->
+        (match history with
+         | Some _ -> if rollover then Saved_leaving_last_round_open else Saved
+         | None -> Stale)
+      | Error _ -> Failed
+    in
+    (label, saved0)
  end

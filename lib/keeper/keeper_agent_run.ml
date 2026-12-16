@@ -977,7 +977,7 @@ let run_turn
     ~task:ctx.task_evidence
     ~stimuli:(List.map Keeper_turn_log_turn.stimulus woken_by)
     ~succeeded:(fun (settlement : Keeper_agent_result.turn_settlement) ->
-      Result.is_ok settlement.result)
+      Turn_fsm_laws.Finish.succeeded settlement.result)
   @@ fun turn_log ->
   (* A chat operation can resume from its checkpoint, so the turn's end
      leaves what it saved open for the turn that resumes it. A lane that
@@ -2825,35 +2825,9 @@ let run_turn
           ();
         turn_record_written := true;
         prune_raw_traces_after_turn_record ~config ~meta raw_trace;
-        (* Retire source-bound invalidations strictly after BOTH the turn
-           succeeded AND its receipt committed ([failure_keeps_evidence]).
-           A failed retirement logs a warning without failing the already-
-           committed turn and self-heals on the next committed turn. *)
-        (let settlement =
-           match turn_result, receipt_result.Keeper_agent_result.result with
-           | Ok _, Ok _ -> Keeper_memory_os_recall.Turn_committed
-           | Ok _, Error _ | Error _, _ -> Keeper_memory_os_recall.Turn_not_committed
-         in
-         match settlement, acc.Keeper_run_tools_hook_accumulator.delivered_source_invalidations with
-         | ( Keeper_memory_os_recall.Turn_committed
-           , Some { Keeper_run_tools_hook_accumulator.keepers_dir; invalidations = (_ :: _ as delivered) } ) ->
-           (match
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                Keeper_memory_os_recall.retire_after_turn_settlement
-                  ~keepers_dir
-                  ~keeper_id:meta.name
-                  ~settlement
-                  ~delivered
-                  ())
-            with
-            | Ok _ -> ()
-            | Error detail ->
-              Log.Keeper.warn ~keeper_name:meta.name
-                "source-bound invalidation retirement failed after committed turn: %s"
-                detail)
-         | ( Keeper_memory_os_recall.Turn_committed
-           , (None | Some { Keeper_run_tools_hook_accumulator.keepers_dir = _; invalidations = [] }) )
-         | Keeper_memory_os_recall.Turn_not_committed, (None | Some _) -> ());
+        Keeper_agent_run_receipt.retire_delivered ~keeper_name:meta.name
+          ~turn_result ~settled:receipt_result.Keeper_agent_result.result
+          acc.Keeper_run_tools_hook_accumulator.delivered_source_invalidations;
         (* Project the same record onto the ambient
            turn span. Both turn drivers (unified "invoke_agent <keeper>"
            and direct "keeper_turn") keep their span open across this

@@ -44,6 +44,12 @@ type closing_save =
     or has none, says nothing. *)
 val note_closing_save : t -> closing_save -> unit
 
+(** Record the label for the closing write and return the very same
+    checkpoint result to the response finalizer. A failed write
+    still fails the turn. *)
+val checkpoint_result :
+  t -> rollover:bool -> ('history option, 'error) result -> ('history option, 'error) result
+
 (** Said by the turn when a save in the middle of its Agent Core run was
     installed: the head now holds open messages of this turn. If the turn
     ends without a closing save, and its operation is not one that can resume

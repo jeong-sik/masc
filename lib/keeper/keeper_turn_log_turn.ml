@@ -42,6 +42,12 @@ let prepare_memory_read turn =
 
 let note_closing_save turn outcome = Atomic.set turn.saves (Closing_save outcome)
 
+let checkpoint_result turn ~rollover saved =
+  let label, result = Laws.Settlement.checkpoint rollover saved in
+  note_closing_save turn label;
+  result
+;;
+
 (* Only the first save in the middle of a turn changes anything, and none
    does after the turn's closing save. *)
 let note_open_save turn =

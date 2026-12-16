@@ -145,4 +145,8 @@ module Settlement :
   val after_save : bool -> closing_save option -> Label.outcome
 
   val ending : exit -> closing_save option -> Label.outcome
+
+  val checkpoint :
+    bool -> ('a1 option, 'a2) result -> closing_save * ('a1 option, 'a2)
+    result
  end

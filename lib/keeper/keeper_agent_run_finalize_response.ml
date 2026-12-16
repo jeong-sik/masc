@@ -277,18 +277,12 @@ let finalize
     match checkpoint_owner, result.checkpoint with
     | Runtime_execution.Masc_agent_core, Some result_checkpoint ->
       let saved = save_agent_core_checkpoint result_checkpoint in
-      Keeper_turn_log_turn.note_closing_save
-        turn_log
-        (match saved, closing with
-         | Ok (Some (_ : Keeper_turn_history.t)), Keeper_turn_checkpoint.Closes_the_turn ->
-           Keeper_turn_log_turn.Saved
-         | Ok (Some (_ : Keeper_turn_history.t)), Keeper_turn_checkpoint.Leaves_the_last_round_open ->
-           Keeper_turn_log_turn.Saved_leaving_last_round_open
-         | Ok None, (Keeper_turn_checkpoint.Closes_the_turn | Leaves_the_last_round_open) ->
-           Keeper_turn_log_turn.Stale
-         | Error (_ : Agent_core.Error.t), (Keeper_turn_checkpoint.Closes_the_turn | Leaves_the_last_round_open) ->
-           Keeper_turn_log_turn.Failed);
-      saved
+      let rollover =
+        match closing with
+        | Keeper_turn_checkpoint.Closes_the_turn -> false
+        | Keeper_turn_checkpoint.Leaves_the_last_round_open -> true
+      in
+      Keeper_turn_log_turn.checkpoint_result turn_log ~rollover saved
     | Runtime_execution.Masc_agent_core, None -> missing_agent_core_checkpoint ()
     | Runtime_execution.Official_client, Some _ ->
       unexpected_agent_core_checkpoint ()

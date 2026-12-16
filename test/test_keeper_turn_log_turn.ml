@@ -463,6 +463,152 @@ let test_a_turn_that_completes =
 
 exception Turn_broke
 
+(* Use the actual receipt finalizer between the two history writers.
+   A rejected append affects a successful turn, never the original error.
+   The store supplies the real closing result, including stale saves
+   and checkpoint errors that fail the turn before the receipt. *)
+let test_returned_histories mode ~append () =
+  in_workspace (fun place ->
+    let open Masc in
+    let module M = Keeper_runtime_manifest in
+    let module Finish = Keeper_turn_finish in
+    let config = Workspace.default_config place.base_path in
+    let meta = match Masc_test_deps.meta_of_json_fixture
+        (`Assoc ["name", `String keeper_name; "trace_id", `String session_id]) with
+      | Ok value -> value
+      | Error error -> fail error in
+    let tool_surface : Keeper_agent_tool_surface.tool_surface_metrics =
+      { turn_lane = Lane_tool_optional; config_root = ""; runtime_config_path = None } in
+    let acc = Keeper_run_tools_hook_accumulator.create ~meta ~tool_surface
+        ~turn_started:(Mtime_clock.now ()) in
+    let n = 11 and runtime_id = "test-runtime" in
+    let saved log =
+      let messages = match mode with
+        | `Save_error ->
+          let orphan = { (message Tool "unmatched") with
+            content = [ ToolResult { tool_use_id = "missing"; content = "failed"
+              ; outcome = Tool_succeeded; json = None; content_blocks = None } ]
+            ; tool_call_id = Some "missing" } in
+          [message User "start"; orphan]
+        | `Stale ->
+          save place ~boundary:Objects.Turn_closes ~turn_count:2 (turn_messages 2);
+          turn_messages 1
+        | `Saved -> turn_messages 1
+        | `Provider_error -> fail "provider failure reached the save" in
+      let written = checkpoint ~turn_count:1 messages in
+      let observed = Store.save_agent_core_classified ~session_dir:place.session_dir
+          ~history_retained:0 ~boundary:Objects.Turn_closes written in
+      let recorded = match mode, observed with
+        | `Save_error, Error reason ->
+          Error (Keeper_agent_error.checkpoint_persistence_error ~keeper_name ~detail:reason)
+        | `Saved, Ok (Store.Saved { checkpoint = stored; _ }) -> Ok (Some (Keeper_turn_history.Full stored))
+        | `Stale, Ok (Store.Stale_noop _) -> Ok None
+        | _, Error reason -> fail reason
+        | _, Ok _ -> fail "unexpected checkpoint classification" in
+      Turn.checkpoint_result log ~rollover:false recorded in
+    let run log : (Keeper_agent_result.run_result, _) result =
+      let observed = match mode with
+        | `Provider_error -> Error (Agent_core.Error.Internal "provider error")
+        | `Save_error | `Stale | `Saved -> saved log in
+      match observed with
+      | Error error -> Error error
+      | Ok history -> Ok
+        { response_text = "done"; turn_outcome = Visible_reply; terminal_effect_receipt = None
+        ; model_used = "model"; runtime_id; max_context = 1000
+        ; prompt_metrics = Keeper_agent_prompt_metrics.build_prompt_metrics
+            ~system_prompt:"" ~dynamic_context:"" ~user_message:""
+        ; ctx_composition =
+            { input_tokens = None; input_provenance = None
+            ; attribution = Not_measured Dispatch_not_reached }
+        ; runtime_observation = None; turn_count = 1; final_agent_core_turn_ordinal = Some 0
+        ; usage = Inference_utils.zero_usage; usage_reported = false; usage_scope = Per_request
+        ; tool_calls = []; completion_contract_result = Completion_observation_unknown
+        ; operator_disposition = None; official_client_settlement = None; history
+        ; cooperative_boundary = None; trace_ref = None; run_validation = None
+        ; stop_reason = Completed { provider_turn_ordinal = 0 }; inference_telemetry = None
+        ; wire_prompt_tokens = None; tool_surface } in
+    let finalize finish turn_result () =
+      Keeper_agent_run_receipt.finalize ~finish ~execution_scope:None ~config ~meta
+        ~manifest_keeper_turn_id:n ~runtime_id ~keeper_visible_sandbox_root:place.base_path
+        ~receipt_started_at:(Masc_domain.now_iso ())
+        ~runtime_manifest_context:
+          { manifest_keeper_name = keeper_name; manifest_trace_id = session_id
+          ; manifest_keeper_turn_id = Some n }
+        ~acc ~degraded_retry_hint:None ~degraded_retry_deferred:None ~turn_result
+        ~receipt_agent_core_turn_count_ref:(ref None) ~receipt_stop_reason_ref:(ref None)
+        ~receipt_runtime_observation_ref:(ref None) ~receipt_lane_attempt_index_ref:(ref None)
+        ~runtime_lane_evidence:None ~receipt_response_text_present_ref:(ref (mode <> `Provider_error))
+        ~spend:[] ~settled_start:None () in
+    let turn_result, result =
+      Finish.with_run ~config ~keeper_name ~trace_id:session_id ~keeper_turn_id:n
+        (fun finish ->
+          Finish.enter_driver finish;
+          Turn.around ~place ~turn_ref:(turn_ref n) ~runtime:runtime_id ~task:Log.No_task
+            ~stimuli:[] ~succeeded:(fun (_, result) -> Turn_fsm_laws.Finish.succeeded result)
+            (fun log ->
+            let turn_result = run log in
+            (* Reject only the receipt, leaving the manifest writable. *)
+            let allow f = f () in
+            let decline _ = Dated_jsonl.set_append_guard allow in
+            if not append then Dated_jsonl.set_append_guard decline;
+            let settled = Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard allow)
+                (finalize finish turn_result) in
+            Finish.finish finish (fun () -> fail "second finish granted");
+            turn_result, settled.result)) in
+    let answer = mode = `Saved || mode = `Stale in
+    check bool "outcome before the receipt" answer (Result.is_ok turn_result);
+    check bool "may retire delivered invalidations" (answer && append)
+      (Turn_fsm_laws.Finish.may_retire turn_result result);
+    (match result with
+     | Ok r ->
+       check bool "only the confirmed answer succeeds" true (answer && append);
+       check bool "operator disposition preserved" true (Option.is_some r.operator_disposition)
+     | Error error when not answer ->
+       check bool "original error" true (error == Result.get_error turn_result)
+     | Error error ->
+       check bool "missing publication" false append;
+       match Keeper_internal_error.carried_masc_internal_error error with
+       | Some (Receipt_persistence_failed _) -> ()
+       | _ -> fail "expected receipt failure");
+    let manifest = M.path_for_trace config ~keeper_name ~trace_id:session_id in
+    let rows = In_channel.with_open_text manifest In_channel.input_lines
+      |> List.map (fun line ->
+        match M.decode_persisted_row (Yojson.Safe.from_string line) with
+        | Ok (Active_row row) -> row
+        | Ok (Unsupported_row _) | Error _ -> fail "invalid run manifest") in
+    let last = match rows with
+      | [row] when not append -> row
+      | [row;last] when append && row.event = M.Receipt_appended -> last
+      | _ -> fail "unexpected receipt notification or finish count" in
+    check bool "one finish" true (last.event = M.Turn_finished);
+    check (option int) "one turn" (Some n) last.keeper_turn_id;
+    check string "run result" (if answer && append then "ok" else "error") last.status;
+    check bool "receipt linked" append (Option.is_some last.links.receipt_path);
+    check string "original turn" (if answer then "ok" else "error")
+      Yojson.Safe.Util.(member "turn_result" last.decision |> to_string);
+    check bool "report the actual append" append
+      Yojson.Safe.Util.(member "receipt_append_ok" last.decision |> to_bool);
+    (match Keeper_execution_receipt.read_latest_receipt config keeper_name with
+     | Latest_receipt row ->
+       check bool "append reported" true append;
+       check bool "receipt contains the pre-append result" true
+         (row.latest_outcome = if answer then `Ok else `Error)
+     | No_receipt -> check bool "declined append" false append
+     | Latest_receipt_undecodable _ | Receipt_store_unreadable _ ->
+       fail "receipt unreadable");
+    match log_lines place with
+    | [Log_started _; Opened {turn_ref = opened; _}; Closed {outcome; _}] ->
+      check bool "same opening" true (Ids.Turn_ref.equal (turn_ref n) opened);
+      let expected : Log.outcome =
+        match mode with
+        | `Save_error -> Save_failed
+        | `Stale -> Stale_save
+        | `Provider_error -> Errored
+        | `Saved -> if append then Completed else Errored in
+      check (testable (Fmt.of_to_string outcome_text) ( = )) "log result" expected outcome
+    | _ -> fail "one matching turn log end") ()
+;;
+
 (* [around] closes the log before the turn switch and the guard
    release their resources. [with_run] observes the exception left
    after both switches have unwound. *)
@@ -961,6 +1107,13 @@ let () =
       , [ test_case "a turn that completes" `Quick test_a_turn_that_completes
         ; test_case "a turn names what woke it" `Quick test_a_turn_names_what_woke_it
         ; test_case "every way out writes one end" `Quick test_every_way_out_writes_one_end
+        ; test_case "confirmed answer" `Quick (test_returned_histories `Saved ~append:true)
+        ; test_case "unconfirmed answer" `Quick (test_returned_histories `Saved ~append:false)
+        ; test_case "recorded error" `Quick (test_returned_histories `Provider_error ~append:true)
+        ; test_case "error and failed receipt" `Quick (test_returned_histories `Provider_error ~append:false)
+        ; test_case "closing save fails the turn" `Quick (test_returned_histories `Save_error ~append:true)
+        ; test_case "stale save and confirmed reply" `Quick (test_returned_histories `Stale ~append:true)
+        ; test_case "stale save and declined receipt" `Quick (test_returned_histories `Stale ~append:false)
         ; test_case "shutdown reaches both histories" `Quick (test_interrupted_histories `Shutdown)
         ; test_case "wrapped shutdown outranks a failed save" `Quick (test_interrupted_histories `Finalizer)
         ; test_case "combined shutdown" `Quick (test_interrupted_histories `Combined)

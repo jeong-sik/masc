@@ -3396,6 +3396,15 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
                             replacement.recent[ch.id, music] = air.store.recent_station_starts(ch.id, music=music)
                         except sqlite3.Error:
                             LOG.warning("Starting %s without its rotation history", ch.id)
+            notices = [c.filename for c in replacement.short if c.rotation.minute is None]
+            for ch in air.config.station.channels:
+                try:
+                    replacement.notice_order[ch.id] = air.store.notice_order(ch.id, notices)
+                except sqlite3.Error:
+                    LOG.warning("No stored notice order on %s", ch.id)
+                    if air.breaks:
+                        previous_order = air.breaks.notice_order.get(ch.id, {})
+                        replacement.notice_order[ch.id] = dict.fromkeys(n for n in previous_order if n in notices)
             lengths = {name: clip.duration for name, clip in replacement.by_filename.items()}
             if lengths != measurements:
                 try:

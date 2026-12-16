@@ -2089,6 +2089,17 @@ class RadioStore:
             (cut, segment_id, cut, cut, segment_id),
         ).rowcount == 1
 
+    def notice_order(self, channel: str, files: list[str]) -> dict[str, None]:
+        """Recover the last real start per ordinary notice in the loaded reel."""
+        rows = self.db.execute(
+            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
+                WHERE p.channel=? AND p.category IN ('bumper','promo') AND s.started_at IS NOT NULL
+                  AND s.audio_file IN (SELECT value FROM json_each(?))
+                GROUP BY s.audio_file ORDER BY MAX(s.start_seq), MAX(s.rowid)""",
+            (channel, json.dumps(files)),
+        )
+        return dict.fromkeys(row["audio_file"] for row in rows)
+
     def recent_station_starts(self, channel: str, *, music: bool) -> list[str]:
         rows = self.db.execute(
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id

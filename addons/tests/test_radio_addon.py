@@ -6088,6 +6088,48 @@ models = ["runtime", "eleven_flash_v2_5"]
         with self.assertRaisesRegex(ValueError, "version 2"):
             load_breaks(self.data_dir, self.store.audio_dir)
 
+    async def test_notices_try_the_whole_available_reel_before_repeating_even_after_restart(self):
+        from worker import reload_station_breaks
+        self._add_breaks()
+        clips = [StationClip(str(i), "Notice", f"station-promo-{i}.mp3", 8, None, Rotation("promo"))
+                 for i in range(12)]
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3NOTICE")
+        library = clips + self.air.breaks.music
+        self.air.breaks = reel = StationBreaks(self.store.audio_dir, library)
+
+        def choose(channel="main", **kw):
+            return reel.select(channel, music=False, remaining=9, now=self.now, tz=self.config.station.tz(), **kw)
+
+        with patch("station_breaks.secrets.choice", side_effect=lambda items: items[0]) as pick:
+            self.assertEqual(choose(), choose())  # a preload is not a start
+            for clip in clips[:-1]:
+                self.assertEqual(choose(), clip)
+                seg = self.store.enqueue_segment(channel="main", speaker="station", kind=SegmentKind.SPOT,
+                                                 programme_key="show", audio_file=clip.filename,
+                                                 duration=clip.duration, now=self.now)
+                playing = self.store.start_segment(seg["id"], self.now)
+                self.store.record_station_play(playing, "promo", None, None)
+                self.store.finish_segment(seg["id"], now=self.now + clip.duration)
+                reel.started("main", clip)
+                self.now += clip.duration
+            self.assertEqual(choose("cinema"), clips[0])
+            self.assertEqual(choose(preferred=clips[1]), clips[-1])
+            self.air.breaks = None
+            replacement = StationBreaks(self.store.audio_dir, library)
+            (self.data_dir / "station-breaks.json").touch(mode=0o600)
+            with patch("worker.load_breaks", return_value=replacement):
+                await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertIs(self.air.breaks, replacement)
+            reel = replacement
+            self.assertEqual(choose(), clips[-1])
+            reel.started("main", clips[-1])
+            choose()
+            self.assertEqual(set(pick.call_args.args[0]), set(clips[:2]))
+            resting = {c.filename for c in clips}
+            self.assertIsNone(choose(recent_notices=resting))
+            self.assertEqual(choose(recent_notices=resting - {clips[-1].filename}), clips[-1])
+
     def test_monthly_transition_music_keeps_choices_without_immediate_repeats(self):
         self._add_breaks()
         clips = [StationClip(str(i), "Our music", f"station-{i}.mp3", 37, 6,

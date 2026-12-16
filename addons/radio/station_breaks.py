@@ -172,6 +172,9 @@ class StationBreaks:
         if not self.short or not self.music:
             raise ValueError("Provide both station notices and announced music")
         self.recent: dict[tuple[str, bool], list[str]] = {}
+        # One entry per ordinary notice, oldest start first. Timed slots
+        # and music retain their own selection rules.
+        self.notice_order: dict[str, dict[str, None]] = {}
         # A reel replacement also withdraws all its unplayed hints.
         self.upcoming: dict[str, PreparedBreak] = {}
         self.suspended = False
@@ -303,6 +306,16 @@ class StationBreaks:
             valid = fitting
         if not valid:
             return None
+        if not music and not timed:
+            order = self.notice_order.get(channel, {})
+            choices = [c for c in valid if c.filename not in order]
+            if not choices:
+                # Keep variety after the first pass without immediately
+                # repeating either member of a two-clip reel.
+                by_name = {c.filename: c for c in valid}
+                oldest = [by_name[name] for name in order if name in by_name]
+                choices = oldest[:2] if len(oldest) > 2 else oldest[:1]
+            return preferred if preferred in choices else secrets.choice(choices)
         # Leaving a single candidate turns every small monthly selection
         # into the same repeating sequence. Keep two choices when possible.
         window = min(8, max(1, len(valid) - 2))
@@ -367,6 +380,10 @@ class StationBreaks:
         return StationClip(station, "", filename, cue.duration, None, Rotation("handover", end=end))
 
     def started(self, channel: str, clip: StationClip):
+        if clip.music_after is None and clip.rotation.minute is None and clip.filename in self.by_filename:
+            order = self.notice_order.setdefault(channel, {})
+            order.pop(clip.filename, None)
+            order[clip.filename] = None
         history = self.recent.setdefault((channel, clip.music_after is not None), [])
         history.append(clip.filename)
         del history[:-8]

@@ -1094,8 +1094,12 @@ class ScriptDesk:
             saved = json.loads(pending["copy_json"])
             if not compare and "self_review" not in saved:
                 continue
-            # The first answer may still have been playing at submission.
-            if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
+            # An ordinary reconnect can retry the same question without
+            # carrying a suggestion. Keep the original draft's reply binding.
+            candidate = _submitted_copy(saved)
+            if "panel_reply_id" not in version:
+                candidate.pop("panel_reply_id", None)
+            if candidate == submission and not self._stale_reason(pending, saved, now):
                 return dict(pending)
             # A new copy cannot reach its editor while the author waits
             # behind their own earlier song rewrite.
@@ -1123,6 +1127,8 @@ class ScriptDesk:
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
+            if panel_reply_id is not None:
+                version["panel_reply_id"] = panel_reply_id
             if pending := self._matching_submission(channel, programme, author, version, now,
                                                     panel_choice=panel_reply_id is not None):
                 return self._summary(pending)
@@ -1523,6 +1529,11 @@ class ScriptDesk:
             ch = self.air.config.station.channel(row["channel"])
             if not self.air.thread_current(copy["thread_id"], ch, now):
                 return "panel_context_changed"
+            # A reconnect can advance the same conversation during review.
+            if reply_id := copy.get("panel_reply_id"):
+                latest = self.store.thread_meta(copy["thread_id"])
+                if not latest or latest["reply_segment_id"] != reply_id:
+                    return "panel_context_changed"
         if copy["request_id"] and not self._request_pending(copy["request_id"]):
             return "request_handled"
         return None
@@ -1818,6 +1829,7 @@ class ScriptDesk:
         copy.pop("music_offer", None)
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)
+        copy.pop("panel_reply_id", None)  # The stored revision is rechecked by check_approval.
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:

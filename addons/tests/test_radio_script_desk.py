@@ -5153,6 +5153,40 @@ frequency = "FM 98.7"
         retry = await self.call("host-a", tool, **args)
         self.assertEqual(retry["script_id"], item["script_id"])
 
+    async def _older_panel_choice_cannot_follow_a_new_answer(self, option):
+        self.music_review_show()
+        speech, _, _ = await self.aired_panel_pair()
+        choice = (await self.panel_choices())[option]
+        fields = ({"delivery": "scripted", "text": "발소리만으로 누군지 알았어요?"} if option == "panel_followup"
+                  else {"track_id": self.track["id"], "text": "발걸음에 맞춰 {song} 듣겠습니다.",
+                        "break_note": "계단을 오르던 발소리와 비슷한 박자."})
+        item = await self.call("host-a", **choice["suggested_call"], **fields, consent=True)
+        ref = {"script_id": item["script_id"], "revision": item["revision"]}
+        grant = self.event(ref)
+        self.assertIsNotNone(grant)
+        # A presenter may reconnect and speak without taking the offered choice.
+        new = await self.call("host-a", "radio_speak", channel="main", thread_id=speech["thread_id"],
+                              queue_revision=choice["suggested_call"]["queue_revision"], consent=True,
+                              delivery="ad_lib", ask_guest="guest-c", text="몇 걸음이나 걸어야 했나요?")
+        await self.call("guest-c", "radio_panel_reply", ask_id=new["panel_ask"]["ask_id"],
+                        decision="accept", consent=True, text="딱 세 걸음이었어요.")
+        for _ in range(2):
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+        latest = self.store.thread_meta(speech["thread_id"])
+        self.assertNotEqual(latest["reply_segment_id"], choice["suggested_call"]["panel_reply_id"])
+        before = list(self.voice.calls)
+        await self.call(EDITOR, "radio_script_review", grant=grant, **ref, decision="approve",
+                        feedback="발소리와 걸음을 한 번 더 짚습니다.", rejected=True)
+        self.assertEqual(self.voice.calls, before)
+        self.assertIsNone(self.air.scripts._get(item["script_id"])["voice_segment_id"])
+
+    async def test_pending_followup_stays_with_the_answer_that_prompted_it(self):
+        await self._older_panel_choice_cannot_follow_a_new_answer("panel_followup")
+
+    async def test_pending_panel_song_stays_with_the_answer_that_prompted_it(self):
+        await self._older_panel_choice_cannot_follow_a_new_answer("panel_song_intro")
+
     async def test_same_answer_cannot_reserve_both_a_followup_and_a_song(self):
         self.music_review_show()
         await self.aired_panel_pair()

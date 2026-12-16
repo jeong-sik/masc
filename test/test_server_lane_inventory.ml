@@ -173,8 +173,7 @@ let application_is_bound_to_the_observed_declaration () = with_fixture (fun _env
       fail "an incomplete current directory cannot confirm application")
 
 let retained_metadata () = with_fixture (fun _env _sw config root directory ->
-  let masc = Workspace.masc_dir config in Unix.mkdir masc 0o700;
-  let store_root = Filename.concat masc "lane-addons" in
+  let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
   let store = Lane_addon_store.create ~root:store_root in
   let put id configuration =
     let json = `Assoc ["instance_id",`String id;"incarnation",`String id;"run_id",`String "world";

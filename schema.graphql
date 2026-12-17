@@ -7982,7 +7982,7 @@ type TaskEdge {
 }
 
 type TaskFlaw {
-  id: String!
+  flawId: String!
   description: String!
 }
 

@@ -20,7 +20,7 @@ import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPl
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
 import {
   asNonEmptyString, asSafeInt, isRecord,
-  type FlawAuthorityKind, type GoalItem, type RejectionDelivery, type TaskFlaw, type TaskFlawProgress,
+  type CompletionAuthorityKind, type GoalItem, type RejectionDelivery, type TaskFlaw, type TaskFlawProgress,
   type TaskFlawRejection, type TaskFlawRejections, type TaskItem, type TaskStatus, type UnansweredRejection,
 } from './types'
 
@@ -103,7 +103,7 @@ const taskSourcesExecutionQuery = graphql`
             authorityKind
             authorityActor
             flaws {
-              id
+              flawId
               description
             }
             progress {
@@ -116,7 +116,7 @@ const taskSourcesExecutionQuery = graphql`
               }
               ... on TaskFlawProgressNotShrinking {
                 previous {
-                  id
+                  flawId
                   description
                 }
               }
@@ -260,10 +260,10 @@ function mapRelayUnansweredRejection(raw: RelayTask['unansweredRejection']): Una
 type RelayFlawRejection = RelayTask['flawRejections'][number]
 
 function mapRelayFlaws(raw: RelayFlawRejection['flaws']): readonly TaskFlaw[] {
-  return raw.map(({ id, description }) => ({ id, description }))
+  return raw.map(({ flawId, description }) => ({ id: flawId, description }))
 }
 
-function mapRelayFlawAuthorityKind(kind: RelayFlawRejection['authorityKind']): FlawAuthorityKind | null {
+function mapRelayAuthorityKind(kind: RelayFlawRejection['authorityKind']): CompletionAuthorityKind | null {
   switch (kind) {
     case 'SYSTEM_LLM_AGENT': return 'system_llm_agent'
     case 'HUMAN_OPERATOR': return 'human_operator'
@@ -294,7 +294,7 @@ function mapRelayFlawProgress(raw: RelayFlawRejection['progress']): TaskFlawProg
 function mapRelayFlawRejections(raw: RelayTask['flawRejections']): TaskFlawRejections {
   const rows: TaskFlawRejection[] = []
   for (const row of raw) {
-    const authorityKind = mapRelayFlawAuthorityKind(row.authorityKind)
+    const authorityKind = mapRelayAuthorityKind(row.authorityKind)
     const progress = mapRelayFlawProgress(row.progress)
     if (authorityKind === null || progress === null) return { kind: 'unreadable' }
     rows.push({

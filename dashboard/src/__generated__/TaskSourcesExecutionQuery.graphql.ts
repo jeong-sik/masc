@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f5eda2797f9bdf9d03403828688d3600>>
+ * @generated SignedSource<<1ccee20543e5648a31e49a6c5cb45341>>
  * @lightSyntaxTransform
  */
 
@@ -33,7 +33,7 @@ export type TaskSourcesExecutionQuery$data = {
         readonly authorityKind: CompletionAuthorityKind;
         readonly flaws: ReadonlyArray<{
           readonly description: string;
-          readonly id: string;
+          readonly flawId: string;
         }>;
         readonly progress: {
           readonly __typename: "TaskFlawProgressFirst";
@@ -42,7 +42,7 @@ export type TaskSourcesExecutionQuery$data = {
           readonly __typename: "TaskFlawProgressNotShrinking";
           readonly previous: ReadonlyArray<{
             readonly description: string;
-            readonly id: string;
+            readonly flawId: string;
           }>;
         } | {
           readonly __typename: "TaskFlawProgressShrunk";
@@ -131,52 +131,51 @@ v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "id",
+  "name": "description",
   "storageKey": null
 },
 v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "description",
+  "name": "todo",
   "storageKey": null
 },
 v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "todo",
-  "storageKey": null
-},
-v4 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
   "name": "assignee",
   "storageKey": null
 },
-v5 = [
-  (v4/*:: as any*/)
+v4 = [
+  (v3/*:: as any*/)
 ],
-v6 = {
+v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "verificationId",
   "storageKey": null
 },
-v7 = {
+v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v8 = [
-  (v1/*:: as any*/),
-  (v2/*:: as any*/)
+v7 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "flawId",
+    "storageKey": null
+  },
+  (v1/*:: as any*/)
 ],
-v9 = [
+v8 = [
   {
     "alias": null,
     "args": null,
@@ -185,7 +184,7 @@ v9 = [
     "storageKey": null
   }
 ],
-v10 = [
+v9 = [
   {
     "alias": null,
     "args": null,
@@ -206,7 +205,13 @@ v10 = [
             "name": "currentTasks",
             "plural": true,
             "selections": [
-              (v1/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "id",
+                "storageKey": null
+              },
               {
                 "alias": null,
                 "args": null,
@@ -221,7 +226,7 @@ v10 = [
                 "name": "title",
                 "storageKey": null
               },
-              (v2/*:: as any*/),
+              (v1/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -262,35 +267,35 @@ v10 = [
                   {
                     "kind": "InlineFragment",
                     "selections": [
-                      (v3/*:: as any*/)
+                      (v2/*:: as any*/)
                     ],
                     "type": "TaskTodo",
                     "abstractKey": null
                   },
                   {
                     "kind": "InlineFragment",
-                    "selections": (v5/*:: as any*/),
+                    "selections": (v4/*:: as any*/),
                     "type": "TaskClaimed",
                     "abstractKey": null
                   },
                   {
                     "kind": "InlineFragment",
-                    "selections": (v5/*:: as any*/),
+                    "selections": (v4/*:: as any*/),
                     "type": "TaskInProgress",
                     "abstractKey": null
                   },
                   {
                     "kind": "InlineFragment",
                     "selections": [
-                      (v4/*:: as any*/),
-                      (v6/*:: as any*/)
+                      (v3/*:: as any*/),
+                      (v5/*:: as any*/)
                     ],
                     "type": "TaskAwaitingVerification",
                     "abstractKey": null
                   },
                   {
                     "kind": "InlineFragment",
-                    "selections": (v5/*:: as any*/),
+                    "selections": (v4/*:: as any*/),
                     "type": "TaskDone",
                     "abstractKey": null
                   },
@@ -304,7 +309,7 @@ v10 = [
                         "name": "cancelledBy",
                         "storageKey": null
                       },
-                      (v7/*:: as any*/)
+                      (v6/*:: as any*/)
                     ],
                     "type": "TaskCancelled",
                     "abstractKey": null
@@ -345,7 +350,7 @@ v10 = [
                 "name": "flawRejections",
                 "plural": true,
                 "selections": [
-                  (v6/*:: as any*/),
+                  (v5/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -367,7 +372,7 @@ v10 = [
                     "kind": "LinkedField",
                     "name": "flaws",
                     "plural": true,
-                    "selections": (v8/*:: as any*/),
+                    "selections": (v7/*:: as any*/),
                     "storageKey": null
                   },
                   {
@@ -417,7 +422,7 @@ v10 = [
                             "kind": "LinkedField",
                             "name": "previous",
                             "plural": true,
-                            "selections": (v8/*:: as any*/),
+                            "selections": (v7/*:: as any*/),
                             "storageKey": null
                           }
                         ],
@@ -456,7 +461,7 @@ v10 = [
                         "name": "summary",
                         "storageKey": null
                       },
-                      (v7/*:: as any*/),
+                      (v6/*:: as any*/),
                       {
                         "alias": null,
                         "args": null,
@@ -498,7 +503,7 @@ v10 = [
                   },
                   {
                     "kind": "InlineFragment",
-                    "selections": (v9/*:: as any*/),
+                    "selections": (v8/*:: as any*/),
                     "type": "TaskHandoffUnreadable",
                     "abstractKey": null
                   }
@@ -516,7 +521,7 @@ v10 = [
             "name": "backlog",
             "plural": false,
             "selections": [
-              (v3/*:: as any*/),
+              (v2/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -561,7 +566,7 @@ v10 = [
       },
       {
         "kind": "InlineFragment",
-        "selections": (v9/*:: as any*/),
+        "selections": (v8/*:: as any*/),
         "type": "TasksBacklogUnavailable",
         "abstractKey": null
       }
@@ -575,7 +580,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "TaskSourcesExecutionQuery",
-    "selections": (v10/*:: as any*/),
+    "selections": (v9/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -584,19 +589,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "TaskSourcesExecutionQuery",
-    "selections": (v10/*:: as any*/)
+    "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "ab1f27fec5953210f457321dab321f68",
+    "cacheID": "33ab444f9623eb0d97aaefc0598b7709",
     "id": null,
     "metadata": {},
     "name": "TaskSourcesExecutionQuery",
     "operationKind": "query",
-    "text": "query TaskSourcesExecutionQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        id\n        taskId\n        title\n        description\n        priority\n        createdAt\n        lastTransitionAt\n        goalId\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n            verificationId\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n            reason\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        flawRejections {\n          verificationId\n          authorityKind\n          authorityActor\n          flaws {\n            id\n            description\n          }\n          progress {\n            __typename\n            ... on TaskFlawProgressFirst {\n              first\n            }\n            ... on TaskFlawProgressShrunk {\n              shrunk\n            }\n            ... on TaskFlawProgressNotShrinking {\n              previous {\n                id\n                description\n              }\n            }\n          }\n          rejectedAt\n        }\n        handoff {\n          __typename\n          ... on TaskHandoffDecoded {\n            summary\n            reason\n            nextStep\n            failureMode\n            evidenceRefs\n            updatedAt\n            updatedBy\n          }\n          ... on TaskHandoffUnreadable {\n            detail\n          }\n        }\n      }\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query TaskSourcesExecutionQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        id\n        taskId\n        title\n        description\n        priority\n        createdAt\n        lastTransitionAt\n        goalId\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n            verificationId\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n            reason\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        flawRejections {\n          verificationId\n          authorityKind\n          authorityActor\n          flaws {\n            flawId\n            description\n          }\n          progress {\n            __typename\n            ... on TaskFlawProgressFirst {\n              first\n            }\n            ... on TaskFlawProgressShrunk {\n              shrunk\n            }\n            ... on TaskFlawProgressNotShrinking {\n              previous {\n                flawId\n                description\n              }\n            }\n          }\n          rejectedAt\n        }\n        handoff {\n          __typename\n          ... on TaskHandoffDecoded {\n            summary\n            reason\n            nextStep\n            failureMode\n            evidenceRefs\n            updatedAt\n            updatedBy\n          }\n          ... on TaskHandoffUnreadable {\n            detail\n          }\n        }\n      }\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0c65fc42476ed69e25f4d66d001a9ba1";
+(node as any).hash = "bf62c0b49412e3604e161bc8e1de97e2";
 
 export default node;

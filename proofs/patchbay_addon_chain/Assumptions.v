@@ -1,0 +1,27 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascPatchbayAddonChain Require Import PatchbayAddonChainLaws.
+From MascPatchbayAddonChain Require Composition.
+
+Print Assumptions settling_moves_forward.
+Print Assumptions aborting_moves_forward.
+Print Assumptions emitting_moves_forward.
+Print Assumptions a_recorded_outcome_is_kept.
+Print Assumptions a_different_result_is_refused.
+Print Assumptions a_confirmed_outcome_comes_from_a_confirmed_worker.
+Print Assumptions an_abort_before_the_worker_never_confirms.
+Print Assumptions only_a_confirmed_result_owes_a_signal.
+Print Assumptions an_emitted_ledger_owes_nothing.
+Print Assumptions reading_moves_forward.
+Print Assumptions reading_keeps_a_recorded_outcome.
+Print Assumptions a_missing_receipt_closes_without_a_result.
+Print Assumptions Composition.the_worker_runs_a_request_at_most_once.
+Print Assumptions Composition.a_published_completion_ran_once_and_confirmed.
+Print Assumptions Composition.a_confirmed_run_reaches_a_published_completion.
+Print Assumptions Composition.a_never_reached_ledger_means_no_receipt_and_no_run.
+Print Assumptions Composition.the_ledger_keeps_its_outcome.
+Print Assumptions Composition.a_restart_closes_every_open_ledger.
+Print Assumptions Composition.reading_during_the_act_lets_an_aborted_request_run.
+Print Assumptions Composition.removing_a_receipt_hides_a_confirmed_run.
+Print Assumptions Composition.removing_a_receipt_loses_a_confirmed_result.

@@ -46,3 +46,4 @@ proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_cl
 proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membership_laws	lib/group_membership_laws	14
 proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	63
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_addon	8
+proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	21

@@ -192,6 +192,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "wikiLog", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiLint", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiPage", Holds Masc_domain.CanReadState)
+  ; ("Query", "wikiPages", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Holds Masc_domain.CanReadState)
   ; ("Query", "worldMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperAsks", Holds Masc_domain.CanReadState)
@@ -218,6 +219,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Node", "KeeperGroup", Holds Masc_domain.CanReadState)
   ; ("Node", "GoalVerificationReviewRun", Holds Masc_domain.CanReadState)
   ; ("Node", "KeeperToolApproval", Holds Masc_domain.CanReadState)
+  ; ("Node", "WikiPage", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
   ; ("Query", "providerAccounts", Owns_provider)
@@ -251,6 +253,7 @@ type node_type =
   | Keeper_group_node
   | Goal_verification_review_run_node
   | Keeper_tool_approval_node
+  | Wiki_page_node
 [@@deriving enumerate]
 
 let all_node_types = all_of_node_type
@@ -265,6 +268,7 @@ let node_type_name = function
   | Keeper_group_node -> "KeeperGroup"
   | Goal_verification_review_run_node -> "GoalVerificationReviewRun"
   | Keeper_tool_approval_node -> "KeeperToolApproval"
+  | Wiki_page_node -> "WikiPage"
 
 let encode_global_id node_type raw_id =
   Base64.encode_string (node_type_name node_type ^ ":" ^ raw_id)
@@ -15707,12 +15711,13 @@ let wiki_source_name = function
   | Experiment -> "EXPERIMENT"
   | Observation -> "OBSERVATION"
 
-let wiki_source_typ =
-  Schema.enum "WikiSource"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (wiki_source_name v) ~value:v)
-         all_of_wiki_source)
+let wiki_source_enum_values =
+  List.map
+    (fun v -> Schema.enum_value (wiki_source_name v) ~value:v)
+    all_of_wiki_source
+
+let wiki_source_typ = Schema.enum "WikiSource" ~values:wiki_source_enum_values
+let wiki_source_arg_typ = Arg.enum "WikiSource" ~values:wiki_source_enum_values
 
 let wiki_search_tier_name = function
   | Wiki_search.Whole_query -> "WHOLE_QUERY"
@@ -15736,73 +15741,6 @@ let wiki_search_snippet_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : Wiki_search.snippet) -> s.text)
-      ]
-
-let wiki_search_hit_typ =
-  Schema.obj "WikiSearchHit"
-    ~fields:
-      [ Schema.field "slug"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.slug)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> (h.page.fm.title :> string))
-      ; Schema.field "summary"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> (h.page.fm.summary :> string))
-      ; Schema.field "source"
-          ~typ:(Schema.non_null wiki_source_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.fm.source)
-      ; Schema.field "updated"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.updated)
-      ; Schema.field "revision"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.fm.revision)
-      ; Schema.field "tags"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) ->
-            List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) h.page.fm.tags)
-      ; Schema.field "score"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.score)
-      ; Schema.field "matchTier"
-          ~typ:(Schema.non_null wiki_search_tier_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.tier)
-      ; Schema.field "snippets"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null wiki_search_snippet_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (h : Wiki_search.hit) -> h.snippets)
-      ]
-
-let wiki_search_typ =
-  Schema.obj "WikiSearch"
-    ~fields:
-      [ Schema.field "query"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_search.t) -> r.query)
-      ; Schema.field "limit"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_search.t) -> r.limit)
-      ; Schema.field "results"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null wiki_search_hit_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_search.t) -> r.hits)
       ]
 
 (* The wiki lint: what [GET /api/v1/wiki/lint] answers, read from the same
@@ -15977,75 +15915,8 @@ let wiki_lint_typ =
             List.map Wiki_lint_page.finding_view l.findings)
       ]
 
-(* The wiki index: what [GET /api/v1/wiki] answers with no filter, read from
-   the same [Wiki_index_page.read]. The tag and source tallies are not here,
-   because no screen draws them. *)
-let wiki_page_summary_typ =
-  Schema.obj "WikiPageSummary"
-    ~fields:
-      [ Schema.field "slug"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.slug)
-      ; Schema.field "file"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.file)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.title)
-      ; Schema.field "summary"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.summary)
-      ; Schema.field "source"
-          ~typ:(Schema.non_null wiki_source_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.source)
-      ; Schema.field "author"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.author)
-      ; Schema.field "created"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.created)
-      ; Schema.field "updated"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.updated)
-      ; Schema.field "revision"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.revision)
-      ; Schema.field "tags"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.tags)
-      ; Schema.field "backlinkCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.backlink_count)
-      ; Schema.field "outgoingLinkCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) ->
-            r.outgoing_link_count)
-      ; Schema.field "sourcesCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.sources_count)
-      ; Schema.field "hearsayCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.hearsay_count)
-      ; Schema.field "sha256"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Wiki_index_page.page_row) -> r.sha256)
-      ]
-
+(* The wiki index reads through [Wiki_index_page.read]. Canonical page nodes,
+   their detail, keyset pages and facets all project that one analysis. *)
 let wiki_unreadable_page_typ =
   Schema.obj "WikiUnreadablePage"
     ~fields:
@@ -16057,39 +15928,6 @@ let wiki_unreadable_page_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.reason)
-      ]
-
-let wiki_index_typ =
-  Schema.obj "WikiIndex"
-    ~fields:
-      [ Schema.field "pagesTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages_total)
-      ; Schema.field "pagesReadable"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages_readable)
-      ; Schema.field "pagesUnreadable"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages_unreadable)
-      ; Schema.field "pages"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null wiki_page_summary_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.pages)
-      ; Schema.field "unreadablePages"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null wiki_unreadable_page_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.unreadable_pages)
-      ; Schema.field "lint"
-          ~typ:(Schema.non_null wiki_lint_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Wiki_index_page.t) -> i.lint)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -16250,55 +16088,45 @@ let wiki_embed_typ =
             | Wiki_detail_page.Embed_unsupported _ -> None)
       ]
 
-let wiki_page_typ =
-  Schema.obj "WikiPage"
+type wiki_page_value =
+  | Wiki_page_summary of Wiki_index_page.page_row
+  | Wiki_page_detail of Wiki_detail_page.t
+
+type wiki_page_view =
+  { wiki_base_path : string
+  ; wiki_value : wiki_page_value
+  }
+
+let wiki_page_project ~summary ~detail view =
+  match view.wiki_value with
+  | Wiki_page_summary row -> summary row
+  | Wiki_page_detail page -> detail page
+
+let wiki_page_row_map ~base_path rows =
+  List.fold_left
+    (fun acc (row : Wiki_index_page.page_row) ->
+       StringMap.add row.slug
+         { wiki_base_path = base_path; wiki_value = Wiki_page_summary row }
+         acc)
+    StringMap.empty rows
+
+let wiki_page_slug view =
+  wiki_page_project view
+    ~summary:(fun (row : Wiki_index_page.page_row) -> row.slug)
+    ~detail:(fun (page : Wiki_detail_page.t) -> page.slug)
+
+let wiki_page_error = function
+  | Wiki_detail_page.Unavailable detail ->
+    Gql_field_error.Failed ("wiki page unavailable: " ^ detail)
+  | ( Wiki_detail_page.Invalid_slug _
+    | Wiki_detail_page.Not_found _
+    | Wiki_detail_page.Unreadable _ ) as refused ->
+    Gql_field_error.Failed (Wiki_detail_page.error_message refused)
+
+let wiki_page_detail_typ =
+  Schema.obj "WikiPageDetail"
     ~fields:
-      [ Schema.field "slug"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.slug)
-      ; Schema.field "file"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.file)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.title :> string))
-      ; Schema.field "summary"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.summary :> string))
-      ; Schema.field "source"
-          ~typ:(Schema.non_null wiki_source_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.fm.source)
-      ; Schema.field "author"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.author :> string))
-      ; Schema.field "created"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> (p.fm.created :> string))
-      ; Schema.field "updated"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.updated)
-      ; Schema.field "revision"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.fm.revision)
-      ; Schema.field "tags"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) ->
-            List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
-      ; Schema.field "sha256"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.sha256)
-      ; Schema.field "bodyMarkdown"
+      [ Schema.field "bodyMarkdown"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Wiki_detail_page.t) -> p.body)
@@ -16321,6 +16149,405 @@ let wiki_page_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Wiki_detail_page.t) ->
             List.map Wiki_lint_page.finding_view p.findings)
+      ]
+
+let wiki_page_typ =
+  Schema.obj "WikiPage"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> encode_global_id Wiki_page_node (wiki_page_slug view))
+      ; Schema.field "slug"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> wiki_page_slug view)
+      ; Schema.field "file"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.file)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.file))
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.title)
+              ~detail:(fun (page : Wiki_detail_page.t) -> (page.fm.title :> string)))
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.summary)
+              ~detail:(fun (page : Wiki_detail_page.t) -> (page.fm.summary :> string)))
+      ; Schema.field "source"
+          ~typ:(Schema.non_null wiki_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.source)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.fm.source))
+      ; Schema.field "author"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.author)
+              ~detail:(fun (page : Wiki_detail_page.t) -> (page.fm.author :> string)))
+      ; Schema.field "created"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.created)
+              ~detail:(fun (page : Wiki_detail_page.t) -> (page.fm.created :> string)))
+      ; Schema.field "updated"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.updated)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.updated))
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.revision)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.fm.revision))
+      ; Schema.field "tags"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.tags)
+              ~detail:(fun (page : Wiki_detail_page.t) ->
+                List.map (fun (tag : Wiki_page.Tag.t) -> (tag :> string)) page.fm.tags))
+      ; Schema.field "backlinkCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.backlink_count)
+              ~detail:(fun (page : Wiki_detail_page.t) -> List.length page.backlinks))
+      ; Schema.field "outgoingLinkCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.outgoing_link_count)
+              ~detail:(fun (page : Wiki_detail_page.t) -> List.length page.outgoing_links))
+      ; Schema.field "sourcesCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.sources_count)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.sources.references))
+      ; Schema.field "hearsayCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.hearsay_count)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.sources.hearsay))
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            wiki_page_project view
+              ~summary:(fun (row : Wiki_index_page.page_row) -> row.sha256)
+              ~detail:(fun (page : Wiki_detail_page.t) -> page.sha256))
+      ; Schema.io_field "detail"
+          ~typ:(Schema.non_null wiki_page_detail_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            match view.wiki_value with
+            | Wiki_page_detail page -> Ok page
+            | Wiki_page_summary row ->
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Wiki_detail_page.read ~base_path:view.wiki_base_path ~slug:row.slug
+                |> Result.map_error wiki_page_error))
+      ]
+
+let wiki_page_as_node = Schema.add_type node_typ wiki_page_typ
+let wiki_page_connection_typ = make_connection_typ ~prefix:"WikiPage" wiki_page_typ
+
+let wiki_cursor_slug raw =
+  match Wiki_page_name.validate_page_name raw with
+  | Ok _ -> Ok raw
+  | Error _ -> Error "Invalid Wiki cursor slug"
+
+let wiki_text_cursor_codec ~prefix ~descending :
+    (string * string) Graphql_relay_connection.key_codec =
+  {
+    prefix;
+    encode_key =
+      (fun (primary, slug) -> Base64.encode_string primary ^ ":" ^ slug);
+    decode_key =
+      (fun raw ->
+        match String.index_opt raw ':' with
+        | None -> Error "Missing Wiki cursor separator"
+        | Some sep ->
+          let encoded = String.sub raw 0 sep in
+          let slug = String.sub raw (sep + 1) (String.length raw - sep - 1) in
+          (match Base64.decode encoded with
+           | Error _ -> Error "Invalid Wiki cursor primary key"
+           | Ok primary -> Result.map (fun slug -> primary, slug) (wiki_cursor_slug slug)));
+    equal_key =
+      (fun (primary_a, slug_a) (primary_b, slug_b) ->
+        String.equal primary_a primary_b && String.equal slug_a slug_b);
+    compare_key =
+      (fun (primary_a, slug_a) (primary_b, slug_b) ->
+        let c =
+          if descending then String.compare primary_b primary_a
+          else String.compare primary_a primary_b
+        in
+        if c <> 0 then c else String.compare slug_a slug_b);
+  }
+
+let wiki_rank_cursor_codec : (int * string) Graphql_relay_connection.key_codec =
+  {
+    prefix = "WikiPageRank";
+    encode_key = (fun (rank, slug) -> string_of_int rank ^ ":" ^ slug);
+    decode_key =
+      (fun raw ->
+        match String.index_opt raw ':' with
+        | None -> Error "Missing Wiki rank cursor separator"
+        | Some sep ->
+          let raw_rank = String.sub raw 0 sep in
+          let slug = String.sub raw (sep + 1) (String.length raw - sep - 1) in
+          (match int_of_string_opt raw_rank with
+           | Some rank when rank >= 0 && String.equal (string_of_int rank) raw_rank ->
+             Result.map (fun slug -> rank, slug) (wiki_cursor_slug slug)
+           | Some _ | None -> Error "Invalid Wiki rank cursor key"));
+    equal_key =
+      (fun (rank_a, slug_a) (rank_b, slug_b) ->
+        Int.equal rank_a rank_b && String.equal slug_a slug_b);
+    compare_key =
+      (fun (rank_a, slug_a) (rank_b, slug_b) ->
+        let c = Int.compare rank_b rank_a in
+        if c <> 0 then c else String.compare slug_a slug_b);
+  }
+
+type wiki_page_sort =
+  | Wiki_sort_title
+  | Wiki_sort_updated
+  | Wiki_sort_rank
+[@@deriving enumerate]
+
+let wiki_page_sort_name = function
+  | Wiki_sort_title -> "TITLE"
+  | Wiki_sort_updated -> "UPDATED"
+  | Wiki_sort_rank -> "RANK"
+
+let wiki_page_sort_arg_typ =
+  Arg.enum "WikiPageSort"
+    ~values:
+      (List.map
+         (fun value -> Schema.enum_value (wiki_page_sort_name value) ~value)
+         all_of_wiki_page_sort)
+
+let wiki_page_sort_domain = function
+  | Wiki_sort_title -> Wiki_index_page.Sort_title
+  | Wiki_sort_updated -> Wiki_index_page.Sort_updated
+  | Wiki_sort_rank -> Wiki_index_page.Sort_rank
+
+let slice_wiki_page_connection ~base_path ~sort ?first ?after ?last ?before rows =
+  let connection =
+    match sort with
+    | Wiki_index_page.Sort_title ->
+      Graphql_relay_connection.slice_by_key
+        ~codec:(wiki_text_cursor_codec ~prefix:"WikiPageTitle" ~descending:false)
+        ~key_of:(fun (row : Wiki_index_page.page_row) ->
+          String.lowercase_ascii row.title, row.slug)
+        ?first ?after ?last ?before rows
+    | Wiki_index_page.Sort_updated ->
+      Graphql_relay_connection.slice_by_key
+        ~codec:(wiki_text_cursor_codec ~prefix:"WikiPageUpdated" ~descending:true)
+        ~key_of:(fun (row : Wiki_index_page.page_row) -> row.updated, row.slug)
+        ?first ?after ?last ?before rows
+    | Wiki_index_page.Sort_rank ->
+      Graphql_relay_connection.slice_by_key ~codec:wiki_rank_cursor_codec
+        ~key_of:(fun (row : Wiki_index_page.page_row) -> row.backlink_count, row.slug)
+        ?first ?after ?last ?before rows
+  in
+  connection
+  |> Result.map
+       (map_connection_nodes (fun row ->
+          { wiki_base_path = base_path; wiki_value = Wiki_page_summary row }))
+  |> Result.map_error Gql_field_error.failed
+
+type wiki_index_view =
+  { wiki_index_base : string
+  ; wiki_index : Wiki_index_page.t
+  }
+
+type wiki_source_facet_view =
+  { facet_source : Wiki_page.wiki_source
+  ; facet_count : int
+  }
+
+let wiki_tag_count_typ =
+  Schema.obj "WikiTagCount"
+    ~fields:
+      [ Schema.field "tag"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((tag, _count) : string * int) -> tag)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_tag, count) : string * int) -> count)
+      ]
+
+let wiki_source_count_typ =
+  Schema.obj "WikiSourceCount"
+    ~fields:
+      [ Schema.field "source"
+          ~typ:(Schema.non_null wiki_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (facet : wiki_source_facet_view) -> facet.facet_source)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (facet : wiki_source_facet_view) -> facet.facet_count)
+      ]
+
+let wiki_index_typ =
+  Schema.obj "WikiIndex"
+    ~fields:
+      [ Schema.field "pagesTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (view : wiki_index_view) -> view.wiki_index.pages_total)
+      ; Schema.field "pagesReadable"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.wiki_index.pages_readable)
+      ; Schema.field "pagesUnreadable"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.wiki_index.pages_unreadable)
+      ; Schema.io_field "pages"
+          ~typ:(Schema.non_null wiki_page_connection_typ)
+          ~args:
+            Arg.
+              [ Arg.arg "first" ~typ:Arg.int
+              ; Arg.arg "after" ~typ:Arg.string
+              ; Arg.arg "last" ~typ:Arg.int
+              ; Arg.arg "before" ~typ:Arg.string
+              ; Arg.arg "tag" ~typ:Arg.string
+              ; Arg.arg "source" ~typ:wiki_source_arg_typ
+              ; Arg.arg "sort" ~typ:wiki_page_sort_arg_typ
+              ]
+          ~resolve:(fun _ view first after last before tag source sort ->
+            let sort =
+              match sort with
+              | Some value -> wiki_page_sort_domain value
+              | None -> Wiki_index_page.Sort_title
+            in
+            let rows =
+              Wiki_index_page.select_pages ?tag ?source ~sort view.wiki_index.pages
+            in
+            slice_wiki_page_connection ~base_path:view.wiki_index_base ~sort
+              ?first ?after ?last ?before rows)
+      ; Schema.field "tags"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null wiki_tag_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.wiki_index.tags)
+      ; Schema.field "sources"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null wiki_source_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ view ->
+            List.filter_map
+              (fun (raw, count) ->
+                 match Wiki_page.source_of_string_opt raw with
+                 | Some facet_source -> Some { facet_source; facet_count = count }
+                 | None -> None)
+              view.wiki_index.sources)
+      ; Schema.field "unreadablePages"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_unreadable_page_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.wiki_index.unreadable_pages)
+      ; Schema.field "lint"
+          ~typ:(Schema.non_null wiki_lint_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.wiki_index.lint)
+      ]
+
+type wiki_search_hit_view =
+  { search_hit : Wiki_search.hit
+  ; search_page : wiki_page_view
+  }
+
+type wiki_search_view =
+  { search_result : Wiki_search.t
+  ; search_hits : wiki_search_hit_view list
+  }
+
+let attach_wiki_search_hits ~base_path index found =
+  let pages = wiki_page_row_map ~base_path index.Wiki_index_page.pages in
+  let rec attach acc = function
+    | [] -> Ok (List.rev acc)
+    | (hit : Wiki_search.hit) :: rest ->
+      (match StringMap.find_opt hit.page.slug pages with
+       | Some search_page -> attach ({ search_hit = hit; search_page } :: acc) rest
+       | None ->
+         Error
+           (Gql_field_error.Failed
+              (Printf.sprintf
+                 "wiki search row %s is missing from its shared index"
+                 hit.page.slug)))
+  in
+  match attach [] found.Wiki_search.hits with
+  | Ok search_hits -> Ok { search_result = found; search_hits }
+  | Error _ as error -> error
+
+let wiki_search_hit_typ =
+  Schema.obj "WikiSearchHit"
+    ~fields:
+      [ Schema.field "page"
+          ~typ:(Schema.non_null wiki_page_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (view : wiki_search_hit_view) -> view.search_page)
+      ; Schema.field "score"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.search_hit.score)
+      ; Schema.field "matchTier"
+          ~typ:(Schema.non_null wiki_search_tier_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.search_hit.tier)
+      ; Schema.field "snippets"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_search_snippet_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.search_hit.snippets)
+      ]
+
+let wiki_search_typ =
+  Schema.obj "WikiSearch"
+    ~fields:
+      [ Schema.field "query"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (view : wiki_search_view) -> view.search_result.query)
+      ; Schema.field "limit"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.search_result.limit)
+      ; Schema.field "results"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null wiki_search_hit_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ view -> view.search_hits)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -17412,6 +17639,30 @@ let schema : ctx Schema.schema =
                              Ok
                                (Option.map goal_verification_review_run_as_node
                                   (retained_review_run live ~run_id:domain_id))
+                         | Wiki_page_node ->
+                             (match
+                                Domain_pool_ref.submit_io_or_inline
+                                  ~name:"Graphql_api.node.wiki_page_lookup"
+                                  (fun () ->
+                                    Wiki_detail_page.read
+                                      ~base_path:live.workspace_config.base_path
+                                      ~slug:domain_id)
+                              with
+                              | Ok page ->
+                                  Ok
+                                    (Some
+                                       (wiki_page_as_node
+                                          { wiki_base_path =
+                                              live.workspace_config.base_path
+                                          ; wiki_value = Wiki_page_detail page
+                                          }))
+                              | Error
+                                  ( Wiki_detail_page.Invalid_slug _
+                                  | Wiki_detail_page.Not_found _ ) -> Ok None
+                              | Error
+                                  (( Wiki_detail_page.Unreadable _
+                                   | Wiki_detail_page.Unavailable _ ) as refused) ->
+                                  Error (wiki_page_error refused))
                          | Keeper_tool_approval_node ->
                              (match
                                 find_keeper_tool_approval domain_id live
@@ -19030,10 +19281,32 @@ let schema : ctx Schema.schema =
                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () -> Wiki_index_page.read ~base_path ())
                with
-               | Ok index -> Ok index
+               | Ok index ->
+                   Ok { wiki_index_base = base_path; wiki_index = index }
                | Error (Wiki_index_page.Unavailable msg) ->
                    Error
                      (Gql_field_error.Failed ("wiki index unavailable: " ^ msg))))
+    ; Schema.io_field "wikiPages"
+        ~typ:(Schema.non_null (Schema.list wiki_page_typ))
+        ~args:
+          Arg.
+            [ Arg.arg "slugs"
+                ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
+            ]
+        ~resolve:(fun info () slugs ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"wikiPages" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (match
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () -> Wiki_index_page.read ~base_path ())
+               with
+               | Error (Wiki_index_page.Unavailable msg) ->
+                   Error (Gql_field_error.Failed ("wiki index unavailable: " ^ msg))
+               | Ok index ->
+                   let pages = wiki_page_row_map ~base_path index.pages in
+                   Ok (List.map (fun slug -> StringMap.find_opt slug pages) slugs)))
     ; Schema.io_field "wikiLog"
         ~typ:(Schema.non_null wiki_log_typ)
         ~args:Arg.[ Arg.arg "limit" ~typ:Arg.int ]
@@ -19078,7 +19351,11 @@ let schema : ctx Schema.schema =
                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () -> Wiki_detail_page.read ~base_path ~slug)
                with
-               | Ok page -> Ok page
+               | Ok page ->
+                   Ok
+                     { wiki_base_path = base_path
+                     ; wiki_value = Wiki_page_detail page
+                     }
                | Error (Wiki_detail_page.Unavailable detail) ->
                    Error
                      (Gql_field_error.Failed ("wiki page unavailable: " ^ detail))
@@ -19101,18 +19378,27 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               let base_path = live.workspace_config.base_path in
-              (* Reads every page file. *)
-              (match
-                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () -> Wiki_search.search ?limit ~base_path ~query ())
-               with
-               | Ok found -> Ok found
-               | Error Wiki_search.Blank_query ->
-                   Error (Gql_field_error.Failed "query must not be blank")
-               | Error (Wiki_search.Pages_unavailable detail) ->
-                   Error
-                     (Gql_field_error.Failed
-                        ("wiki pages unavailable: " ^ detail))))
+              if String.equal (String.trim query) ""
+              then Error (Gql_field_error.Failed "query must not be blank")
+              else
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  match Wiki_lint_page.analyse ~base_path with
+                  | Error detail ->
+                      Error
+                        (Gql_field_error.Failed
+                           ("wiki pages unavailable: " ^ detail))
+                  | Ok analysis ->
+                    (match Wiki_search.search_loaded ?limit ~query analysis.loaded with
+                     | Error Wiki_search.Blank_query ->
+                         Error (Gql_field_error.Failed "query must not be blank")
+                     | Error (Wiki_search.Pages_unavailable detail) ->
+                         Error
+                           (Gql_field_error.Failed
+                              ("wiki pages unavailable: " ^ detail))
+                     | Ok found ->
+                       attach_wiki_search_hits ~base_path
+                         (Wiki_index_page.of_analysis ~base_path analysis)
+                         found)))
     ; Schema.io_field "worldMemory"
         ~typ:(Schema.non_null world_memory_typ)
         ~args:Arg.[]

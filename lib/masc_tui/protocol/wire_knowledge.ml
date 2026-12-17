@@ -1124,26 +1124,27 @@ let decode_wiki_log json =
   Ok { total_lines; entries; unknown_action; unreadable_line; limit }
 
 let decode_wiki_search_hit (row : Wiki_search_graphql_t.hit) =
+  let page = row.page in
   let nonblank field value =
     let trimmed = String.trim value in
     if String.equal trimmed "" then
-      Error (Printf.sprintf "wikiSearch.results[].%s must not be blank" field)
+      Error (Printf.sprintf "wikiSearch.results[].page.%s must not be blank" field)
     else Ok trimmed
   in
-  let* slug = nonblank "slug" row.slug in
-  let* title = nonblank "title" row.title in
+  let* slug = nonblank "slug" page.slug in
+  let* title = nonblank "title" page.title in
   let source =
-    match row.source with
+    match page.source with
     | Wiki_search_graphql_t.Source_direct_experience -> Source_direct_experience
     | Wiki_search_graphql_t.Source_research -> Source_research
     | Wiki_search_graphql_t.Source_experiment -> Source_experiment
     | Wiki_search_graphql_t.Source_observation -> Source_observation
   in
-  let* updated = nonblank "updated" row.updated in
+  let* updated = nonblank "updated" page.updated in
   let* revision =
-    if row.revision < 0 then
-      Error "wikiSearch.results[].revision must not be negative"
-    else Ok row.revision
+    if page.revision < 0 then
+      Error "wikiSearch.results[].page.revision must not be negative"
+    else Ok page.revision
   in
   let* score =
     if Float.is_finite row.score then Ok row.score
@@ -1166,11 +1167,11 @@ let decode_wiki_search_hit (row : Wiki_search_graphql_t.hit) =
     {
       slug;
       title;
-      summary = row.summary;
+      summary = page.summary;
       source;
       updated;
       revision;
-      tags = row.tags;
+      tags = page.tags;
       score;
       match_tier;
       snippets;
@@ -1497,7 +1498,11 @@ let decode_wiki_index json =
     else Ok n
   in
   let* pages_total = nonnegative "pagesTotal" index.pages_total in
-  let* pages = decode_list "pages" decode_wiki_index_page index.pages in
+  let* pages =
+    decode_list "pages.edges"
+      (fun edge -> decode_wiki_index_page edge.Wiki_index_graphql_t.node)
+      index.pages.edges
+  in
   let lint = index.lint in
   let* duplicate_title_candidates =
     decode_list "duplicateTitleCandidates" decode_wiki_index_duplicate_row
@@ -1667,6 +1672,7 @@ let decode_wiki_page_detail json =
     | Yojson.Json_error msg -> Error ("wikiPage GraphQL JSON error: " ^ msg)
   in
   let page = root.Wiki_page_graphql_t.wiki_page in
+  let detail = page.detail in
   let* slug = wiki_page_nonblank "slug" page.slug in
   let* file = wiki_page_nonblank "file" page.file in
   let* title = wiki_page_nonblank "title" page.title in
@@ -1683,11 +1689,11 @@ let decode_wiki_page_detail json =
   let* revision = wiki_page_nonnegative "revision" page.revision in
   let* sha256 = wiki_page_nonblank "sha256" page.sha256 in
   let* outgoing_links =
-    decode_list "outgoingLinks" decode_wiki_page_link page.outgoing_links
+    decode_list "outgoingLinks" decode_wiki_page_link detail.outgoing_links
   in
-  let* embeds = decode_list "embeds" decode_wiki_page_embed page.embeds in
+  let* embeds = decode_list "embeds" decode_wiki_page_embed detail.embeds in
   let* lint_findings =
-    decode_list "lintFindings" decode_wiki_page_finding_row page.lint_findings
+    decode_list "lintFindings" decode_wiki_page_finding_row detail.lint_findings
   in
   Ok
     {
@@ -1698,10 +1704,10 @@ let decode_wiki_page_detail json =
         { title; summary = page.summary; source; author; created; updated;
           revision; tags = page.tags };
       sha256;
-      body_markdown = page.body_markdown;
+      body_markdown = detail.body_markdown;
       outgoing_links;
       embeds;
-      backlinks = page.backlinks;
+      backlinks = detail.backlinks;
       lint_findings;
     }
 

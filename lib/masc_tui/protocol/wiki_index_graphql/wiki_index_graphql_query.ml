@@ -5,10 +5,10 @@
 let operation_name = "TuiWikiIndexQuery"
 
 let query =
-  "query TuiWikiIndexQuery {\n  wikiIndex {\n    pagesTotal\n    pages {\n      slug\n      file\n      title\n      summary\n      source\n      author\n      created\n      updated\n      revision\n      tags\n      backlinkCount\n      outgoingLinkCount\n      sourcesCount\n      hearsayCount\n      sha256\n    }\n    lint {\n      counts {\n        kind\n        count\n      }\n      orphans\n      duplicateTitleCandidates {\n        pageA\n        titleA\n        pageB\n        titleB\n        reason\n      }\n    }\n  }\n}\n"
+  "query TuiWikiIndexQuery {\n  wikiIndex {\n    pagesTotal\n    pages {\n      edges {\n        cursor\n        node {\n          slug\n          file\n          title\n          summary\n          source\n          author\n          created\n          updated\n          revision\n          tags\n          backlinkCount\n          outgoingLinkCount\n          sourcesCount\n          hearsayCount\n          sha256\n        }\n      }\n    }\n    lint {\n      counts {\n        kind\n        count\n      }\n      orphans\n      duplicateTitleCandidates {\n        pageA\n        titleA\n        pageB\n        titleB\n        reason\n      }\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiWikiIndexQuery{wikiIndex{pagesTotal pages{slug file title summary source author created updated revision tags backlinkCount outgoingLinkCount sourcesCount hearsayCount sha256}lint{counts{kind count}orphans duplicateTitleCandidates{pageA titleA pageB titleB reason}}}}"
+  "query TuiWikiIndexQuery{wikiIndex{pagesTotal pages{edges{cursor node{slug file title summary source author created updated revision tags backlinkCount outgoingLinkCount sourcesCount hearsayCount sha256}}}lint{counts{kind count}orphans duplicateTitleCandidates{pageA titleA pageB titleB reason}}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiWikiIndexQuery%7BwikiIndex%7BpagesTotal%20pages%7Bslug%20file%20title%20summary%20source%20author%20created%20updated%20revision%20tags%20backlinkCount%20outgoingLinkCount%20sourcesCount%20hearsayCount%20sha256%7Dlint%7Bcounts%7Bkind%20count%7Dorphans%20duplicateTitleCandidates%7BpageA%20titleA%20pageB%20titleB%20reason%7D%7D%7D%7D"
+  "/graphql?query=query%20TuiWikiIndexQuery%7BwikiIndex%7BpagesTotal%20pages%7Bedges%7Bcursor%20node%7Bslug%20file%20title%20summary%20source%20author%20created%20updated%20revision%20tags%20backlinkCount%20outgoingLinkCount%20sourcesCount%20hearsayCount%20sha256%7D%7D%7Dlint%7Bcounts%7Bkind%20count%7Dorphans%20duplicateTitleCandidates%7BpageA%20titleA%20pageB%20titleB%20reason%7D%7D%7D%7D"

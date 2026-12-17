@@ -126,6 +126,7 @@ type node_type =
   | Keeper_group_node
   | Goal_verification_review_run_node
   | Keeper_tool_approval_node
+  | Wiki_page_node
 
 val all_node_types : node_type list
 

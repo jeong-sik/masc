@@ -3,7 +3,7 @@ rfc: "the-reading-programme-reads-in-chapters-with-an-ad-a-signal-and-a-related-
 title: "낭독 프로는 장 단위로 읽고, 장 사이에 광고·시그널·그 장에 어울리는 곡을 넣는다"
 status: Draft
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 author: claude
 related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-song"]
 ---
@@ -186,7 +186,7 @@ main `1de6a73a59c` 기준이다. 진행자 칸 공백 낭독(#60000)이 들어�
 곡 계획은 장을 읽은 차례마다 구분한다(§4.6). 같은 프로그램에서 목록이 한 바퀴 돌아 다시 읽으면 첫 본문 구간 ID가 달라진다. 끊긴 조각을 다시 읽거나 재시작한 경우에는 송출 기록에서 이번 낭독의 첫 본문 구간을 찾아 그대로 쓴다. 장의 시작은 같아도 끝 위치가 바뀌었다면 옛 답은 버린다. 책갈피는 그대로 둔다.
 
 1. 이번 낭독에서 처음 내는 본문 조각을 시작할 때 모델에 한 번 묻는다. 중간에서 다시 시작하는 장도 같다. 대기 한도는 `reading_song_timeout_seconds`와 장 끝까지 남은 시간 중 짧은 쪽이다. 90초 미만이면 모델을 건너뛰고(`skipped_late`) 즉시 기존 방식으로 곡을 골라 안내 녹음을 시작한다. 모델이 꺼진 경우도 바로 준비한다.
-2. 목록 밖 번호, 잘못된 JSON, 잘린 입력, 연결 실패 또는 시간 초과가 확인되면 그때 대체 곡을 고르고 녹음을 시작한다. 그사이 예약되거나 제외된 곡도 다시 쓰지 않는다(`stale`). 기존 방식은 조건을 만족하는 곡 중 가장 오래전에 나간 곡을 고른다.
+2. 목록 밖 번호, 잘못된 JSON, 거절된 요청, 연결 실패 또는 시간 초과가 확인되면 그때 대체 곡을 고르고 녹음을 시작한다. 그사이 예약되거나 제외된 곡도 다시 쓰지 않는다(`stale`). 기존 방식은 조건을 만족하는 곡 중 가장 오래전에 나간 곡을 고른다.
 3. 아직 답을 기다리거나 모델 곡의 안내가 완성되지 않았다면 늦어도 마지막 본문 조각이 시작될 때 대체 곡을 정해 녹음을 시작한다. 이미 준비 중이면 그대로 이어 간다. 한 조각짜리 장이거나 마지막 조각부터 재개하면 앞선 머리말이 나가는 동안 대체 곡을 미리 준비할 수 있다. 준비한 녹음은 첫 본문이 실제로 시작될 때 회차와 장 범위가 같아야 이번 낭독에 연결한다. 머리말이 없으면 본문과 함께 즉시 착수하고 본문을 늦추지 않는다. 같은 곡과 같은 안내는 한 번만 녹음한다.
 4. 유효한 모델 답을 받으면 그 곡의 예약과 제외 여부를 다시 확인한 뒤 안내를 녹음한다. 채널당 모델 요청은 하나다. 모델 곡과 대체 곡의 녹음은 각각 낭독 열쇠와 곡 ID로 구분한다. 현재 `_reading_songs`와 `_song_tasks`의 한 자리를 새 제안으로 덮어쓰면 대체 녹음을 잃으므로 두 준비 상태를 따로 둔다. 프로그램이나 낭독 목록이 바뀌면 해당 작업을 취소한다.
 5. 장이 끝나면 모델 답을 마감한다. 답이 없으면 `timeout`을 남긴다. 늦은 답은 쓰지 않는다. 안내 준비 마감은 광고가 없으면 장 끝이고, 광고를 실제로 냈다면 그 광고의 종료 시각이다. 시그널 시간은 녹음 여유에 더하지 않는다. 늦게 실행된 방송 시계가 마감 뒤에 완성된 녹음을 채택하지 않도록 완료 시각을 대조한다.
@@ -203,8 +203,10 @@ reading_song_context_tokens = 16384
 ```
 
 - `reading_song_model` 이 없으면 모델을 부르지 않고 지금 방식으로만 고른다. 이것이 끄는 길이다. 시험과 Ollama 가 없는 방송국의 기본값이다.
-- 요청은 Ollama `/api/generate` 에 `stream: false`, `format: "json"`, `think: false`, `options.temperature = 0.2`, `options.num_ctx = reading_song_context_tokens` 로 보낸다.
-- 응답의 `prompt_eval_count` 가 `reading_song_context_tokens` 에 닿으면 프롬프트가 잘린 것으로 보고 답을 쓰지 않는다(`truncated`). 어느 쪽이 잘리는지와 상관없이 판정한다.
+- 요청은 Ollama `/api/generate` 에 `stream: false`, `format: "json"`, `think: false`, `shift: false`, `options.temperature = 0.2`, `options.num_ctx = reading_song_context_tokens` 로 보낸다.
+- `shift: false` 가 없으면 Ollama 는 창보다 긴 프롬프트를 앞 몇 토큰과 끝부분만 남기고 잘라 200 으로 답한다. 이때 `prompt_eval_count` 도 창보다 작아 잘린 줄 모른다.
+  - 2026-12-17 Ollama 0.40.22 에서 약 4천 토큰 프롬프트를 `num_ctx` 1024 로 보내자 514 토큰만 읽고 답했다. `shift: false` 를 넣자 400 으로 거절했다.
+- 4xx 답은 `refused` 다. 창보다 긴 프롬프트, 서버에 없는 모델, 모델이 받지 않는 옵션이 여기 든다. 5xx 와 연결 실패는 `unavailable` 이다. 둘 다 HTTP 상태를 같이 남긴다.
 - 보내는 것: 책 제목·작가, 그 장의 본문 전체, 후보 목록.
 - 받는 것: `{"pick": "s3", "why": "…"}` 하나.
 - 모델 답을 판정하는 함수는 하나로 둔다. `pick`이 보낸 목록에 있는 번호일 때만 §4.2의 후보로 삼는다. `why` 는 판정하지 않고 기록만 한다.
@@ -238,8 +240,8 @@ reading_song_context_tokens = 16384
 | 칸 | 뜻 |
 |---|---|
 | `channel`, `programme_key`, `book_id`, `edition`, `chapter_start`, `chapter_end`, `first_body` | 한 번의 낭독을 구분하는 열쇠. 끝 위치는 다음 장의 시작 또는 본문 조각 수이고, `first_body`는 이번에 처음 읽은 본문 구간 ID다 |
-| `model`, `candidates`, `prompt_tokens`, `latency_ms` | 무엇에게 몇 곡을 물어, 프롬프트가 얼마였고, 얼마나 걸렸는지 |
-| `model_outcome` | 모델 응답 판정. `picked`, `out_of_list`, `bad_json`, `truncated`, `timeout`, `unavailable`, `skipped_late`, `stale` 중 하나. 모델을 꺼 두었거나 후보가 없어 요청할 필요가 없으면 비운다 |
+| `model`, `candidates`, `prompt_tokens`, `latency_ms`, `http_status` | 무엇에게 몇 곡을 물어, 프롬프트가 얼마였고, 얼마나 걸렸는지. 200 이 아닌 답이면 그 상태 |
+| `model_outcome` | 모델 응답 판정. `picked`, `out_of_list`, `bad_json`, `refused`, `timeout`, `unavailable`, `skipped_late`, `stale` 중 하나. 모델을 꺼 두었거나 후보가 없어 요청할 필요가 없으면 비운다 |
 | `selection` | 최종 선택 방법. 모델 선택은 `picked`, 기존 방식은 `fallback`, 곡이 없으면 `none` |
 | 모델 곡과 대체 곡의 준비 기록 | 각 곡의 ID, 녹음에 쓴 가수·제목과 안내 문장, 파일 식별자, 실측 길이, 녹음 완료 시각. 두 곡이 같으면 하나의 녹음을 참조한다 |
 | `track_id` | 안내 시작 때 확정한 곡. `none`이면 비운다. 실제 송출 여부는 구간 기록에서 확인한다 |
@@ -286,7 +288,7 @@ reading_song_context_tokens = 16384
 - 광고·시그널 중 재시작, 시그널 도중 모델 곡 제외, 안내 도중 원본 제외와 정시 진입을 각각 확인한다. 대체 곡 전환은 안내 전에만 가능하다. 안내를 내보낸 뒤에는 다른 곡이 나오지 않아야 한다.
 - 장 광고: 11개가 가장 오래전에 나간 순서로 돌고, 정시 광고의 4시간 쉼과 `slot` 판정에 들어가지 않는다.
 - 시그널 반복: `one_play_per_day = true` 에서 장 사이 시그널이 한 밤에 여러 번 나가고, 다음 날 진행자 칸 전환곡 판정에 들어가지 않는다.
-- 곡 고르기: 가짜 Ollama 로 후보 밖 번호, 깨진 JSON, 잘린 프롬프트, 시간 초과, 연결 실패, 장 끝 90초 미만, 답 뒤 예약된 곡(`stale`)을 넣어 `model_outcome`과 `selection`, 최종 곡을 따로 확인한다.
+- 곡 고르기: 가짜 Ollama 로 후보 밖 번호, 깨진 JSON, 거절된 요청(4xx), 시간 초과, 연결 실패, 장 끝 90초 미만, 답 뒤 예약된 곡(`stale`)을 넣어 `model_outcome`과 `selection`, 최종 곡을 따로 확인한다.
 - 재시작과 순서 확인은 한 회차에 한 권짜리 목록을 두 번 읽어 본다. 첫 낭독의 지연 응답이 두 번째 낭독의 곡을 바꾸지 않아야 한다. 첫 조각을 다시 읽을 때와 장 끝 위치만 바꿀 때도 구분한다. 먼저 등록한 곡을 나중에 송출하고 시계를 뒤로 맞춰도 광고와 시그널을 되풀이하지 않는지 확인한다. tick 이 모델 응답을 기다리지 않는지 확인한다.
 
 ## 8. 열린 질문

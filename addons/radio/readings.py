@@ -120,6 +120,12 @@ class Book:
     def recordings(self) -> tuple[Piece, ...]:
         return (self.intro, self.resume, *(c.opening for c in self.chapters), *self.pieces)
 
+    def chapter_pieces(self, index: int) -> tuple[Piece, ...]:
+        """The pieces of the chapter at `index`, up to the next chapter's start."""
+        start = self.chapters[index].start
+        end = self.chapters[index + 1].start if index + 1 < len(self.chapters) else len(self.pieces)
+        return self.pieces[start:end]
+
 
 @dataclass(frozen=True, slots=True)
 class Refusal:

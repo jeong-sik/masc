@@ -938,6 +938,56 @@ class StudioPort:
         return result
 
 
+READING_SONG_KEYS = ("reading_song_model", "reading_song_url", "reading_song_timeout_seconds",
+                     "reading_song_context_tokens")
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingSongModel:
+    """The local model that names a song for each chapter of a reading (RFC #60115 §4.3)."""
+
+    model: str
+    # The Ollama server. Only /api/generate is called on it.
+    url: str
+    timeout_seconds: int
+    # The prompt window. A prompt that fills it was cut, and its answer is not used.
+    context_tokens: int
+
+    @classmethod
+    def parse(cls, st: dict) -> "ReadingSongModel | None":
+        """None without a model: the reading then picks songs the station's way only."""
+        given = [key for key in READING_SONG_KEYS if key in st]
+        if not given:
+            return None
+        if len(given) != len(READING_SONG_KEYS):
+            missing = ", ".join(key for key in READING_SONG_KEYS if key not in st)
+            raise ValueError(f"A reading song model needs all four reading_song_* keys; missing {missing}")
+        url = st["reading_song_url"]
+        parsed = urlsplit(url.strip()) if isinstance(url, str) and len(url) <= 2048 else None
+        port: int | None = None
+        try:
+            # urlsplit checks the port only when asked; a typo there would read as a server that never answers.
+            port = parsed.port if parsed is not None else None
+        except ValueError:
+            parsed = None
+        if (parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname
+                or not parsed.hostname.isascii() or " " in parsed.netloc or port == 0
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+            raise ValueError("reading_song_url must be an http:// or https:// server address without a path")
+        try:
+            model = plain(st["reading_song_model"], 120)
+        except ValueError as exc:
+            raise ValueError(f"reading_song_model: {exc}") from None
+        return cls(
+            model,
+            url.strip().rstrip("/"),
+            _strict_int(st["reading_song_timeout_seconds"], "reading_song_timeout_seconds", minimum=10, maximum=3600),
+            _strict_int(st["reading_song_context_tokens"], "reading_song_context_tokens",
+                        minimum=1024, maximum=262144),
+        )
+
+
 @dataclass(frozen=True)
 class StationConfig:
     name: str = "MASC Radio"
@@ -974,6 +1024,7 @@ class StationConfig:
     # while the presenter is away. 0 waits for the presenter without a limit.
     panel_pickup_hold_seconds: int = 0
     reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
+    reading_song: ReadingSongModel | None = None
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
     buffer_panel_after_song: bool = False
@@ -1372,6 +1423,8 @@ class StationConfig:
         for channel in snapshot["channels"]:
             if channel["brief_editor"] is None:
                 channel.pop("brief_editor")
+        if self.reading_song is None:
+            snapshot.pop("reading_song")
         return snapshot
 
     @classmethod
@@ -1401,7 +1454,7 @@ class StationConfig:
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds", "request_hold_seconds",
-            "reading_after_silence_seconds",
+            "reading_after_silence_seconds", *READING_SONG_KEYS,
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
             "panel_pickup_hold_seconds", "review_repeated_questions", "recover_unread_reviews",
@@ -1654,6 +1707,7 @@ class StationConfig:
             notice_repeat_seconds=notice_repeat,
             request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
+            reading_song=ReadingSongModel.parse(st),
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,

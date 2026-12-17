@@ -63,10 +63,26 @@ let keeper_chat_trace_blocks config name =
     None
 ;;
 
+(* The files each shown tool row's call stored, read once for the rows. *)
+let tool_made_attachments config name messages =
+  Server_tool_made_attachments.by_execution
+    ~dated_store_root:(Workspace.dated_store_root config) ~keeper_name:name
+    (List.filter_map
+       (fun (m : Keeper_chat_store.chat_message) ->
+          match m.role with
+          | Keeper_chat_store.Role.Tool -> m.execution_id
+          | Keeper_chat_store.Role.User | Keeper_chat_store.Role.Assistant
+          | Keeper_chat_store.Role.System | Keeper_chat_store.Role.Request_failure -> None)
+       (Keeper_chat_store.conversation_rows messages))
+
 let render_keeper_chat_history config name messages autonomous_turns =
   let base_dir = (config : Workspace.config).base_path in
   let trace_block_by_turn_ref = keeper_chat_trace_blocks config name in
-  let chat_rows = Keeper_chat_store.to_json_array ~base_dir ?trace_block_by_turn_ref messages in
+  let chat_rows =
+    Keeper_chat_store.to_json_array ~base_dir
+      ~tool_made_attachments:(tool_made_attachments config name messages)
+      ?trace_block_by_turn_ref messages
+  in
   (* Appended without pretending the two stores share a wall clock. Each
      autonomous row and every completed direct turn carry a persisted
      [turn_ref] whose absolute turn is the client's structural cross-store
@@ -100,6 +116,7 @@ let render_keeper_chat_history_page config name
   let trace_block_by_turn_ref = keeper_chat_trace_blocks config name in
   let messages =
     Keeper_chat_store.to_json_array ~omit_stream_contract:true ~base_dir
+      ~tool_made_attachments:(tool_made_attachments config name history_messages)
       ?trace_block_by_turn_ref history_messages
   in
   `Assoc

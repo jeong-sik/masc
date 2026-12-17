@@ -47,7 +47,11 @@ let history_pages config attachment =
         ; "role", `String "assistant"
         ; "content", `String ("Here is the chart: " ^ attachment_url)
         ; "ts", `Float (timestamp +. 1.)
-        ; "blocks", Keeper_chat_blocks.blocks_to_yojson [ Text { html = "Here is the chart." } ]
+        ; "blocks",
+          Keeper_chat_blocks.blocks_to_yojson
+            [ Text { html = "Here is the chart." }
+            ; Image { src = attachment_url; cap = None; mime_type = None }
+            ]
         ; "turn_ref", `String "trace-wire-fixture#1"
         ]
     ; `Assoc

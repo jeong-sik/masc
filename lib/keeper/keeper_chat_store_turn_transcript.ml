@@ -18,7 +18,7 @@ let conversation_rows (messages : chat_message list) =
         provenance.Keeper_chat_delivery_identity.transcript_slot)
       message.delivery_provenance)) messages
 
-let to_json_array ?base_dir ?trace_block_by_turn_ref
+let to_json_array ?base_dir ?tool_made_attachments ?trace_block_by_turn_ref
     ?(omit_stream_contract = false)
     (messages : chat_message list) : Yojson.Safe.t =
   let messages = conversation_rows messages in
@@ -27,7 +27,8 @@ let to_json_array ?base_dir ?trace_block_by_turn_ref
        (fun (m : chat_message) ->
           let trace_block = trace_block_for_turn ~trace_block_by_turn_ref m in
           let audio = resolve_audio_expiry ~base_dir m.audio in
-          Keeper_chat_projection.message_to_json ?base_dir ~omit_stream_contract
+          Keeper_chat_projection.message_to_json ?base_dir ?tool_made_attachments
+            ~omit_stream_contract
             ~trace_lookup_available:(Option.is_some trace_block_by_turn_ref)
             ~trace_block { m with audio })
        messages)

@@ -286,23 +286,9 @@ let chat_stream_contract_json ~trace_lookup_available ~trace_block
                 @ base_fields)))
 
 let att_id_of_attachment (att : attachment) =
-  let id_trimmed = String.trim att.id in
-  if Result.is_ok (Attachment_store.parse_id id_trimmed)
-  then Some id_trimmed
-  else
-    let data = String.trim att.data in
-    let prefix = Attachment_store.url_prefix in
-    let plen = String.length prefix in
-    if String.starts_with ~prefix data
-    then
-      let rest = String.sub data plen (String.length data - plen) in
-      let raw_id =
-        match String.index_opt rest '?' with
-        | Some idx -> String.sub rest 0 idx
-        | None -> rest
-      in
-      if Result.is_ok (Attachment_store.parse_id raw_id) then Some raw_id else None
-    else None
+  match Attachment_store.id_of_reference att.id with
+  | Some _ as id -> id
+  | None -> Attachment_store.id_of_reference att.data
 
 let attachment_json_of_meta (meta : Attachment_store.meta) : Yojson.Safe.t =
   let url = Attachment_store.url_of_id meta.id in
@@ -386,27 +372,43 @@ let attachment_json ?base_dir (att : attachment) : Yojson.Safe.t =
           | Some width, Some height -> [ "width", `Int width; "height", `Int height ]
           | _ -> []))
 
-let inferred_attachment_ids_from_row ~(blocks : chat_block list) (m : chat_message) =
+(* The stored attachments a row carries: the files its picture, voice and
+   attachment blocks point at, and for a tool row the files its call stored,
+   as [tool_made_attachments] reads them from the call's typed row. Text,
+   links and arguments are never searched for ids: an id written there is a
+   quote, not a file the row carries. *)
+let carried_attachment_ids ~tool_made_attachments ~(blocks : chat_block list)
+    (m : chat_message) =
   let from_blocks =
-    match blocks with
-    | [] -> []
-    | bs ->
-      Attachment_store.extract_att_ids
-        (Yojson.Safe.to_string (Keeper_chat_blocks.blocks_to_yojson bs))
+    List.filter_map
+      (function
+        | Keeper_chat_blocks.Image { src; _ } -> Attachment_store.id_of_reference src
+        | Keeper_chat_blocks.Voice { src = Some src; _ }
+        | Keeper_chat_blocks.Attach { src = Some src; _ } ->
+          Attachment_store.id_of_reference src
+        | Keeper_chat_blocks.Voice { src = None; _ }
+        | Keeper_chat_blocks.Attach { src = None; _ }
+        | Keeper_chat_blocks.Text _ | Keeper_chat_blocks.Heading _
+        | Keeper_chat_blocks.Unordered_list _ | Keeper_chat_blocks.Callout _
+        | Keeper_chat_blocks.Table _ | Keeper_chat_blocks.Code _
+        | Keeper_chat_blocks.Mermaid _ | Keeper_chat_blocks.Chart _
+        | Keeper_chat_blocks.Svg _ | Keeper_chat_blocks.Link _
+        | Keeper_chat_blocks.Fusion _ | Keeper_chat_blocks.Status _
+        | Keeper_chat_blocks.Trace _ | Keeper_chat_blocks.Thinking _ -> None)
+      blocks
   in
-  let from_content =
-    match m.role with
-    | Role.Tool | Role.Assistant -> Attachment_store.extract_att_ids m.content
-    | Role.User | Role.System | Role.Request_failure -> []
+  let from_tool_call =
+    match m.role, m.execution_id with
+    | Role.Tool, Some execution_id -> tool_made_attachments execution_id
+    | Role.Tool, None
+    | (Role.User | Role.Assistant | Role.System | Role.Request_failure), _ -> []
   in
-  let seen = Hashtbl.create 8 in
-  List.filter
-    (fun id ->
-       if Hashtbl.mem seen id then false
-       else (Hashtbl.add seen id (); true))
-    (from_blocks @ from_content)
+  List.fold_left
+    (fun ids id -> if List.mem id ids then ids else ids @ [ id ])
+    [] (from_blocks @ from_tool_call)
 
-let message_to_json ?base_dir ?(omit_stream_contract = false) ~trace_lookup_available
+let message_to_json ?base_dir ?(tool_made_attachments = fun _ -> [])
+    ?(omit_stream_contract = false) ~trace_lookup_available
     ~trace_block (m : chat_message) : Yojson.Safe.t =
   let effective_blocks = blocks_with_trace_block ~trace_block m in
   let explicit_atts = Option.value m.attachments ~default:[] in
@@ -418,7 +420,7 @@ let message_to_json ?base_dir ?(omit_stream_contract = false) ~trace_lookup_avai
     | None -> []
     | Some bp ->
       let store = Attachment_store.create ~base_path:bp in
-      inferred_attachment_ids_from_row ~blocks:effective_blocks m
+      carried_attachment_ids ~tool_made_attachments ~blocks:effective_blocks m
       |> List.filter (fun id -> not (List.exists (String.equal id) explicit_att_ids))
       |> List.filter_map (fun id ->
            match Attachment_store.get_meta store ~id with

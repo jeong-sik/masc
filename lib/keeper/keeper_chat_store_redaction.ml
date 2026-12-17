@@ -21,23 +21,6 @@ let redact_attachment redaction (att : attachment) =
      canonical attachment IDs/URLs. Redact only the human-supplied filename. *)
   { att with name = Keeper_secret_redaction.redact_text redaction att.name }
 
-let att_id_of_url url =
-  let trimmed = String.trim url in
-  let prefix = Attachment_store.url_prefix in
-  let plen = String.length prefix in
-  if String.starts_with ~prefix trimmed
-  then
-    let rest = String.sub trimmed plen (String.length trimmed - plen) in
-    let raw_id =
-      match String.index_opt rest '?' with
-      | Some idx -> String.sub rest 0 idx
-      | None -> rest
-    in
-    match Attachment_store.parse_id raw_id with
-    | Ok _ -> Some raw_id
-    | Error _ -> None
-  else None
-
 let attachment_of_meta ~(fallback_name : string) (meta : Attachment_store.meta) : attachment =
   let name =
     match meta.filename with
@@ -91,9 +74,9 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
      so zero text originals are lost. *)
   let store = Attachment_store.create ~base_path:base_dir in
   let existing_id =
-    match Attachment_store.parse_id (String.trim att.id) with
-    | Ok _ -> Some (String.trim att.id)
-    | Error _ -> att_id_of_url att.data
+    match Attachment_store.id_of_reference att.id with
+    | Some _ as id -> id
+    | None -> Attachment_store.id_of_reference att.data
   in
   match existing_id with
   | Some att_id ->

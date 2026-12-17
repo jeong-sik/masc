@@ -1438,7 +1438,7 @@ let test_gateway_admits_image_ids_with_the_origin () =
   let raw_non_image = {|{
     "id":"30011","type":0,"channel_id":"C123","guild_id":"G123","content":"read this PDF",
     "author":{"id":"30002","username":"alice"},
-    "attachments":[{"id":"30013","filename":"guide.pdf","size":40,"content_type":"application/pdf",
+    "attachments":[{"id":"30013","filename":"guide.pdf","size":0,"content_type":"application/pdf",
       "url":"https://cdn.discordapp.com/attachments/C123/30013/guide.pdf"}]}|} in
   let non_image_event =
     match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some "B123")
@@ -1458,6 +1458,21 @@ let test_gateway_admits_image_ids_with_the_origin () =
   in
   G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:dispatch_non_image ~base_dir non_image_event;
+  let recorded =
+    Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
+    |> List.map (fun (Keeper_external_attention.Recorded item) ->
+         ( Keeper_external_attention.activity_text item
+         , Option.map
+             (List.map (fun (file : Keeper_external_attention.attachment) ->
+                file.name, file.bytes))
+             item.Keeper_external_attention.attachments ))
+  in
+  check
+    (list (pair string (option (list (pair (option string) (option int))))))
+    "the timeline gets the written text beside each file, and no size for an unknown one"
+    [ "what is in the image?", Some [ Some "image.png", Some 40 ]
+    ; "read this PDF", Some [ Some "guide.pdf", None ] ]
+    recorded;
   fun () ->
     check bool "durable admission was called" true !observed;
     check bool "non-image admission was called" true !observed_non_image

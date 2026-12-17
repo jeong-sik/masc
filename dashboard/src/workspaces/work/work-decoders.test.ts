@@ -191,6 +191,60 @@ describe('Work › Tasks handoff_context', () => {
   })
 })
 
+describe('Work › Tasks flaw_rejections', () => {
+  const task = (rows: unknown) => decodeTaskItem({ id: 't1', title: 'T', status: 'in_progress', flaw_rejections: rows })
+  const flaw = (id: string) => ({ id, description: `fix ${id}` })
+  const row = (verificationId: string, progress: unknown, flaws = [flaw('alt-text')]) => ({
+    verification_id: verificationId,
+    authority: { kind: 'system_llm_agent', actor: 'judge-1' },
+    flaws,
+    progress,
+    rejected_at: '2026-12-17T01:00:00Z',
+  })
+
+  it('reads the stored chain, oldest first, with the baseline a rejection did not shrink from', () => {
+    const decoded = task([
+      row('vr-1', { kind: 'first' }, [flaw('alt-text'), flaw('contrast')]),
+      row('vr-2', { kind: 'shrunk' }),
+      row('vr-3', { kind: 'not_shrinking', previous: [flaw('alt-text')] }, [flaw('alt-text'), flaw('focus-order')]),
+    ])
+    expect(decoded?.flawRejections).toEqual({
+      kind: 'read',
+      rows: [
+        {
+          verificationId: 'vr-1', authorityKind: 'system_llm_agent', authorityActor: 'judge-1',
+          flaws: [flaw('alt-text'), flaw('contrast')], progress: { kind: 'first' }, rejectedAt: '2026-12-17T01:00:00Z',
+        },
+        {
+          verificationId: 'vr-2', authorityKind: 'system_llm_agent', authorityActor: 'judge-1',
+          flaws: [flaw('alt-text')], progress: { kind: 'shrunk' }, rejectedAt: '2026-12-17T01:00:00Z',
+        },
+        {
+          verificationId: 'vr-3', authorityKind: 'system_llm_agent', authorityActor: 'judge-1',
+          flaws: [flaw('alt-text'), flaw('focus-order')],
+          progress: { kind: 'not_shrinking', previous: [flaw('alt-text')] },
+          rejectedAt: '2026-12-17T01:00:00Z',
+        },
+      ],
+    })
+  })
+
+  it('reads a Task the server wrote without the key, and an empty list, as no rejection', () => {
+    expect(task(undefined)?.flawRejections).toEqual({ kind: 'read', rows: [] })
+    expect(task([])?.flawRejections).toEqual({ kind: 'read', rows: [] })
+  })
+
+  it('says the whole list is unreadable when one row does not read, so no chain is shown short', () => {
+    const unreadable = { kind: 'unreadable' }
+    expect(task({})?.flawRejections).toEqual(unreadable)
+    expect(task([row('vr-1', { kind: 'first' }), row('vr-2', { kind: 'worse' })])?.flawRejections).toEqual(unreadable)
+    expect(task([row('vr-1', { kind: 'not_shrinking' })])?.flawRejections).toEqual(unreadable)
+    expect(task([row('vr-1', { kind: 'first' }, [])])?.flawRejections).toEqual(unreadable)
+    expect(task([{ ...row('vr-1', { kind: 'first' }), authority: { kind: 'robot', actor: 'r' } }])?.flawRejections)
+      .toEqual(unreadable)
+  })
+})
+
 describe('Inbox › tool approval timeout', () => {
   const askedAt = 1_800_000_000
 

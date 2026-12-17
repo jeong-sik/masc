@@ -4402,23 +4402,37 @@ let test_scanning_runs_the_walk_laws () =
       let walk keeper =
         Printf.sprintf "[[walks]]\nid = \"imp-guest\"\nkeeper = %S\n" keeper
       in
+      (* A walk that reads its host's memory, as the save laws read it. *)
+      let recalls = walk "imp" ^ "memory = \"digest\"\n" in
+      let answers_to keeper =
+        Printf.sprintf
+          "[[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:%s.in.inbox\"\n"
+          keeper
+      in
+      let guest = walk_slug "imp-guest" in
       write "once" (walk "imp");
       write "borrowed" (walk "pat");
       write "twice" (walk "imp" ^ walk "imp");
       write ~enabled:false "off" (walk "imp" ^ walk "imp");
+      write "recalls" (recalls ^ answers_to "imp");
+      write "leaks" (recalls ^ "tools = [\"masc_web_search\"]\n");
+      write "tells" (recalls ^ answers_to "ana");
       let scan = Patchbay_toml.scan_dir ~config_root in
       Alcotest.(check (list string)) "the patches the laws leave"
-        [ "borrowed"; "off"; "once" ]
+        [ "borrowed"; "off"; "once"; "recalls" ]
         (List.map
            (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
            scan.active_patches);
+      let refused id refusal =
+        (id, "walk_law", Patchbay_walks.refusal_to_string refusal)
+      in
       Alcotest.(check (list (triple string string string)))
-        "the patch that declares one walk twice is set aside, with the law"
+        "each patch with a walk the laws refuse is set aside, with the law"
         [
-          ( "twice",
-            "walk_law",
-            Patchbay_walks.refusal_to_string
-              (Patch_walk_laws.Duplicate_walk ("twice", walk_slug "imp-guest")) );
+          refused "leaks" (Patch_walk_laws.Digest_sends_outside ("leaks", guest));
+          refused "tells" (Patch_walk_laws.Digest_answer_elsewhere ("tells", guest));
+          refused "twice" (Patch_walk_laws.Duplicate_walk ("twice", guest));
         ]
         (List.map
            (fun (row : Patchbay_toml.refused_patch) ->

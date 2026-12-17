@@ -73,6 +73,7 @@ import {
   readRuntimeAccounts,
   RUNTIME_ACCOUNTS_TOPICS,
 } from '../runtime/operator-accounts-read'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type {
   PulseBoardPost,
@@ -271,9 +272,6 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
     const lastFailure = lastFailureRaw && asStr(lastFailureRaw.cause)
       ? { cause: asStr(lastFailureRaw.cause)!, at_unix: asNum(lastFailureRaw.at_unix) }
       : null
-    const candleVal = typeof item.candle_balance_milli === 'string' || typeof item.candle_balance_milli === 'number'
-      ? item.candle_balance_milli
-      : null
     const ctxProvRaw = asStr(item.context_provenance)
     const contextProvenance = ctxProvRaw === 'measured' || ctxProvRaw === 'estimated' || ctxProvRaw === 'unavailable'
       ? ctxProvRaw
@@ -307,7 +305,6 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
       last_failure: lastFailure,
       recent_turns: decodeTurnSlots(item.recent_turns),
-      candle_balance_milli: candleVal,
       directory_issue: issue,
     })
   }
@@ -377,7 +374,6 @@ const pulseDataKeepersQuery = graphql`
               unknown
             }
           }
-          candleBalanceMilli
         }
         ... on KeeperRosterDeclared {
           name
@@ -388,7 +384,6 @@ const pulseDataKeepersQuery = graphql`
             state
             summary
           }
-          candleBalanceMilli
         }
         ... on KeeperRosterUnreadable {
           name
@@ -399,7 +394,6 @@ const pulseDataKeepersQuery = graphql`
           persistedMeta {
             sandboxProfile
           }
-          candleBalanceMilli
         }
       }
     }
@@ -573,7 +567,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: decodeKeeperLaneFailures(laneObs),
           last_failure: lastFailure,
           recent_turns: recentTurns,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: null,
         })
         break
@@ -611,7 +604,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: [],
           last_failure: null,
           recent_turns: null,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: null,
         })
         break
@@ -648,7 +640,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: [],
           last_failure: null,
           recent_turns: null,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: issue,
         })
         break
@@ -1308,9 +1299,16 @@ export function readPulseBundle(): PulseLoadBundle {
   }
 }
 
+/**
+ * The Keeper rows follow their own notice (RFC a-notice-names-the-read-that-changed §3.5). A notice for
+ * another Pulse source does not read them, even after their TTL. The cache files them under the notice
+ * names, so a closed Pulse reads them again when it opens.
+ */
+export const PULSE_KEEPER_READS: readonly ServerRead[] = ['pulse_keepers']
+const PULSE_KEEPER_NOTICES = noticeNamesFor(PULSE_KEEPER_READS)
+
 const PULSE_RESOURCE_TOPICS = {
   shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
-  keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
   runtimeResolved: RUNTIME_RESOLVED_TOPICS,
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
@@ -1328,7 +1326,6 @@ export const PULSE_TASK_LOOP_TOPICS: ReadonlySet<string> = new Set<string>(
 
 export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.shell,
-  ...PULSE_RESOURCE_TOPICS.keepers,
   ...PULSE_RESOURCE_TOPICS.costs,
   ...PULSE_RESOURCE_TOPICS.runtimeResolved,
   ...PULSE_RESOURCE_TOPICS.runtimeAccounts,
@@ -1340,21 +1337,21 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.candle,
 ])
 
-export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
-  const cur = authSession.peek()
-  if (!canAccessMemberWorkspace(cur)) return
-  const canReadOperatorReads = canAccessAdmin(cur)
+function readPulseKeepers(reason: FetchReason): Promise<Observed<readonly PulseKeeperRow[]>> {
+  return resourceCache.fetch<readonly PulseKeeperRow[]>(
+    PULSE_CACHE_KEYS.keepers,
+    (signal) => wrapResult(fetchPulseKeepers(signal)),
+    { ttlMs: 12_000, topics: PULSE_KEEPER_NOTICES, reason, retainOnRetryableError: true },
+  )
+}
 
-  const tasks = batch(() => [
+/** Every Pulse source but the Keeper rows. */
+function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): Promise<unknown>[] {
+  return [
     resourceCache.fetch<PulseShellSnapshot>(
       PULSE_CACHE_KEYS.shell,
       (signal) => wrapResult(fetchPulseShell(signal)),
       { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.shell, reason },
-    ),
-    resourceCache.fetch<readonly PulseKeeperRow[]>(
-      PULSE_CACHE_KEYS.keepers,
-      (signal) => wrapResult(fetchPulseKeepers(signal)),
-      { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(
       PULSE_CACHE_KEYS.costs,
@@ -1396,6 +1393,41 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
       (signal) => wrapResult(fetchPulseCandleDigest(signal, 20)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.candle, reason },
     ),
-  ])
-  await Promise.all(tasks)
+  ]
+}
+
+/** Reads every Pulse source: when the tab opens, and when the operator asks. */
+export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) return
+  const canReadOperatorReads = canAccessAdmin(cur)
+  await Promise.all(batch(() => [readPulseKeepers(reason), ...readPulseSources(reason, canReadOperatorReads)]))
+}
+
+// A failed read leaves the rows without a fresh answer until their next notice,
+// which a quiet workspace may not send for a long time.
+function keeperRowsReadFailed(): boolean {
+  const rows = resourceCache.peek<readonly PulseKeeperRow[]>(PULSE_CACHE_KEYS.keepers)
+  if (rows === undefined) return false
+  return rows.kind === 'failed' || (rows.kind === 'value' && rows.refreshError !== undefined)
+}
+
+/**
+ * Reads the sources a Pulse notice or a resumed stream may have changed. The Keeper rows follow
+ * their own notice; a read of them that failed is read again here.
+ */
+export async function loadPulseSourcesAfterChange(): Promise<void> {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) return
+  const readKeepersAgain = keeperRowsReadFailed()
+  await Promise.all(batch(() => {
+    const reads = readPulseSources('sse', canAccessAdmin(cur))
+    return readKeepersAgain ? [readPulseKeepers('sse'), ...reads] : reads
+  }))
+}
+
+/** Reads the Keeper rows after their notice, or after the stream may have missed one. */
+export async function loadPulseKeepersAfterChange(): Promise<void> {
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  await readPulseKeepers('sse')
 }

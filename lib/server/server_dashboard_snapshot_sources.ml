@@ -9,7 +9,7 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Tools | `Tool_metrics | `Skill_usage -> [Tools; Telemetry]
   | `Telemetry -> [Telemetry]
   | `Model_metrics -> [Cost_24h]
-  | `Logs | `Health | `Attribution | `Keeper_composite | `Keeper_runtime_trace
+  | `Logs | `Health | `Attribution | `Keeper_row | `Keeper_runtime_trace
   | `Keeper_sandbox | `Keeper_turns | `Keeper_memory_health
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
   | `Skill_activations | `Published_artifacts | `Artifact_checks | `Artifact_draft

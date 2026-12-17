@@ -36,7 +36,9 @@ describe('readNotice', () => {
     ['the Keeper questions topic', topic('keeper_asks'), ['keeper_asks']],
     ['the connector topic', topic('gate_connector'), ['gate_connectors']],
     ['the Add-on questions topic', topic('installation_asks'), ['lane_addon_asks']],
-    ['a change no read here answers to', topic('keeper_composite'), []],
+    ['the Keeper row topic', topic('keeper_row'), ['pulse_keepers']],
+    ['the provider standing dataset, which no Keeper row reads', dataset('provider_standing'), []],
+    ['a change no read here answers to', topic('keeper_queue'), []],
     // The raw events go out beside the topic of the same commit, so they name no read of their own.
     ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],
     ['a raw Keeper questions event', { type: 'keeper_asks_changed', keeper: 'k1' }, []],
@@ -60,6 +62,7 @@ describe('noticeNamesFor', () => {
     ['the Channel Gate list', ['gate_queue', 'gate_policy'], ['gate_policy', 'gate_queue']],
     ['the connectors', ['gate_connectors'], ['gate_connector']],
     ['the Add-on questions', ['lane_addon_asks'], ['installation_asks']],
+    ['the Pulse Keeper rows', ['pulse_keepers'], ['keeper_row']],
     // Topics and datasets alike.
     ['the goals', ['goals'], ['backlog', 'goals', 'verification_requests']],
   ])('names the notices that name %s', (_label, reads, names) => {

@@ -17,7 +17,8 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
-import { formatObserved, type Observed } from '../../core/resource-cache'
+import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
+import { followReads } from '../../core/observer-notice'
 import {
   extractObserverTopics,
   markViewSynced,
@@ -37,7 +38,16 @@ import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
-import { loadPulseBundle, PULSE_OBSERVER_TOPICS, PULSE_TASK_LOOP_TOPICS, readPulseBundle } from './pulse-data'
+import {
+  loadPulseBundle,
+  loadPulseKeepersAfterChange,
+  loadPulseSourcesAfterChange,
+  PULSE_CACHE_KEYS,
+  PULSE_KEEPER_READS,
+  PULSE_OBSERVER_TOPICS,
+  PULSE_TASK_LOOP_TOPICS,
+  readPulseBundle,
+} from './pulse-data'
 import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
 import { ownPulseTabReads } from './pulse-route-reads'
 import { canReadOperatorAccounts } from '../runtime/operator-accounts-read'
@@ -123,6 +133,9 @@ const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
     fillAlpha: 0.16,
   },
 ]
+
+/** Notices that come within this window are read once. */
+const PULSE_NOTICE_DELAY_MS = 450
 
 function isPulseKeeperRow(v: unknown): v is PulseKeeperRow {
   return typeof v === 'object' && v !== null && typeof (v as { name?: unknown }).name === 'string'
@@ -274,7 +287,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   ) => {
     const startEpoch = currentSessionEpoch()
     const refreshWindow = timeWindow.peek()
-    const reads: Promise<unknown>[] = [loadPulseBundle(reason)]
+    // A notice or a resumed stream reads the sources it may have changed. The Keeper rows follow
+    // their own notice (below), unless their last read failed.
+    const reads: Promise<unknown>[] = [reason === 'sse' ? loadPulseSourcesAfterChange() : loadPulseBundle(reason)]
     // The verification loop card reads when it mounts or shows another
     // window. Here a press reads, and so does a Task change or a stream that
     // was cut, so the button ends with the card's read too.
@@ -328,7 +343,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         const firedTopics = pendingTopics
         pendingTopics = new Set<string>()
         void refresh('sse', firedTopics)
-      }, 450)
+      }, PULSE_NOTICE_DELAY_MS)
     })
     const unsubReconnect = subscribeObserverReconnect(() => {
       void refresh('sse')
@@ -339,6 +354,36 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       if (timer) clearTimeout(timer)
     }
   }, [refresh])
+
+  // The Keeper rows read on their own notice, and once when the stream may have missed one.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const readKeepers = () => {
+      const startEpoch = currentSessionEpoch()
+      void loadPulseKeepersAfterChange().then(() => {
+        if (!mountedRef.current || currentSessionEpoch() !== startEpoch) return
+        setObservedAtSec(Math.floor(Date.now() / 1000))
+        markViewSynced()
+      })
+    }
+    const stopFollowing = followReads(PULSE_KEEPER_READS, (_due, cause) => {
+      if (cause === 'maybe_behind') {
+        readKeepers()
+        return
+      }
+      // A name this build does not have marks no cached answer.
+      resourceCache.invalidateKey(PULSE_CACHE_KEYS.keepers)
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        readKeepers()
+      }, PULSE_NOTICE_DELAY_MS)
+    })
+    return () => {
+      stopFollowing()
+      if (timer) clearTimeout(timer)
+    }
+  }, [])
 
   const nowSec = observedAtSec
 

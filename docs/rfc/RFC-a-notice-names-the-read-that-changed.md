@@ -190,11 +190,13 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 - Pulse 는 자기 이름 하나만 맞아도 묶음 전체를 다시 부른다(`dashboard/src/workspaces/pulse/index.ts:316-337`). 12초 TTL 이 지난 항목은 그때 다시 읽는다(`pulse-data.ts:1534-1538`).
 - 어긋남: 승인 모드, memory 건강, 대기열, 대기 목록 변경은 행을 바꾸지 않는다. TTL 이 지난 뒤에는 Board·memory 알림도 이 읽기를 부른다.
   - 행 JSON 에는 이 넷에서 오는 칸이 없다(`lib/keeper/keeper_tool_surface_ops.ml:641-666`, `meta` 는 `:231-245`). context 칸은 turn 기록에서 온다(`lib/keeper/keeper_context_observation_projection.ml:169`, `:314`).
-  - ⑤ 가 고르는 다른 칸(예: `candleBalanceMilli`)의 원천은 모두 따라가지 않았다 **(추정)**.
-- candle 알림은 어긋남이 아니다. ⑤ 는 `candleBalanceMilli` 를 고른다(`pulse-data.ts:386`, `:397`, `:408`). 잔액은 원장이 늘 때와 읽는 시각에 감쇠할 때 바뀐다(`lib/candle_runtime/candle_observe.mli:1-4`, `:34-38`). 원장 추가는 dataset `candle_ledger` 만 내고 typed 알림은 없다(`server_dashboard_observation_broadcast.ml:74`). 다만 Pulse 는 이 칸을 매핑만 하고 그리지 않는다(`pulse-data.ts:582`, `:620`, `:657`, 행 타입 `dashboard/src/workspaces/pulse/types.ts:81`).
+  - ⑤ 가 고르는 다른 칸의 원천은 L3 에서 따라갔다(§3.5). 알림 없이 시각으로 바뀌는 칸은 아래 「시각 칸」에 적는다.
+- candle 알림은 어긋남이 아니다. ⑤ 는 `candleBalanceMilli` 를 고른다(`pulse-data.ts:386`, `:397`, `:408`). 잔액은 원장이 늘 때와 읽는 시각에 감쇠할 때 바뀐다(`lib/candle_runtime/candle_observe.mli:1-4`, `:34-38`). 원장 추가는 dataset `candle_ledger` 를 내고, 건드린 Keeper 마다 `keeper_row_changed` 도 낸다(모든 Keeper 면 `keeper_roster_changed`, `lib/server/server_candle_broadcast.ml:1-9`). 다만 Pulse 는 이 칸을 매핑만 하고 그리지 않는다(`pulse-data.ts:582`, `:620`, `:657`, 행 타입 `dashboard/src/workspaces/pulse/types.ts:81`).
 - 시각 칸:
   - 경로 휴식 `runtimePathRest` 는 시각으로 바뀐다(`lib/keeper/keeper_tool_surface_ops.ml:337-340`). 서버가 다음 해제 시각에 깨어나 바뀐 Keeper 마다 `keeper_row_changed` 를 낸다(`server_provider_rest_broadcast.ml:177-182`). 때맞춘 알림이다.
-  - `candleBalanceMilli` 는 감쇠로 바뀐다. 그리지 않으므로 L1 에서 질의에서 뺀다.
+  - `candleBalanceMilli` 는 감쇠로 바뀐다. 그리지 않으므로 질의에서 뺀다. L1b 가 L3 으로 미뤘다(§3.3, §3.5).
+  - 다음 행동 `next_action` 은 시각으로 바뀐다. 행은 diagnostic 의 `next_action_path` 를 옮긴다(`lib/keeper/keeper_tool_surface_ops.ml:630-633`). 한 번도 돌지 않은 Keeper 는 만든 지 120초 안이면 `startup`, 그 뒤면 `never_started` 다(`lib/keeper/keeper_status_runtime.ml:11`, `:230-243`). 행은 이 마감 시각을 버리는 `keeper_diagnostic_json` 을 쓴다(`keeper_tool_surface_ops.ml:412`). 그래서 이 바뀜에는 알림이 없다. Pulse 는 이 칸을 `keeper_failure` 항목의 오류 상세에서만 보여 준다(`dashboard/src/workspaces/pulse/index.ts:144`, `:862-868`).
+  - 최근 turn 칸 `recent_turns` 는 서버가 읽을 때 24시간으로 자른다. 스파크라인은 화면 시각으로 다시 자른다(`dashboard/src/workspaces/pulse/pulse-model.ts:465-`). Shell 점수표가 없을 때 쓰는 KPI 대체값은 자르지 않고 더한다(`pulse-model.ts:271-282`).
 
 **Pulse 의 다른 자원**
 
@@ -393,7 +395,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
      - planning 이 따르는 dataset `goals` 는 서버가 내지 않는다(`Workspace_dataset_event.announce` 를 부르는 곳에 없다). 목표가 확인 대기로 들고 나는 쓰기는 `telemetry`(W) 로만 온다(`server_dashboard_observation_broadcast.ml:42`, 훅 `server_dashboard_http.ml:651-655`). `telemetry` 는 turn 마다 나가므로(`:18-20`) planning 은 이것을 따르지 않는다. 옛 표도 목표 쓰기에 planning 을 다시 읽지 않았다. 옛 표의 `goal_projection_changed` 키(`shell-state.ts:1796`)는 다리가 버리는 이름이라 한 번도 맞지 않았다(§2.3 의 2). L2 가 이 빈자리를 메운다(§3.4).
      - `maybe_behind` 에서는 지금처럼 다섯을 모두 읽는다. 구성원 workspace 를 볼 수 있는 세션에서만 읽는다.
    - ① 은 `lane_addons` 를 따르지 않는다. 관찰 커밋은 ① 을 바꾸지 못한다(§2.2). 선언 변경은 넷째 빈자리라 L6 이 다룬다(§3.8).
-   - ⑤ 는 틈 listener 만 걷는다. 자원마다 판단을 나누는 일과, 그리지 않는 `candleBalanceMilli` 를 빼는 일은 L3 으로 미룬다. ⑤ 가 따르는 `keeper_composite` 를 L3 이 `keeper_row` 로 바꾸고 좁힌다(§3.5). 지금 판단을 적으면 L3 이 다시 적는다.
+   - ⑤ 는 틈 listener 만 걷는다. 자원마다 판단을 나누는 일과, 그리지 않는 `candleBalanceMilli` 를 빼는 일은 L3 으로 미룬다. L3 이 `keeper_composite` 를 `keeper_row` 로 바꾸고 좁힌 뒤 ⑤ 를 그 이름에 붙인다(§3.5). 그 전까지 ⑤ 는 이 이름을 따르지 않는다. 지금 판단을 적으면 L3 이 다시 적는다.
 
 확인:
 
@@ -491,7 +493,7 @@ TUI:
 
 ### 3.5 L3 — Keeper 행 알림을 좁힌다
 
-이 층을 이 RFC 에 둘지는 §9-7 이다. 떼어도 다른 층은 선다.
+§9-7 의 답대로 이 층을 이 RFC 에 둔다.
 
 지금 `keeper_composite` 는 TUI 에서 「Keeper 행」으로 읽힌다. Keeper scope 면 그 행을, Workspace scope 면 목록 전체를 다시 읽는다(`update_sse.ml:850-855`). 대시보드에는 이 이름을 따르는 읽기가 없다(`rg`, 시험·생성 파일 제외). 그런데 서버는 행을 바꾸지 않는 입력에도 이 이름을 낸다(`server_dashboard_observation_broadcast.ml:28-32`, `:58-60`).
 
@@ -504,20 +506,35 @@ TUI:
   - `keeper_turn_succeeded`(`lib/keeper/keeper_turn_broadcast.ml:2`, `:38`)
   - `keeper_turn_complete`(`lib/keeper/keeper_hooks_agent_core.ml:29`, `:65`)
   - turn 이 시작할 때와 끝날 때 Owner 가 `turn_in_flight` 를 바꾸고 `keeper_turn_changed` 를 낸다(`lib/keeper/keeper_owner.ml:658-665`, 시작 `:2151`, `:2257`, 끝 `:3592`). 이 사건은 `Turn` 입력이 되어 `keeper_row` 를 낸다(`server_observation_input.ml:182`). 그래서 날 사건 둘을 `Turn` 으로 푸는 갈래는 더하지 않는다.
-  - 남은 확인은 순서 하나다. ⑤ 가 고르는 turn 칸이 turn 끝의 알림 전에 쓰이는지 PR 에서 본다. 확인되면 대시보드는 L3 에서 이 날 사건 둘을 끊는다.
-- provider standing: 행의 경로 휴식은 해제 시각의 알림이 덮는다(`server_provider_rest_broadcast.ml:177-182`). blocker 요약은 provider 가 말한 보류 시각을 옮긴다(`lib/keeper/keeper_status_bridge_blocker.ml:123-130`). 이 시각이 standing 변경 때 바뀌는지는 따라가지 않았다. 그래서 ⑤ 는 dataset `provider_standing` 을 계속 따른다.
+  - 순서도 맞다. ⑤ 가 고르는 turn 칸은 turn 끝의 알림보다 먼저 쓰인다. 박자 turn 은 칸을 적은 뒤 `keeper_row_changed` 를 낸다(`lib/keeper/keeper_heartbeat_loop_cycle.ml:139-148`). Direct lane 은 turn 안에서 칸을 적는다(`lib/keeper/keeper_unified_turn_success.ml:692-697`). Owner 는 그 뒤에 turn 끝을 알린다(`lib/keeper/keeper_owner.ml:3708`, 알림 `:670-677`). 그래서 대시보드는 이 날 사건 둘을 따르지 않는다.
+- provider standing: 행은 standing 을 읽지 않는다. ⑤ 는 dataset `provider_standing` 을 따르지 않는다.
+  - 행의 경로 휴식은 rest 감시가 덮는다. 감시는 보여 줄 쉼이 바뀐 Keeper 마다 `keeper_row_changed` 를 낸다(`server_provider_rest_broadcast.ml:181`). standing 문서가 바뀐 때는 dataset 을 따로 낸다(`:188-190`).
+  - blocker 요약의 보류 시각은 마지막 영수증의 walk 근거에 적힌 값이다(`lib/keeper/keeper_status_bridge_blocker.ml:123-130`, 글 `lib/runtime/runtime_candidate_standing.ml:110-115`). 영수증을 쓰면 행 알림이 나간다(`lib/keeper/keeper_execution_receipt.ml:568-569`).
+- candle: 원장 쓰기도 건드린 Keeper 의 `keeper_row_changed` 를 낸다(`lib/server/server_candle_broadcast.ml:5-8`). Keepers 작업 공간의 질의가 행에서 잔액을 고른다(`dashboard/src/workspaces/keepers/keepers-api.ts:464`, `:498`, `:532`). ⑤ 는 잔액을 그리지 않으므로 질의에서 뺀다. 그래도 원장 쓰기 뒤 ⑤ 의 요청은 남고 304 로 끝난다(§7).
 - REST composite 캐시: 서버는 알림을 낼 때 `keeper_composite` 이면 그 Keeper(또는 전체)의 composite 캐시를 비운다(`server_dashboard_observation_broadcast.ml:100-111`). composite 는 대기열 깊이를 담는다(`lib/keeper/keeper_composite_observer.ml:211-218`). 그래서 이 비우기는 `keeper_row` 와 `keeper_queue`(K) 둘에서 한다. `keeper_row` 하나로 줄이면 대기열 변경 뒤 캐시가 TTL(5초, `lib/server/server_dashboard_http_keeper_api.ml:14`) 동안 낡는다.
 
 TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 동작은 같다.
 
-대시보드: ⑤ 는 `keeper_row`(모든 scope)와 dataset `provider_standing` 을 따른다. 대시보드에는 `keeper_composite` 를 문자열로 듣는 곳도 별칭도 없다(`rg`). 옮길 청취자가 없다.
+대시보드: ⑤ 는 `keeper_row`(모든 scope)만 따른다. 대시보드에는 `keeper_composite` 를 문자열로 듣는 곳도 별칭도 없다(`rg`). 옮길 청취자가 없다.
+
+- Pulse 는 ⑤ 를 묶음에서 떼어 `followReads(['pulse_keepers'])` 로 읽는다. 450 ms 안에 온 알림은 한 번에 읽고, 프레임을 놓쳤을 수 있으면 한 번 읽는다.
+- 다른 원천의 알림과 다시 연결은 ⑤ 를 뺀 나머지만 읽는다. 탭을 열 때와 새로 고침 버튼은 전부 읽는다.
+- 캐시는 ⑤ 를 알림 이름으로 적어 둔다. 닫혀 있던 Pulse 도 다시 열 때 그사이 온 알림 뒤의 행을 읽는다.
+- ⑤ 를 읽다 실패하면, 다음 Pulse 알림 때 다른 원천과 함께 다시 읽는다. L3 전에는 아무 알림 뒤의 읽기가 실패를 풀었다. 이 길이 없으면 조용한 작업 공간에서 실패한 행이 다음 행 알림까지 남는다.
+
+L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤ 를 아무 Pulse 알림 뒤에 다시 읽었고, 그때 이것도 맞춰졌다. 이제는 다음 행 알림까지 남는다.
+
+- `next_action` 의 120초 바뀜(§2.2 ⑤). Pulse 는 `keeper_failure` 항목의 오류 상세에서만 보여 준다.
+- Shell 점수표가 없을 때의 KPI 대체값. 24시간이 지난 칸을 다음 행 알림까지 더한다.
+- 원격 lane 의 standing. probe 와 명령 전달이 standing 을 바꾸고(`lib/keeper/keeper_sandbox_remote.ml:936-947`, `:970-976`, `:1013-1015`), 행의 blocker 요약이 그 값을 읽는다(`lib/keeper/keeper_tool_surface_ops.ml:549`, `lib/keeper/keeper_status_bridge.ml:125-140`). 바꾸는 쪽은 알리지 않는다. turn 안이면 turn 끝의 행 알림이 덮는다. turn 밖의 probe(예: GitHub 로그인 lane 의 사전 확인, `lib/keeper/keeper_github_login_lane.ml:170`)는 덮이지 않는다.
+- 선언만 있는 Keeper. ⑤ 는 선언만 있는 행도 읽는다(`KeeperRosterDeclared`). 선언을 쓰면 dataset `patchbay` 만 나간다(`lib/workspace_dataset_event.ml:345-346`). ⑤ 가 이 dataset 을 따르지 않는 까닭은 patchbay 효과(`lib/patchbay_runtime.ml:431-432`)와 그룹 검사 실행(`lib/server/server_bootstrap_maintenance.ml:495-496`)도 같은 dataset 을 내기 때문이다. 대본 s1 의 `cable_line_in` 에서 행은 바뀌지 않는다. 따르면 L3 이 지운 304 가 돌아온다.
 
 확인:
 
-- 먼저 실패하는 시험(OCaml fixture): 입력 `Keeper Asks` 의 알림 목록에 행 알림이 없다. 지금은 `keeper_composite` 가 있어 실패한다.
-- OCaml 시험: 입력 `Keeper Event_queue` 의 알림 뒤 그 Keeper 의 composite 캐시가 비었다.
-- 대시보드 시험: 알림 `keeper_asks`(K) 를 넣으면 Pulse Keepers 요청이 0번이다.
-- TUI 시험: 같은 알림 뒤 roster 요청이 0번이다. TUI 검사는 보낸 요청만 본다(`docs/constitution.xml:343`).
+- OCaml 대본 시험: 각 단계의 알림이 입력에서 다시 계산한 알림과 같다. 물음·승인·대기열·Gate 입력만 있는 열한 단계에는 행 알림이 없다(`test/test_observer_notice_script.ml`).
+- OCaml 시험: 입력 `Keeper Event_queue` 의 알림이 나가기 전에 그 Keeper 의 composite 캐시가 비었다.
+- 대시보드 하네스: S0 에서 ⑤ 요청이 0번이다. S1·S2 에서 ⑤ 는 행을 바꾸는 여섯 단계에서만 읽는다. 놓친 갱신은 0, 끊김마다 한 번이다.
+- TUI 시험: 물음·승인·대기열 알림 뒤 요청이 0번이다(L2 의 `test_gate_notices_read_by_name`). TUI 검사는 보낸 요청만 본다(`docs/constitution.xml:343`).
 
 ### 3.6 L4 — 디스크는 자기 필드로 읽는다
 
@@ -1125,7 +1142,9 @@ CI 에 거는 것과 PR 본문에만 적는 것을 나눈다.
   - A 뒤에는 알림 하나가 변경 하나라서 늦춤과 TTL 이 필요 없을 수 있다. 헌장은 「없어도 되는 타임아웃은 제거한다」고 한다(`docs/constitution.xml:394-401`). 옮기기 전에 지울 수 있는지부터 본다.
 - **서버 Keeper 목록 캐시.** 변경이 이 캐시를 늘 비우지 않아서 Pulse 가 `fresh: true` 로 읽는다(`pulse-data.ts:676-678`). 알림과 캐시가 어긋나는 다른 문제다. 이 RFC 는 `fresh: true` 를 그대로 둔다.
 - **Shell 을 다시 만드는 횟수.** L5 는 알림만 사실대로 만든다.
-- **시각 칸의 다른 꼴.** Pulse 의 비용 창·24시간 지표·candle 요약은 지금 동작(TTL 이 지난 뒤 다음 알림 때 읽기)을 남긴다(§3.3). Shell 의 24시간 칸은 L5 의 비교에서 「다르다」로 남는다(§3.7). 둘을 때맞춘 알림이나 화면 셈으로 옮기는 일은 다음 일이다. `waitingSec` 만 §9-6 에서 묻는다.
+- **시각 칸의 다른 꼴.** Pulse 의 비용 창·24시간 지표·candle 요약은 지금 동작(TTL 이 지난 뒤 다음 알림 때 읽기)을 남긴다(§3.3). ⑤ 의 `next_action` 과 KPI 대체값은 다음 행 알림까지 남는다(§3.5). Shell 의 24시간 칸은 L5 의 비교에서 「다르다」로 남는다(§3.7). 둘을 때맞춘 알림이나 화면 셈으로 옮기는 일은 다음 일이다. `waitingSec` 만 §9-6 에서 묻는다.
+- **행을 바꾸고 알리지 않는 쪽.** 원격 lane 의 standing 과 선언 쓰기는 행을 바꾸지만 행 알림을 내지 않는다(§3.5). 바꾸는 쪽이 `keeper_row_changed`(선언이면 `keeper_roster_changed`)를 내게 하면 넷 중 둘이 닫힌다. standing 은 blocker 요약이 바뀔 때만, 선언은 행 목록이 바뀔 때만 내는 것이 맞는지 따로 정한다.
+- **candle 원장의 행 알림.** 원장 쓰기는 건드린 Keeper 의 `keeper_row_changed` 를 낸다(§3.5). L3 뒤 ⑤ 는 잔액을 고르지 않으므로 이 알림 뒤 ⑤ 의 요청은 304 로 끝난다. 잔액을 읽는 쪽이 dataset `candle_ledger` 를 따르게 하고 이 행 알림을 걷는 일은 다음 일이다.
 - **Keeper 합성 관찰의 wake 표시.** 이 관찰도 `fiber_wakeup` 을 보여 준다(`lib/keeper/keeper_composite_observer.ml:368`, `:531`). §4.6 과 같은 빈칸이 있지만 다섯 읽기 밖이다.
 - **알림 뒤 읽기의 요청 합치기.** 알림 뒤 읽기가 알림 전 요청의 답을 받는 일(§4.9). transport 의 열쇠를 바꾸는 일이라 이 RFC 의 층과 따로 한다.
 - **Pulse Keepers 를 한 행만 다시 읽기.** 알림이 Keeper scope 를 가지므로 할 수 있다(TUI RFC 의 꼴). 이 RFC 는 목록 전체를 다시 읽는다.

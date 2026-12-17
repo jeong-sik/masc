@@ -10,13 +10,13 @@ let observations = function
   | Input.Chat_operation { keeper = keeper_name; operation_id } ->
       [observation (`Operation { keeper_name; operation_id }) `Chat_operation]
   | Keeper { keeper = name; change = Phase _ } ->
-      keeper name [`Keeper_composite; `Keeper_sandbox; `Keeper_runtime_trace]
+      keeper name [`Keeper_row; `Keeper_sandbox; `Keeper_runtime_trace]
       @ workspace [`Ide_presence]
   | Keeper { keeper = name; change = Composite | Row } ->
-      keeper name [`Keeper_composite; `Keeper_sandbox; `Keeper_runtime_trace]
+      keeper name [`Keeper_row; `Keeper_sandbox; `Keeper_runtime_trace]
       @ workspace [`Ide_presence]
   | Keeper { keeper = name; change = Turn } ->
-      keeper name [`Keeper_turns; `Keeper_composite; `Keeper_runtime_trace]
+      keeper name [`Keeper_turns; `Keeper_row; `Keeper_runtime_trace]
       @ workspace [`Telemetry]
   | Keeper { change = Turn_preview; _ } -> []
   | Keeper { keeper = name; change = Native_tasks | Child_content } ->
@@ -25,22 +25,21 @@ let observations = function
       keeper name [`Keeper_memory_health]
   | Keeper { keeper = name; change = Async_requests } ->
       keeper name [`Async_requests]
-  | Keeper { keeper = name; change = Asks } -> keeper name [`Keeper_composite; `Keeper_asks]
-  | Keeper { keeper = name; change = Tool_approval_waits } ->
-      keeper name [`Keeper_composite; `Tool_approval_waits]
-  | Keeper { keeper = name; change = Tool_approval_mode } ->
-      keeper name [`Keeper_composite; `Tool_approval_mode]
+  (* The Keeper row reads none of these (Keeper_tool_surface_ops.keeper_row_json),
+     so each names only its own read. *)
+  | Keeper { keeper = name; change = Asks } -> keeper name [`Keeper_asks]
+  | Keeper { keeper = name; change = Tool_approval_waits } -> keeper name [`Tool_approval_waits]
+  | Keeper { keeper = name; change = Tool_approval_mode } -> keeper name [`Tool_approval_mode]
   | Keeper { keeper = name; change =
       Event_queue
       | Waiting_inventory Keeper_waiting_inventory_broadcast.(Event_queue | Chat_operation) } ->
-      keeper name [`Keeper_composite; `Keeper_queue]
+      keeper name [`Keeper_queue]
   (* The Gate queue lists every Keeper's waiting approvals in one read. *)
-  | Keeper { keeper = name; change =
+  | Keeper { keeper = _; change =
       Waiting_inventory Keeper_waiting_inventory_broadcast.(Approval_count | Approval_detail) } ->
-      keeper name [`Keeper_composite]
-      @ workspace [`Gate_queue]
+      workspace [`Gate_queue]
   | Keeper { change = Chat; _ } -> []
-  | Every_keeper_row -> workspace [`Keeper_composite; `Ide_presence]
+  | Every_keeper_row -> workspace [`Keeper_row; `Ide_presence]
   | Gate Approvals -> workspace [`Gate_queue; `Gate_tool_events]
   | Gate Rules -> workspace [`Gate_policy; `Gate_tool_events]
   (* A lane's mode decides which queued rows wait for a person
@@ -71,9 +70,8 @@ let observations = function
   | Keeper_tool_call { keeper = name } ->
       keeper name [`Keeper_runtime_trace]
       @ workspace [`Tool_metrics; `Gate_tool_events; `Ide_events; `Activity; `Telemetry]
-  | Keeper_approval_audit { keeper = name; event = _ } ->
-      keeper name [`Keeper_composite]
-      @ workspace [`Gate_queue; `Gate_tool_events; `Telemetry]
+  | Keeper_approval_audit { keeper = _; event = _ } ->
+      workspace [`Gate_queue; `Gate_tool_events; `Telemetry]
   | Dataset (Keeper_metrics { keeper = name }) ->
       keeper name [`Keeper_turns]
       @ workspace [`Model_metrics; `Telemetry]
@@ -115,14 +113,17 @@ let install ~state ~sw ~mono_clock =
             Dashboard_snapshot.invalidate_public_activity_events ~base_path;
           (match payload.scope with
            | `Keeper name ->
-               if payload.topic = `Keeper_composite then
+               (* The composite holds the Keeper's queue depth
+                  (Keeper_composite_observer.run_state), which no row notice
+                  follows. *)
+               if payload.topic = `Keeper_row || payload.topic = `Keeper_queue then
                  Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache
                    ~base_path ~name;
                if payload.topic = `Keeper_runtime_trace then
                  Server_dashboard_http_keeper_api_types.invalidate_keeper_runtime_traces
                    ~base_path ~name
            | `Workspace ->
-               if payload.topic = `Keeper_composite then
+               if payload.topic = `Keeper_row then
                  Server_dashboard_http_keeper_api_types.invalidate_workspace_keeper_composites ~base_path
            | `Operation _ | `Artifact _ -> ());
           if is_current () then

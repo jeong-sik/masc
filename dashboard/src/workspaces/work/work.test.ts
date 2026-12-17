@@ -1999,7 +1999,6 @@ describe('workspaces/work', () => {
 
       // What the server sends for one approval audit input
       // (server_dashboard_observation_broadcast.ml, Keeper_approval_audit).
-      notice('keeper_composite', ['keeper', 'reviewer'])
       notice('gate_queue', ['workspace'])
       notice('gate_tool_events', ['workspace'])
       notice('telemetry', ['workspace'])

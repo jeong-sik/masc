@@ -897,7 +897,7 @@ let apply_observation_changed ~now (m : Model.t)
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
-  | `Keeper_composite | `Keeper_runtime_trace ->
+  | `Keeper_row | `Keeper_runtime_trace ->
       (match payload.scope with
        | `Keeper keeper -> keeper_row_changed ~now ~keeper ~may_end_turn:false m
        | `Workspace | `Operation _ | `Artifact _ ->

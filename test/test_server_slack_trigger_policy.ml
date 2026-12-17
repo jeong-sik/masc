@@ -271,7 +271,7 @@ let test_startup_error_is_operator_visible () =
              Yojson.Safe.Util.(status |> member "error" |> to_string))))
 ;;
 
-let slack_message ?(user_name = Some "operator") ?(conversation = None) ~ts () =
+let slack_message ?(user_name = Some "operator") ?(conversation = None) ?(files = []) ~ts () =
   Slack_gateway_state.Message_create
     { channel_id = "C123"
     ; thread_ts = None
@@ -283,7 +283,7 @@ let slack_message ?(user_name = Some "operator") ?(conversation = None) ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation; team_id = None; sender_team_id = None; context_entities = []
+    ; files; conversation; team_id = None; sender_team_id = None; context_entities = []
     }
 ;;
 
@@ -1625,6 +1625,45 @@ let check_activity_team ~base_path ~keeper ~team_id =
           check bool "no DM or channel address in activity" true
             (member "channel_id" row = `Null && member "label" row = `Null)
       | _ -> fail "expected a single Slack receipt"
+
+(* The Keeper reads a "[file]" line per file. The timeline shows the files
+   themselves, so both lanes also record what was written without those lines. *)
+let test_both_lanes_record_the_files_of_a_message () =
+  with_bound_slack @@ fun env sw base ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let clock = Eio.Stdenv.clock env in
+  let message ts =
+    slack_message ~ts
+      ~files:
+        [ { Gw.if_id = "F_PDF"; if_name = Some "guide.pdf"
+          ; if_mimetype = Some "application/pdf"; if_size = Some 40
+          ; if_permalink = None; if_access = Some Gw.Visible
+          ; if_url_private = None; if_url_private_download = None } ]
+      ()
+  in
+  let dispatch, _ = recording_dispatch () in
+  expect_ingress
+    (G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ~deliver:(fun () -> ())
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base
+       (message "1710000020.000001"));
+  expect_ingress
+    (G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:"T123" ingress
+       ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
+       ~clock ~base_dir:base (message "1710000020.000002"));
+  let recorded =
+    Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+    |> List.map (fun (Keeper_external_attention.Recorded item) ->
+         ( Keeper_external_attention.activity_text item
+         , Option.map
+             (List.map (fun (file : Keeper_external_attention.attachment) ->
+                file.name, file.bytes))
+             item.Keeper_external_attention.attachments ))
+  in
+  let written = "wake the keeper", Some [ Some "guide.pdf", Some 40 ] in
+  check
+    (list (pair string (option (list (pair (option string) (option int))))))
+    "a mention and an ambient message keep the text and the file apart"
+    [ written; written ] recorded
 
 let test_ambient_workspace_does_not_rewrite_attention () =
   with_bound_slack @@ fun env sw base ->
@@ -2989,6 +3028,8 @@ let () =
             test_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "ambient receipt uses the event workspace without changing the route" `Quick
             test_ambient_workspace_does_not_rewrite_attention
+        ; test_case "both lanes record a message's files" `Quick
+            test_both_lanes_record_the_files_of_a_message
         ; test_case "a DM reaches the workspace's Keeper" `Quick
             test_a_direct_message_reaches_the_workspace_keeper
         ; test_case "another workspace's DM row does not answer" `Quick

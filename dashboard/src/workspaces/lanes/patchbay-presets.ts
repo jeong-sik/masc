@@ -173,6 +173,15 @@ const CONCEPT_PAGE_WORKSHOP_PRESET: PatchbayPresetMetadata = {
   summary: '게시판 요청을 접수 책상이 받아 페이지의 Goal과 설계 Task를 만듭니다. 설계와 그림 책상은 그룹이 정한 검사를 통과한 뒤 제출하고, 승인되면 다음 책상이 깨어납니다. 멈춘 검사와 줄지 않는 반려는 책임 책상이 사람에게 묻습니다. 사람이 Goal을 확인하면 게시 책상이 Cloudflare에 내보냅니다.',
 }
 
+const OP_ED_DESK_PRESET: PatchbayPresetMetadata = {
+  id: 'op-ed-desk',
+  code: '15',
+  category: 'pipeline',
+  shortLabel: '기고문 편집국',
+  name: '기고문 · 제안·초고·사실 확인·편집·게재',
+  summary: '게시판에 올라온 기고 제안을 편집 책상이 받아 Goal과 초고 Task를 만듭니다. 필자 책상은 사실 확인 검사를 통과한 뒤 초고를 제출하고, 편집 판정이 승인하면 편집 책상이 사람 확인을 요청합니다. 멈춘 검사와 줄지 않는 반려도 편집 책상이 사람에게 묻습니다. 사람이 Goal을 확인하면 게재 책상이 GitHub의 블로그 저장소에 올립니다.',
+}
+
 export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   STARTER_HANDOFF_PRESET,
   SOLO_WORKBENCH_PRESET,
@@ -188,6 +197,7 @@ export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   RADIO_STUDIO_PRESET,
   TABLE_TOP_GAME_PRESET,
   CONCEPT_PAGE_WORKSHOP_PRESET,
+  OP_ED_DESK_PRESET,
 ]
 
 /** Resolve display metadata against the server's authoritative patch document. */

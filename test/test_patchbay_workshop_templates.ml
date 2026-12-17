@@ -75,18 +75,18 @@ let posted ~board ~post_id =
       actor = Some "requester";
     }
 
-let created ~actor task_id =
+let created ~goal ~actor task_id =
   P.Task_moved
     {
       event_id = "created-" ^ task_id;
       task_id;
       move = P.Created;
-      goals = P.Goals_linked [ "concept-page-refrigerator" ];
+      goals = P.Goals_linked [ goal ];
       revision_digest = "created:" ^ task_id;
       actor = Some actor;
     }
 
-let judged ?flaw_progress ~producer ~task_id ~verification_id verdict =
+let judged ?flaw_progress ~goal ~producer ~task_id ~verification_id verdict =
   P.Verdict_given
     {
       event_id = "verdict-" ^ verification_id;
@@ -94,12 +94,12 @@ let judged ?flaw_progress ~producer ~task_id ~verification_id verdict =
       verification_id;
       verdict;
       flaw_progress;
-      goals = P.Goals_linked [ "concept-page-refrigerator" ];
+      goals = P.Goals_linked [ goal ];
       producer = Some producer;
       actor = Some "verifier-run";
     }
 
-let checked ~group ~check ~keeper ~task_id ~run_id ending =
+let checked ~goal ~group ~check ~keeper ~task_id ~run_id ending =
   P.Check_finished
     {
       finish =
@@ -112,14 +112,14 @@ let checked ~group ~check ~keeper ~task_id ~run_id ending =
           ending;
           revision_digest = "digest-" ^ run_id;
         };
-      goals = P.Goals_linked [ "concept-page-refrigerator" ];
+      goals = P.Goals_linked [ goal ];
     }
 
-let goal_moved phase =
+let goal_moved ~goal phase =
   P.Goal_recorded
     {
       event_id = "goal-" ^ S.goal_phase_to_string phase;
-      goal_id = "concept-page-refrigerator";
+      goal_id = goal;
       move = P.Phase_moved phase;
       revision_digest = "goal:" ^ S.goal_phase_to_string phase;
       actor = None;
@@ -127,6 +127,31 @@ let goal_moved phase =
 
 let failed step rest : Keeper_check_ending.failed_steps =
   Failure_progress_laws.Items (step, rest)
+
+(* Each desk a template carries: the connections its seat asks for, and each
+   check it defines with whether the box and the harness are left to the
+   operator, and the steps the check may report. *)
+let desks id =
+  let groups =
+    match
+      List.find_opt
+        (fun (t : Masc.Patchbay_templates.template) -> String.equal t.patch.id id)
+        (Masc.Patchbay_templates.shipped ()).templates
+    with
+    | Some t -> t.groups
+    | None -> Alcotest.failf "%s is not shipped" id
+  in
+  List.map
+    (fun (g : Keeper_group_config.t) ->
+      ( FC.slug_to_string g.id,
+        g.required_identities,
+        List.map
+          (fun (c : Keeper_group_check.t) ->
+            ( FC.slug_to_string c.name,
+              Option.is_none c.runner && Option.is_none c.harness_sha256,
+              c.steps ))
+          g.checks ))
+    groups
 
 (* concept-page-workshop: a request on the Board becomes one page. *)
 
@@ -146,6 +171,9 @@ let workshop_rosters =
    an approval hands the page on. *)
 let test_workshop_walk () =
   let doc = template workshop in
+  let goal = "concept-page-refrigerator" in
+  let created = created ~goal and judged = judged ~goal and goal_moved = goal_moved ~goal in
+  let checked = checked ~goal in
   let design = checked ~group:"concept-design" ~check:"design" ~keeper:"designer" ~task_id:"design-1" in
   let figure = checked ~group:"concept-figure" ~check:"page" ~keeper:"illustrator" ~task_id:"figure-1" in
   let render = failed "render" [] in
@@ -224,6 +252,8 @@ let test_workshop_walk () =
    checks. *)
 let test_workshop_ignores_what_is_not_its_own () =
   let doc = template workshop in
+  let goal = "concept-page-refrigerator" in
+  let created = created ~goal and judged = judged ~goal and checked = checked ~goal in
   let woke event = wakes doc ~rosters:workshop_rosters event in
   let none label event =
     Alcotest.(check (list (pair string string))) label [] (woke event)
@@ -250,26 +280,6 @@ let test_workshop_ignores_what_is_not_its_own () =
    working desks carry their checks without a box or a harness: the operator
    fills those in. *)
 let test_workshop_desks_carry_their_seat_and_checks () =
-  let groups =
-    match
-      List.find_opt
-        (fun (t : Masc.Patchbay_templates.template) ->
-          String.equal t.patch.id workshop)
-        (Masc.Patchbay_templates.shipped ()).templates
-    with
-    | Some t -> t.groups
-    | None -> Alcotest.failf "%s is not shipped" workshop
-  in
-  let describe (g : Keeper_group_config.t) =
-    ( FC.slug_to_string g.id,
-      g.required_identities,
-      List.map
-        (fun (c : Keeper_group_check.t) ->
-          ( FC.slug_to_string c.name,
-            Option.is_none c.runner && Option.is_none c.harness_sha256,
-            c.steps ))
-        g.checks )
-  in
   Alcotest.(check (list (triple string (list string) (list (triple string bool (list string))))))
     "desks"
     [
@@ -281,7 +291,113 @@ let test_workshop_desks_carry_their_seat_and_checks () =
       ("concept-lead", [], []);
       ("concept-publish", [ "cloudflare" ], []);
     ]
-    (List.map describe groups)
+    (desks workshop)
+
+(* op-ed-desk: the second template runs on the same words and no engine
+   change (RFC success bar 2). A pitch on the Board becomes one op-ed. *)
+
+let op_ed = "op-ed-desk"
+
+let op_ed_rosters =
+  [
+    roster "op-ed-editors" "editor";
+    roster "op-ed-writers" "writer";
+    roster "op-ed-publishers" "publisher";
+  ]
+
+let test_op_ed_walk () =
+  let doc = template op_ed in
+  let goal = "op-ed-four-day-week" in
+  let created = created ~goal and judged = judged ~goal and goal_moved = goal_moved ~goal in
+  let facts = checked ~goal ~group:"op-ed-writers" ~check:"facts" ~keeper:"writer" ~task_id:"draft-1" in
+  let quotes = failed "quotes" [] in
+  let editor cable = [ ("editor", cable) ] in
+  walk doc ~rosters:op_ed_rosters
+    [
+      ( "a pitch on the Board wakes the editors",
+        posted ~board:"op-ed-pitches" ~post_id:"p-1",
+        editor "pitch-to-editors" );
+      ( "the editor's draft Task wakes a writer",
+        created ~actor:"editor" "draft-1",
+        [ ("writer", "assignment-to-writers") ] );
+      ( "the writer's own Task wakes no desk",
+        created ~actor:"writer" "notes-1",
+        [] );
+      ( "a draft that fails the fact check at two steps",
+        facts ~run_id:"run-1"
+          (Judged (Failed { steps = failed "citations" [ "quotes" ]; progress = First })),
+        [] );
+      ( "then at one",
+        facts ~run_id:"run-2" (Judged (Failed { steps = quotes; progress = Shrunk })),
+        [] );
+      ( "and at the same one again",
+        facts ~run_id:"run-3"
+          (Judged (Stopped (Not_shrinking { previous = quotes; current = quotes }))),
+        editor "facts-stopped-to-editors" );
+      ( "a fact check that prints no verdict",
+        facts ~run_id:"run-4" (Not_judged "the last line is not JSON"),
+        editor "facts-invalid-to-editors" );
+      ( "a fact check that runs past its limit",
+        facts ~run_id:"run-5" (Timed_out { limit_sec = 300 }),
+        editor "facts-invalid-to-editors" );
+      ("the draft passes", facts ~run_id:"run-6" (Judged Passed), []);
+      ( "the editorial review rejects it with flaws",
+        judged ~flaw_progress:S.Flaw_progress.First ~producer:"writer" ~task_id:"draft-1"
+          ~verification_id:"vrf-1" S.Verdict_rejected,
+        [] );
+      ( "and again with flaws that did not shrink",
+        judged ~flaw_progress:S.Flaw_progress.Not_shrinking ~producer:"writer"
+          ~task_id:"draft-1" ~verification_id:"vrf-2" S.Verdict_rejected,
+        editor "edit-stopped-to-editors" );
+      ( "the approved draft wakes the editors",
+        judged ~producer:"writer" ~task_id:"draft-1" ~verification_id:"vrf-3"
+          S.Verdict_approved,
+        editor "draft-approved-to-editors" );
+      ("the Goal waits for the person", goal_moved S.Goal_awaiting_confirmation, []);
+      ( "the person confirms the Goal and the publishers wake",
+        goal_moved S.Goal_completed,
+        [ ("publisher", "confirmed-to-publishers") ] );
+    ]
+
+(* A cable hears one jack of one source. The pitch Board rings for posts, so
+   the comments the editors and the publishers leave there wake no desk, and
+   the writers' check cables hear only the writers' own checks. The editors'
+   and the publishers' outputs carry no cable at all. *)
+let test_op_ed_ignores_what_is_not_its_own () =
+  let doc = template op_ed in
+  let goal = "op-ed-four-day-week" in
+  let created = created ~goal and judged = judged ~goal and checked = checked ~goal in
+  let none label event =
+    Alcotest.(check (list (pair string string)))
+      label [] (wakes doc ~rosters:op_ed_rosters event)
+  in
+  none "a post on the concept page Board" (posted ~board:"concept-requests" ~post_id:"p-2");
+  none "a comment on the pitch Board"
+    (P.Board_moved
+       {
+         event_id = "comment-1";
+         board = Some (slug "op-ed-pitches");
+         post_id = "p-1";
+         move = P.Comment_published { comment_id = "c-1" };
+         actor = Some "editor";
+       });
+  none "another group's fact check that stops"
+    (checked ~group:"other-desk" ~check:"facts" ~keeper:"writer" ~task_id:"draft-1"
+       ~run_id:"run-o1" (Judged (Stopped (By_check "a quote has no source"))));
+  none "a Task the publishers create" (created ~actor:"publisher" "release-1");
+  none "an approval of the editors' own Task"
+    (judged ~producer:"editor" ~task_id:"desk-1" ~verification_id:"vrf-e1"
+       S.Verdict_approved)
+
+let test_op_ed_desks_carry_their_seat_and_checks () =
+  Alcotest.(check (list (triple string (list string) (list (triple string bool (list string))))))
+    "desks"
+    [
+      ("op-ed-editors", [], []);
+      ("op-ed-publishers", [ "github" ], []);
+      ("op-ed-writers", [], [ ("facts", true, [ "citations"; "quotes"; "numbers" ]) ]);
+    ]
+    (desks op_ed)
 
 let () =
   Alcotest.run "Patchbay_workshop_templates"
@@ -294,5 +410,14 @@ let () =
             test_workshop_ignores_what_is_not_its_own;
           Alcotest.test_case "its desks carry their seat and their checks"
             `Quick test_workshop_desks_carry_their_seat_and_checks;
+        ] );
+      ( "op-ed-desk",
+        [
+          Alcotest.test_case "a pitch walks every desk and every cable rings"
+            `Quick test_op_ed_walk;
+          Alcotest.test_case "it ignores what is not its own" `Quick
+            test_op_ed_ignores_what_is_not_its_own;
+          Alcotest.test_case "its desks carry their seat and their checks"
+            `Quick test_op_ed_desks_carry_their_seat_and_checks;
         ] );
     ]

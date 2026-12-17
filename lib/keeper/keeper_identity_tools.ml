@@ -319,8 +319,13 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account =
           ~container_path:places.Provider.refresh_file
       in
       let* () =
-        Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
-          ~name:places.Provider.token_env
+        match provider.Provider.credential_source with
+        (* The operator filed this bearer and owns it. Detaching takes the
+           Keeper's tools away, not the operator's secret. *)
+        | Provider.Operator_bearer -> Ok ()
+        | Provider.Oauth_exchange | Provider.Github_cli _ | Provider.No_credential ->
+          Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
+            ~name:places.Provider.token_env
       in
       let* () =
         Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
@@ -420,6 +425,14 @@ let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provide
      | Ok (Keeper_github_login_lane.Endpoint_login endpoint) -> Ok (Endpoint endpoint)
      | Error error -> Error (Keeper_github_login_lane.credential_error_to_string error))
   | Provider.No_credential -> Ok Anonymous
+  | Provider.Operator_bearer ->
+    let name = (Provider.places provider ~account).Provider.token_env in
+    projected_env_value ~base_path:config.Workspace.base_path ~keeper_name ~name
+    |> Result.map (fun token -> Bearer token)
+    |> Result.map_error (fun problem ->
+         Printf.sprintf
+           "%s takes a token the operator files: put it in this Keeper's secrets as env %s (%s)"
+           provider.Provider.label name problem)
 ;;
 
 (* Recheck both the publication token and the credential itself. A host
@@ -446,7 +459,7 @@ let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account 
 (* A read-only observation has no authority to rotate a token. *)
 let observation_expiry ~base_path ~keeper_name ~(provider : Provider.t) ~account ~now =
   let expires_at = match provider.credential_source with
-    | Provider.Github_cli _ | Provider.No_credential -> None
+    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> None
     | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
   fun () -> Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at
 ;;
@@ -799,6 +812,7 @@ let provider_authority_sha256 (provider : Provider.t) =
     | Provider.Github_cli { hostname } ->
       `Assoc [ "type", `String "github_cli"; "hostname", `String hostname ]
     | Provider.No_credential -> `Assoc [ "type", `String "no_credential" ]
+    | Provider.Operator_bearer -> `Assoc [ "type", `String "operator_bearer" ]
   in
   let authority = `Assoc
     [ "version", `Int 1
@@ -1449,6 +1463,9 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
   (* Only a Bearer reaches here, and a no-credential provider never presents
      one; there is nothing of masc's to renew either way. *)
   | Provider.No_credential -> Ok {access_token; attachment}
+  (* The operator's bearer carries no expiry masc can read and no refresh
+     token; when it is refused, the operator replaces it. *)
+  | Provider.Operator_bearer -> Ok {access_token; attachment}
   | Provider.Oauth_exchange ->
   match stored_expires_at ~base_path ~keeper_name ~provider ~account:(account_of attachment) with
   (* No stored expiry means nothing said this token is old. Renewing on a
@@ -1603,8 +1620,9 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
     (* gh owns this credential and rewrites its own file; masc holds no refresh
        token to spend, so a 401 here is genuinely re-attach. A no-credential
        server that answers 401 wants a credential its declaration does not
-       name, which no refresh can supply either. *)
-    | Provider.Github_cli _ | Provider.No_credential -> unauthorized
+       name, which no refresh can supply either. An operator's bearer is
+       replaced by the operator, not by masc. *)
+    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> unauthorized
     | Provider.Oauth_exchange -> (
       match
         force_refresh ~attachment ~token_post:transports.token_post ~discover:transports.discover
@@ -1655,7 +1673,7 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
      | `Error reason -> Error reason
      | `Unauthorized ->
        (match provider.Provider.credential_source with
-        | Provider.Github_cli _ | Provider.No_credential ->
+        | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer ->
           Error "provider rejected the access token (401)"
         | Provider.Oauth_exchange ->
           let* refreshed =

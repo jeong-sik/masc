@@ -1082,32 +1082,27 @@ let test_a_refused_registration_names_provider_client_and_next_steps () =
     ~expected:[ "Linear"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 404"; "does not support RFC 7591" ]
 ;;
 
-(* A server that takes no credential is attached by listing its tools: no
-   discovery, no registration, no token, and no Authorization header on any
-   request. The shipped Figma desktop declaration is that case. *)
-let test_a_no_credential_server_attaches_without_a_login () =
-  with_disconnect_router
-  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+(* An MCP server that answers the handshake and lists one tool, and keeps
+   the URL and headers of every request it was sent. *)
+let fake_mcp_server () =
   let sent = ref [] in
-  let rpc_id body =
+  let rpc_field body key =
     match Yojson.Safe.from_string body with
-    | `Assoc pairs -> (match List.assoc_opt "id" pairs with Some (`Int id) -> id | _ -> 0)
-    | _ -> 0
+    | `Assoc pairs -> List.assoc_opt key pairs
+    | _ -> None
   in
-  let rpc_method body =
-    match Yojson.Safe.from_string body with
-    | `Assoc pairs ->
-      (match List.assoc_opt "method" pairs with Some (`String name) -> name | _ -> "")
-    | _ -> ""
+  let rpc_id body = match rpc_field body "id" with Some (`Int id) -> id | _ -> 0 in
+  let rpc_method body = match rpc_field body "method" with Some (`String name) -> name | _ -> "" in
+  let json body =
+    Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ]; body }
   in
-  let json body = Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ]; body } in
   let send ~deadline:_ ~url ~headers ~body =
     sent := (url, headers) :: !sent;
     match rpc_method body with
     | "initialize" ->
       json
         (Printf.sprintf
-           {|{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":%S,"capabilities":{"tools":{}},"serverInfo":{"name":"Figma","version":"1"}}}|}
+           {|{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":%S,"capabilities":{"tools":{}},"serverInfo":{"name":"Fixture","version":"1"}}}|}
            (rpc_id body) Mcp_transport_protocol.default_protocol_version)
     | "tools/list" ->
       json
@@ -1120,18 +1115,30 @@ let test_a_no_credential_server_attaches_without_a_login () =
     { Masc.Keeper_identity_tools.mcp_post = { Mcp_client.deadline_s = 60.; send }
     ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
     ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "redeemed a token")
-    ; discover = (fun ~mcp_url:_ -> Alcotest.fail "ran OAuth discovery for a server with no sign-in")
+    ; discover = (fun ~mcp_url:_ -> Alcotest.fail "ran OAuth discovery for a provider with no login")
     }
   in
-  let registration_post ~url:_ ~headers:_ ~body:_ =
-    Alcotest.fail "registered a client for a server with no sign-in"
-  in
+  transports, sent
+
+let no_registration ~url:_ ~headers:_ ~body:_ =
+  Alcotest.fail "registered a client for a provider with no login"
+
+let attach_without_login ~clock ~transports ~provider_id =
+  Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports
+    ~registration_post:no_registration ~clock ~config:(workspace_config ()) ~keeper
+    ~provider_id ~now:(fun () -> 1_000.) ()
+
+let authorizations sent = List.map (fun (_, headers) -> List.assoc_opt "Authorization" headers) !sent
+
+(* A server that takes no credential is attached by listing its tools: no
+   discovery, no registration, no token, and no Authorization header on any
+   request. The shipped Figma desktop declaration is that case. *)
+let test_a_no_credential_server_attaches_without_a_login () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  let transports, sent = fake_mcp_server () in
   let answer =
-    match
-      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports
-        ~registration_post ~clock ~config:(workspace_config ()) ~keeper
-        ~provider_id:"figmadesktop" ~now:(fun () -> 1_000.) ()
-    with
+    match attach_without_login ~clock ~transports ~provider_id:"figmadesktop" with
     | Ok answer -> answer
     | Error message -> Alcotest.failf "attach failed: %s" message
   in
@@ -1140,10 +1147,119 @@ let test_a_no_credential_server_attaches_without_a_login () =
   check bool "no login link" true (member answer "authorize_url" = None);
   check bool "the desktop server was asked" true
     (List.exists (fun (url, _) -> String.equal url "http://127.0.0.1:3845/mcp") !sent);
+  List.iter (check (option string) "authorization" None) (authorizations sent)
+
+(* A provider the operator holds a token for, declared beside the shipped
+   ones the way an operator adds one: a file in the override folder. *)
+let operator_bearer_id = "apikeyfixture"
+let operator_bearer_env = "APIKEYFIXTURE_TOKEN"
+
+let with_operator_bearer_provider f =
+  let root = Filename.temp_dir "masc-operator-bearer-" "" in
+  let overrides_dir = Filename.concat root "identity-overrides" in
+  Unix.mkdir overrides_dir 0o755;
+  let declaration =
+    Printf.sprintf
+      {|
+id = %S
+label = "API Key Fixture"
+mcp_url = "https://mcp.apikey.example/mcp"
+credential_source = "operator_bearer"
+access_token_env = %S
+expires_at_env = "APIKEYFIXTURE_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.apikeyfixture/refresh_token"
+renew_before_sec = 600
+|}
+      operator_bearer_id operator_bearer_env
+  in
+  Out_channel.with_open_bin (Filename.concat overrides_dir (operator_bearer_id ^ ".toml"))
+    (fun channel -> Out_channel.output_string channel declaration);
+  let previous = Keeper_oauth_declarations.runtime_dirs () in
+  Fun.protect
+    ~finally:(fun () ->
+      (match previous with
+       | Some dirs -> Keeper_oauth_declarations.set_runtime_dirs dirs
+       | None -> Keeper_oauth_declarations.clear_runtime_dirs ());
+      remove_tree root)
+    (fun () ->
+      Keeper_oauth_declarations.set_runtime_dirs
+        { Keeper_oauth_declarations.identity_dir = None; overrides_dir; client_setup_dir = None };
+      f ())
+
+let file_operator_token base_path =
+  match
+    Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:keeper
+      ~scope:Masc.Keeper_secret_projection.Keeper_secret ~name:operator_bearer_env
+      ~value:"the-operators-token"
+  with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "filing the operator's token failed: %s" message
+
+let operator_token_filed base_path =
+  match Masc.Keeper_secret_projection.local_env_for_keeper ~base_path ~keeper_name:keeper () with
+  | Ok (Some entries) ->
+    Array.exists (String.equal (operator_bearer_env ^ "=the-operators-token")) entries
+  | Ok None -> false
+  | Error message -> Alcotest.failf "reading the Keeper's secrets failed: %s" message
+
+(* The token the operator filed is what every request carries, and attaching
+   needs no browser. *)
+let test_an_operator_bearer_attaches_with_the_filed_token () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  file_operator_token base_path;
+  let transports, sent = fake_mcp_server () in
+  let answer =
+    match attach_without_login ~clock ~transports ~provider_id:operator_bearer_id with
+    | Ok answer -> answer
+    | Error message -> Alcotest.failf "attach failed: %s" message
+  in
+  check bool "attached at once" true (member answer "attached" = Some (`Bool true));
+  check bool "requests were sent" true (!sent <> []);
   List.iter
-    (fun (_, headers) ->
-      check (option string) "authorization" None (List.assoc_opt "Authorization" headers))
-    !sent
+    (check (option string) "authorization" (Some "Bearer the-operators-token"))
+    (authorizations sent)
+
+(* With nothing filed the attach names the place to file it, and the server
+   is not asked anything. *)
+let test_an_operator_bearer_without_a_token_names_where_it_goes () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  let transports, sent = fake_mcp_server () in
+  (match attach_without_login ~clock ~transports ~provider_id:operator_bearer_id with
+   | Ok _ -> Alcotest.fail "attached with no token filed"
+   | Error message ->
+     let mentions needle =
+       let n = String.length needle and m = String.length message in
+       let rec from i = i + n <= m && (String.equal (String.sub message i n) needle || from (i + 1)) in
+       from 0
+     in
+     check bool "names the env to file" true (mentions operator_bearer_env));
+  check int "the server was not asked" 0 (List.length !sent)
+
+(* Detaching takes the Keeper's tools away. The token is the operator's, so
+   it stays where the operator put it. *)
+let test_detaching_an_operator_bearer_keeps_the_operators_token () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  file_operator_token base_path;
+  let transports, _ = fake_mcp_server () in
+  (match attach_without_login ~clock ~transports ~provider_id:operator_bearer_id with
+   | Ok _ -> ()
+   | Error message -> Alcotest.failf "attach failed: %s" message);
+  (match
+     Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ()) ~keeper
+       ~provider_id:operator_bearer_id ~account:Keeper_oauth_account.default ~now:2_000. ()
+   with
+   | Ok _ -> ()
+   | Error message -> Alcotest.failf "disconnect failed: %s" message);
+  check bool "the operator's token is still filed" true (operator_token_filed base_path)
 
 (* The consent window is also given as the seconds left, so a reader on
    another clock waits it out without comparing clocks; once it has passed,
@@ -1758,6 +1874,12 @@ let () =
             test_a_refused_registration_names_provider_client_and_next_steps;
           Alcotest.test_case "a no-credential server attaches without a login" `Quick
             test_a_no_credential_server_attaches_without_a_login;
+          Alcotest.test_case "an operator bearer attaches with the filed token" `Quick
+            test_an_operator_bearer_attaches_with_the_filed_token;
+          Alcotest.test_case "an operator bearer without a token names where it goes" `Quick
+            test_an_operator_bearer_without_a_token_names_where_it_goes;
+          Alcotest.test_case "detaching an operator bearer keeps the operator's token" `Quick
+            test_detaching_an_operator_bearer_keeps_the_operators_token;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick

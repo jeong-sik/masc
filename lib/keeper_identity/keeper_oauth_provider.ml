@@ -27,6 +27,7 @@ type credential_source =
   | Oauth_exchange
   | Github_cli of { hostname : string }
   | No_credential
+  | Operator_bearer
 
 type callback =
   | Server_callback
@@ -345,7 +346,7 @@ let registration_names (provider : t) =
 let public_mcp_url (provider : t) =
   match provider.credential_source with
   | Github_cli _ -> None
-  | Oauth_exchange | No_credential ->
+  | Oauth_exchange | No_credential | Operator_bearer ->
     let url = provider.mcp_url in
     (* Only a plain endpoint in the embedded catalog belongs in a copyable
        configuration. Never project a query, userinfo or fragment, and never
@@ -521,11 +522,15 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
       | Some "no_credential" when has_oauth_table ->
         Error (Wrong_type { field = "oauth"; expected = "absent for no_credential" })
       | Some "no_credential" -> Ok No_credential
+      | Some "operator_bearer" when has_oauth_table ->
+        Error (Wrong_type { field = "oauth"; expected = "absent for operator_bearer" })
+      | Some "operator_bearer" -> Ok Operator_bearer
       | Some _ ->
         Error
           (Wrong_type
              { field = "credential_source"
-             ; expected = "\"oauth_exchange\", \"github_cli\" or \"no_credential\""
+             ; expected =
+                 "\"oauth_exchange\", \"github_cli\", \"no_credential\" or \"operator_bearer\""
              })
     in
     let* mcp_url =
@@ -540,7 +545,8 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
                { field = "mcp_url"
                ; expected = "an https:// URL, or http:// on 127.0.0.1, localhost or [::1]"
                })
-      | Oauth_exchange | Github_cli _ -> https_field pairs "mcp_url"
+      (* A bearer of any origin travels over https only, loopback or not. *)
+      | Oauth_exchange | Github_cli _ | Operator_bearer -> https_field pairs "mcp_url"
     in
     let* authorize_params = string_table_field pairs "authorize_params" in
     let* () =
@@ -615,7 +621,9 @@ let places (provider : t) ~account =
 
 let takes_several_accounts (provider : t) =
   match provider.credential_source with
-  | Oauth_exchange -> true
+  (* The operator files one bearer per account, each at its own derived
+     place, so accounts stay apart the same way OAuth logins do. *)
+  | Oauth_exchange | Operator_bearer -> true
   | Github_cli _ | No_credential -> false
 ;;
 
@@ -632,4 +640,4 @@ let accepts_account (provider : t) account =
       Error
         (Printf.sprintf "%s takes no sign-in, so there is no second account to keep apart; only %s can attach"
            provider.label default)
-    | Oauth_exchange -> Ok ()
+    | Oauth_exchange | Operator_bearer -> Ok ()

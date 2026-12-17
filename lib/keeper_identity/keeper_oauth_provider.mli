@@ -43,6 +43,12 @@ type credential_source =
           port: plain http only where nothing sits on the wire between masc
           and the server. The token, expiry and refresh-token places are
           still declared, as for [github_cli], and stay empty. *)
+  | Operator_bearer
+      (** The operator files the server's bearer in the Keeper's secrets at
+          [access_token_env] (or the account's place derived from it), and
+          masc sends it as [Authorization: Bearer]. masc never mints, renews,
+          revokes or deletes it: no expiry is read and a 401 asks the
+          operator to replace it. [mcp_url] is [https://] only. *)
 
 type callback =
   | Server_callback
@@ -237,11 +243,12 @@ val places : t -> account:Keeper_oauth_account.t -> places
 val takes_several_accounts : t -> bool
 (** Whether logins under several account names can be kept apart. A
     [github_cli] provider reads the Keeper's one gh login for the host, and a
-    [no_credential] provider has no login at all, so neither does; an
-    [oauth_exchange] provider does. *)
+    [no_credential] provider has no login at all, so neither does. An
+    [oauth_exchange] or [operator_bearer] provider does: each account's
+    credential has its own place. *)
 
 val accepts_account : t -> Keeper_oauth_account.t -> (unit, string) result
 (** Whether a login under this account can be kept apart from the others.
     [github_cli] and [no_credential] providers take
-    {!Keeper_oauth_account.default} only; an [oauth_exchange] provider takes
-    any account. *)
+    {!Keeper_oauth_account.default} only; [oauth_exchange] and
+    [operator_bearer] providers take any account. *)

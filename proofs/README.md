@@ -82,7 +82,7 @@ the product.
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 101 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
 | `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 206 |
-| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 113 |
+| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 120 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 69 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
@@ -1181,6 +1181,45 @@ every request even if a booting or stopped writer publishes nothing.
 `Turn.working_state` requires a usable read end before reusing a
 summary from the previous window. A fallback seed at the exact same
 atom cannot reinstate a stopped writer's text.
+
+[Withdrawn.retry_is_the_request](writer_observation/Composition.v)
+follows a turn that takes a rejected reply back out of its history in
+[the driver](../lib/keeper/keeper_turn_driver_try_provider.ml) and asks
+again with thinking off. The turn keeps the read end it took when it
+began. With nothing stored between the request's history and the
+reply, taking the reply out returns the history the request was
+composed from, and the held window returns the working state that
+request carried. The check compares that working state and the messages
+after the front. How a provider encodes them, and the parameters the
+retry changes, are outside it. The window is held when
+[the model input ledger](../lib/keeper/keeper_model_input_ledger.ml)
+recorded the rejected request and the retry opens no turn. The agent
+core runs the hook that records it for every reply it collects, the
+rejected one included. A retry opens no turn under the turn boundary
+the rejected request ran under. Where the dispatch names no boundary, a
+retry that carries the turn context opens one, and the window then
+stays only while the size signal watches it.
+`Withdrawn.retry_keeps_stored_context` covers the rows
+[the agent core](../packages/agent_core/lib/pipeline/pipeline.ml)
+stores ahead of a reply: a signed Anthropic reply keeps the context
+rows its request carried. The cut takes the reply alone, so the retry's
+range ends with those rows while the front lies inside the request's
+history.
+`Withdrawn.lost_window_changes_retry` shows that a retry which lost the
+window sends the read end's own state instead.
+`Withdrawn.only_the_reply_leaves` requires the read end and the front
+to lie inside the kept history. The range then loses that reply alone
+and the working state stands in for the same messages. An assistant
+reply opens an atom of its own, so the cut splits no atom.
+`Withdrawn.open_reply_is_not_summarized` assumes the read end lies
+within the turn log's closed messages.
+[The covered point](../lib/keeper/keeper_covered_point.ml) derives the
+read end from that count. The rejected reply was still open, so the
+working state does not stand in for it.
+`Withdrawn.summarized_reply_would_survive` is the case that assumption
+excludes. The request model takes the front as given. The seed, the
+turn boundary and the accepted start that choose it lie outside both
+suites.
 
 These laws assume a single writer, fresh log IDs and interval identities,
 cooperative append and compaction, faithful decoding, hash equality and

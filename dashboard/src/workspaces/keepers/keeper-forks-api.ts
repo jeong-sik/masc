@@ -24,7 +24,7 @@ const Fork = Schema.Struct({
   installation: Key,
   ask_id: Key,
   phase: Schema.Literal('awaiting_snapshot', 'waiting', 'running', 'stopping', 'dispatching', 'ready', 'joined'),
-  result: Schema.NullOr(Schema.Literal('proposed', 'applied', 'failed', 'cancelled', 'uncertain')),
+  result: Schema.NullOr(Schema.Literal('proposed', 'applied', 'failed', 'handed_back', 'cancelled', 'uncertain')),
   station_state: Schema.NullOr(Schema.Literal('in_review', 'recorded', 'declined')),
   held: Schema.Boolean,
   created_at: Timestamp,
@@ -90,7 +90,10 @@ export function decodeKeeperForks(raw: unknown, keeper: string, view: ForkView, 
       || (row.latest_opening !== null && (!settled || report.turn_log === 'unavailable' || report.turn_log === 'not_needed'))
       || (isChannelReply(row) && (row.latest_opening !== null || row.observed_turns !== 0
         || row.task_id !== null || row.installation !== null || row.ask_id !== null
-        || row.phase === 'awaiting_snapshot' || row.result === 'proposed' || row.held !== (row.result === 'uncertain')))
+        || row.phase === 'awaiting_snapshot' || row.result === 'proposed' || row.result === 'failed'
+        // A channel reply never holds its room, not even when its send is unknown.
+        || row.held))
+      || (!isChannelReply(row) && row.result === 'handed_back')
       || (row.station_state !== null && (row.kind !== 'panel' || row.result !== 'applied'))
       || (view === 'outstanding' && row.joined_at !== null && !row.held)) {
       throw new Error('분기별 기록을 대조할 수 없습니다.')

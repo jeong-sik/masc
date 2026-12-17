@@ -271,9 +271,6 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
     const lastFailure = lastFailureRaw && asStr(lastFailureRaw.cause)
       ? { cause: asStr(lastFailureRaw.cause)!, at_unix: asNum(lastFailureRaw.at_unix) }
       : null
-    const candleVal = typeof item.candle_balance_milli === 'string' || typeof item.candle_balance_milli === 'number'
-      ? item.candle_balance_milli
-      : null
     const ctxProvRaw = asStr(item.context_provenance)
     const contextProvenance = ctxProvRaw === 'measured' || ctxProvRaw === 'estimated' || ctxProvRaw === 'unavailable'
       ? ctxProvRaw
@@ -307,7 +304,6 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
       last_failure: lastFailure,
       recent_turns: decodeTurnSlots(item.recent_turns),
-      candle_balance_milli: candleVal,
       directory_issue: issue,
     })
   }
@@ -377,7 +373,6 @@ const pulseDataKeepersQuery = graphql`
               unknown
             }
           }
-          candleBalanceMilli
         }
         ... on KeeperRosterDeclared {
           name
@@ -388,7 +383,6 @@ const pulseDataKeepersQuery = graphql`
             state
             summary
           }
-          candleBalanceMilli
         }
         ... on KeeperRosterUnreadable {
           name
@@ -399,7 +393,6 @@ const pulseDataKeepersQuery = graphql`
           persistedMeta {
             sandboxProfile
           }
-          candleBalanceMilli
         }
       }
     }
@@ -573,7 +566,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: decodeKeeperLaneFailures(laneObs),
           last_failure: lastFailure,
           recent_turns: recentTurns,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: null,
         })
         break
@@ -611,7 +603,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: [],
           last_failure: null,
           recent_turns: null,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: null,
         })
         break
@@ -648,7 +639,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: [],
           last_failure: null,
           recent_turns: null,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: issue,
         })
         break

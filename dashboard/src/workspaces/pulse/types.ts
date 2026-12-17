@@ -78,7 +78,6 @@ export interface PulseKeeperRow {
   readonly runtime_lane_failures?: readonly PulseKeeperLaneFailure[]
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
   readonly recent_turns: { readonly known_since: number; readonly slots: readonly PulseTurnSlot[] } | null
-  readonly candle_balance_milli: string | number | null
   readonly directory_issue?: string | null
 }
 

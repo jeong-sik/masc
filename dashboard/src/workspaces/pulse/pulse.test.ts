@@ -88,7 +88,6 @@ function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
     runtime_blocker_summary: null,
     last_failure: null,
     recent_turns: null,
-    candle_balance_milli: '5000',
     directory_issue: null,
     ...overrides,
   }

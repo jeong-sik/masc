@@ -14,8 +14,8 @@ import random
 
 import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
-from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Wrote,
-                     ask_result_of, narration_result_of, responses_to, said, told)
+from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
+                     ask_result_of, narration_result_of, responses_to)
 from records import InvalidResult
 from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
@@ -49,13 +49,6 @@ class Refused:
 @dataclass(frozen=True, slots=True)
 class Prompts:
     narrate: str
-
-
-@dataclass(frozen=True, slots=True)
-class Unkeepable:
-    """An operator's answer the log cannot keep, and why."""
-
-    problem: str
 
 
 Lines = tuple[e.Event, ...]
@@ -257,20 +250,19 @@ class Flow:
 
     def deliver(self, request_id: str, result: object, now: float) -> bool:
         """Consumes one delivered result. False when no request of the current
-        listing has that id, as for a superseded one. The result is read as
-        the answer to that request, in a shape the host sends for it; any
-        other is an InvalidResult."""
+        listing has that id, as for a superseded one. A result that is not an
+        answer to that request is an InvalidResult."""
         table = self.table()
         if table is None:
             return False
         if all(listed["request_id"] != request_id for listed in self.listing()):
             return False
         if table.pending is not None and request_id == table.pending.request_id:
-            lines = self.narrated(table, narration_result_of(result, request_id), now)
+            lines = self.narrated(table, narration_result_of(result), now)
         elif table.decision is not None and request_id == table.decision.ask_id:
-            lines = self.decided(table, ask_result_of(result, request_id), now)
+            lines = self.decided(table, ask_result_of(result), now)
         else:
-            lines = self.operator_declared(table, ask_result_of(result, request_id), now)
+            lines = self.operator_declared(table, ask_result_of(result), now)
         problem = _unkeepable(lines)
         if problem is not None:
             # Text the log cannot keep is never written. The table goes on by
@@ -286,7 +278,7 @@ class Flow:
         if table.decision is not None and request_id == table.decision.ask_id:
             return (e.DecisionAnswered(request_id, False, {"status": UNKEEPABLE}, now),
                     e.Ended(f"the operator's answer could not be kept: {problem}", now))
-        return self.operator_declared(table, Unkeepable(problem), now)
+        return self.operator_declared(table, Unanswered(UNKEEPABLE, problem), now)
 
     # -- the writes behind deliver ------------------------------------------
 
@@ -310,7 +302,7 @@ class Flow:
                 return (scene,) if after.operator() is None else (scene, operator_asked(table, target, now))
             reason = draft
         else:
-            reason = f"the host answered {said(result)}"
+            reason = f"the host answered {result}"
         return narration_refused(table.pending, reason, now)
 
     def decided(self, table: Table, result: AskResult, now: float) -> Lines:
@@ -320,9 +312,8 @@ class Flow:
         if decision is None or stall is None:
             raise InvalidResult("no decision is asked")
         if not isinstance(result, Answered):
-            status, _ = told(result)
-            return (e.DecisionAnswered(decision.ask_id, False, {"status": status.value}, now),
-                    e.Ended(f"the decision ended as {said(result)}", now))
+            return (e.DecisionAnswered(decision.ask_id, False, {"status": result.status}, now),
+                    e.Ended(f"the decision ended as {result}", now))
         responder, at = result.responder, result.answered_at
         choice, = responses_to(result, decision_questions(decision.ask_id))
         match choice:
@@ -334,7 +325,7 @@ class Flow:
             case other:
                 raise InvalidResult(f"the decision is answered with {Choice.RETRY} or {Choice.END}, not {other!r}")
 
-    def operator_declared(self, table: Table, result: AskResult | Unkeepable, now: float) -> Lines:
+    def operator_declared(self, table: Table, result: AskResult, now: float) -> Lines:
         """The operator's seat declares in words and an ability, or holds back.
         A seat that holds back carries the reason in its declaration, so
         nothing the operator answered is dropped without a word in the log."""
@@ -352,13 +343,9 @@ class Flow:
                 roll = self.roll(table, member, ability, scene.dc)
             else:
                 intent = answered
-        elif isinstance(result, Unkeepable):
-            responder = {"status": UNKEEPABLE}
-            intent = f"{SKIPPED} ({UNKEEPABLE}: {result.problem})"
         else:
-            status, _ = told(result)
-            responder = {"status": status.value}
-            intent = f"{SKIPPED} ({said(result)})"
+            responder = {"status": result.status}
+            intent = f"{SKIPPED} ({result})"
         declared = e.Declared(table.round_no, member.seat, intent, ability, roll, at)
         return self.after((e.OperatorAnswered(ask.ask_id, roll is None, responder, at), declared), declared, now)
 

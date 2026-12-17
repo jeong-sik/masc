@@ -3523,6 +3523,9 @@
     isTuned() {
       return tuned;
     },
+    listeningState() {
+      return { listening: tuned, source: activeSource ?? "idle", apple: isAppleMusicReady() };
+    },
     outputLevel() {
       return outputSilent() ? 0 : volume;
     },

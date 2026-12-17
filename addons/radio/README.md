@@ -75,6 +75,19 @@ participating Keepers through Patchbay cables.
   shown by `radio_status`. The default is off. Provider and catalog searches,
   direct links, requests and scheduled recordings keep their existing selection.
 
+  Set `listener_report_seconds` in `[station]` (10 to 600) to count listeners for
+  the operator. Each tuned receiver tab then sends `POST /listening` on that period
+  and when it stops, hides or shows. The report carries a random key made for this
+  page load, the channel, whether the tab is hidden, whether Apple Music is
+  connected, and the source playing now. The station keeps the key in memory and
+  drops a tab after two missed periods. It stores only hourly totals:
+  `listener_hours` sums listening seconds by channel, hidden, Apple Music and
+  source, and `listener_peaks` keeps the most tabs heard at once. No key, address
+  or name is stored. The `radio/air` observation adds `listeners`,
+  `listeners_hidden`, `listeners_apple` and `listeners_station` for the operator
+  dashboard. Listener pages never show them. Without the key, receivers send
+  nothing, `/listening` answers 404 and these readings are absent.
+
   When you confirm an upload cannot play in the embedded player, list its
   exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.
   The default is `[]`. The station removes this upload from `auto_sources`, linked

@@ -14,6 +14,13 @@
   const params = new URLSearchParams(window.location.search);
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
   let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
+  // Operator-only listener counts. A new key per page load: a tab opened from
+  // this one may copy its session storage, and two tabs must not share a key.
+  // The key is made on the first report, so a station without counts never makes one.
+  let listenerKey = null;
+  let listenerPeriod = null;
+  let listenerTimer = null;
+  let listenerReported = false;
   let channelSeq = 0;
   let onAirSeq = 0;
   let stationSeq = 0;
@@ -1057,6 +1064,8 @@
         if (appleBtn) {
           appleBtn.hidden = !stationCapabilities.apple_music;
         }
+        const period = data.capabilities.listener_report_seconds;
+        setListenerPeriod(Number.isSafeInteger(period) && period > 0 ? period : null);
       }
       $("station-motto").textContent = (data.station && data.station.motto) || "";
       if (!activeChannel && data.selected_channel) {
@@ -1342,12 +1351,45 @@
     }
   });
 
+  // A lost report costs nothing lasting: the station adds the time since the
+  // last report it received to the state that report carried.
+  function reportListening(leaving = false) {
+    const state = window.RadioPlayer?.listeningState?.();
+    if (!listenerPeriod || !state || !activeChannel) return;
+    const listening = state.listening && !leaving;
+    if (!listening && !listenerReported) return;
+    listenerReported = listening;
+    if (listenerKey === null) {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      listenerKey = window.btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    fetch("/listening", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        receiver: listenerKey, channel: activeChannel, listening,
+        hidden: document.visibilityState === "hidden", apple: state.apple, source: state.source,
+      }),
+    }).catch(() => {});
+  }
+
+  function setListenerPeriod(seconds) {
+    if (seconds === listenerPeriod) return;
+    listenerPeriod = seconds;
+    if (listenerTimer !== null) window.clearInterval(listenerTimer);
+    listenerTimer = seconds === null ? null : window.setInterval(() => reportListening(), seconds * 1000);
+  }
+
   // Tune In / Stop toggle with live drift compensation
   function toggleListening() {
     reportRequest += 1;
     if (!window.RadioPlayer) return;
     window.RadioListening?.closePanel();
     const isNowTuned = window.RadioPlayer.toggleTune();
+    reportListening();
     const btn = $("tune");
     btn.textContent = window.RadioListening?.tuneLabel(isNowTuned) || (isNowTuned ? "Stop" : "Tune In");
     btn.classList.toggle("is-tuned", isNowTuned);
@@ -1783,6 +1825,7 @@
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
       reportRequest += 1;
+      reportListening();
       if (document.visibilityState !== "visible" || pageSuspended || !window.RadioPlayer?.isTuned?.()) return;
       window.RadioPlayer.onVisible?.();
       refreshOnAir();
@@ -1790,6 +1833,7 @@
   }
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
+      reportListening(true);
       pageSuspended = true;
       cancelAirReads();
       forgetPlayback();

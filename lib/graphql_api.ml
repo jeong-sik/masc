@@ -223,6 +223,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
   ; ("Query", "providerAccounts", Owns_provider)
+  ; ("Mutation", "saveWikiPage", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "savePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "deletePatch", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Holds Masc_domain.CanAdmin)
@@ -16550,6 +16551,202 @@ let wiki_search_typ =
           ~resolve:(fun _ view -> view.search_hits)
       ]
 
+type save_wiki_page_input = {
+  input_slug : string;
+  input_title : string option;
+  input_summary : string option;
+  input_source : Wiki_page.wiki_source option;
+  input_tags : string list option;
+  input_body : string;
+  input_note : string option;
+  input_expected_sha256 : string option;
+  input_expected_revision : int option;
+}
+
+let save_wiki_page_input_typ =
+  Arg.obj "SaveWikiPageInput"
+    ~coerce:(fun slug title summary source tags body note expected_sha256 expected_revision ->
+      { input_slug = slug
+      ; input_title = title
+      ; input_summary = summary
+      ; input_source = source
+      ; input_tags = tags
+      ; input_body = body
+      ; input_note = note
+      ; input_expected_sha256 = expected_sha256
+      ; input_expected_revision = expected_revision
+      })
+    ~fields:
+      Arg.
+        [ arg "slug" ~typ:(non_null string)
+        ; arg "title" ~typ:string
+        ; arg "summary" ~typ:string
+        ; arg "source" ~typ:wiki_source_arg_typ
+        ; arg "tags" ~typ:(list (non_null string))
+        ; arg "body" ~typ:(non_null string)
+        ; arg "note" ~typ:string
+        ; arg "expectedSha256" ~typ:string
+        ; arg "expectedRevision" ~typ:int
+        ]
+
+type save_wiki_action =
+  | Save_wiki_created
+  | Save_wiki_updated
+
+let save_wiki_action_typ =
+  Schema.enum "WikiSaveAction"
+    ~values:
+      [ Schema.enum_value "CREATED" ~value:Save_wiki_created
+      ; Schema.enum_value "UPDATED" ~value:Save_wiki_updated
+      ]
+
+type save_wiki_page_result =
+  | Save_wiki_success of Wiki_page_save.saved * wiki_page_view
+  | Save_wiki_conflict of Wiki_page_save.conflict * wiki_page_view option
+  | Save_wiki_validation of {
+      field : string option;
+      message : string;
+    }
+  | Save_wiki_unavailable of string
+
+let save_wiki_page_success_typ =
+  Schema.obj "SaveWikiPageSuccess"
+    ~fields:
+      [ Schema.field "action"
+          ~typ:(Schema.non_null save_wiki_action_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (saved, _) ->
+            match saved.Wiki_page_save.action with
+            | Wiki_page_save.Created -> Save_wiki_created
+            | Wiki_page_save.Updated -> Save_wiki_updated)
+      ; Schema.field "slug"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.slug)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.revision)
+      ; Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.sha256)
+      ; Schema.field "warnings"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.warnings)
+      ; Schema.field "missingMediaRefs"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.missing_media_refs)
+      ; Schema.field "page"
+          ~typ:(Schema.non_null wiki_page_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, page) -> page)
+      ]
+
+let save_wiki_page_conflict_typ =
+  Schema.obj "SaveWikiPageConflict"
+    ~fields:
+      [ Schema.field "message"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (conflict, _) -> conflict.Wiki_page_save.message)
+      ; Schema.field "page"
+          ~typ:wiki_page_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, page) -> page)
+      ]
+
+let save_wiki_page_validation_failure_typ =
+  Schema.obj "SaveWikiPageValidationFailure"
+    ~fields:
+      [ Schema.field "field"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ failure -> failure.field)
+      ; Schema.field "message"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ failure -> failure.message)
+      ]
+
+let save_wiki_page_unavailable_typ =
+  Schema.obj "SaveWikiPageUnavailable"
+    ~fields:
+      [ Schema.field "message"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ message -> message)
+      ]
+
+let save_wiki_page_result_typ : (ctx, [ `SaveWikiPageResult ]) Schema.abstract_typ =
+  Schema.union "SaveWikiPageResult"
+
+let save_wiki_page_as_success =
+  Schema.add_type save_wiki_page_result_typ save_wiki_page_success_typ
+let save_wiki_page_as_conflict =
+  Schema.add_type save_wiki_page_result_typ save_wiki_page_conflict_typ
+let save_wiki_page_as_validation_failure =
+  Schema.add_type save_wiki_page_result_typ save_wiki_page_validation_failure_typ
+let save_wiki_page_as_unavailable =
+  Schema.add_type save_wiki_page_result_typ save_wiki_page_unavailable_typ
+
+let save_wiki_detail_error = function
+  | Wiki_detail_page.Invalid_slug message
+  | Wiki_detail_page.Not_found message
+  | Wiki_detail_page.Unreadable message
+  | Wiki_detail_page.Unavailable message -> message
+
+let save_wiki_page_view ~base_path slug =
+  match Wiki_detail_page.read ~base_path ~slug with
+  | Ok page -> Ok { wiki_base_path = base_path; wiki_value = Wiki_page_detail page }
+  | Error error -> Error (save_wiki_detail_error error)
+
+let save_wiki_page_mutation_fields =
+  [ Schema.io_field "saveWikiPage"
+      ~typ:(Schema.non_null save_wiki_page_result_typ)
+      ~args:
+        Arg.
+          [ Arg.arg "input" ~typ:(Arg.non_null save_wiki_page_input_typ) ]
+      ~resolve:(fun info () input ->
+        match authorize_entry info.ctx ~parent:"Mutation" ~field:"saveWikiPage" with
+        | Error msg -> Error msg
+        | Ok live ->
+          let config = live.workspace_config in
+          let base_path = config.base_path in
+          let actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal in
+          let request =
+            { Wiki_page_save.expected_sha256 = input.input_expected_sha256
+            ; expected_revision = input.input_expected_revision
+            ; title = input.input_title
+            ; summary = input.input_summary
+            ; source = input.input_source
+            ; tags = input.input_tags
+            ; body = input.input_body
+            ; note = input.input_note
+            }
+          in
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+               match Wiki_page_save.save ~config ~actor ~slug:input.input_slug request with
+               | Wiki_page_save.Saved saved ->
+                 (match save_wiki_page_view ~base_path saved.slug with
+                  | Ok page -> save_wiki_page_as_success (saved, page)
+                  | Error message -> save_wiki_page_as_unavailable message)
+               | Wiki_page_save.Conflict_cas conflict ->
+                 (match conflict.current_revision with
+                  | None -> save_wiki_page_as_conflict (conflict, None)
+                  | Some _ ->
+                    (match save_wiki_page_view ~base_path input.input_slug with
+                     | Ok page -> save_wiki_page_as_conflict (conflict, Some page)
+                     | Error message -> save_wiki_page_as_unavailable message))
+               | Wiki_page_save.Validation_failed { field; message; _ } ->
+                 save_wiki_page_as_validation_failure { field; message }
+               | Wiki_page_save.Unavailable message ->
+                 save_wiki_page_as_unavailable message)))
+  ]
+
 (* ------------------------------------------------------------------------- *)
 (* Verification requests                                                      *)
 (* ------------------------------------------------------------------------- *)
@@ -17538,7 +17735,7 @@ let wrap_skill_catalog = function
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
-    ~mutations:(patchbay_mutation_fields @ storage_mutation_fields)
+    ~mutations:(patchbay_mutation_fields @ storage_mutation_fields @ save_wiki_page_mutation_fields)
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]

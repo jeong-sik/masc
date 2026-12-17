@@ -397,7 +397,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
         return Promise.resolve(jsonResponse({ data: { wikiPage: detail('page-a') } }))
       }
       if (call.op === 'WikiTabSaveMutation') {
-        saveInput = call.variables.input
+        saveInput = call.variables.input as Fixture | undefined
         return Promise.resolve(jsonResponse({
           data: {
             saveWikiPage: {
@@ -408,7 +408,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
               sha256: 'sha-page-a-2',
               warnings: [],
               missingMediaRefs: [],
-              page: updatedPage,
+              savedPage: updatedPage,
             },
           },
         }))

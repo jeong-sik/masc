@@ -12113,7 +12113,8 @@ let test_wiki_page_node_batch_search_and_detail () =
   in
   Alcotest.(check (list (option string))) "batch preserves order and absence"
     [ Some "beta"; None; Some "alpha" ]
-    (List.map (fun page -> page |> member "slug" |> to_string_option) batch);
+    (List.map (fun page ->
+       if page = `Null then None else Some (page |> member "slug" |> to_string)) batch);
   Alcotest.(check string) "batch and detail normalize to one id" alpha_id
     (List.nth batch 2 |> member "id" |> to_string);
   let search =
@@ -12149,11 +12150,11 @@ let test_wiki_save_mutation () =
           __typename
           ... on SaveWikiPageSuccess {
             action slug revision sha256 warnings missingMediaRefs
-            page { id slug revision detail { bodyMarkdown } }
+            savedPage: page { id slug revision detail { bodyMarkdown } }
           }
           ... on SaveWikiPageConflict {
             message
-            page { id slug revision detail { bodyMarkdown } }
+            currentPage: page { id slug revision detail { bodyMarkdown } }
           }
           ... on SaveWikiPageValidationFailure { field message }
           ... on SaveWikiPageUnavailable { message }
@@ -12187,15 +12188,15 @@ let test_wiki_save_mutation () =
   Alcotest.(check string) "create action" "CREATED" (created |> member "action" |> to_string);
   Alcotest.(check int) "create revision" 1 (created |> member "revision" |> to_int);
   Alcotest.(check string) "create returns canonical detail" "first\n"
-    (created |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
+    (created |> member "savedPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let created_sha = created |> member "sha256" |> to_string in
   let without_cas = save (input "relay-save") in
   Alcotest.(check string) "update without CAS conflicts" "SaveWikiPageConflict"
     (without_cas |> member "__typename" |> to_string);
   Alcotest.(check int) "conflict includes current page" 1
-    (without_cas |> member "page" |> member "revision" |> to_int);
+    (without_cas |> member "currentPage" |> member "revision" |> to_int);
   Alcotest.(check string) "conflict includes current body" "first\n"
-    (without_cas |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
+    (without_cas |> member "currentPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let stale = save (input ~expected_revision:0 ~expected_sha256:"stale" "relay-save") in
   Alcotest.(check string) "stale CAS conflicts" "SaveWikiPageConflict"
     (stale |> member "__typename" |> to_string);
@@ -12205,7 +12206,7 @@ let test_wiki_save_mutation () =
   Alcotest.(check string) "update action" "UPDATED" (updated |> member "action" |> to_string);
   Alcotest.(check int) "update revision" 2 (updated |> member "revision" |> to_int);
   Alcotest.(check string) "update returns new body" "second\n"
-    (updated |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
+    (updated |> member "savedPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let updated_sha = updated |> member "sha256" |> to_string in
   let changed_source =
     save (input ~source:"OBSERVATION" ~expected_revision:2 ~expected_sha256:updated_sha "relay-save")
@@ -12221,7 +12222,7 @@ let test_wiki_save_mutation () =
   Alcotest.(check string) "create with CAS conflicts" "SaveWikiPageConflict"
     (unexpected_create_cas |> member "__typename" |> to_string);
   Alcotest.(check bool) "create conflict has no current page" true
-    (unexpected_create_cas |> member "page" = `Null);
+    (unexpected_create_cas |> member "currentPage" = `Null);
   let player =
     { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
       Auth_gate.role = Masc_domain.Player }

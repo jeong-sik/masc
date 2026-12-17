@@ -6,8 +6,8 @@
  *   - Submitted search (`WikiSearchQuery`) and selected revision Log (`WikiLogPanelQuery`).
  *   - Independent Lint, detail, search and Log query lifetimes.
  *   - Safe sanitized Markdown preview (`marked` + `dompurify`).
- *   - CAS Markdown Editor (`PUT /api/v1/wiki/:slug` sending `expected_sha256` & `expected_revision`)
- *     with explicit **`409 conflict_cas` reload-and-diff recovery** (`WikiPageDetailQuery`)!
+ *   - CAS Markdown Editor (`WikiTabSaveMutation` with `expectedSha256` & `expectedRevision`)
+ *     with the latest canonical page in conflict responses and local diff recovery.
  */
 
 import { html } from '../../lib/html'
@@ -36,12 +36,15 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
-import { RelayEnvironmentProvider, useQueryLoader, type PreloadedQuery } from 'react-relay'
+import { RelayEnvironmentProvider, useMutation, useQueryLoader, type PreloadedQuery } from 'react-relay'
+import { readInlineData, type Disposable } from 'relay-runtime'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { apiMutateV2 } from '../../core/transport'
 import { mapWikiSource } from '../../api/wiki'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
+import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
+import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
+import { wikiTabSaveMutation } from './wiki-relay'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
@@ -50,7 +53,7 @@ import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { pushShellToast } from '../../shell/shell-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
-import { WikiPageDetail, readWikiPage } from './wiki-page-detail'
+import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
 import { WikiLogPanel } from './wiki-log-panel'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
@@ -64,7 +67,6 @@ import {
 import {
   WIKI_SOURCES,
   type WikiPageData,
-  type WikiPutRespData,
   type WikiSource,
   type WorkspaceViewProps,
 } from './types'
@@ -85,6 +87,16 @@ type WikiLeftView = 'pages' | 'lint' | 'log'
 type WikiEditorViewMode = 'write' | 'split' | 'preview'
 
 const SPLIT_PREVIEW_DEBOUNCE_MS = 150
+
+function wikiSourceInput(source: WikiSource): 'DIRECT_EXPERIENCE' | 'RESEARCH' | 'EXPERIMENT' | 'OBSERVATION' {
+  switch (source) {
+    case 'direct_experience': return 'DIRECT_EXPERIENCE'
+    case 'research': return 'RESEARCH'
+    case 'experiment': return 'EXPERIMENT'
+    case 'observation': return 'OBSERVATION'
+  }
+}
+
 function embedPagesOf(indexData: WikiPageListData | null, indexError: string | null): WikiEmbedPages {
   if (indexData) return { kind: 'ready', pages: indexData.pages }
   if (indexError) return { kind: 'failed', message: indexError }
@@ -233,7 +245,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
   const [slashQuery, setSlashQuery] = useState('')
   const [slashActiveIdx, setSlashActiveIdx] = useState(0)
-  const [saving, setSaving] = useState(false)
+  const [commitSave, saving] = useMutation<WikiTabSaveMutation>(wikiTabSaveMutation)
   const [saveFeedback, setSaveFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
   const [blockedDropNotice, setBlockedDropNotice] = useState<string | null>(null)
   const [editorViewMode, setEditorViewMode] = useState<WikiEditorViewMode>('split')
@@ -241,7 +253,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const [previewBody, setPreviewBody] = useState('')
   const submitSaveRef = useRef<() => Promise<void>>(async () => {})
   const savingRef = useRef(false)
-  const saveAbortRef = useRef<AbortController | null>(null)
+  const saveAbortRef = useRef<Disposable | null>(null)
   const mountedRef = useRef(true)
   const preserveFeedbackSlugRef = useRef<string | null>(null)
 
@@ -328,7 +340,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      saveAbortRef.current?.abort()
+      saveAbortRef.current?.dispose()
     }
   }, [])
 
@@ -548,117 +560,114 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       return
     }
     const startEpoch = currentSessionEpoch()
-    saveAbortRef.current?.abort()
-    const saveCtrl = new AbortController()
-    saveAbortRef.current = saveCtrl
+    saveAbortRef.current?.dispose()
+    saveAbortRef.current = null
     savingRef.current = true
-    setSaving(true)
     setSaveFeedback(null)
-    const tags = draft.tags
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean)
-    const body: Record<string, unknown> = {
-      title: draft.title.trim(),
-      summary: draft.summary.trim(),
-      source: draft.source,
-      tags,
-      body: draft.body,
-      note: draft.note.trim() || 'dashboard edit',
-    }
+    let saveCtrl: Disposable | null = null
     const useSha = overrideCas?.sha256 ?? draft.expectedSha
     const useRev = overrideCas?.revision ?? draft.expectedRev
-    if (!wasCreatingNew) {
-      if (useSha) body.expected_sha256 = useSha
-      if (useRev !== null) body.expected_revision = useRev
+    const input = {
+      slug: targetSlug,
+      title: draft.title.trim(),
+      summary: draft.summary.trim(),
+      source: wikiSourceInput(draft.source),
+      tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+      body: draft.body,
+      note: draft.note.trim() || 'dashboard edit',
+      expectedSha256: wasCreatingNew ? null : useSha,
+      expectedRevision: wasCreatingNew ? null : useRev,
     }
 
     try {
-      const res = await apiMutateV2<WikiPutRespData>(
-        'PUT',
-        `/api/v1/wiki/${encodeURIComponent(targetSlug)}`,
-        body,
-        { signal: saveCtrl.signal },
-      )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
-
-      if (!res.ok) {
-        if (res.error.kind === 'conflict_cas' || res.error.status === 409 || res.error.code === 'conflict_cas') {
-          // Explicit 409 conflict_cas reload-and-diff recovery
-          const latestRes = await readWikiPage(targetSlug, saveCtrl.signal)
-          if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
-          if (latestRes.ok) {
-            const conflict: CasConflictState = {
-              serverPage: latestRes.value,
-              localBody: draft.body,
-              localTitle: draft.title,
-              localSummary: draft.summary,
-              message: res.error.message || '409 conflict_cas: 다른 작성자가 페이지를 먼저 수정했습니다.',
-            }
-            if (wasCreatingNew) {
-              setNewPageDraft((prev) => (prev ? { ...prev, casConflict: conflict } : prev))
-            } else if (draftSlugKey) {
-              setDraftsBySlug((prev) => {
-                const cur = prev.get(draftSlugKey)
-                if (!cur) return prev
-                const next = new Map(prev)
-                next.set(draftSlugKey, { ...cur, casConflict: conflict })
-                return next
-              })
-            }
-          } else {
-            setSaveFeedback({
-              kind: 'err',
-              message: `409 CAS 충돌이 발생했으나 최신 페이지를 다시 읽지 못했습니다: ${latestRes.error.message}`,
+      const response = await new Promise<WikiTabSaveMutation$data>((resolve, reject) => {
+        saveCtrl = commitSave({
+          variables: { input },
+          onCompleted: resolve,
+          onError: reject,
+        })
+        saveAbortRef.current = saveCtrl
+      })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      const result = response.saveWikiPage
+      switch (result.__typename) {
+        case 'SaveWikiPageConflict': {
+          if (!result.currentPage) {
+            setSaveFeedback({ kind: 'err', message: `저장 실패: ${result.message}` })
+            return
+          }
+          const serverPage = wikiPageDetailData(
+            readInlineData<WikiPageDetail_inline$key>(wikiPageDetailInlineFragment, result.currentPage),
+          )
+          const conflict: CasConflictState = {
+            serverPage,
+            localBody: draft.body,
+            localTitle: draft.title,
+            localSummary: draft.summary,
+            message: result.message || '다른 작성자가 페이지를 먼저 수정했습니다.',
+          }
+          if (wasCreatingNew) {
+            setNewPageDraft((prev) => (prev ? { ...prev, casConflict: conflict } : prev))
+          } else if (draftSlugKey) {
+            setDraftsBySlug((prev) => {
+              const current = prev.get(draftSlugKey)
+              if (!current) return prev
+              const next = new Map(prev)
+              next.set(draftSlugKey, { ...current, casConflict: conflict })
+              return next
             })
           }
           return
         }
-        setSaveFeedback({ kind: 'err', message: `저장 실패: ${res.error.message}` })
-        return
-      }
-
-      const stillOnThisDraft = wasCreatingNew
-        ? creatingNewRef.current
-        : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey)
-      if (stillOnThisDraft) {
-        preserveFeedbackSlugRef.current = res.value.slug
-        resetUploadUi()
-        setSaveFeedback(null)
-      }
-      if (wasCreatingNew) {
-        setNewPageDraft(null)
-        if (creatingNewRef.current) {
-          setCreatingNew(false)
-          setSelectedSlug(res.value.slug)
-        } else {
-          setOpenSlugs((prev) => (prev.includes(res.value.slug) ? prev : [...prev, res.value.slug]))
+        case 'SaveWikiPageValidationFailure':
+        case 'SaveWikiPageUnavailable':
+          setSaveFeedback({ kind: 'err', message: `저장 실패: ${result.message}` })
+          return
+        case 'SaveWikiPageSuccess': {
+          const stillOnThisDraft = wasCreatingNew
+            ? creatingNewRef.current
+            : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey)
+          if (stillOnThisDraft) {
+            preserveFeedbackSlugRef.current = result.slug
+            resetUploadUi()
+            setSaveFeedback(null)
+          }
+          if (wasCreatingNew) {
+            setNewPageDraft(null)
+            if (creatingNewRef.current) {
+              setCreatingNew(false)
+              setSelectedSlug(result.slug)
+            } else {
+              setOpenSlugs((prev) => (prev.includes(result.slug) ? prev : [...prev, result.slug]))
+            }
+          } else if (draftSlugKey) {
+            setDraftsBySlug((prev) => {
+              if (!prev.has(draftSlugKey)) return prev
+              const next = new Map(prev)
+              next.delete(draftSlugKey)
+              return next
+            })
+            if (stillOnThisDraft) setSelectedSlug(result.slug)
+          }
+          pushShellToast(
+            `${result.slug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
+            'success',
+          )
+          resourceCache.invalidateTopic('wiki')
+          await props.refreshIndex()
+          return
         }
-      } else if (draftSlugKey) {
-        setDraftsBySlug((prev) => {
-          if (!prev.has(draftSlugKey)) return prev
-          const next = new Map(prev)
-          next.delete(draftSlugKey)
-          return next
-        })
-        if (stillOnThisDraft) {
-          setSelectedSlug(res.value.slug)
-        }
+        default:
+          setSaveFeedback({ kind: 'err', message: '저장 실패: 알 수 없는 Wiki 저장 응답입니다.' })
       }
-      pushShellToast(
-        `${res.value.slug} (rev ${res.value.revision}) ${res.value.action === 'created' ? '생성' : '저장'} 완료`,
-        'success',
-      )
-      resourceCache.invalidateTopic('wiki')
-      await props.refreshIndex()
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
-      if (stillOnThisDraft || (wasCreatingNew && selectedSlugRef.current === res.value.slug)) {
-        await readWikiPage(res.value.slug, saveCtrl.signal)
-      }
+    } catch (error) {
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      const message = error instanceof Error ? error.message : String(error)
+      setSaveFeedback({ kind: 'err', message: `저장 실패: ${message}` })
     } finally {
       if (saveAbortRef.current === saveCtrl) {
+        saveAbortRef.current = null
         savingRef.current = false
-        if (mountedRef.current) setSaving(false)
       }
     }
   }
@@ -829,7 +838,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                 disabled=${saving || mediaComposer.uploading}
                 onClick=${() => void submitSave()}
               >
-                ${saving ? '저장 중…' : mediaComposer.uploading ? '업로드 완료 대기…' : 'CAS 저장 (PUT)'}
+                ${saving ? '저장 중…' : mediaComposer.uploading ? '업로드 완료 대기…' : 'CAS 저장'}
               </button>
               <button
                 type="button"

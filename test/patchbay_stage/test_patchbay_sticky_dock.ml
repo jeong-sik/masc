@@ -14,13 +14,14 @@ let cable id from_s to_s : BL.cable_edge =
   { BL.id; BL.from_jack = out_exn from_s; BL.to_jack = in_exn to_s }
 
 let empty_ctx ?(is_admin = true) ?(operator_authority = false)
-    ?(utilities = []) ?(mounted = []) ?(bays = []) ?(cables = [])
+    ?(utilities = []) ?(walks = []) ?(mounted = []) ?(bays = []) ?(cables = [])
     ?(peer_patches = []) ?(addon_catalog = []) () : SD.patch_context =
   {
     SD.patch_id = "main-patch";
     is_admin;
     operator_authority;
     utilities;
+    walks;
     mounted;
     bays;
     cables;
@@ -1243,6 +1244,173 @@ let test_schedule_binding_uses_visible_catalog () =
        | Ok _ | Error _ -> Alcotest.fail "missing schedule in pinned bay")
   | Error _ | Ok _ -> Alcotest.fail "visible schedule must bind"
 
+(* ------------------------------------------------------------------------- *)
+(* Walk cards and a Keeper's guest jacks                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let walk_decl id keeper : SD.walk_decl =
+  { SD.walk_id = slug_exn id; host_keeper = keeper }
+
+let origin : SD.point2d = { x = 0.0; y = 0.0 }
+
+let drop_on ~ctx subject target =
+  SD.start_drag subject
+  |> SD.move_drag ~ctx ~thresholds:default_thresholds ~pointer:origin
+       ~candidates:[ { SD.target; anchor = origin } ]
+  |> SD.drop_drag ~ctx
+
+(* The keys a select question offers, or none when it is not asked. *)
+let option_keys (questions : SD.intake_question list) field_id =
+  match
+    List.find_opt
+      (fun (q : SD.intake_question) -> String.equal q.field_id field_id)
+      questions
+  with
+  | Some { kind = SD.Q_select_one { options; _ }; _ } ->
+      List.map (fun (o : SD.intake_option) -> o.key) options
+  | Some _ | None -> []
+
+let cable_strings (commit : SD.dock_commit) =
+  List.map
+    (fun (c : BL.cable_edge) ->
+      FC.out_jack_to_string c.from_jack ^ " -> " ^ FC.in_jack_to_string c.to_jack)
+    commit.cables
+
+let guest_walk = FC.Mod_walk (slug_exn "guest")
+let guest_in = "keeper:a.out.guest_message -> walk:guest.in.run"
+let guest_out = "walk:guest.out.answered -> keeper:a.in.guest_reply"
+
+(* The wiring of RFC a-patch-cable-runs-a-named-keeper-walk §3.9, drawn on
+   the stages one cable at a time: the Keeper's guests to its walk, and the
+   walk's answer back to the Keeper's guests. *)
+let test_guest_walk_is_wired_on_the_stages () =
+  let walks = [ walk_decl "guest" "a" ] in
+  let ctx = empty_ctx ~operator_authority:true ~walks () in
+  let to_walk =
+    match drop_on ~ctx (SD.Drag_cable_from_card (FC.Mod_keeper "a"))
+            (SD.Snap_in_card guest_walk)
+    with
+    | Ok (state, SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check bool) "the Keeper of the walk offers its guests' words"
+          true
+          (List.mem "guest_message" (option_keys questions "out_port"));
+        Alcotest.(check (list string)) "a walk has one input, so none is asked"
+          [] (option_keys questions "in_port");
+        state
+    | Ok _ | Error _ -> Alcotest.fail "the walk card took no cable"
+  in
+  let wired_in =
+    match
+      SD.submit_intake ~ctx
+        ~answers:[ ("out_port", SD.Ans_string "guest_message") ]
+        to_walk
+    with
+    | Ok (_, commit) ->
+        Alcotest.(check (list string)) "guests' words run the walk" [ guest_in ]
+          (cable_strings commit);
+        commit
+    | Error (_, err) -> Alcotest.fail (SD.intake_error_to_string err)
+  in
+  let ctx = empty_ctx ~operator_authority:true ~walks ~cables:wired_in.cables () in
+  let to_keeper =
+    match drop_on ~ctx (SD.Drag_cable_from_card guest_walk)
+            (SD.Snap_in_card (FC.Mod_keeper "a"))
+    with
+    | Ok (state, SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check (list string)) "what a walk did"
+          [ "answered"; "blocked"; "failed" ]
+          (option_keys questions "out_port");
+        Alcotest.(check (list string)) "the Keeper's inbox or its guests"
+          [ "inbox"; "guest_reply" ]
+          (option_keys questions "in_port");
+        Alcotest.(check bool) "an operator patch is not promoted again" false
+          (List.mem "confirm_operator_authority" (question_ids questions));
+        state
+    | Ok _ | Error _ -> Alcotest.fail "the walk card gave no cable"
+  in
+  (match
+     SD.submit_intake ~ctx
+       ~answers:
+         [
+           ("out_port", SD.Ans_string "answered");
+           ("in_port", SD.Ans_string "guest_reply");
+         ]
+       to_keeper
+   with
+  | Ok (_, commit) ->
+      Alcotest.(check (list string)) "the answer goes back to the guest"
+        [ guest_in; guest_out ] (cable_strings commit);
+      Alcotest.(check bool) "the patch stays an operator patch" true
+        commit.operator_authority
+  | Error (_, err) -> Alcotest.fail (SD.intake_error_to_string err));
+  (* Jack to jack: the walk's address resolves in the patch that declares it. *)
+  let jack_to_jack ctx =
+    SD.evaluate_target_compatibility ~ctx
+      ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.guest_message"))
+      (SD.Snap_in_jack (in_exn "walk:guest.in.run"))
+  in
+  (match jack_to_jack (empty_ctx ~operator_authority:true ~walks ()) with
+  | Ok () -> ()
+  | Error reason -> Alcotest.fail (SD.refusal_reason_to_string reason));
+  match jack_to_jack (empty_ctx ~operator_authority:true ()) with
+  | Error (SD.Refuse_no_compatible_ports _) -> ()
+  | Error _ | Ok () -> Alcotest.fail "a walk the patch does not declare took a cable"
+
+(* A Keeper card offers its guest jacks only next to a walk of that Keeper:
+   a patch with no walk drops a cable on a Keeper as before. *)
+let test_guest_jacks_need_a_walk_of_the_keeper () =
+  let keeper_to_keeper ctx =
+    match drop_on ~ctx (SD.Drag_cable_from_card (FC.Mod_keeper "a"))
+            (SD.Snap_in_card (FC.Mod_keeper "b"))
+    with
+    | Ok (_, SD.Drop_awaiting_intake { questions; _ }) -> questions
+    | Ok _ | Error _ -> Alcotest.fail "a Keeper card offers several outputs"
+  in
+  let plain = keeper_to_keeper (empty_ctx ()) in
+  Alcotest.(check bool) "no guest output without a walk" false
+    (List.mem "guest_message" (option_keys plain "out_port"));
+  Alcotest.(check (list string)) "only the output is asked" [ "out_port" ]
+    (question_ids plain);
+  let other =
+    keeper_to_keeper
+      (empty_ctx ~operator_authority:true ~walks:[ walk_decl "guest" "a" ] ())
+  in
+  Alcotest.(check (list string))
+    "a Keeper with no walk here takes no guest answer" [ "out_port" ]
+    (question_ids other)
+
+(* A Keeper spliced into a cable is woken by it: the splice asks for no
+   input jack, also when the Keeper has a walk and so an answer jack. *)
+let test_a_spliced_keeper_takes_its_inbox () =
+  let ctx =
+    empty_ctx ~operator_authority:true
+      ~walks:[ walk_decl "guest" "a" ]
+      ~cables:[ cable "c1" "keeper:b.out.turn_closed" "keeper:c.in.inbox" ]
+      ()
+  in
+  match
+    drop_on ~ctx
+      (SD.Drag_module_template SD.Tpl_keeper)
+      (SD.Snap_cable_splice { cable_id = "c1" })
+  with
+  | Ok (state, SD.Drop_awaiting_intake { questions; _ }) -> (
+      Alcotest.(check (list string)) "only the Keeper is asked"
+        [ "keeper_name" ] (question_ids questions);
+      match
+        SD.submit_intake ~ctx
+          ~answers:[ ("keeper_name", SD.Ans_string "a") ]
+          state
+      with
+      | Ok (_, commit) ->
+          Alcotest.(check (list string)) "through the inbox"
+            [
+              "keeper:a.out.turn_closed -> keeper:c.in.inbox";
+              "keeper:b.out.turn_closed -> keeper:a.in.inbox";
+            ]
+            (List.sort String.compare (cable_strings commit))
+      | Error (_, err) -> Alcotest.fail (SD.intake_error_to_string err))
+  | Ok _ | Error _ -> Alcotest.fail "expected intake for the Keeper splice"
+
 let () =
   Alcotest.run "patchbay_sticky_dock"
     [
@@ -1277,5 +1445,14 @@ let () =
           Alcotest.test_case
             "splice feedback safety, port defaults, & template out_port" `Quick
             test_splice_feedback_defaults_and_templates;
+        ] );
+      ( "walks",
+        [
+          Alcotest.test_case "a guest walk is wired on the stages" `Quick
+            test_guest_walk_is_wired_on_the_stages;
+          Alcotest.test_case "guest jacks need a walk of the Keeper" `Quick
+            test_guest_jacks_need_a_walk_of_the_keeper;
+          Alcotest.test_case "a spliced Keeper takes its inbox" `Quick
+            test_a_spliced_keeper_takes_its_inbox;
         ] );
     ]

@@ -33,6 +33,17 @@ type utility_decl = {
   gate_expr : string option;
 }
 
+type walk_decl = {
+  walk_id : Patchbay_first_class.slug;
+  host_keeper : string;
+      (** The Keeper whose persona and runtime the walk borrows. *)
+}
+(** A walk the patch declares in [[walks]]. The dock reads which walks exist
+    and whose they are. Which cables a walk may hold is judged when the patch
+    is saved (RFC a-patch-cable-runs-a-named-keeper-walk §3.9, §3.10): a
+    wiring is drawn one cable at a time, and the rules hold only for the
+    finished one. *)
+
 type addon_catalog_entry = {
   run_id : string;
   installation_id : string;
@@ -46,6 +57,7 @@ type patch_context = {
   is_admin : bool;
   operator_authority : bool;
   utilities : utility_decl list;
+  walks : walk_decl list;
   mounted : Patchbay_first_class.module_addr list;
   bays : Patchbay_bay_layout.bay_pin list;
   cables : Patchbay_bay_layout.cable_edge list;

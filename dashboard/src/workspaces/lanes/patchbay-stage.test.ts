@@ -841,6 +841,48 @@ describe('PatchbayStageView', () => {
     expect(container.querySelector('[data-testid^="pb-stage-gap-"]')).toBeNull()
   })
 
+  it('offers a walk that has no card yet, and asks the server where it can stand', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    const walks: PatchbayPatch['walks'] = [
+      { id: 'guest', keeper: 'a', tools: [], memory: 'none', review: 'guest-check', instructions: '' },
+      { id: 'guest-check', keeper: 'a', tools: [], memory: 'none', review: null, instructions: '' },
+    ]
+    const patch: PatchbayPatch = { ...patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), walks }
+    const view = await mount({ patch, dock, dockTargets, onDocked })
+    await click('pb-stage-add')
+    expect(q('pb-stage-walk-guest')?.textContent).toContain('walk guest')
+    // The walk that only reviews takes no cable, so there is no card to put down for it.
+    expect(q('pb-stage-walk-guest-check')).toBeNull()
+
+    // The server is asked about the walk by its address, as about a card that is moved.
+    await click('pb-stage-walk-guest')
+    expect(targetCalls[0]!.subject).toEqual({ kind: 'module', address: 'walk:guest' })
+    expect(q('pb-stage-held')?.textContent).toContain('walk guest: 놓을 수 있는 자리를 읽는 중')
+    await targetCalls[0]!.answer(allTake(7))
+    await click('pb-stage-gap-3')
+    expect(dockCalls[0]!.subject).toEqual({ kind: 'module', address: 'walk:guest' })
+
+    const after: PatchbayPatch = {
+      ...patchOf('diamond', DIAMOND_CABLES, {
+        ...DIAMOND_LAYOUT,
+        bays: [
+          ...DIAMOND_LAYOUT.bays,
+          { index: 3, bayId: 'stage-4', title: '4단', pinned: true, modules: [{ address: 'walk:guest', kind: 'WALK', slotIndex: 0 }] },
+        ],
+      }),
+      walks,
+    }
+    await dockCalls[0]!.answer(ok({ kind: 'docked', patch: after, focusModule: 'walk:guest' }))
+    expect(onDocked).toHaveBeenCalledWith(after, 'walk guest 카드를 꽂았습니다 (맨 뒤 새 단)')
+
+    // With a card on the stages, the walk is drawn from there and the drawer does not list it.
+    await view.rerender({ patch: after, dock, dockTargets, onDocked })
+    expect(q('pb-stage-link-walk:guest')).not.toBeNull()
+    await click('pb-stage-add')
+    expect(q('pb-stage-walk-guest')).toBeNull()
+  })
+
   it('offers a way back when the server has no schedule to select', async () => {
     const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
     const onDocked = vi.fn()

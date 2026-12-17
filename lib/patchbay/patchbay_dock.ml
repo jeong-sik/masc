@@ -56,12 +56,16 @@ let utility_decl ((id, spec) : FC.slug * Patchbay_signal.utility_spec) :
 let cable_edge (cable : Patchbay_signal.cable) : BL.cable_edge =
   { id = cable.id; from_jack = cable.from_jack; to_jack = cable.to_jack }
 
+let walk_decl (walk : Patchbay_walks.walk) : SD.walk_decl =
+  { walk_id = walk.id; host_keeper = walk.keeper }
+
 let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
     SD.patch_context =
   { patch_id = doc.id
   ; is_admin
   ; operator_authority = doc.operator_authority
   ; utilities = List.map utility_decl doc.utilities
+  ; walks = List.map walk_decl doc.walks
   ; mounted = doc.mounted
   ; bays = doc.bays
   ; cables = List.map cable_edge doc.cables

@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from enum import Enum, auto
 import inspect
 from itertools import pairwise
 import json
@@ -28,7 +29,7 @@ import subprocess
 import threading
 import sqlite3
 import time
-from typing import assert_never
+from typing import TYPE_CHECKING, assert_never
 
 import reserve_desk
 from inputs import Refusal
@@ -94,6 +95,9 @@ from store import RadioStore
 from voice import DialogueChime, DialogueVoices, HandoverTone, SpeechTiming, VoiceSynthesizer, voice_stamp
 from traffic import TrafficDesk
 from weather_desk import WeatherDesk
+
+if TYPE_CHECKING:
+    from clock_shadow import ClockShadow
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
@@ -288,6 +292,15 @@ class _Booth:
     fill_id: str | None = None
 
 
+class HeadCut(Enum):
+    """Why the clock takes a queued item off the queue instead of starting it."""
+    PROGRAMME = auto()  # stale, late or another programme's, or its question never aired
+    NEWS = auto()  # the bulletin no longer fits its deadline
+    RECORDING = auto()  # no playable recording
+    TRACK = auto()  # the song lost its introduction or its reserve place
+    REPLY = auto()  # a prepared question whose answer is not ready
+
+
 @dataclass(frozen=True, slots=True)
 class _PanelWindow:
     """A ready exchange yields only to a timed booking that fits the original window."""
@@ -357,6 +370,8 @@ class AirEngine:
         # The song that closes each channel's chapter (RFC #60115 §3). Kept in memory: a restart
         # reads from the playout history how far the break has come and chooses the song again.
         self._reading_songs: dict[str, SongPlan] = {}
+        # Set by the worker with --decide: records the model's choice beside this clock's (RFC #60381 §6).
+        self.shadow: ClockShadow | None = None
         self._song_tasks: dict[str, asyncio.Task[None]] = {}
         # The break's next recording, for the receivers to buffer.
         self._break_upcoming: dict[str, PreparedStep] = {}
@@ -1158,6 +1173,8 @@ class AirEngine:
         await self.publisher_previews.close()
         await self.local.stop_async()
         await self.panel_mix.drain()
+        if self.shadow is not None:
+            await self.shadow.close()
 
     def default_channel(self, actor: str | None, now: float) -> ChannelConfig:
         st = self.config.station
@@ -1789,7 +1806,11 @@ class AirEngine:
             if not ch.enabled:
                 self._clear_channel_wakes(ch.id)
                 continue
+            if self.shadow is not None:
+                self.shadow.between(self, ch.id, ts)
             ch_action = await self._tick_channel(ch, st, ts)
+            if self.shadow is not None:
+                self.shadow.after(self, ch.id, ts)
             # Retiring the old channel must not override a new local start.
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action
@@ -2220,8 +2241,8 @@ class AirEngine:
             return False
         return True
 
-    def _news_fits(self, item: dict, start: float, duration: float, until: float | None, *, starting=False) -> bool:
-        item = selected_article(self, item, start, allow_stored=True, commit=starting)
+    def _news_fits(self, item: dict, start: float, duration: float, until: float | None) -> bool:
+        item = selected_article(self, item, start, allow_stored=True)
         if not item or item["status"] != NewsroomStatus.QUEUED:
             return False
         if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]):
@@ -2510,49 +2531,31 @@ class AirEngine:
                             return fill, False
                         if not window.ready and self._review_waits_for_notice(ch, st, seg, now, window.wait):
                             return None, missed_answer
-                stale_notice = self._idle_notice(seg) and (
-                    (self.stage_active_fn and self.stage_active_fn(ch.id, now))
-                    or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
-                )
-                # Recheck the actual cut. Earlier audio can finish after its planned handoff.
-                finish = now + seg["duration"]
-                late_relief = (ch.shows and seg["kind"] == SegmentKind.VOICE
-                               and finish + AIR_TICK_SECONDS >= end and self.store.is_relief_segment(seg["id"])
-                               and (finish > end or self.store.queued_song_after(ch.id, seg["id"]) is not None))
-                late_panel = (ch.shows and seg["thread_id"] and finish + AIR_TICK_SECONDS >= end
-                              and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
-                if seg["is_panel"] and self._scheduled_conflict(seg["speaker"], ch.id, int(now), math.ceil(finish)):
-                    late_panel = True
-                # A delayed tick can consume the margin left at admission.
-                # Starting even one second would mark this request played.
-                late_request = self._late_song_request(ch, seg, now, end)
-                if (stale_notice or late_relief or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
-                        or (seg["is_panel"] and not self.store.reply_origin_current(seg["id"], now, starting=True))):
-                    missed_answer = missed_answer or self._closed_reviewed_question(seg, key)
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
-                    continue
-                news = self.store.segment_news(seg["id"])
-                if news:
-                    if not self._news_fits(news, now, seg["duration"], end if ch.shows else None, starting=True):
+                match self.head_cut(seg, ch, key, now, end, start):
+                    case HeadCut.PROGRAMME:
+                        missed_answer = missed_answer or self._closed_reviewed_question(seg, key)
+                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
+                        continue
+                    case HeadCut.NEWS:
                         self.store.expire_bulletin(seg["id"], now)
                         continue
-                if not self._audio_ready(seg):
-                    self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
-                    self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
-                    continue
-                if seg["kind"] == SegmentKind.TRACK and (
-                        self.store.missing_intro(seg["id"])
-                        or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now))):
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    continue
-                # The normal panel lead has elapsed. Never air an unanswered
-                # prepared question or turn it into a live invitation by accident.
-                if not self._answer_ready(seg, ch, key, now, now, end):
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    self.scripts.cancel_unplayed(seg["id"], "reply_not_ready", now)
-                    missed_answer = True
-                    continue
+                    case HeadCut.RECORDING:
+                        self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
+                        self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
+                        continue
+                    case HeadCut.TRACK:
+                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        continue
+                    case HeadCut.REPLY:
+                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.scripts.cancel_unplayed(seg["id"], "reply_not_ready", now)
+                        missed_answer = True
+                        continue
+                    case None:
+                        if news := self.store.segment_news(seg["id"]):
+                            # Record the edition this bulletin airs with.
+                            selected_article(self, news, now, allow_stored=True, commit=True)
                 started = self.scripts.start_item(seg, now, until=end if ch.shows else None)
                 if not started and self.store.get_segment(seg["id"])["status"] == SegmentStatus.CANCELLED:
                     continue
@@ -2565,6 +2568,43 @@ class AirEngine:
                         self._invite_panel(ask, now)
                 return started, False
         return None, missed_answer
+
+    def head_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float, end: int,
+                 start: int) -> HeadCut | None:
+        """Why `_next_air` would take this queued item off at `now`. Reads only."""
+        stale_notice = self._idle_notice(seg) and (
+            (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+            or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
+        )
+        # Recheck the actual cut. Earlier audio can finish after its planned handoff.
+        finish = now + seg["duration"]
+        late_relief = (ch.shows and seg["kind"] == SegmentKind.VOICE
+                       and finish + AIR_TICK_SECONDS >= end and self.store.is_relief_segment(seg["id"])
+                       and (finish > end or self.store.queued_song_after(ch.id, seg["id"]) is not None))
+        late_panel = (ch.shows and seg["thread_id"] and finish + AIR_TICK_SECONDS >= end
+                      and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
+        if seg["is_panel"] and self._scheduled_conflict(seg["speaker"], ch.id, int(now), math.ceil(finish)):
+            late_panel = True
+        # A delayed tick can consume the margin left at admission.
+        # Starting even one second would mark this request played.
+        late_request = self._late_song_request(ch, seg, now, end)
+        if (stale_notice or late_relief or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
+                or (seg["is_panel"] and not self.store.reply_origin_current(seg["id"], now, starting=True))):
+            return HeadCut.PROGRAMME
+        news = self.store.segment_news(seg["id"])
+        if news and not self._news_fits(news, now, seg["duration"], end if ch.shows else None):
+            return HeadCut.NEWS
+        if not self._audio_ready(seg):
+            return HeadCut.RECORDING
+        if seg["kind"] == SegmentKind.TRACK and (
+                self.store.missing_intro(seg["id"])
+                or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now))):
+            return HeadCut.TRACK
+        # The normal panel lead has elapsed. Never air an unanswered
+        # prepared question or turn it into a live invitation by accident.
+        if not self._answer_ready(seg, ch, key, now, now, end):
+            return HeadCut.REPLY
+        return None
 
     @staticmethod
     def _stop_grace(stopped: float | None, st: StationConfig, now: float) -> bool:
@@ -2840,6 +2880,10 @@ class AirEngine:
             if ch.id == self.local.playing_channel:
                 local_action = ("stop", None)
             cur = None
+
+        if self.shadow is not None:
+            # The decision point: what had to end has ended and nothing new has started (RFC #60381 §3.5).
+            self.shadow.before(self, ch, st, now, ended)
 
         # A reply script may be withdrawn after the last tick. Check the
         # surviving thread before choosing its hold, even on the first cut

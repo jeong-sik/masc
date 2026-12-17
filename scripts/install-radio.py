@@ -638,6 +638,7 @@ def _render_manifest(
     dialogue_model: str | None = None,
     dialogue_chime: bool = False,
     station_socket: Path | None = None,
+    decide: str | None = None,
     prepare_panel: bool = False,
 ) -> str:
     parsed = tomllib.loads(source)
@@ -660,6 +661,8 @@ def _render_manifest(
         cmd.extend(["--origin", origin])
     if ffmpeg is not None:
         cmd.extend(["--ffmpeg", ffmpeg])
+    if decide is not None:
+        cmd.extend(["--decide", decide])
     if elevenlabs_key_file is not None:
         cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
     if dialogue_model is not None:
@@ -793,6 +796,8 @@ def install_radio(args) -> dict:
         if args.ffmpeg
         else None
     )
+    decide = getattr(args, "decide", None)
+    decide_bin = _stable_executable_path(decide, "masc-radio-decide", allow_which=True) if decide else None
 
     key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
     voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
@@ -862,6 +867,7 @@ def install_radio(args) -> dict:
         local_port=local_port,
         origin=origin,
         ffmpeg=ffmpeg_bin,
+        decide=decide_bin,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
@@ -1004,6 +1010,8 @@ def build_parser() -> argparse.ArgumentParser:
     clock.add_argument("--embedded-clock", action="store_true",
                        help="Return the clock from a stopped separate station service to MASC")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
+    parser.add_argument("--decide", type=str,
+                        help="Path to masc-radio-decide. The worker records what it would choose beside its own choice")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite only a directly wired guest to prepare a recorded answer during music")

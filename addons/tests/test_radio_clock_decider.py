@@ -1,0 +1,106 @@
+"""The worker's side of masc-radio-decide: the line it writes and how it treats the process."""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+from clock_decider import Decider, Unanswered
+from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, World, answer,
+                         names_line, same_names)
+
+
+TIMEOUT = 5
+
+
+def world(**changes) -> World:
+    values = dict(regime=Regime.LIVE, occurrence=None, slot=Slot.HOSTED, head=Head.NONE, turn=False,
+                  panel=Panel.NONE, air=Air.NOTHING, left=600, opening=None, song=180, news=None, report=None,
+                  part=None, ambience=False, listener=False)
+    values.update(changes)
+    return World(**values)
+
+
+class ClockModelTests(unittest.TestCase):
+    def test_a_request_writes_every_key_once(self):
+        line = Request(4, world(occurrence=Occurrence(5, True))).line()
+        self.assertEqual(line, '{"served":4,"world":{"regime":"live","occurrence":{"slot":5,"paid":true},'
+                               '"slot":"hosted","head":"none","turn":false,"panel":"none","air":"nothing",'
+                               '"left":600,"opening":null,"song":180,"news":null,"report":null,"part":null,'
+                               '"ambience":false,"listener":false}}')
+
+    def test_negative_seconds_are_not_a_world(self):
+        for changes in ({"left": -1}, {"song": -1}, {"occurrence": None, "part": -3}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                world(**changes)
+        with self.assertRaises(ValueError):
+            Request(-1, world())
+
+    def test_an_answer_is_an_action_or_a_refusal(self):
+        self.assertIs(answer('{"action":"song"}'), Action.SONG)
+        self.assertEqual(answer('{"error":"request has no served"}'), Refusal("request has no served"))
+        for line in ('{"action":"dance"}', '{"action":"song","error":"x"}', "[]", "song", ""):
+            with self.subTest(line=line):
+                self.assertIsInstance(answer(line), Refusal)
+
+    def test_the_names_line_is_read_whole(self):
+        self.assertTrue(same_names(names_line()))
+        self.assertFalse(same_names(names_line().replace('"listener"', '"listeners"')))
+        self.assertFalse(same_names("not json"))
+
+
+class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def program(self, body: str) -> str:
+        path = self.dir / f"decide-{len(list(self.dir.iterdir()))}"
+        path.write_text(f"#!{sys.executable}\nimport sys, time\nNAMES = {names_line()!r}\n{body}\n")
+        path.chmod(0o700)
+        return str(path)
+
+    ANSWERS = ("print(NAMES, flush=True)\n"
+               "for line in sys.stdin:\n"
+               "    print('{\"action\":\"song\"}', flush=True)")
+
+    async def test_the_answer_comes_back_after_the_names(self):
+        decider = Decider(self.program(self.ANSWERS))
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        await decider.start()
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        await decider.close()
+
+    async def test_a_late_answer_is_missing_and_the_program_starts_again(self):
+        late = self.program("print(NAMES, flush=True)\nfor line in sys.stdin:\n    time.sleep(5)")
+        decider = Decider(late)
+        await decider.start()
+        self.assertIs(await decider.ask(Request(0, world()), 0.1), Unanswered.LATE)
+        self.assertIs(await decider.ask(Request(0, world()), 0.1), Unanswered.STARTING)
+        await decider.close()
+
+    async def test_a_program_that_exits_after_naming_starts_again(self):
+        once = self.program("print(NAMES, flush=True)\nsys.stdin.readline()")
+        decider = Decider(once)
+        await decider.start()
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        await decider.close()
+
+    async def test_other_names_are_never_asked(self):
+        other = self.program("print(NAMES.replace('listener', 'listeners'), flush=True)\nsys.stdin.read()")
+        decider = Decider(other)
+        await decider.start()
+        for _ in range(2):
+            self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.OTHER_NAMES)
+
+    async def test_a_program_that_cannot_run_or_names_nothing_is_never_asked(self):
+        for program in (str(self.dir / "missing"), self.program("pass")):
+            with self.subTest(program=program):
+                decider = Decider(program)
+                await decider.start()
+                self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.NOT_RUNNABLE)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1164,6 +1164,19 @@ airs only its IDs until the library or the list changes. After it airs, a
 timed advert or campaign rests on that channel for `timed_rest_seconds`
 (default 14,400, from 0 to 86,400).
 
+### Comparing the clock with its model
+
+The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
+with `--decide <path to masc-radio-decide>` to compare the two first. Airing does
+not change. Before each channel's tick the worker sends the channel's state to
+`masc-radio-decide`. After the tick it appends one JSON line to
+`clock-shadow.jsonl` in the state folder whenever the clock's choice or the
+model's choice changes. A segment that changed between two ticks, such as a
+`radio_control` stop, gets its own line. An answer that does not arrive within
+`decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
+missing, and the program starts again. A program built from another version
+names other keys on its first line and is never asked.
+
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
 the combined length of currently eligible notices. The interval never grants

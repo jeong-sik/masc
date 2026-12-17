@@ -274,6 +274,20 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(lambda: symlink.unlink(missing_ok=True))
         self.assertIn("symlink", self.refusal("--dry-run").lower())
 
+    def test_the_decider_path_reaches_the_worker_command_only_when_it_runs(self):
+        decider = self.base / "bin/masc-radio-decide"
+        decider.parent.mkdir(parents=True, exist_ok=True)
+        decider.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
+        self.assertNotIn("--decide", command)
+        decider.chmod(0o644)
+        self.assertIn("masc-radio-decide", self.refusal("--decide", str(decider)))
+        decider.chmod(0o755)
+        plan = self.install("--decide", str(decider), "--dry-run")
+        result = self.install("--decide", str(decider), "--publish", plan["publish_id"])
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        self.assertEqual(command[command.index("--decide") + 1], str(decider.resolve()))
+
     def test_ffmpeg_preserves_stable_homebrew_bin_path_instead_of_cellar_version(self):
         prefix = self.base / "homebrew"
         cellar_bin = prefix / "Cellar/ffmpeg/8.0.1_4/bin"

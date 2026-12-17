@@ -51,6 +51,8 @@ TIMED_REST_SECONDS = 4 * 3600
 # Defaults of `request_hold_seconds` and `panel_pickup_hold_seconds` in [station].
 REQUEST_HOLD_SECONDS = 180
 PANEL_PICKUP_HOLD_SECONDS = 30
+# Default and longest wait for masc-radio-decide, one clock tick (RFC #60381 §6.2).
+DECIDE_TIMEOUT_SECONDS = AIR_TICK_SECONDS
 # A daily schedule repeats within 25 hours, the length of the day clocks fall back.
 SCHEDULE_REPEAT_HOURS = 25
 # Quiet time after which a presenter's programme reads (RFC #59600 §3.2).
@@ -1004,6 +1006,8 @@ class StationConfig:
     timed_window_seconds: int = TIMED_WINDOW_SECONDS
     # Seconds a campaign or ad rests on a channel after it airs.
     timed_rest_seconds: int = TIMED_REST_SECONDS
+    # Seconds the clock waits for masc-radio-decide before it records no answer.
+    decide_timeout_seconds: float = DECIDE_TIMEOUT_SECONDS
     request_hold_seconds: int = REQUEST_HOLD_SECONDS
     # Seconds a finished guest reply keeps automatic songs and station originals off the air
     # while the presenter is away.
@@ -1441,7 +1445,7 @@ class StationConfig:
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "timed_window_seconds",
-            "timed_rest_seconds", "request_hold_seconds",
+            "timed_rest_seconds", "decide_timeout_seconds", "request_hold_seconds",
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
@@ -1515,6 +1519,9 @@ class StationConfig:
         timed_rest = _strict_int(st.get("timed_rest_seconds", TIMED_REST_SECONDS), "timed_rest_seconds",
                                  minimum=0, maximum=86400)
         timed_minutes = _timed_minutes(st.get("timed_minutes", []), timed_window)
+        decide_timeout = st.get("decide_timeout_seconds", DECIDE_TIMEOUT_SECONDS)
+        if type(decide_timeout) not in (int, float) or not 0 < decide_timeout <= DECIDE_TIMEOUT_SECONDS:
+            raise ValueError(f"decide_timeout_seconds must be a number above 0 and at most {DECIDE_TIMEOUT_SECONDS}")
         request_hold = _strict_int(
             st.get("request_hold_seconds", REQUEST_HOLD_SECONDS), "request_hold_seconds", minimum=1, maximum=3600,
         )
@@ -1712,7 +1719,7 @@ class StationConfig:
             panel_pickup_hold_seconds=pickup_hold,
             notice_repeat_seconds=notice_repeat, timed_minutes=timed_minutes,
             timed_window_seconds=timed_window, timed_rest_seconds=timed_rest,
-            request_hold_seconds=request_hold,
+            decide_timeout_seconds=float(decide_timeout), request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
@@ -1747,6 +1754,8 @@ class StationConfig:
             snapshot.pop("timed_window_seconds")
         if timed_rest == TIMED_REST_SECONDS:
             snapshot.pop("timed_rest_seconds")
+        if decide_timeout == DECIDE_TIMEOUT_SECONDS:
+            snapshot.pop("decide_timeout_seconds")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:

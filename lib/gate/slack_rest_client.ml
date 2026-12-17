@@ -53,6 +53,16 @@ let auth_headers ~token =
    message, so a malformed connector response arrived as a bare [None]. *)
 let parse_json_safe s = Gate_rest_json.parse ~context:"slack_rest_client" s
 
+(* Slack fetches every link in a message an app posts unless the post says
+   not to. A Keeper writes what masc posts, and a Keeper steered by a prompt
+   injection can put workspace data in a URL; Slack's fetch would carry it out
+   the moment the message lands, with no click. Slack's security guide asks
+   for unfurling off on LLM-written messages ("Control outbound connections
+   and link unfurling"). [unfurl_app_links] follows [unfurl_links] when
+   omitted. Streamed messages are never unfurled by Slack. *)
+let no_unfurl_fields =
+  [ ("unfurl_links", `Bool false); ("unfurl_media", `Bool false) ]
+
 let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
   let url = "https://slack.com/api/chat.postMessage" in
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
@@ -63,6 +73,7 @@ let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
      representation. *)
   let fields =
     [ ("channel", `String channel_id); ("markdown_text", `String text) ]
+    @ no_unfurl_fields
   in
   let fields =
     match thread_ts with

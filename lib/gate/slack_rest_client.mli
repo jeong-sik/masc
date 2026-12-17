@@ -54,6 +54,12 @@ val send_message :
     {!default_http_timeout_sec}) so a stalled Slack API cannot pin the reply
     fiber. *)
 
+val no_unfurl_fields : (string * Yojson.Safe.t) list
+(** [unfurl_links] and [unfurl_media], both [false]. Every [chat.postMessage]
+    body masc builds carries them: a Keeper writes the text, and Slack would
+    otherwise fetch each link in it as soon as it is posted, carrying out any
+    data a prompt-injected Keeper put in a URL. *)
+
 val build_post_message_request :
   token:string ->
   channel_id:string ->
@@ -63,7 +69,8 @@ val build_post_message_request :
   string * (string * string) list * string
 (** Pure request builder for [chat.postMessage], exposed for unit tests. The
     authored Markdown is sent unchanged as [markdown_text]; [text] and
-    [blocks] are intentionally absent because Slack rejects combining them. *)
+    [blocks] are intentionally absent because Slack rejects combining them.
+    Links are not unfurled ({!no_unfurl_fields}). *)
 
 val parse_post_response :
   status:int ->

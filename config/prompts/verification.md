@@ -2,7 +2,7 @@
 description: Task 완료 증거를 계약과 스냅샷에 대조하는 독립 검증
 category: verification
 operator_surface: primary
-template_variables: [task_title, task_description, agent_name, completion_notes, evidence_refs, lookup_section, verification_contract_section, evidence_section, evidence_posture_section, image_evidence_section, calibration_section]
+template_variables: [task_title, task_description, agent_name, completion_notes, evidence_refs, lookup_section, verification_contract_section, confirmation_section, evidence_section, evidence_posture_section, image_evidence_section, calibration_section]
 ---
 
 ## 역할과 판단 기준
@@ -24,6 +24,7 @@ template_variables: [task_title, task_description, agent_name, completion_notes,
 <submitted_evidence_refs>{{evidence_refs}}</submitted_evidence_refs>
 {{lookup_section}}
 {{verification_contract_section}}
+{{confirmation_section}}
 {{evidence_section}}
 {{evidence_posture_section}}
 {{image_evidence_section}}
@@ -58,6 +59,18 @@ template_variables: [task_title, task_description, agent_name, completion_notes,
 아래 계약 항목을 모두 증거와 대조하세요. 제출 스냅샷 또는 직접 조회한 증거가 뒷받침하지 못하는 항목이 남으면 REJECT하세요.
 {{contract_items}}
 </verification_contract>
+
+### confirmation (vars: baseline_flaws, new_flaws_section)
+<confirmation_review>
+이 Task는 앞서 아래 결함과 함께 반려됐습니다. 각 결함이 고쳐졌는지 증거로 확인하세요.
+{{baseline_flaws}}
+{{new_flaws_section}}
+다시 반려한다면 `flaws`에 아직 남은 결함을 위 id 그대로 적으세요. 처음 보는 결함만 새 id로 적으세요. 남은 결함이 승인을 막지 않으면 APPROVE하고, 그 결함은 `reason`에 적으세요.
+</confirmation_review>
+
+### confirmation.new_flaws (vars: new_flaws)
+그 뒤 반려에서 처음 나온 결함입니다. 이것도 확인하세요.
+{{new_flaws}}
 
 ### required_evidence (vars: evidence_items)
 <required_evidence>

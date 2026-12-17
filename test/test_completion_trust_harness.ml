@@ -144,7 +144,7 @@ let with_ws name fn =
          tests submit notes, and an empty producer tree is valid evidence. *)
       (match AR.build_prompt
         ~question:{ completion_contract = None; required_evidence = [];
-                    evidence_posture = AR.Note_only; few_shot_block = "" }
+                    evidence_posture = AR.Note_only; few_shot_block = ""; confirmation = None }
         ~lookup
         ~lookup_root
         { task_title = "Completion fixture preflight"; task_description = "Controlled verdict dispatch";
@@ -850,7 +850,7 @@ let test_moved_authority_is_asked_again_in_the_same_processing () =
             | Error detail -> fail ("current authority fixture failed: " ^ detail) in
           let stale_digest = String.make 64 'b' in
           let stale = match V.prepare ~generator_runtime:None ~verification_id ~attempt:0
-              ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""}
+              ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
               ~lookup:{current with V.authority_digest=stale_digest}
               {AR.task_title=task.title;task_description=task.description;
                completion_notes="retained before the tool description changed";

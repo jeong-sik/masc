@@ -37,7 +37,7 @@ let sample_question : AR.verdict_question =
   { completion_contract = None
   ; required_evidence = [ "green" ]
   ; evidence_posture = AR.Note_only
-  ; few_shot_block = ""
+  ; few_shot_block = ""; confirmation = None
   }
 
 let sample_root : AR.lookup_root = AR.Producer_tree [ "a"; "b" ]

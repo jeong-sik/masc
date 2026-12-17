@@ -60,12 +60,29 @@ let lookup_status slot =
   Printf.sprintf {|{"lookup_surface":"%s","evidence_lookup_succeeded":false}|} slot
 ;;
 
+let flaw_list named =
+  match
+    Rejection_flaws.of_list
+      (List.map (fun (id, description) -> { Rejection_flaws.id; description }) named)
+  with
+  | Ok flaws -> flaws
+  | Error refusal -> failf "flaw list: %s" (Rejection_flaws.refusal_to_string refusal)
+;;
+
+let confirmation =
+  { Flaw_rejection_chain.baseline =
+      flaw_list [ marker "baseline_id", marker "baseline_description" ]
+  ; new_flaws =
+      [ { Rejection_flaws.id = marker "new_id"; description = marker "new_description" } ]
+  }
+;;
+
 let render_task_prompt lookup_root req =
   AR.build_prompt
     ~question:{ AR.completion_contract = None
        ; required_evidence = []
        ; evidence_posture = AR.Note_only
-       ; few_shot_block = ""
+       ; few_shot_block = ""; confirmation = None
        }
     ~lookup
     ~lookup_root
@@ -77,6 +94,14 @@ let rendered_with_lookup () =
   with
   | Ok text -> text
   | Error detail -> failf "task prompt render failed: %s" detail
+;;
+
+(* A first review has nothing to confirm, and its prompt says nothing of
+   earlier flaws. *)
+let test_a_first_review_has_no_confirmation () =
+  init ();
+  check bool "no confirmation block" false
+    (Astring.String.is_infix ~affix:"<confirmation_review>" (rendered_with_lookup ()))
 ;;
 
 let test_lookup_section_reaches_the_task_prompt () =
@@ -182,7 +207,7 @@ let test_every_section_template_renders () =
              { AR.completion_contract = Some [ marker "contract_item" ]
              ; required_evidence = [ marker "evidence_item" ]
              ; evidence_posture = AR.Usable_artifacts 2
-             ; few_shot_block = marker "few_shot_block"
+             ; few_shot_block = marker "few_shot_block"; confirmation = Some confirmation
              }
            request
        with
@@ -201,6 +226,11 @@ let test_every_section_template_renders () =
            (Astring.String.is_infix ~affix:(marker "few_shot_block") text);
          check bool (label ^ ": the evidence posture tag rendered") true
            (Astring.String.is_infix ~affix:"<evidence_posture>" text);
+         List.iter
+           (fun name ->
+              check bool (label ^ ": the confirmation's " ^ name ^ " reached the model") true
+                (Astring.String.is_infix ~affix:(marker name) text))
+           [ "baseline_id"; "baseline_description"; "new_id"; "new_description" ];
          check bool (label ^ ": the evidence posture count reached the model")
            true (Astring.String.is_infix ~affix:"2개" text))
     cases
@@ -311,6 +341,10 @@ let () =
             "every section template renders"
             `Quick
             test_every_section_template_renders
+        ; test_case
+            "a first review has no confirmation"
+            `Quick
+            test_a_first_review_has_no_confirmation
         ; test_case
             "the producer-tree slot teaches the checkout prefix"
             `Quick

@@ -23,7 +23,7 @@ let sample_question : AR.verdict_question =
   { completion_contract = Some [ "dune build @check passes" ]
   ; required_evidence = [ "minimal build green" ]
   ; evidence_posture = AR.Usable_artifacts 1
-  ; few_shot_block = ""
+  ; few_shot_block = ""; confirmation = None
   }
 
 let sample_root : AR.lookup_root = AR.Producer_tree [ "repos/masc/lib"; "repos/masc/test" ]
@@ -129,6 +129,90 @@ let test_round_trip_with_blank_notes () =
   | Ok restored ->
     assert ((V.review_request restored).completion_notes = "")
   | Error detail -> failwith ("blank completion_notes must round trip: " ^ detail)
+
+let flaw_list named =
+  match
+    Rejection_flaws.of_list
+      (List.map (fun (id, description) -> { Rejection_flaws.id; description }) named)
+  with
+  | Ok flaws -> flaws
+  | Error refusal -> failwith (Rejection_flaws.refusal_to_string refusal)
+
+let original_with confirmation =
+  match
+    V.prepare ~generator_runtime:None
+      ~verification_id:"vrf-confirm"
+      ~attempt:0
+      ~question:{ sample_question with confirmation }
+      ~lookup:sample_lookup
+      sample_request
+  with
+  | Ok original -> original
+  | Error detail -> failwith ("prepare failed: " ^ detail)
+
+let question_keys original =
+  match V.to_json original with
+  | `Assoc fields ->
+    (match List.assoc_opt "question" fields with
+     | Some (`Assoc question) -> List.sort String.compare (List.map fst question)
+     | Some _ | None -> failwith "the original holds no question object")
+  | _ -> failwith "unexpected json"
+
+let with_question_field key value original =
+  match V.to_json original with
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (fun (name, field) ->
+            match name, field with
+            | "question", `Assoc question ->
+              name, `Assoc ((key, value) :: List.remove_assoc key question)
+            | _ -> name, field)
+         fields)
+  | _ -> failwith "unexpected json"
+
+(* A review with earlier flaws to confirm asks the same question after a
+   restart. One with nothing to confirm keeps the question shape it had before
+   the field. *)
+let test_the_confirmation_survives_the_round_trip () =
+  let confirmation =
+    { Flaw_rejection_chain.baseline = flaw_list [ "a", "fix a"; "b", "fix b" ]
+    ; new_flaws = [ { Rejection_flaws.id = "c"; description = "fix c" } ]
+    }
+  in
+  let same (left : Flaw_rejection_chain.confirmation) (right : Flaw_rejection_chain.confirmation) =
+    Rejection_flaws.equal left.baseline right.baseline
+    && List.equal Rejection_flaws.equal_flaw left.new_flaws right.new_flaws
+  in
+  List.iter
+    (fun confirmation ->
+       let original = original_with (Some confirmation) in
+       match V.of_json (V.to_json original) with
+       | Error detail -> failwith ("of_json failed: " ^ detail)
+       | Ok restored ->
+         (match (V.question restored).confirmation with
+          | Some restored -> assert (same confirmation restored)
+          | None -> failwith "the confirmation did not survive the round trip"))
+    [ confirmation; { confirmation with new_flaws = [] } ];
+  let plain = original_with None in
+  assert (question_keys plain
+          = [ "completion_contract"; "evidence_posture"; "few_shot_block"; "required_evidence" ]);
+  (match V.of_json (V.to_json plain) with
+   | Ok restored -> assert (Option.is_none (V.question restored).confirmation)
+   | Error detail -> failwith ("of_json failed: " ^ detail));
+  let refused json = match V.of_json json with Ok _ -> false | Error _ -> true in
+  let confirmation_json baseline new_flaws =
+    `Assoc [ "baseline", `List baseline; "new_flaws", `List new_flaws ]
+  in
+  let flaw id = `Assoc [ "id", `String id; "description", `String ("fix " ^ id) ] in
+  assert (refused (with_question_field "confirmation" `Null plain));
+  assert (refused (with_question_field "confirmation" (confirmation_json [] []) plain));
+  assert (refused (with_question_field "confirmation" (confirmation_json [ flaw "a" ] [ flaw "c"; flaw "c" ]) plain));
+  assert (refused
+            (with_question_field "confirmation"
+               (`Assoc [ "baseline", `List [ flaw "a" ]; "new_flaws", `List []; "extra", `Null ])
+               plain));
+  assert (not (refused (with_question_field "confirmation" (confirmation_json [ flaw "a" ] []) plain)))
 
 let test_unknown_field_rejected () =
   let original = make_original ~verification_id:"vrf-cccc" ~attempt:0 in
@@ -354,6 +438,7 @@ let () =
   test_namespace_round_trip_and_strict_decode ();
   test_round_trip_preserves_lookup_and_image ();
   test_round_trip_with_blank_notes ();
+  test_the_confirmation_survives_the_round_trip ();
   test_other_verification_original_is_rejected ();
   test_unknown_field_rejected ();
   test_missing_field_rejected ();

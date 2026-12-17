@@ -218,12 +218,36 @@ type verdict_question =
   ; few_shot_block : string
         (** Operator disagreements returned to the judge as examples, filled
             at the review site where the calibration ledger is read. *)
+  ; confirmation : Flaw_rejection_chain.confirmation option
   }
 
 let contract_section = function
   | None | Some [] -> Ok ""
   | Some items ->
     render Prompt_names.verification_contract [ "contract_items", numbered items ]
+;;
+
+let flaw_lines flaws =
+  flaws
+  |> List.map (fun (flaw : Rejection_flaws.flaw) -> sprintf "- %s: %s" flaw.id flaw.description)
+  |> String.concat "\n"
+;;
+
+let confirmation_section = function
+  | None -> Ok ""
+  | Some { Flaw_rejection_chain.baseline; new_flaws } ->
+    let ( let* ) = Result.bind in
+    let* new_flaws_section =
+      match new_flaws with
+      | [] -> Ok ""
+      | _ :: _ ->
+        render Prompt_names.verification_confirmation_new_flaws [ "new_flaws", flaw_lines new_flaws ]
+    in
+    render
+      Prompt_names.verification_confirmation
+      [ "baseline_flaws", flaw_lines (Rejection_flaws.to_list baseline)
+      ; "new_flaws_section", new_flaws_section
+      ]
 ;;
 
 (* required_evidence items are requirements from the task contract, not
@@ -384,13 +408,14 @@ let build_prompt
       (req : review_request) : (string, string) result =
   let open Result.Syntax in
   let* lookup_section = lookup_section ~lookup ~lookup_root in
-  let { completion_contract; required_evidence; evidence_posture; few_shot_block } =
+  let { completion_contract; required_evidence; evidence_posture; few_shot_block; confirmation } =
     question
   in
   let calibration_section =
     if few_shot_block = "" then "" else "\n" ^ few_shot_block ^ "\n"
   in
   let* verification_contract_section = contract_section completion_contract in
+  let* confirmation_section = confirmation_section confirmation in
   let* required_evidence_section = evidence_section ~required_evidence in
   let* evidence_posture_section = posture_section evidence_posture in
   let* image_evidence_section = image_evidence_section req in
@@ -406,6 +431,7 @@ let build_prompt
     ; "agent_name", req.agent_name
     ; "completion_notes", req.completion_notes
     ; "verification_contract_section", verification_contract_section
+    ; "confirmation_section", confirmation_section
     ; "evidence_section", required_evidence_section
     ; "evidence_posture_section", evidence_posture_section
     ; "image_evidence_section", image_evidence_section

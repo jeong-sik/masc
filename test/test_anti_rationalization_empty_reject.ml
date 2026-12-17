@@ -49,7 +49,7 @@ let review () =
       { AR.completion_contract = None
       ; required_evidence = []
       ; evidence_posture = AR.Note_only
-      ; few_shot_block = ""
+      ; few_shot_block = ""; confirmation = None
       }
     ~lookup
     ~lookup_root
@@ -75,7 +75,7 @@ let test_explicit_base_path_reaches_reviewer () =
               { AR.completion_contract = None
               ; required_evidence = []
               ; evidence_posture = AR.Note_only
-              ; few_shot_block = ""
+              ; few_shot_block = ""; confirmation = None
               }
             ~lookup ~lookup_root ~provider_rest:Masc.Verification_retry.provider_rest
             ~base_path:expected request);
@@ -409,7 +409,7 @@ let test_successful_lookup_is_exposed_to_the_reviewer () =
              { AR.completion_contract = None
              ; required_evidence = []
              ; evidence_posture = AR.Note_only
-             ; few_shot_block = ""
+             ; few_shot_block = ""; confirmation = None
              }
            ~lookup
            ~lookup_root

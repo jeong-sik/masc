@@ -31,7 +31,7 @@ let request : AR.review_request =
   {task_title="T";task_description="D";completion_notes="N";agent_name=producer;
    task_id;evidence_refs=[];evidence_images=[image]}
 let question : AR.verdict_question =
-  {completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""}
+  {completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
 
 let with_workspace_runtime f =
   let base_path = Filename.temp_dir "verifier-worker-" "" in

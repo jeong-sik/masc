@@ -1204,7 +1204,7 @@ let test_prompt_states_the_root_and_not_a_repository () =
             { AR.completion_contract = None
             ; required_evidence = []
             ; evidence_posture = AR.Note_only
-            ; few_shot_block = ""
+            ; few_shot_block = ""; confirmation = None
             }
           ~lookup:{ AR.schemas = VAT.schemas surface; dispatch = VAT.dispatch surface }
           ~lookup_root:(VAT.root_layout surface |> require_root)
@@ -1244,7 +1244,7 @@ let render_review_prompt surface =
     { AR.completion_contract = None
     ; required_evidence = []
     ; evidence_posture = AR.Note_only
-    ; few_shot_block = ""
+    ; few_shot_block = ""; confirmation = None
     }
   in
   match

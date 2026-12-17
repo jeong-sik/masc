@@ -55,6 +55,13 @@ export default defineConfig({
       jsPlugins: ['./lint/route-path-literal.ts'],
       rules: { 'masc-dashboard/route-path-literal': 'error' },
     },
+    // A patchbay jack is written and split in one file (lint/patchbay-jack-literal.ts).
+    {
+      files: SOURCE_FILES,
+      excludeFiles: ['src/workspaces/lanes/patchbay-address.ts', ...TEST_FILES],
+      jsPlugins: ['./lint/patchbay-jack-literal.ts'],
+      rules: { 'masc-dashboard-patchbay/jack-literal': 'error' },
+    },
     // app.ts and the parts of the shell drawn beside main (top bar, nav rail, mobile nav) sit outside the
     // screen WorkspaceHost keeps on display, so they may read the address of the moment. Screens use other
     // shell modules (icons, shell-state), so the rule covers the rest of shell/.

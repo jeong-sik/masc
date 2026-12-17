@@ -61,6 +61,7 @@ import {
   LIVE_SIGNAL_WINDOW_SEC,
   parseFilterExpr,
   parseGateExpr,
+  parseInJack,
   parseOutJack,
   patchRequiresOperatorAuthority,
   removeUtilityFromPatch,
@@ -299,6 +300,13 @@ describe('server jack grammar in the rack', () => {
   it('connects dotted Keeper IDs and refuses padded Goal IDs', () => {
     expect(canConnectJacks('keeper:dev.out.one.out.turn_closed', 'keeper:ops.in.one.in.inbox')).toEqual({ ok: true })
     expect(canConnectJacks('goal: draft.out.completed', 'keeper:ops.in.inbox').ok).toBe(false)
+  })
+
+  // The server ends a jack's marker at the last dot, so a name can hold one and a port cannot.
+  it('refuses a port that holds a dot', () => {
+    expect(parseOutJack('addon:run1/wkbl.out.summary')?.portName).toBe('summary')
+    expect(parseOutJack('addon:run1/wkbl.out.summary.daily')).toBeNull()
+    expect(parseInJack('addon:run1/wkbl.in.act:send.now')).toBeNull()
   })
 
   it('accepts Task transition ports on their domain and refuses removed sources', () => {

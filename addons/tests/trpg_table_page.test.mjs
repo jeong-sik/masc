@@ -51,15 +51,17 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
 /**
  * A browser with one page in it, and the worker the page reads: the worker
  * serves [edition] with [total] lines until the test changes them. The page
- * is loaded and its reads are left for the test to answer.
+ * is loaded, in a tab someone sees unless [seen] is false, and its reads are
+ * left for the test to answer.
  */
 async function load(/** @type {string} */ name,
-  /** @type {{ edition: string, total: number, theme?: string, diceFrom?: number }} */ worker, motion = false) {
+  /** @type {{ edition: string, total: number, theme?: string, diceFrom?: number }} */ worker, motion = false,
+  seen = true) {
   /** @type {{ url: string, resolve: (answer: object) => void, reject: (error: Error) => void }[]} */
   const reads = []
   /** @type {string[]} */
   const made = []
-  /** @type {{ url: string, emit: (name: string, data: object) => void }[]} */
+  /** @type {{ url: string, closed: boolean, emit: (name: string, data: object) => void }[]} */
   const streams = []
   /** @type {string[][]} */
   const draws = []
@@ -85,12 +87,17 @@ async function load(/** @type {string} */ name,
   })
   elements.set('screen', Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => context }))
   const later = (/** @type {() => void} */ run, /** @type {number} */ ms) => setTimeout(run, ms).unref()
+  /** @type {(() => void)[]} */
+  const seeing = []
   Object.assign(globalThis, {
     HTMLInputElement: class extends Element {},
     HTMLSelectElement: class extends Element {},
     HTMLButtonElement: class extends Element {},
     document: { getElementById: (/** @type {string} */ id) => elements.get(id) ?? null, documentElement: { lang: '' },
-      title: '', body: { dataset: {} }, addEventListener() {} },
+      title: '', body: { dataset: {} }, visibilityState: seen ? 'visible' : 'hidden',
+      addEventListener: (/** @type {string} */ name, /** @type {() => void} */ listener) => {
+        if (name === 'visibilitychange') seeing.push(listener)
+      } },
     // Reduced motion lands a die at once, unless the test wants to see it tumble.
     window: { matchMedia: () => ({ matches: !motion }), devicePixelRatio: 1, setTimeout: later, clearTimeout },
     // The browser draws a frame of an animation when the test says so.
@@ -102,9 +109,14 @@ async function load(/** @type {string} */ name,
     EventSource: class {
       constructor(/** @type {string} */ url) {
         this.url = url
+        this.closed = false
         /** @type {Map<string, (event: { data: string }) => void>} */
         this.listeners = new Map()
         streams.push(this)
+      }
+
+      close() {
+        this.closed = true
       }
 
       addEventListener(/** @type {string} */ event, /** @type {(event: { data: string }) => void} */ listener) {
@@ -151,6 +163,12 @@ async function load(/** @type {string} */ name,
       await settle()
     },
     stream: () => streams[streams.length - 1],
+    /** The tab goes into the background, or comes back to the front. */
+    look: async (/** @type {'hidden' | 'visible'} */ state) => {
+      globalThis.document.visibilityState = state
+      for (const listener of seeing) listener()
+      await settle()
+    },
     settle,
     /** Answers the read at [index] with [body], or with what the worker serves now. */
     answer: async (/** @type {number} */ index = 0, /** @type {object | undefined} */ body = undefined) => {
@@ -364,6 +382,36 @@ async function rolling(/** @type {string} */ name) {
   return page
 }
 
+test('a frame whose roll was cut off before it drew rolls when the deck comes back to it', async () => {
+  const page = await open('cut-before-drawn', { edition: 'A.0', total: LONG, diceFrom: 99 }, true)
+  await page.seek(98)
+  await page.press('forward')
+  await page.animate()
+  // 100 is held, and its roll is cut off before it draws by a move to 101, which is on a page the page does not hold.
+  await page.press('forward')
+  await page.press('forward')
+  await page.animate()
+  await page.fail()
+  // The die of 99 landed, and 100 was never on the canvas: going back to 100 is one frame forward from 99.
+  assert.deepEqual([page.canvas(), page.drawn().includes(LANDED), page.status()], ['A.0#99', true, 'Failed to fetch'])
+  await page.press('back')
+  await page.animate()
+  assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#100', false])
+})
+
+test('two frames forward before the browser draws: the second rolls, and the next frame rolls on from it', async () => {
+  const page = await open('two-steps', { edition: 'A.0', total: LONG, diceFrom: 49 }, true)
+  await page.seek(48)
+  await page.press('forward')
+  await page.press('forward')
+  // The roll of 49 lands under the roll of 50, drawn in the same animation frame after it.
+  await page.animate()
+  assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#50', false])
+  await page.press('forward')
+  await page.animate()
+  assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#51', false])
+})
+
 test('a die cut off mid-roll lands on what the log says', async () => {
   const page = await rolling('roll')
   await page.press('forward')
@@ -435,4 +483,27 @@ test('a replay playing over a log that is deleted stops, and the page shows the 
   await page.hear('table', { edition: 'B.0', total: 0 })
   assert.deepEqual([page.canvas(), page.status(), page.reads.length], [UNOPENED, 'No campaign is open yet', 0])
   assert.equal(globalThis.document.body.dataset.mode, 'live')
+})
+
+test('a tab no one sees holds no stream, and follows from the frames it holds when it is seen again', async () => {
+  const page = await open('hidden', { edition: 'A.0', total: 3 })
+  const before = page.stream()
+  await page.look('hidden')
+  assert.deepEqual([before.closed, page.status()], [true, 'Reconnecting'])
+  // The worker wrote two lines while no one saw the tab.
+  Object.assign(page.worker, { total: 5 })
+  await page.look('visible')
+  assert.notEqual(page.stream(), before)
+  assert.deepEqual([page.stream().url, page.stream().closed], ['/api/live?after=3', false])
+  await page.hear('table', { edition: 'A.0', total: 5 })
+  await page.answerAll()
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#5', ''])
+})
+
+test('a page opened in a tab no one sees reads its frames, and follows once it is seen', async () => {
+  const page = await load('opened-hidden', { edition: 'A.0', total: 3 }, false, false)
+  await page.answerAll()
+  assert.deepEqual([page.canvas(), page.stream()], ['A.0#3', undefined])
+  await page.look('visible')
+  assert.equal(page.stream().url, '/api/live?after=3')
 })

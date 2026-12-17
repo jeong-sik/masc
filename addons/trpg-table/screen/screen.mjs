@@ -100,7 +100,10 @@ let state = deck(0)
 const reading = new Map()
 /** How many times the canvas was drawn. A roll stopped by a newer show() lands only on its own draw. */
 let paints = 0
-/** The frame on the canvas. No frame is -1: the frames were dropped, or nothing is drawn yet. */
+/**
+ * The frame on the canvas, or the one whose roll draws over it next. No frame
+ * is -1: the frames were dropped, or nothing is drawn yet.
+ */
 let shown = -1
 /**
  * Why the log cannot be read, as the stream says it.
@@ -114,6 +117,11 @@ let problem = null
  */
 let misread = null
 let connected = true
+/**
+ * The stream the page follows. A tab no one sees follows none.
+ * @type {EventSource | null}
+ */
+let source = null
 let rolling = 0
 /** @type {number | undefined} */
 let beat
@@ -455,11 +463,15 @@ async function show(/** @type {number} */ seq) {
   const roll = (/** @type {number} */ now) => {
     // A newer show() stops the roll. While nothing else is drawn, the dice show what the log says.
     if (!current()) {
-      if (paints === painted) draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+      if (paints !== painted) return
+      draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+      // The frame is on the canvas now, unless it is of a log the page dropped: that is no frame of the page's.
+      if (shown !== -1) shown = seq
       return
     }
     const elapsed = now - started
     draw(shownFrame.lines, shownFrame.dice, theme, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
+    shown = seq
     painted = paints
     if (elapsed < duration) requestAnimationFrame(roll)
   }
@@ -528,10 +540,11 @@ function move(/** @type {Deck} */ next) {
 }
 
 function follow() {
-  const source = new EventSource(`/api/live?after=${state.total}`)
+  const stream = new EventSource(`/api/live?after=${state.total}`)
+  source = stream
   // The stream names the edition when it connects and whenever the frames change under it. The frames
   // that follow are of that edition; the ones the page holds of another are dropped.
-  source.addEventListener('table', (event) => {
+  stream.addEventListener('table', (event) => {
     const named = /** @type {Named} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data))
     connected = true
     problem = null
@@ -550,26 +563,42 @@ function follow() {
     shown = -1
     move(rebased(state, named.total))
   })
-  source.addEventListener('frame', (event) => {
+  stream.addEventListener('frame', (event) => {
     const frame = /** @type {Frame} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data))
     frames.set(frame.seq, frame)
     connected = true
     problem = null
     move(arrived(state, frame.seq))
   })
-  source.addEventListener('problem', (event) => {
+  stream.addEventListener('problem', (event) => {
     problem = /** @type {Problem} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data)).problem
     render()
   })
-  source.addEventListener('open', () => {
+  stream.addEventListener('open', () => {
     connected = true
     render()
   })
   // The browser connects again by itself and names the last frame it had.
-  source.addEventListener('error', () => {
+  stream.addEventListener('error', () => {
     connected = false
     render()
   })
+}
+
+/**
+ * A tab no one sees holds no stream. A browser keeps six connections to one
+ * worker at most, and a stream holds one for as long as it is open: hidden
+ * tabs would leave none for the frames a seen tab reads. A tab seen again
+ * follows from the frames it holds, and a stream that starts far behind
+ * sends the newest frame only.
+ */
+function followWhileSeen() {
+  if (document.visibilityState === 'hidden') {
+    source?.close()
+    source = null
+    connected = false
+    render()
+  } else if (source === null) follow()
 }
 
 buttons.first.addEventListener('click', () => move(seek(state, 1)))
@@ -606,7 +635,8 @@ async function start() {
   }
   render()
   void show(state.at)
-  follow()
+  document.addEventListener('visibilitychange', followWhileSeen)
+  followWhileSeen()
 }
 
 void start()

@@ -170,6 +170,47 @@ class Frame(unittest.TestCase):
         self.assertIn("does not open a campaign", problem.reason)
         self.assertEqual(frames.watch(-1, 0)[1], problem)
 
+    def test_a_log_that_cannot_be_opened_is_said_and_its_frames_come_back_when_it_can(self):
+        self.play()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        before = frames.page(0, 100)
+        assert isinstance(before, Page)
+        log = self.state / "trpg-table" / "log.jsonl"
+        kept = log.with_name("kept.jsonl")
+        log.rename(kept)
+        # Opening a folder fails with an OSError for whoever runs the test, as a log without permissions does.
+        log.mkdir()
+        frames.refresh()
+        problem = frames.page(0, 100)
+        assert isinstance(problem, Unreadable)
+        self.assertIn(str(log), problem.reason)
+        self.assertEqual(frames.watch(-1, 0)[1], problem)
+        log.rmdir()
+        kept.rename(log)
+        frames.refresh()
+        self.assertEqual(frames.page(0, 100), before)
+
+    def test_a_page_past_the_kept_tables_shows_the_frames_a_fold_from_the_first_line_shows(self):
+        # Long enough that pages start before, on and after the tables kept every hundred lines.
+        campaign(self.state, "dungeon", 70)
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        lines_of_log = self.written()
+        self.assertGreater(len(lines_of_log), 250)
+        for after, limit in ((0, 100), (95, 10), (99, 1), (100, 100), (150, 100), (199, 2), (250, 100),
+                             (len(lines_of_log) - 1, 100)):
+            page = frames.page(after, limit)
+            assert isinstance(page, Page)
+            wanted = list(range(after + 1, min(after + limit, len(lines_of_log)) + 1))
+            self.assertEqual(([f["seq"] for f in page.frames], page.total), (wanted, len(lines_of_log)), (after, limit))
+            for shown in page.frames:
+                number = shown["seq"]
+                assert isinstance(number, int)
+                table = fold([event for line in lines_of_log[:number] for event in line])
+                assert table is not None
+                self.assertEqual((shown["lines"], shown["dice"], shown["at"]), (lines(table), dice(table), table.at))
+
     def test_a_log_replaced_under_the_reader_is_folded_again_as_the_next_edition(self):
         self.play()
         frames = Frames(self.state, "t")
@@ -191,6 +232,31 @@ class Frame(unittest.TestCase):
             table = fold([event for line in lines_of_log[:number] for event in line])
             assert table is not None
             self.assertEqual((shown["theme"], shown["lines"], shown["dice"]), ("space", lines(table), dice(table)))
+
+    def test_a_long_log_replaced_by_another_is_folded_from_none_of_the_old_log_s_tables(self):
+        campaign(self.state, "dungeon", 40)
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        old = frames.page(150, 1)
+        assert isinstance(old, Page) and old.frames, old
+        # Both logs are longer than the stretch after which the reader keeps a table.
+        with tempfile.TemporaryDirectory() as other:
+            campaign(Path(other), "space", 60)
+            replacement = (Path(other) / "trpg-table" / "log.jsonl").read_bytes()
+        (self.state / "trpg-table" / "log.jsonl").write_bytes(replacement)
+        frames.refresh()
+        lines_of_log = self.written()
+        self.assertGreater(len(lines_of_log), 200)
+        for after in (100, 150, 200):
+            page = frames.page(after, 100)
+            assert isinstance(page, Page)
+            self.assertEqual((page.edition, page.frames[0]["seq"]), ("t.1", after + 1))
+            for shown in page.frames:
+                number = shown["seq"]
+                assert isinstance(number, int)
+                table = fold([event for line in lines_of_log[:number] for event in line])
+                assert table is not None
+                self.assertEqual((shown["theme"], shown["lines"], shown["dice"]), ("space", lines(table), dice(table)))
 
     def test_a_deleted_log_is_an_unopened_table_of_the_next_edition(self):
         self.play()

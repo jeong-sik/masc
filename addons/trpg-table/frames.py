@@ -13,7 +13,12 @@ starts, and a reader that finds the log replaced under it folds it again from
 its first line as the next edition. It finds a replacement as records.Log
 does: the file is shorter, or the last line it read is no longer where it
 was. A page keeps the frames of one edition only, so a screen never shows
-frames of two logs as one."""
+frames of two logs as one.
+
+A table holds the whole campaign up to its line: tables kept for every line
+would take memory that grows with the square of the campaign's length. The
+reader keeps one table in a hundred, and a page folds the log again from the
+kept table before it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,6 +35,8 @@ from table import FOLDER, EventSource, Table, advance
 Frame = dict[str, object]
 # The screen before the first line: no campaign is open yet.
 UNOPENED: tuple[Line, ...] = tuple(lines(None))
+# The reader keeps the table after every this many lines.
+MARK_EVERY = 100
 
 
 def frame(seq: int, table: Table) -> Frame:
@@ -76,7 +83,9 @@ class Frames:
         self._reader = reader
         self._changed = threading.Condition()
         self._lines: list[Step] = []
-        self._tables: list[Table] = []
+        # The table after line MARK_EVERY * (i + 1), at index i: where a page starts folding.
+        self._marks: list[Table] = []
+        self._last: Table | None = None
         self._replaced = 0
         self._problem: str | None = None
         # Counts the changes to what is served, so a stream can wait for the next one.
@@ -89,38 +98,58 @@ class Frames:
         """Reads the lines the log gained and wakes whoever waits. Only the
         worker's thread calls this. A log whose lines read so far are no
         longer its first lines was replaced: it is folded again from its
-        first line, as the next edition."""
+        first line, as the next edition. A log that cannot be read, because
+        its lines do not make a campaign or because the file cannot be
+        opened, is a problem the page shows; the worker answers on, as it
+        does when its own reader fails."""
         with self._changed:
             changed = False
             try:
                 read = self._log.read()
                 kept = read[:len(self._lines)] == self._lines
                 start = len(self._lines) if kept else 0
-                last = self._tables[-1] if kept and self._tables else None
-                gained: list[Table] = []
-                for line in read[start:]:
+                last = self._last if kept else None
+                marks: list[Table] = []
+                for seq, line in enumerate(read[start:], start=start + 1):
                     last = advance(last, line)
-                    gained.append(last)
-            except LogError as error:
+                    if seq % MARK_EVERY == 0:
+                        marks.append(last)
+            except (LogError, OSError) as error:
                 problem = str(error)
             else:
                 problem = None
                 if not kept:
-                    self._tables, self._replaced = [], self._replaced + 1
-                self._tables.extend(gained)
+                    self._marks, self._replaced = [], self._replaced + 1
+                self._marks.extend(marks)
+                self._last = last
+                changed = len(read) > start or not kept
                 self._lines = read
-                changed = bool(gained) or not kept
             if changed or problem != self._problem:
                 self._problem = problem
                 self._version += 1
                 self._changed.notify_all()
 
     def page(self, after: int, limit: int) -> Page | Unreadable:
+        """Frames [after + 1] to [after + limit] of the edition served. The
+        lines and the mark they start from are taken under the lock; tables
+        do not change, so they are folded outside it."""
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
-            edition, total, tables = self._edition(), len(self._tables), self._tables[after:after + limit]
-        return Page(edition, total, tuple(frame(after + number, table) for number, table in enumerate(tables, start=1)))
+            edition, total = self._edition(), len(self._lines)
+            end = min(after + limit, total)
+            if end <= after:
+                return Page(edition, total, ())
+            # One table is kept for each full hundred lines, and [after] is under the lines held.
+            marked = after // MARK_EVERY
+            table = self._marks[marked - 1] if marked else None
+            folded = self._lines[marked * MARK_EVERY:end]
+        shown: list[Frame] = []
+        for seq, line in enumerate(folded, start=marked * MARK_EVERY + 1):
+            table = advance(table, line)
+            if seq > after:
+                shown.append(frame(seq, table))
+        return Page(edition, total, tuple(shown))
 
     def watch(self, version: int, timeout: float) -> tuple[int, Served]:
         """Waits up to [timeout] seconds for a change after [version]. Returns
@@ -130,4 +159,4 @@ class Frames:
             self._changed.wait_for(lambda: self._version != version, timeout)
             if self._problem is not None:
                 return self._version, Unreadable(self._problem)
-            return self._version, Readable(self._edition(), len(self._tables))
+            return self._version, Readable(self._edition(), len(self._lines))

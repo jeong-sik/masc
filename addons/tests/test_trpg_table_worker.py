@@ -15,6 +15,7 @@ import tempfile
 import threading
 import tomllib
 import unittest
+import urllib.error
 import urllib.request
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
@@ -491,6 +492,41 @@ class OverStdio(unittest.TestCase):
             "kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"}})["structuredContent"]
         self.assertEqual((refused["status"], refused["output"]), ("failed_before_effect", {"rows": [], "coverage": []}))
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+
+    def test_a_log_that_cannot_be_opened_is_an_error_reply_and_the_worker_and_its_screen_answer_on(self):
+        self.worker.act("open-1", OPEN)
+        address = self.worker.lanes(self.worker.observe())["trpg/screen"][0]["fields"]["text"]
+        path = self.state / "trpg-table" / "log.jsonl"
+        kept = path.with_name("kept.jsonl")
+        path.rename(kept)
+        # Opening a folder fails with an OSError for whoever runs the test, as a log without permissions does.
+        path.mkdir()
+        reply = self.worker.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []}, "sources": []})
+        self.assertEqual(reply["isError"], True)
+        self.assertIn(str(path), reply["content"][0]["text"])
+        # The worker read the log for its screen after that answer, and answers on.
+        self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(address + "api/frames?after=0&limit=1", timeout=DEADLINE_SECONDS)
+        with refused.exception as answer:
+            self.assertEqual((answer.code, str(path) in json.loads(answer.read())["problem"]), (500, True))
+        path.rmdir()
+        kept.rename(path)
+        self.assertIn("trpg/characters", self.worker.lanes(self.worker.observe()))
+        with urllib.request.urlopen(address + "api/frames?after=0&limit=100", timeout=DEADLINE_SECONDS) as answer:
+            self.assertEqual(json.loads(answer.read())["total"], len(path.read_text(encoding="utf-8").splitlines()))
+
+    def test_a_worker_started_on_a_log_it_cannot_open_answers(self):
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "trpg-table" / "log.jsonl").mkdir(parents=True)
+            # The worker answers initialize as it starts; one that read its screen's log first and died would not.
+            worker = Worker(Path(other))
+            try:
+                reply = worker.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []}, "sources": []})
+                self.assertEqual(reply["isError"], True)
+                self.assertEqual(worker.rpc("ping", {})["result"], {})
+            finally:
+                worker.close()
 
     def test_a_reply_too_large_for_the_frame_is_refused_before_anything_is_written(self):
         # The opening reply takes about 2100 bytes, and the refusal, with the screen's row, about 620.

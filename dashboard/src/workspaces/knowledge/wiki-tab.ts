@@ -257,7 +257,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const savingRef = useRef(false)
   const saveAbortRef = useRef<Disposable | null>(null)
   const mountedRef = useRef(true)
-  const preserveFeedbackSlugRef = useRef<string | null>(null)
 
   const selectedSlugRef = useRef(selectedSlug)
   selectedSlugRef.current = selectedSlug
@@ -483,11 +482,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   useEffect(() => {
     if (!selectedSlug || creatingNew || !canReadMember) return
     resetUploadUi()
-    if (preserveFeedbackSlugRef.current === selectedSlug) {
-      preserveFeedbackSlugRef.current = null
-    } else {
-      setSaveFeedback(null)
-    }
+    setSaveFeedback(null)
   }, [selectedSlug, creatingNew, canReadMember, epoch, resetUploadUi])
 
   const refreshByHand = () => props.refreshIndex()
@@ -647,7 +642,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             ? creatingNewRef.current
             : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey))
           if (stillOnThisDraft) {
-            preserveFeedbackSlugRef.current = savedSlug
             resetUploadUi()
             setSaveFeedback(null)
           }

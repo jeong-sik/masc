@@ -1,10 +1,10 @@
 category = "Rich Markdown"
-summary = "조사 결과를 제목, 마크다운 본문, 출처 순서로 보낸다. markdown 블록은 표를 그리지 않으니 표는 data_table 템플릿으로 따로 보낸다."
+summary = "조사 결과를 제목, 마크다운 본문, 출처 순서로 보낸다. 본문의 작은 마크다운 표는 표로 그려진다. 줄이 많거나 정렬·검색할 표는 data_table 템플릿으로 따로 보낸다."
 
-# Limits: header plain_text 150, markdown text 12,000, a context element's
-# text object 3000 (docs.slack.dev Block Kit reference, read 2026-12-17).
-# The markdown block does not render tables, task lists, horizontal lines or
-# highlighted code blocks.
+# Limits: header plain_text 150, markdown text 12,000 across every markdown
+# block in the message, a context element's text object 3000 (docs.slack.dev
+# Block Kit reference, read 2026-12-17). The markdown block renders tables,
+# task lists, dividers and highlighted code, without sorting, search or paging.
 blocks = '''
 [
   {"type": "header", "text": {"type": "plain_text", "text": {"$slot": "title"}, "emoji": true}},

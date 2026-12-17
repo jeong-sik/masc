@@ -35,7 +35,7 @@ Dashboard 는 두 자리 모두 카드로 그린다(§1).
 | MIDI 첨부 | `[MIDI]`, `/play` (fluidsynth) | 악보 재생기 |
 | 코드 블록 | 11개 언어 강조, 펜스 태그로만 고름 (`lib/masc_tui/ui/code_lexer.mli:33-53`). 복사 없음 | 강조·줄 번호·복사 단추가 있다(`dashboard/src/components/common/rich-code-preview.ts:577`, 쓰는 곳 `markdown-renderer.ts:815`) |
 | 수식 | `$tex$` 원문 | MathML (`markdown-embed-runtime.ts:617-640`, `math-renderer.ts`) |
-| Keeper 가 만든 동영상 | 저장 범주가 없다. `media_category` 에 `Video` 가 없다 (`lib/keeper/keeper_chat_media_store.mli:20-25`) | 같음 |
+| Keeper 가 만든 동영상 | 내려받을 파일로만 나온다. `Keeper_stream_media_accum.persisted_block` 의 `Video_*` 갈래가 일반 첨부 블록을 고른다 | 같음 |
 
 ## 2. 결과
 
@@ -146,8 +146,8 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 
 ### 3.5 Keeper 가 만든 동영상
 
-`Keeper_chat_media_store.media_category` 에 `Video` 를 더한다. `ext_of_media_type` 은 mp4·webm·mov 를 안다.
-새 variant 때문에 모든 `match` 가 경우를 더해야 한다. `_ ->` 로 흘려보내지 않는다.
+`Keeper_stream_media_accum.persisted_block` 의 `Video_mp4`·`Video_webm`·`Video_quicktime` 갈래가 동영상 블록을 고르게 한다.
+그 `match` 는 `Attachment_store.supported_mime` 을 빠짐없이 적는다. 새 블록을 더할 때도 `_ ->` 로 흘려보내지 않는다.
 
 ## 4. 헌법과 맞추기
 

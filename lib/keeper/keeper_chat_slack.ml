@@ -2640,13 +2640,14 @@ let adapter_loop_with_transport
         loop ()
     | Agent_core_media_delta { media_type; media_ref; _ } ->
         let fallback_block =
-          match Keeper_chat_media_store.category_of_media_type media_type with
-          | Keeper_chat_media_store.Image ->
+          match
+            Option.map Attachment_store.media_kind_of_mime
+              (Attachment_store.mime_of_string media_type)
+          with
+          | Some Attachment_store.Image ->
             fallback_image_block_opt ~base_url ~url:media_ref ~caption:None
-          | Keeper_chat_media_store.Audio
-          | Keeper_chat_media_store.Midi
-          | Keeper_chat_media_store.Document
-          | Keeper_chat_media_store.Other -> None
+          | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
+          | None -> None
         in
         queue_or_emit_media_url ~url:media_ref ~title:None ~fallback_block;
         loop ()

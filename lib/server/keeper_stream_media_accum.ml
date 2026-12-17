@@ -136,10 +136,15 @@ let persisted_block ~media_type media_ref =
       { name; dims = None; src = Some media_ref; svg = None; ph = None;
         via = None; size = None; data = None; mime_type = Some media_type;
         size_bytes = None; kind = None } in
-  match Keeper_chat_media_store.category_of_media_type media_type with
-  | Keeper_chat_media_store.Image ->
+  (* Every supported type is named, so a new one fails to compile here until
+     its block is chosen. MIDI is a file to download: a voice player cannot
+     play it. *)
+  match Attachment_store.mime_of_string media_type with
+  | Some
+      Attachment_store.(Image_png | Image_jpeg | Image_webp | Image_gif) ->
       Keeper_chat_blocks.Image { src = media_ref; cap = None; mime_type = Some media_type }
-  | Keeper_chat_media_store.Audio ->
+  | Some
+      Attachment_store.(Audio_mpeg | Audio_wav | Audio_ogg | Audio_mp4 | Audio_webm) ->
       Keeper_chat_blocks.Voice
         { secs = None;
           wave = None;
@@ -148,9 +153,11 @@ let persisted_block ~media_type media_ref =
           transcript = None;
           src = Some media_ref
         }
-  | Keeper_chat_media_store.Midi -> attachment "generated.mid"
-  | Keeper_chat_media_store.Document | Keeper_chat_media_store.Other ->
-      attachment generic_media_label
+  | Some Attachment_store.Audio_midi -> attachment "generated.mid"
+  | Some
+      Attachment_store.(
+        Video_mp4 | Video_webm | Video_quicktime | Document _ | Text _)
+  | None -> attachment generic_media_label
 
 let completed_to_chat_block ~base_dir = function
   | State.Wire_dropped dropped -> wire_drop_placeholder_block dropped

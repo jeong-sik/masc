@@ -260,12 +260,22 @@ usage and contention. Stop raising capacity when the extra work stops
 improving the outcomes.
 
 The optional `test/bench_keeper_fork.exe` takes a request count, simulated
-model latency in milliseconds and repetition count. It compares independent,
-paired and shared resources with one, two and four slots. Timing ends at
-producer acknowledgement. The program reopens the stores and checks the
-parent's actual intake selection order separately. `runner_io_calls` counts
-only operations routed through the runner's I/O hook. The fixture has no
-live model, parent turn or playout.
+model latency in milliseconds, repetition count, submission spacing in
+milliseconds and optionally `varied`. Zero spacing preloads a burst. Positive
+spacing uses the live runner and a fixed schedule. The varied fixture uses
+one long request (double the specified latency) then two short ones (half).
+Compare slots within one pattern. Each triplet rotates the order of the
+one, two and four slot runs. Every run uses a new temporary workspace.
+
+Wait starts at submission and ends on entry to the worker after reservation
+and revalidation. `queue_ms` integrates this depth. Each p95 is the nearest
+rank within the batch. The claim call and scheduled submission have separate
+clocks. Timing ends at the last committed parent queue entry. The benchmark
+then checks the journal acknowledgement, reopens both stores, verifies the
+parent's intake order, replays every input and checks for extra work.
+`runner_io_calls` counts only operations through the runner's I/O hook up
+to that last parent entry. This measures simulated worker latency, SQLite
+and intake. A real model, parent turn and playout need separate measurement.
 
 ### Exercise the station and parent queue together
 

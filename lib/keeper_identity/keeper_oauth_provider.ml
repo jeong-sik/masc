@@ -26,6 +26,7 @@ let error_to_string = function
 type credential_source =
   | Oauth_exchange
   | Github_cli of { hostname : string }
+  | No_credential
 
 type callback =
   | Server_callback
@@ -177,6 +178,42 @@ let https_field pairs key =
   then Ok value
   else Error (Wrong_type { field = key; expected = "an https:// URL" })
 
+(* A server that takes no credential has no token to carry in the clear, and
+   one a desktop app opens on this host is reachable only over loopback, where
+   nothing sits on the wire between masc and it. Plain http is admitted for
+   that case and no other: a non-loopback http server could still have its
+   answers replaced on the way.
+
+   The authority is read here, not through [Uri.host]: ocaml-uri reads
+   [http://127.0.0.1.example.com/] as host [127.0.0.1], which would admit
+   another host. Only these spellings pass, each alone or with a port. *)
+let loopback_hosts = [ "127.0.0.1"; "localhost"; "[::1]" ]
+
+let is_loopback_http url =
+  let scheme = "http://" in
+  String.starts_with ~prefix:scheme url
+  &&
+  let rest = String.sub url (String.length scheme) (String.length url - String.length scheme) in
+  let rec authority_end i =
+    if i >= String.length rest then i
+    else match rest.[i] with
+      | '/' | '?' | '#' -> i
+      | _ -> authority_end (i + 1)
+  in
+  let authority = String.sub rest 0 (authority_end 0) in
+  let is_port text =
+    String.length text >= 1 && String.length text <= 5
+    && String.for_all (function '0' .. '9' -> true | _ -> false) text
+  in
+  List.exists
+    (fun host ->
+      String.equal authority host
+      || (String.starts_with ~prefix:(host ^ ":") authority
+          && is_port
+               (String.sub authority (String.length host + 1)
+                  (String.length authority - String.length host - 1))))
+    loopback_hosts
+
 (* The id names a file and, through {!t} being private, whatever a caller
    builds from a declaration -- a directory holding the client this provider
    registered, for one. One path component, so that stays true. *)
@@ -308,11 +345,13 @@ let registration_names (provider : t) =
 let public_mcp_url (provider : t) =
   match provider.credential_source with
   | Github_cli _ -> None
-  | Oauth_exchange ->
+  | Oauth_exchange | No_credential ->
     let url = provider.mcp_url in
     (* Only a plain endpoint in the embedded catalog belongs in a copyable
-       configuration. Never project a query, userinfo or fragment. *)
-    if String.for_all
+       configuration. Never project a query, userinfo or fragment, and never
+       a loopback http address: it names this host, not a public endpoint. *)
+    if String.starts_with ~prefix:"https://" url
+       && String.for_all
          (function
            | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '/' | ':' -> true
            | _ -> false)
@@ -466,7 +505,43 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
     let* label = string_field pairs "label" in
     let* oauth = registration_fields pairs in
     let* keywords = string_list_field pairs "keywords" in
-    let* mcp_url = https_field pairs "mcp_url" in
+    (* Absent is the OAuth exchange, and every other spelling is an error
+       rather than a fallback: a typo here would otherwise send masc looking
+       for a token in a place the operator did not name. *)
+    let has_oauth_table = Option.is_some oauth.client_name || List.mem_assoc "oauth" pairs in
+    let* credential_source =
+      let* declared = optional_string_field pairs "credential_source" in
+      match declared with
+      | None | Some "oauth_exchange" -> Ok Oauth_exchange
+      | Some "github_cli" when has_oauth_table ->
+        Error (Wrong_type { field = "oauth"; expected = "absent for github_cli" })
+      | Some "github_cli" ->
+        let* hostname = string_field pairs "credential_source_host" in
+        Ok (Github_cli { hostname })
+      | Some "no_credential" when has_oauth_table ->
+        Error (Wrong_type { field = "oauth"; expected = "absent for no_credential" })
+      | Some "no_credential" -> Ok No_credential
+      | Some _ ->
+        Error
+          (Wrong_type
+             { field = "credential_source"
+             ; expected = "\"oauth_exchange\", \"github_cli\" or \"no_credential\""
+             })
+    in
+    let* mcp_url =
+      match credential_source with
+      | No_credential ->
+        let* url = string_field pairs "mcp_url" in
+        if String.starts_with ~prefix:"https://" url || is_loopback_http url
+        then Ok url
+        else
+          Error
+            (Wrong_type
+               { field = "mcp_url"
+               ; expected = "an https:// URL, or http:// on 127.0.0.1, localhost or [::1]"
+               })
+      | Oauth_exchange | Github_cli _ -> https_field pairs "mcp_url"
+    in
     let* authorize_params = string_table_field pairs "authorize_params" in
     let* () =
       match List.find_opt (fun (key, _) -> List.mem key registration_keys) authorize_params with
@@ -491,25 +566,6 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
     let* expires_at_env = string_field pairs "expires_at_env" in
     let* refresh_token_file = string_field pairs "refresh_token_file" in
     let* renew_before_sec = int_field pairs "renew_before_sec" in
-    (* Absent is the OAuth exchange, and every other spelling is an error
-       rather than a fallback: a typo here would otherwise send masc looking
-       for a token in a place the operator did not name. *)
-    let* credential_source =
-      let* declared = optional_string_field pairs "credential_source" in
-      match declared with
-      | None | Some "oauth_exchange" -> Ok Oauth_exchange
-      | Some "github_cli" when Option.is_some oauth.client_name || List.mem_assoc "oauth" pairs ->
-        Error (Wrong_type { field = "oauth"; expected = "absent for github_cli" })
-      | Some "github_cli" ->
-        let* hostname = string_field pairs "credential_source_host" in
-        Ok (Github_cli { hostname })
-      | Some _ ->
-        Error
-          (Wrong_type
-             { field = "credential_source"
-             ; expected = "\"oauth_exchange\" or \"github_cli\""
-             })
-    in
     if renew_before_sec < 0
     then Error (Wrong_type { field = "renew_before_sec"; expected = "a non-negative integer" })
     else
@@ -560,12 +616,20 @@ let places (provider : t) ~account =
 let takes_several_accounts (provider : t) =
   match provider.credential_source with
   | Oauth_exchange -> true
-  | Github_cli _ -> false
+  | Github_cli _ | No_credential -> false
 ;;
 
 let accepts_account (provider : t) account =
   if takes_several_accounts provider || Keeper_oauth_account.is_default account then Ok ()
   else
-    Error
-      (Printf.sprintf "%s uses the Keeper's gh login, which is one account; only %s can attach"
-         provider.label (Keeper_oauth_account.to_string Keeper_oauth_account.default))
+    let default = Keeper_oauth_account.to_string Keeper_oauth_account.default in
+    match provider.credential_source with
+    | Github_cli _ ->
+      Error
+        (Printf.sprintf "%s uses the Keeper's gh login, which is one account; only %s can attach"
+           provider.label default)
+    | No_credential ->
+      Error
+        (Printf.sprintf "%s takes no sign-in, so there is no second account to keep apart; only %s can attach"
+           provider.label default)
+    | Oauth_exchange -> Ok ()

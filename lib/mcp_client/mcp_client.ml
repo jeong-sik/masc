@@ -119,8 +119,9 @@ let http_post ~clock ~deadline_s : post =
   }
 
 (* Who writes the Authorization header: this client from a token it holds,
-   or the post, which keeps the credential where the request is sent from. *)
-type authorization = Bearer of string | By_transport
+   the post, which keeps the credential where the request is sent from, or
+   nobody, because the server asks for no credential at all. *)
+type authorization = Bearer of string | By_transport | Anonymous
 
 type era = Legacy | Modern
 
@@ -251,7 +252,7 @@ let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
   ]
   @ (match t.authorization with
      | Bearer token -> [ "Authorization", "Bearer " ^ token ]
-     | By_transport -> [])
+     | By_transport | Anonymous -> [])
   @ (if include_protocol_version
      then [ "MCP-Protocol-Version", t.protocol_version ]
      else [])
@@ -363,7 +364,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
   let module Feed = Mcp_client_listen in
   let requested = Feed.select t.changes ~resources in
   match t.era, t.authorization with
-  | Legacy, _ | Modern, By_transport -> Feed.Unsupported
+  | Legacy, _ | Modern, (By_transport | Anonymous) -> Feed.Unsupported
   | Modern, Bearer _ ->
     if requested = Mcp_transport_protocol.empty_subscription_filter then Feed.Unsupported else
     let id = Atomic.fetch_and_add t.request_ids.next 1 in
@@ -554,6 +555,11 @@ let connect_authorized_by_transport ?(client_name = default_client_name)
     ?(client_title = default_client_title) ?user_agent ~post ~url () =
   connect_with ~client_name ~client_title ~user_agent ~post ~url
     ~authorization:By_transport ()
+
+let connect_anonymous ?(client_name = default_client_name)
+    ?(client_title = default_client_title) ?user_agent ~post ~url () =
+  connect_with ~client_name ~client_title ~user_agent ~post ~url
+    ~authorization:Anonymous ()
 
 type header_kind = Header_string | Header_integer | Header_boolean
 

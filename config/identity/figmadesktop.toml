@@ -1,0 +1,28 @@
+# The MCP server the Figma desktop app opens on this host.
+# https://developers.figma.com/docs/figma-mcp-server/local-server-installation/
+#
+# Figma's remote server (figma.toml) admits catalog clients only. This one is
+# local, takes no sign-in, and Figma's guide tells clients outside its list to
+# add this address. It answers only while the desktop app is open with the
+# server switched on: in a Design file, switch to Dev Mode and press "Enable
+# desktop MCP server" in the MCP server section of the right sidebar.
+#
+# What it cannot do, per the same page: write to the canvas or send UI to
+# Figma. It needs a Dev or Full seat on a Professional, Education,
+# Organization, Government or Enterprise plan.
+#
+# masc reaches 127.0.0.1 from where the masc server runs, so this works when
+# the desktop app runs on that same machine.
+
+id = "figmadesktop"
+label = "Figma Desktop"
+keywords = ["피그마", "디자인", "design", "desktop", "데스크톱"]
+mcp_url = "http://127.0.0.1:3845/mcp"
+
+credential_source = "no_credential"
+
+# Declared for every source and left empty here: nothing is issued to keep.
+access_token_env = "FIGMA_DESKTOP_ACCESS_TOKEN"
+expires_at_env = "FIGMA_DESKTOP_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.figmadesktop/refresh_token"
+renew_before_sec = 600

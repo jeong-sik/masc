@@ -119,7 +119,7 @@ type identity =
   | Bot of { app : string }
   | Web_domain of string          (* 호스트가 정규화한 도메인 *)
   | Addon_output of { package : string; output : string }
-  | Workspace                     (* 작업 공간·샌드박스 파일과 명령 출력 *)
+  | Workspace                     (* 작업 공간 파일, 네트워크가 닫힌 샌드박스의 명령 출력 *)
   | Unknown
 ```
 
@@ -221,7 +221,11 @@ type effect =
   - `keeper_surface_post`, `keeper_surface_react`: 대상을 풀어 낸 값이 이 턴의 `continuation_channel` 과 같은 대화면 `Answers_here`, 아니면 `Posts_elsewhere`. 같은 대화는 채널 종류, 채널 id, 스레드가 같을 때다. 사용자 id 와 workspace 는 비교하지 않는다.
   - `Tool_peer_artifact`: 공유 폴더로 보내기는 `Posts_elsewhere`(`lib/keeper/keeper_tool_approval_policy.ml:25-31`).
   - `Write`, `Edit`: `Persists`. 작업 공간 파일은 다음 세션이 `Workspace` 로 읽는다.
-  - `Execute`: `Runs_code`.
+  - `Execute`: `Runs_code`. 결과 신원은 그 호출의 샌드박스 네트워크 모드로 정한다(`lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.mli:9-17`, 호출 기록의 `network_mode` `lib/keeper_tool_call_log_context.mli:32`).
+    - `Network_none`: `Workspace`.
+    - `Network_inherit`, `Network_policy`, 모드를 모름(`None`): `Unknown`.
+    - 네트워크가 열린 명령(`gh issue view`, `gh api`, `curl`)은 남의 글을 가져온다. 같은 글을 웹 가져오기로 읽으면 `Web` 인데 명령으로 읽으면 빠지는 길을 막는다.
+    - `Network_policy` 에서 프록시가 통과시킨 도메인을 호출마다 묶을 수 있으면, 나중에 그 도메인의 `Web_domain` 으로 좁힌다(확인 필요).
   - Board, 예약, fork, 작업 도구: 읽기 동작은 `Within`, 쓰기 동작은 `Hands_off` 나 `Persists`.
   - 예약: 만들기는 `Persists`. Add-on 동작 예약은 `Writes_outside`. 둘 다 줄에 세션 기록과 주인공을 싣는다(§3.5).
   - 기다림(`keeper_receipt_wait`): 결과 신원은 기다린 원래 호출의 결과 신원이다.
@@ -236,7 +240,7 @@ type effect =
 - 저장소 줄: Board 글, Task, 기억, 헌장 규범, 스킬, 위키, 예약과 예약 메시지, Add-on 동작 예약.
 - 패치 배달: Keeper 출력 잭에서 나간 사건이 다른 Keeper 받은편지함에 닿으면 보낸 Keeper 의 세션 기록. walk 출력은 walk 를 깨운 사건의 기록과 walk 가 쓴 검색 결과의 도메인.
 - 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 손님 walk 가 같은 앱으로 보낸 답은 그 손님의 신원을 적는다. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
-- 작업 공간 파일에는 기록 칸이 없다. 그래서 다시 읽으면 `Workspace` 다. `Write`·`Edit` 는 `Persists` 로 묻는 칸에 걸린다.
+- 작업 공간 파일에는 기록 칸이 없다. 그래서 다시 읽으면 `Workspace` 다. `Write`·`Edit` 는 `Persists` 로 묻는 칸에 걸린다. 네트워크가 열린 명령이 받아 적은 파일도 다음 세션에서는 `Workspace` 다(§5).
 
 저장 형식: 줄에 기록 칸을 더한다. 이 RFC 뒤에 쓴 줄은 칸을 꼭 가진다. 칸이 없는 줄은 `{Unknown}` 으로 읽는다. 옛 줄을 바꾸는 migration 도, 옛 형식 reader 도 만들지 않는다. 기록하지 않았다는 사실을 그대로 읽는다.
 헌장 규범과 Keeper 가 낸 스킬도 칸이 없으면 `{Unknown}` 이다. 그러면 줄이 `unknown` 을 적은 Keeper 는 모든 세션이 묻는다. 그래서 대시보드에서 운영자가 지금 있는 규범과 스킬을 하나씩 확인할 수 있게 한다. 확인은 운영자가 쓴 것으로 기록한다(`Operator_console` 이나 운영자 `Masc_person`). 운영자가 직접 하는 일이라 migration 이 아니다.
@@ -287,7 +291,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 - 읽기: 지금 패치 읽기는 거절한 파일을 「읽지 못함」과 「옆으로 치움」으로 나눈다(`lib/patchbay_runtime.ml:1440-1456`). 길 배달에는 맞는 나눔이다. 빠진 패치는 배달을 줄일 뿐이다. 묻기만 더하는 줄에는 거꾸로다. 그래서 줄은 패치 검사와 따로 모은다.
   - TOML 로 읽힌 파일은 `[[outside_text]]` 표만 따로 검사한다. 표가 맞으면, 패치의 다른 부분이 거절되거나 그래프·walk 규칙·고리·id 겹침으로 격리돼도 줄을 지킨다. 고리 격리는 켜진 패치 전체를 함께 보므로, 다른 패치가 바뀌어도 이 패치가 격리된다(`lib/patchbay/patchbay_toml.mli:160-176`).
   - TOML 로 읽히지 않은 파일, 표가 틀린 파일, 일반 파일이 아닌 것, 이름이 틀린 파일, 폴더·입출력 오류는 「줄을 읽지 못함」이다. 그 안에 줄이 있었는지 알 수 없다. 이 상태에서는 모든 Keeper 의 남의 글이 있는 세션에서 밖으로 나가는 일을 묻는다.
-  - 값: 상관없는 패치 파일의 오타 하나가 모든 Keeper 의 묻기를 켠다. walk RFC §3.9 는 손님 답에서 반대로 골랐다. 손님 walk 는 도구가 없어서 그 선택이 안전했다. 이 줄은 지키는 장치라 읽지 못한 것을 없는 것으로 보면 규칙이 몰래 풀린다.
+  - 값: 상관없는 패치 파일의 오타 하나가 모든 Keeper 의 묻기를 켠다. `Workspace_file` 도 처지라서, 파일을 하나라도 읽은 세션은 모두 걸린다. 사실상 모든 코딩 세션이다. 대시보드 「설정 오류」에 이 상태를 맨 위로 보인다. walk RFC §3.9 는 손님 답에서 반대로 골랐다. 손님 walk 는 도구가 없어서 그 선택이 안전했다. 이 줄은 지키는 장치라 읽지 못한 것을 없는 것으로 보면 규칙이 몰래 풀린다.
   - 되돌리기: 이 RFC 앞 판의 서버는 `[[outside_text]]` 를 모르는 키로 거절한다. 그 서버로 되돌리면 이 규칙도 없다.
 - 권하는 줄은 패치 템플릿 `config/patch-templates/outside-text-guard.toml` 로 낸다(`lib/patchbay_templates.mli`). 템플릿의 `keeper` 는 자리 이름이다. 대시보드에서 Keeper 를 골라 넣는다.
 
@@ -305,9 +309,12 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
     - 턴을 붙잡고 기다리게 하지 않는다. Keeper 턴에 채팅 승인을 두었을 때 모든 호출이 기다리다 거절됐다(`lib/server/server_routes_http_keeper_stream.ml:241-252`).
     - 같은 Keeper·도구·인자·세션 기록·주인공의 요청이 이미 기다리고 있으면 새로 넣지 않는다. 자율 고리가 같은 호출을 거듭 맡겨 대기열을 채우지 않게 한다.
   - Slack 버튼은 지금 운영 Keeper 에서만 된다. 개인 Keeper 의 질문은 대시보드 대기 목록과 데스크톱 알림으로 간다(§7 의 5).
-- 답할 수 있는 사람은 주인공과 운영자뿐이다.
-  - 주인공이 `Person p` 면 p 와 운영자, `Operator` 나 `Nobody` 면 운영자다.
-  - 세션 기록에 있는 신원은 답할 수 없다. 글을 심은 사람이 자기가 부른 질문에 답하지 못하게 한다.
+- 답할 수 있는 사람은 주인공과 운영자뿐이다. 판정은 답한 사람의 신원으로 한다.
+  - 운영자의 신원은 운영자 권한을 가진 masc 사람, 그 사람에게 연결된 계정, `Operator_console` 이다.
+  - 답한 사람이 주인공과 같으면(§3.2 의 「같다」) 받는다. 주인공의 메시지도 세션 기록에 있지만, 주인공에 대해서는 처지가 없다.
+  - 답한 사람이 운영자면, 그 신원이 이 세션 기록에서 처지를 갖지 않을 때만 받는다. 주인공이 다른 사람이고 운영자의 Slack 계정이 같은 스레드에 글을 썼으면, 그 글도 남의 글이다. 그 계정이 털렸을 수 있으니 운영자의 답도 받지 않는다.
+  - 그 밖의 신원은 받지 않는다. 글을 심은 사람이 자기가 부른 질문에 답하지 못하게 한다.
+  - 값: 주인공이 `Nobody` 이고 운영자의 글이 세션에 있으면 답할 사람이 없다. 그 호출은 거절로 끝난다. 새 대화로 시작하면 기록이 비워진다.
   - 지금 Slack 버튼은 연결되고 허락된 계정이면 누구의 누름이든 받는다(`lib/gate/slack_tool_approval.ml:363-370`). `outside_text` 질문에는 이 규칙을 쓰지 않는다. 누른 계정이 가리키는 사람이 주인공이나 운영자일 때만 받는다.
 - 이 질문에는 사람만 답한다. `Yolo`, Gate 모드(`Manual`·`Auto_judge`·`Always_allow`), Keeper 마다의 항상 허용, 정확히 맞는 항상 허용 규칙, 턴 단위 허락(`lib/keeper/keeper_gate.mli:33-60`)은 `outside_text` 연산을 대신 답하지 않는다. 그 설정들은 이 줄보다 먼저 있었고, 남의 글이 시킨 일을 뜻하지 않았다. 자동 판정은 모델이 쓴 인자를 모델이 보는 것이라 이 질문에 맞지 않는다.
 - 승인은 승인할 때의 세션 기록과 주인공에 묶인다. 지금 주인공이 같고 지금 기록이 그 기록에 들어갈 때만 쓴다. 채팅 승인의 늦게 온 답도 같다. 깨끗한 세션에서 받은 승인이 남의 글을 읽은 세션의 같은 호출을 통과시키지 않는다.
@@ -347,11 +354,12 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 처지: 신원 × 주인공 × zone 에서 읽은 사실 → 처지 또는 없음. zone 읽기는 OCaml 이 하고, 읽은 사실은 닫힌 값으로 넘긴다.
   - 판정: Keeper × 처지 집합 × 일 × 줄 읽기 상태 × 기록 읽기 상태 → `Run | Ask`.
   - 승인 쓰기: 승인 때 (기록, 주인공) × 지금 (기록, 주인공) → 쓸 수 있음 여부.
-  - 답할 사람: 주인공 × 세션 기록 × 답한 사람의 신원 → 받음 또는 거절.
+  - 명령 결과 신원: 샌드박스 네트워크 모드(option) → 신원.
+  - 답할 사람: 주인공 × 세션 기록 × 답한 사람의 신원 × 운영자 여부 × zone 에서 읽은 사실 → 받음 또는 거절.
   - 맡기기: 채팅 승인 유무 × `Ask` → 채팅으로 묻기 또는 Gate 에 맡기기.
 - 증명하는 법칙
   - 지킴: 줄 r 이 Keeper k 에 켜져 있고, 처지 집합이 `r.writers` 와 겹치고, 일이 `r.ask` 에 있으면 판정은 `Ask` 다.
-  - 정확함: `Ask` 는 셋 중 하나일 때만 나온다. 맞는 줄이 있다. 줄을 읽지 못했고, 처지 집합이 비지 않았거나 기록을 읽지 못했고, 일이 밖으로 나가는 일이다. Keeper k 에 줄이 있고, 기록을 읽지 못했고, 일이 그 줄의 `ask` 에 있다.
+  - 정확함: `Ask` 는 셋 중 하나일 때만 나온다. 맞는 줄이 있다. 줄을 읽지 못했고, 처지 집합이 비지 않았거나 기록을 읽지 못했고, 일이 밖으로 나가는 일이다. Keeper k 에 줄이 있고, 기록을 읽지 못했고, 일이 그 줄의 `ask` 에 있다. 이 경우는 그 줄의 `writers` 와 상관없이 묻는다.
   - 지금 그대로: 줄을 읽었고 Keeper k 에 줄이 없으면 판정은 `Run` 이다. 기록을 읽었는지와 상관없다.
   - 주인공의 일: 처지 집합이 비어 있고 기록을 읽었으면 판정은 `Run` 이다.
   - `Within` 과 `Answers_here` 의 판정은 늘 `Run` 이다.
@@ -362,7 +370,8 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 상대값: 처지는 주인공에 따라 바뀐다. 기록에는 처지가 없다.
   - 확인 안 된 화자: 계정 없는 설치의 Slack 화자, Discord 화자, user id 없는 화자, 에이전트 세션의 주인공은 `Nobody` 다. `Nobody` 와 같은 신원은 없다.
   - 승인: 주인공이 다르거나 지금 기록이 승인 때 기록에 들어가지 않으면 쓰지 않는다.
-  - 답하는 사람: `outside_text` 질문의 답은 주인공이나 운영자만 낸다. 세션 기록에 있는 신원의 답은 받지 않는다.
+  - 답하는 사람: 답한 사람의 신원이 주인공과 같으면 받는다. 운영자이고 세션 기록에서 처지를 갖지 않으면 받는다. 그 밖은 받지 않는다. 그래서 주인공의 답은 늘 받고, 세션 기록에서 처지를 가진 신원의 답은 늘 거절한다.
+  - 명령 출력: 명령 결과 신원은 네트워크 모드가 `Network_none` 일 때만 `Workspace` 다. 그 밖은 `Unknown` 이다.
   - 맡기기: `Ask` 는 채팅으로 묻거나 Gate 에 맡겨진다. 어느 쪽에서도 `Run` 이 되지 않는다. Gate 의 모드와 항상 허용은 `outside_text` 연산의 결정을 바꾸지 않는다.
   - 찾지 못한 도구: `Unresolved` 는 `Writes_outside` 이고 결과 신원은 `Unknown` 이다.
   - 저장 검사를 통과한 줄은 `writers`·`ask` 가 비지 않고, `ask` 에 `Within`·`Answers_here` 가 없고, Keeper 가 `Native_full` 이 아니다.
@@ -379,6 +388,8 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - `Unresolved` 를 `Within` 으로 본다.
   - 승인을 기록이나 주인공 없이 맞춘다.
   - 연결되고 허락된 아무 계정의 답을 받는다 → 글을 심은 동료 계정이 자기 질문을 승인한다.
+  - 세션 기록에 있는 모든 신원의 답을 거절한다 → 주인공의 답도 거절되어 묻는 호출이 모두 거절로 끝난다.
+  - 네트워크가 열린 샌드박스의 명령 출력을 `Workspace` 로 본다 → `gh` 로 읽은 이슈 글 뒤의 위임이 묻지 않고 나간다.
   - 채팅 승인이 없는 턴에서 `Ask` 를 `Run` 으로 본다.
   - Gate 의 `Always_allow` 가 `outside_text` 연산을 통과시킨다.
 - Rocq 가 보장하는 것은 위 결정 함수의 법칙과, 뽑은 OCaml 이 커밋된 파일과 같다는 것까지다.
@@ -417,6 +428,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 - 비밀 흐름. 같은 대화에 답하기(`Answers_here`)는 묻지 않는다. 그래서 여럿이 보는 채널 스레드에서 주인의 사적 기록을 답에 넣게 하는 주입은 이 RFC 로 막히지 않는다. 다음 RFC 에서 읽은 기록의 비밀 표시와 답할 곳의 청중으로 다룬다.
 - 값 단위 추적. 모델이 남의 글을 실제로 따랐는지는 보지 않는다.
 - 기본 내장 도구로 하는 일. `Native_full` Keeper 에는 줄을 적지 못한다(§3.6).
+- 네트워크가 열린 명령이 받아 적은 파일을 다음 세션이 읽는 길. 작업 공간 파일에는 기록 칸이 없어서 `Workspace` 로 읽힌다. 파일마다 기록을 달려면 샌드박스 파일 시스템을 감싸야 한다. 그래서 이 RFC 밖에 둔다. 이 길을 막으려는 운영자는 줄의 `writers` 에 `workspace_file` 을 넣는다.
 - 격리 읽기 walk.
 - Slack 검색(W2).
 - 손님 walk. 지금도 도구가 없다.
@@ -426,11 +438,11 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 | 층 | 하는 것 | 확인 |
 |---|---|---|
 | 0 | Rocq suite `outside_text`, 뽑은 OCaml. 어휘가 없는 도구 묶음의 닫힌 어휘 | `proofs/verify.sh` 다섯 검사, CI type-check |
-| 1 | 신원·주인공·처지 판정, Slack 글쓴이 workspace, 대시보드 턴의 보낸 사람, 도구 어휘 → 일·결과 신원 `match`, 스레드 읽기·채팅 기록 결과의 `writer` 필드 | CI 시험: 연결·손님·모르는 사람·봇·이 Keeper 글이 섞인 스레드 결과, 주인공이 바뀌면 처지가 바뀜 |
+| 1 | 신원·주인공·처지 판정, Slack 글쓴이 workspace, 대시보드 턴의 보낸 사람, 도구 어휘 → 일·결과 신원 `match`, 스레드 읽기·채팅 기록 결과의 `writer` 필드 | CI 시험: 연결·손님·모르는 사람·봇·이 Keeper 글이 섞인 스레드 결과, 주인공이 바뀌면 처지가 바뀜, 명령 결과 신원이 네트워크 모드를 따름 |
 | 2 | 세션 기록 저장소, 시스템 프롬프트·메시지·도구 결과의 조각별 신원, 호스트 신호·내장 도구 런타임 | CI 시험: 요약 뒤 기록 유지, 새 세션에서 비움, 끼운 주변 글의 신원, 기록을 쓰지 못하면 묻기 |
 | 3 | 줄에 기록과 주인공 싣기. 큐 줄(위임·메시지·완료) → Board·Task → 예약 → 기억·위키 → 헌장·스킬(운영자 확인 화면 포함) → 보낸 글 기록 순으로 저장소마다 한 PR | CI 시험: 칸 없는 줄은 `{Unknown}`, 받은 세션의 기록이 실린 기록을 포함 |
 | 4 | 패치 `[[outside_text]]` 따로 읽기·저장 검사·운영자 권한·읽기 상태·템플릿·대시보드 오류 | CI 시험 + 편집기 왕복 고정 파일 |
-| 5 | 판정 훅을 모든 턴에, Gate `outside_text` 연산, 승인의 기록·주인공 묶기 | CI 시험 + 운영에서 사용자와 함께: 모르는 사람 글이 든 스레드를 읽고 위임을 부탁해 질문이 뜨는지 |
+| 5 | 판정 훅을 모든 턴에, Gate `outside_text` 연산, 승인의 기록·주인공 묶기 | CI 시험: 네트워크가 열린 샌드박스에서 `gh issue view` 로 읽은 글 뒤의 위임이 묻는지, 주인공의 답은 받고 글을 쓴 계정의 답은 거절하는지. 운영에서 사용자와 함께: 모르는 사람 글이 든 스레드를 읽고 위임을 부탁해 질문이 뜨는지 |
 | 6 | Lane Add-on manifest 선언 | CI 시험: 선언 없는 도구·출력·동작의 기본값, 잘못된 이름 거절 |
 
 - 0층이 타입을 낸다. 1층부터는 그 타입을 쓴다.
@@ -440,9 +452,9 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 
 ## 7. 열린 질문
 
-1. 5층을 켤 때 템플릿 패치를 어느 Keeper 에 켤까. 권함: Slack 앱을 가진 개인 Keeper 부터 켠다. 자율 Keeper 는 §6 의 수를 본 뒤 정한다.
+1. 5층을 켤 때 템플릿 패치를 어느 Keeper 에 켤까. 권함: Slack 앱을 가진 개인 Keeper 부터 켠다. 자율 Keeper 와 네트워크가 열린 샌드박스를 쓰는 코딩 Keeper 는 §6 의 수를 본 뒤 정한다. 코딩 Keeper 는 명령을 한 번 부르면 그 세션이 `Unknown` 을 가진다.
 2. 템플릿 줄에 `linked_person`(연결된 동료)을 넣을까. 권함: 넣는다. 동료 계정도 털릴 수 있다. 빼는 것은 운영자가 패치에서 고른다.
 3. `Answers_here` 를 채널(여럿이 봄)과 DM 으로 나눌까. 권함: 비밀 흐름 RFC 에서 나눈다.
-4. 템플릿 줄에 `workspace_file` 을 넣을까. 권함: 넣지 않는다. 코딩 Keeper 는 저장소 파일과 명령 출력을 늘 읽는다. 넣으면 모든 코딩 세션이 묻는다. 그 대신 `Write`·`Edit` 는 `persists` 로 묻는다. 남의 글을 파일에 옮겨 적는 길이 거기서 걸린다.
+4. 템플릿 줄에 `workspace_file` 을 넣을까. 권함: 넣지 않는다. 코딩 Keeper 는 저장소 파일을 늘 읽는다. 넣으면 모든 코딩 세션이 묻는다. 네트워크가 열린 샌드박스의 명령 출력은 `Unknown` 이라 이 칸과 상관없이 걸린다. 그 대신 `Write`·`Edit` 는 `persists` 로 묻는다. 남의 글을 파일에 옮겨 적는 길이 거기서 걸린다.
 5. 개인 Keeper 의 질문을 Slack 버튼으로도 받을까. 지금 Slack 버튼은 운영 Keeper 에서만 된다. 권함: 받는다. 누를 수 있는 사람은 그 Keeper 의 주인 한 사람으로 둔다. 따로 PR 로 낸다.
 6. 개인 Keeper 의 주인이 자기 Keeper 의 줄을 더할 수 있게 할까. 줄은 묻기만 더하므로 더하기는 위험이 없다. 권함: 더하기는 주인에게 연다. 지우기와 끄기는 운영자에게만 둔다.

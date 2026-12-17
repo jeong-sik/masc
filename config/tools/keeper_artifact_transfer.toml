@@ -8,7 +8,7 @@ host_list lists files the host placed in your private to-keeper folder. from_hos
 
 export reads the file at path and returns {"artifact": "<sha256>"}. Put that string in masc_keeper_delegate artifacts or keeper_skill_validate artifact. materialize writes the bytes of artifact to path, replacing a different file there.
 
-attach reads the file at path and returns it as one of your attachments, with its attachment_id (att_<64 hex>). Put that id in keeper_surface_post attachment_ids to send the file to Slack or Discord. name sets the file name people see and defaults to the last part of path. A file whose format the server does not read, such as an archive, is kept as a download; HTML, SVG and scripts are refused. The bytes never pass through the model."""
+attach reads the file at path and returns it as one of your attachments, with its attachment_id (att_<64 hex>). Put that id in keeper_surface_post attachment_ids to send the file to Slack or Discord. name sets the file name people see and defaults to the last part of path. A file whose format the server does not read, such as an archive, is kept as a download; a file that opens as HTML or SVG markup is refused. Your unposted attachments share one temporary budget and the oldest is dropped when it overflows, so attach right before posting. The bytes never pass through the model."""
 
 defer_loading = true
 

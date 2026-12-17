@@ -1454,8 +1454,11 @@ it calls `keeper_artifact_transfer` with `{"action":"attach","path":"reports/sum
 The file becomes one of the Keeper's attachments and the result carries its
 `attachment_id`. The Keeper then puts that id in `keeper_surface_post`
 `attachment_ids`. `name` changes the file name people see. A format the server
-does not read, such as an archive, goes out as a download. HTML, SVG and
-scripts are refused. Only the Keeper that attached the file can send it.
+does not read, such as an archive, goes out as a download. A file that opens
+as HTML or SVG markup is refused. Only the Keeper that attached the file can
+send it. A Keeper's unposted attachments share one temporary budget and the
+oldest is dropped when it overflows, so the Keeper attaches right before
+posting.
 
 ## Publish a report as an artifact
 

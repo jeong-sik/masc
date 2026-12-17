@@ -161,7 +161,15 @@ let attach ~base_path ~keeper ~name bytes =
         Tool_result.Workflow_rejection
       | Invalid_keeper_name _ | Store_io_failed _ -> Tool_result.Runtime_failure
     in
-    Keeper_tool_execution.failure ~class_ (Attachment_store.put_error_to_string error)
+    let effect_disposition =
+      match error with
+      | Attachment_store.Store_io_failed _ -> Tool_result.Effect_outcome_unknown
+      | Payload_too_large _ | Forbidden_mime _ | Empty_payload | Unsupported_or_unknown_format _
+      | Mime_mismatch _ | Encrypted_document _ | Invalid_keeper_name _ ->
+        Tool_result.Proven_pre_effect
+    in
+    Keeper_tool_execution.failure ~class_ ~effect_disposition
+      (Attachment_store.put_error_to_string error)
 
 let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
   let fail class_ detail = Keeper_tool_execution.failure ~class_ detail in
@@ -350,9 +358,15 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
           |> Keeper_tool_execution.with_retained_artifacts [ blob ]
         with Sys_error detail -> fail Tool_result.Runtime_failure detail))
   | Ok (Keeper_peer_artifact_request.Attach { path; name }) ->
-    (* The store refuses each kind above its own limit, so the read stops one
-       byte past the largest of them; the peer-artifact ceiling is for exports. *)
-    let limit = max (Attachment_store.max_bytes ()) (Attachment_store.max_video_bytes ()) in
+    (* One attached file must fit both the store's largest per-kind limit and
+       the Keeper's whole temporary budget: a bigger one would push out every
+       other unposted file and then be pushed out by the next. The read stops
+       one byte past that; the peer-artifact ceiling is for exports. *)
+    let limit =
+      Int.min
+        (Int.max (Attachment_store.max_bytes ()) (Attachment_store.max_video_bytes ()))
+        Attachment_store.default_ephemeral_max_bytes
+    in
     (match
        Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?turn_sandbox_factory
          ~config ~meta ~path ~max_bytes:(limit + 1) ()
@@ -364,9 +378,11 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
      | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
        fail Tool_result.Runtime_failure detail
      | Ok bytes when String.length bytes > limit ->
-       fail Tool_result.Policy_rejection
+       Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+         ~effect_disposition:Tool_result.Proven_pre_effect
          (Printf.sprintf
-            "The file is larger than %d bytes, the largest attachment this server keeps"
+            "The file is larger than %d bytes, the most one Keeper can hold \
+             unposted; nothing was stored"
             limit)
      | Ok bytes -> attach ~base_path ~keeper ~name bytes)
   | Ok (Keeper_peer_artifact_request.Materialize { path; artifact }) ->

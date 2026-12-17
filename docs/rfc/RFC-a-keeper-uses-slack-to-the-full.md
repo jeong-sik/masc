@@ -153,8 +153,10 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 
 잃는 것: Keeper 가 준 링크에 미리보기 카드가 붙지 않는다. masc 가 올린 파일과 이미지 블록은 펼침이 아니라서 그대로 보인다.
 
-남는 것: 파일을 올릴 때 Keeper 글은 `files.completeUploadExternal` 의 `initial_comment` 로 간다.
-이 메서드에는 펼침을 끄는 인자가 없다. 리치 RFC 층 2 가 글을 블록으로 옮기면 함께 닫힌다.
+남는 것:
+
+- 파일을 올릴 때 Keeper 글은 `files.completeUploadExternal` 의 `initial_comment` 로 간다. 이 메서드에는 펼침을 끄는 인자가 없다. 리치 RFC 층 2 가 글을 블록으로 옮기면 함께 닫힌다.
+- 손님 walk 답(`Slack_rest_client.build_post_message_request`)은 Keeper 글의 `<@`·`<!` 를 막지 않는다. 다른 답 길은 `&lt;` 로 막는다(`keeper_chat_slack.ml` `escape_markdown_mentions`). `markdown_text` 가 `<!channel>` 을 실제 방송으로 읽는지는 확인 필요다. 막는 함수를 `lib/gate` 로 옮겨 두 길이 같이 쓰게 한다.
 
 ### 3.2 E1 — 턴 상태를 반응으로 보인다
 
@@ -216,13 +218,16 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 
 ### 3.5 R1 — 사람이 쓴 그대로 Keeper 가 읽는다
 
-**R1a**(로컬 커밋 `e190fb07fdc`, 가지 `feat/slack-reads-rich-text`): Slack 표기를 사람이 보는 글로 바꾼다.
+**R1a**(로컬 커밋 `e190fb07fdc`·`72a336d82f4`, 가지 `feat/slack-reads-rich-text`): Slack 표기를 사람이 보는 글로 바꾼다.
 
 - `Slack_wire_text`(옛 `Slack_mention`)가 표기를 모두 닫힌 합으로 읽는다. 사람·채널·그룹 멘션, `@here`·`@channel`·`@everyone`, 날짜, 링크, 모르는 특수 표기다.
 - 보이는 글: `#general`, `@here`, `[label](url)`, 날짜의 대체글. 글 조각의 `&amp; &lt; &gt;` 를 푼다.
 - 이름을 모르는 멘션, 이름 없는 채널, 모르는 특수 표기는 표기 그대로 둔다. 짐작해서 채우지 않는다.
 - 보낸 사람이 글자로 친 `<@U…>` 는 `&lt;@U…&gt;` 로 온다. 멘션을 다 읽은 뒤에 풀기 때문에 멘션이 되지 않는다.
 - Slack 글이 Keeper 에게 닿는 길 넷을 모두 바꾼다. 게이트웨이의 멘션 메시지·주변 메시지·손님 길과 `keeper_surface_read mode=thread` 다.
+- 주변 기록에서 멘션 턴으로 되살리는 길은 이미 그린 글을 다시 그리지 않는다(`Slack_wire_text.escape`, 커밋 `72a336d82f4`).
+- 바뀌는 뜻: `<!subteam^S1|@sol>` 이 `@sol` 이 되어, Keeper 이름과 같은 그룹 이름은 그 Keeper 를 부르는 글로 읽힌다(`Board_addressing`). 사람이 `@sol` 을 직접 쳐도 지금 그렇게 된다.
+- 링크 하나에 1바이트가 는다(`<u|l>` → `[l](u)`). 주변 기록 길이 한도는 그린 뒤에 잰다.
 
 **R1b**(잰 뒤 정함): `rich_text` 블록을 읽는다.
 

@@ -33,7 +33,6 @@ let sandbox_env_names =
   ; "MASC_KEEPER_SANDBOX_NOFILE_LIMIT"
   ; "MASC_KEEPER_SANDBOX_MEMORY"
   ; "MASC_KEEPER_SANDBOX_TMPFS_SIZE"
-  ; "MASC_KEEPER_SANDBOX_RELAX_FS"
   ; "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
   ; "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS"
   ; "MASC_KEEPER_SANDBOX_REQUIRE_USERNS"
@@ -74,7 +73,6 @@ let test_defaults_pinned () =
     (S.Hardening.nofile_limit ());
   check string "Hardening.memory default" "2g" (S.Hardening.memory ());
   check string "Hardening.tmpfs_size default" "256m" (S.Hardening.tmpfs_size ());
-  check bool "Hardening.relax_fs default" false (S.Hardening.relax_fs ());
   check string "Hardening.seccomp_profile default" ""
     (S.Hardening.seccomp_profile ());
   check bool "Hardening.require_rootless default" false
@@ -155,31 +153,6 @@ let test_per_bucket_env_override () =
       7.5
       (S.Shell_timeout.timeout_sec ~bucket:S.Shell_timeout.Read ()))
 
-(* ---------------------------------------------------------------- *)
-(* 4. Filesystem derivation                                         *)
-(* ---------------------------------------------------------------- *)
-
-let test_relax_fs_propagates_to_derived () =
-  (* relax_fs raw value passes through; derived values change. *)
-  with_clean_sandbox_env @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_RELAX_FS" (Some "true") (fun () ->
-    check bool "relax_fs raw env wins"
-      true (S.Hardening.relax_fs ());
-    check (list string) "read_only_rootfs_args is empty when relax_fs"
-      [] (S.Hardening.read_only_rootfs_args ());
-    let mount = S.Hardening.tmpfs_mount () in
-    let contains_noexec =
-      let len = String.length "noexec" in
-      let rec check_at i =
-        if i + len > String.length mount then false
-        else if String.sub mount i len = "noexec" then true
-        else check_at (i + 1)
-      in
-      check_at 0
-    in
-    check bool "tmpfs_mount drops noexec when relax_fs"
-      true (not contains_noexec))
-
 let () =
   run "env_config_sandbox"
     [ ( "defaults",
@@ -196,9 +169,5 @@ let () =
             test_per_bucket_env_var_shape
         ; test_case "per-bucket env override" `Quick
             test_per_bucket_env_override
-        ] )
-    ; ( "filesystem",
-        [ test_case "relax_fs propagates to derived" `Quick
-            test_relax_fs_propagates_to_derived
         ] )
     ]

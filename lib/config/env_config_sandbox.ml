@@ -42,16 +42,10 @@ module Hardening = struct
   let tmpfs_size () =
     get_string ~default:(Shipped_runtime_toml.string tmpfs_size_toml_key) tmpfs_size_env
 
-  let relax_fs () =
-    get_bool ~default:false "MASC_KEEPER_SANDBOX_RELAX_FS"
-
-  let read_only_rootfs_args () =
-    if relax_fs () then [] else [ "--read-only" ]
+  let read_only_rootfs_args = [ "--read-only" ]
 
   let tmpfs_mount () =
-    let exec_suffix = if relax_fs () then "" else ",noexec" in
-    Printf.sprintf "/tmp:rw,nosuid,nodev%s,size=%s"
-      exec_suffix (tmpfs_size ())
+    Printf.sprintf "/tmp:rw,nosuid,nodev,noexec,size=%s" (tmpfs_size ())
 
   let seccomp_profile () =
     get_string ~default:"" "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"

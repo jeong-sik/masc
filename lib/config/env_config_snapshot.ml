@@ -122,8 +122,6 @@ let channel_gate_entries = declared_entries "channel"
    through [registry_entries]; these are the sandbox switches it does not. *)
 let keeper_sandbox_entries =
   [
-    entry ~default:"false" "MASC_KEEPER_SANDBOX_RELAX_FS"
-      "Relax Docker sandbox filesystem hardening (writable rootfs + exec /tmp)";
     entry ~default:"" "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
       "Optional seccomp profile path for hardened keeper containers";
     entry ~default:"false" "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS"

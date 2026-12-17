@@ -449,7 +449,6 @@ let prepare ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_me
   let* () = match meta.sandbox_profile with
     | Keeper_types_profile.Docker -> Ok ()
     | Micro_vm | Remote_ssh -> Error (Preparation_refused "owned jobs require the Docker Keeper profile") in
-  let* () = if Hardening.relax_fs () then Error (Preparation_refused "owned jobs require the configured read-only root and noexec tmpfs") else Ok () in
   let* () = isolation_guard () in
   let* directories = snapshot_directories spec ~owner_uid:(Unix.getuid ()) in
   let* image = Keeper_sandbox_image_resolver.for_keeper ~base_path:config.base_path meta

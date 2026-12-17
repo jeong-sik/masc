@@ -3238,7 +3238,11 @@ let test_turn_runtime_reuses_single_container () =
   Alcotest.(check bool) "turn run mounts config read-only" true
     (String_util.contains_substring
        run_line
-       (host_config_dir ^ ":" ^ container_config_dir ^ ":ro"))
+       (host_config_dir ^ ":" ^ container_config_dir ^ ":ro"));
+  Alcotest.(check bool) "turn run has a read-only root" true
+    (String_util.contains_substring run_line "--read-only");
+  Alcotest.(check bool) "turn run mounts /tmp noexec" true
+    (String_util.contains_substring run_line "/tmp:rw,nosuid,nodev,noexec,size=")
 
 let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
   with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
@@ -3696,69 +3700,14 @@ let test_streaming_exec_keeps_sparse_progress_live () =
     true
     (first_stdout_at < elapsed -. 0.2)
 
-let test_default_fs_hardening_helpers () =
-  with_env "MASC_KEEPER_SANDBOX_RELAX_FS" "false" @@ fun () ->
-  Alcotest.(check (list string)) "default helper keeps read-only rootfs"
+let test_fs_hardening_helpers () =
+  Alcotest.(check (list string)) "the container root is read-only"
     [ "--read-only" ]
-    (Env_config_sandbox.Hardening.read_only_rootfs_args ());
-  Alcotest.(check bool) "default helper keeps tmpfs noexec" true
+    Env_config_sandbox.Hardening.read_only_rootfs_args;
+  Alcotest.(check bool) "/tmp is noexec" true
     (String_util.contains_substring
        (Env_config_sandbox.Hardening.tmpfs_mount ())
        "/tmp:rw,nosuid,nodev,noexec,size=")
-
-let test_relaxed_fs_helpers () =
-  with_env "MASC_KEEPER_SANDBOX_RELAX_FS" "true" @@ fun () ->
-  Alcotest.(check (list string)) "relaxed helper drops read-only rootfs"
-    [] (Env_config_sandbox.Hardening.read_only_rootfs_args ());
-  Alcotest.(check bool) "relaxed helper drops tmpfs noexec" false
-    (String_util.contains_substring
-       (Env_config_sandbox.Hardening.tmpfs_mount ())
-       "/tmp:rw,nosuid,nodev,noexec,size=");
-  Alcotest.(check bool) "relaxed helper keeps writable tmpfs mount" true
-    (String_util.contains_substring
-       (Env_config_sandbox.Hardening.tmpfs_mount ())
-       "/tmp:rw,nosuid,nodev,size=")
-
-let test_turn_runtime_relaxed_fs_omits_readonly_and_noexec () =
-  with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_RELAX_FS" "true" @@ fun () ->
-  let base, config, meta = setup_config "acme-sandbox" in
-  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
-  let meta = { meta with sandbox_image = Some "base" } in
-  let log_path = fake_docker_log_path () in
-  let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-  ensure_dir host_root;
-  let factory = Keeper_sandbox_factory.create ~config ~meta () in
-  Fun.protect ~finally:(fun () ->
-    Keeper_sandbox_factory.cleanup factory;
-    cleanup_dir base) @@ fun () ->
-  (match
-     Keeper_sandbox_read_backend.run_command_with_status
-       ~turn_sandbox_factory:factory
-       ~config ~meta
-       ~command_argv:[ "cat"; "/home/keeper/playground/acme-sandbox/scratch/demo.txt" ]
-       ~max_bytes:4096 ~timeout_sec:5.0 ()
-   with
-   | Error msg -> Alcotest.failf "expected turn runtime command success, got %s" msg
-   | Ok _ -> ());
-  Keeper_sandbox_factory.cleanup factory;
-  let run_line =
-    read_file log_path
-    |> String.split_on_char '\n'
-    |> List.find_opt (fun line -> String.starts_with ~prefix:"run -d " line)
-  in
-  match run_line with
-  | None -> Alcotest.fail "expected docker run log line"
-  | Some line ->
-      Alcotest.(check bool) "relaxed runtime drops read-only rootfs" false
-        (String_util.contains_substring line "--read-only");
-      Alcotest.(check bool) "relaxed runtime drops tmpfs noexec" false
-        (String_util.contains_substring line "/tmp:rw,nosuid,nodev,noexec,size=");
-      Alcotest.(check bool) "relaxed runtime keeps tmpfs mount" true
-        (String_util.contains_substring line "/tmp:rw,nosuid,nodev,size=")
 
 (* Differential test ("차등탐지기") for the run_outcome silent-failure fix.
    A transport failure and grep's real "no match" were both Unix.WEXITED 1,
@@ -4366,10 +4315,8 @@ let run_tests ~clock ~fs ~net () =
             (test_run_command_fallback_uses_docker_spawn_slot ~clock);
           Alcotest.test_case "projects keeper secret directory" `Quick
             test_run_command_projects_keeper_secret_dir;
-          Alcotest.test_case "default fs hardening helpers" `Quick
-            test_default_fs_hardening_helpers;
-          Alcotest.test_case "relaxed fs helpers" `Quick
-            test_relaxed_fs_helpers;
+          Alcotest.test_case "fs hardening helpers" `Quick
+            test_fs_hardening_helpers;
           Alcotest.test_case "turn runtime reuses single container" `Quick
             test_turn_runtime_reuses_single_container;
           Alcotest.test_case
@@ -4399,9 +4346,6 @@ let run_tests ~clock ~fs ~net () =
           Alcotest.test_case
             "streaming exec keeps sparse progress live"
             `Quick test_streaming_exec_keeps_sparse_progress_live;
-          Alcotest.test_case
-            "turn runtime relaxed fs omits readonly and noexec"
-            `Quick test_turn_runtime_relaxed_fs_omits_readonly_and_noexec;
         ] );
       ( "docker_preflight",
         [

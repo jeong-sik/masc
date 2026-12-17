@@ -136,7 +136,7 @@ let start_container ?timeout_sec (t : t) =
                     ~base_path:t.config.base_path
                     ~container_root:t.container_root
                 @ Keeper_sandbox_runtime.docker_nofile_args ()
-                @ Env_config_sandbox.Hardening.read_only_rootfs_args ()
+                @ Env_config_sandbox.Hardening.read_only_rootfs_args
                 @ [ "--tmpfs"
                   ; Env_config_sandbox.Hardening.tmpfs_mount ()
                   ; "--cap-drop=ALL"

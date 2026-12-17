@@ -112,7 +112,7 @@ let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
       ~base_path
       ~container_root:croot
   @ Keeper_sandbox_runtime.docker_nofile_args ()
-  @ Env_config_sandbox.Hardening.read_only_rootfs_args ()
+  @ Env_config_sandbox.Hardening.read_only_rootfs_args
   @ [ "--tmpfs"
     ; Env_config_sandbox.Hardening.tmpfs_mount ()
     ; "--cap-drop=ALL"

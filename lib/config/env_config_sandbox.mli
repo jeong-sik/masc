@@ -39,17 +39,11 @@ module Hardening : sig
   val tmpfs_size : unit -> string
   (** Writable [/tmp] tmpfs size inside the read-only rootfs. *)
 
-  val relax_fs : unit -> bool
-  (** When true, omit [--read-only] and drop [/tmp]'s [noexec] bit.
-      Env: [MASC_KEEPER_SANDBOX_RELAX_FS].  Default: [false]. *)
-
-  val read_only_rootfs_args : unit -> string list
-  (** Derived: [["--read-only"\]] when {!relax_fs} is false, else
-      empty. *)
+  val read_only_rootfs_args : string list
+  (** The docker flags that mount the container root read-only. *)
 
   val tmpfs_mount : unit -> string
-  (** Derived: ["/tmp:rw,nosuid,nodev[,noexec],size=<tmpfs_size>"].
-      The [noexec] bit is omitted when {!relax_fs} is true. *)
+  (** Derived: ["/tmp:rw,nosuid,nodev,noexec,size=<tmpfs_size>"]. *)
 
   val seccomp_profile : unit -> string
   (** Path to seccomp JSON profile.  Empty string disables seccomp

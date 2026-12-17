@@ -87,7 +87,7 @@ let messages ~base_path rows sources =
         By_keeper.update row.keeper
           (fun known -> Some ((row, event_id) :: Option.value known ~default:[])) groups
     (* No writer keeps a reply's or a post's source yet. *)
-    | Some (A.Reply_span _ | A.Tool_call _) | None -> groups) By_keeper.empty rows in
+    | Some (A.Operation_reply _ | A.Posted_message _) | None -> groups) By_keeper.empty rows in
   if By_keeper.is_empty inbound then []
   else
     (* A record grows with the Keeper's history and is decoded whole. The

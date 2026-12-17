@@ -30,4 +30,6 @@ val result_fields :
   (string * Yojson.Safe.t) list
 (** The fields of a successful read: the messages in Slack's order with their
     author, [subtype], [thread_ts] and text, their count, whether more remain,
-    and the cursor for the next page ([`Null] when there is none). *)
+    and the cursor for the next page ([`Null] when there is none). A message
+    with files lists each one's [id], [name], [mimetype] and [size], and a
+    message with reactions each one's [name], [count] and [users]. *)

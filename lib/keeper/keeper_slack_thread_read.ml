@@ -26,11 +26,38 @@ let error_code_of_rest_error (error : Rest.error) : Tool_args.error_code =
   | Rest.Other _ -> Tool_args.Internal_error
 ;;
 
-let message_json (message : Rest.history_message) : Yojson.Safe.t =
-  let optional name = function
-    | Some value -> [ name, `String value ]
-    | None -> []
-  in
+let optional name = function
+  | Some value -> [ name, `String value ]
+  | None -> []
+;;
+
+let list_field name to_json = function
+  | [] -> []
+  | items -> [ name, `List (List.map to_json items) ]
+;;
+
+(* What the file is, not where it is: its private URL needs the app's token,
+   which a Keeper does not hold. *)
+let file_json (file : Slack_file_object.t) : Yojson.Safe.t =
+  `Assoc
+    ([ "id", `String file.if_id ]
+     @ optional "name" file.if_name
+     @ optional "mimetype" file.if_mimetype
+     @
+     match file.if_size with
+     | Some bytes -> [ "size", `Int bytes ]
+     | None -> [])
+;;
+
+let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
+  `Assoc
+    [ "name", `String reaction.Rest.reaction
+    ; "count", `Int reaction.Rest.count
+    ; "users", `List (List.map (fun user -> `String user) reaction.Rest.users)
+    ]
+;;
+
+let message_json { Rest.message; files; reactions } : Yojson.Safe.t =
   `Assoc
     ([ "ts", `String message.Rest.ts ]
      @ optional "user_id" message.Rest.user_id
@@ -43,7 +70,9 @@ let message_json (message : Rest.history_message) : Yojson.Safe.t =
      @ [ ( "text"
          , `String
              (Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label)
-                message.Rest.text) ) ])
+                message.Rest.text) ) ]
+     @ list_field "files" file_json files
+     @ list_field "reactions" reaction_json reactions)
 ;;
 
 let result_fields ~channel_id ~thread_ts (page : Rest.conversations_replies_ok)

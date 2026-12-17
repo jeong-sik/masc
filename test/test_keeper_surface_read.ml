@@ -484,6 +484,32 @@ let test_thread_result_keeps_authors_and_cursor () =
     check string "reply text" "reply" (to_string_j (member "text" reply))
   | messages -> failf "expected two messages, got %d" (List.length messages)
 
+(* A file posted with no words has an empty text, so its files are all the
+   message says. *)
+let test_thread_result_lists_files_and_reactions () =
+  let json =
+    thread_result_json
+      ~body:
+        {|{"ok":true,"has_more":false,"messages":[
+           {"ts":"1700000000.000100","user":"U1","text":"",
+            "files":[{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":2048,
+                      "url_private":"https://files.slack.com/files-pri/T1-F1/q3.pdf"},
+                     {"id":"F2","name":null}],
+            "reactions":[{"name":"eyes","count":3,"users":["U2","U3"]},{"users":["U4"]}]},
+           {"ts":"1700000001.000200","user":"U2","text":"plain"}]}|}
+  in
+  match to_list (member "data" json) with
+  | [ posted; plain ] ->
+    check string "each file says what it is, not where"
+      {|[{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":2048},{"id":"F2"}]|}
+      (Yojson.Safe.to_string (member "files" posted));
+    check string "an entry that names no emoji is left out"
+      {|[{"name":"eyes","count":3,"users":["U2","U3"]}]|}
+      (Yojson.Safe.to_string (member "reactions" posted));
+    check bool "a message without either has neither field" true
+      (member "files" plain = `Null && member "reactions" plain = `Null)
+  | messages -> failf "expected two messages, got %d" (List.length messages)
+
 let test_thread_result_of_the_last_page_has_a_null_cursor () =
   let json =
     thread_result_json ~body:{|{"ok":true,"messages":[],"has_more":false}|}
@@ -554,6 +580,8 @@ let () =
             test_thread_ts_refuses_anything_else;
           test_case "a page keeps authors, subtype, thread_ts and cursor" `Quick
             test_thread_result_keeps_authors_and_cursor;
+          test_case "a message lists its files and reactions" `Quick
+            test_thread_result_lists_files_and_reactions;
           test_case "the last page has a null cursor" `Quick
             test_thread_result_of_the_last_page_has_a_null_cursor;
         ] );

@@ -310,14 +310,16 @@ type history_message = {
   text : string;
 }
 
-type conversations_history_ok = {
-  messages : history_message list;
+type 'message messages_page = {
+  messages : 'message list;
   (** The order Slack returns, which the type does not enforce.
       [conversations.history] is newest first. Slack's [conversations.replies]
       example shows the thread root first and the replies oldest first. *)
   has_more : bool;
   next_cursor : string option;      (** [response_metadata.next_cursor]. *)
 }
+
+type conversations_history_ok = history_message messages_page
 
 val conversations_history :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -362,7 +364,22 @@ val parse_conversations_history_response :
     of the conversation kind ([channels:history], [groups:history],
     [im:history] or [mpim:history]). *)
 
-type conversations_replies_ok = conversations_history_ok
+type message_reaction = {
+  reaction : string;  (** The emoji's name, without colons. *)
+  count : int;  (** Everyone who added it. *)
+  users : string list;
+      (** Slack user IDs. Slack may leave some out, so [count] can be larger. *)
+}
+
+type thread_message = {
+  message : history_message;
+  files : Slack_file_object.t list;
+      (** Empty when the message has none. Slack gives full objects here, in
+          Slack Connect channels too. *)
+  reactions : message_reaction list;
+}
+
+type conversations_replies_ok = thread_message messages_page
 (** For replies, [has_more] reports whether [next_cursor] can be followed.
     A nonempty cursor takes precedence over the time-based flag. A response
     claiming more messages without a usable cursor is [Other]. *)

@@ -278,8 +278,8 @@ seed 는 그 seed 가 쓰는 값 종류가 생기는 층에서 넣는다. 값 �
 ### 3.5 받은 파일을 턴 시작 때 모두 내려받는다
 
 - ack 할 때는 파일 ID와 받은 메타데이터만 operation 에 싣는다. 3초 창 안의 2초 예산을 지운다.
-  - `inbound_file_download_url` 로 `url_private_download` 를 먼저 고르고, 없으면 `url_private` 를 쓴다(`slack_gateway_state.ml:43-46`).
-  - ID만 올 수도 있다(`slack_gateway_state.ml:488-524`). 두 주소가 모두 없으면 해당 파일은 ID와 「다운로드 주소 없음」을 남기고 다음 파일을 처리한다.
+  - `Slack_file_object.download_url` 로 `url_private_download` 를 먼저 고르고, 없으면 `url_private` 를 쓴다.
+  - Slack Connect 채널의 이벤트에는 ID만 온다. 주소가 없으면 턴이 시작할 때 `files.info` 로 이름·종류·크기·주소를 묻는다. 그래도 주소가 없거나 Slack 이 거절하면 그 이유를 한 줄 남기고 다음 파일을 처리한다.
 - 턴을 시작할 때 그 앱의 봇 토큰으로 내려받는다. Discord 도 턴 시작 때 받는다(`lib/server/server_routes_http_keeper_stream.ml:663`).
   - Discord 는 원래 메시지를 다시 읽어 주소를 새로 받는다. Slack 의 `url_private` 는 토큰으로 받는 주소라 다시 읽지 않는다.
   - 내려받기 전에 그 채널이 아직 그 Keeper 에 연결돼 있는지는 Discord 처럼 확인한다(`server_discord_inbound_media.ml:126`).

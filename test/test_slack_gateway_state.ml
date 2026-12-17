@@ -818,7 +818,7 @@ let test_unnamed_file_still_says_something () =
 
 (* Slack Connect withholds the metadata until the app asks for it. Saying so
    beats showing a blank where a name would go. *)
-let test_withheld_file_says_it_is_withheld () =
+let test_connect_file_says_only_its_id_came () =
   let body =
     S.text_with_files
       ~text:""
@@ -834,7 +834,9 @@ let test_withheld_file_says_it_is_withheld () =
           }
         ]
   in
-  Alcotest.(check bool) "explains" true (contains body "withheld")
+  Alcotest.(check string) "names the ID and where the file is from"
+    "[file] (unnamed file F3) \xc2\xb7 from Slack Connect, which first sends only a file's ID"
+    body
 
 let test_text_only_message_is_untouched () =
   Alcotest.(check string)
@@ -1926,8 +1928,8 @@ let () =
             test_file_only_message_is_not_blank
         ; test_case "unnamed file still says something" `Quick
             test_unnamed_file_still_says_something
-        ; test_case "withheld file says it is withheld" `Quick
-            test_withheld_file_says_it_is_withheld
+        ; test_case "a Slack Connect file says only its ID came" `Quick
+            test_connect_file_says_only_its_id_came
         ; test_case "text-only message is untouched" `Quick
             test_text_only_message_is_untouched
         ; test_case "file caption keeps whitespace and paragraphs" `Quick

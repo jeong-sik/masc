@@ -309,6 +309,8 @@ let test_files_info_request_and_answers () =
   let url, headers, body = R.build_files_info_request ~token:"xoxb-secret" ~file_id:"F1" in
   check string "url" "https://slack.com/api/files.info" url;
   check string "Authorization" "Bearer xoxb-secret" (header_value headers "Authorization");
+  check string "Content-Type" "application/x-www-form-urlencoded; charset=utf-8"
+    (header_value headers "Content-Type");
   check string "body" "file=F1" body;
   (match
      R.parse_files_info_response ~status:200

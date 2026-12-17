@@ -6,7 +6,8 @@
     app's bot token, stores them, and hands images as images and documents
     and text as documents, the way a dashboard upload arrives. It asks
     [files.info] first about a file the event gave no URL for, as a Slack
-    Connect event does. A file it does not read gets one line saying why. *)
+    Connect event does, unless the event's type already says the turn will
+    not read it. A file it does not read gets one line saying why. *)
 
 type failure =
   | Not_a_slack_turn  (** The operation's continuation is not Slack. *)

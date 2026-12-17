@@ -501,9 +501,11 @@ let file_lines files =
       let mime = detail f.if_mimetype in
       let where =
         match f.if_access with
-        (* Slack Connect withholds metadata until the app asks for it; saying
-           so is more use to a reader than a blank. *)
-        | Some Check_file_info -> " \xc2\xb7 details withheld (Slack Connect)"
+        (* Slack Connect sends only the ID until the app asks [files.info];
+           the turn that asks may still read the file, so this line says what
+           the event held and not whether the file is readable. *)
+        | Some Check_file_info ->
+          " \xc2\xb7 from Slack Connect, which first sends only a file's ID"
         | Some Visible | Some (Unknown_access _) | None ->
           (match f.if_permalink with None -> "" | Some url -> " " ^ url)
       in

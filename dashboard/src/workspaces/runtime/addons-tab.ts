@@ -100,8 +100,6 @@ import {
 } from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonInstallationLogs } from './addon-installation-logs'
-import { AddonScreen } from './addon-screen'
-import { screenLane } from './addon-screen-facts'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import { PlayInvitesPanel } from './play-invites-panel'
@@ -910,9 +908,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const selectedSource = selectedAttached && !rackError ? machineStreamSources.find((source) => source.addonId === selectedInstance.addon_id) : undefined
-  // A package that declares a screen is watched the way a machine is: this tab is the console.
-  const selectedScreenLane = selectedAttached && !rackError && playerTarget ? screenLane(selectedInstance) : null
-  const screenCard = useRef<HTMLElement>(null)
   const hasSelection = selectedModule !== null || selectedInstance !== null
   const showMachineStreamCard = (addonsObs.kind === 'value' && !showPast && !hasSelection) || selectedSource !== undefined || spectator !== null
   const scopedMachineSources = visibleMachineStreamSources(hasSelection, machineStreamSources, selectedSource, spectator)
@@ -1539,10 +1534,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${selectedSource && html`
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
-              ${selectedScreenLane !== null && html`
-                <button type="button" className="btn-ghost" data-testid="addon-screen-open"
-                  onClick=${() => screenCard.current?.scrollIntoView({ block: 'nearest' })}>실시간 관전</button>
-              `}
               ${selectedAttached && html`<button type="button" className="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
               ${canAdminAddons && canRestart(selectedInstance) && html`
                 <button type="button" className="btn-ghost"
@@ -1623,15 +1614,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </div>
           `}
         </div>
-      `}
-
-      ${selectedScreenLane !== null && selectedInstance !== null && html`
-        <section className="wka-card" aria-label="Add-on 관전" tabIndex=${-1} ref=${screenCard} data-testid="addon-screen-card"
-          style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-          <div className="wka-h"><h2>${selectedInstance.title} 관전</h2></div>
-          <${AddonScreen} key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}:${selectedScreenLane}`}
-            instanceId=${selectedInstance.instance_id} runId=${selectedInstance.run_id} lane=${selectedScreenLane} />
-        </section>
       `}
 
       ${asksObs.kind === 'failed' && html`

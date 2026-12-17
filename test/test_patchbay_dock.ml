@@ -286,6 +286,41 @@ let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
   Alcotest.check Alcotest.bool "and the patch is promoted with the cable" true
     ((stored doc).operator_authority && List.length doc.cables = 1)
 
+(* The parser asks a patch that declares a walk for operator authority. *)
+let walk_patch =
+  patch_of
+    "operator_authority = true\n\n\
+     [[walks]]\n\
+     id = \"answer\"\n\
+     keeper = \"scout\"\n\
+     tools = []\n\
+     memory = \"none\"\n\
+     instructions = \"Answer.\"\n"
+
+let test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests () =
+  let walk = addr "walk:answer" in
+  let placed =
+    docked
+      (dock ~is_admin:true walk_patch (SD.Drag_module_bound walk)
+         (SD.Snap_bay_gap { insert_index = 0 }))
+  in
+  Alcotest.check strings "the walk has a card" [ "walk:answer" ]
+    (List.map FC.module_addr_to_string placed.mounted);
+  let wired =
+    docked
+      (dock ~is_admin:true placed
+         (SD.Drag_cable_from_card (addr "keeper:scout"))
+         (SD.Snap_in_card walk)
+         ~answers:[ ("out_port", SD.Ans_string "guest_message") ])
+  in
+  Alcotest.check wire_list "the words of the Keeper's guests run it"
+    [ ("keeper:scout.out.guest_message -> walk:answer.in.run", "any") ]
+    (wires wired);
+  Alcotest.check wire_list "and the document reads back the same" (wires wired)
+    (wires (stored wired));
+  Alcotest.check Alcotest.int "with the walk it declares" 1
+    (List.length (stored wired).walks)
+
 let () =
   Alcotest.run "patchbay_dock"
     [ ( "dock",
@@ -315,5 +350,8 @@ let () =
             "an act cable asks an admin to promote and refuses anyone else"
             `Quick
             test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else
+        ; Alcotest.test_case
+            "a walk is put on the stages and takes its Keeper's guests" `Quick
+            test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests
         ] )
     ]

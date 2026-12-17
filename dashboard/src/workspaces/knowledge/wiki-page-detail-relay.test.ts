@@ -376,4 +376,77 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
     expect(calls.some((call) => call.op === 'WikiSearchQuery')).toBe(true)
     expect(container.querySelector('[data-testid="wiki-embed-option-wiki-page-b"]')).not.toBeNull()
   })
+
+  it('saves once through GraphQL and updates the canonical page without a detail refetch', async () => {
+    const calls: GraphqlCall[] = []
+    let saveInput: Fixture | undefined
+    let putCalled = false
+    const updatedPage = { ...detail('page-a', 'Updated server body'), revision: 2, sha256: 'sha-page-a-2' }
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT' && String(input) === '/api/v1/wiki/page-a') putCalled = true
+      const call = parseGraphql(input, init)
+      if (!call) return Promise.resolve(jsonResponse({}))
+      calls.push(call)
+      if (call.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a']) } }))
+      }
+      if (call.op === 'WikiTabLinkedPageQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPages: [page('page-a')] } }))
+      }
+      if (call.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: detail('page-a') } }))
+      }
+      if (call.op === 'WikiTabSaveMutation') {
+        saveInput = call.variables.input
+        return Promise.resolve(jsonResponse({
+          data: {
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'page-a',
+              revision: 2,
+              sha256: 'sha-page-a-2',
+              warnings: [],
+              missingMediaRefs: [],
+              page: updatedPage,
+            },
+          },
+        }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount('page-a')
+    const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'CAS 편집')!
+    act(() => edit.click())
+    await settle()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    act(() => {
+      textarea.value = 'Edited local body'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const detailReadsBeforeSave = calls.filter((call) => call.op === 'WikiPageDetailQuery').length
+    const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 저장'))!
+    act(() => save.click())
+    await settle()
+
+    const mutations = calls.filter((call) => call.op === 'WikiTabSaveMutation')
+    expect(mutations).toHaveLength(1)
+    expect(saveInput).toMatchObject({
+      slug: 'page-a',
+      title: 'page-a',
+      summary: 'Summary of page-a',
+      source: 'OBSERVATION',
+      tags: ['core'],
+      body: 'Edited local body',
+      expectedSha256: 'sha-page-a',
+      expectedRevision: 1,
+    })
+    expect(putCalled).toBe(false)
+    expect(container.textContent).toContain('Updated server body')
+    expect(calls.filter((call) => call.op === 'WikiPageDetailQuery')).toHaveLength(detailReadsBeforeSave)
+    expect(calls.filter((call) => call.op === 'WikiTabIndexQuery')).toHaveLength(2)
+  })
 })

@@ -12140,6 +12140,113 @@ let test_wiki_page_node_batch_search_and_detail () =
   in
   Alcotest.(check bool) "the duplicate summary type is gone" true (old_summary = `Null)
 
+let test_wiki_save_mutation () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let operation =
+    {|mutation Save($input: SaveWikiPageInput!) {
+        saveWikiPage(input: $input) {
+          __typename
+          ... on SaveWikiPageSuccess {
+            action slug revision sha256 warnings missingMediaRefs
+            page { id slug revision detail { bodyMarkdown } }
+          }
+          ... on SaveWikiPageConflict {
+            message
+            page { id slug revision detail { bodyMarkdown } }
+          }
+          ... on SaveWikiPageValidationFailure { field message }
+          ... on SaveWikiPageUnavailable { message }
+        }
+      }|}
+  in
+  let input ?expected_revision ?expected_sha256 ?(source = "RESEARCH") ?(body = "second") slug =
+    `Assoc
+      ([ "slug", `String slug
+       ; "title", `String (slug ^ " title")
+       ; "summary", `String (slug ^ " summary")
+       ; "source", `String source
+       ; "tags", `List [ `String "ops" ]
+       ; "body", `String body
+       ; "note", `String "mutation test"
+       ]
+       @ (match expected_revision with
+          | None -> []
+          | Some revision -> [ "expectedRevision", `Int revision ])
+       @ (match expected_sha256 with
+          | None -> []
+          | Some sha -> [ "expectedSha256", `String sha ]))
+  in
+  let save ?(caller = Masc_test_deps.operator_caller ()) value =
+    exec_ok ~config ~caller ~variables_json:(`Assoc [ "input", value ]) operation
+    |> member "data" |> member "saveWikiPage"
+  in
+  let created = save (input ~body:"first" "relay-save") in
+  Alcotest.(check string) "create returns success" "SaveWikiPageSuccess"
+    (created |> member "__typename" |> to_string);
+  Alcotest.(check string) "create action" "CREATED" (created |> member "action" |> to_string);
+  Alcotest.(check int) "create revision" 1 (created |> member "revision" |> to_int);
+  Alcotest.(check string) "create returns canonical detail" "first\n"
+    (created |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
+  let created_sha = created |> member "sha256" |> to_string in
+  let without_cas = save (input "relay-save") in
+  Alcotest.(check string) "update without CAS conflicts" "SaveWikiPageConflict"
+    (without_cas |> member "__typename" |> to_string);
+  Alcotest.(check int) "conflict includes current page" 1
+    (without_cas |> member "page" |> member "revision" |> to_int);
+  Alcotest.(check string) "conflict includes current body" "first\n"
+    (without_cas |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
+  let stale = save (input ~expected_revision:0 ~expected_sha256:"stale" "relay-save") in
+  Alcotest.(check string) "stale CAS conflicts" "SaveWikiPageConflict"
+    (stale |> member "__typename" |> to_string);
+  let updated = save (input ~expected_revision:1 ~expected_sha256:created_sha "relay-save") in
+  Alcotest.(check string) "valid update succeeds" "SaveWikiPageSuccess"
+    (updated |> member "__typename" |> to_string);
+  Alcotest.(check string) "update action" "UPDATED" (updated |> member "action" |> to_string);
+  Alcotest.(check int) "update revision" 2 (updated |> member "revision" |> to_int);
+  Alcotest.(check string) "update returns new body" "second\n"
+    (updated |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
+  let updated_sha = updated |> member "sha256" |> to_string in
+  let changed_source =
+    save (input ~source:"OBSERVATION" ~expected_revision:2 ~expected_sha256:updated_sha "relay-save")
+  in
+  Alcotest.(check string) "source change is validation failure" "SaveWikiPageValidationFailure"
+    (changed_source |> member "__typename" |> to_string);
+  Alcotest.(check string) "source field" "source" (changed_source |> member "field" |> to_string);
+  let invalid_body = save (input ~body:"" ~expected_revision:2 ~expected_sha256:updated_sha "relay-save") in
+  Alcotest.(check string) "empty body is validation failure" "SaveWikiPageValidationFailure"
+    (invalid_body |> member "__typename" |> to_string);
+  Alcotest.(check string) "body field" "body" (invalid_body |> member "field" |> to_string);
+  let unexpected_create_cas = save (input ~expected_revision:1 "other") in
+  Alcotest.(check string) "create with CAS conflicts" "SaveWikiPageConflict"
+    (unexpected_create_cas |> member "__typename" |> to_string);
+  Alcotest.(check bool) "create conflict has no current page" true
+    (unexpected_create_cas |> member "page" = `Null);
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player }
+  in
+  let denied =
+    exec_ok ~config ~caller:player
+      ~variables_json:(`Assoc [ "input", input "denied" ]) operation
+  in
+  Alcotest.(check bool) "player receives FORBIDDEN" true
+    (denied |> member "errors" |> to_list |> List.exists (fun error ->
+       error |> member "extensions" |> member "code" |> to_string = "FORBIDDEN"));
+  let get_refusal =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~variables_json:(`Assoc [ "input", input "get-refusal" ])
+      ~query:operation ()
+  in
+  Alcotest.(check bool) "GET refuses mutation" true (get_refusal.status = `Bad_request);
+  let root = Tool_wiki.wiki_root ~base_path in
+  Unix.rename root (root ^ ".bak");
+  let descriptor = Unix.openfile root [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
+  Unix.close descriptor;
+  let unavailable = save (input "unavailable") in
+  Alcotest.(check string) "storage failure is typed" "SaveWikiPageUnavailable"
+    (unavailable |> member "__typename" |> to_string)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -12161,6 +12268,8 @@ let () =
             test_wiki_page_connection_evicted_cursor_anchor
         ; test_case "canonical Node batch search and nested detail" `Quick
             test_wiki_page_node_batch_search_and_detail
+        ; test_case "CAS save mutation, validation, authorization and storage outcomes" `Quick
+            test_wiki_save_mutation
         ] )
     ; ( "planning"
       , [ test_case "snapshot measures, paused resumePhase, cache, node round-trip"

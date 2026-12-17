@@ -1794,11 +1794,22 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_activity_events { limit = Some 200; after_seq = Some 0 })
           |> add_if (needs_fetch ~force m.fleet.turns) Cmd.Get_keeper_turns)
 
-let fetches_for_current_view ?(force = false) (m : Model.t) =
+(* The reads the rail's attention count is built from
+   ([Model.rebuild_attention]). The rail is drawn on every screen. *)
+let attention_reads =
+  [
+    Cmd.Get_asks { keeper = None; include_resolved = false };
+    Cmd.Get_tool_approvals;
+    Cmd.Get_gate_pending;
+    Cmd.Get_planning;
+  ]
+
+let plan_view ~force ~also (m : Model.t) =
   let reqs =
     fetches_for_workspace ~force m
     @ fetches_for_inspector ~force m
     @ fetches_for_overlay ~force m
+    @ also
     |> dedup_reqs
   in
   let get_cmds = List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req }) reqs in
@@ -1927,6 +1938,10 @@ let fetches_for_current_view ?(force = false) (m : Model.t) =
   in
   Rbac_policy.filter_cmds m.auth_session
     (get_cmds @ post_cmds @ mcp_schema_cmds @ skill_read_cmds)
+
+let fetches_for_current_view ?(force = false) m = plan_view ~force ~also:[] m
+
+let fetches_for_whole_screen m = plan_view ~force:true ~also:attention_reads m
 
 let overlay_fetches (m : Model.t) =
   List.map

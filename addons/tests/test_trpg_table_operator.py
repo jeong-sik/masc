@@ -26,8 +26,8 @@ SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
-OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": [],
-           "ended": False}
+OPENING: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
+                              "effects": [], "ended": False}
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -193,8 +193,8 @@ class Refusal(unittest.TestCase):
         self.assertEqual(draft_of({**OPENING, "extra": 1}, self.table.table()),
                          "the scene has exactly the fields ['dc', 'effects', 'ended', 'narration', 'prompt', "
                          "'situation']")
-        self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin"}]}, self.table.table()),
-                         "effect fields must be exactly ['hp_delta', 'seat'], ['item', 'seat'] or "
+        self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin", "hp": -1}]}, self.table.table()),
+                         "effect fields must be exactly ['seat'], ['hp_delta', 'seat'], ['item', 'seat'] or "
                          "['hp_delta', 'item', 'seat']")
         self.assertEqual(draft_of({**OPENING, "effects": "none"}, self.table.table()), "effects is an array")
         self.assertIsInstance(draft_of(dict(OPENING), self.table.table()), Draft)
@@ -218,12 +218,13 @@ class Refusal(unittest.TestCase):
         assert brin_after is not None and kiri_after is not None
         self.assertEqual((brin_after.hp, brin_after.items), (brin.hp, ("떨어져 나온 자물쇠 핀",)))
         self.assertEqual((kiri_after.hp, kiri_after.items), (brin.hp - 2, ()))
-        # An effect that gives nothing is not one.
+        # The schema lets a seat the scene left as it was name neither, so that scene stands too.
+        unchanged = draft_of({**OPENING, "effects": [{"seat": "brin"}]}, after)
+        assert isinstance(unchanged, Draft), unchanged
+        self.assertEqual(unchanged.effects, (e.Effect(seat="brin", hp_delta=e.NO_LOSS, item=None),))
+        # An item the schema names is a nonempty string.
         self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin", "item": None}]}, after),
                          "effect.item must be a nonempty string")
-        self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin"}]}, after),
-                         "effect fields must be exactly ['hp_delta', 'seat'], ['item', 'seat'] or "
-                         "['hp_delta', 'item', 'seat']")
 
     def test_the_operator_ends_a_stalled_table(self):
         self.refused(answered("x", {**OPENING, "narration": " "}))

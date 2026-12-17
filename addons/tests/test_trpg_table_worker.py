@@ -15,9 +15,13 @@ import tempfile
 import threading
 import tomllib
 import unittest
+import urllib.request
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 SERVER = PACKAGE / "server.py"
+sys.path.insert(0, str(PACKAGE))
+from themes import THEMES  # noqa: E402
+
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
          "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"}
 EXPORTED = ("trpg_open", "trpg_resolve", "trpg_table", "trpg_turn")
@@ -38,7 +42,7 @@ DEADLINE_SECONDS = 20
 
 class Worker:
     def __init__(self, state: Path, server: Path = SERVER):
-        self.process = subprocess.Popen([sys.executable, str(server), "--state-dir", str(state)],
+        self.process = subprocess.Popen([sys.executable, str(server), "--state-dir", str(state), "--screen-port", "0"],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         text=True, env={**os.environ, "PYTHONPATH": str(PACKAGE.parent)})
         self.watchdog = threading.Timer(DEADLINE_SECONDS, self.process.kill)
@@ -128,22 +132,30 @@ class OverStdio(unittest.TestCase):
         self.assertEqual([alternative["properties"].get("kind", {}).get("const") for alternative in alternatives],
                          ["open", "declare", "resolve", "sit", "export", None])
         self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
+        self.assertEqual(alternatives[0]["properties"]["theme"]["enum"], list(THEMES))
+        opened = next(tool for tool in listed if tool["name"] == "trpg_open")
+        self.assertEqual((opened["inputSchema"]["properties"]["theme"]["enum"], opened["inputSchema"]["required"]),
+                         (list(THEMES), ["premise", "language"]))
         # Every tool a Keeper calls is closed, and each is one the manifest exports.
         manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["world"]["tools"], {"invocation": "host_context", "export": list(EXPORTED)})
         for name in EXPORTED:
             exported = next(tool for tool in listed if tool["name"] == name)
             self.assertEqual(exported["inputSchema"]["additionalProperties"], False, name)
-        # The package is a cartridge: it declares which lane is its screen, and publishes that lane.
-        presentation = json.loads(manifest["interface"]["presentation"])
-        self.assertEqual(presentation["screen"], {"lane": "trpg/screen"})
         self.assertEqual({tool["name"] for tool in listed if tool["name"].startswith("trpg_")}, set(EXPORTED))
         effects = next(tool for tool in listed if tool["name"] == "lane_tool_effects")
         self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
         self.assertEqual(self.worker.call("lane_tool_effects", {})["structuredContent"],
                          {"tools": {"trpg_open": "may_change", "trpg_resolve": "may_change", "trpg_table": "reads_only",
                                     "trpg_turn": "may_change"}})
-        self.assertEqual(self.worker.observe(), {"rows": [], "coverage": []})
+        # An empty table has no rows of its own; the worker still says where its screen is.
+        observed = self.worker.observe()
+        self.assertEqual((observed["coverage"], list(self.worker.lanes(observed))), ([], ["trpg/screen"]))
+        screen = observed["rows"][0]["fields"]
+        self.assertEqual(screen["state"], "serving")
+        self.assertRegex(screen["text"], r"^http://127\.0\.0\.1:\d+/$")
+        with urllib.request.urlopen(screen["text"] + "api/frames?after=0&limit=1", timeout=DEADLINE_SECONDS) as answer:
+            self.assertEqual(json.loads(answer.read())["total"], 0)
         self.assertEqual(self.worker.requests(), [])
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
 
@@ -154,7 +166,7 @@ class OverStdio(unittest.TestCase):
                          "no campaign is open at this table")
         opened = self.worker.act("open-1", OPEN)
         self.assertEqual(opened["status"], "confirmed")
-        # after the open the table shows its characters and its status
+        # after the open the table shows its characters and its status, and where its screen is
         self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 3))
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
@@ -167,6 +179,15 @@ class OverStdio(unittest.TestCase):
         self.assertEqual((declared["result"]["seat"], check["modifier"], check["dc"], check["total"]),
                          ("brin", 2, 12, check["die"] + 2))
         self.assertEqual(check["success"], check["die"] + 2 >= 12)
+        # The worker refreshes its screen after it answers: once a later request is answered, the frames
+        # hold every line of the log, and the newest shows the die it logged.
+        self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+        url = self.worker.lanes(opened["output"])["trpg/screen"][0]["fields"]["text"]
+        with urllib.request.urlopen(url + "api/frames?after=0&limit=100", timeout=DEADLINE_SECONDS) as answer:
+            page = json.loads(answer.read())
+        written = (self.state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual((page["total"], len(page["frames"])), (len(written), len(written)))
+        self.assertEqual([(die["seat"], die["value"]) for die in page["frames"][-1]["dice"]], [("brin", check["die"])])
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-2",
                                                           "action": {"kind": "declare", "seat": "brin", "intent": "다시",
                                                                      "ability": "str"}}),
@@ -186,10 +207,10 @@ class OverStdio(unittest.TestCase):
         observed = self.worker.observe()
         lanes = self.worker.lanes(observed)
         self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/screen", "trpg/table"])
-        # The host reads the screen as it reads the rest of the table: one row to a line, no identity twice.
         identifiers = [row["id"] for row in observed["rows"]]
         self.assertEqual(len(identifiers), len(set(identifiers)))
-        self.assertEqual([row["fields"]["line"] for row in lanes["trpg/screen"]], list(range(1, len(lanes["trpg/screen"]) + 1)))
+        # The screen is one row that says where it is; the screen itself is not in the rows.
+        self.assertEqual([row["fields"]["state"] for row in lanes["trpg/screen"]], ["serving"])
         status = lanes["trpg/table"][0]["fields"]
         # Every seat has declared round 1 and its resolution is asked for.
         self.assertEqual((status["round"], status["waiting_for"], status["ended"], status["narration_pending"]),
@@ -206,7 +227,7 @@ class OverStdio(unittest.TestCase):
         log = base64.b64decode(exported["output"]["artifacts"][0]["data_base64"]).decode("utf-8")
         # One line holds every event of one write.
         self.assertEqual([[event["kind"] for event in json.loads(line)["events"]] for line in log.split("\n") if line],
-                         [["campaign_opened", "narration_requested"]])
+                         [["campaign_opened", "theme_chosen", "narration_requested"]])
         self.worker.close()
         again = Worker(self.state)
         self.addCleanup(again.close)
@@ -268,8 +289,10 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.seen("kiri", "trpg_table", {}),
                          {"campaign": None, "seat": "kiri", "at_the_table": False, "seats_open": False,
                           "your_turn": False})
-        opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko"})
-        self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"]), (True, [], True))
+        opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
+                                                     "theme": "dungeon"})
+        self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"], opened["theme"]),
+                         (True, [], True, "dungeon"))
         narration, = self.worker.requests()
         assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
         # The operator has no seat at a table a Keeper opened, so nobody is asked.
@@ -329,6 +352,25 @@ class OverStdio(unittest.TestCase):
         self.assertEqual((current["party"], current["round_closed"], self.worker.requests()), ([], False, []))
         self.seen("kiri", "trpg_turn", {"round": current["round"], "intent": "살핀다", "ability": "wis"})
         self.assertTrue(self.seen("gm", "trpg_resolve", {"round": current["round"]})["narration_pending"])
+
+    def test_the_theme_comes_from_the_package_s_list(self):
+        refused = "the theme is one of classic, dungeon, sea, space"
+        for tool, arguments in (("trpg_open", {"premise": "두 도적", "language": "ko", "theme": "garden"}),
+                                ("trpg_open", {"premise": "두 도적", "language": "ko", "theme": 7})):
+            with self.subTest(arguments=arguments):
+                reply = self.worker.keeper("trpg-gm", tool, arguments)
+                self.assertTrue(reply["isError"], reply)
+                self.assertIn("theme", reply["structuredContent"]["message"])
+        self.assertEqual(self.worker.keeper("trpg-gm", "trpg_open", {"premise": "두 도적", "language": "ko",
+                                                                   "theme": "garden"})["structuredContent"]["message"], refused)
+        # The operator names it the same way.
+        self.assertEqual(self.worker.refused("lane_act", {
+            "context": CONTEXT, "request_id": "open-x", "action": {
+                "kind": "open", "premise": "premise", "language": "ko", "party": [], "theme": "garden"}}), refused)
+        opened = self.worker.act("open-1", {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
+                                           "party": [], "theme": "space"})
+        self.assertEqual(opened["status"], "confirmed")
+        self.assertEqual(self.seen("trpg-gm", "trpg_table", {})["theme"], "space")
 
     def test_what_a_keeper_is_refused(self):
         self.opened_by_a_keeper()
@@ -451,7 +493,8 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
 
     def test_a_reply_too_large_for_the_frame_is_refused_before_anything_is_written(self):
-        narrow = Worker(self.state, self.narrow(400))
+        # The opening reply takes about 2100 bytes, and the refusal, with the screen's row, about 620.
+        narrow = Worker(self.state, self.narrow(1000))
         self.addCleanup(narrow.close)
         refused = narrow.call("lane_act", {"context": CONTEXT, "request_id": "open-1", "action": OPEN})["structuredContent"]
         self.assertEqual((refused["status"], refused["result"]["reason"]),

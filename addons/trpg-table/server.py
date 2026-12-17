@@ -7,7 +7,10 @@ and the cables through `lane_act`. The worker asks the host for each
 narration (`lane_host_requests`) and consumes each answer
 (`lane_host_result`). Every decision is in flow, every row in projection, and
 every fact in the log under the persistent state directory, so a restarted
-worker on the same state directory carries on where the last stopped."""
+worker on the same state directory carries on where the last stopped.
+
+The worker also serves the table's screen on a loopback port (watch.py), and
+refreshes its frames after it answers each request."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +19,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import secrets
 import sys
 import time
 import tomllib
@@ -28,13 +32,16 @@ sys.path.insert(0, str(HERE.parent))
 from action_input import party_of_json, sit_of_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
+from frames import Frames  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from strict import ability_of, integer  # noqa: E402
-from table import Log, fold  # noqa: E402
+from table import Log, Table, fold  # noqa: E402
 from schemas import TOOLS  # noqa: E402
+from themes import CLASSIC  # noqa: E402
 import exports  # noqa: E402
+from watch import Watch  # noqa: E402
 
 # The largest JSON-RPC id the host can send, so a measured reply is an upper bound.
 WIDEST_ID = 2 ** 53
@@ -138,10 +145,16 @@ def reply(request_id: object, result: dict[str, object]) -> str:
 
 
 class Worker:
-    def __init__(self, state: Path, prompts: Prompts, max_reply_bytes: int):
+    def __init__(self, state: Path, prompts: Prompts, max_reply_bytes: int,
+                 screen: Callable[[], dict[str, object]]):
         self.max_reply_bytes = max_reply_bytes
         self.flow = Flow(Log(state), prompts, self.fits)
         self.context: dict[str, object] | None = None
+        self.screen = screen
+
+    def shown(self, table: Table | None) -> list[dict[str, object]]:
+        """The table's rows, and the row that says where its screen is."""
+        return [*rows(table), self.screen()]
 
     def fits(self, request: dict[str, object]) -> bool:
         return self.listing_bytes([request]) <= self.max_reply_bytes
@@ -160,7 +173,7 @@ class Worker:
         """The table's rows. A log that cannot be read is an error, so the host
         shows it instead of an empty table."""
         try:
-            return {"rows": rows(self.flow.table()), "coverage": []}
+            return {"rows": self.shown(self.flow.table()), "coverage": []}
         except LogError as error:
             raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
@@ -199,11 +212,13 @@ class Worker:
         try:
             match action.get("kind"):
                 case "open":
-                    if set(action) != {"kind", "premise", "language", "party"}:
-                        return self.refuse(request_id, "open names exactly premise, language and party")
+                    if set(action) not in ({"kind", "premise", "language", "party"},
+                                           {"kind", "premise", "language", "party", "theme"}):
+                        return self.refuse(request_id, "open names premise, language and party, and may name a theme")
                     outcome = self.flow.open(request_id, string(action["premise"], "premise"),
                                              string(action["language"], "language"),
-                                             party_of_json(action["party"]), time.time())
+                                             party_of_json(action["party"]), time.time(),
+                                             string(action["theme"], "theme") if "theme" in action else CLASSIC)
                 case "declare":
                     if set(action) != {"kind", "seat", "intent", "ability"}:
                         return self.refuse(request_id, "declare names exactly seat, intent and ability")
@@ -242,7 +257,7 @@ class Worker:
         if after is None:
             raise InvalidResult("the log cannot be read")
         answer: dict[str, object] = {"status": "confirmed", "result": result_of(lines),
-                                     "output": {"rows": rows(after), "coverage": []}}
+                                     "output": {"rows": self.shown(after), "coverage": []}}
         if len((reply(WIDEST_ID, tool_result(answer, "confirmed")) + "\n").encode("utf-8")) > self.max_reply_bytes:
             raise TooLarge()
         return answer, lines
@@ -285,11 +300,15 @@ class Worker:
 
         match typed["tool"]:
             case exports.OPEN:
-                fields = exact(arguments, {"premise", "language"}, "trpg_open arguments")
+                # The theme may be left out: the screen then takes its classic look.
+                with_theme = "theme" in arguments
+                fields = exact(arguments, {"premise", "language", "theme"} if with_theme else {"premise", "language"},
+                               "trpg_open arguments")
                 premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
+                theme = CLASSIC if not with_theme else string(fields["theme"], "theme")
                 outcome = self.flow.open("keeper-" + hashlib.sha256(
                     f"{seat}\n{language}\n{premise}".encode("utf-8", "surrogatepass")).hexdigest(),
-                    premise, language, (), now)
+                    premise, language, (), now, theme)
             case exports.TABLE:
                 exact(arguments, set(), "trpg_table arguments")
                 return exports.view(self.flow.table(), seat)
@@ -372,14 +391,28 @@ def result_of(lines: tuple[e.Event, ...]) -> dict[str, object]:
     return {}
 
 
+def port(text: str) -> int:
+    """A TCP port; 0 lets the system pick a free one."""
+    value = int(text)
+    if not 0 <= value <= 65535:
+        raise argparse.ArgumentTypeError(f"{text} is not a port")
+    return value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--screen-port", type=port, required=True)
     options = parser.parse_args()
     manifest = tomllib.loads((HERE / "lane.toml").read_text(encoding="utf-8"))
     resources = cast(dict[str, object], manifest["resources"])
+    # A new name each start: a page that followed the worker before this one starts over.
+    frames = Frames(options.state_dir, secrets.token_hex(8))
+    frames.refresh()
+    watch = Watch(frames, options.screen_port, time.time)
+    watch.start()
     worker = Worker(options.state_dir, Prompts((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
-                    cast(int, resources["max_reply_bytes"]))
+                    cast(int, resources["max_reply_bytes"]), watch.observed)
     for line in sys.stdin.buffer:
         request_id = None
         try:
@@ -411,6 +444,8 @@ def main() -> None:
         except InvalidInput as error:
             encoded = encode_output({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": str(error)}})
         print(encoded, flush=True)
+        # After the answer, so the host does not wait for the screen.
+        frames.refresh()
 
 
 def call(worker: Worker, params: dict[str, object]) -> dict[str, object]:

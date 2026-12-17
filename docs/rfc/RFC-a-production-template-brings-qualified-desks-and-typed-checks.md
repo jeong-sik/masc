@@ -130,9 +130,12 @@ config/patch-templates/
 ├── make-and-review.toml              # 지금처럼 패치만 있는 템플릿
 └── concept-page-workshop/            # 책상을 싣는 템플릿
     ├── patch.toml                    # 지금 패치 형식 그대로
-    └── groups/
-        ├── workshop-draft.toml       # 그룹 파일. D2·D3 의 표가 더해진 형식
-        └── workshop-publish.toml
+    └── groups/                       # 그룹 파일. D2·D3 의 표가 더해진 형식
+        ├── concept-intake.toml
+        ├── concept-design.toml       # [check.design]
+        ├── concept-figure.toml       # [check.page]
+        ├── concept-lead.toml
+        └── concept-publish.toml      # [requires] identity = ["cloudflare"]
 ```
 
 - 폴더 템플릿의 id 는 폴더 이름이다. `patch.toml` 은 `Patchbay_toml.parse_toml` 로, `groups/*.toml` 은 `Keeper_group_config.parse_toml` 로 읽는다. 새 파서를 만들지 않는다. 그룹 파서는 D2 의 `[requires]` 와 D3 의 `[check.<이름>]` 표를 더 받는다.
@@ -407,7 +410,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 | 4 | 진척 정리를 Rocq 로 증명하고 추출. 정리는 비어 있지 않은 집합의 열에 대해 세운다(「첫」·「줄었다」로 적힌 것의 수 ≤ 첫 집합의 크기). D3 은 첫 집합이 첫 실패의 `steps` 인 경우다. 그 집합이 정의의 `steps` 안에 있으니 `steps` 개수 상한이 따라 나온다. D5 는 첫 집합이 「첫 반려」로 적힌 반려의 결함 목록인 경우다. 층 3 과 층 5 가 같은 추출 코드를 쓴다 | `proofs/` 검사가 통과한다. 층 3 시나리오가 추출 코드로 그대로 통과한다 |
 | 5 | 반려의 `flaws`, `Verdict_rejected` 의 결함 목록, Task 레코드의 결함 반려 목록 칸과 진척 갈래(판정 커밋과 같은 backlog 쓰기, 칸 없는 Task 는 빈 목록), `verdict_stopped` 잭, 확인 검수 지시에 기준 목록과 새로 나온 결함 싣기 | 첫 반려와 줄어든 반려 뒤에 줄지 않는 반려가 오면 `verdict_rejected` 와 `verdict_stopped` 가 같이 울린다. 목록 없는 반려는 지금처럼 `verdict_rejected` 만 울린다. 빈 목록, 빈 id, 빈 설명, 겹친 id 의 반려와 결함을 적은 승인은 받지 않고, Goal 판정의 `flaws` 도 받지 않는다. release 뒤에도 사슬이 이어지고, 검증 실행이 64개 넘게 끝난 뒤에도 기준을 찾는다. 커밋이 어긋난 반려에는 줄이 생기지 않는다. 확인 검수 지시에 기준 목록과 새로 나온 결함이 실린다. 진척 갈래는 층 4 의 추출 코드로 계산한다 |
 | 6 | 검사 상자 안내서 | 안내서대로 준비한 실제 SSH 검사 상자에서 Node 가 뜨고, 하네스 묶음의 Playwright 와 브라우저로 페이지 한 장을 렌더한다. 한 실행이 홈 폴더에 남긴 파일이 안내서대로 되돌린 뒤 다음 실행에 보이지 않는다 |
-| 7 | 시트가 템플릿 그룹의 검사 정의를 같이 보내기(7a), 개념 설명 페이지 제작소 템플릿, 두 번째 템플릿(기고문) | 검사 정의를 실은 템플릿 그룹을 적용하면 만든 그룹이 그 정의를 갖는다. 있던 그룹은 그대로 쓴다. 두 템플릿을 엔진 시나리오로 걸어 본다. 두 번째 템플릿은 엔진 코드를 바꾸지 않는다 |
+| 7 | 시트가 템플릿 그룹의 검사 정의를 같이 보내기(7a), 개념 설명 페이지 제작소 템플릿(7b, `concept-page-workshop`), 두 번째 템플릿(기고문) | 검사 정의를 실은 템플릿 그룹을 적용하면 만든 그룹이 그 정의를 갖는다. 있던 그룹은 그대로 쓴다. 두 템플릿을 엔진 시나리오로 걸어 본다(`test/test_patchbay_workshop_templates.ml`). 요청 글 하나가 책상 다섯을 지나고 케이블마다 한 번 이상 울린다. 고칠 수 있는 실패, 검사 통과, 반려, 사람 확인 대기는 어느 책상도 깨우지 않는다. 두 번째 템플릿은 엔진 코드를 바꾸지 않는다 |
 
 ## 7. 성공 조건
 
@@ -433,5 +436,5 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - **검사 상자의 도구가 바뀌는 일**: masc 는 상자의 도구 버전을 고정하지 않는다. 사슬 중간에 상자 도구가 바뀌면 줄지 않는 실패로 보여 `check_stopped` 가 울릴 수 있다. 그때는 사람이 본다.
 - **모델 하한을 자격으로 둘지**: 단계마다 모델 등급 하한을 두는 흐름이 있다. masc 는 Provider·Model Free 가 원칙이다. 자리가 모델을 고르는 것이 그 원칙과 맞는지 따로 정한다. 원본에서는 이 하한이 설계가 고른 템플릿에 따라 바뀐다. 그룹 하나에 고정된 자격으로는 담기지 않으니, 정할 때 이 점을 같이 본다.
 - **책상 겸직**: §1.2 대로 Keeper 는 그룹 하나에 속하니, 한 Keeper 가 책상 둘을 맡을 수 없다. 작은 워크스페이스에서 불편하면 따로 다룬다.
-- **`domain:goals` 는 모든 Goal 에 울린다**: 게시 책상이 다른 흐름의 Goal 완료에도 깨어난다. 필터가 필요하면 따로 다룬다.
+- **`domain:goals` 는 모든 Goal 에 울린다**: 게시 책상이 다른 흐름의 Goal 완료에도 깨어난다. 제작소 템플릿은 접수 책상이 Goal id 를 `concept-page-` 로 짓게 하고, 게시 책상 지시문이 그 접두어로 제 Goal 을 가린다. 가리는 것은 Keeper 이고, 깨어나는 턴은 그대로 든다. 케이블 필터가 필요하면 따로 다룬다.
 - **넘길 때 드는 시간**: 책상을 넘길 때마다 깨우는 시간과 판정 시간이 더 든다. 단계 7 에서 잰다.

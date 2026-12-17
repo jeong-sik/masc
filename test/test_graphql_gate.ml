@@ -115,11 +115,11 @@ let mk_question ~id ~header ~prompt ~mode ~free_text ~choices =
   | Error err -> Alcotest.fail (Keeper_ask.invalid_question_to_string err)
 
 let mk_ask ~ask_id ~keeper_name ~asked_at ?context ?source_turn_ref ?task_id
-    ?goal_id ~questions () =
-  let continuation =
-    ok_or_fail "continuation"
-      (Keeper_continuation_channel.dashboard ~thread_id:"thread-gate-1")
-  in
+    ?goal_id
+    ?(continuation =
+      ok_or_fail "continuation"
+        (Keeper_continuation_channel.dashboard ~thread_id:"thread-gate-1"))
+    ~questions () =
   match
     Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref
       ?task_id ?goal_id ~continuation ~asked_at ()
@@ -203,6 +203,56 @@ let test_keeper_asks_fail_closed_and_authz () =
   Alcotest.(check string) "not found detail"
     "keeper has no recorded questions"
     (nf |> member "detail" |> to_string)
+
+(* The operator reads this before answering, so a channel must not be told as a
+   direct message, nor any Slack conversation as the Keeper alone. *)
+let test_keeper_asks_name_where_the_answer_returns () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let channel = ok_or_fail "channel" in
+  let routes =
+    [ ( "KEEPER"
+      , channel (Keeper_continuation_channel.keeper ~keeper_name:"alpha") )
+    ; ( "SLACK_DIRECT_MESSAGE"
+      , channel
+          (Keeper_continuation_channel.slack_direct_message
+             ~sender_team_id:(Some "T1") ~direct_messages_team_id:"T1"
+             ~team_id:(Some "T1") ~channel_id:"D1" ~thread_ts:None
+             ~user_id:"U1") )
+    ; ( "SLACK_CONVERSATION"
+      , channel
+          (Keeper_continuation_channel.slack ~sender_team_id:(Some "T1")
+             ~team_id:(Some "T1") ~channel_id:"C1"
+             ~thread_ts:(Some "1765960000.000100") ~user_id:"U1") )
+    ; ("ELSEWHERE", Keeper_continuation_channel.unrouted "no origin")
+    ]
+  in
+  List.iter
+    (fun (expected, continuation) ->
+      let question =
+        mk_question ~id:"q1" ~header:"Deploy" ~prompt:"Deploy now?"
+          ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
+          ~choices:[ mk_choice ~id:"c1" ~label:"Yes" () ]
+      in
+      ok_or_fail "record_ask"
+        (Keeper_ask_store.record_ask ~base_path
+           (mk_ask ~ask_id:expected ~keeper_name:"alpha" ~asked_at:1000.0
+              ~continuation ~questions:[ question ] ())))
+    routes;
+  let rows =
+    exec_ok ~config ~reads_keeper:(fun k -> k = "alpha")
+      {|{ keeperAsks(keeper: "alpha") {
+            ... on KeeperAsksList { asks { askId returnsTo } } } }|}
+    |> member "data" |> member "keeperAsks" |> member "asks" |> to_list
+  in
+  Alcotest.(check (list (pair string string))) "each route is named"
+    (List.sort compare (List.map (fun (name, _) -> name, name) routes))
+    (List.sort compare
+       (List.map
+          (fun row ->
+            ( row |> member "askId" |> to_string
+            , row |> member "returnsTo" |> to_string ))
+          rows))
 
 let test_keeper_asks_single_and_fleet_lifecycle () =
   let open Yojson.Safe.Util in
@@ -858,6 +908,8 @@ let () =
         ; Alcotest.test_case
             "single-keeper, includeResolved, all 3 resolutions, and fleet filtering"
             `Quick test_keeper_asks_single_and_fleet_lifecycle
+        ; Alcotest.test_case "keeperAsks names where the answer returns"
+            `Quick test_keeper_asks_name_where_the_answer_returns
         ; Alcotest.test_case "unreadable ask log returns sanitized unavailable"
             `Quick test_keeper_asks_unreadable_log_sanitizes_host_paths
         ] )

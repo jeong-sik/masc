@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0ac96fc6c86dad9a8db85b74ca583835>>
+ * @generated SignedSource<<f98802e129111ddd30dd8e525749edab>>
  * @lightSyntaxTransform
  */
 
@@ -9,6 +9,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
+export type KeeperAskReturnsTo = "ELSEWHERE" | "KEEPER" | "SLACK_CONVERSATION" | "SLACK_DIRECT_MESSAGE" | "%future added value";
 export type KeeperAsksOpenQuery$variables = Record<PropertyKey, never>;
 export type KeeperAsksOpenQuery$data = {
   readonly keeperAsks: {
@@ -47,6 +48,7 @@ export type KeeperAsksOpenQuery$data = {
         // value in case none of the concrete values match.
         readonly __typename: "%other";
       };
+      readonly returnsTo: KeeperAskReturnsTo;
     }>;
   } | {
     readonly __typename: "KeeperAsksNotFound";
@@ -134,6 +136,13 @@ v2 = [
                 "args": null,
                 "kind": "ScalarField",
                 "name": "context",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "returnsTo",
                 "storageKey": null
               },
               {
@@ -338,16 +347,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "0c897b622f9f0e55bb50cc354372c3c9",
+    "cacheID": "66a4483507c849a176c496641e0f4e65",
     "id": null,
     "metadata": {},
     "name": "KeeperAsksOpenQuery",
     "operationKind": "query",
-    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        context\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0df06a4359f2cbaba3322d0ffc5b7dbd";
+(node as any).hash = "dba7a2d623b8ba52bf81af0dfe73c5a5";
 
 export default node;

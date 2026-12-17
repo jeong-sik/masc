@@ -2536,6 +2536,7 @@ type KeeperAsk {
   askedAt: Float!
   sourceTurnRef: KeeperAskSourceTurnRef
   context: String
+  returnsTo: KeeperAskReturnsTo!
   taskId: String
   goalId: String
   questions: [KeeperAskQuestion!]!
@@ -2577,6 +2578,13 @@ type KeeperAskQuestion {
 }
 
 union KeeperAskResolution = KeeperAskAnswered | KeeperAskOpen | KeeperAskWithdrawn
+
+enum KeeperAskReturnsTo {
+  KEEPER
+  SLACK_DIRECT_MESSAGE
+  SLACK_CONVERSATION
+  ELSEWHERE
+}
 
 enum KeeperAskScope {
   KEEPER

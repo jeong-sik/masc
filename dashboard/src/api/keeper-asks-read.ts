@@ -10,6 +10,7 @@
 import { graphql } from 'relay-runtime'
 import type {
   KeeperAskMode,
+  KeeperAskReturnsTo,
   KeeperAsksOpenQuery,
 } from '../__generated__/KeeperAsksOpenQuery.graphql'
 import type { KeeperAskResolutionQuery } from '../__generated__/KeeperAskResolutionQuery.graphql'
@@ -21,6 +22,8 @@ import type {
   DecodedKeeperAskQuestionWire,
   DecodedKeeperAskWire,
 } from './hitl-decoders'
+
+export type OpenKeeperAsk = DecodedKeeperAskWire & { readonly returnsTo: KeeperAskReturnsTo }
 
 export type RelayAskResolution =
   | { readonly state: 'answered'; readonly at: number | null }
@@ -36,6 +39,7 @@ const keeperAsksOpenQuery = graphql`
           keeper
           askedAt
           context
+          returnsTo
           questions {
             questionId
             header
@@ -160,7 +164,7 @@ function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean
 
 export function mapRelayOpenKeeperAsksResult(
   result: KeeperAsksOpenQuery['response']['keeperAsks'] | null | undefined,
-): Result<readonly DecodedKeeperAskWire[], ApiError> {
+): Result<readonly OpenKeeperAsk[], ApiError> {
   if (!result) {
     return err({
       kind: 'decode',
@@ -181,7 +185,7 @@ export function mapRelayOpenKeeperAsksResult(
           retryable: false,
         })
       }
-      const asks: DecodedKeeperAskWire[] = []
+      const asks: OpenKeeperAsk[] = []
       for (const row of result.asks) {
         if (!isOpenAskResolution(row.resolution)) continue
         const askId = asNonEmptyString(row.askId)
@@ -229,6 +233,7 @@ export function mapRelayOpenKeeperAsksResult(
           keeper,
           askedAt,
           context: asNonEmptyString(row.context),
+          returnsTo: row.returnsTo,
           promptSummary,
           questionCount: Math.max(1, rawQuestions.length),
           questions,
@@ -268,7 +273,7 @@ export function mapRelayOpenKeeperAsksResult(
 
 export async function readOpenKeeperAsks(
   opts: FetchRelayQueryOptions = {},
-): Promise<Result<readonly DecodedKeeperAskWire[], ApiError>> {
+): Promise<Result<readonly OpenKeeperAsk[], ApiError>> {
   const res = await fetchRelaySnapshot<KeeperAsksOpenQuery>(keeperAsksOpenQuery, {}, opts)
   if (!res.ok) return res
   return mapRelayOpenKeeperAsksResult(res.value?.keeperAsks)

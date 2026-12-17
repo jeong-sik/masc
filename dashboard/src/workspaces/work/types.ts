@@ -17,6 +17,7 @@ import { isStringArray } from '../../lib/type-guards'
  *   all milli parsers distinguish absent (`"없음"`) from zero (`"0.000"`).
  */
 
+import type { KeeperAskReturnsTo } from '../../__generated__/KeeperAsksOpenQuery.graphql'
 import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
@@ -996,6 +997,7 @@ export interface KeeperAskItem {
   /** Unix seconds; null when the row carries no readable time. */
   readonly askedAt: number | null
   readonly context: string | null
+  readonly returnsTo: KeeperAskReturnsTo
   readonly questions: readonly AskQuestionItem[]
   readonly revision: string
 }

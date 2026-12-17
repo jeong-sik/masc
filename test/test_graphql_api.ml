@@ -311,6 +311,8 @@ let test_enum_exhaustiveness () =
       , [ "APPROVE"; "REJECT" ] )
     ; ( "KeeperAskMode"
       , [ "SINGLE"; "MULTI" ] )
+    ; ( "KeeperAskReturnsTo"
+      , [ "KEEPER"; "SLACK_DIRECT_MESSAGE"; "SLACK_CONVERSATION"; "ELSEWHERE" ] )
     ; ( "KeeperAskScope"
       , [ "KEEPER"; "FLEET" ] )
     ; ( "McpClientSource"

@@ -2,6 +2,7 @@ import { useId, useState, type ChangeEvent } from 'react'
 import { Check, CheckCircle2, ChevronRight, Send, X } from 'lucide-react'
 import { html } from '../../lib/html'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { askReturnNote } from '../../lib/ask-return-note'
 import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { ApprovalInputPreview } from '../work/approval-input-preview'
@@ -99,6 +100,7 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
   }
   return html`<fieldset className="ct-decision-form" disabled=${!controls.fresh(row) || controls.sending !== null}>
     ${body}
+    ${writable && askReturnNote(ask.returnsTo) && html`<p className="ct-notice">${askReturnNote(ask.returnsTo)}</p>`}
     ${writable && html`<div className="ct-submit">
       <span>
         ${ask.questions.length > 1 && html`<progress className="ct-progress" aria-label="질문 응답 진행률"

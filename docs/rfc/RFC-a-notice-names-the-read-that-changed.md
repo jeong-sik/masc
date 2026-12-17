@@ -131,7 +131,10 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
   - 구성원 램프가 바뀔 때.
   - 대기열에서 케이블 줄이 빠질 때. turn 이 줄을 가져가면 대기열 커밋은 `keeper_waiting_inventory_changed`(`queue_kind = event_queue`)와 `keeper_event_queue_changed` 만 낸다(`lib/keeper/keeper_registry_event_queue.ml:10-24`, `lib/server/server_keeper_event_queue_broadcast.ml:1-19`). typed 알림은 `keeper_composite`(K)와 `gate`(W)다(`server_dashboard_observation_broadcast.ml:28-32`).
   - passage 날 파일을 지울 때. ① 은 기록의 가장 오래된 시각(`passageRecord.oldestAt`)을 고른다(`lib/patchbay_passage_store.mli:18-19`). 지운 날에 들어와 아직 대기열에 있는 줄은 어느 케이블의 줄도 아니게 된다(`:76-77`). 날 파일은 운영자 기간이 지나면 지운다(`lib/dated_jsonl/dated_jsonl_store.ml:164-166`). 지운 뒤 부르는 자리는 Keeper turn 기록만 가른다(`lib/server/server_runtime_startup_maintenance.ml:47-62`).
-  - 지금은 흐름 탭의 넓은 다시 읽기가 앞의 둘을 우연히 메운다. `keeper_waiting_inventory_changed` 별칭이 `keeper`·`keeper_turn` 을 만들고(`observer.ts:115`), 흐름 탭이 그 이름으로 카드와 패치 목록을 함께 다시 읽는다(`workflows-tab.ts:698-710`, `:726-727`).
+  - 지금은 흐름 탭의 넓은 다시 읽기가 앞의 둘을 우연히 메운다. 흐름 탭은 `keeper`·`keeper_turn` 으로 카드와 패치 목록을 함께 다시 읽는다(`workflows-tab.ts:698-710`, `:726-727`).
+    - 램프: Phase 가 바뀌면 registry 가 항목을 바꿔 넣으며 `keeper_row_changed` 를 낸다(`lib/keeper/keeper_registry_setup.ml:59-76`). 그 별칭이 `keeper` 를 만든다(`observer.ts:107`).
+    - 빠진 줄: `keeper_waiting_inventory_changed` 별칭이 `keeper`·`keeper_turn` 을 만든다(`observer.ts:115`).
+    - L1 하네스의 램프 단계와 대기열 단계가 둘을 잰다(§5.3). `keeper_row_changed` 별칭을 비우면 램프 단계의 ① 요청이 사라진다.
   - 날 파일 삭제는 지금도 놓친다. 지운 뒤에는 직접 커밋 `telemetry`(W) 하나만 나간다(`server_runtime_startup_maintenance.ml:113-122`). 서버 시작 때와 24시간마다 같은 함수가 돈다(`:110-112`).
   - 대시보드는 `telemetry` 를 `model_metrics`·`tool_metrics`·`keeper_costs`·`keeper_efficiency` 로 넓힌다(`observer.ts:165`). 흐름 탭은 이 넷을 듣지 않는다(`workflows-tab.ts:84-103`).
 - 시각 칸: 없다. 「…부터」는 화면이 `oldestAt` 으로 센다(화면이 센다). 검사 실행의 `startedAt`·`endedAt` 은 적힌 시각이라 시간이 흘러도 바뀌지 않는다.
@@ -900,9 +903,9 @@ turn 은 반만 있다.
 
 | 읽기 | 칸 | 계산을 넣는 PR | 근거 |
 |---|---|---|---|
-| ③ 도구 승인 | `computed` | L1 의 첫 PR | 시험이 승인 대기를 만들고 끝낸다(`test/test_graphql_keeper_tool_approvals.ml:33-58`) |
-| ④ Gate 대기열 | `computed` | L1 의 첫 PR | 시험이 대기열에 올리고(`test/test_graphql_dashboard_gate.ml:318`) 결정을 감사에 적는다(`:565`). `waitingSec` 는 시각 칸이다 |
-| ⑤ Pulse Keepers | `computed` | L1 의 첫 PR | 시험 registry 에 Keeper 를 올리고(`Keeper_registry.For_testing.register`, `test/test_patchbay_runtime.ml:171-182`) turn 을 열고 닫는다(`keeper_registry.mli:260`, `:350`). 질의 선례는 `test/test_graphql_keepers.ml:107-112` 의 `exec_ok` 다 |
+| ③ 도구 승인 | `computed` | L1 의 둘째 PR | 시험이 승인 대기를 만들고 끝낸다(`test/test_graphql_keeper_tool_approvals.ml:33-58`) |
+| ④ Gate 대기열 | `computed` | L1 의 둘째 PR | 시험이 대기열에 올리고(`test/test_graphql_dashboard_gate.ml:318`) 결정을 감사에 적는다(`:565`). `waitingSec` 는 시각 칸이다 |
+| ⑤ Pulse Keepers | `computed` | L1 의 둘째 PR | 시험 registry 에 Keeper 를 올리고(`Keeper_registry.For_testing.register`, `test/test_patchbay_runtime.ml:171-182`) turn 을 열고 닫는다(`keeper_registry.mli:260`, `:350`). 질의 선례는 `test/test_graphql_keepers.ml:107-112` 의 `exec_ok` 다 |
 | ① 패치베이 | `computed` | L6 의 서버 PR | 라우팅과 대기열 정리를 시험 작업 공간에서 한다(`test/test_patchbay_runtime.ml:194-221`). 램프 단계는 서버 1, 케이블 줄 단계는 서버 2, 날 파일 단계는 서버 3 의 PR 이 넣는다. 그 PR 의 감시 시험과 준비가 같다. 그 전까지 ① 은 `declared` 다 |
 | ② 디스크 | `declared` | 없음 | 답이 파일 시스템 probe 에서 온다(`keeper_disk_pressure.ml:224-236`). 시험이 디스크 단계를 골라 바꿀 길이 resolver 쪽에 없다. 디스크 관찰자는 `read` 를 인자로 받지만(`host_disk_observer.mli:22-30`) resolver 는 그것을 거치지 않는다. 그래서 디스크 단계는 0번 칸이 비고, 1번·2번 칸은 위의 이름 시험만 본다. 계산 시험은 ② 의 질의를 돌리지 않는다. L4 전의 답에는 바이트가 있어 시험 기계의 디스크 쓰기로도 바뀐다(§3.6) |
 
@@ -910,7 +913,7 @@ turn 은 반만 있다.
 
 - 끊기 전에는 넓은 다시 읽기가 그 읽기를 거의 모든 단계에서 부른다. 3번 칸이 틀려도 화면은 낡지 않는다.
 - 끊는 PR 이 3번 칸을 처음 믿는다. 계산이 그 PR 에 같이 들어오면 한 PR 이 코드와 정답을 함께 정한다. 먼저 들어와 있으면, 끊는 PR 은 자기가 쓰지 않은 정답과 견줘진다.
-- ③④⑤ 는 L1 이 처음 끊는다. 그래서 동작을 바꾸지 않는 L1 의 첫 PR 이 계산을 넣는다(§5.3).
+- ③④⑤ 는 L1 이 처음 끊는다. 그래서 끊기 전에, 동작을 바꾸지 않는 L1 의 둘째 PR 이 계산을 넣는다. 첫 PR 은 하네스와 fixture 다(§5.3).
 - ① 은 L6 의 대시보드 PR 이 처음 끊는다. 그 앞의 서버 PR 들이 계산을 넣는다.
 - 시험 registry 로 ⑤ 의 행을 바꿀 수 없다고 L1 PR 이 확인하면, ⑤ 는 `declared` 로 두고 PR 본문에 이유를 적는다.
 
@@ -939,7 +942,7 @@ CI 에 남는 빈칸: 서버 `observations` 만 바꾸고 대시보드를 건드
   - 그중 304 수
   - 놓친 갱신 수: 3번 칸에 있는데 다음 단계 전까지 요청이 없는 경우
   - 아낀 서버 질의 수: main 에서 잰 GET 수에서 바뀐 뒤 GET 수를 뺀 값. GET 하나가 서버 질의 한 번이다(§1.2).
-- main 기준값을 얻는 법: L1 의 첫 PR 이 하네스와 fixture, ③④⑤ 의 계산 시험(§5.2)만 더한다. 동작은 바꾸지 않는다. 이 PR 에서 잰 수가 기대값의 시작이다.
+- main 기준값을 얻는 법: L1 의 첫 PR 이 하네스와 fixture 를, 그 위에 쌓은 둘째 PR 이 ③④⑤ 의 계산 시험(§5.2)을 더한다. 둘 다 동작을 바꾸지 않는다. 첫 PR 에서 잰 수가 기대값의 시작이다.
 
 ### 5.4 각본
 

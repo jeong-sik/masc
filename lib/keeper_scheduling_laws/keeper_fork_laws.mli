@@ -182,3 +182,7 @@ type round_position =
 val observe_round : round_position -> round_observation -> round_position
 
 val tool_followup : round_position -> bool -> bool
+
+val unique_goal : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+val seal_evidence : bool -> bool -> 'a1 option -> 'a1 option

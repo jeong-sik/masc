@@ -50,6 +50,9 @@ let exercise env sw base_path =
   let assign_work () = assign (Some id) in
   assign_work ();
   check "a missing source task is not the owner's assigned task" (snapshot None = None);
+  check "a projected id without active ownership is insufficient" (same () = None);
+  ignore (Workspace.claim_task_r config ~agent_name:keeper ~task_id:id ()
+    |> Result.map_error Masc_domain.masc_error_to_string |> require);
   let initial = same () in
   check "task is readable" (Option.is_some initial);
   let observation_token = Keeper_turn_observation_token.fresh () in
@@ -60,15 +63,56 @@ let exercise env sw base_path =
   Keeper_registry.mark_turn_finished ~base_path ~observation_token keeper;
   ignore (add "unrelated");
   check "turn completion and unrelated backlog changes retain the evidence" (same () = initial);
-  let write revision =
+  let publish goals =
     Goal_store.write_state config
       {pending_events=[];measurement_revision_bound=None;version=1;updated_at=Masc_domain.now_iso ();
-       goals=[goal revision]} in
-  write "first";
+       goals} in
+  let write revision = publish [goal revision] in
+  let first = goal "first" in
+  publish [first];
   check "unlinked Goal" (same () = initial);
   Workspace_goal_index.write_goal_task_links config ["goal-programme",[id]];
   let linked = same () in
   check "link changes the basis" (Option.is_some linked && linked <> initial);
+  let module Membership = Workspace_goal_membership in
+  List.iter (fun lock ->
+    let held, notify = Eio.Promise.create () in
+    let release, unlock = Eio.Promise.create () in
+    Eio.Fiber.both
+      (fun () ->
+        match Workspace_utils.try_with_file_lock config (lock config) (fun () ->
+          Eio.Promise.resolve notify ();
+          Eio.Promise.await release)
+        with
+        | Lock_acquired () -> ()
+        | Lock_contended | Lock_unavailable _ -> Alcotest.fail "fixture lease failed")
+      (fun () ->
+        Eio.Promise.await held;
+        let contested = same () in
+        Eio.Promise.resolve unlock ();
+        check "no evidence during an overlapping write" (contested = None));
+    check "evidence after release" (same () = linked))
+    [Membership.goals_path; Membership.backlog_lock_path; Membership.goal_task_links_lock_path];
+  List.iter (fun alias ->
+    publish [first; {(goal "other") with id=alias}];
+    check "no first-match resolution of duplicate or padded Goals" (same () = None))
+    [first.id; " " ^ first.id];
+  publish [first];
+  let path = Workspace_goal_index.goal_task_links_path config in
+  let original = In_channel.with_open_bin path In_channel.input_all in
+  let set text = Out_channel.with_open_bin path (fun out -> Out_channel.output_string out text) in
+  let row goal task = Printf.sprintf {|{"goal_id":"%s","task_ids":["%s"]}|} goal task in
+  List.iter (fun malformed ->
+    set malformed;
+    ignore (Workspace_goal_index.read_goal_task_links_r config);
+    check "ambiguous link source cannot certify the basis" (same () = None);
+    set original;
+    check "restoring the same authoritative bytes recovers evidence" (same () = linked))
+    [ Printf.sprintf {|{"links":[%s],"links":[]}|} (row first.id id)
+    ; Printf.sprintf {|{"links":[%s]}|} (row (" " ^ first.id) id)
+    ; Printf.sprintf {|{"links":[%s]}|} (row first.id (id ^ " "))
+    ; Printf.sprintf {|{"links":[{"goal_id":"%s","goal_id":"x","task_ids":["%s"]}]}|} first.id id
+    ; Printf.sprintf {|{"links":[{"goal_id":"%s","task_ids":["%s"],"task_ids":[]}]}|} first.id id ];
   write "second";
   let edited = same () in
   check "Goal revision changes the basis" (Option.is_some edited && edited <> linked);

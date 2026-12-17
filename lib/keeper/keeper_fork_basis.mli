@@ -3,5 +3,5 @@
 val capture :
   config:Workspace.config -> Keeper_fork.input -> string option
 (** Requires one live owner and its declared task. Includes the actual
-    task and its linked Goals when assigned. Missing authority, a missing
-    task or an unreadable source yields no evidence of currency. *)
+    active task and its linked Goals from one fenced read. Missing authority,
+    lease contention and ambiguous identities yield no evidence of currency. *)

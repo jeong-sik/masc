@@ -1,33 +1,51 @@
 let ( let* ) = Option.bind
 
-let linked_goals config id =
-  let* registry = Workspace_goal_index.read_goal_task_links_authoritative_r config
+module Laws = Keeper_fork_laws
+module Membership = Workspace_goal_membership
+module Backlog = Workspace_backlog
+
+let linked_goals config task_id =
+  let* ids = Workspace_goal_index.task_goals_authoritative_r config ~task_id
     |> Result.to_option in
-  let ids = List.filter_map (fun (goal, tasks) ->
-    if List.mem id tasks then Some goal else None) registry |> List.sort_uniq String.compare in
   match ids with
   | [] -> Some []
   | _ :: _ ->
-    let* goals = Goal_store.load_goals_by_id_result config |> Result.to_option in
+    let* goals = match Goal_store.load_source config with
+      | Available state -> Some state.goals
+      | Unavailable _ | Uninitialized -> None in
     let rec collect reversed = function
       | [] -> Some (List.rev reversed)
       | id :: rest ->
-        let* goal = Goal_store.Goal_id_map.find_opt id goals in
+        let* goal = Laws.unique_goal
+          (fun (g:Goal_store.goal) -> String.equal (String.trim g.id) id)
+          (fun g -> String.equal g.id id) goals in
         collect (Goal_store.goal_to_yojson goal :: reversed) rest in
     collect [] ids
 ;;
 
-let task_evidence config = function
-  | None -> Some `Null
-  | Some id ->
-    let* source = Workspace.read_backlog_observation_with_source_r config |> Result.to_option in
-    (match source.recovered_from with
-     | Some _ -> None
-     | None ->
-       let* task = Workspace_task_lifecycle.find_for_update ~task_id:id source.observed_backlog.tasks
-         |> Result.to_option |> Option.join in
-       let* goals = linked_goals config id in
-       Some (`List [Masc_domain.task_to_yojson task; `List goals]))
+let task_evidence config keeper id =
+  (* Use the same lease order as assignment. Fork submission can already
+     hold intake. Neither a busy writer nor a saturated shared worker may
+     make intake wait for another reader. Only the optional prior is lost. *)
+  let enter path f =
+    match Workspace_utils.try_with_file_lock config (path config) f with
+    | Lock_acquired result -> result
+    | Lock_contended | Lock_unavailable _ -> None in
+  Executor_pool_ref.with_worker_context (fun () ->
+    enter Membership.goals_path (fun () ->
+    enter Membership.backlog_lock_path (fun () ->
+    enter Membership.goal_task_links_lock_path (fun () ->
+      let* snapshot = Backlog.read_prepared_backlog_r config
+        |> Result.to_option in
+      let* task = Workspace_task_lifecycle.find_for_update ~task_id:id snapshot.backlog.tasks
+        |> Result.to_option |> Option.join in
+      let active = Backlog.Task_id_map.find_opt id snapshot.active_assignees_by_task_id
+        |> Option.exists (Workspace_task_classify.same_task_actor config keeper) in
+      let candidate =
+        let* goals = linked_goals config id in
+        Some (`List [Masc_domain.task_to_yojson task; `List goals]) in
+      let held = Result.is_ok (Membership.commit config (fun () -> ())) in
+      Laws.seal_evidence held active candidate))))
 ;;
 
 let assignment (meta:Keeper_meta_contract.keeper_meta) =
@@ -47,11 +65,7 @@ let capture ~config (input:Keeper_fork.input) =
     let stamp =
       let* evidence = match input.task with
         | None -> Some `Null
-        | Some _ ->
-          (* The workspace backend needs an Eio context, including for
-             a negative lookup of an absent Goal link registry. *)
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            task_evidence config input.task) in
+        | Some id -> task_evidence config input.keeper id in
       Some (Keeper_fork.digest (`List [`String "keeper-fork-task-v1";
         `String (Keeper_id.Uid.to_string uid); `String input.trace; `String input.parent; evidence]))
     in

@@ -104,3 +104,7 @@ Print Assumptions retry_keeps_context.
 Print Assumptions first_request_keeps_context.
 Print Assumptions post_tool_requires_answer.
 Print Assumptions response_advances.
+Print Assumptions unique_goal_exact.
+Print Assumptions ambiguous_goal_forgotten.
+Print Assumptions sealed_evidence_exact.
+Print Assumptions lease_loss_forgets.

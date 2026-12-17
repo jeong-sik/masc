@@ -4,4 +4,4 @@
 (test
  (name test_gate_surface)
  (modules test_gate_surface)
- (libraries alcotest unix yojson masc.config masc.gate))
+ (libraries alcotest yojson masc.config masc.gate masc.masc_core masc.fs_compat))

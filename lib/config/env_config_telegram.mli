@@ -54,7 +54,7 @@ val credential_source_to_string : credential_source -> string
     the connector is disabled or invalid. *)
 val bot_token_opt : unit -> string option
 
-(** Existing environment or runtime.toml path overrides, resolved against the
-    effective base path. TELEGRAM_ names take precedence over MASC_TELEGRAM_. *)
+(** The bindings file and its audit log under
+    [<base-path>/.masc/connectors/telegram/]. *)
 val binding_store_path : unit -> string
 val binding_audit_path : unit -> string

@@ -944,10 +944,7 @@ let test_the_operation_prompt_carries_the_quote () =
   with_transcript "discord-passive-prompt" (fun base_path ->
     (* No token and an empty binding store: nothing here asks Discord. *)
     with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-    with_env
-      "MASC_DISCORD_BINDING_STORE_PATH"
-      (Filename.concat base_path "bindings.json")
-    @@ fun () ->
+    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
     let row = overheard ~base_path ~message_id:"101" "step 3 broke" in
     Eio_main.run @@ fun env ->
     let operation_id =

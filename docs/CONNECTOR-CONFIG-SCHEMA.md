@@ -50,8 +50,7 @@ Slack's `[slack].trigger_policy` and its `slack.trigger_policy` param work the
 same way, through the same shared resolution (`Connector_trigger_policy`).
 
 Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
-`.masc/connectors/discord/bindings.json` (overridable via
-`MASC_DISCORD_BINDING_STORE_PATH`). The dashboard mutates bindings through the
+`.masc/connectors/discord/bindings.json` under the base path. The dashboard mutates bindings through the
 HTTP routes `/api/v1/gate/connector/bind?name=discord` and
 `/api/v1/gate/connector/unbind?name=discord`, which remain functional.
 
@@ -218,8 +217,7 @@ this connector needs is a permission grant rather than a credential.
 | `MASC_IMESSAGE_CHAT_DB_PATH` | no | Default `$HOME/Library/Messages/chat.db`. Exists so tests can read a fixture. |
 
 Bindings work like every other connector:
-`.masc/connectors/imessage/bindings.json` (overridable via
-`MASC_IMESSAGE_BINDING_STORE_PATH`), mutated through
+`.masc/connectors/imessage/bindings.json` under the base path, mutated through
 `/api/v1/gate/connector/bind?name=imessage` and the matching `unbind`.
 
 #### Setting it up
@@ -297,8 +295,7 @@ event starts nothing unless a person wrote it: no `subtype`, `file_share`,
 acknowledged and ignored.
 
 Channel→keeper bindings: `Channel_gate_slack_state.bind` / `unbind` write to
-`.masc/connectors/slack/bindings.json` (overridable via
-`MASC_SLACK_BINDING_STORE_PATH`), mutated through
+`.masc/connectors/slack/bindings.json` under the base path, mutated through
 `/api/v1/gate/connector/bind?name=slack` and `/unbind?name=slack`.
 
 Direct-message binding: every person's direct message with the app is its own
@@ -520,8 +517,8 @@ Modules: `lib/server/server_telegram_in_process_gateway.ml`,
 | Setting | Resolution | Default |
 |---|---|---|
 | Bot credential | `TELEGRAM_BOT_TOKEN` | required |
-| Bindings | `TELEGRAM_BINDING_STORE_PATH`, then `MASC_TELEGRAM_BINDING_STORE_PATH` | `.masc/connectors/telegram/bindings.json` |
-| Binding audit | `TELEGRAM_BINDING_AUDIT_PATH`, then `MASC_TELEGRAM_BINDING_AUDIT_PATH` | `.masc/connectors/telegram/binding_audit.jsonl` |
+| Bindings | fixed path under the base path | `.masc/connectors/telegram/bindings.json` |
+| Binding audit | fixed path under the base path | `.masc/connectors/telegram/binding_audit.jsonl` |
 
 1. Obtain a bot token from [@BotFather](https://t.me/BotFather).
 2. Set `TELEGRAM_BOT_TOKEN` in the server environment or runtime.toml and restart

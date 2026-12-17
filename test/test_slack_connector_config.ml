@@ -62,36 +62,28 @@ let test_disabled_blocks_outbound () =
          "operator reason"
          (Some "Slack connector disabled by [slack] enabled=false")
          (Env.unavailable_reason ());
-       with_env
-         "MASC_SLACK_BINDING_STORE_PATH"
-         (Filename.concat config_root "bindings.json")
-         (fun () ->
-            with_env
-              "MASC_SLACK_BINDING_AUDIT_PATH"
-              (Filename.concat config_root "audit.jsonl")
-              (fun () ->
-                 (* The direct-message bindings are read under the adopted
-                    workspace, so adopt this test's root. *)
-                 let status =
-                   Adopted_workspace.with_adopted (Some config_root)
-                     (fun () -> State.connector_json ())
-                 in
-                 let field key = Yojson.Safe.Util.member key status in
-                 check
-                   string
-                   "existing offline status vocabulary"
-                   "offline"
-                   (Yojson.Safe.Util.to_string (field "status"));
-                 check
-                   bool
-                   "unavailable"
-                   false
-                   (Yojson.Safe.Util.to_bool (field "available"));
-                 check
-                   string
-                   "connector projection explains disable policy"
-                   "Slack connector disabled by [slack] enabled=false"
-                   (Yojson.Safe.Util.to_string (field "error")))))
+       (* The bindings are read under the adopted workspace, so
+          adopt this test's root. *)
+       let status =
+         Adopted_workspace.with_adopted (Some config_root)
+           (fun () -> State.connector_json ())
+       in
+       let field key = Yojson.Safe.Util.member key status in
+       check
+         string
+         "existing offline status vocabulary"
+         "offline"
+         (Yojson.Safe.Util.to_string (field "status"));
+       check
+         bool
+         "unavailable"
+         false
+         (Yojson.Safe.Util.to_bool (field "available"));
+       check
+         string
+         "connector projection explains disable policy"
+         "Slack connector disabled by [slack] enabled=false"
+         (Yojson.Safe.Util.to_string (field "error")))
 ;;
 
 let test_true_restores_enabled () =

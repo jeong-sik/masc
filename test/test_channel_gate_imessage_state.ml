@@ -47,13 +47,15 @@ let contains haystack needle =
   let rec at i = i + n <= h && (String.equal (String.sub haystack i n) needle || at (i + 1)) in
   n = 0 || at 0
 
+(* [dir] is the workspace: the bindings live in its iMessage connector folder. *)
+let bindings_file dir =
+  Filename.concat
+    (Common.connector_state_dir_of_base ~base_path:dir Common.Connector_imessage)
+    Common.connector_bindings_filename
+
 let with_binding_paths dir f =
-  with_env "MASC_IMESSAGE_BINDING_STORE_PATH"
-    (Some (Filename.concat dir "bindings.json"))
-    (fun () ->
-      with_env "MASC_IMESSAGE_BINDING_AUDIT_PATH"
-        (Some (Filename.concat dir "audit.jsonl"))
-        f)
+  Fs_compat.mkdir_p (Filename.dirname (bindings_file dir));
+  Masc_test_deps.with_workspace dir f
 
 (* The sidecar this module replaced published liveness, the cursor and the
    self-chat handle through a status.json that a separate process wrote. All
@@ -183,7 +185,7 @@ let test_binding_resolution_is_exact () =
 let test_malformed_binding_store_is_explicit () =
   with_temp_dir @@ fun dir ->
   with_binding_paths dir (fun () ->
-    let path = Filename.concat dir "bindings.json" in
+    let path = bindings_file dir in
     let oc = open_out path in
     output_string oc "{ this is not json";
     close_out oc;

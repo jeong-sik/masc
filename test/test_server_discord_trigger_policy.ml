@@ -285,12 +285,6 @@ let discord_message ~message_id =
 let test_durable_accept_precedes_delivery_handoff () =
   with_temp_dir @@ fun base_dir ->
   Masc_test_deps.with_workspace base_dir @@ fun () ->
-  with_env "MASC_DISCORD_BINDING_STORE_PATH"
-    (Filename.concat base_dir "bindings.json")
-  @@ fun () ->
-  with_env "MASC_DISCORD_BINDING_AUDIT_PATH"
-    (Filename.concat base_dir "audit.jsonl")
-  @@ fun () ->
   (match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
    | Error detail -> fail detail
    | Ok _ -> ());
@@ -458,19 +452,17 @@ let with_bound_luna ?thread_id ?rows f =
     (Filename.concat keeper_dir (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata))
     (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
   Masc_test_deps.with_workspace base_dir @@ fun () ->
-  with_env "MASC_DISCORD_BINDING_STORE_PATH"
-    (Filename.concat base_dir "bindings.json")
-  @@ fun () ->
-  with_env "MASC_DISCORD_BINDING_AUDIT_PATH"
-    (Filename.concat base_dir "audit.jsonl")
-  @@ fun () ->
   (match rows with
    | None ->
      (match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
       | Error detail -> fail detail
       | Ok _ -> ())
    | Some rows ->
-     write_file (Filename.concat base_dir "bindings.json")
+     let connector_dir =
+       Common.connector_state_dir_of_base ~base_path:base_dir Common.Connector_discord
+     in
+     Fs_compat.mkdir_p connector_dir;
+     write_file (Filename.concat connector_dir Common.connector_bindings_filename)
        (Yojson.Safe.to_string (Channel_gate_discord_binding.encode rows)));
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->

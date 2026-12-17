@@ -20,24 +20,15 @@ let connector_id = Gate_connector_announce.slack
 let display_name = "Slack"
 let channel = "slack"
 
-(* Slack has no Discord-style guilds; the bot token authorizes per-workspace.
-   Path resolvers read an env override, else fall back to the default. *)
-let slack_path ~env_var ~filename () =
-  match Env_config_core.raw_value_opt env_var |> Env_config_core.trim_opt with
-  | Some path -> Env_config_core.resolve_against_base_path path
-  | None ->
-    Filename.concat
-      (Common.connector_state_dir_of_base
-         ~base_path:(Env_config_core.base_path ()) Common.Connector_slack)
-      filename
+(* Slack has no Discord-style guilds; the bot token authorizes per-workspace. *)
+let slack_path ~filename () =
+  Filename.concat
+    (Common.connector_state_dir_of_base
+       ~base_path:(Env_config_core.base_path ()) Common.Connector_slack)
+    filename
 
-let binding_store_path () =
-  slack_path ~env_var:"MASC_SLACK_BINDING_STORE_PATH"
-    ~filename:Common.connector_bindings_filename ()
-
-let binding_audit_path () =
-  slack_path ~env_var:"MASC_SLACK_BINDING_AUDIT_PATH"
-    ~filename:Common.connector_binding_audit_filename ()
+let binding_store_path = slack_path ~filename:Common.connector_bindings_filename
+let binding_audit_path = slack_path ~filename:Common.connector_binding_audit_filename
 
 (* Slack has no guild concept, so audit events omit guild_id. *)
 let binding_store =
@@ -48,13 +39,8 @@ let binding_store =
 
 (* Direct-message rows have their own file and lock; the audit log is the
    channel bindings' one, so an operator reads every Slack binding change in
-   one place. The file is not overridable: no test or deployment needs it
-   anywhere but beside the channel bindings' default. *)
-let direct_messages_path () =
-  Filename.concat
-    (Common.connector_state_dir_of_base
-       ~base_path:(Env_config_core.base_path ()) Common.Connector_slack)
-    Channel_gate_slack_dm_binding.filename
+   one place. *)
+let direct_messages_path = slack_path ~filename:Channel_gate_slack_dm_binding.filename
 
 let direct_messages_store =
   Store.create ~connector_id

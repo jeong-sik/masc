@@ -33,7 +33,11 @@ import patchbayPatchFragment, {
   type PatchbayRelayPatch_patch$data,
   type PatchbayRelayPatch_patch$key,
 } from '../../__generated__/PatchbayRelayPatch_patch.graphql'
-import type { PatchbayRelayQuery } from '../../__generated__/PatchbayRelayQuery.graphql'
+import type {
+  PatchbayRelayQuery,
+  PatchbayTemplateCategory as RelayTemplateCategory,
+  PatchbayTemplateOutputBinding as RelayTemplateOutputBinding,
+} from '../../__generated__/PatchbayRelayQuery.graphql'
 import type { PatchbayRelayReseatQuery } from '../../__generated__/PatchbayRelayReseatQuery.graphql'
 import type { PatchbayRelaySaveKeeperGroupMutation } from '../../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
 import type { PatchbayRelaySavePatchMutation } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
@@ -812,7 +816,9 @@ function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null 
   }
 }
 
-function mapTemplateCategory(raw: string): PatchbayTemplateCategory {
+// A name the schema adds fails to compile at `unlisted` until it is mapped; a name newer than
+// these artifacts arrives as `%future added value` and fails closed.
+function mapTemplateCategory(raw: RelayTemplateCategory): PatchbayTemplateCategory {
   switch (raw) {
     case 'STARTER':
       return 'starter'
@@ -822,15 +828,29 @@ function mapTemplateCategory(raw: string): PatchbayTemplateCategory {
       return 'operations'
     case 'PIPELINE':
       return 'pipeline'
-    default:
+    case '%future added value':
       throw new Error(`Unknown PatchbayTemplateCategory: ${raw}`)
+    default: {
+      const unlisted: never = raw
+      throw new Error(`Unknown PatchbayTemplateCategory: ${String(unlisted)}`)
+    }
   }
 }
 
-function mapTemplateOutputBinding(raw: string | null | undefined): PatchbayTemplateOutputBinding | null {
-  if (raw === null || raw === undefined) return null
-  if (raw === 'RADIO_STUDIO') return 'radio-studio'
-  throw new Error(`Unknown PatchbayTemplateOutputBinding: ${raw}`)
+function mapTemplateOutputBinding(raw: RelayTemplateOutputBinding | null | undefined): PatchbayTemplateOutputBinding | null {
+  switch (raw) {
+    case null:
+    case undefined:
+      return null
+    case 'CHOSEN_INSTALLATION':
+      return 'chosen_installation'
+    case '%future added value':
+      throw new Error(`Unknown PatchbayTemplateOutputBinding: ${raw}`)
+    default: {
+      const unlisted: never = raw
+      throw new Error(`Unknown PatchbayTemplateOutputBinding: ${String(unlisted)}`)
+    }
+  }
 }
 
 type RelayTemplateCard = NonNullable<PatchbayRelayQuery['response']['patchbay']['templates'][number]['card']>

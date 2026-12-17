@@ -3,15 +3,13 @@ import { authSession, canAccessAdmin, isEpochCurrent, resolveWorkspaceUrl } from
 import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord, isStringArray } from '../../lib/type-guards'
-import type { LaneAddonInstanceRow } from './types'
+import { isServingWorker, type LaneAddonInstanceRow } from './types'
 import { listenerPage, listenerReceipt, type ListenerMessage, type ListenerPage } from './addon-listener'
 
 const path = '/api/v1/lane-addons/operator'
 
 export function mediaCandidate(instance: LaneAddonInstanceRow): boolean {
-  return instance.runtime_presence === 'live'
-    && (instance.phase.kind === 'attached' || instance.phase.kind === 'observing')
-    && !!instance.incarnation && !!instance.instance_id
+  return isServingWorker(instance)
     && instance.package?.ui_category === 'voice_media'
     && isRecord(instance.package.outputs) && Object.hasOwn(instance.package.outputs, 'playback')
 }

@@ -34,12 +34,11 @@ for template_id, path in sorted(files):
     if path.name == 'patch.toml':
         card_path = path.parent / 'card.toml'
         if card_path.exists():
-            # As the server reads card.toml: texts are trimmed, and radio_studio is 'radio-studio' here.
+            # As the server reads card.toml: texts are trimmed, closed names are kept as written.
             fields = tomllib.loads(card_path.read_text())['card']
-            binding = fields.get('output_binding')
             card = dict(order=fields['order'], category=fields['category'],
                 shortLabel=fields['short_label'].strip(), summary=fields['summary'].strip(),
-                outputBinding=None if binding is None else binding.replace('_', '-'))
+                outputBinding=fields.get('output_binding'))
         for group_path in sorted((path.parent / 'groups').glob('*.toml')):
             group = tomllib.loads(group_path.read_text())
             header = group['group']

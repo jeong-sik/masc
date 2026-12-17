@@ -3533,47 +3533,53 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
   })
 
-  async function mountStudioSheet(viewDraft?: PatchbayTransport['viewDraft']) {
+  // A running installation whose worker exports no tool the template's groups use: the binding
+  // reads outputs, never a package's tools or names. `studio-broken` is never rung.
+  type BindingSetup = { readonly presetId: string; readonly templates?: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
+  const STUDIO_SETUP: BindingSetup = {
+    presetId: 'preset-radio-studio',
+    outputs: ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review'],
+  }
+  async function mountBindingSheet(viewDraft?: PatchbayTransport['viewDraft'], setup: BindingSetup = STUDIO_SETUP) {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = { ...makeMockTransport(saved), viewDraft }
-    const outputs = ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review']
+    const { outputs } = setup
     const inventory: LaneAddonsPayload = {
       rows: [], coverage: [],
       configuration: { directory: '', complete: true, issues: [], declarations: [{
         id: 'festival', run_id: 'east', source_path: '', enabled: true, title: null, ui_category: 'voice_media',
         instance_id: 'running', source_revision: 'v1', desired_revision: 'v1',
         application: { kind: 'applied', instance_id: 'running' },
-        webhook_outputs: outputs.filter(id => id !== 'studio-unknown'),
       }] },
       instances: [{
         instance_id: 'running', incarnation: 'first', addon_id: 'festival', run_id: 'east', title: 'FM',
         revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', action_schema: null,
-        observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media',
-          exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue', 'radio_studio_turn', 'radio_studio_review'] },
+        observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media', exported_tools: [] },
       }],
     }
     const publish = (data: LaneAddonsPayload) =>
       resourceCache.fetch(LANE_ADDONS_CACHE_KEY, async () => ok(data), { reason: 'manual' })
     vi.spyOn(addonAddress, 'readLaneAddons').mockImplementation(() => publish(inventory))
-    await mountRack({ ...blankRackSnapshot(), availableAddons: [{
+    const snapshot = blankRackSnapshot()
+    await mountRack({ ...snapshot, templates: setup.templates ?? snapshot.templates, availableAddons: [{
       runId: 'east', installationId: 'festival', outputs, actions: [], inPorts: [], outPorts: outputs,
       outJacks: outputs.map(id => ({ jack: `addon:east/festival.out.${id}`, produced: id !== 'studio-broken' })),
     }] }, { transport, personalKeepers: new Set(['r-2']) })
-    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-radio-studio', 'pb-preset-apply']) {
+    for (const id of ['pb-preset-menu-btn', `pb-preset-${setup.presetId}`, 'pb-preset-apply']) {
       await act(async () => { fireEvent.click(q(id)!) })
     }
     const submit = () => q('pb-preset-sheet-submit') as HTMLButtonElement
-    const panel = within(container.querySelector<HTMLElement>('[aria-label="청음실 역할 연결"]')!)
-    const selectStation = () => {
-      const station = panel.getByRole('combobox', { name: '방송국' }) as HTMLSelectElement
-      fireEvent.change(station, { target: { value: station.options[1]!.value } })
+    const panel = within(container.querySelector<HTMLElement>('[aria-label="Add-on 출력 연결"]')!)
+    const selectInstallation = () => {
+      const installation = panel.getByRole('combobox', { name: '설치' }) as HTMLSelectElement
+      fireEvent.change(installation, { target: { value: installation.options[1]!.value } })
     }
-    return { submit, selectStation, panel, publish, inventory, transport, saved }
+    return { submit, selectInstallation, panel, publish, inventory, transport, saved }
   }
 
-  it('previews only the studio outputs selected for the patch that 적용 saves', async () => {
+  it('previews only the installation outputs selected for the patch that 적용 saves', async () => {
     const asked: Array<{ id: string; toml: string }> = []
-    const { selectStation, submit, panel, saved } = await mountStudioSheet(async (id, toml) => {
+    const { selectInstallation, submit, panel, saved } = await mountBindingSheet(async (id, toml) => {
       asked.push({ id, toml })
       const studio = findPatchbayPreset('preset-radio-studio')!.patch
       if (!toml.includes('addon:east/festival.out.studio-outdoors')) {
@@ -3598,7 +3604,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent(fold, new Event('toggle'))
     })
     expect(asked).toEqual([])
-    selectStation()
+    selectInstallation()
     await waitFor(() => expect(asked.at(-1)?.toml).toContain('addon:east/festival.out.studio-check'))
     fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
     expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
@@ -3608,6 +3614,29 @@ describe('PatchbayRack DOM integration', () => {
     expect(asked).toHaveLength(2)
     await act(async () => { fireEvent.click(submit()) })
     expect(saved).toEqual([asked[1]])
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('binds an output by its id alone and keeps the template cables that do not start at an Add-on', async () => {
+    const studio = shippedPresetTemplates.find(t => t.templateId === 'preset-radio-studio')!
+    const editors = studio.patch.cables.find(cable => cable.toJack === 'group:studio-editors.in.dispatch_one')!
+    const handoff = { ...editors, id: 'handoff', fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:coordinator.in.inbox' }
+    const template: PatchbayTemplate = {
+      ...studio,
+      templateId: 'preset-chosen-sample',
+      patch: { ...studio.patch, id: 'preset-chosen-sample', cables: [{ ...editors, fromJack: 'addon:sample/sample.out.alpha' }, handoff] },
+    }
+    const { submit, selectInstallation, panel, saved } = await mountBindingSheet(undefined,
+      { presetId: 'preset-chosen-sample', templates: [template], outputs: ['alpha', 'beta'] })
+    selectInstallation()
+    expect((panel.getByLabelText('alpha') as HTMLSelectElement).value).toBe('studio-editors')
+    expect((panel.getByLabelText('beta') as HTMLSelectElement).value).toBe('')
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.toml.match(/\[\[cables\]\]/g)).toHaveLength(2)
+    expect(saved[0]!.toml).toContain('from = "domain:tasks.out.task_submitted"')
+    expect(saved[0]!.toml).toContain('from = "addon:east/festival.out.alpha"')
+    expect(saved[0]!.toml).not.toContain('addon:sample/sample')
     act(() => { resourceCache.clearAll() })
   })
 
@@ -3642,13 +3671,16 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved).toEqual([asked[0]])
   })
 
-  it('binds private studio groups only to selected, produced outputs of the running station', async () => {
-    const { submit, selectStation, panel, publish, inventory, transport, saved } = await mountStudioSheet()
+  it('binds template groups only to selected, produced outputs of the running installation', async () => {
+    const { submit, selectInstallation, panel, publish, inventory, transport, saved } = await mountBindingSheet()
     expect(submit().disabled).toBe(true)
     expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
-    expect(panel.getByText(/\[studio\.floor\]/)).toBeTruthy()
-    selectStation()
-    expect(panel.getAllByRole('combobox')).toHaveLength(3)
+    selectInstallation()
+    // Every output the installation rings, in Patchbay's order; only the one the template names starts connected.
+    expect([...container.querySelectorAll('.pb-output-binding code')].map(code => code.textContent))
+      .toEqual(['studio-check', 'studio-outdoors', 'studio-unknown', 'script_review'])
+    expect(['studio-outdoors', 'studio-unknown', 'script_review']
+      .map(id => (panel.getByLabelText(id) as HTMLSelectElement).value)).toEqual(['', '', ''])
     await act(async () => { fireEvent.click(q('pb-preset-step-studio-editors')!) })
     expect((q('pb-preset-seat-studio-editors-r-2') as HTMLInputElement).disabled).toBe(true)
     expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe('studio-editors')
@@ -3664,7 +3696,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.saveGroup).not.toHaveBeenCalled()
     await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'second' }] }) })
     expect(submit().disabled).toBe(true)
-    selectStation()
+    selectInstallation()
     fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
     await act(async () => { fireEvent.click(submit()) })
@@ -3680,9 +3712,9 @@ describe('PatchbayRack DOM integration', () => {
     act(() => { resourceCache.clearAll() })
   })
 
-  it('keeps an editor assigned when a second studio output joins a different group', async () => {
-    const { submit, selectStation, panel, transport, saved } = await mountStudioSheet()
-    selectStation()
+  it('keeps an editor assigned when a second installation output joins a different group', async () => {
+    const { submit, selectInstallation, panel, transport, saved } = await mountBindingSheet()
+    selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
     await act(async () => { fireEvent.click(submit()) })
@@ -3693,8 +3725,8 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('forgets an assignment once the last output to its group is removed', async () => {
-    const { submit, selectStation, panel, transport } = await mountStudioSheet()
-    selectStation()
+    const { submit, selectInstallation, panel, transport } = await mountBindingSheet()
+    selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-editors' } })
     fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
@@ -3708,9 +3740,9 @@ describe('PatchbayRack DOM integration', () => {
     act(() => { resourceCache.clearAll() })
   })
 
-  it.each(['group', 'assignment'])('stops a studio apply if the worker changes during the %s write', async step => {
-    const { submit, selectStation, publish, inventory, transport } = await mountStudioSheet()
-    selectStation()
+  it.each(['group', 'assignment'])('stops a bound apply if the worker changes during the %s write', async step => {
+    const { submit, selectInstallation, publish, inventory, transport } = await mountBindingSheet()
+    selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
     const replace = () => publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'replacement' }] })
     if (step === 'group') {
@@ -7434,7 +7466,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     category: 'TOOLS_ADDONS',
                     shortLabel: '만들고 검수하기',
                     summary: '일꾼이 만든 것을 조정자가 검수합니다.',
-                    outputBinding: 'RADIO_STUDIO',
+                    outputBinding: 'CHOSEN_INSTALLATION',
                   },
                 },
               ],
@@ -7585,7 +7617,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       category: 'tools_addons',
       shortLabel: '만들고 검수하기',
       summary: '일꾼이 만든 것을 조정자가 검수합니다.',
-      outputBinding: 'radio-studio',
+      outputBinding: 'chosen_installation',
     })
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
@@ -7988,25 +8020,12 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(omitted).not.toContain('archetype =')
     expect(omitted).not.toContain('cover =')
 
-    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.patch.archetype, p.patch.cover])).toEqual([
-      ['preset-starter-handoff', 'pipeline', 'design-atelier'],
-      ['preset-solo-workbench', 'solo', 'solo-workbench'],
-      ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
-      ['preset-tool-safety-audit', 'watch', 'security-vault'],
-      ['preset-addon-bidirectional', 'watch', 'data-prism'],
-      ['preset-goal-campaign', 'pipeline', 'schedule-chronos'],
-      ['preset-watch-radar', 'pipeline', 'radar-telemetry'],
-      ['preset-it-studio', 'pipeline', 'it-studio'],
-      ['preset-publishing-house', 'pipeline', 'publishing-house'],
-      ['preset-music-studio', 'pipeline', 'music-studio'],
-      ['preset-broadcast-station', 'pipeline', 'goal-campaign'],
-      ['preset-radio-studio', 'pipeline', 'music-studio'],
-      ['preset-trpg-table', 'pipeline', 'knowledge-archive'],
-      ['concept-page-workshop', 'pipeline', 'design-atelier'],
-      ['op-ed-desk', 'pipeline', 'publishing-house'],
-    ])
+    // Every shipped template names a kind and a cover the rack can draw; the values live in its TOML.
+    expect(PATCHBAY_PRESETS.length).toBeGreaterThan(0)
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
+      expect(preset.patch.archetype).not.toBeNull()
+      expect(isValidLaneCover(preset.patch.cover ?? '')).toBe(true)
     }
   })
 

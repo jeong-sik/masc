@@ -392,8 +392,9 @@ export interface PatchbayTemplateGroup {
 /** The template menu's sections, in the order the menu shows them. */
 export type PatchbayTemplateCategory = 'starter' | 'tools_addons' | 'operations' | 'pipeline'
 
-/** What the rack joins a template's outputs to when it shows the template. */
-export type PatchbayTemplateOutputBinding = 'radio-studio'
+/** Where a template's Lane Add-on outputs come from when it is applied: `chosen_installation` takes
+ *  them from one running installation the operator chooses, and the rack shows the template read-only. */
+export type PatchbayTemplateOutputBinding = 'chosen_installation'
 
 /** The card a folder template carries in card.toml for the template menu. */
 export interface PatchbayTemplateCard {

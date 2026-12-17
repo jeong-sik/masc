@@ -2283,7 +2283,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const readyForWrite = () => {
       if (!outputs || outputs.stillCurrent(portsDuringApply.current)) return true
       setRefreshAfterPreset(true)
-      failPresetApply('방송국 또는 역할 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
+      failPresetApply('설치 또는 그 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
       return false
     }
     if (roster !== null) {
@@ -6132,7 +6132,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       : archetypeBadge(activePreset.patch)}
                   </div>
                   ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding !== null
-                    ? '설치와 역할을 연결하려면 관리자 권한이 필요합니다.'
+                    ? '설치의 출력을 연결하려면 관리자 권한이 필요합니다.'
                     : '운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.'}</p>`}
                 </div>
               </div>
@@ -6151,8 +6151,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
               testId="pb-preset-diagram"
               draw=${() => presetPatch === null ? html`
                 <p className="pb-diagram-note" role="status">${outputs?.stale
-                  ? '방송국 상태를 다시 확인하면 그림이 보입니다.'
-                  : '방송국과 역할 출력을 선택하면 연결할 그림이 보입니다.'}</p>
+                  ? '설치 상태를 다시 읽으면 그림이 보입니다.'
+                  : '설치와 출력 연결을 고르면 그림이 보입니다.'}</p>
               ` : html`
                 <${RackDiagram}
                   key=${bindingPreview ? renderPatchToml(presetPatch) : presetPatch.id}

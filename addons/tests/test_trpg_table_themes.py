@@ -59,11 +59,6 @@ class Themes(unittest.TestCase):
         offered = obj(by_tool, "theme")
         self.assertEqual(offered["enum"], list(THEMES))
         self.assertIn(DEFAULT_THEME, text(offered["description"], "description"))
-        self.assertIn(exports.either(THEMES), text(tool["description"], "description"))
-
-    def test_names_are_offered_as_a_sentence_offers_them(self):
-        self.assertEqual([exports.either(names) for names in (("a",), ("a", "b"), ("a", "b", "c"))],
-                         ["a", "a or b", "a, b or c"])
 
 
 if __name__ == "__main__":

@@ -7,10 +7,14 @@
 // The page keeps the frames of one edition (frames.py). The stream names the
 // edition when it connects and whenever the frames change under it; the page
 // drops what it holds when the name changes, and only the stream changes it.
+//
+// The shapes the page reads are those of its own package. The stream names the
+// page that the worker serves too, and a page that is another loads itself
+// again before it reads a frame.
 import {
-  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TRAY_HEIGHT,
-  arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek, step,
-  themeOf, tick, trayColumns, unit, wideBy, withSpeed,
+  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
+  TOLD_TOP, arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek,
+  step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
 
 /** @typedef {import('./play.mjs').Frame} Frame */
@@ -29,10 +33,9 @@ import {
  * What the canvas shows: lines, laid out as the package said, and dice, under one theme.
  * @typedef {{ layout: Layout, theme: Theme, lines: Coloured[], dice: Cast[] }} Picture
  */
-// The worker that serves this page answers these requests too, from the same
-// package: the shapes are those frames.py and watch.py write.
+// What frames.py and watch.py write.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
-/** @typedef {{ edition: string, total: number }} Named */
+/** @typedef {{ edition: string, total: number, page: string }} Named */
 /** @typedef {{ problem: string }} Problem */
 
 // A letter one column wide takes a monospace font, whose letters are each as
@@ -42,8 +45,6 @@ import {
 const NARROW_FONT = '16px Menlo, "DejaVu Sans Mono", Consolas, "Courier New", monospace'
 const WIDE_FONT = '18px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Pretendard", sans-serif'
 const LABEL_FONT = '12px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
-/** How far apart the lines under a die are. */
-const LABEL_HEIGHT = 14
 const NUMERAL_FONT = '26px Menlo, "DejaVu Sans Mono", Consolas, monospace'
 const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
@@ -298,8 +299,9 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context,
         context.globalAlpha = 1
         continue
       }
-      if (char === rule && theme.frame === rule) {
-        // A theme that keeps the package's own rule gets one line, so that its cells meet.
+      const mark = char === rule ? theme.frame : char
+      if (mark === null) {
+        // A theme with no mark for its rules gets one line, so that their cells meet.
         context.fillStyle = theme.inks.grey
         context.fillRect(left, Math.round(middle), CELL_WIDTH, 1)
         continue
@@ -310,9 +312,8 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context,
         context.font = wanted
         font = wanted
       }
-      // Any other rule takes the theme's own mark.
       context.fillStyle = char === rule ? theme.inks.grey : line.colour
-      context.fillText(char === rule ? theme.frame : char, left + (span * CELL_WIDTH) / 2, middle + 1)
+      context.fillText(mark, left + (span * CELL_WIDTH) / 2, middle + 1)
     }
   })
   context.textAlign = 'left'
@@ -372,28 +373,28 @@ function drawDie(/** @type {CanvasRenderingContext2D} */ context, /** @type {num
 /**
  * The dice under the lines. A die in [tumbling] shows the face it has at this
  * moment and says nothing of its total until it lands.
- * @param {CanvasRenderingContext2D} context @param {Cast[]} dice @param {Theme} theme @param {number} width
- * @param {number} top @param {Map<Die, ReturnType<typeof face>>} tumbling
+ * @param {CanvasRenderingContext2D} context @param {Cast[]} dice @param {Theme} theme
+ * @param {ReturnType<typeof screenSize>} size @param {Map<Die, ReturnType<typeof face>>} tumbling
  */
-function drawTray(context, dice, theme, width, top, tumbling) {
+function drawTray(context, dice, theme, { width, linesBottom, rowHeight }, tumbling) {
   const stride = DIE_SIZE + DIE_GAP
   const columns = trayColumns(width)
   dice.forEach(({ die, told }, index) => {
     const left = DIE_GAP + (index % columns) * stride
-    const cellTop = top + Math.floor(index / columns) * TRAY_HEIGHT
+    const cellTop = linesBottom + Math.floor(index / columns) * rowHeight
     const now = tumbling.get(die)
     context.font = LABEL_FONT
     context.textBaseline = 'top'
     context.fillStyle = theme.inks.white
     context.fillText(die.seat, left, cellTop + 6, DIE_SIZE)
-    drawDie(context, left, cellTop + 22, now === undefined ? die.value : now.value, theme,
+    drawDie(context, left, cellTop + DIE_TOP, now === undefined ? die.value : now.value, theme,
       now === undefined ? 0 : now.turn, now === undefined ? 0 : now.lift)
     if (now !== undefined && !now.landed) return
     context.font = LABEL_FONT
     context.textBaseline = 'top'
     told.forEach(({ text, colour }, row) => {
       context.fillStyle = colour
-      context.fillText(text, left, cellTop + 22 + DIE_SIZE + 2 + row * LABEL_HEIGHT, stride)
+      context.fillText(text, left, cellTop + TOLD_TOP + row * TOLD_HEIGHT, stride)
     })
   })
 }
@@ -402,7 +403,8 @@ function drawTray(context, dice, theme, width, top, tumbling) {
 function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
   const { theme, lines, dice } = picture
   paints += 1
-  const { width, height, linesBottom } = screenSize(picture.layout.columns, lines.length, dice.length)
+  const size = screenSize(picture.layout.columns, lines.length, dice)
+  const { width, height, linesBottom } = size
   const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1))
   const pixels = { width: Math.round(width * ratio), height: Math.round(height * ratio) }
   // A rolling die draws sixty times a second: the canvas is sized again only when the screen grows or shrinks.
@@ -426,7 +428,7 @@ function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typ
     context.moveTo(0, linesBottom + 0.5)
     context.lineTo(width, linesBottom + 0.5)
     context.stroke()
-    drawTray(context, dice, theme, width, linesBottom, tumbling)
+    drawTray(context, dice, theme, size, tumbling)
   }
   context.strokeStyle = theme.inks.grey
   context.lineWidth = 1

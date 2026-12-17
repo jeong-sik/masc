@@ -97,11 +97,9 @@ shows a frame.
 A campaign is opened under a theme and keeps it as a fact of the campaign.
 The `theme` input of `trpg_open` lists the themes there are.
 `screen/themes.json` holds them once: what each one looks like (paper, inks,
-the cells of a bar, the line of a rule, a motif and the dice), and which one a
+the cells of a bar, the mark of a rule, a motif and the dice), and which one a
 campaign that names none is played under. The worker offers the names it
-reads there, and the page draws by the same file. A frame under a theme or in
-an ink the page does not know is not drawn: the page says so under the
-canvas, which keeps what it shows.
+reads there, and the page draws by the same file.
 
 ### Frames and replay
 

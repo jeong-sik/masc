@@ -20,12 +20,6 @@ THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
                             "description": f"The look the screen takes. {DEFAULT_THEME} when left out"}
 
 
-def either(names: tuple[str, ...]) -> str:
-    """The names as a sentence offers them: `a, b or c`."""
-    *rest, last = names
-    return f"{', '.join(rest)} or {last}" if rest else last
-
-
 def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
     return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
 
@@ -54,8 +48,7 @@ TOOLS = [
                    "will act has declared. If the operator has a seat, the scene waits for their turn.",
           _closed({"round": ROUND}, ("round",)), False),
     _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
-                "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the "
-                f"screen: {either(THEMES)}.",
+                "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the screen.",
           _closed({"premise": PREMISE, "language": LANGUAGE, "theme": THEME}, ("premise", "language")),
           False),
 ]

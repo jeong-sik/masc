@@ -131,6 +131,13 @@ class Screen(unittest.TestCase):
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         # Before the first scene no round is played, and the title names none.
         self.assertEqual(lines(flow.table())[0], {"text": "TRPG 탁자", "ink": "cyan"})
+        # Why a narration could not be used is said until it is asked for again.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "dc": 99}), 1.2)
+        self.assertEqual(lines(flow.table())[-1], {"text": "◆ dc is an integer in 5..30", "ink": "red"})
+        decision = flow.listing()[0]["request_id"]
+        assert flow.deliver(decision, {"status": "answered", "responder": {"name": "operator"}, "answered_at": 1.4, "answers": [
+            {"question_id": f"{decision}-choice", "response": {"kind": "chose", "choice_ids": ["retry"]}}]}, 1.4)
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
         self.assertEqual(lines(flow.table())[0]["text"], "TRPG 탁자  ·  라운드 1")
         # An open round with nothing owed says nothing: the closing rule is the last line.

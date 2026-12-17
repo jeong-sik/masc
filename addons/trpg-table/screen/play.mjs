@@ -17,8 +17,9 @@
  */
 /**
  * What a theme looks like: its paper, its inks, the cells of a bar of hit
- * points, the letter of a rule, what is drawn behind the lines, and its dice.
- * @typedef {{ paper: string, inks: Readonly<Record<Ink, string>>, bar: string, frame: string,
+ * points, the mark its rules are written in, or null for one line across them,
+ * what is drawn behind the lines, and its dice.
+ * @typedef {{ paper: string, inks: Readonly<Record<Ink, string>>, bar: string, frame: string | null,
  *   motif: 'none' | 'torch' | 'waves' | 'stars',
  *   die: { face: string, facet: string, edge: string, numeral: string } }} Theme
  */
@@ -52,10 +53,13 @@ export const CELL_HEIGHT = 20
 export const MARGIN_X = CELL_WIDTH
 export const MARGIN_Y = CELL_HEIGHT / 2
 export const MOTIF_BAND = CELL_HEIGHT
-/** Under the lines, a tray where the dice are drawn. */
-export const TRAY_HEIGHT = 156
+/** Under the lines, a tray where the dice are drawn: each with its seat above it and what came of it below. */
 export const DIE_SIZE = 96
 export const DIE_GAP = 18
+export const DIE_TOP = 22
+export const TOLD_TOP = DIE_TOP + DIE_SIZE + 2
+export const TOLD_HEIGHT = 14
+const TRAY_MARGIN = 8
 /** How long a die tumbles before it lands, at normal speed. */
 export const ROLL_MS = 1100
 /** How long a frame stays while a replay plays, at normal speed. */
@@ -141,13 +145,18 @@ export function trayColumns(/** @type {number} */ width) {
   return Math.max(1, Math.floor((width - DIE_GAP) / (DIE_SIZE + DIE_GAP)))
 }
 
-/** The canvas a frame is drawn on, in its own pixels: lines of [columns] columns, then the tray. */
-export function screenSize(/** @type {number} */ columns, /** @type {number} */ lineCount,
-  /** @type {number} */ diceCount) {
+/**
+ * The canvas a frame is drawn on, in its own pixels: lines of [columns]
+ * columns, then the tray. A row of the tray has room for as many lines under
+ * a die as the package tells of one.
+ * @param {number} columns @param {number} lineCount @param {readonly { told: readonly unknown[] }[]} dice
+ */
+export function screenSize(columns, lineCount, dice) {
   const width = MARGIN_X + columns * CELL_WIDTH + MARGIN_X
-  const trayRows = diceCount === 0 ? 0 : Math.ceil(diceCount / trayColumns(width))
+  const rowHeight = TOLD_TOP + Math.max(0, ...dice.map(({ told }) => told.length)) * TOLD_HEIGHT + TRAY_MARGIN
   const linesBottom = MARGIN_Y + Math.max(ROWS, lineCount) * CELL_HEIGHT + MOTIF_BAND
-  return { width, linesBottom, height: linesBottom + trayRows * TRAY_HEIGHT }
+  const height = linesBottom + Math.ceil(dice.length / trayColumns(width)) * rowHeight
+  return { width, height, linesBottom, rowHeight }
 }
 
 const dieKey = (/** @type {Die} */ die) => `${die.round}\u0000${die.seat}`

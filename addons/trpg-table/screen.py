@@ -30,7 +30,6 @@ class Words:
     """The screen's own words, in the campaign's language."""
     title: str
     round: str
-    no_campaign: str
     situation: str
     question: str
     difficulty: str
@@ -51,15 +50,15 @@ class Words:
 
 
 KO = Words(
-    title="TRPG 탁자", round="라운드", no_campaign=f"캠페인이 열려 있지 않습니다. 겜마가 {OPEN} 으로 엽니다.",
-    situation="상황", question="질문", difficulty="난이도", party="파티", down="쓰러짐", operator="운영자",
+    title="TRPG 탁자", round="라운드", situation="상황", question="질문", difficulty="난이도", party="파티",
+    down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
     success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
     abilities={"str": "힘", "dex": "민", "con": "체", "int": "지", "wis": "지혜", "cha": "매력"})
 EN = Words(
-    title="TRPG table", round="round", no_campaign=f"No campaign is open. The game master opens one with {OPEN}.",
-    situation="Situation", question="Question", difficulty="DC", party="Party", down="down", operator="operator",
+    title="TRPG table", round="round", situation="Situation", question="Question", difficulty="DC", party="Party",
+    down="down", operator="operator",
     items="Items", declarations="Declarations and dice", history="Earlier scenes",
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", ended="ended", success="success",
@@ -193,7 +192,9 @@ def dice(table: Table | None) -> list[dict[str, object]]:
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
-        return [said(EN.title, Ink.CYAN), blank(), said(EN.no_campaign, Ink.GREY)]
+        # No campaign names a language yet.
+        return [said(EN.title, Ink.CYAN), blank(),
+                said(f"No campaign is open. The game master opens one with {OPEN}.", Ink.GREY)]
     words = words_of(table)
     # Before the first scene no round is being played, so the title names none.
     title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
@@ -240,10 +241,10 @@ def lines(table: Table | None) -> list[Line]:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
     if table.ended is not None:
         tail = [said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", table.ended)]
-    elif table.stall is not None:
-        tail = [said(text, Ink.RED) for text in fitting("◆ ", table.stall.reason)]
     elif table.pending is not None:
         tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", Ink.CYAN)]
+    elif table.stall is not None:
+        tail = [said(text, Ink.RED) for text in fitting("◆ ", table.stall.reason)]
     elif table.operator_ask is not None:
         # Also a round a Keeper closed: the scene waits for this answer.
         tail = [said(f"◆ {words.waiting}", Ink.CYAN)]

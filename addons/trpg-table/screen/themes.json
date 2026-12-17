@@ -5,7 +5,7 @@
       "paper": "#000000",
       "inks": { "white": "#aaaaaa", "grey": "#666666", "cyan": "#55ffff", "yellow": "#ffff55", "green": "#55ff55", "red": "#ff5555" },
       "bar": "#aaaaaa",
-      "frame": "─",
+      "frame": null,
       "motif": "none",
       "die": { "face": "#d9d9d9", "facet": "#bfbfbf", "edge": "#3a3a3a", "numeral": "#1c1c1c" }
     },
@@ -13,7 +13,7 @@
       "paper": "#050300",
       "inks": { "white": "#cfc8bc", "grey": "#6e655a", "cyan": "#ffb000", "yellow": "#ffe08a", "green": "#9ad14f", "red": "#ff6a3d" },
       "bar": "#ffb000",
-      "frame": "─",
+      "frame": null,
       "motif": "torch",
       "die": { "face": "#eadfc6", "facet": "#d6c5a0", "edge": "#4a3f2a", "numeral": "#2a2216" }
     },

@@ -1,24 +1,25 @@
 /**
- * Shell notification model — the five event kinds the top bar surfaces.
+ * Shell notification model — the event kinds the top bar surfaces.
  *
  * A notification is a *view* over data the dashboard already reads (Board feed,
- * Tasks list, Keeper asks, schedule projection, the operator's runtime alerts).
- * It stores only what the shell
- * needs to show the event: a stable id for de-duplication, the kind, display
- * text, when it happened and where a click lands. The feeds stay the source of
- * truth; nothing here is written back to them.
+ * Tasks list, Keeper asks, approvals, schedule projection, the operator's
+ * runtime alerts). It stores only what the shell needs to show the event: a
+ * stable id for de-duplication, the kind, display text, when it happened and
+ * where a click lands. The feeds stay the source of truth; nothing here is
+ * written back to them.
  */
 
-export type ShellNotificationKind = 'board' | 'task' | 'ask' | 'schedule' | 'runtime'
+export type ShellNotificationKind = 'board' | 'task' | 'ask' | 'approval' | 'schedule' | 'runtime'
 
 export const SHELL_NOTIFICATION_KINDS: readonly ShellNotificationKind[] = [
-  'board', 'task', 'ask', 'schedule', 'runtime',
+  'board', 'task', 'ask', 'approval', 'schedule', 'runtime',
 ]
 
 export const SHELL_NOTIFICATION_KIND_LABELS: Readonly<Record<ShellNotificationKind, string>> = {
   board: 'Board',
   task: 'Task',
   ask: 'Ask',
+  approval: 'Approval',
   schedule: 'Schedule',
   runtime: 'Runtime',
 }
@@ -38,10 +39,6 @@ export interface ShellNotificationSeed {
 
 export interface ShellNotification extends ShellNotificationSeed {
   readonly read: boolean
-}
-
-export function isShellNotificationKind(value: unknown): value is ShellNotificationKind {
-  return value === 'board' || value === 'task' || value === 'ask' || value === 'schedule' || value === 'runtime'
 }
 
 /** Keeps display text on one line and bounded. */

@@ -152,6 +152,7 @@ const dashboardGateQueueQuery = graphql`
             requestedAt
             waitingSec
             phase
+            waitsForPerson
           }
         }
         ... on DashboardGateApprovalQueueUnavailable {
@@ -1511,6 +1512,7 @@ export interface RelayGateQueueItem {
   readonly waitingSec: number | null
   readonly requestedAt: number | null
   readonly phase: ApprovalQueuePhase | null
+  readonly waitsForPerson: boolean
 }
 
 export type RelayGateQueueDecodeResult =
@@ -1519,7 +1521,7 @@ export type RelayGateQueueDecodeResult =
 
 /**
  * Strict mapper for Shell's `DashboardGateQueueQuery` read.
- * Mirrors `decodeGateQueueStrict`: fails the whole queue when unavailable or
+ * Fails the whole queue when unavailable or
  * when any row violates `(approvalId, keeperName, toolName, sequence > 0)`.
  */
 export function mapRelayDashboardGateQueue(
@@ -1561,6 +1563,7 @@ export function mapRelayDashboardGateQueue(
           waitingSec: asFiniteNumber(row.waitingSec),
           requestedAt: asFiniteNumber(row.requestedAt),
           phase: mapRelayApprovalQueuePhase(row.phase),
+          waitsForPerson: row.waitsForPerson,
         })
       }
       return { ok: true, rows }

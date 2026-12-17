@@ -527,6 +527,7 @@ export function gqlDashboardGatePendingItem(
       ready: true,
     },
     phase: 'QUEUED',
+    waitsForPerson: false,
     ...overrides,
   }
 }

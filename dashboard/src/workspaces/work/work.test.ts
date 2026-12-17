@@ -24,7 +24,8 @@ vi.mock('uplot', () => {
   return { default: MockUPlot }
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { navigate } from '../../routes/router'
+import { inboxItemPath } from '../../routes/paths'
+import { currentRoute, navigate } from '../../routes/router'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import {
   observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
@@ -2015,6 +2016,55 @@ describe('workspaces/work', () => {
     await openInbox()
     expect(gateFilter.getAttribute('aria-pressed')).toBe('true')
     expect(target()).toBe('gate-b')
+  })
+
+  it('opens the approval an Inbox link names, moves between linked rows, and says when it no longer waits', async () => {
+    const items = [
+      gqlDashboardGatePendingItem({ approvalId: 'gate-a', keeperName: 'reviewer', toolName: 'Approve release A', sequence: 1, waitingSec: 120 }),
+      gqlDashboardGatePendingItem({ approvalId: 'gate-b', keeperName: 'reviewer', toolName: 'Approve release B', sequence: 2, waitingSec: 30 }),
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({
+          data: gqlDashboardGateData({ approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items } }),
+        })
+      }
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isKeeperToolApprovalsRead(url)) {
+        return jsonResponse({
+          data: keeperToolApprovalsData([
+            { approvalId: 'call-a', toolCallId: 'call-1', keeper: 'reviewer', tool: 'tool_execute', askedAt: 1_782_522_200 },
+            { approvalId: 'call-b', toolCallId: 'call-2', keeper: 'reviewer', tool: 'tool_execute', askedAt: 1_782_522_300 },
+          ]),
+        })
+      }
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    const onNavigate = vi.fn()
+    const open = async (path: string) => {
+      navigate(path)
+      const { entityId } = currentRoute.value
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" entityId=${entityId} onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+    }
+    const target = () => container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')
+    const absent = () => container.querySelector('[data-testid="linked-item-absent"]')?.textContent ?? null
+
+    // Not the row that waited longest, which the plain Inbox opens on.
+    await open(inboxItemPath('channel_gate', 'gate-b'))
+    expect(target()).toBe('gate-b')
+    const rowA = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes('Approve release A'))!
+    rowA.click()
+    expect(onNavigate).toHaveBeenCalledWith(inboxItemPath('channel_gate', 'gate-a'))
+
+    await open(inboxItemPath('tool_approval', 'call-b'))
+    expect(target()).toBe('call-b')
+
+    await open(inboxItemPath('channel_gate', 'gate-gone'))
+    expect(absent()).toContain('Gate 승인')
+    expect(absent()).toContain('gate-gone')
   })
 
   it('Inbox shows ready sources during a slow Gate read and preserves audit availability independently', async () => {

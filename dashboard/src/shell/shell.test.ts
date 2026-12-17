@@ -54,7 +54,6 @@ import {
   inboxPendingCount,
   installShellObservers,
   openInspectDrawer,
-  parseGateQueuePayload,
   parseKeeperAsksPayload,
   parsePendingVerificationsPayload,
   pendingApprovals,
@@ -584,10 +583,10 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('unifies Gate, Goal Confirmation, Verification, and Schedules across inboxPendingCount, FastApprovalStrip, and QueueContextOverlayBody', async () => {
-    const gates = parseGateQueuePayload(
-      { approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42 }] },
-      'default',
-    )
+    const gates = [{
+      id: 'g-1', keeper: 'sangsu', toolName: 'masc_git_push', phase: 'human_required', waitsForPerson: true,
+      waitingSec: 42, requestedAt: null, workspaceId: 'default',
+    }]
     const goals = [
       { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default' },
     ]
@@ -595,7 +594,6 @@ describe('Proposal A+ Shell components', () => {
       { requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] },
       'default',
     )
-    expect(gates).toHaveLength(1)
     expect(goals).toHaveLength(1)
     expect(verifs[0]?.worker).toBe('dreamer')
 

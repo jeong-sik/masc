@@ -1,6 +1,7 @@
 /**
- * Wires the notification engine into the shell: says when the five feeds are
- * re-read, and what "seen" and "opened" mean for a notification.
+ * Wires notifications into the shell: says when the engine's five feeds are
+ * re-read, watches the lists of what waits for a person, and says what "seen"
+ * and "opened" mean for a notification.
  *
  * The engine (feed reads and diffs) is loaded on first use, so the shell's
  * first-load chunk carries only this schedule, the store and the push adapter.
@@ -15,6 +16,7 @@ import { setPushOpener, syncPushPermission } from './push'
 import {
   clearShellNotifications, setNotificationPanelOpenPredicate,
 } from './store'
+import { watchWaitingNotifications } from './waiting'
 
 type NotificationEngine = typeof import('./engine')
 export type NotificationFeedKey = import('./engine').NotificationFeedKey
@@ -96,13 +98,15 @@ export function installShellNotifications(): () => void {
   setPushOpener((href) => {
     navigate(href)
   })
+  const waiting = watchWaitingNotifications()
 
   let debounce: ReturnType<typeof setTimeout> | null = null
   const pendingFeeds = new Set<NotificationFeedKey>()
 
-  // A session change makes every baseline someone else's, so the next read
-  // primes again. Rows already listed go only with the account or workspace
-  // they belong to: a credential refresh on the same one keeps the panel.
+  // A session change makes every engine baseline someone else's, so the next
+  // read primes again. Rows already listed, and what was seen waiting, go only
+  // with the account or workspace they belong to: a credential refresh on the
+  // same one keeps the panel and still tells what began to wait meanwhile.
   let previousIdentity = notificationScopeIdentity()
   const unsubscribeEpoch = sessionEpoch.subscribe(() => {
     if (debounce !== null) {
@@ -120,6 +124,7 @@ export function installShellNotifications(): () => void {
       return
     }
     previousIdentity = identity
+    waiting.reset()
     clearShellNotifications()
   })
 
@@ -156,6 +161,7 @@ export function installShellNotifications(): () => void {
   void refreshShellNotifications('mount')
 
   return () => {
+    waiting.stop()
     unsubscribeEpoch()
     unsubscribeFrames()
     document.removeEventListener('visibilitychange', onVisibility)

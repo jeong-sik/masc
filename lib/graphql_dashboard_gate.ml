@@ -118,6 +118,7 @@ let sanitize_workspace_detail ~base_path ~fallback text =
 type pending_item =
   { entry : Rules_types.pending_approval
   ; waiting_sec : float
+  ; waits_for_person : bool
   }
 
 type queue_unavailable =
@@ -607,10 +608,14 @@ let read_hitl_status ~base_path ~force : hitl_status =
 let read_approval_queue ~base_path ~now_ts : queue_result =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries ->
+    let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
     let items =
       List.map
         (fun (entry : Rules_types.pending_approval) ->
-           { entry; waiting_sec = now_ts -. entry.requested_at })
+           { entry
+           ; waiting_sec = now_ts -. entry.requested_at
+           ; waits_for_person = waits_for_person entry
+           })
         entries
     in
     Queue_ready items
@@ -1614,6 +1619,10 @@ let make_fields (type ctx)
               Rules_types.phase_of_disposition_and_summary
                 ~disposition:p.entry.summary_attempt_disposition
                 ~summary_status:p.entry.summary_status)
+        ; Schema.field "waitsForPerson"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) -> p.waits_for_person)
         ]
   in
   let approval_queue_ready_typ =

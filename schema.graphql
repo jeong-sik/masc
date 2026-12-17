@@ -1071,6 +1071,7 @@ type DashboardGatePendingApproval {
   exactAttempt: DashboardGateExactAttempt!
   summaryAttemptDisposition: DashboardGateSummaryAttemptDisposition!
   phase: DashboardGateApprovalQueuePhase!
+  waitsForPerson: Boolean!
 }
 
 enum DashboardGatePreWorkerUnavailableCode {

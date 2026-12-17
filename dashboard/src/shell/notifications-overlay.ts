@@ -125,7 +125,7 @@ export function NotificationsOverlayBody(): ReactElement {
       ${shown.length === 0
         ? html`<p className="ap-muted ap-notif-empty" data-testid="notifications-empty">
             ${items.length === 0
-              ? '도착한 알림이 없습니다. 새 글·답글, Task 승인·거절, Ask 답변, 스케줄 실행·종료가 여기에 쌓입니다.'
+              ? '도착한 알림이 없습니다. 새 글·답글, Task 승인·거절, Ask 질문·답변, 승인 요청, 스케줄 실행·종료가 여기에 쌓입니다.'
               : '이 종류의 알림이 없습니다.'}
           </p>`
         : html`

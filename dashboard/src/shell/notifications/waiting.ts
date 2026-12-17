@@ -1,0 +1,180 @@
+/**
+ * Tells what began to wait for a person: a Keeper's question, a tool call or a
+ * Gate request held for approval, a Goal whose completion needs a confirmation.
+ *
+ * It compares the lists the shell already reads for the top strip and the Inbox
+ * count, so it sends no request of its own and is as fresh as they are. What
+ * was waiting when the page opened is on that strip already: the first read of
+ * a list only primes it.
+ */
+
+import { effect } from '@preact/signals-react'
+import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
+import { readInstantMs } from '../../lib/format-time'
+import { inboxItemPath } from '../../routes/paths'
+import type { ApprovalQueuePhase } from '../../types/gate'
+import {
+  hitlSourceStatus,
+  pendingApprovals,
+  pendingAsks,
+  pendingGateApprovals,
+  pendingGoalConfirmations,
+  type HitlSourceKey,
+  type PendingApprovalItem,
+  type PendingAskItem,
+  type PendingGateItem,
+  type PendingGoalConfirmItem,
+} from '../shell-state'
+import { clipNotificationText, type ShellNotificationSeed } from './model'
+import { showPushNotification } from './push'
+import { addShellNotifications, markShellNotificationRead } from './store'
+
+/** The lists whose rows the Inbox asks a person to answer. */
+type WaitingSource = Exclude<HitlSourceKey, 'verification'>
+
+interface WaitingItem {
+  /** Names one wait for as long as it lasts. */
+  readonly key: string
+  readonly seed: ShellNotificationSeed
+}
+
+const MS_PER_SECOND = 1000
+
+function askedAtMs(seconds: number | null, observedAt: number): number {
+  return seconds === null ? observedAt : seconds * MS_PER_SECOND
+}
+
+function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
+  return {
+    key: ask.askId,
+    seed: {
+      id: `ask:waiting:${ask.askId}`,
+      kind: 'ask',
+      title: `새 Ask · ${ask.keeper}`,
+      body: clipNotificationText(ask.prompt),
+      at: askedAtMs(ask.askedAt, observedAt),
+      href: inboxItemPath('keeper_ask', ask.askId),
+    },
+  }
+}
+
+/** Names the tool only. The question and the arguments can carry what the call
+ *  would send, and a browser notification is shown outside the dashboard. */
+function toolApprovalWaiting(approval: PendingApprovalItem, observedAt: number): WaitingItem {
+  return {
+    key: approval.revision,
+    seed: {
+      id: `approval:tool:${approval.revision}`,
+      kind: 'approval',
+      title: `도구 승인 요청 · ${approval.keeper}`,
+      body: `${approval.tool || approval.toolCallId} — 승인이나 거절을 기다립니다.`,
+      at: askedAtMs(approval.askedAt, observedAt),
+      href: inboxItemPath('tool_approval', approval.approvalId),
+    },
+  }
+}
+
+function gatePhaseText(phase: Exclude<ApprovalQueuePhase, 'judging'> | null): string {
+  switch (phase) {
+    case 'queued': return '승인이나 거절을 기다립니다.'
+    case 'human_required': return '자동 판정이 사람에게 넘겼습니다.'
+    case 'blocked': return '자동 판정이 멈췄습니다. 재개하거나 직접 판정하세요.'
+    case null: return '판정 단계를 알 수 없습니다. Inbox에서 확인하세요.'
+  }
+}
+
+/**
+ * The server says which rows wait for a person; the others wait for the Auto
+ * Judge. The phase is part of the wait, so a row told while queued is told
+ * again when the Auto Judge stops on it.
+ */
+function gateWaiting(gate: PendingGateItem, observedAt: number): WaitingItem | null {
+  const phase = decodeApprovalQueuePhase(gate.phase)
+  if (!gate.waitsForPerson || phase === 'judging') return null
+  const key = `${gate.id}:${gate.phase}`
+  return {
+    key,
+    seed: {
+      id: `approval:gate:${key}`,
+      kind: 'approval',
+      title: `Gate 승인 요청 · ${gate.keeper}`,
+      body: `${gate.toolName} — ${gatePhaseText(phase)}`,
+      // `requestedAt` is when the row was queued, not when a later phase began.
+      at: phase === 'queued' ? askedAtMs(gate.requestedAt, observedAt) : observedAt,
+      href: inboxItemPath('channel_gate', gate.id),
+    },
+  }
+}
+
+function goalWaiting(goal: PendingGoalConfirmItem, observedAt: number): WaitingItem {
+  return {
+    key: goal.goalId,
+    seed: {
+      id: `approval:goal:${goal.goalId}`,
+      kind: 'approval',
+      title: 'Goal 완료 확인 요청',
+      body: clipNotificationText(goal.title),
+      at: readInstantMs(goal.updatedAt) ?? observedAt,
+      href: inboxItemPath('goal_confirmation', goal.goalId),
+    },
+  }
+}
+
+export interface WaitingNotifications {
+  /** Forgets what was seen: the next read of each list primes it again. */
+  readonly reset: () => void
+  readonly stop: () => void
+}
+
+export function watchWaitingNotifications(): WaitingNotifications {
+  /** Per list, each wait last seen and the id of its notification. */
+  const seen = new Map<WaitingSource, ReadonlyMap<string, string>>()
+  /** Numbers the waits told. The same item can wait again, and the panel still
+   *  holds what was told about it before. */
+  let told = 0
+
+  const compare = (source: WaitingSource, items: readonly WaitingItem[]): void => {
+    const before = seen.get(source)
+    const now = new Map<string, string>()
+    const arrived: ShellNotificationSeed[] = []
+    for (const { key, seed } of items) {
+      const known = before?.get(key)
+      const id = known ?? `${seed.id}#${++told}`
+      now.set(key, id)
+      if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
+    }
+    seen.set(source, now)
+    if (before === undefined) return
+    // Answered, decided or timed out: it no longer asks for attention.
+    for (const [key, id] of before) {
+      if (!now.has(key)) markShellNotificationRead(id)
+    }
+    for (const item of addShellNotifications(arrived)) {
+      if (!item.read) showPushNotification(item)
+    }
+  }
+
+  const stop = effect(() => {
+    const status = hitlSourceStatus.value
+    const approvals = pendingApprovals.value
+    const asks = pendingAsks.value
+    const gates = pendingGateApprovals.value
+    const goals = pendingGoalConfirmations.value
+    const observedAt = Date.now()
+    // A list that was not read, or failed to, says nothing about what waits.
+    if (status.approvals.kind === 'ok') {
+      compare('approvals', approvals.map((item) => toolApprovalWaiting(item, observedAt)))
+    }
+    if (status.asks.kind === 'ok') {
+      compare('asks', asks.map((item) => askWaiting(item, observedAt)))
+    }
+    if (status.gate.kind === 'ok') {
+      compare('gate', gates.map((item) => gateWaiting(item, observedAt)).filter((item) => item !== null))
+    }
+    if (status.planning.kind === 'ok') {
+      compare('planning', goals.map((item) => goalWaiting(item, observedAt)))
+    }
+  })
+
+  return { reset: () => seen.clear(), stop }
+}

@@ -17,10 +17,6 @@ function asFiniteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function asSafeInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
-}
-
 const CLOSED_ASK_STATES = new Set([
   'answered',
   'resolved',
@@ -153,74 +149,4 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
     })
   }
   return { ok: true, asks }
-}
-
-export interface DecodedGateQueueRow {
-  readonly id: string
-  readonly keeper: string
-  readonly toolName: string
-  readonly sequence: number
-  readonly waitingSec: number | null
-  readonly requestedAt: number | null
-  readonly phase: string | null
-  readonly raw: Record<string, unknown>
-}
-
-export type DecodedGateQueueResult =
-  | { readonly ok: true; readonly rows: readonly DecodedGateQueueRow[] }
-  | { readonly ok: false; readonly unavailable: boolean; readonly error: string }
-
-export function readGateUnavailableReason(stateObj: unknown): string | null {
-  if (!isRecord(stateObj)) return null
-  if (stateObj.state !== 'unavailable') return null
-  return (
-    asNonEmptyString(stateObj.operator_detail)
-    ?? asNonEmptyString(stateObj.detail)
-    ?? asNonEmptyString(stateObj.error)
-    ?? asNonEmptyString(stateObj.title)
-    ?? 'unavailable'
-  )
-}
-
-/**
- * Strict SSOT Channel Gate queue decoder (mirrors `keeper_approval_queue_projection.ml`).
- * Fails the whole queue if `approval_queue_state` is `unavailable`, `approval_queue` is
- * missing, or any row breaks the required `(id, keeper_name, tool_name, sequence > 0)` contract.
- */
-export function decodeGateQueueStrict(raw: unknown): DecodedGateQueueResult {
-  if (!isRecord(raw)) {
-    return { ok: false, unavailable: false, error: 'Channel Gate 응답 형식이 잘못되었습니다.' }
-  }
-  const unavailableReason = readGateUnavailableReason(raw.approval_queue_state)
-  if (unavailableReason !== null) {
-    return { ok: false, unavailable: true, error: unavailableReason }
-  }
-  if (!Array.isArray(raw.approval_queue)) {
-    return { ok: false, unavailable: false, error: '응답에서 대기 목록을 확인할 수 없습니다.' }
-  }
-  const rows: DecodedGateQueueRow[] = []
-  for (const row of raw.approval_queue) {
-    const id = isRecord(row) ? asNonEmptyString(row.id) : null
-    const keeper = isRecord(row) ? asNonEmptyString(row.keeper_name) : null
-    const toolName = isRecord(row) ? asNonEmptyString(row.tool_name) : null
-    const sequence = isRecord(row) ? asSafeInt(row.sequence) : null
-    if (!isRecord(row) || !id || !keeper || !toolName || sequence === null || sequence <= 0) {
-      return {
-        ok: false,
-        unavailable: false,
-        error: '대기 목록에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·sequence).',
-      }
-    }
-    rows.push({
-      id,
-      keeper,
-      toolName,
-      sequence,
-      waitingSec: asFiniteNumber(row.waiting_s),
-      requestedAt: asFiniteNumber(row.requested_at),
-      phase: asNonEmptyString(row.phase),
-      raw: row,
-    })
-  }
-  return { ok: true, rows }
 }

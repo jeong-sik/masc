@@ -352,6 +352,7 @@ let test_pending_queue_and_unavailable () =
               inputJson
               inputPreview
               phase
+              waitsForPerson
               origin {
                 turnRef
                 source {
@@ -413,6 +414,8 @@ let test_pending_queue_and_unavailable () =
   Alcotest.(check string) "taskId" "task-42" (item |> member "taskId" |> to_string);
   Alcotest.(check string) "goalId" "goal-7" (item |> member "goalId" |> to_string);
   Alcotest.(check string) "phase" "QUEUED" (item |> member "phase" |> to_string);
+  Alcotest.(check bool) "the Auto Judge, the default mode, takes a queued request" false
+    (item |> member "waitsForPerson" |> to_bool);
   Alcotest.(check string)
     "origin turnRef"
     "trace-abc#5"
@@ -443,6 +446,18 @@ let test_pending_queue_and_unavailable () =
     (contains_substring
        ~needle:synthetic_token
        (item |> member "inputPreview" |> to_string));
+  (match Keeper_gate_mode.set config ~actor:"op" Keeper_gate_mode.Manual with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail err);
+  Alcotest.(check bool) "in Manual the same request waits for a person" true
+    (exec_ok ~config query
+     |> member "data"
+     |> member "dashboardGate"
+     |> member "approvalQueue"
+     |> member "items"
+     |> index 0
+     |> member "waitsForPerson"
+     |> to_bool);
   (* Unavailable durable queue surfaces sanitized operatorDetail. *)
   Keeper_approval_queue.For_testing.with_unavailable_workspace ~base_path (fun () ->
     let unavail =

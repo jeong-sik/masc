@@ -4716,23 +4716,18 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
   })
 
-  it('reads again when the observer stream reconnects or reports a gap', async () => {
+  it('reads again when the observer stream comes back, and not when it drops', async () => {
     const next = { current: storedWithCable() }
     const { transport, reconnect, resync } = await mountListening(blankRackSnapshot(), next)
     expect(cableCount()).toBe(0)
 
+    await resync()
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
     await reconnect()
     await waitFor(() => {
       expect(cableCount()).toBe(1)
     })
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
-
-    next.current = blankRackSnapshot()
-    await resync()
-    await waitFor(() => {
-      expect(cableCount()).toBe(0)
-    })
-    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
   })
 
   it('tells the observer the view caught up only when a read lands', async () => {

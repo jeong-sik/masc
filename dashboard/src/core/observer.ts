@@ -6,8 +6,9 @@
  *   (`admin` | `worker`; `player` is denied).
  * - Enforces observer handshake (`x-masc-sse-instance-id`, `X-Masc-Observer-Replay`,
  *   `X-Masc-Observer-Idle-Timeout-Ms`) and `Last-Event-ID` cursor resumption.
- * - Handles explicit `observer_resync_required` (`STREAM_GAP`) frames by marking
- *   `viewProvenance` honestly and notifying resync subscribers.
+ * - Marks `viewProvenance` as `STREAM_GAP` when the stream is lost, and
+ *   notifies resync subscribers then and on an explicit
+ *   `observer_resync_required` frame.
  * - Exposes honest provenance state: `'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'`.
  */
 
@@ -225,16 +226,20 @@ export function markViewSnapshot(): void {
   }
 }
 
+function notifyStreamGap(reason: string): void {
+  // A replay gap may skip changes to a cached schedule page or its history
+  // while every ledger reader is closed. Only mounted readers request data.
+  resourceCache.invalidateTopic('schedules')
+  const listeners = getResyncListenersSnapshot()
+  for (let i = 0; i < listeners.length; i++) {
+    try { listeners[i]!(reason) } catch { /* isolate listener */ }
+  }
+}
+
 export function markStreamGap(reason: string): void {
   batch(() => {
     provenanceSignal.value = 'STREAM_GAP'
-    // A replay gap may skip changes to a cached schedule page or its history
-    // while every ledger reader is closed. Only mounted readers request data.
-    resourceCache.invalidateTopic('schedules')
-    const listeners = getResyncListenersSnapshot()
-    for (let i = 0; i < listeners.length; i++) {
-      try { listeners[i]!(reason) } catch { /* isolate listener */ }
-    }
+    notifyStreamGap(reason)
   })
 }
 
@@ -371,7 +376,11 @@ function dispatchFrameBurst(frames: readonly ObserverFrame[]): void {
       if (topics.includes('observer_resync_required')) {
         flushSegment()
         if (frame.id !== null) lastEventIdSignal.value = frame.id || null
-        markStreamGap('observer_resync_required')
+        // The server sends this frame only first on a stream whose handshake
+        // already said a gap was skipped, so the views are reading again and
+        // the state that handshake set stands. A view that read before the
+        // frame came is not marked behind again.
+        notifyStreamGap('observer_resync_required')
         continue
       }
       if (segmentFrames === null) {

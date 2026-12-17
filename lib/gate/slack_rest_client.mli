@@ -450,6 +450,37 @@ val parse_add_reaction_response :
 (** Classifies a [reactions.add] response, reading [Retry-After] from its
     headers. *)
 
+type removal_outcome =
+  | Reaction_removed
+  | Reaction_already_absent
+      (** Slack answered [no_reaction]: the message did not carry it. *)
+
+val remove_reaction :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  timestamp:string ->
+  name:reaction_name ->
+  unit ->
+  (removal_outcome, add_reaction_error) result
+(** [reactions.remove] of this app's reaction [name] on the message
+    [timestamp] in [channel_id]. It refuses the way {!add_reaction} does and
+    waits out a rate limit the same way. *)
+
+val build_remove_reaction_request :
+  token:string ->
+  channel_id:string ->
+  timestamp:string ->
+  name:reaction_name ->
+  string * (string * string) list * string
+(** Pure request builder for [reactions.remove], exposed for unit tests. *)
+
+val parse_remove_reaction_response :
+  Masc_http_client.response -> (removal_outcome, add_reaction_error) result
+(** Classifies a [reactions.remove] response, reading [Retry-After] from its
+    headers. *)
+
 (** {1 Private file download ([files:read])}
 
     Strict SSRF guard: only HTTPS URLs on [slack.com] or [*.slack.com]

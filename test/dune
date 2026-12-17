@@ -2838,6 +2838,7 @@
 (include stanzas/test_discord_rest_client.inc)
 
 (include stanzas/test_slack_rest_client.inc)
+(include stanzas/test_slack_turn_reactions.inc)
 (include stanzas/test_telegram_rest_client.inc)
 (include stanzas/test_telegram_poll_custody.inc)
 (include stanzas/test_telegram_native_gateway.inc)

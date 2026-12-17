@@ -3228,7 +3228,7 @@ let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
       | On_publish_projects -> emit_to_observers ~seq ~ts public_event)
     ()
 
-let operation_executor ~state ~clock : Keeper_owner.operation_executor =
+let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
   let failed ?outcome_ref kind detail =
@@ -3248,6 +3248,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
        | Error error -> failed Keeper_chat_operation.Store_unavailable
            (Keeper_owner_registry.command_error_to_string error)
        | Ok batch_members ->
+      Server_slack_turn_reactions.project turn_reactions ~keeper_name batch_members;
       (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name batch_members with
        | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
        | Ok batch_inputs ->
@@ -3395,16 +3396,10 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
                  { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
-               let shared_target () =
-                 let conversation =
-                   Option.map (fun _ -> Slack_gateway_state.Direct_message) direct_messages_team_id
-                 in
-                 Channel_gate_slack_state.resolve_keeper_result
-                   ~channel_id ~conversation ~team_id:direct_messages_team_id
-                 |> Result.map (Option.map
-                      (fun (row : Channel_gate_slack_state.keeper_binding_resolution) -> row.keeper_name))
-               in
-               (match Slack_apps.await_delivery_token ~keeper_name ~shared_target with
+               (match
+                  Server_slack_delivery_token.await ~keeper_name ~channel_id
+                    ~direct_messages_team_id
+                with
                 | Ok token ->
                   let initial_session_title =
                     Keeper_chat_slack.initial_session_title_of_turn
@@ -3776,7 +3771,7 @@ let on_queued_operation_cancelled ~base_path ~keeper_name ~operations =
     operations
 ;;
 
-let operation_runner ~state ~clock : Keeper_owner.operation_runner =
+let operation_runner ~state ~clock ~turn_reactions : Keeper_owner.operation_runner =
   let base_path = (Mcp_server.workspace_config state).base_path in
   { ready =
       (fun ~keeper_name ->
@@ -3787,9 +3782,16 @@ let operation_runner ~state ~clock : Keeper_owner.operation_runner =
          | Some (_, Keeper_registry_types.Required_field_missing _)
          | Some (_, Keeper_registry_types.Base_path_mismatch _)
          | Some (_, Keeper_registry_types.Name_mismatch _) -> false)
-  ; execute = operation_executor ~state ~clock
-  ; on_execution_settled = on_operation_execution_settled ~base_path
-  ; on_queued_operation_cancelled = on_queued_operation_cancelled ~base_path
+  ; execute = operation_executor ~state ~clock ~turn_reactions
+  ; on_execution_settled =
+      (fun ~keeper_name ~claimed_operation_id ~operations ~execution ->
+         on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
+           ~operations ~execution;
+         Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
+  ; on_queued_operation_cancelled =
+      (fun ~keeper_name ~operations ->
+         on_queued_operation_cancelled ~base_path ~keeper_name ~operations;
+         Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
   }
 ;;
 

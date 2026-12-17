@@ -340,6 +340,7 @@ val process_single_turn :
 val operation_runner :
   state:Mcp_server.server_state ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  turn_reactions:Server_slack_turn_reactions.t ->
   Keeper_owner.operation_runner
 (** Production runner installed into every Keeper Owner. It leaves the FIFO
     head Queued until the Keeper registry entry exists and is healthy, then

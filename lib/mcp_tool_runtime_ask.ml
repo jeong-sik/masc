@@ -140,8 +140,12 @@ let continuation_of_ask ~keeper_name turn_channel =
              invent one for; record why rather than pick a surface. *)
           Keeper_continuation_channel.unrouted detail)
 
-let handle_ask ?source_turn_ref ?continuation_channel ~tool_name ~start_time (ctx : context) :
-    Tool_result.result option =
+(* [post_to_slack] shows the recorded question in the Slack conversation its
+   answer returns to and says what became of that, or [None] when the question
+   has no such conversation. It runs after the question is on record, so the
+   question stands whatever it reports. *)
+let handle_ask ?source_turn_ref ?continuation_channel ?post_to_slack ~tool_name ~start_time
+    (ctx : context) : Tool_result.result option =
   (* A Keeper reaches its tools under its keeper_name — there is no
      alias or nickname spelling to unwrap. A name the registry does not know
      fails the registry check, which is the honest answer for a caller that
@@ -207,10 +211,15 @@ let handle_ask ?source_turn_ref ?continuation_channel ~tool_name ~start_time (ct
                   Log.Keeper.info
                     "keeper_ask: keeper=%s ask_id=%s questions=%d open=%d" keeper_name
                     a.ask_id (List.length a.questions) open_count;
+                  let slack_post =
+                    match Option.bind post_to_slack (fun post -> post a) with
+                    | None -> []
+                    | Some outcome -> [ ("slack_post", outcome) ]
+                  in
                   let body =
                     match ask_json a with
                     | `Assoc fields ->
-                        `Assoc (fields @ [ ("open_count", `Int open_count) ])
+                        `Assoc (fields @ (("open_count", `Int open_count) :: slack_post))
                     | other -> other
                   in
                   Some

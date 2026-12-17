@@ -527,10 +527,14 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome
          ~source_context:ctx.source_context
          ~continuation_channel:ctx.continuation_channel
+         ?turn_ref:ctx.turn_ref
+         ?gate_context:ctx.gate_context
+         ?gate_grant:ctx.gate_grant
          ~config:ctx.config
          ~meta:ctx.meta
          ~name
-         ~args)
+         ~args
+         ())
   | Tool_web_search ->
     Some
       (Keeper_tool_in_process_runtime.handle_web_search_with_outcome

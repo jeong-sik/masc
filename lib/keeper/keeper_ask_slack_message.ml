@@ -1,0 +1,66 @@
+let choice_line (choice : Keeper_ask.choice) =
+  match choice.description with
+  | None -> "- " ^ choice.label
+  | Some description -> Printf.sprintf "- %s — %s" choice.label description
+
+let question_paragraphs (question : Keeper_ask.question) =
+  let choices =
+    match question.choices with
+    | [] -> []
+    | choices ->
+        let lines = List.map choice_line choices in
+        let lines =
+          match question.mode with
+          | Keeper_ask.Single -> lines
+          | Keeper_ask.Multi -> lines @ [ "- (여러 개를 고를 수 있어요)" ]
+        in
+        [ String.concat "\n" lines ]
+  in
+  (Printf.sprintf "**%s**" question.header :: question.prompt :: choices)
+
+let text (ask : Keeper_ask.ask) =
+  ("질문이 있어요. 대시보드에서 답해 주세요." :: Option.to_list ask.context)
+  @ List.concat_map question_paragraphs ask.questions
+  |> String.concat "\n\n"
+
+let post_args (ask : Keeper_ask.ask) =
+  match ask.continuation with
+  | Keeper_continuation_channel.Slack { channel_id; thread_ts; _ } ->
+      let thread =
+        match thread_ts with
+        | None -> []
+        | Some thread_ts -> [ ("thread_ts", `String thread_ts) ]
+      in
+      Some
+        (`Assoc
+          ([ ("surface", `String Keeper_surface_post.slack_label)
+           ; ("channel_id", `String channel_id)
+           ; ("content", `String (text ask))
+           ]
+          @ thread))
+  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+  | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+  | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+  | Keeper_continuation_channel.Unrouted _ ->
+      None
+
+let outcome_json (execution : Keeper_tool_execution.t) =
+  let outcome state fields = `Assoc (("state", `String state) :: fields) in
+  let detail = [ ("detail", `String execution.raw_output) ] in
+  match execution.disposition with
+  | Tool_result.Completed () -> outcome "posted" []
+  | Tool_result.Deferred () -> (
+      match execution.deferred_kind with
+      | Some (Keeper_tool_execution.External_effect_deferred { approval_id = Some approval_id }) ->
+          outcome "waiting_for_approval" [ ("approval_id", `String approval_id) ]
+      | Some
+          ( Keeper_tool_execution.External_effect_deferred { approval_id = None }
+          | Keeper_tool_execution.Generic_deferred
+          | Keeper_tool_execution.Owned_job_result_wait _ )
+      | None ->
+          outcome "waiting_for_approval" detail)
+  | Tool_result.Failed _ -> (
+      match execution.failure_effect_disposition with
+      | Tool_result.Proven_pre_effect -> outcome "not_posted" detail
+      | Tool_result.Proven_post_effect -> outcome "posted" detail
+      | Tool_result.Effect_outcome_unknown -> outcome "unconfirmed" detail)

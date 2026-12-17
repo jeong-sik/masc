@@ -445,7 +445,7 @@ let answer_as_the_route ~base_path ~keeper_name ~ask_id ~now =
 (* One question from a running turn: the real tool handler records it, the
    answer route commits the pointer, and the turn that pointer wakes reads its
    channel from the pointer alone. *)
-let ask_in_turn ~config ~keeper_name ?continuation_channel () =
+let ask_result_in_turn ~config ~keeper_name ?continuation_channel () =
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name } in
   let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler
@@ -462,6 +462,10 @@ let ask_in_turn ~config ~keeper_name ?continuation_channel () =
           ] ] ]) in
   check bool "the question is recorded" true (Tool_result.is_success result);
   Tool_result.message result |> Yojson.Safe.from_string
+;;
+
+let ask_in_turn ~config ~keeper_name ?continuation_channel () =
+  ask_result_in_turn ~config ~keeper_name ?continuation_channel ()
   |> Yojson.Safe.Util.member "ask_id" |> Yojson.Safe.Util.to_string
 ;;
 
@@ -529,6 +533,139 @@ let test_an_answer_from_elsewhere_returns_to_the_keeper () =
       , Some (Keeper_continuation_channel.keeper ~keeper_name:"beta" |> Result.get_ok)
     ; "an unrouted turn", Some (Keeper_continuation_channel.unrouted "no originating connector")
     ]
+;;
+
+(* A question asked in Slack is shown there as the Keeper's own post. With
+   every post held for an operator, the post is held too: the request that waits
+   is the whole message, and nothing was sent. *)
+let slack_thread () =
+  Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some "T1")
+    ~direct_messages_team_id:"T1" ~team_id:(Some "T1") ~channel_id:"D0ALPHA1"
+    ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok
+;;
+
+let pending_posts ~base_path =
+  match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
+  | Ok entries -> List.map (fun (entry : Keeper_approval_queue_rules_types.pending_approval) -> entry.input) entries
+  | Error _ -> fail "pending approvals are unreadable"
+;;
+
+let holding_every_post config f =
+  Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Fun.protect ~finally:Keeper_approval_queue.For_testing.reset_runtime_state (fun () ->
+    (match Keeper_approval_queue.install_persistence ~base_path:config.Workspace.base_path with
+     | Ok _ -> ()
+     | Error _ -> fail "the approval queue did not open");
+    (match Keeper_gate_mode.set config ~actor:"test" Keeper_gate_mode.Manual with
+     | Ok _ -> ()
+     | Error detail -> fail detail);
+    f ())
+;;
+
+let with_slack_app ~keeper_name f =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Slack_apps.Starting { bot_token = "test-bot-token" } ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) (fun () ->
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "UALPHABOT"; team_id = "T1"; bot_app_id = "AALPHA1"; bot_name = None
+      ; team_name = None } in
+    (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+     | Ok () -> ()
+     | Error _ -> fail "the fixture's Slack app did not open");
+    f ())
+;;
+
+let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  holding_every_post config @@ fun () ->
+  with_slack_app ~keeper_name:"alpha" @@ fun () ->
+  let open Yojson.Safe.Util in
+  let result =
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ()) () in
+  let outcome = member "slack_post" result in
+  if member "state" outcome <> `String "waiting_for_approval" then
+    fail ("the post does not wait for an operator: " ^ Yojson.Safe.to_string outcome);
+  check bool "and for which approval" true (member "approval_id" outcome <> `Null);
+  (match pending_posts ~base_path with
+   | [ input ] ->
+     check string "to the conversation that asked" "D0ALPHA1" (input |> member "channel_id" |> to_string);
+     check string "in its thread" "1765960000.000100" (input |> member "thread_ts" |> to_string);
+     check string "the question as it was recorded"
+       "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no"
+       (input |> member "content" |> to_string)
+   | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs)));
+  check int "the question is open meanwhile" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let test_a_question_slack_cannot_show_is_still_recorded () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  holding_every_post config @@ fun () ->
+  let open Yojson.Safe.Util in
+  let outcome =
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ()) ()
+    |> member "slack_post" in
+  check string "the Keeper hears that nothing was posted" "not_posted"
+    (outcome |> member "state" |> to_string);
+  check bool "and why" true (outcome |> member "detail" |> to_string |> String.trim <> "");
+  check int "no one is asked to approve a post that cannot go" 0
+    (List.length (pending_posts ~base_path));
+  check int "the question is on record" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let test_a_question_asked_elsewhere_is_not_posted () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  holding_every_post config @@ fun () ->
+  with_slack_app ~keeper_name:"alpha" @@ fun () ->
+  List.iter (fun (asked_from, continuation_channel) ->
+      let result = ask_result_in_turn ~config ~keeper_name:"alpha" ?continuation_channel () in
+      check bool asked_from true (Yojson.Safe.Util.member "slack_post" result = `Null))
+    [ "a turn with no channel", None
+    ; "a dashboard turn"
+      , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
+    ];
+  check int "no post waits" 0 (List.length (pending_posts ~base_path:config.Workspace.base_path))
+;;
+
+let test_the_message_shows_the_whole_question () =
+  let choice ?description choice_id label =
+    Keeper_ask.choice ~choice_id ~label ?description () |> Result.get_ok in
+  let question ~question_id ~header ~prompt ~choices ~mode =
+    Keeper_ask.question ~question_id ~header ~prompt ~choices ~mode
+      ~free_text:(Keeper_ask.Free_text_allowed { hint = None }) |> Result.get_ok in
+  let ask =
+    Keeper_ask.ask ~ask_id:"ask-text" ~keeper_name:"alpha" ~context:"배포 창이 18시에 닫혀요."
+      ~questions:
+        [ question ~question_id:"q1" ~header:"배포" ~prompt:"어디에 올릴까요?" ~mode:Keeper_ask.Multi
+            ~choices:[ choice "c1" "스테이징" ~description:"되돌리기 쉬워요"; choice "c2" "운영" ]
+        ; question ~question_id:"q2" ~header:"이유" ~prompt:"왜요?" ~mode:Keeper_ask.Single ~choices:[]
+        ]
+      ~continuation:(slack_thread ()) ~asked_at:100. () |> Result.get_ok in
+  check string "context, every question and every choice"
+    "질문이 있어요. 대시보드에서 답해 주세요.\n\n배포 창이 18시에 닫혀요.\n\n**배포**\n\n어디에 올릴까요?\n\n\
+     - 스테이징 — 되돌리기 쉬워요\n- 운영\n- (여러 개를 고를 수 있어요)\n\n**이유**\n\n왜요?"
+    (Keeper_ask_slack_message.text ask)
+;;
+
+let test_the_keeper_hears_what_became_of_the_post () =
+  let state execution =
+    Keeper_ask_slack_message.outcome_json execution
+    |> Yojson.Safe.Util.member "state" |> Yojson.Safe.Util.to_string in
+  let failed effect_disposition =
+    Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure ~effect_disposition "why" in
+  check string "sent" "posted" (state (Keeper_tool_execution.success "{}"));
+  check string "refused before sending" "not_posted" (state (failed Tool_result.Proven_pre_effect));
+  check string "sent, then the chat row failed" "posted" (state (failed Tool_result.Proven_post_effect));
+  check string "no answer from Slack" "unconfirmed" (state (failed Tool_result.Effect_outcome_unknown))
 ;;
 
 let queue_snapshot_path ~base_path ~keeper_name =
@@ -1155,6 +1292,16 @@ let () =
             test_an_answer_returns_to_the_slack_conversation_that_asked
         ; test_case "an answer from elsewhere returns to the Keeper" `Quick
             test_an_answer_from_elsewhere_returns_to_the_keeper
+        ; test_case "a question asked in Slack goes to that thread through the Gate" `Quick
+            test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate
+        ; test_case "a question Slack cannot show is still recorded" `Quick
+            test_a_question_slack_cannot_show_is_still_recorded
+        ; test_case "a question asked elsewhere is not posted" `Quick
+            test_a_question_asked_elsewhere_is_not_posted
+        ; test_case "the message shows the whole question" `Quick
+            test_the_message_shows_the_whole_question
+        ; test_case "the Keeper hears what became of the post" `Quick
+            test_the_keeper_hears_what_became_of_the_post
         ; test_case "a shutdown hold records no answer" `Quick
             test_a_shutdown_hold_records_no_answer
         ; test_case "a queue failure records no answer" `Quick

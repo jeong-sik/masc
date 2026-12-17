@@ -72,7 +72,8 @@ Slack 문서(2026-12-17 읽음):
 - `masc_ask` 는 도구를 부른 턴의 `continuation` 을 질문 기록의 `continuation` 에 적는다.
   - Slack 대화 턴이면 그 Slack 스레드다.
   - 일정·답으로 깬 턴이면 그 턴의 origin 이다(`Keeper_wake_reply_delivery` 가 쓰는 값).
-  - 대시보드 턴과 origin 이 없는 턴은 지금처럼 `Keeper` 다.
+  - 그 origin 이 Slack 대화일 때만 적는다. 다른 커넥터의 답은 채널 없는 일과 한 턴에 묶일 수 있고, 그러면 깬 턴이 돌아갈 대화를 잃는다.
+  - 대시보드 턴, Slack 이 아닌 커넥터 턴, 다른 Keeper 가 맡긴 턴, origin 이 없는 턴은 지금처럼 물은 `Keeper` 다.
 - 턴의 `continuation` 은 이미 넘기는 `source_turn_ref` 와 같은 길로 `masc_ask` 에 넘긴다.
 - 그러면 답으로 깬 턴의 `[Reply delivery]` 가 Slack 스레드를 가리킨다. Keeper 는 `keeper_surface_post` 로 그 스레드에 이어 말한다. 대시보드에서 답해도 같다.
 
@@ -82,15 +83,16 @@ Slack 문서(2026-12-17 읽음):
 
 - 질문을 기록한 직후, `continuation` 이 Slack 이면 masc 가 그 스레드에 질문 메시지를 올린다.
   - 올리는 길은 `keeper_surface_post` 가 쓰는 배달 함수다. 채널 턴과 wake 턴이 같은 길을 쓴다.
+  - 그 함수의 승인 절차도 그대로 거친다. 질문만 건너뛰게 하면 wake 턴의 Keeper 가 승인 없이 Slack 에 말하는 길이 생긴다. 모든 글을 사람이 승인하는 설정이면 Slack 글은 승인 뒤에 올라가고, 그동안 질문은 대시보드에 있다. 승인 전에 답이 와도 대기 중인 글은 거두지 않는다.
   - 메시지는 기록에서 만든다. Keeper 가 쓴 블록을 쓰지 않는다.
-- 올리기에 실패해도 질문은 기록된 채로 남는다. 도구 결과에 「Slack 에 질문을 못 올렸어요: <이유>」를 싣는다. Keeper 는 그 사실을 안다.
+- 올리기에 실패해도 질문은 기록된 채로 남는다. 도구 결과의 `slack_post` 에 `posted`, `waiting_for_approval`, `not_posted`, `unconfirmed` 중 하나와 이유를 싣는다. Keeper 는 그 사실을 안다.
 - 메시지 모양은 아래 표로 정한다. 닫힌 합타입이고, 위에서부터 처음 맞는 줄을 쓴다.
 
 | 조건 | Slack 메시지 | 층 |
 |---|---|---|
-| 누를 수 있는 사람이 없다(아래) | 질문 글과 「대시보드에서 답해 주세요」 한 줄. 버튼 없음 | A2 |
-| 질문 1개, `Single`, 선택지 1~25개, 모든 라벨이 75자 이하이고 서로 다르다 | `header`(질문 header), 본문(`context` 와 prompt), 선택지마다 버튼 하나인 `actions` 블록, 「글로 답하려면 대시보드에서 답해 주세요」 한 줄. 버튼은 한 번 누르면 답이다 | A2 |
-| 그 밖(`Multi`, 질문 여러 개, 선택지 26개 이상, 글만 받는 질문, 긴 라벨, 같은 라벨) | 질문 글과 「대시보드에서 답해 주세요」 한 줄. 버튼 없음 | A2 |
+| 누를 수 있는 사람이 없다(아래) | 질문 글과 「대시보드에서 답해 주세요」 한 줄. 버튼 없음 | A2a |
+| 질문 1개, `Single`, 선택지 1~25개, 모든 라벨이 75자 이하이고 서로 다르다 | `header`(질문 header), 본문(`context` 와 prompt), 선택지마다 버튼 하나인 `actions` 블록, 「글로 답하려면 대시보드에서 답해 주세요」 한 줄. 버튼은 한 번 누르면 답이다 | A2b |
+| 그 밖(`Multi`, 질문 여러 개, 선택지 26개 이상, 글만 받는 질문, 긴 라벨, 같은 라벨) | 질문 글과 「대시보드에서 답해 주세요」 한 줄. 버튼 없음 | A2a |
 | 셋째 줄 가운데 라디오·체크박스·글 입력으로 그릴 수 있는 것 | 그 입력과 「답 보내기」 버튼 | B2(M1 뒤) |
 
 - **누를 수 있는 사람이 있다**는 것은 둘을 모두 채운다는 뜻이다. 도구 승인과 같은 조건이다.
@@ -103,8 +105,9 @@ Slack 문서(2026-12-17 읽음):
 - 버튼 글자는 `plain_text` 라 이스케이프하지 않고 기록된 라벨 그대로 보낸다. `&` 를 `&amp;` 로 바꿔 보내면 D4 의 라벨 확인에서 정상 버튼이 거절될 수 있다. 비밀을 가려 라벨이 달라지면 버튼을 만들지 않고 셋째 줄로 보낸다.
 - 버튼 `action_id` 는 `masc_ask_choice:<n>`, `value` 는 `{keeper, ask_id, question_id, choice_id}` 를 담은 짧은 JSON 이다. 해석은 `Slack_tool_approval.of_value` 처럼 엄격하게 한다. 모르는 모양은 거절한다.
 - **Keeper 는 질문 버튼을 그릴 수 없다.** Keeper 가 쓴 `blocks` 를 보내기 전에, 안쪽 요소까지 모든 `action_id` 를 클릭 해석에 쓰는 바로 그 함수로 읽는다. 질문 버튼으로 읽히는 것이 하나라도 있으면 메시지 전체를 거절하고 이유를 Keeper 에게 돌려준다.
-  - Keeper 가 쓴 블록이 Slack 으로 나가는 길은 `keeper_surface_post` 의 `blocks` 인자 하나다(`Keeper_surface_post.blocks_of_args`). 답 글에서 나온 블록은 masc 가 만들어 `action_id` 를 Keeper 가 적을 수 없다(`lib/keeper/keeper_chat_slack.ml`). 템플릿으로 채운 블록을 보내는 길이 생기면 같은 검사를 거친다.
+  - Keeper 가 쓴 블록을 masc 가 봇 토큰으로 보내는 길은 `keeper_surface_post` 의 `blocks` 인자 하나다(`Keeper_surface_post.blocks_of_args`). 답 글에서 나온 블록은 masc 가 만들어 `action_id` 를 Keeper 가 적을 수 없다(`lib/keeper/keeper_chat_slack.ml`). 템플릿으로 채운 블록을 보내는 길이 생기면 같은 검사를 거친다.
   - 이것이 없으면 「회의를 3시로 할까요?」 밑에 「운영 DB 를 지울까요?」의 「네」 버튼을 붙일 수 있다. 라벨이 같아 D4 의 라벨 확인을 통과한다.
+  - 이 거절은 masc 를 거치는 글에만 통한다. Slack 계정을 연결한 Keeper 는 사용자 토큰으로 `chat.postMessage` 를 직접 부를 수 있다(`config/identity/slack.toml`). 그렇게 올린 버튼은 D4 의 3번이 클릭 때 거절한다.
 
 ### D3. 누를 수 있는 사람은 도구 승인과 같다
 
@@ -120,7 +123,8 @@ Slack 문서(2026-12-17 읽음):
 3. 클릭이 기록과 맞는지 본다. 하나라도 다르면 거절한다.
    - payload 의 워크스페이스·채널·스레드가 질문 기록의 `continuation` 과 같다. 다른 대화로 옮겨진 버튼을 막는다.
    - 눌린 버튼의 글자(`actions[].text`)가 기록된 선택지 `label` 과 같다. 사람이 본 글자와 기록이 같음을 확인한다.
-   - 올린 메시지를 따로 기억하지 않는다. 질문 버튼은 masc 만 그릴 수 있고(D2), 확인에 필요한 값은 질문 기록과 payload 에 있다. 서버를 다시 시작해도 버튼은 그대로 쓸 수 있다.
+   - 버튼이 든 메시지를 masc 의 봇이 올렸다. payload 의 `message.user` 를 그 앱의 봇 사용자 id 와 맞춰 본다. 사용자 토큰으로 올린 메시지에서 이 값이 어떻게 오는지는 Slack 문서에 없다. 봇 토큰 글과 사용자 토큰 글의 클릭 payload 를 재서 두 값이 갈리는 것을 확인한 뒤에만 A2b 를 병합한다. 갈리지 않으면 올린 메시지의 ts 를 질문 기록에 남기는 안으로 바꾼다.
+   - 올린 메시지를 따로 기억하지 않는다. 확인에 필요한 값은 질문 기록과 payload, 봇 정보에 있다. 서버를 다시 시작해도 버튼은 그대로 쓸 수 있다.
 4. `Keeper_ask_answer_wake.answer` 를 부른다. 답한 사람은 `{ surface = Slack { team_id; channel_id; channel_name = None; thread_ts }; actor_id = Some <Slack user id>; display_name = None }` 이다.
    - 포인터를 먼저 넣고 답을 기록하는 순서, 이미 답한 질문·거둔 질문·틀린 선택지 거절은 모두 그 함수가 한다(RFC ask-answer-is-queued-before-it-is-recorded).
 5. 결과에 따라 Slack 메시지를 고친다(`chat.update`, 메시지 위치는 payload 의 `channel.id`·`container.message_ts`).
@@ -153,7 +157,8 @@ Slack 문서(2026-12-17 읽음):
 | 층 | 내용 | 확인 |
 |---|---|---|
 | A1 | D1. 질문의 `continuation` 을 턴에서 받는다 | Operator Keeper 의 Slack DM 턴에서 부른 `masc_ask` 를 `masc_ask_status` 로 보면 `continuation` 이 그 DM 스레드다. 대시보드에서 답하면 깬 턴이 그 스레드에 `keeper_surface_post` 로 말한다 |
-| A2 | D2 표의 첫 세 줄, D3, D4 | 선택지 3개 질문이 DM 에 버튼으로 뜬다. 운영자가 누르면 `masc_ask_status` 에 Slack 답한 사람이 있고, Keeper 가 같은 스레드에 이어 말한다. 운영자 아닌 사람이 누르면 그 사람에게만 거절이 보이고 질문은 열려 있다. Person Keeper 질문과 76자 라벨 질문에는 버튼이 없다. Keeper 가 `blocks` 안쪽에 질문 버튼을 넣으면 메시지가 나가지 않는다. 다른 스레드에서 온 클릭은 거절된다. 이모지와 `&` 가 든 라벨이 payload 에 어떤 글자로 돌아오는지 잰 값이 PR 에 있다 |
+| A2a | D2. 모든 질문을 글로만 올린다(D2 표의 셋째 줄) | Slack DM 턴에서 부른 `masc_ask` 의 질문 글이 그 스레드에 보인다. 모든 글을 사람이 승인하는 설정이면 승인 대기에 그 글이 있고 Slack 에는 아직 없다. Slack 연결이 없으면 결과가 `not_posted` 이고 질문은 남아 있다 |
+| A2b | D2 표의 둘째 줄, D3, D4 | 선택지 3개 질문이 DM 에 버튼으로 뜬다. 운영자가 누르면 `masc_ask_status` 에 Slack 답한 사람이 있고, Keeper 가 같은 스레드에 이어 말한다. 운영자 아닌 사람이 누르면 그 사람에게만 거절이 보이고 질문은 열려 있다. Person Keeper 질문과 76자 라벨 질문에는 버튼이 없다. Keeper 가 `blocks` 안쪽에 질문 버튼을 넣으면 메시지가 나가지 않는다. 다른 스레드에서 온 클릭과 봇이 올리지 않은 메시지의 클릭은 거절된다. 이모지와 `&` 가 든 라벨이 payload 에 어떤 글자로 돌아오는지 잰 값이 PR 에 있다 |
 | M1 | 메시지 안 라디오·체크박스·글 입력의 `state.values` 실측 | 「답 보내기」 클릭 payload 에 세 요소 값이 `block_id`·`action_id` 별로 있는지 연습 앱 DM 에서 잰다 |
 | B2 | D2 표의 마지막 줄 | M1 결과가 PR 에 있고, 질문 2개(하나는 `Multi`, 하나는 글) 질문에 Slack 안에서 답한다 |
 
@@ -162,4 +167,4 @@ A1 이 먼저다. A1 만으로도 대시보드 답이 Slack 으로 돌아온다.
 ## 6. 열린 질문
 
 - 일정으로 깬 턴의 origin 이 Slack 일 때 질문을 그 스레드에 올리는 것이 맞나. 사람이 그 대화를 이미 떠났을 수 있다. A1 은 그대로 따르고, 쓰임을 본 뒤 다시 본다.
-- 버튼 글자가 30자 넘게 잘려 보이면 사람은 뒤를 못 본다. 선택지 `description` 을 본문에 같이 적을지는 A2 화면을 보고 정한다.
+- 버튼 글자가 30자 넘게 잘려 보이면 사람은 뒤를 못 본다. 선택지 `description` 을 본문에 같이 적을지는 A2b 화면을 보고 정한다.

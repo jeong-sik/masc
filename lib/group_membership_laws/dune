@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision of which group a Keeper write must find under
+;; the group config lock (proofs/group_membership/GroupMembershipLaws.v).
+
+(library
+ (name masc_group_membership_laws)
+ (public_name masc.group_membership_laws)
+ (wrapped false))

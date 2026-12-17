@@ -9,11 +9,19 @@
 (** What the Task's next review confirms: the flaws of the baseline, the
     newest rejection that counted, and the flaws that the rejections after it
     named and the baseline does not. A flaw named again keeps its first place
-    and its newest description. *)
-type confirmation =
+    and its newest description. No new flaw is a baseline flaw, and each new
+    flaw is named once. *)
+type confirmation = private
   { baseline : Rejection_flaws.t
   ; new_flaws : Rejection_flaws.flaw list
   }
+
+(** Refuses a new flaw the baseline names, and new flaws
+    {!Rejection_flaws.of_list} refuses. *)
+val confirmation_of
+  :  baseline:Rejection_flaws.t
+  -> new_flaws:Rejection_flaws.flaw list
+  -> (confirmation, string) result
 
 (** [None] while no row counts. *)
 val confirmation : Types_core.Flaw_rejection.t list -> confirmation option

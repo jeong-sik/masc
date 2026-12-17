@@ -172,13 +172,16 @@ let with_question_field key value original =
   | _ -> failwith "unexpected json"
 
 (* A review with earlier flaws to confirm asks the same question after a
-   restart. One with nothing to confirm keeps the question shape it had before
-   the field. *)
+   restart. One with nothing to confirm carries no confirmation field. *)
 let test_the_confirmation_survives_the_round_trip () =
-  let confirmation =
-    { Flaw_rejection_chain.baseline = flaw_list [ "a", "fix a"; "b", "fix b" ]
-    ; new_flaws = [ { Rejection_flaws.id = "c"; description = "fix c" } ]
-    }
+  let confirmation ~new_flaws =
+    match
+      Flaw_rejection_chain.confirmation_of
+        ~baseline:(flaw_list [ "a", "fix a"; "b", "fix b" ])
+        ~new_flaws
+    with
+    | Ok confirmation -> confirmation
+    | Error detail -> failwith ("confirmation: " ^ detail)
   in
   let same (left : Flaw_rejection_chain.confirmation) (right : Flaw_rejection_chain.confirmation) =
     Rejection_flaws.equal left.baseline right.baseline
@@ -193,7 +196,9 @@ let test_the_confirmation_survives_the_round_trip () =
          (match (V.question restored).confirmation with
           | Some restored -> assert (same confirmation restored)
           | None -> failwith "the confirmation did not survive the round trip"))
-    [ confirmation; { confirmation with new_flaws = [] } ];
+    [ confirmation ~new_flaws:[ { Rejection_flaws.id = "c"; description = "fix c" } ]
+    ; confirmation ~new_flaws:[]
+    ];
   let plain = original_with None in
   assert (question_keys plain
           = [ "completion_contract"; "evidence_posture"; "few_shot_block"; "required_evidence" ]);
@@ -208,6 +213,7 @@ let test_the_confirmation_survives_the_round_trip () =
   assert (refused (with_question_field "confirmation" `Null plain));
   assert (refused (with_question_field "confirmation" (confirmation_json [] []) plain));
   assert (refused (with_question_field "confirmation" (confirmation_json [ flaw "a" ] [ flaw "c"; flaw "c" ]) plain));
+  assert (refused (with_question_field "confirmation" (confirmation_json [ flaw "a" ] [ flaw "a" ]) plain));
   assert (refused
             (with_question_field "confirmation"
                (`Assoc [ "baseline", `List [ flaw "a" ]; "new_flaws", `List []; "extra", `Null ])

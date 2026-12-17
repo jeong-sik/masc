@@ -34,6 +34,23 @@ type confirmation =
   ; new_flaws : Rejection_flaws.flaw list
   }
 
+let confirmation_of ~baseline ~new_flaws =
+  let baseline_ids = Rejection_flaws.ids baseline in
+  match
+    List.find_opt
+      (fun (flaw : Rejection_flaws.flaw) -> List.mem flaw.id baseline_ids)
+      new_flaws
+  with
+  | Some flaw -> Error (Printf.sprintf "new flaw %s is a baseline flaw" flaw.id)
+  | None ->
+    (match new_flaws with
+     | [] -> Ok { baseline; new_flaws }
+     | _ :: _ ->
+       Rejection_flaws.of_list new_flaws
+       |> Result.map (fun _ -> { baseline; new_flaws })
+       |> Result.map_error Rejection_flaws.refusal_to_string)
+;;
+
 let same_id (left : Rejection_flaws.flaw) (right : Rejection_flaws.flaw) =
   String.equal left.id right.id
 ;;
@@ -57,7 +74,10 @@ let confirmation rows =
     match entry row, current with
     | Laws.Counted _, (Some _ | None) -> Some { baseline = row.flaws; new_flaws = [] }
     | Laws.Uncounted, Some { baseline; new_flaws } ->
-      Some { baseline; new_flaws = with_new_flaws baseline new_flaws row.flaws }
+      Some
+        { baseline = Rejection_flaws.redescribe baseline ~by:row.flaws
+        ; new_flaws = with_new_flaws baseline new_flaws row.flaws
+        }
     | Laws.Uncounted, None ->
       (* No row counted yet, so the laws hold no baseline either. *)
       None

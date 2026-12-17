@@ -69,12 +69,16 @@ let flaw_list named =
   | Error refusal -> failf "flaw list: %s" (Rejection_flaws.refusal_to_string refusal)
 ;;
 
-let confirmation =
-  { Flaw_rejection_chain.baseline =
-      flaw_list [ marker "baseline_id", marker "baseline_description" ]
-  ; new_flaws =
-      [ { Rejection_flaws.id = marker "new_id"; description = marker "new_description" } ]
-  }
+let new_flaw = { Rejection_flaws.id = marker "new_id"; description = marker "new_description" }
+
+let confirmation ~new_flaws =
+  match
+    Flaw_rejection_chain.confirmation_of
+      ~baseline:(flaw_list [ marker "baseline_id", marker "baseline_description" ])
+      ~new_flaws
+  with
+  | Ok confirmation -> confirmation
+  | Error detail -> failf "confirmation: %s" detail
 ;;
 
 let render_task_prompt lookup_root req =
@@ -87,6 +91,18 @@ let render_task_prompt lookup_root req =
     ~lookup
     ~lookup_root
     req
+;;
+
+let render_review confirmation =
+  AR.build_prompt
+    ~question:{ AR.completion_contract = None
+       ; required_evidence = []
+       ; evidence_posture = AR.Note_only
+       ; few_shot_block = ""; confirmation
+       }
+    ~lookup
+    ~lookup_root:(AR.Producer_tree [ marker "root_layout" ])
+    request
 ;;
 
 let rendered_with_lookup () =
@@ -102,6 +118,55 @@ let test_a_first_review_has_no_confirmation () =
   init ();
   check bool "no confirmation block" false
     (Astring.String.is_infix ~affix:"<confirmation_review>" (rendered_with_lookup ()))
+;;
+
+(* An operator override of the verification prompt written before it placed
+   the confirmation still applies. A review with flaws to confirm does not
+   render through it; a review with nothing to confirm still does. *)
+let test_an_override_without_the_confirmation_stops_a_review_with_flaws () =
+  init ();
+  let placeholder = "{{confirmation_section}}" in
+  let shipped = Prompt_registry.get_prompt Prompt_names.verification in
+  check bool "the shipped prompt places the confirmation" true
+    (Astring.String.is_infix ~affix:placeholder shipped);
+  (match
+     Prompt_registry.set_override
+       Prompt_names.verification
+       (String.concat "" (Astring.String.cuts ~sep:placeholder shipped))
+   with
+   | Ok () -> ()
+   | Error detail -> failf "override: %s" detail);
+  Fun.protect
+    ~finally:(fun () -> Prompt_registry.clear_prompt_override Prompt_names.verification)
+    (fun () ->
+       check bool "a review with nothing to confirm renders" true
+         (Result.is_ok (render_review None));
+       match render_review (Some (confirmation ~new_flaws:[ new_flaw ])) with
+       | Ok _ -> fail "a review with flaws to confirm rendered without them"
+       | Error detail ->
+         check bool "the refusal names the variable the override left out" true
+           (Astring.String.is_infix ~affix:"confirmation_section" detail))
+;;
+
+(* With no new flaws the slot that lists them is left out, not rendered with
+   an empty list. *)
+let test_no_new_flaws_leave_their_slot_out () =
+  init ();
+  let slot =
+    match
+      Prompt_registry.render_prompt_template
+        Prompt_names.verification_confirmation_new_flaws
+        [ "new_flaws", "" ]
+    with
+    | Ok text -> String.trim text
+    | Error detail -> failf "new flaws slot: %s" detail
+  in
+  match render_review (Some (confirmation ~new_flaws:[])) with
+  | Error detail -> failf "render: %s" detail
+  | Ok text ->
+    check bool "the baseline reached the model" true
+      (Astring.String.is_infix ~affix:(marker "baseline_id") text);
+    check bool "the new flaws slot is left out" false (Astring.String.is_infix ~affix:slot text)
 ;;
 
 let test_lookup_section_reaches_the_task_prompt () =
@@ -207,7 +272,8 @@ let test_every_section_template_renders () =
              { AR.completion_contract = Some [ marker "contract_item" ]
              ; required_evidence = [ marker "evidence_item" ]
              ; evidence_posture = AR.Usable_artifacts 2
-             ; few_shot_block = marker "few_shot_block"; confirmation = Some confirmation
+             ; few_shot_block = marker "few_shot_block"
+             ; confirmation = Some (confirmation ~new_flaws:[ new_flaw ])
              }
            request
        with
@@ -345,6 +411,14 @@ let () =
             "a first review has no confirmation"
             `Quick
             test_a_first_review_has_no_confirmation
+        ; test_case
+            "an override without the confirmation stops a review with flaws"
+            `Quick
+            test_an_override_without_the_confirmation_stops_a_review_with_flaws
+        ; test_case
+            "no new flaws leave their slot out"
+            `Quick
+            test_no_new_flaws_leave_their_slot_out
         ; test_case
             "the producer-tree slot teaches the checkout prefix"
             `Quick

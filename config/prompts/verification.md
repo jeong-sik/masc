@@ -69,7 +69,7 @@ template_variables: [task_title, task_description, agent_name, completion_notes,
 
 ### confirmation (vars: baseline_flaws, new_flaws_section)
 <confirmation_review>
-이 Task는 앞서 아래 결함과 함께 반려됐습니다. 각 결함이 고쳐졌는지 증거로 확인하세요.
+이 Task는 앞서 아래 결함과 함께 반려됐습니다. 각 결함이 고쳐졌는지 증거로 확인하세요. 한 줄이 결함 하나이고, `flaws` 항목과 같은 모양입니다.
 {{baseline_flaws}}
 {{new_flaws_section}}
 다시 반려한다면 `flaws`에 아직 남은 결함을 위 id 그대로 적으세요. 처음 보는 결함만 새 id로 적으세요. 남은 결함이 승인을 막지 않으면 APPROVE하고, 그 결함은 `reason`에 적으세요.

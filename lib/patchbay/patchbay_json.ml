@@ -205,17 +205,26 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
         ]
   | Patchbay_signal.Goal_criterion_reviewed ->
       `Assoc [ ("kind", `String "goal_criterion_reviewed") ]
-  | Patchbay_signal.Verification_verdict { verdict; producer } ->
+  | Patchbay_signal.Verification_verdict { verdict; producer; flaw_progress } ->
       let base =
         [
           ("kind", `String "verification_verdict");
           ("verdict", `String (Patchbay_signal.verdict_to_string verdict));
         ]
       in
-      `Assoc
-        (match producer with
-        | None -> base
-        | Some p -> base @ [ ("producer", `String p) ])
+      let producer_field =
+        match producer with None -> [] | Some p -> [ ("producer", `String p) ]
+      in
+      let progress_field =
+        match flaw_progress with
+        | None -> []
+        | Some progress ->
+            [
+              ( "flaw_progress",
+                `String (Patchbay_signal.Flaw_progress.to_string progress) );
+            ]
+      in
+      `Assoc (base @ producer_field @ progress_field)
   | Patchbay_signal.Addon_output_committed { output_id } ->
       `Assoc
         [
@@ -330,7 +339,7 @@ let trigger_fact_of_yojson ~ctx j =
   | "verification_verdict" ->
       let* () =
         check_allowed_fields ~ctx
-          ~allowed:[ "kind"; "verdict"; "producer" ] fields
+          ~allowed:[ "kind"; "verdict"; "producer"; "flaw_progress" ] fields
       in
       let* raw = require_string ~ctx fields "verdict" in
       let* producer =
@@ -348,9 +357,37 @@ let trigger_fact_of_yojson ~ctx j =
                 else
                   Ok (Some s))
       in
+      let* flaw_progress =
+        match List.assoc_opt "flaw_progress" fields with
+        | None -> Ok None
+        | Some v -> (
+            let* raw = expect_json_string ~ctx:(ctx ^ ".flaw_progress") v in
+            match Patchbay_signal.Flaw_progress.of_string raw with
+            | Some progress -> Ok (Some progress)
+            | None ->
+                Error
+                  (Printf.sprintf "%s.flaw_progress: unknown progress '%s'"
+                     ctx raw))
+      in
       (match Patchbay_signal.verdict_of_string raw with
-      | Some verdict ->
-          Ok (Patchbay_signal.Verification_verdict { verdict; producer })
+      | Some Patchbay_signal.Verdict_rejected ->
+          Ok
+            (Patchbay_signal.Verification_verdict
+               { verdict = Patchbay_signal.Verdict_rejected; producer; flaw_progress })
+      (* Only a rejection names its flaws' progress. *)
+      | Some Patchbay_signal.Verdict_approved -> (
+          match flaw_progress with
+          | None ->
+              Ok
+                (Patchbay_signal.Verification_verdict
+                   {
+                     verdict = Patchbay_signal.Verdict_approved;
+                     producer;
+                     flaw_progress = None;
+                   })
+          | Some (_ : Patchbay_signal.Flaw_progress.t) ->
+              Error
+                (Printf.sprintf "%s.flaw_progress: an approval has none" ctx))
       | None ->
           Error (Printf.sprintf "%s.verdict: unknown verdict '%s'" ctx raw))
   | "addon_output_committed" ->

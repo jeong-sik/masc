@@ -34,6 +34,8 @@ let append rows ~verification_id ~authority ~flaws ~rejected_at =
   then Error (Printf.sprintf "verification %s already has a flaw rejection" verification_id)
   else
     Result.map
-      (fun progress -> rows @ [ { Row.verification_id; authority; flaws; progress; rejected_at } ])
+      (fun progress ->
+         let row = { Row.verification_id; authority; flaws; progress; rejected_at } in
+         rows @ [ row ], row)
       (progress rows flaws)
 ;;

@@ -487,6 +487,16 @@ let verdict_change = function
   | Patchbay_signal.Verdict_approved -> "was approved in verification"
   | Patchbay_signal.Verdict_rejected -> "was rejected in verification"
 
+(* Only a rejection whose flaws did not shrink says so: it is the one that
+   also rings [verdict_stopped]. *)
+let flaw_progress_words = function
+  | Some Patchbay_signal.Flaw_progress.Not_shrinking ->
+      ", and its flaws did not shrink"
+  | None
+  | Some (Patchbay_signal.Flaw_progress.First | Patchbay_signal.Flaw_progress.Shrunk)
+    ->
+      ""
+
 let goal_phase_words = function
   | Patchbay_signal.Goal_executing -> "executing"
   | Patchbay_signal.Goal_verifying -> "verifying"
@@ -512,8 +522,13 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
   | Patchbay_signal.Task_created -> task "was created"
   | Patchbay_signal.Task_transitioned transition ->
       task (task_transition_change transition)
-  | Patchbay_signal.Verification_verdict { verdict; producer = _ } ->
-      task (verdict_change verdict)
+  | Patchbay_signal.Verification_verdict { verdict; producer = _; flaw_progress }
+    ->
+      Work_changed
+        {
+          work = named_task ~refs ~subject;
+          change = verdict_change verdict ^ by ^ flaw_progress_words flaw_progress;
+        }
   | Patchbay_signal.Goal_phase_changed phase ->
       Work_changed
         {
@@ -2087,6 +2102,16 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
                              pass));
                    }))
 
+(* A Task row's flaw progress as the Patchbay hears it: its kind, without the
+   baseline's flaws. *)
+let flaw_progress_tag :
+    Masc_domain.Flaw_rejection.progress -> Patchbay_task_input.Flaw_progress.t =
+  function
+  | Masc_domain.Flaw_rejection.First -> Patchbay_task_input.Flaw_progress.First
+  | Masc_domain.Flaw_rejection.Shrunk -> Patchbay_task_input.Flaw_progress.Shrunk
+  | Masc_domain.Flaw_rejection.Not_shrinking { previous = _ } ->
+      Patchbay_task_input.Flaw_progress.Not_shrinking
+
 (* What a Task fact leaves in the backlog's outbox, written by the commit
    that makes it true: a move, a creation, or a verdict. The row holds the
    event's id, its revision, and the performer and the Goal links as the
@@ -2187,21 +2212,33 @@ let prepare_patchbay_task_source config
                    Json_util.string_opt_to_json task.predecessor_task_id );
                ])
     | Workspace_hooks.Decision
-        { task_id; producer; verification_id; authority; verdict; details } ->
+        { task_id; producer; verification_id; authority; outcome; details } ->
+        (* A rejection that named flaws writes their progress into the row's
+           source too, so the outbox's own check reads it there. *)
+        let work, details =
+          match outcome with
+          | Workspace_hooks.Decided_approval ->
+              (Patchbay_task_input.Approved producer, details)
+          | Workspace_hooks.Decided_rejection ->
+              (Patchbay_task_input.Rejected producer, details)
+          | Workspace_hooks.Decided_flaw_rejection progress ->
+              let progress = flaw_progress_tag progress in
+              ( Patchbay_task_input.Rejected_with_flaws { producer; progress },
+                details
+                @ [
+                    ( Patchbay_task_input.flaw_progress_key,
+                      `String (Patchbay_task_input.Flaw_progress.to_string progress)
+                    );
+                  ] )
+        in
         (* A verification is answered at most once: a verdict is admitted
            only while the Task awaits that verification, and a resubmission
            opens a new one. So its id names this event and its revision. *)
-        row ~event_id:verification_id ~task_id
-          ~work:
-            (match verdict with
-             | Masc_domain.Verdict_approved ->
-                 Patchbay_task_input.Approved producer
-             | Masc_domain.Verdict_rejected _ ->
-                 Patchbay_task_input.Rejected producer)
+        row ~event_id:verification_id ~task_id ~work
           ~actor:(Some (Masc_domain.completion_authority_actor authority))
           ~owner:(Some producer)
           ~goal_ids:(links_now ~task_id)
-          ~revision_digest:verification_id ~details
+          ~revision_digest:verification_id ~details:(`Assoc details)
 
 (* A row written while the link registry could not be read is read again
    here. When it still cannot be read the event carries no Goal pointer, and

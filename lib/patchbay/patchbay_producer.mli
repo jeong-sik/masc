@@ -99,6 +99,9 @@ type t =
       task_id : string;
       verification_id : string;
       verdict : Patchbay_signal.verdict;
+      flaw_progress : Patchbay_signal.Flaw_progress.t option;
+          (** [Some] only on a rejection that named flaws: the progress its
+              commit computed. *)
       goals : task_goals;
           (** The Goals the Task is linked to when the verdict is heard. *)
       producer : string option;

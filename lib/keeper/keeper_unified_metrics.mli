@@ -74,15 +74,10 @@ val record_usage_trust :
     [record_turn_latency_bucket] increments
     {!Keeper_metrics.(to_string TurnLatencyBucket)} on the matching
     bucket and emits a [Log.Keeper.warn] line when [latency_ms]
-    crosses {!long_turn_warn_threshold_ms}.  Threshold reads
-    [MASC_KEEPER_LONG_TURN_WARN_MS] (ms, default
-    [long_turn_warn_threshold_ms_default = 600_000] = 10 min) on each
-    call so operators can dial it without restart. *)
+    reaches {!long_turn_warn_threshold_ms} (600_000 ms = 10 min). *)
 val turn_latency_bucket : int -> string
 
-val long_turn_warn_threshold_ms_default : int
-
-val long_turn_warn_threshold_ms : unit -> int
+val long_turn_warn_threshold_ms : int
 
 val record_turn_latency_bucket :
   keeper:string -> latency_ms:int -> unit

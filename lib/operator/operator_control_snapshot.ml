@@ -29,14 +29,21 @@ let recent_messages_json config =
   |> fun rows -> `List rows
 ;;
 
-let _keeper_snapshot_max_concurrency =
-  match Sys.getenv_opt "MASC_KEEPER_SNAPSHOT_CONCURRENCY" with
-  | Some s ->
-    (match int_of_string_opt (String.trim s) with
-     | Some n when n >= 1 && n <= 64 -> n
-     | _ -> 16)
-  | None -> 16
-;;
+(* Concurrency cap for parallel keeper snapshot fibers.
+   Originally 4 to guard against memory bursts when many keepers are
+   processed simultaneously.  Live measurement via #8829 over 48 samples
+   showed this cap was the dominant cost, not the per-keeper I/O:
+
+       wait avg=1334ms max=4424ms   (queued on semaphore)
+       work avg=604ms  max=3088ms   (meta/agent/profile I/O + JSON)
+       ratio wait/work = 2.21x
+
+   Raising to 16 matches the current fleet size so no fiber queues on
+   the semaphore in the common case.  The original memory concern was
+   written when keepers were a new surface; modern machines absorb the
+   per-fiber JSON construction (~50 fields × 16 keepers ≈ a few MB)
+   without visible pressure. *)
+let _keeper_snapshot_max_concurrency = 16
 
 let _keeper_sem = Eio.Semaphore.make _keeper_snapshot_max_concurrency
 

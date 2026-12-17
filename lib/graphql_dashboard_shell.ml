@@ -339,7 +339,7 @@ let decode_disk_observation json =
       let do_snapshot_ttl_sec =
         match opt_finite_float json "snapshot_ttl_sec" with
         | Some ttl when ttl > 0.0 -> ttl
-        | Some _ | None -> Keeper_disk_pressure.snapshot_ttl_sec ()
+        | Some _ | None -> Keeper_disk_pressure.snapshot_ttl_sec
       in
       let do_status_reasons =
         string_list_preserve_nonempty json "status_reasons"

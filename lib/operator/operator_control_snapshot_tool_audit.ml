@@ -100,20 +100,3 @@ let completeness ~keeper_name = function
   | Unreadable detail ->
     Partial (Printf.sprintf "Keeper %s tool audit: %s" keeper_name detail)
 ;;
-
-(* Concurrency cap for parallel keeper snapshot fibers.
-   Originally 4 to guard against memory bursts when many keepers are
-   processed simultaneously.  Live measurement via #8829 over 48 samples
-   showed this cap was the dominant cost, not the per-keeper I/O:
-
-       wait avg=1334ms max=4424ms   (queued on semaphore)
-       work avg=604ms  max=3088ms   (meta/agent/profile I/O + JSON)
-       ratio wait/work = 2.21x
-
-   Raising to 16 matches the current fleet size so no fiber queues on
-   the semaphore in the common case.  The original memory concern was
-   written when keepers were a new surface; modern machines absorb the
-   per-fiber JSON construction (~50 fields × 16 keepers ≈ a few MB)
-   without visible pressure.  Env-overridable via
-   [MASC_KEEPER_SNAPSHOT_CONCURRENCY] for operators on tight memory
-   envelopes (e.g. CI runners) who still want the old behaviour. *)

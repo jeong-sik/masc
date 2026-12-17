@@ -91,6 +91,7 @@ import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-d
 import { usePatchbayLiveReread } from './patchbay-live'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import { useJackDrag } from './patchbay-jack-drag'
+import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   cableFlowStateLabel,
@@ -113,7 +114,6 @@ import {
   GROUP_HAS_IDLE_LABEL,
   isGoalSource,
   isFusionSeat,
-  moduleAddrKey,
   nextFreePatchId,
   nextUniqueSlug,
   patchFromTemplate,
@@ -122,7 +122,6 @@ import {
   parseGateExpr,
   cableDelivery,
   parseInJack,
-  parseModuleAddr,
   parseOutJack,
   parseSwitchBranches,
   patchRequiresOperatorAuthority,
@@ -132,7 +131,6 @@ import {
   shortJackLabel,
   shortPortLabel,
   utilityKindLabel,
-  validatePatchSlug,
   wakeOptionsFor,
   type GateEvalContext,
   type ParsedFilterKind,

@@ -39,7 +39,7 @@ import {
 import { apiGet, apiMutate, type ApiError } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isImeComposing } from '../../lib/keyboard'
-import { splitJackMarker } from './patchbay-model'
+import { splitInJack, splitOutJack } from './patchbay-address'
 import { pushShellToast } from '../../shell/shell-state'
 import { expectWireRecord } from '../../lib/wire-decode'
 import {
@@ -3144,8 +3144,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     : null
 
   const wire = completion.wireOutcome
-  const from = 'fromJack' in wire ? splitJackMarker(wire.fromJack, '.out.') : null
-  const to = 'toJack' in wire ? splitJackMarker(wire.toJack, '.in.') : null
+  const from = 'fromJack' in wire ? splitOutJack(wire.fromJack) : null
+  const to = 'toJack' in wire ? splitInJack(wire.toJack) : null
   const wireSummary = (() => {
     const w = completion.wireOutcome
     switch (w.state) {
@@ -3283,10 +3283,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
       ${from !== null && to !== null && 'fromJack' in wire && renderWizardWireStage({
         dir: completion.direction,
-        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : from[0],
-        leftSub: `out.${from[1]}`,
-        rightTitle: completion.direction === 'inbound' ? to[0] : completion.choice.shortLabel,
-        rightSub: `in.${to[1]}`,
+        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : from.module,
+        leftSub: `out.${from.port}`,
+        rightTitle: completion.direction === 'inbound' ? to.module : completion.choice.shortLabel,
+        rightSub: `in.${to.port}`,
         fromJack: wire.fromJack,
         toJack: wire.toJack,
         patchLabel: wire.patchName,

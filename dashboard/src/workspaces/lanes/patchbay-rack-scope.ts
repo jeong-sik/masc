@@ -6,8 +6,9 @@
  * rack draws every module so a cable can go anywhere, and marks the ones the patch does not use.
  */
 
+import { parseModuleAddr } from './patchbay-address'
 import { gateLeaves } from './patchbay-gate'
-import { extractJackModuleKey, parseModuleAddr, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
 
 export type RackMode = 'view' | 'edit'
 

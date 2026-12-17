@@ -44,6 +44,7 @@ import {
   resolvePatchIdentity,
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
+import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -58,15 +59,12 @@ import {
   GOAL_PHASE_OPTIONS,
   humanGateLabel,
   LIVE_SIGNAL_WINDOW_SEC,
-  moduleAddrKey,
   parseFilterExpr,
   parseGateExpr,
-  parseModuleAddr,
   parseOutJack,
   patchRequiresOperatorAuthority,
   removeUtilityFromPatch,
   renderPatchToml,
-  validatePatchSlug,
   wakeModeFromToml,
   wakeModeToToml,
   wakeOptionsFor,

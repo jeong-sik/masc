@@ -23,10 +23,10 @@ import { LANE_ARCHETYPE_META } from './lane-identity'
 import { readFlowHops, type FlowArrival, type FlowCableGroup, type FlowSide } from './lanes-flow-hops'
 import type { LaneActivity } from './lanes-model'
 import { flowQueued, queuedByReceiver, receiverKey, type FlowQueued } from './lanes-flow-queued'
+import { parseModuleAddr } from './patchbay-address'
 import {
   evaluateGateState,
   humanModuleTitle,
-  parseModuleAddr,
   type GateEvalContext,
   type PatchbayGateState,
   type PatchbayGroup,

@@ -8,8 +8,8 @@
  */
 
 import { err, ok, type Result } from '../../lib/result'
+import { parseModuleAddr } from './patchbay-address'
 import {
-  parseModuleAddr,
   utilityKindLabel,
   type PatchbayCable,
   type PatchbayCableGeometry,

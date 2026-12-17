@@ -8,11 +8,11 @@
  * in O(|E|) without imposing arbitrary numeric hop caps.
  */
 
+import { moduleAddrKey } from './patchbay-address'
 import {
   cableSignature,
   classifyCableSignal,
   evaluateGateState,
-  moduleAddrKey,
   parseInJack,
   parseOutJack,
   type GateEvalContext,

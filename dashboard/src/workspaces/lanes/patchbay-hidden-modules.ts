@@ -9,7 +9,8 @@
  */
 
 import { persistentSignal } from '../../lib/persisted-ui-signal'
-import { humanModuleTitle, parseModuleAddr, type ParsedModuleAddr } from './patchbay-model'
+import { type ParsedModuleAddr, parseModuleAddr } from './patchbay-address'
+import { humanModuleTitle } from './patchbay-model'
 
 /**
  * Patch id → the module keys (`moduleAddrKey`) hidden from its 보기. A map, not an object: a patch id is any

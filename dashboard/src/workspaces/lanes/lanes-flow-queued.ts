@@ -8,7 +8,8 @@
  * can still say them.
  */
 
-import { parseInJack, type ParsedModuleAddr, type PatchbayCableWaiting, type PatchbayPatch } from './patchbay-model'
+import { type ParsedModuleAddr } from './patchbay-address'
+import { parseInJack, type PatchbayCableWaiting, type PatchbayPatch } from './patchbay-model'
 import { queuedRowsText, summarizeQueuedRows, type QueuedRowsSummary } from './patchbay-queued-rows'
 
 /** Rows the patch's cables added that a Keeper's queue still holds, read as one. */

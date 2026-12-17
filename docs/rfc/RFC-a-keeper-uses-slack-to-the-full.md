@@ -328,7 +328,9 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 ### 3.10 G1 — 그룹 DM
 
 앱 설정 템플릿에 `mpim:history`·`mpim:read` 권한과 `message.mpim` 이벤트를 더한다.
-코드는 이미 `mpim` 을 읽는다(`slack_gateway_state.ml:575`). 운영자는 앱을 다시 설치해야 한다.
+그룹 DM 은 채널과 같은 규칙을 따른다. 앱을 부른 글과, Keeper 가 들어간 스레드의 글이 턴을 연다.
+Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서에 없다. 둘 다 와도 같은 메시지는 한 번만 받는다(`slack_attention_key`).
+코드는 이미 `mpim` 을 읽는다(`slack_gateway_state.ml` 의 `Group_direct_message`). 운영자는 앱을 다시 설치해야 한다.
 
 ## 4. 하지 않는 것
 

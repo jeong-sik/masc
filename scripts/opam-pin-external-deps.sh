@@ -256,14 +256,20 @@ readonly COHTTP_EIO_SHA="9963da4c028b5681ff96eeeaa9b276d6be60c507"
 # must not release another request's slot. Keep core and Eio on one source.
 # https://github.com/jeong-sik/ocaml-h2/pull/2
 readonly H2_SHA="d7601f201da809857f3878172eea513aaea498ac"
-# eio_posix 1.3 + one commit: the scheduler retries its wake-up pipe on EINTR.
-# Eio 1.3 reads that pipe with a bare Unix.read, so a signal that lands on the
-# read raises Unix_error(EINTR) out of Eio_main.run and ends the process. The
-# masc server exited that way on 2026-10-13 and 2026-10-15 (#43225), and the
-# second time it stayed down for 18 hours. Pinned as version 1.3 so the lock
-# constraint and every other eio package stay 1.3's. Remove the pin when an
-# Eio release carries the fix (ocaml-multicore/eio#957).
-readonly EIO_POSIX_SHA="3a8ab387d748bcc8d8ae682cfb0ec7da2c9544b7"
+# eio 1.3 + three commits, for two scheduler faults around signals.
+# 1. The scheduler retries its wake-up pipe on EINTR (ocaml-multicore/eio#957).
+#    Eio 1.3 reads that pipe with a bare Unix.read, so a signal that lands on
+#    the read raises Unix_error(EINTR) out of Eio_main.run and ends the process.
+#    The masc server exited that way on 2026-10-13 and 2026-10-15 (#43225), and
+#    the second time it stayed down for 18 hours.
+# 2. A signal wakes a scheduler that is about to block (eio#956). In 1.3 such a
+#    SIGCHLD is recorded but wakes nothing, so a child's exit goes unseen until
+#    the next timer or I/O event.
+# eio, eio_linux and eio_posix share the new Eio_unix.Private.Signal_fd, so they
+# move together; eio_main has no change and stays the released one. Pinned as
+# version 1.3 so the lock constraints still hold. Remove the pins when masc
+# moves to an Eio release that carries both fixes.
+readonly EIO_SHA="3e27abc8e5384c623d27c8973f032990a0af510a"
 # tls-eio 2.1.5 + one commit: a TLS session hands its ciphertext to the flow
 # under it with a write. tls-eio 2.1.5 copies it from a string source, and a
 # socket takes such a source through Eio.Flow.Pi.simple_copy, 4096 bytes a
@@ -446,7 +452,14 @@ opam_pin_add h2.0.13.0 "https://github.com/jeong-sik/ocaml-h2.git#${H2_SHA}" -n 
 pinned_pkgs+=("h2")
 opam_pin_add h2-eio.0.13.0 "https://github.com/jeong-sik/ocaml-h2.git#${H2_SHA}" -n -y
 pinned_pkgs+=("h2-eio")
-opam_pin_add eio_posix.1.3 "https://github.com/jeong-sik/eio.git#${EIO_POSIX_SHA}" -n -y
+opam_pin_add eio.1.3 "https://github.com/jeong-sik/eio.git#${EIO_SHA}" -n -y
+pinned_pkgs+=("eio")
+# eio_linux is available on Linux only; `opam install` refuses it elsewhere.
+if [[ "$(uname -s)" == "Linux" ]]; then
+  opam_pin_add eio_linux.1.3 "https://github.com/jeong-sik/eio.git#${EIO_SHA}" -n -y
+  pinned_pkgs+=("eio_linux")
+fi
+opam_pin_add eio_posix.1.3 "https://github.com/jeong-sik/eio.git#${EIO_SHA}" -n -y
 pinned_pkgs+=("eio_posix")
 opam_pin_add tls-eio.2.1.5 "https://github.com/jeong-sik/ocaml-tls.git#${TLS_EIO_SHA}" -n -y
 pinned_pkgs+=("tls-eio")

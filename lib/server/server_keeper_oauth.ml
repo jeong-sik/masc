@@ -552,6 +552,32 @@ let start ?request_authority ?registration_client_name ?transports ?registration
                     "%s GitHub CLI login attached (%d tools discovered)."
                     keeper (List.length catalog.Keeper_identity_tools.tools)) )
            ]))
+  | Provider.No_credential ->
+    (* No browser leg: the server takes no credential, so attaching is the
+       first tool list itself. A server that is not running fails here, and
+       the error names it, rather than leaving a login waiting. *)
+    let attachment =
+      Keeper_oauth_pending.capture_attachment (pending_for_base_path base_path)
+        ~keeper ~provider_id:provider.id ~account
+    in
+    let* catalog =
+      Keeper_identity_tools.refresh ~attachment ~transports
+        ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
+    in
+    Ok
+      (`Assoc
+        [ "keeper", `String keeper
+        ; "provider", `String provider.Provider.id
+        ; "account", `String (Keeper_oauth_account.to_string account)
+        ; "provider_label", `String provider.Provider.label
+        ; "attached", `Bool true
+        ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
+        ; ( "message"
+          , `String
+              (Printf.sprintf "%s attached %s with no sign-in (%d tools discovered)."
+                 keeper provider.Provider.label
+                 (List.length catalog.Keeper_identity_tools.tools)) )
+        ])
   | Provider.Oauth_exchange ->
     let login_window_sec = float_of_int (Settings.login_window_sec.read ()) in
     let* redirect_uri = redirect_uri_for ?request_authority provider in
@@ -1396,6 +1422,8 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
          its own and cannot revoke one it does not have. Clearing the account
          store is the operator's act, in [gh]. *)
       Revoke_not_published
+    (* No credential was ever issued, so there is nothing to revoke. *)
+    | Provider.No_credential -> Revoke_not_published
     | Provider.Oauth_exchange when not had_refresh_token -> Revoke_not_published
     | Provider.Oauth_exchange ->
       let transports =

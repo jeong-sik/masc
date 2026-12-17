@@ -190,6 +190,17 @@ val connect_authorized_by_transport :
     on this connection carry no [Authorization] of their own: sent through
     {!http_post}, they reach the server without one and it refuses them. *)
 
+val connect_anonymous :
+  ?client_name:string ->
+  ?client_title:string ->
+  ?user_agent:string ->
+  post:post -> url:string -> unit -> (t, error) result
+(** {!connect} for a server that takes no credential, such as the one a
+    desktop app opens on a loopback address. No request on this connection
+    carries [Authorization], and nothing on it can be renewed: a 401 from
+    such a server means it wants a credential this declaration does not
+    hold. *)
+
 val negotiated_protocol_version : t -> string
 (** The version the {e server} named, not the one this offered. A server
     that names one this build does not speak is refused at {!connect}

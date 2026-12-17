@@ -35,6 +35,14 @@ type credential_source =
           registration endpoint but a working credential already exists:
           GitHub is the case this was written for. The credential's
           lifecycle belongs to [gh], so masc never renews it. *)
+  | No_credential
+      (** The server takes no credential: masc sends no [Authorization] and
+          holds nothing to renew. A desktop app's MCP server on this host is
+          the case this was written for. Its [mcp_url] may be [https://], or
+          [http://] on [127.0.0.1], [localhost] or [[::1]], alone or with a
+          port: plain http only where nothing sits on the wire between masc
+          and the server. The token, expiry and refresh-token places are
+          still declared, as for [github_cli], and stay empty. *)
 
 type callback =
   | Server_callback
@@ -208,7 +216,8 @@ val registration_names : t -> string list
 
 val public_mcp_url : t -> string option
 (** A plain, public HTTPS endpoint for the client's own remote MCP setup.
-    Omits other credential sources and URLs carrying additional parameters. *)
+    Omits [github_cli], loopback http addresses, and URLs carrying
+    additional parameters. *)
 
 val registration_name : t -> default:string -> requested:string option -> (string, string) result
 (** Resolve a new registration. An explicit choice must be one of this
@@ -227,11 +236,12 @@ val places : t -> account:Keeper_oauth_account.t -> places
 
 val takes_several_accounts : t -> bool
 (** Whether logins under several account names can be kept apart. A
-    [github_cli] provider reads the Keeper's one gh login for the host, so it
-    does not; every other provider does. *)
+    [github_cli] provider reads the Keeper's one gh login for the host, and a
+    [no_credential] provider has no login at all, so neither does; an
+    [oauth_exchange] provider does. *)
 
 val accepts_account : t -> Keeper_oauth_account.t -> (unit, string) result
-(** Whether a login under this account can be kept apart from the others. A
-    [github_cli] provider reads the Keeper's one gh login for the host, so it
-    takes {!Keeper_oauth_account.default} only; every other provider takes
+(** Whether a login under this account can be kept apart from the others.
+    [github_cli] and [no_credential] providers take
+    {!Keeper_oauth_account.default} only; an [oauth_exchange] provider takes
     any account. *)

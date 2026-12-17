@@ -84,6 +84,25 @@ let test_the_token_travels_as_a_bearer () =
   check (Alcotest.option str) "authorization" (Some "Bearer the-token")
     (header_of sent "Authorization")
 
+(* A server that takes no credential is sent none, on any request of the
+   session: a stray header would hand some other server's token to it. *)
+let test_an_anonymous_session_sends_no_authorization () =
+  let post, sent, answer = recording () in
+  (answer :=
+     fun body ->
+       if String.equal (method_of body) "initialize" then
+         response ~headers:[ ("content-type", "application/json") ]
+           (initialize_answer supported_version)
+       else response "{}");
+  (match Mcp_client.connect_anonymous ~post ~url:"http://127.0.0.1:3845/mcp" () with
+   | Ok _ -> ()
+   | Error err -> Alcotest.failf "connect failed: %s" (Mcp_client.error_to_string err));
+  check Alcotest.bool "requests were sent" true (!sent <> []);
+  List.iter
+    (fun (_, headers, _) ->
+      check (Alcotest.option str) "authorization" None (List.assoc_opt "Authorization" headers))
+    !sent
+
 let test_both_answer_shapes_are_accepted () =
   (* Streamable HTTP lets the server answer either way; refusing one would
      make its choice into our failure. *)
@@ -1193,6 +1212,8 @@ let () =
             test_client_name_flows_to_legacy_and_modern_client_info;
           Alcotest.test_case "the token travels as a bearer" `Quick
             test_the_token_travels_as_a_bearer;
+          Alcotest.test_case "an anonymous session sends no authorization" `Quick
+            test_an_anonymous_session_sends_no_authorization;
           Alcotest.test_case "both answer shapes are accepted" `Quick
             test_both_answer_shapes_are_accepted;
           Alcotest.test_case "a minted session is carried" `Quick

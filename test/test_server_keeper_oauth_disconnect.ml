@@ -1082,6 +1082,69 @@ let test_a_refused_registration_names_provider_client_and_next_steps () =
     ~expected:[ "Linear"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 404"; "does not support RFC 7591" ]
 ;;
 
+(* A server that takes no credential is attached by listing its tools: no
+   discovery, no registration, no token, and no Authorization header on any
+   request. The shipped Figma desktop declaration is that case. *)
+let test_a_no_credential_server_attaches_without_a_login () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  let sent = ref [] in
+  let rpc_id body =
+    match Yojson.Safe.from_string body with
+    | `Assoc pairs -> (match List.assoc_opt "id" pairs with Some (`Int id) -> id | _ -> 0)
+    | _ -> 0
+  in
+  let rpc_method body =
+    match Yojson.Safe.from_string body with
+    | `Assoc pairs ->
+      (match List.assoc_opt "method" pairs with Some (`String name) -> name | _ -> "")
+    | _ -> ""
+  in
+  let json body = Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ]; body } in
+  let send ~deadline:_ ~url ~headers ~body =
+    sent := (url, headers) :: !sent;
+    match rpc_method body with
+    | "initialize" ->
+      json
+        (Printf.sprintf
+           {|{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":%S,"capabilities":{"tools":{}},"serverInfo":{"name":"Figma","version":"1"}}}|}
+           (rpc_id body) Mcp_transport_protocol.default_protocol_version)
+    | "tools/list" ->
+      json
+        (Printf.sprintf
+           {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"get_screenshot","description":"A screenshot of the selected node.","inputSchema":{"type":"object","properties":{}}}]}}|}
+           (rpc_id body))
+    | _ -> json "{}"
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post = { Mcp_client.deadline_s = 60.; send }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "redeemed a token")
+    ; discover = (fun ~mcp_url:_ -> Alcotest.fail "ran OAuth discovery for a server with no sign-in")
+    }
+  in
+  let registration_post ~url:_ ~headers:_ ~body:_ =
+    Alcotest.fail "registered a client for a server with no sign-in"
+  in
+  let answer =
+    match
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports
+        ~registration_post ~clock ~config:(workspace_config ()) ~keeper
+        ~provider_id:"figmadesktop" ~now:(fun () -> 1_000.) ()
+    with
+    | Ok answer -> answer
+    | Error message -> Alcotest.failf "attach failed: %s" message
+  in
+  check bool "attached at once" true (member answer "attached" = Some (`Bool true));
+  check bool "one tool listed" true (member answer "tool_count" = Some (`Int 1));
+  check bool "no login link" true (member answer "authorize_url" = None);
+  check bool "the desktop server was asked" true
+    (List.exists (fun (url, _) -> String.equal url "http://127.0.0.1:3845/mcp") !sent);
+  List.iter
+    (fun (_, headers) ->
+      check (option string) "authorization" None (List.assoc_opt "Authorization" headers))
+    !sent
+
 (* The consent window is also given as the seconds left, so a reader on
    another clock waits it out without comparing clocks; once it has passed,
    the attempt reads as expired. *)
@@ -1693,6 +1756,8 @@ let () =
             test_a_login_registers_under_the_name_its_provider_declares;
           Alcotest.test_case "a refused registration names provider, client and next steps" `Quick
             test_a_refused_registration_names_provider_client_and_next_steps;
+          Alcotest.test_case "a no-credential server attaches without a login" `Quick
+            test_a_no_credential_server_attaches_without_a_login;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick

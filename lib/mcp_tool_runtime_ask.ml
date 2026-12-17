@@ -116,21 +116,21 @@ let ask_json (a : Keeper_ask.ask) =
              a.questions) );
     ]
 
-(* Where the answer goes back to: the conversation the asking turn answers, so
-   a person who was asked in a Slack thread hears the Keeper go on in that
-   thread. Every open question is already on the dashboard, so a question
-   asked there, or by a turn that answers no conversation, comes back as the
-   Keeper's own work. *)
+(* Where the answer goes back to. A question asked in a Slack conversation
+   returns there, so the person who was asked hears the Keeper go on in that
+   thread. Intake gives a Slack answer a turn of that conversation alone
+   ([Keeper_heartbeat_stimulus_intake.source_scope]), which is what lets the
+   woken turn name it. An answer with any other channel shares a turn with
+   work that has none, and that turn names no conversation
+   ([Keeper_unified_turn.continuation_channel_of_wake]), so those answers come
+   back as the asking Keeper's own work. *)
 let continuation_of_ask ~keeper_name turn_channel =
   match turn_channel with
+  | Some (Keeper_continuation_channel.Slack _ as conversation) -> conversation
   | Some
-      (( Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _
-       | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
-       | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _ ) as
-       conversation) ->
-      conversation
-  | Some
-      ( Keeper_continuation_channel.Dashboard _
+      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
       | Keeper_continuation_channel.Unrouted _ )
   | None -> (
       match Keeper_continuation_channel.keeper ~keeper_name with

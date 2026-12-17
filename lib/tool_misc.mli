@@ -46,8 +46,8 @@ val dispatch :
     [context.agent_name] remains attribution for unrelated tools.
     [ask_source_turn_ref] is frozen host provenance, never a Tool argument;
     omission records an unobserved source. It grants no effect authority.
-    [ask_continuation_channel] is the conversation the asking turn answers, from
-    the same host provenance; the answer to [masc_ask] goes back there.
+    [ask_continuation_channel] is the channel of the asking turn, from the same
+    host provenance; the answer to a [masc_ask] asked in Slack goes back there.
     [browser_principal] is verified by the caller; omission is anonymous and
     cannot execute a browser Add-on command.
     Successful Lane Evidence results attach the complete typed-result artifact

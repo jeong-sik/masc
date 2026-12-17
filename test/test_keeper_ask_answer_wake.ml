@@ -475,7 +475,7 @@ let channel_after_answer ~base_path ~keeper_name ~ask_id =
   | _ -> fail "the recorded answer has no single pointer"
 ;;
 
-let test_an_answer_returns_to_the_conversation_that_asked () =
+let test_an_answer_returns_to_the_slack_conversation_that_asked () =
   with_persistence @@ fun config ensure_keeper ->
   ensure_keeper "alpha";
   ignore (Masc_test_deps.init_unified_tool_registry ());
@@ -504,9 +504,10 @@ let test_an_answer_returns_to_the_conversation_that_asked () =
          "keeper_surface_post with surface slack")
 ;;
 
-(* The dashboard lists every open question itself, so these answers come back
-   as the Keeper's own work. *)
-let test_an_answer_without_a_conversation_returns_to_the_keeper () =
+(* Only a Slack answer gets a turn of its conversation alone, so only a Slack
+   conversation is recorded; these answers come back as the Keeper's own
+   work, the delegated turn's to the Keeper that asked and not its caller. *)
+let test_an_answer_from_elsewhere_returns_to_the_keeper () =
   with_persistence @@ fun config ensure_keeper ->
   ensure_keeper "alpha";
   ignore (Masc_test_deps.init_unified_tool_registry ());
@@ -521,6 +522,11 @@ let test_an_answer_without_a_conversation_returns_to_the_keeper () =
     [ "a turn with no channel", None
     ; "a dashboard turn"
       , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
+    ; "a Discord turn"
+      , Some (Keeper_continuation_channel.discord ~guild_id:(Some "1") ~channel_id:"2"
+                ~parent_channel_id:None ~thread_id:None ~user_id:"3" () |> Result.get_ok)
+    ; "a turn another Keeper delegated"
+      , Some (Keeper_continuation_channel.keeper ~keeper_name:"beta" |> Result.get_ok)
     ; "an unrouted turn", Some (Keeper_continuation_channel.unrouted "no originating connector")
     ]
 ;;
@@ -1145,10 +1151,10 @@ let () =
             test_a_recorded_answer_is_a_success
         ; test_case "an answer commits its pointer with it" `Quick
             test_an_answer_commits_its_pointer_with_it
-        ; test_case "an answer returns to the conversation that asked" `Quick
-            test_an_answer_returns_to_the_conversation_that_asked
-        ; test_case "an answer without a conversation returns to the Keeper" `Quick
-            test_an_answer_without_a_conversation_returns_to_the_keeper
+        ; test_case "an answer returns to the Slack conversation that asked" `Quick
+            test_an_answer_returns_to_the_slack_conversation_that_asked
+        ; test_case "an answer from elsewhere returns to the Keeper" `Quick
+            test_an_answer_from_elsewhere_returns_to_the_keeper
         ; test_case "a shutdown hold records no answer" `Quick
             test_a_shutdown_hold_records_no_answer
         ; test_case "a queue failure records no answer" `Quick

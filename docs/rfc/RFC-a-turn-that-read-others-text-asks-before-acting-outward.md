@@ -215,7 +215,9 @@ type effect =
   - 지금 코드도 이런 묶음의 도달 범위를 정하지 못해 `None` 을 돌려준다(`lib/keeper/keeper_tool_descriptor.ml:409-419`).
 - 일과 결과 신원은 도구 이름의 닫힌 어휘에 대한 전체 `match` 로 정한다.
   - 어휘는 도메인마다 있다(`lib/tool/tool_name.mli`, `Keeper_tool_name.t` `lib/keeper_tool_name/keeper_tool_name.mli:10`).
-  - 어휘가 없는 묶음(예: `Tool_masc_misc_dispatch`)은 0층에서 어휘를 먼저 만든다. 어휘에 생성자를 더하면 이 `match` 가 컴파일 오류로 묻는다.
+  - 어휘로 고르지 않는 묶음은 0층에서 어휘로 옮긴다. 어휘에 생성자를 더하면 이 `match` 가 컴파일 오류로 묻는다.
+  - 0층 때 Keeper 도구 묶음이 받는 이름을 모두 살폈다. 이름 문자열로 고르던 묶음은 `Tool_masc_file_dispatch` 하나였다. 그 어휘 `Tool_name.File_name` 은 이미 있었다.
+  - 나머지 묶음은 Keeper 가 보내는 이름을 닫힌 어휘로 빠짐없이 `match` 한다. `lib/task/tool_task.ml` 의 `keeper_task_claim` 문자열 갈래는 MCP 길에서만 닿는다. Keeper 의 `keeper_task_claim` 은 `Tool_task_dispatch` 로 간다.
   - 어휘에서 찾지 못한 이름은 `Unresolved` 생성자다. `Unresolved` 는 `Writes_outside` 이고 결과 신원은 `Unknown` 이다.
 - 입력을 봐야 하는 도구는 타입이 있는 입력으로 가른다.
   - `keeper_surface_post`, `keeper_surface_react`: 대상을 풀어 낸 값이 이 턴의 `continuation_channel` 과 같은 대화면 `Answers_here`, 아니면 `Posts_elsewhere`. 같은 대화는 채널 종류, 채널 id, 스레드가 같을 때다. 사용자 id 와 workspace 는 비교하지 않는다.

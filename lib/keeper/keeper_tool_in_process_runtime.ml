@@ -3841,8 +3841,10 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
            Error
              "masc_file requires runtime.toml [providers.deepseek] endpoint (or DEEPSEEK_BASE_URL)")
     in
-    match name with
-    | "masc_file_upload" -> (
+    (* The name is parsed once into the closed file vocabulary, so a file
+       operation added to [Tool_name.File_name] is a compile error here. *)
+    match Tool_name.File_name.of_string name with
+    | Some Tool_name.File_name.File_upload -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
       | Ok api_key, Ok base_url ->
@@ -3873,7 +3875,7 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
                       ])
                  ()))
         )
-    | "masc_file_delete" -> (
+    | Some Tool_name.File_name.File_delete -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
       | Ok api_key, Ok base_url ->
@@ -3891,7 +3893,7 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
                  ())
           | Ok false -> masc_file_failure "deletion not confirmed"
       )
-    | "masc_file_list" -> (
+    | Some Tool_name.File_name.File_list -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
       | Ok api_key, Ok base_url ->
@@ -3914,7 +3916,7 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
                 ~start_time
                 ~data:(`Assoc [ ("ok", `Bool true); ("count", `Int (List.length rows)); ("files", `List rows) ])
                 ())))
-    | _ -> masc_file_failure ("unknown file tool " ^ name))
+    | None -> masc_file_failure ("unknown file tool " ^ name))
   | None, _, Ok (_ : Runtime_account_access.host_account)
   | _, None, Ok (_ : Runtime_account_access.host_account) ->
     masc_file_failure "masc_file requires the server root switch + net (unavailable)"

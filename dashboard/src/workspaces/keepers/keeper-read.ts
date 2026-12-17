@@ -13,6 +13,7 @@ export function useKeeperRead<T>(
   fetcher: (signal: AbortSignal) => Promise<Result<T, ApiError>>,
   missingIsAbsent = false,
   enabled = true,
+  { retainOnError = true }: { retainOnError?: boolean } = {},
 ) {
   const [resource] = useState(() => createManagedAsyncResource<KeeperReadResult<T>>())
   const refresh = useCallback(() => {
@@ -21,10 +22,10 @@ export function useKeeperRead<T>(
       const result = await fetcher(signal)
       if (result.ok) return { kind: 'received', data: result.value }
       if (missingIsAbsent && result.error.kind === 'not_found') return { kind: 'received', data: null }
-      const clear = result.error.kind === 'unauthorized' || result.error.kind === 'forbidden'
+      const clear = !retainOnError || result.error.kind === 'unauthorized' || result.error.kind === 'forbidden'
       return { kind: 'failed', error: result.error, data: clear ? null : previous?.data ?? null }
     })
-  }, [resource, fetcher, missingIsAbsent, enabled])
+  }, [resource, fetcher, missingIsAbsent, enabled, retainOnError])
 
   useEffect(() => {
     if (!enabled) {

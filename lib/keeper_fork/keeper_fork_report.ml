@@ -165,14 +165,18 @@ let dashboard ~directory ~keeper ~enrollment ~before ~limit ~view ~trace ~eviden
         | [] -> `Null
         | (turn,at) :: _ -> `Assoc ["turn",text (string_of_int turn); "at",`Float at] in
       let current = option (fun t -> `Bool (String.equal r.input.trace t)) trace in
-      `Assoc (("current_trace",current) :: ("latest_opening",latest) ::
+      let returned = Option.bind r.claims (fun c -> c.returned) in
+      `Assoc (("last_returned_at",timestamp returned) ::
+        ("current_trace",current) :: ("latest_opening",latest) ::
         ("observed_turns",`Int (List.length turns)) :: row_fields r) in
-    let first_waiting = List.find_opt (fun (r:S.row) ->
+    let first_waiting = List.fold_left (fun earliest (r:S.row) ->
       match r.phase with
-      | Awaiting_snapshot | Waiting -> true
-      | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> false) pending in
+      | Awaiting_snapshot | Waiting ->
+        let since = Option.value ~default:r.created (Option.bind r.claims (fun c -> c.returned)) in
+        Some (Option.fold ~none:since ~some:(Float.min since) earliest)
+      | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> earliest) None pending in
     `Assoc (("schema",text "masc.keeper-forks.dashboard.v1") :: fields @ [
       "view",text view_name; "sampled_at",`Float (now ()); "turn_log",text coverage;
-      "first_waiting_at",timestamp (Option.map (fun (r:S.row) -> r.created) first_waiting);
+      "first_waiting_at",timestamp first_waiting;
       "rows",`List (List.map describe rows); "next_before",option serial next ]))
 ;;

@@ -461,6 +461,12 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
+              ${canAdminLifecycle && props.activeTab !== 'work-sandbox' && html`
+                <button type="button" className="kp-pill" data-tone="info"
+                  title="분기 대기열과 부모 턴 입력 보기" onClick=${() => props.onSelectTab('work-sandbox')}>
+                  Fork 흐름 ↗
+                </button>
+              `}
               <${PopoverMenu}
                 key=${keeper.name}
                 triggerLabel=${metaTriggerLabel}

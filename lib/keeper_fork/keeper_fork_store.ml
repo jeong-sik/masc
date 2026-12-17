@@ -11,7 +11,7 @@ type error =
   | Invalid_transition
   | Receipt_mismatch
 
-type claims = { first : float; last : float; count : int }
+type claims = { first : float; last : float; count : int; returned : float option }
 
 type row =
   { database : t
@@ -142,9 +142,10 @@ let evolve r ~expected ~sequence ~now event =
           match phase with
           | Running ->
             (match r.claims with
-             | None -> Some {first=now;last=now;count=1}
-             | Some c -> Some {c with last=now;count=c.count+1})
-          | Awaiting_snapshot | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.claims in
+             | None -> Some {first=now;last=now;count=1;returned=None}
+             | Some c -> Some {c with last=now;count=c.count+1;returned=None})
+          | Waiting -> Option.map (fun c -> {c with returned=Some now}) r.claims
+          | Awaiting_snapshot | Stopping | Dispatching _ | Ready _ | Joined _ -> r.claims in
         let settled =
           match phase with
           | Ready _ -> Some (sequence, now)

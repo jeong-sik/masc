@@ -10,7 +10,7 @@ type problem =
 
 type run =
   { verified_at : string
-  ; coqc : string
+  ; prover : string
   ; ocaml : string
   ; inputs_sha256 : string
   ; results : (suite * int) list
@@ -115,14 +115,14 @@ let verify ~now suites raw =
     | exception (Yojson.Json_error _ | Stack_overflow) -> Error Invalid_report
     | body -> Ok body
   in
-  let* get = fields ["schema"; "verified_at"; "inputs_sha256"; "coqc"; "ocaml"; "suites"] json in
-  let* () = require (get "schema" = `String "masc.rocq.verification.v1") in
+  let* get = fields ["schema"; "verified_at"; "inputs_sha256"; "prover"; "ocaml"; "suites"] json in
+  let* () = require (get "schema" = `String "masc.rocq.verification.v2") in
   let* at = number (get "verified_at") in
   let* () = require (Float.is_finite now && at > 0 && Float.of_int at <= now
                      && Result.is_ok (Time_codec.rfc3339_of_unix_checked now)) in
   let* verified_at = Time_codec.rfc3339_of_unix_checked (Float.of_int at)
     |> Result.map_error (fun _ -> Invalid_report) in
-  let* coqc = text (get "coqc") in
+  let* prover = text (get "prover") in
   let* ocaml = text (get "ocaml") in
   let* inputs_sha256 = text (get "inputs_sha256") in
   let* () = require (String.length inputs_sha256 = 64
@@ -132,7 +132,7 @@ let verify ~now suites raw =
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error Invalid_report in
   match Evidence.Publication.prepare String.equal Rocq_registry.descriptor
           Rocq_registry.count_limit suites entries with
-  | Accept results -> Ok { verified_at; coqc; ocaml; inputs_sha256; results }
+  | Accept results -> Ok { verified_at; prover; ocaml; inputs_sha256; results }
   | Reject reason -> Error (failure reason)
 ;;
 

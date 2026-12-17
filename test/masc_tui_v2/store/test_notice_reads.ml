@@ -1419,7 +1419,7 @@ let verified_receipt =
     Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
       ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
   { receipt with rocq = Wire_work.Rocq.Verified {
-      verified_at = receipt.updated_at; coqc = "Coq 8.20.1"; ocaml = "5.3.0";
+      verified_at = receipt.updated_at; prover = "The Rocq Prover, version 9.3.1"; ocaml = "5.3.0";
       inputs_sha256 = String.make 64 'a'; results = [suite, 3] } }
 ;;
 

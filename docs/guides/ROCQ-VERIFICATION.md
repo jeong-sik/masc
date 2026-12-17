@@ -38,7 +38,7 @@ mkdir -p artifacts/rocq
 bash proofs/verify.sh --with-tests --composition >artifacts/rocq/composition.json
 ```
 
-The separate `masc.rocq.composition.v1` file embeds the usual report
+The separate `masc.rocq.composition.v2` file embeds the usual report
 under `verification`. Keep `verified.json` for the server's ordinary
 `--json` report. Both modes bind the bytes of `composition_report.py`.
 Changing that file invalidates an older receipt.
@@ -142,7 +142,7 @@ Without a pending request, use the same GraphQL field with read-state access.
 ```graphql
 query RocqEvidence {
   verificationRocq {
-    generatedAt status problem verifiedAt coqc ocaml inputsSha256
+    generatedAt status problem verifiedAt prover ocaml inputsSha256
     suites { name namespace proof extraction listed closed }
   }
 }

@@ -148,7 +148,7 @@ def collect(work, suites, verification, *, inventory):
             evidence.append({"proof": proof, "suites": sorted(owners), "constants": used})
 
     return {
-        "schema": "masc.rocq.composition.v1",
+        "schema": "masc.rocq.composition.v2",
         "verification": verification,
         "listed_composition_proofs": listed,
         "cross_suite_proofs": evidence,

@@ -7329,7 +7329,7 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "data": { "verificationRocq": {
            "generatedAt": "2026-11-23T08:00:00Z", "status": "UNAVAILABLE",
            "problem": "NO_REGISTRY", "suites": [], "verifiedAt": null,
-           "inputsSha256": null, "coqc": null, "ocaml": null } } }|}))
+           "inputsSha256": null, "prover": null, "ocaml": null } } }|}))
   in
   Alcotest.(check bool) "the source is unavailable" true
     (match observation.rocq with

@@ -14,7 +14,7 @@ type t =
   | Stale of problem * suite list
   | Verified of
       { verified_at : string
-      ; coqc : string
+      ; prover : string
       ; ocaml : string
       ; inputs_sha256 : string
       ; results : (suite * int) list
@@ -50,7 +50,7 @@ let decode ~observed_at (input : Wire.rocq_snapshot) =
       collect (suite :: entries) results rest
   in
   let* suites, results = collect [] [] input.suites in
-  match input.status, input.problem, input.verified_at, input.coqc, input.ocaml, input.inputs_sha256 with
+  match input.status, input.problem, input.verified_at, input.prover, input.ocaml, input.inputs_sha256 with
   | UNAVAILABLE, Some code, None, None, None, None when List.is_empty suites ->
     (match code with
      | NO_REGISTRY | INVALID_REGISTRY | UNREADABLE_SOURCE -> Ok (Unavailable code)
@@ -61,8 +61,8 @@ let decode ~observed_at (input : Wire.rocq_snapshot) =
      | UNREADABLE_SOURCE | INPUTS_CHANGED | INVENTORY_CHANGED | INVALID_REPORT ->
        Ok (Stale (code, suites))
      | NO_REGISTRY | INVALID_REGISTRY -> invalid "problem")
-  | VERIFIED, None, Some verified_at, Some coqc, Some ocaml, Some inputs_sha256
-    when not (List.is_empty results) && List.for_all present [verified_at; coqc; ocaml]
+  | VERIFIED, None, Some verified_at, Some prover, Some ocaml, Some inputs_sha256
+    when not (List.is_empty results) && List.for_all present [verified_at; prover; ocaml]
          && String.length inputs_sha256 = 64
          && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) inputs_sha256 ->
     (* A v1 report is published at a whole UTC second. Check its actual
@@ -71,7 +71,7 @@ let decode ~observed_at (input : Wire.rocq_snapshot) =
      | Ok at when at > 0. && Float.is_finite observed_at && at <= observed_at ->
        (match Time_codec.rfc3339_of_unix_checked at with
         | Ok canonical when String.equal verified_at canonical ->
-          Ok (Verified { verified_at; coqc; ocaml; inputs_sha256; results })
+          Ok (Verified { verified_at; prover; ocaml; inputs_sha256; results })
         | Ok _ | Error _ -> invalid "verifiedAt")
      | Ok _ | Error _ -> invalid "verifiedAt")
   | (VERIFIED | UNAVAILABLE | NOT_RUN | STALE), _, _, _, _, _ -> invalid "status"

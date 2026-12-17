@@ -2564,7 +2564,7 @@ readers. Each tab-separated line gives the proof directory, Rocq namespace,
 decision file, extraction basename, destination directory and number of
 curated checks. Composition units may use earlier entries.
 
-A read-only run can emit `masc.rocq.verification.v1` JSON on stdout. Diagnostic
+A read-only run can emit `masc.rocq.verification.v2` JSON on stdout. Diagnostic
 output goes to stderr. Publish only after the command succeeds. For example,
 run these commands from the checkout root.
 

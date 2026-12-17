@@ -39,13 +39,13 @@ let show ~lang ~line observation =
     problem code;
     line `Normal (say ~ko:"현재 목록만 표시합니다." ~en:"Showing the current registry only.");
     List.iter (fun s -> suite s None) suites
-  | R.Verified { verified_at; coqc; ocaml; inputs_sha256; results } ->
+  | R.Verified { verified_at; prover; ocaml; inputs_sha256; results } ->
     let closed = List.fold_left (fun n (_, count) -> n + count) 0 results in
     line `Ok (Printf.sprintf "%s · %d %s · %d %s"
       (say ~ko:"Rocq 검증 입력 일치" ~en:"Rocq inputs match")
       (List.length results) (say ~ko:"묶음" ~en:"suites")
       closed (say ~ko:"검증한 선언" ~en:"closed declarations"));
-    line `Normal (verified_at ^ " · " ^ coqc ^ " · OCaml " ^ ocaml);
+    line `Normal (verified_at ^ " · " ^ prover ^ " · OCaml " ^ ocaml);
     line `Normal ("SHA-256 " ^ inputs_sha256);
     List.iter (fun (s, n) -> suite s (Some n)) results
 ;;

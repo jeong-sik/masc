@@ -24,6 +24,12 @@ type context =
   ; continuation_channel : Keeper_continuation_channel.t option
     (** Originating connector conversation of the current turn;
         lets async tools (masc_fusion) route completion wakes back. *)
+  ; principal : Outside_text_writer.principal option
+    (** Whom the turn works for, fixed when the turn opened
+        ({!Keeper_turn_principal}) and given to the tool bundle the turn
+        builds, so a call the turn resumes after a restart reads it too.
+        [None] on callers without a turn (tests, direct dispatch), whose reads
+        work for [Nobody]: no one was confirmed. *)
   ; gate_context : (unit -> Keeper_gate.causal_context) option
     (** Exact outer-turn evidence forwarded opaquely to the Keeper Gate. *)
   ; turn_ref : Ids.Turn_ref.t option

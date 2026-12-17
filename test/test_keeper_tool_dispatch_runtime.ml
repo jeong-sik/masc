@@ -23,13 +23,13 @@ module KET = Masc.Keeper_tool_dispatch_runtime
 (* Calls that do not name a surface run under the one a Keeper with no
    [tool_deny] and the Docker profile is handed: every model-visible Tool. *)
 let execute_call_on_full_surface ~config =
-  KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+  KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
 ;;
 
 let execute_descriptor_on_full_surface ~config =
-  KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+  KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome ~principal:None
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
 ;;
@@ -689,7 +689,7 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       let handled () =
         let result =
           Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-            ~config ~meta ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
+            ~config ~meta ~principal:Outside_text_laws.Nobody ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
         in
         (match result.disposition with
          | Tool_result.Completed () -> ()
@@ -790,7 +790,7 @@ let test_discord_surface_read_channel_selection_causes () =
       let path = discord_bindings_file ~base_path:config.base_path in
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta
+          ~config ~meta ~principal:Outside_text_laws.Nobody
           ~args:(`Assoc (("surface", `String "discord") :: ("mode", `String "channel") :: fields))
       in
       let check_failure label fields expected_code expected_class =
@@ -834,7 +834,7 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta ~args:(`Assoc (("mode", `String "thread") :: fields))
+          ~config ~meta ~principal:Outside_text_laws.Nobody ~args:(`Assoc (("mode", `String "thread") :: fields))
       in
       let check_refused label fields =
         let result = run fields in
@@ -866,7 +866,7 @@ let test_emoji_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal surface =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta ~principal:Outside_text_laws.Nobody
             ~args:
               (`Assoc [ "mode", `String "emojis"; "surface", `String surface; "query", `Int 1 ])
         in
@@ -4763,7 +4763,7 @@ let test_agent_core_handler_threads_eio_context_to_keeper_dispatch () =
                    ~data:delegated_data
                    ()));
           let handler =
-            Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+            Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
               ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
               ~name:"masc_keeper_delegate"
               ~descriptor:(keeper_delegate_descriptor ())
@@ -4810,7 +4810,7 @@ let test_agent_core_handler_broadcasts_the_keeper_turn_asked_per_call () =
       let meta = make_meta () in
       let keeper_turn_id = ref None in
       let handler =
-        Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+        Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~name:"test_keeper_turn_probe"
           ~input_schema:
@@ -6636,7 +6636,7 @@ let test_frozen_surface_direct_dispatch_rejects_registered_only_tool () =
   let capability_surface = Masc_test_deps.keeper_capability_surface () in
   register_registered_dispatch_probe ();
   let registered_result =
-    KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
       ~capability_surface
       ~config
       ~meta
@@ -6691,7 +6691,7 @@ let test_masc_tools_disabled_rejects_dispatch () =
       Yojson.Safe.Util.(data |> member "error" |> to_string)
   in
   check_disabled "frozen call"
-    (KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    (KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
        ~capability_surface:disabled_surface
        ~config
        ~meta
@@ -6701,7 +6701,7 @@ let test_masc_tools_disabled_rejects_dispatch () =
        ~input:(`Assoc [])
        ());
   check_disabled "frozen descriptor"
-    (KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+    (KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome ~principal:None
        ~capability_surface:disabled_surface
        ~config
        ~meta
@@ -6729,7 +6729,7 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
   with_exec_fixture "frozen-surface-rejection-reason"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
   let call ~capability_surface name =
-    KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
       ~capability_surface
       ~config
       ~meta
@@ -6890,7 +6890,7 @@ let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =
   let capability_surface = Masc_test_deps.keeper_capability_surface () in
   let descriptor = composition_descriptor "keeper_lane_status" in
   let result =
-    KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+    KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome ~principal:None
       ~capability_surface
       ~config
       ~meta
@@ -6903,7 +6903,7 @@ let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =
   check string "included descriptor completes" "success"
     (outcome_label result.disposition);
   let name_result =
-    KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
       ~capability_surface
       ~config
       ~meta
@@ -6931,7 +6931,7 @@ let test_frozen_surface_rejects_same_id_counterfeit_descriptor () =
   check string "counterfeit retains the registered id" canonical.id counterfeit.id;
   check bool "counterfeit is not canonical" false (counterfeit == canonical);
   let result =
-    KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+    KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome ~principal:None
       ~capability_surface
       ~config
       ~meta
@@ -6954,7 +6954,7 @@ let test_frozen_surface_production_bundle_executes_public_read () =
   write_file (Filename.concat playground relative_path) expected_content;
   let capability_surface = Masc_test_deps.keeper_capability_surface () in
   let bundle =
-    Masc.Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface
+    Masc.Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None
       ~config
       ~meta
       ~publication_recovery
@@ -6999,7 +6999,7 @@ let test_frozen_surface_name_dispatch_rejects_non_exposed_alias () =
        Masc.Keeper_tool_descriptor.keeper_model_names descriptor
        |> List.exists (String.equal "Read")));
   let result =
-    KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
       ~capability_surface
       ~config
       ~meta

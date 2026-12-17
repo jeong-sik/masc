@@ -83,7 +83,7 @@ let with_fixture ?(writer=false) ?(enabled=true) ?(excluded=false) test =
      ctx_work=Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"test";
      source_context=None; execution_scope=None;
      turn_sandbox_factory=None;sw=Some sw;clock=Some clock;proc_mgr=None;net=Some net;
-     mcp_session_id=None;continuation_channel=None;gate_context=None;
+     mcp_session_id=None;continuation_channel=None;principal=None;gate_context=None;
      turn_ref=Some (Ids.Turn_ref.make ~trace_id:"selection-tool-fixture" ~absolute_turn:1);
      gate_grant=None;tool_use_id=None;trace_id=None;result_projection=None; capability_surface=Masc_test_deps.keeper_capability_surface ()} in
   let dispatch ?limit () =
@@ -554,7 +554,7 @@ let test_stalled_endpoint_ends_at_the_turn_clock () =
      source_context=None; execution_scope=None;
      turn_sandbox_factory=None;sw=Some sw;
      clock=Some (clock :> float Eio.Time.clock_ty Eio.Resource.t);proc_mgr=None;net=Some net;
-     mcp_session_id=None;continuation_channel=None;gate_context=None;
+     mcp_session_id=None;continuation_channel=None;principal=None;gate_context=None;
      turn_ref=Some (Ids.Turn_ref.make ~trace_id:"selection-stalled-fixture" ~absolute_turn:1);
      gate_grant=None;tool_use_id=None;trace_id=None;result_projection=None; capability_surface=Masc_test_deps.keeper_capability_surface ()} in
   let descriptor=match Dispatch.descriptor_for_internal "keeper_memory_select" with

@@ -233,7 +233,7 @@ let attempt_done
       ~result
       ()
   =
-  KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+  KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
     ~meta
@@ -256,7 +256,7 @@ let claim_via_dispatch
       ~ctx_work
       ~task_id
   =
-  KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+  KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
     ~meta

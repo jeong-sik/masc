@@ -12,6 +12,7 @@ val make_tool_bundle_for_capability_surface
   -> ctx_snapshot:Keeper_types.working_context
   -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?continuation_channel:Keeper_continuation_channel.t
+  -> principal:Outside_text_writer.principal option
   -> ?gate_context:Keeper_gate_causal_context.t
   -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
   -> ?on_gate_deferred:(string -> unit)

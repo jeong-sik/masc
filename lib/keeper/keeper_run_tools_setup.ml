@@ -234,6 +234,7 @@ let prepare_agent_setup
       ~(start_turn_count : int)
       ~(keeper_turn_id : int)
       ~(approval_admission : Keeper_approval_origin.admission)
+      ~(principal : Keeper_turn_principal.principal)
       ~(turn_kind : Turn_record.turn_kind)
       ~(runtime_id : string)
       ~(config_root : string)
@@ -505,6 +506,7 @@ let prepare_agent_setup
       ~ctx_snapshot
       ~capability_surface
       ?continuation_channel
+      ~principal:(Some principal)
       ~gate_context
       ?hitl_resolutions
       ?on_gate_deferred

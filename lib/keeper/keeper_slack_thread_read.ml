@@ -77,11 +77,12 @@ let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
   { page with Rest.messages = List.map fill page.Rest.messages }
 ;;
 
-let message_json { Rest.message; files; reactions } : Yojson.Safe.t =
+let message_json ~writer { Rest.message; files; reactions } : Yojson.Safe.t =
   `Assoc
     ([ "ts", `String message.Rest.ts ]
      @ optional "user_id" message.Rest.user_id
      @ optional "team_id" message.Rest.team_id
+     @ [ "writer", `String (writer message) ]
      @ optional "bot_id" message.Rest.bot_id
      @ optional "subtype" message.Rest.subtype
      @ optional "thread_ts" message.Rest.thread_ts
@@ -96,14 +97,14 @@ let message_json { Rest.message; files; reactions } : Yojson.Safe.t =
      @ list_field "reactions" reaction_json reactions)
 ;;
 
-let result_fields ~channel_id ~thread_ts (page : Rest.conversations_replies_ok)
+let result_fields ~channel_id ~thread_ts ~writer (page : Rest.conversations_replies_ok)
   : (string * Yojson.Safe.t) list
   =
   [ "surface", `String "slack"
   ; "mode", `String "thread"
   ; "channel_id", `String channel_id
   ; "thread_ts", `String (thread_ts_to_string thread_ts)
-  ; "data", `List (List.map message_json page.Rest.messages)
+  ; "data", `List (List.map (message_json ~writer) page.Rest.messages)
   ; "data_count", `Int (List.length page.Rest.messages)
   ; "has_more", `Bool page.Rest.has_more
   ; ( "next_cursor"

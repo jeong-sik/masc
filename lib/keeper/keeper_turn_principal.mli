@@ -1,0 +1,59 @@
+(** Whom a Keeper turn works for: RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §3.2.
+
+    The principal is fixed once, when the turn opens, from who spoke and
+    whose Keeper runs the turn. {!speaker} names the turn in the vocabulary
+    of [proofs/outside_text], and the proved {!Outside_text_laws.principal_of}
+    gives the principal. Text the principal wrote has no standing; every
+    other writer has one ({!Outside_text_writer}). *)
+
+type principal = Outside_text_writer.principal
+
+val slack_route_decision :
+  keeper_name:string ->
+  Keeper_continuation_channel.t option ->
+  Slack_sender_access.decision option
+(** The sender judgment of a Slack route, read from the zone now:
+    {!Slack_sender_access.decide} for the route's sender and place. [None]
+    for a route that is not Slack's. *)
+
+val speaker :
+  walk_owner:Keeper_turn_driver.walk_owner ->
+  input_speaker:Keeper_input_speaker.t ->
+  accounts_off:(unit -> bool) ->
+  channel_person:(unit -> Authz_types.User_id.t option) ->
+  Authz_types.User_id.t Outside_text_laws.speaker
+(** Who spoke, as the laws name it.
+    - A person's Keeper runs only its owner's turns, so a dashboard message,
+      a channel message, an autonomous wake and a resume are the owner's.
+    - On any other Keeper a dashboard message is the console's when the
+      installation runs without accounts ([accounts_off]) and nobody's
+      otherwise: the dashboard route does not yet say which person sent it.
+      A channel message is the person [channel_person] names, or an
+      unverified one. An autonomous wake and a resume are nobody's.
+    - A message from another Keeper carries no principal yet, and an agent
+      session's name is unverified: both are nobody's.
+    [accounts_off] and [channel_person] are asked only for the cases that
+    need them. *)
+
+(** Who opened the turn. *)
+type turn_speaker =
+  | Spoke of Keeper_input_speaker.t  (** The speaker of the turn's own message. *)
+  | Resumes of Keeper_input_speaker.t
+      (** An official-client resume of a turn in the same operation, carrying
+          that turn's speaker. *)
+
+val of_turn :
+  keeper_name:string ->
+  walk_owner:Keeper_turn_driver.walk_owner ->
+  turn_speaker:turn_speaker ->
+  continuation_channel:Keeper_continuation_channel.t option ->
+  principal
+(** {!speaker} with the zone read for what it asks: the installation runs
+    without accounts when the access environment is the test operator's or
+    the zone's mode is [Off] or [Not_bootstrapped]; a channel's person is the
+    one a Slack route's sender judgment admits as [Linked_and_allowed]. A
+    zone that cannot be read gives neither.
+
+    A resume works for the principal of the turn it continues, judged again
+    now ([Resumed]): a link removed in between leaves it [Nobody]. *)

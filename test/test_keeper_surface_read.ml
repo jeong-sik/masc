@@ -454,13 +454,21 @@ let test_thread_ts_refuses_anything_else () =
 let thread_page_body =
   {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"root","thread_ts":"1700000000.000100"},{"ts":"1700000001.000200","bot_id":"B9","subtype":"bot_message","text":"reply","thread_ts":"1700000000.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
 
+(* A writer the test names: the author's user id, or [app] for a bot. *)
+let writer (message : Rest.history_message) =
+  match message.Rest.bot_id, message.Rest.user_id with
+  | Some _, (Some _ | None) -> "app"
+  | None, Some user -> "by-" ^ user
+  | None, None -> "nobody"
+;;
+
 let thread_result_json ~body =
   match
     ( Rest.parse_conversations_replies_response ~status:200 ~body
     , TR.thread_ts_of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
-    `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts page)
+    `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer page)
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
@@ -476,6 +484,9 @@ let test_thread_result_keeps_authors_and_cursor () =
   match to_list (member "data" json) with
   | [ root; reply ] ->
     check string "root user" "U1" (to_string_j (member "user_id" root));
+    check string "each message says what the writer function gave" "by-U1"
+      (to_string_j (member "writer" root));
+    check string "a bot's message too" "app" (to_string_j (member "writer" reply));
     check bool "a human message carries no bot_id" true (member "bot_id" root = `Null);
     check string "reply bot" "B9" (to_string_j (member "bot_id" reply));
     check string "reply subtype" "bot_message" (to_string_j (member "subtype" reply));
@@ -554,7 +565,7 @@ let test_thread_result_fills_writer_workspaces () =
     let filled = TR.with_writer_teams ~team_of page in
     check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
       (List.rev !asked);
-    let json = `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts filled) in
+    let json = `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer filled) in
     let team message =
       match member "team_id" message with
       | `String team -> Some team

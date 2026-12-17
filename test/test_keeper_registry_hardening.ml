@@ -1327,7 +1327,7 @@ let test_tool_dispatch_preserves_exact_meta_after_replacement () =
                   ^ KR.registry_entry_validation_error_to_string health)
              | None -> fail "replacement entry not found");
             let result =
-              KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+              KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
                 ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
                 ~config
                 ~meta:exact_resources.entry.meta

@@ -371,7 +371,7 @@ let with_bundle_tools
          | Error error -> fail (Keeper_tool_load_receipts.error_to_string error)
        in
        let bundle =
-         Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface
+         Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None
            ~config
            ~meta
            ~publication_recovery

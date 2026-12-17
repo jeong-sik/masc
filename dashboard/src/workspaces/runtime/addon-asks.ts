@@ -37,7 +37,8 @@ function decodeQuestion(raw: unknown, context: string): AskQuestionItem {
     header: expectRequiredStringField(question, 'header', context),
     prompt: expectRequiredStringField(question, 'prompt', context),
     mode: decodeMode(expectRequiredStringField(question, 'mode', context), context),
-    // Sent only with a question whose author invited words. A blank hint is none, as the Inbox reads it.
+    // `free_text` comes with every question; its `hint` comes only when the author invited words.
+    // A blank hint is none, as the Inbox reads it.
     freeTextHint: freeText.hint === undefined
       ? null
       : asNonEmptyString(expectNullableStringField(freeText, 'hint', `${context}.free_text`)),

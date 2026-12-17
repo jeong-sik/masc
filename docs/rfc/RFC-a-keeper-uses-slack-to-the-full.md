@@ -87,7 +87,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 웹 검색 | 없음. 앱이 가져온다 | 됨. 도구 검색을 거쳐야 보인다 | W1 |
 | 출처 표시 | `citation` 요소(`web`), `context` 블록 | 안 됨. 링크는 본문 글로만 간다 | W1 |
 | 워크스페이스 검색 | `assistant.search.context` | 안 됨 | W2 |
-| 스레드 하나 읽기 | `conversations.replies` | 됨. 글만 준다. 파일·반응은 없다 | F1 |
+| 스레드 하나 읽기 | `conversations.replies` | 됨. 글·파일 목록·반응을 준다. 파일 내용은 없다 | F1 |
 
 ### 2.3 리치 입력
 

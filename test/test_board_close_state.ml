@@ -582,25 +582,6 @@ let test_board_error_failure_class () =
     ; "already_exists", Board.Already_exists "x", "runtime_failure"
     ]
 
-(* Ruling on issuecomment-5858752752 (wool-nova FAIL 5858744915): the
-   non-positive cap opt-out must not be silent. The pure decider warns for
-   0 and -1 and stays quiet at the default 100, and every warning names
-   MASC_BOARD_COMMENT_COUNT_CAP so an operator can find the variable. *)
-let test_cap_warning_message_decides_the_nonpositive_opt_out () =
-  (match Board.Limits.cap_warning_message ~cap:100 () with
-   | None -> ()
-   | Some msg -> Alcotest.failf "cap 100 must be silent, got warning %S" msg);
-  (match Board.Limits.cap_warning_message ~cap:0 () with
-   | Some msg ->
-     Alcotest.(check bool) "zero-cap warning names the variable" true
-       (Astring.String.is_infix ~affix:"MASC_BOARD_COMMENT_COUNT_CAP" msg)
-   | None -> Alcotest.fail "cap 0 switches the cap off and must warn");
-  match Board.Limits.cap_warning_message ~cap:(-1) () with
-  | Some msg ->
-    Alcotest.(check bool) "negative-cap warning names the variable" true
-      (Astring.String.is_infix ~affix:"MASC_BOARD_COMMENT_COUNT_CAP" msg)
-  | None -> Alcotest.fail "cap -1 switches the cap off and must warn"
-
 (* task-1758/#39356: the storage boundary refuses a close with no reason.
    A blank summary -- empty or whitespace-only -- is a [Validation_error]
    and nothing is written, so the dashboard route (which shares this
@@ -671,9 +652,6 @@ let () =
         ; Alcotest.test_case
             "close rejects a blank summary" `Quick
             (with_eio test_close_rejects_blank_summary)
-        ; Alcotest.test_case
-            "cap warning message for the non-positive opt-out" `Quick
-            test_cap_warning_message_decides_the_nonpositive_opt_out
         ] )
     ; ( "failure_class"
       , [ Alcotest.test_case

@@ -59,7 +59,7 @@ val classify_health :
 val note_exception : ?site:string -> exn -> unit
 (** Record and log only typed [Unix_error (ENOSPC, _, _)]. *)
 
-val snapshot_ttl_sec : unit -> float
+val snapshot_ttl_sec : float
 (** How long one [statvfs(2)] probe is reused. *)
 
 type reading =

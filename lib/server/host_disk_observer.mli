@@ -14,10 +14,9 @@
 val install :
   state:Mcp_server.server_state -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
 (** Start the fiber for the current workspace and for each replacement. A
-    replaced workspace's fiber is cancelled with its scope. A fiber that fails,
-    including on a malformed [MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC], is logged and
-    ends without stopping the server or its other maintenance, as every
-    maintenance fiber does. *)
+    replaced workspace's fiber is cancelled with its scope. A fiber that fails
+    is logged and ends without stopping the server or its other maintenance,
+    as every maintenance fiber does. *)
 
 val watch :
   clock:_ Eio.Time.clock ->

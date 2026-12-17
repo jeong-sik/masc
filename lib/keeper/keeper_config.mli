@@ -1,7 +1,7 @@
-(** Keeper configuration — defaults, environment variable parsing, profiles.
+(** Keeper configuration — defaults, runtime parameters, profiles.
 
-    Central SSOT for keeper runtime constants, environment variable parsing,
-    runtime profiles and parameter registrations.
+    Central SSOT for keeper runtime constants, runtime profiles and parameter
+    registrations.
 
     @since v2.128.0 *)
 
@@ -15,23 +15,12 @@ val default_runtime_id : unit -> string
     provider/model policy is applied here. *)
 val validate_max_context_override_value : int -> (int, string) result
 
-(** {1 Environment Variable Parsing} *)
-
-
-(** Parse a boolean env var with an explicit default.
-    Recognizes 1/true/yes/y/on and 0/false/no/n/off. *)
-val bool_of_env_default : string -> default:bool -> bool
+(** {1 Boolean Parsing} *)
 
 (** Parse a raw string as a boolean.
     Recognizes 1/true/yes/y/on and 0/false/no/n/off (case-insensitive).
     Returns [None] for other values. *)
 val bool_of_string : string -> bool option
-
-(** Parse an integer env var with default and clamping. *)
-val int_of_env_default : string -> default:int -> min_v:int -> max_v:int -> int
-
-(** Parse a float env var with default and clamping. *)
-val float_of_env_default : string -> default:float -> min_v:float -> max_v:float -> float
 
 (** {1 Name Validation} *)
 
@@ -67,7 +56,7 @@ val keeper_hitl_thinking_blocks : unit -> int
 val keeper_hitl_max_concurrent_per_keeper : unit -> int
 
 (** [keeper.hitl.tool_approval_timeout_sec], default 180.0, clamped to
-    [5.0, 3600.0] (env [MASC_KEEPER_TOOL_APPROVAL_TIMEOUT_SEC]). How long a
+    [5.0, 3600.0]. How long a
     held tool call waits for an operator before the gate times it out; a
     later answer still lands through the durable late-approval journal
     (task-1665 D2). The default and the clamp are not measured values -- the
@@ -102,8 +91,6 @@ val keeper_bootstrap_retry_interval_sec : unit -> int
 val keeper_batch_limit : unit -> int
 
 val keeper_unified_temperature : unit -> float
-
-val keeper_status_fast_default : unit -> bool
 
 val keeper_enable_thinking : unit -> bool option
 (** Explicit fleet request override; absent configuration preserves provider defaults. *)

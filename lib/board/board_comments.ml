@@ -40,7 +40,7 @@ let live_comments_unlocked store pid =
    ones. Runs under the store lock; does not mutate anything. *)
 let comment_cap_reached_unlocked store pid =
   let cap = Limits.comment_count_cap in
-  if cap > 0 && List.compare_length_with (live_comments_unlocked store pid) cap >= 0
+  if List.compare_length_with (live_comments_unlocked store pid) cap >= 0
   then Some cap
   else None
 ;;

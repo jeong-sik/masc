@@ -1,4 +1,4 @@
-(** Keeper configuration — defaults, environment variable parsing, profiles. *)
+(** Keeper configuration — defaults, runtime parameters, profiles. *)
 
 include Keeper_config_rp_helpers
 
@@ -22,9 +22,6 @@ let validate_max_context_override_value value =
 
 include Keeper_config_text
 
-
-let keeper_status_fast_default () : bool =
-  bool_of_env_default "MASC_KEEPER_STATUS_FAST_DEFAULT" ~default:false
 
 (* Own-recent-board-posts self-awareness layer. The board-event collector is
    cursor-based and filters out self-authored posts, so without this layer a
@@ -56,8 +53,7 @@ let keeper_status_fast_default () : bool =
    compared against the same durable queue. *)
 let keeper_hitl_thinking_blocks_rp =
   _rp_int ~key:"keeper.hitl.thinking_blocks"
-    ~default:(fun () -> int_of_env_default "MASC_KEEPER_HITL_THINKING_BLOCKS"
-                          ~default:0 ~min_v:0 ~max_v:1000)
+    ~default:(fun () -> 0)
     ~min_v:0 ~max_v:1000
     ~description:"Newest keeper thinking blocks kept in the HITL judgment bundle (0 = drop all)" ()
 let keeper_hitl_thinking_blocks () : int =
@@ -73,9 +69,7 @@ let keeper_hitl_thinking_blocks () : int =
    same row. *)
 let keeper_hitl_observation_stderr_bytes_rp =
   _rp_int ~key:"keeper.hitl.observation_stderr_bytes"
-    ~default:(fun () ->
-      int_of_env_default "MASC_KEEPER_HITL_OBSERVATION_STDERR_BYTES"
-        ~default:4096 ~min_v:0 ~max_v:65536)
+    ~default:(fun () -> 4096)
     ~min_v:0 ~max_v:65536
     ~description:
       "Bytes of a refused observe run's stderr tail kept on the approval row for the judge"
@@ -91,12 +85,7 @@ let keeper_hitl_observation_stderr_bytes () : int =
    without baking deployment policy into the queue algorithm. *)
 let keeper_hitl_max_concurrent_per_keeper_rp =
   _rp_int ~key:"keeper.hitl.max_concurrent_per_keeper"
-    ~default:(fun () ->
-      int_of_env_default
-        "MASC_KEEPER_HITL_MAX_CONCURRENT_PER_KEEPER"
-        ~default:4
-        ~min_v:1
-        ~max_v:16)
+    ~default:(fun () -> 4)
     ~min_v:1
     ~max_v:16
     ~description:"Concurrent Auto Judge workers admitted per Keeper"
@@ -120,9 +109,7 @@ let keeper_hitl_max_concurrent_per_keeper () : int =
    pinning a provider connection for an afternoon. *)
 let keeper_tool_approval_timeout_sec_rp =
   _rp_float ~key:"keeper.hitl.tool_approval_timeout_sec"
-    ~default:(fun () ->
-      float_of_env_default "MASC_KEEPER_TOOL_APPROVAL_TIMEOUT_SEC"
-        ~default:180.0 ~min_v:5.0 ~max_v:3600.0)
+    ~default:(fun () -> 180.0)
     ~min_v:5.0 ~max_v:3600.0
     ~description:
       "How long a held tool call waits for an operator before timing out \
@@ -133,8 +120,7 @@ let keeper_tool_approval_timeout_sec () : float =
 
 let keeper_board_own_recent_max_rp =
   _rp_int ~key:"keeper.board.own_recent.max"
-    ~default:(fun () -> int_of_env_default "MASC_KEEPER_BOARD_OWN_RECENT_MAX"
-                          ~default:5 ~min_v:0 ~max_v:1000)
+    ~default:(fun () -> 5)
     ~min_v:0 ~max_v:1000
     ~description:"Own recent board posts injected into the world observation per turn (0 = disable)" ()
 let keeper_board_own_recent_max () : int =
@@ -170,8 +156,7 @@ let keeper_own_recent_turns_max () : int =
 
 let keeper_bootstrap_proactive_warmup_sec_rp =
   _rp_int ~key:"keeper.proactive.warmup_sec"
-    ~default:(fun () -> int_of_env_default "MASC_KEEPER_BOOTSTRAP_PROACTIVE_WARMUP_SEC"
-                          ~default:60 ~min_v:0 ~max_v:two_days_seconds_int)
+    ~default:(fun () -> 60)
     ~min_v:0 ~max_v:two_days_seconds_int
     ~description:"Bootstrap proactive warmup delay (seconds)" ()
 let keeper_bootstrap_proactive_warmup_sec () : int =
@@ -179,8 +164,7 @@ let keeper_bootstrap_proactive_warmup_sec () : int =
 
 let keeper_bootstrap_stagger_step_sec_rp =
   _rp_int ~key:"keeper.proactive.stagger_step_sec"
-    ~default:(fun () -> int_of_env_default "MASC_KEEPER_BOOTSTRAP_STAGGER_STEP_SEC"
-                          ~default:15 ~min_v:0 ~max_v:120)
+    ~default:(fun () -> 15)
     ~min_v:0 ~max_v:120
     ~description:"Per-keeper bootstrap warmup stagger step (seconds); fleet jitter window scales as (keeper_count - 1) * step, capped by keepalive interval (0 = disable)" ()
 let keeper_bootstrap_stagger_step_sec () : int =
@@ -188,8 +172,7 @@ let keeper_bootstrap_stagger_step_sec () : int =
 
 let keeper_bootstrap_retry_interval_sec_rp =
   _rp_int ~key:"keeper.bootstrap.retry_interval_sec"
-    ~default:(fun () -> int_of_env_default "MASC_KEEPER_BOOTSTRAP_RETRY_INTERVAL_SEC"
-                          ~default:30 ~min_v:5 ~max_v:300)
+    ~default:(fun () -> 30)
     ~min_v:5 ~max_v:300
     ~description:"Delay between autoboot retry rounds (seconds)" ()
 let keeper_bootstrap_retry_interval_sec () : int =

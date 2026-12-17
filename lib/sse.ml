@@ -92,22 +92,13 @@ let max_clients = 200
     Must be > 0 to avoid synchronous rendez-vous semantics
     ([Eio.Stream.create 0] blocks add until a matching take).
 
-    Read from [MASC_SSE_STREAM_CAPACITY] (catalog: clamped 8-1024,
-    default 256).  256 events at 3-10s intervals covers 13-43 minutes of
+    256 events at 3-10s intervals covers 13-43 minutes of
     buffering.  A client that falls this far behind should reconnect.
     Cap exists because broadcast fan-out at 64+ keepers + multiple
     dashboard tabs accumulates faster than slow consumers can drain;
     the default is sized so silent eviction does not coincide with the
-    operator's keeper count.
-
-    The catalog entry in [Env_config_snapshot.sse_entries] documents the
-    same clamp range; keep them in sync. *)
-let stream_capacity =
-  let default = 256 in
-  let lower = 8 and upper = 1024 in
-  let clamp n = max lower (min upper n) in
-  clamp
-    (Env_config_core.get_int ~default "MASC_SSE_STREAM_CAPACITY")
+    operator's keeper count. *)
+let stream_capacity = 256
 
 type delivery_stream = {
   session_id : string;
@@ -252,17 +243,11 @@ let delivery_fanout_mutex = Stdlib.Mutex.create ()
     count behind one [Atomic.t]; all mutations are pure map rewrites committed
     via CAS.
 
-    Read from [MASC_SSE_REPLAY_BUFFER_SIZE] (default 1000, clamped 50..1000).
-    Sized to bound replay work for clients reconnecting with [Last-Event-Id]
+    Holds 1000 events, sized to bound replay work for clients reconnecting with [Last-Event-Id]
     after a network blip; previously fixed at 100, which was too small to
     cover transient disconnects under 64+ keeper broadcast load and forced
     operators to manually refresh the dashboard. *)
-let max_buffer_size =
-  let default = 1000 in
-  let lower = 50 and upper = 1000 in
-  let clamp n = max lower (min upper n) in
-  clamp
-    (Env_config_core.get_int ~default "MASC_SSE_REPLAY_BUFFER_SIZE")
+let max_buffer_size = 1000
 let buffer_ttl_seconds = Env_config.InternalTimers.sse_buffer_ttl_sec
 
 type event_buffer_state = {

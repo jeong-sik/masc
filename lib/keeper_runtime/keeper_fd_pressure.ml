@@ -269,17 +269,13 @@ let detect_system_fd_snapshot_now () =
   | None -> detect_darwin_system_fd_snapshot_now ()
 ;;
 
-let system_fd_probe_ttl_sec () =
-  Env_config_core.get_float ~default:2.0 "MASC_KEEPER_SYSTEM_FD_PROBE_TTL_SEC"
-  |> Float.max 0.25
-  |> Float.min 30.0
-;;
+let system_fd_probe_ttl_sec = 2.0
 
 let system_fd_snapshot ?now () =
   let now = Option.value ~default:(Time_compat.now ()) now in
   let fresh = function
     | Some { sampled_at; snapshot }
-      when now -. sampled_at <= system_fd_probe_ttl_sec () -> Some snapshot
+      when now -. sampled_at <= system_fd_probe_ttl_sec -> Some snapshot
     | Some _ | None -> None
   in
   match fresh (Atomic.get system_fd_cache) with

@@ -5,15 +5,8 @@
 
 (* Delegations to the canonical Env_config_core readers:
    this module used to carry raw getenv + parse + clamp copies of them. *)
-let int_of_env_default name ~default ~min_v ~max_v =
-  Env_config_core.get_int_clamped ~default ~min_v ~max_v name
-
 let float_of_env_default name ~default ~min_v ~max_v =
   Env_config_core.get_float_clamped ~default ~min_v ~max_v name
-
-let operator_snapshot_recent_completed_limit () =
-  int_of_env_default "MASC_OPERATOR_SNAPSHOT_RECENT_COMPLETED_LIMIT"
-    ~default:5 ~min_v:1 ~max_v:50
 
 let safe_member = Safe_ops.safe_member
 

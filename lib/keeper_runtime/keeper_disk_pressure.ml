@@ -145,10 +145,7 @@ let reset_for_tests () =
   Atomic.set last_storage_space_exhaustion_ts None
 ;;
 
-let snapshot_ttl_sec () =
-  Env_config_core.get_float ~default:30.0 "MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC"
-  |> Float.max 1.0
-;;
+let snapshot_ttl_sec = 30.0
 
 let rec nearest_existing_path path =
   if String.equal path ""
@@ -225,7 +222,7 @@ let probe_path ?now path =
   let now = Option.value ~default:(Time_compat.now ()) now in
   match Atomic.get cache with
   | Some cached
-    when String.equal cached.path path && now -. cached.at < snapshot_ttl_sec () ->
+    when String.equal cached.path path && now -. cached.at < snapshot_ttl_sec ->
     cached.result
   | Some _ | None ->
     let result = probe_directory (nearest_existing_path path) in
@@ -310,7 +307,7 @@ let snapshot_json ?now ~masc_root () =
   let reasons = status_reasons_of snapshot health in
   `Assoc
     ([ "masc_root", `String masc_root
-     ; "snapshot_ttl_sec", `Float (snapshot_ttl_sec ())
+     ; "snapshot_ttl_sec", `Float snapshot_ttl_sec
      ; "status", `String (rollup_status_of_health health)
      ; "health_status", `String (health_status_to_string health)
      ; "status_reasons", `List (List.map (fun reason -> `String reason) reasons)

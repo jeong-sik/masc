@@ -1,5 +1,6 @@
 (** Canonical defaults, limits, and field names for [masc_keeper_status]. *)
 
+val fast : bool
 val tail_turns : int
 val tail_messages : int
 val tail_bytes : int

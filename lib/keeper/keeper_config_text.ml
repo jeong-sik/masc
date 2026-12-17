@@ -3,8 +3,8 @@
 
     Extracted from [keeper_config.ml] during godfile decomposition.
     These functions have no back-references to keeper_config itself —
-    they depend only on external modules (Env_config_core, Re, Uchar,
-    Tool_args, Yojson, Log).
+    they depend only on Keeper_id, Safe_identifier and the standard
+    library.
 
     @since God file decomposition *)
 
@@ -15,11 +15,6 @@ let bool_of_string raw =
   if v = "1" || v = "true" || v = "yes" || v = "y" || v = "on" then Some true
   else if v = "0" || v = "false" || v = "no" || v = "n" || v = "off" then Some false
   else None
-
-let bool_of_env_default name ~(default : bool) =
-  match Env_config_core.raw_value_opt name with
-  | None -> default
-  | Some raw -> Option.value (bool_of_string raw) ~default
 
 (* ── Name validation ────────────────────────────────────────── *)
 

@@ -2,6 +2,7 @@
     Shared by runtime parsing and the public tool schema so the advertised
     contract cannot drift from execution. *)
 
+let fast = false
 let tail_turns = 3
 let tail_messages = 5
 let tail_bytes = 60_000

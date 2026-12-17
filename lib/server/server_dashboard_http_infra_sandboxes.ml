@@ -880,7 +880,7 @@ let fleet_observation ?sw ?clock ~now ~base_path () =
 ;;
 
 (* The disk is not part of the probe. It keeps its own statvfs cache
-   (MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC) and announces its changes as
+   ({!Keeper_disk_pressure.snapshot_ttl_sec}) and announces its changes as
    [host_disk], and the observer announces from that same cache, so a reader
    that follows [host_disk] gets the disk it was told about even inside this
    inventory's 15-second cache. *)

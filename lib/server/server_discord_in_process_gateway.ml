@@ -625,10 +625,23 @@ let discord_attention_event_id ~conversation ~message_id =
   Keeper_external_attention.event_id_of_dedupe_key
     (discord_attention_dedupe_key ~conversation ~message_id)
 
+(* What the timeline lists for the message's files: never their address.
+   The gateway reads a size Discord left out as 0, and its file lines show 0
+   as no size, so 0 is an unknown size here too. *)
+let attention_attachments attachments =
+  List.map
+    (fun (attachment : Discord_gateway_state.inbound_attachment) ->
+       Keeper_external_attention.attachment ~name:(Some attachment.ia_filename)
+         ~media_type:attachment.ia_content_type
+         ~bytes:(if attachment.ia_size > 0 then Some attachment.ia_size else None))
+    attachments
+
+(* [content] is what the Keeper reads, with a line per file; [text] is the
+   message before those lines, which the timeline shows beside the files. *)
 let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
       ~(conversation : Keeper_external_attention.conversation_ref)
-      ~message_id ~author_id ~author_name ~display_name ~content ~mentions_bot
-      ~author_is_user_message ~route ~urgency
+      ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+      ~mentions_bot ~author_is_user_message ~route ~urgency
   =
   Option.iter
     (fun name ->
@@ -669,9 +682,10 @@ let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
         ; "discord_channel_id", channel_id
         ]
         @ metadata_opt "discord_guild_id" guild_id
+    ; attachments = Some (attention_attachments attachments)
     }
   in
-  match Keeper_external_attention.record ~base_path:base_dir item with
+  match Keeper_external_attention.record ~activity_text:text ~base_path:base_dir item with
   | `Recorded -> Some event_id
   | `Duplicate item -> Some item.event_id
   | `Error error ->
@@ -809,12 +823,12 @@ let accept_message_create
         |> List.sort_uniq String.compare
       else []
     in
+    let text =
+      render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
+    in
     let content =
       Discord_gateway_state.content_with_attachments_hiding_urls ~hide_urls_for:image_ids
-        ~content:
-          (render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions
-             raw_content)
-        ~attachments
+        ~content:text ~attachments
     in
     let channel_name = resolve_channel_name ~base_dir ~channel_id in
     let parent_channel_id = resolution.parent_channel_id in
@@ -866,8 +880,8 @@ let accept_message_create
        nothing downstream needs the id. *)
     let (_ : string option) =
       record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-        ~message_id ~author_id ~author_name ~display_name ~content ~mentions_bot
-        ~author_is_user_message ~route:"triggered" ~urgency
+        ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+        ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
     in
     let msg : Channel_gate.inbound_message =
       { channel = State.channel
@@ -1005,6 +1019,8 @@ let accept_control_event (ev : Gw.gateway_event) =
    read the same way whatever the row then does with it. *)
 type unmentioned_message =
   { content : string
+  ; text : string
+      (** [content] before the file lines, for the timeline. *)
   ; conversation : Keeper_external_attention.conversation_ref
   ; thread_id : string option
   ; display_name : string option
@@ -1018,13 +1034,10 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
     (* A photo with no caption is a message. Trimming the text alone read it
        as empty and dropped it, so a file posted without words never reached
        the Keeper at all. *)
-    let content =
-      Discord_gateway_state.content_with_attachments
-        ~content:
-          (render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions
-             raw_content)
-        ~attachments
+    let text =
+      render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
     in
+    let content = Discord_gateway_state.content_with_attachments ~content:text ~attachments in
     if String.equal (String.trim content) "" then
       Error Discord_observability.Ambient_dropped_empty
     else if String.length content > Channel_gate.max_content_length () then
@@ -1042,7 +1055,7 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
           ~parent_channel_id:resolution.parent_channel_id
       in
       let display_name = message_author_name ~author_name guild_nickname in
-      Ok { content; conversation; thread_id; display_name }
+      Ok { content; text; conversation; thread_id; display_name }
     end
 
 let external_speaker ~author_id ~display_name =
@@ -1070,11 +1083,11 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
         ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
-    | Ok { content; conversation; thread_id; display_name } ->
+    | Ok { content; text; conversation; thread_id; display_name } ->
       let parent_channel_id = resolution.parent_channel_id in
       let attention_event_id =
         record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-          ~message_id ~author_id ~author_name ~display_name ~content
+          ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
           ~mentions_bot:false ~author_is_user_message ~route:"ambient"
           ~urgency:Keeper_external_attention.Ambient
       in
@@ -1136,12 +1149,12 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
     | Error outcome ->
       Discord_observability.record_ambient outcome;
       None
-    | Ok { content; conversation; thread_id = _; display_name } ->
+    | Ok { content; text; conversation; thread_id = _; display_name } ->
       let record_attention ~content =
         try
           ignore (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
-            ~conversation ~message_id ~author_id ~author_name ~display_name ~content
-            ~mentions_bot:false ~author_is_user_message ~route:"passive"
+            ~conversation ~message_id ~author_id ~author_name ~display_name ~content ~text
+            ~attachments ~mentions_bot:false ~author_is_user_message ~route:"passive"
             ~urgency:Keeper_external_attention.Ambient : string option)
         with
         | Eio.Cancel.Cancelled _ as exn -> raise exn

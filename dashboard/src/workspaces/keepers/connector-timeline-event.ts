@@ -90,7 +90,7 @@ function FileChip({ file }: { file: ChatFile }) {
 
 // What the sender said, or why the row cannot show it. The whole message is in
 // the Keeper's conversation, which the row already opens. An outgoing row's
-// sender is its Keeper; a post also lists the files it sent.
+// sender is its Keeper. A post and an inbound message list their files.
 function MessageLine({ message, sender }: { message: ChatMessage; sender: string | null }) {
   if (message.status !== 'shown') {
     return html`<p className="ct-message" data-empty="true">${message.status === 'missing' ? '원본 기록 없음' : '미리보기 없음'}</p>`
@@ -105,7 +105,7 @@ function MessageLine({ message, sender }: { message: ChatMessage; sender: string
         ${message.text ? html`<bdi>${message.text}${message.truncated && '…'}</bdi>` : files.length === 0 && '본문 없음'}
       </p>`}
     ${files.length > 0 && html`
-      <ul className="ct-files" aria-label=${'보낸 파일 ' + files.length + '개'}>
+      <ul className="ct-files" aria-label=${'첨부 파일 ' + files.length + '개'}>
         ${files.slice(0, shownFiles).map((file, index) => html`<${FileChip} key=${index} file=${file} />`)}
         ${rest > 0 && html`<li className="ct-file" data-more="true">외 ${rest}개</li>`}
       </ul>`}`

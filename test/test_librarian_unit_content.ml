@@ -102,6 +102,7 @@ let external_item ?(conversation_id = "agent:unit") ?external_message preview :
   ; content_ref = None
   ; received_at = 1.5
   ; metadata = []
+  ; attachments = None
   }
 ;;
 

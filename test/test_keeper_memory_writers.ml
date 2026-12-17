@@ -1138,6 +1138,7 @@ let test_recall_and_secondary_reads_follow_writer_binding () =
     ; content_ref = None
     ; received_at = 100.0
     ; metadata = []
+    ; attachments = None
     }
   in
   let start ~sw () =

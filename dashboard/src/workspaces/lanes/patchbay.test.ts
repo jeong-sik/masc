@@ -104,6 +104,8 @@ import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-rel
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
+import { WALK_CARD_TEXT } from './patchbay-walk-card'
+import { WALK_FORM_TEXT } from './patchbay-walk-form'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {
   readKeeperIdentityConnections,
@@ -651,7 +653,7 @@ describe('patchbay-model', () => {
     expect(renderPatchToml(refreshOnly)).toContain('operator_authority = false')
   })
 
-  it('writes back the walks it read, since the editor does not edit them', () => {
+  it('writes back the walks it read', () => {
     const patch: PatchbayPatch = {
       id: 'with-walk',
       name: 'With walk',
@@ -1018,7 +1020,12 @@ describe('PatchbayRack DOM integration', () => {
   const guestCable = (id: string, fromJack: string, toJack: string) =>
     ({ id, fromJack, toJack, wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null })
   // The guide's guest patch: a walk answers the guests of `imp`, and a second walk reviews its answers.
-  const mountGuestPatch = async (over: Partial<PatchbayPatch> = {}) => {
+  // What the server says a walk may hold, to an operator: one tool, the two memory modes, and `imp` to borrow.
+  const guestVocabulary = { tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['imp'] }
+  const mountGuestPatch = async (
+    over: Partial<PatchbayPatch> = {},
+    as: { readonly isAdmin?: boolean; readonly snapshot?: Partial<PatchbaySnapshot>; readonly saved?: Array<{ id: string; toml: string }> } = {},
+  ) => {
     const base = makeFixtureSnapshot()
     const patch: PatchbayPatch = {
       ...base.patches[0]!,
@@ -1041,10 +1048,11 @@ describe('PatchbayRack DOM integration', () => {
       patches: [{ ...patch, toml: renderPatchToml(patch) }],
       // The server offers the guest jack on every Keeper, with or without guests.
       outJacks: [...base.outJacks, ...['imp', 'b-1'].map((name) => ({ jack: `keeper:${name}.out.guest_message`, produced: true }))],
+      ...as.snapshot,
     }
-    const transport = { ...makeMockTransport([]), loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    const transport = { ...makeMockTransport(as.saved ?? []), loadSnapshot: vi.fn(async () => ok(snapshot)) }
     await act(async () => {
-      render(h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
+      render(h(PatchbayRack, { isAdmin: as.isAdmin ?? true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
     })
     return within(container)
   }
@@ -1106,6 +1114,134 @@ describe('PatchbayRack DOM integration', () => {
     expect(rack.getByTestId('patchbay-cable-check-out')).toBeTruthy()
     // The walk it reviews still says who reviews it.
     expect(within(rack.getByTestId('pb-mod-walk:imp-guest')).getByTestId('pb-walk-card-reviewer-imp-guest')).toBeTruthy()
+  })
+
+  it('lets an operator start a walk, write what it declares, plug its guest cables and save the patch', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { saved, snapshot: { walkVocabulary: guestVocabulary, configuredKeeperNames: ['imp', 'b-1'] } },
+    )
+    // A patch with no cable opens in 편집.
+    expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+    const startWalk = async (id: string) => {
+      await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
+      await act(async () => { fireEvent.click(rack.getByTestId('pb-add-walk')) })
+      await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: id } }) })
+      await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    }
+    const plug = async (from: string, to: string) => {
+      await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-${from}`)) })
+      await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-${to}`)) })
+    }
+
+    // A walk is written on the shelf: adding one from another view brings the shelf back with the form.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-view-diagram')) })
+    expect(rack.queryByTestId('patchbay-chassis')).toBeNull()
+    // The form holds an id the patch's cables can name, and says why it starts no walk.
+    await startWalk('Imp Guest')
+    expect(rack.getByTestId('pb-view-shelf').getAttribute('aria-pressed')).toBe('true')
+    expect(rack.getByTestId('pb-walk-create-problem').textContent).toBe(WALK_FORM_TEXT.idNotSlug)
+    expect(rack.queryByTestId('pb-mod-walk:Imp Guest')).toBeNull()
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    expect(rack.queryByTestId('pb-walk-create-form')).toBeNull()
+
+    // The walk's form offers what the server says a walk may hold.
+    const form = within(rack.getByTestId('pb-walk-form-imp-guest'))
+    expect([...form.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-keeper').options].map((o) => o.value)).toEqual(['imp'])
+    await act(async () => { fireEvent.click(form.getByTestId('pb-walk-form-imp-guest-tool-masc_web_search')) })
+    await act(async () => {
+      fireEvent.input(form.getByTestId('pb-walk-form-imp-guest-instructions'), { target: { value: 'Answer briefly.\nName no one.' } })
+    })
+
+    // A second walk of the same id is not started; one of another id becomes the first one's reviewer.
+    await startWalk('imp-guest')
+    expect(rack.getByTestId('pb-walk-create-problem').textContent).toBe(WALK_FORM_TEXT.idTaken)
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest-check' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    await act(async () => {
+      fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-check-memory'), { target: { value: 'digest' } })
+    })
+    expect(rack.getByTestId('pb-walk-card-memory-warning-imp-guest-check')).toBeTruthy()
+    await act(async () => {
+      fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-review'), { target: { value: 'imp-guest-check' } })
+    })
+    // A reviewer takes no cable, so its strip keeps its form and offers no jack.
+    expect(rack.getByTestId('pb-walk-form-imp-guest-check')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-walk:imp-guest-check.in.run')).toBeNull()
+
+    // The Keeper the walk borrows has its guest jacks, though no cable plugs one yet; another Keeper has none.
+    // A jack no cable plugs is folded away with the Keepers' other out jacks.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_reply')).toBeNull()
+    await plug('keeper:imp.out.guest_message', 'walk:imp-guest.in.run')
+    await plug('walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved).toHaveLength(1)
+    const toml = saved[0]!.toml
+    expect(toml).toContain('operator_authority = true')
+    expect(toml).toContain([
+      '[[walks]]',
+      'id = "imp-guest"',
+      'keeper = "imp"',
+      'tools = ["masc_web_search"]',
+      'memory = "none"',
+      'review = "imp-guest-check"',
+      'instructions = "Answer briefly.\\nName no one."',
+    ].join('\n'))
+    expect(toml).toContain(['[[walks]]', 'id = "imp-guest-check"', 'keeper = "imp"', 'tools = []', 'memory = "digest"', 'instructions = ""'].join('\n'))
+    expect(toml).toContain('from = "keeper:imp.out.guest_message"')
+    expect(toml).toContain('to = "walk:imp-guest.in.run"')
+    expect(toml).toContain('from = "walk:imp-guest.out.answered"')
+    expect(toml).toContain('to = "keeper:imp.in.guest_reply"')
+  })
+
+  it('removes a walk with its cables, and the walk it reviewed says the patch no longer declares it', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const rack = await mountGuestPatch({}, { saved, snapshot: { walkVocabulary: guestVocabulary } })
+    await startEditing(container)
+
+    // While an operator edits, the reviewer has a strip of its own to be written in.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-imp-guest-check')) })
+    expect(rack.queryByTestId('pb-mod-walk:imp-guest-check')).toBeNull()
+    expect(rack.getByTestId('pb-walk-form-imp-guest-review-note').textContent).toContain(WALK_CARD_TEXT.reviewerUndeclared)
+    expect(rack.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-review').value).toBe('imp-guest-check')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-imp-guest')) })
+    expect(rack.queryByTestId('pb-zone-walks')).toBeNull()
+    expect(rack.queryByTestId('patchbay-cable-guest-in')).toBeNull()
+    expect(rack.queryByTestId('patchbay-cable-guest-out')).toBeNull()
+
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved[0]!.toml).not.toContain('[[walks]]')
+    expect(saved[0]!.toml).not.toContain('guest_message')
+  })
+
+  it('shows a writer who is not an operator what a walk declares and offers no form', async () => {
+    const rack = await mountGuestPatch({}, { isAdmin: false, snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } })
+    await startEditing(container)
+
+    expect(rack.getByTestId('pb-walk-card-imp-guest')).toBeTruthy()
+    expect(rack.queryByTestId('pb-walk-form-imp-guest')).toBeNull()
+    expect(rack.queryByTestId('pb-walk-remove-imp-guest')).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
+    expect(rack.getByTestId('pb-add-gate')).toBeTruthy()
+    expect(rack.queryByTestId('pb-add-walk')).toBeNull()
+  })
+
+  it('offers a writer who is not an operator no walk to add, in a patch nothing locks', async () => {
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { isAdmin: false, snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } },
+    )
+    expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
+    expect(rack.getByTestId('pb-add-gate')).toBeTruthy()
+    expect(rack.queryByTestId('pb-add-walk')).toBeNull()
   })
 
   it('renders 2-bar header, unified bidirectional plugin card, A2 IN/OUT sockets, honest 4-state flow, dropdown DSL, click-to-patch, and PULSE', async () => {

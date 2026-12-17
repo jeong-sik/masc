@@ -36,7 +36,7 @@
 - v0.83.67 cannot open the Task backlog while it holds a rejection with flaws that Patchbay has not taken yet. After going back to it, no Task can be read or changed. Before going back, let Patchbay take the waiting Task rows, stop the server, and run `masc-deployment-preflight-helper validate-task-backlog <base-path>/.masc/tasks/backlog.json` from v0.83.67; go back only when it passes. v0.83.67 also drops each Task's flaw history (`flaw_rejections`) the next time it writes the backlog, so keep a copy of the file (#60368, #60279, #60289).
 - v0.83.67 cannot read a verification submitted with `check:` evidence, the review of a Task that was rejected with flaws before, or a review that itself rejected with flaws, even the first one and even after it finished. After going back to it, one such review keeps the server from recovering any verdict that was not applied yet, and a Task still waiting on one stays awaiting verification. Before going back, let every waiting verification finish, stop the server, and run `masc-deployment-preflight-helper validate-stores --base-path <base-path>` from v0.83.67. That check does not read verdicts, so it can pass while a rejection with flaws is stored. If it refuses a completion review, or if any Task was ever rejected with flaws on this release, delete these two folders under `<base-path>/.masc/lane-addons/`: `tool-request-owners/0fa909adc6076ea93f1c818743f78efc68aaba23805fccaabb2cea9aa9fd30c4` and `tool-request-bodies/0fa909adc6076ea93f1c818743f78efc68aaba23805fccaabb2cea9aa9fd30c4`. This deletes all stored completion reviews (#60368, #60275, #60279, #60292).
 - v0.83.67 cannot read any Goal criterion review while `<base-path>/.masc/goal_criterion_reviews.json` holds a verdict with flaws. This release does not accept such a verdict for a Goal, but it keeps the answer in that file when a reviewer sends one. Before going back, stop the server and search the file for `"flaws"`. If it is there, move that file and `goal_criterion_reviews.json.last-good` aside together; v0.83.67 refuses to start a new file while the `.last-good` copy is there. The earlier criterion reviews are then gone from v0.83.67 (#60279).
-- v0.83.67 cannot read a Goal completion review whose reviewer named flaws. This release refuses such an answer for a Goal, but keeps it as written in the stored review (#60279).
+- v0.83.67 cannot read a Goal completion review whose reviewer named flaws. This release refuses such an answer for a Goal, but keeps it as written in the stored review. After going back, the completion reviews of that Goal stay deferred; other Goals are not affected, and `validate-stores` does not report it (#60279).
 - v0.83.67 refuses a Patchbay patch with `[[walks]]` that this release saved, because the saved file always has a `memory` key. It also refuses a `review` key, a cable into `walk:<id>.in.run`, a `verdict_stopped` or `out.check_*` jack, and a `check` reference filter. After going back to it, no cable of a refused patch delivers; other patches keep working. Before going back, keep a copy of each such patch, remove those cables and filters, and delete the `memory` and `review` lines from each `[[walks]]` table. Restore the copy when you upgrade again: without its `review` line, a walk sends answers that no one reviewed (#60368, #60259, #60272, #60289, #60297, #60357).
 - v0.83.67 cannot read the end of any group check run this release recorded. After going back to it, the server leaves the folders of interrupted checks on their boxes, and a failure that does not shrink is no longer stopped. After installing v0.83.67 and before starting its server, run its `masc-deployment-preflight-helper cut-run-registries --base-path <base-path> --execute`. The cut worked when the `keeper-check-runs.jsonl` line says `rewritten=true`; the command can still exit with an error about another store. The runs it cuts then read as interrupted, even those that passed, and their Keepers can be told again that they ended (#60368, #60272).
 - The v0.83.67 TRPG table cannot read a campaign opened on this release. Before going back, stop the server and move `trpg-table/log.jsonl` out of the add-on's state directory; the table then starts empty (#60368, #60322).
@@ -129,6 +129,7 @@
 - Keepers get a built-in `slack-keeper` skill that sends tables, charts and summaries to Slack as Block Kit blocks, with Slack's documented limits and how to fix a refused block (#60348).
 - A Patchbay walk can name the walk that reviews its answers with `review = "<walk id>"`. A patch is refused when it is saved, and set aside when the patches folder is read, if the reviewer is not a walk of the same patch, has a reviewer of its own, holds a tool that sends text outside masc, or has a cable. The dashboard patch editor reads and writes the key (GraphQL `PatchbayWalk.review`) (#60357).
 - A Patchbay walk that names a reviewer sends its answer only after the reviewer passes it. The reviewer runs once on its own Keeper with the event and the draft, and records its verdict with the `patch_walk_verdict` tool. One `pass` sends the draft on `out.answered`; one `block` ends the walk on `out.blocked` with the reason; no verdict, more than one, or a review that failed ends it on `out.failed` (`review_no_verdict`, `review_many_verdicts`, `review_error`, `review_runtime_refused`). The draft is not stored: only a passed answer is, and a walk cut by a server stop during its review runs again from the walk (#60358).
+- Tool descriptors can declare a positive `max_concurrency`, and plain and resource-scoped batches honor the smallest declared limit. No shipped tool declares one yet (#60353).
 
 ### Changed
 
@@ -164,6 +165,7 @@
 - Connector timeline chat rows keep the reference to their original message in a new `message_sources` table of the external activity store, which stays at format 3. Inbound rows recorded before this change show no message preview (#60331).
 - A Keeper answering on Slack now hears which Block Kit blocks Slack draws and is told to read the `slack-keeper` skill first, and the skill shows how to draw Jira and GitHub links as cards (#60351).
 - A Keeper reads the files of a Slack message when its turn starts, not inside Slack's 3-second reply window. Images go on as images, and documents and UTF-8 text in a type the attachment store names (such as plain text, Markdown, CSV, JSON, YAML and common source code) as documents, as a dashboard upload does. A message's images share `vision.max_image_bytes` and its documents share one upload limit. A file the turn does not read adds one line saying why, such as a missing download URL or Slack answering with a sign-in page (#60363).
+- Owned-job launch, result readiness and async classification now use Rocq-extracted decisions while preserving Deferred reads and terminal exit-code authority (#60354).
 
 ### Removed
 
@@ -221,6 +223,10 @@
 - masc no longer reads `MASC_INSTALLED_RELEASE_MANIFEST`. Nothing set it, and
   its only use was as a cache key for the dashboard status on `/health`,
   which never read the file it named (#60360).
+- masc no longer reads `MASC_KEEPER_SANDBOX_RELAX_FS`. Setting it to `true`
+  made the root filesystem of Docker Keeper containers writable and `/tmp`
+  executable. The root is now always read-only and `/tmp` always `noexec`,
+  which was already the default (#60374).
 
 ### Fixed
 
@@ -260,6 +266,12 @@
   Each used to spell the lock file name on its own, so renaming one would
   split the lock and let one save write back the other's old lists. The lock
   file location is unchanged (#60372).
+- Non-`StopToolUse` responses no longer retain unmatched tool calls in canonical history or replay; response admission now comes from the registered Rocq decision (#60352).
+- Keeper stream accumulation and live projection now discard ToolUse blocks for terminal non-executable stop reasons while preserving `EndTurn` and `UnmatchedToolCalls` for reconciliation (#60352).
+- The checker box guide creates the SSH key directory on a fresh workspace, and resets a box only by hand, after new submissions are blocked and running checks are ruled out. It no longer guesses from mtime or an arbitrary `flock` whether a run is active, and says that leftover run folders are what the reset removes (#60362).
+- The guide for the reading host says to check `operator_authority` of the existing patch before adding its cable; when it is `false`, a CanAdmin approval and publish or an operator edit is needed (#60362).
+- The `slack-keeper` skill no longer says a Markdown table in `keeper_surface_post` `content` stays as plain characters: Slack draws it as a table, and the skill keeps `data_table` for tables that need sorting, search or paging. A Slack turn is told to read the skill only when the Keeper has it (#60370).
+- The `research_result` Slack template no longer says Slack's `markdown` block leaves tables undrawn: small tables can stay in its body, and tables that need sorting, search or paging go to the `data_table` template (#60378).
 
 ### Performance
 
@@ -272,6 +284,7 @@
 - Add the checker box guide (`docs/guides/check-box.md`): what a box for group checks carries, its private account with `authorized_keys` outside the home, the endpoint and bootstrap, a harness bundle with Playwright and a browser under the shim's 256 MiB request cap, and a reset between runs that expires the account and removes the files, detached processes and SysV IPC objects a run leaves. Measured on an Ubuntu 24.04 aarch64 VM: a page rendered from the bundle, and after the reset the next run saw nothing of the previous one. (#60325)
 - The checker box guide says where an operator fills a template check's `runner` and `harness_sha256`: the group file `<base>/.masc/config/groups/<group id>.toml` or `saveKeeperGroup` with the filled `checks`. The dashboard shows the empty fields but has no form for them, and a check start rereads the group file, so no restart is needed. (#60327)
 - RFC #59499 no longer promises a production run of the concept page workshop or a timing of desk handoffs. A made-up request through the desks serves no feature, and the engine scenarios already walk both templates. (#60349)
+- A new RFC says a question a Keeper asks with `masc_ask` in a Slack conversation is recorded with that conversation as its `continuation`, shows there, with one button per choice when an operator can press it, and is answered by a button press through the same path as a dashboard answer, under the tool-approval presser rule. (#60366)
 
 ### Internal
 

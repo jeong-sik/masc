@@ -1,35 +1,19 @@
 /**
- * A patch's identity on `Lanes -> 패치베이`: its kind, 12-theme cover matching,
- * procedural `poster-<hex>` slugs and cover validation.
+ * A patch's identity on `Lanes -> 패치베이`: the kind and the cover a person chose,
+ * procedural `poster-<hex>` slugs and cover validation. Nothing here reads the
+ * patch's words.
  *
  * Pure TypeScript, zero unsafe `as T` wire casts, 100% plain Korean labels,
  * and strict CSP-safe cover validation matching `lib/patchbay/patchbay_toml.ml`.
  */
 
-import type { PatchbayGroup, PatchbayPatch } from './patchbay-model'
+import type { PatchbayPatch } from './patchbay-model'
 
 export type LaneArchetype = 'goal' | 'pipeline' | 'watch' | 'solo'
 
-export type LaneTopicDomain = 'code' | 'editorial' | 'media' | 'ops' | 'research'
-
-export type BuiltInCoverSlug =
-  | 'it-studio'
-  | 'publishing-house'
-  | 'music-studio'
-  | 'goal-campaign'
-  | 'security-vault'
-  | 'radar-telemetry'
-  | 'data-prism'
-  | 'design-atelier'
-  | 'incident-rescue'
-  | 'knowledge-archive'
-  | 'schedule-chronos'
-  | 'solo-workbench'
-
 /**
- * A lane's kind is a label a person chose: on a card it is the value picked on this device, on a patch the
- * `archetype` its TOML holds. Nothing guesses it, and the signal flow never reads it. One name per value is used
- * on every screen.
+ * A patch's kind is a label a person chose: the `archetype` its TOML holds. Nothing guesses it, and the signal
+ * flow never reads it. One name per value is used on every screen.
  */
 export interface LaneArchetypeMeta {
   readonly id: LaneArchetype
@@ -67,15 +51,8 @@ export const LANE_ARCHETYPE_META: Readonly<Record<LaneArchetype, LaneArchetypeMe
   solo: LANE_ARCHETYPES[3]!,
 }
 
-export const LANE_TOPIC_LABELS: Readonly<Record<LaneTopicDomain, string>> = {
-  code: '개발·배포',
-  editorial: '출판·문서',
-  media: '음악·미디어',
-  ops: '관측·인프라',
-  research: '탐색·분석',
-}
-
-export const BUILT_IN_COVER_SLUGS: readonly BuiltInCoverSlug[] = [
+/** The covers the dashboard ships, in the order the picker shows them. */
+export const BUILT_IN_COVER_SLUGS = [
   'it-studio',
   'publishing-house',
   'music-studio',
@@ -89,6 +66,8 @@ export const BUILT_IN_COVER_SLUGS: readonly BuiltInCoverSlug[] = [
   'schedule-chronos',
   'solo-workbench',
 ] as const
+
+export type BuiltInCoverSlug = (typeof BUILT_IN_COVER_SLUGS)[number]
 
 const BUILT_IN_COVER_SET: ReadonlySet<string> = new Set(BUILT_IN_COVER_SLUGS)
 
@@ -174,76 +153,7 @@ export function hashLaneSeed(seed: string): number {
   return h >>> 0
 }
 
-/* ── 12-Theme Cover Auto-Matching ───────────────────────────────────── */
-
-const COVER_THEME_KEYWORDS: readonly {
-  readonly slug: BuiltInCoverSlug
-  readonly ascii: readonly string[]
-  readonly korean: readonly string[]
-}[] = [
-  {
-    slug: 'security-vault',
-    ascii: ['auth', 'rbac', 'security', 'secret', 'secrets', 'cve', 'audit', 'token', 'oauth', 'vault', 'csrf', 'csp', 'tls', 'acl', 'permission'],
-    korean: ['보안', '인증', '권한', '감사', '시크릿', '토큰', '암호', '취약점'],
-  },
-  {
-    slug: 'incident-rescue',
-    ascii: ['hotfix', 'incident', 'alert', 'crash', 'recover', 'recovery', 'fix', 'bug', 'outage', 'rollback', 'triage', 'blocker', 'emergency', 'rescue'],
-    korean: ['장애', '긴급', '핫픽스', '복구', '오류', '차단', '버그', '수정', '롤백', '대응'],
-  },
-  {
-    slug: 'music-studio',
-    ascii: ['music', 'audio', 'sound', 'stem', 'stems', 'synth', 'mix', 'mixing', 'master', 'mastering', 'track', 'song', 'beat', 'bass', 'bounce', 'remix', 'lufs', 'daw', 'podcast', 'tts'],
-    korean: ['음악', '오디오', '사운드', '스템', '믹싱', '마스터링', '작곡', '신스', '트랙', '프레이즈', '바운스', '리믹스', '녹음', '음성'],
-  },
-  {
-    slug: 'publishing-house',
-    ascii: ['press', 'publish', 'publishing', 'book', 'doc', 'docs', 'write', 'writer', 'writers', 'draft', 'copy', 'proof', 'typeset', 'blog', 'article', 'report', 'changelog', 'guide', 'spec', 'manual', 'folio', 'editorial'],
-    korean: ['출판', '원고', '교열', '교정', '조판', '인쇄', '편집', '집필', '문서', '기사', '가이드', '보고서', '명세', '번역', '표지', '출고', '초안'],
-  },
-  {
-    slug: 'design-atelier',
-    ascii: ['design', 'ui', 'ux', 'css', 'figma', 'layout', 'visual', 'tui', 'theme', 'style', 'typo', 'typography', 'component', 'icon', 'poster', 'canvas', 'atelier'],
-    korean: ['디자인', '화면', '레이아웃', '테마', '스타일', '타이포', '컴포넌트', '시각', '아이콘', '팔레트'],
-  },
-  {
-    slug: 'data-prism',
-    ascii: ['data', 'analytics', 'metric', 'metrics', 'bench', 'benchmark', 'eval', 'sql', 'graphql', 'stats', 'chart', 'query', 'wkbl', 'score', 'dataset', 'prism', 'analyze', 'analysis'],
-    korean: ['데이터', '통계', '분석', '벤치', '지표', '측정', '평가', '차트', '쿼리', '경기', '리서치', '연구'],
-  },
-  {
-    slug: 'knowledge-archive',
-    ascii: ['memory', 'wiki', 'neo4j', 'knowledge', 'kb', 'index', 'search', 'note', 'notes', 'archive', 'retro', 'recall', 'catalog', 'graph'],
-    korean: ['지식', '메모리', '위키', '기억', '색인', '검색', '회고', '노트', '아카이브', '정리'],
-  },
-  {
-    slug: 'schedule-chronos',
-    ascii: ['cron', 'schedule', 'scheduled', 'daily', 'weekly', 'hourly', 'batch', 'timer', 'tick', 'digest', 'morning', 'nightly', 'periodic', 'chronos'],
-    korean: ['정기', '스케줄', '예약', '크론', '배치', '주기', '아침', '일일', '주간', '매일', '매주'],
-  },
-  {
-    slug: 'radar-telemetry',
-    ascii: ['watch', 'patrol', 'radar', 'telemetry', 'health', 'infra', 'sse', 'monitor', 'uptime', 'observer', 'heartbeat', 'log', 'logs', 'poll', 'sync', 'sentry', 'ops', 'stall'],
-    korean: ['관측', '모니터', '순찰', '패트롤', '헬스', '인프라', '상태', '감시', '로그', '점검', '동기화', '정체'],
-  },
-  {
-    slug: 'it-studio',
-    ascii: ['dev', 'code', 'build', 'builder', 'builders', 'ci', 'cd', 'deploy', 'release', 'repo', 'git', 'github', 'pr', 'merge', 'lint', 'test', 'qa', 'api', 'sdk', 'frontend', 'backend', 'sre', 'ocaml', 'dune', 'typescript', 'react', 'relay', 'app', 'ship', 'compile', 'review'],
-    korean: ['개발', '배포', '코드', '리뷰', '빌드', '릴리스', '테스트', '검수', '앱', '구현', '기능', '컴파일', '프로덕트'],
-  },
-  {
-    slug: 'goal-campaign',
-    ascii: ['goal', 'campaign', 'milestone', 'roadmap', 'okr', 'kpi', 'launch', 'epic', 'initiative', 'target', 'quarter', 'sprint'],
-    korean: ['목표', '캠페인', '마일스톤', '로드맵', '달성', '런칭', '분기', '스프린트'],
-  },
-  {
-    slug: 'solo-workbench',
-    ascii: ['solo', 'craft', 'workbench', 'sandbox', 'scratch', 'drafting', 'focus', 'personal'],
-    korean: ['단독', '공방', '집중', '개인', '자율'],
-  },
-]
-
-/** The theme a head falls back to when no keyword matches; a lane nobody gave a kind gets the development studio. */
+/** The composition a generated poster draws for a kind. A patch nobody gave a kind draws the pipeline's. */
 export function defaultCoverThemeForArchetype(archetype: LaneArchetype | null): BuiltInCoverSlug {
   switch (archetype) {
     case 'goal':
@@ -258,220 +168,13 @@ export function defaultCoverThemeForArchetype(archetype: LaneArchetype | null): 
   }
 }
 
-/**
- * Classifies the strongest matching curated cover theme (`1 of 12`) from plain
- * Korean/English text fields, falling back cleanly to the chosen kind's default theme.
- */
-export function detectLaneCoverTheme(
-  archetype: LaneArchetype | null,
-  texts: readonly (string | null | undefined)[],
-): BuiltInCoverSlug {
-  const joined = texts
-    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-    .join(' ')
-    .toLowerCase()
-  if (joined.length > 0) {
-    const tokens = new Set(joined.split(/[^a-z0-9]+/).filter((t) => t.length > 0))
-    let best: BuiltInCoverSlug | null = null
-    let bestScore = 0
-    for (const entry of COVER_THEME_KEYWORDS) {
-      let score = 0
-      for (const kw of entry.korean) {
-        if (joined.includes(kw)) score += 2
-      }
-      for (const kw of entry.ascii) {
-        if (tokens.has(kw)) score += 2
-        else if (kw.length >= 5 && joined.includes(kw)) score += 1
-      }
-      if (score > bestScore) {
-        bestScore = score
-        best = entry.slug
-      }
-    }
-    if (best !== null) return best
-  }
-  return defaultCoverThemeForArchetype(archetype)
-}
-
-/* ── 5-Topic Broad Domain Classifier (retained for accessibility/tags) ─ */
-
-const TOPIC_ORDERED: readonly LaneTopicDomain[] = [
-  'code',
-  'editorial',
-  'media',
-  'ops',
-  'research',
-]
-
-const TOPIC_KEYWORDS: readonly {
-  readonly domain: LaneTopicDomain
-  readonly ascii: readonly string[]
-  readonly korean: readonly string[]
-}[] = [
-  {
-    domain: 'media',
-    ascii: [
-      'music', 'audio', 'sound', 'stem', 'synth', 'mix', 'master', 'mastering',
-      'track', 'song', 'beat', 'bass', 'bounce', 'remix', 'lufs', 'daw',
-      'video', 'image', 'photo', 'voice', 'tts', 'podcast', 'media', 'studio',
-    ],
-    korean: [
-      '음악', '오디오', '사운드', '스템', '믹싱', '마스터링', '작곡', '신스',
-      '트랙', '프레이즈', '바운스', '리믹스', '영상', '미디어', '음성', '녹음',
-    ],
-  },
-  {
-    domain: 'editorial',
-    ascii: [
-      'press', 'publish', 'publishing', 'book', 'doc', 'docs', 'write', 'writer',
-      'writers', 'draft', 'copy', 'edit', 'editor', 'proof', 'layout', 'typeset',
-      'blog', 'article', 'report', 'changelog', 'guide', 'spec', 'manual', 'folio',
-    ],
-    korean: [
-      '출판', '원고', '교열', '교정', '조판', '인쇄', '편집', '집필', '문서',
-      '기사', '가이드', '보고서', '명세', '번역', '표지', '출고', '초안',
-    ],
-  },
-  {
-    domain: 'code',
-    ascii: [
-      'dev', 'code', 'build', 'builder', 'builders', 'ci', 'cd', 'deploy',
-      'release', 'repo', 'git', 'github', 'pr', 'merge', 'lint', 'test', 'qa',
-      'api', 'sdk', 'frontend', 'backend', 'sre', 'bug', 'fix', 'ocaml', 'dune',
-      'typescript', 'react', 'graphql', 'relay', 'app', 'ship', 'compile', 'review',
-    ],
-    korean: [
-      '개발', '배포', '코드', '리뷰', '빌드', '릴리스', '테스트', '검수',
-      '버그', '수정', '앱', '구현', '기능', '프로덕트', '컴파일',
-    ],
-  },
-  {
-    domain: 'ops',
-    ascii: [
-      'watch', 'monitor', 'alert', 'health', 'metric', 'metrics', 'log', 'logs',
-      'infra', 'cron', 'schedule', 'poll', 'sync', 'backup', 'audit', 'security',
-      'patrol', 'sentry', 'uptime', 'observer', 'status', 'heartbeat', 'ops', 'stall',
-    ],
-    korean: [
-      '관측', '모니터', '알림', '점검', '순찰', '예약', '동기화', '백업',
-      '보안', '감사', '인프라', '상태', '헬스', '감시', '정체', '운영',
-    ],
-  },
-  {
-    domain: 'research',
-    ascii: [
-      'research', 'researcher', 'study', 'analyze', 'analysis', 'explore',
-      'experiment', 'bench', 'benchmark', 'eval', 'survey', 'data', 'paper',
-      'knowledge', 'kb', 'score', 'stats', 'wkbl', 'game', 'msx', 'discovery',
-    ],
-    korean: [
-      '탐색', '분석', '연구', '조사', '실험', '벤치', '평가', '데이터',
-      '지식', '통계', '경기', '요약', '발굴', '리서치',
-    ],
-  },
-]
-
-function scoreTopicKeywords(haystackLower: string, tokens: ReadonlySet<string>): LaneTopicDomain | null {
-  let best: LaneTopicDomain | null = null
-  let bestScore = 0
-  for (const entry of TOPIC_KEYWORDS) {
-    let score = 0
-    for (const kw of entry.korean) {
-      if (haystackLower.includes(kw)) score += 2
-    }
-    for (const kw of entry.ascii) {
-      if (tokens.has(kw)) score += 2
-      else if (kw.length >= 5 && haystackLower.includes(kw)) score += 1
-    }
-    if (score > bestScore) {
-      bestScore = score
-      best = entry.domain
-    }
-  }
-  return best
-}
-
-export function detectLaneTopicDomain(seed: string, texts: readonly (string | null | undefined)[]): LaneTopicDomain {
-  const joined = texts
-    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-    .join(' ')
-    .toLowerCase()
-  if (joined.length > 0) {
-    const tokens = new Set(joined.split(/[^a-z0-9]+/).filter((t) => t.length > 0))
-    const matched = scoreTopicKeywords(joined, tokens)
-    if (matched !== null) return matched
-  }
-  return TOPIC_ORDERED[hashLaneSeed(seed) % TOPIC_ORDERED.length]!
-}
-
-function collectPatchTexts(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): readonly string[] {
-  const refGroupIds = collectPatchGroupIds(patch)
-  const refGroups = groups.filter((g) => refGroupIds.has(g.id))
-  return [
-    patch.id,
-    patch.name,
-    patch.description,
-    ...refGroups.map((g) => `${g.id} ${g.name} ${g.description}`),
-    ...patch.cables.slice(0, 12).map((c) => `${c.fromJack} ${c.toJack}`),
-  ]
-}
-
-export function detectPatchTopic(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): LaneTopicDomain {
-  if (patch.cover === 'it-studio' || patch.cover === 'incident-rescue') return 'code'
-  if (patch.cover === 'publishing-house') return 'editorial'
-  if (patch.cover === 'music-studio' || patch.cover === 'design-atelier') return 'media'
-  if (patch.cover === 'security-vault' || patch.cover === 'radar-telemetry' || patch.cover === 'schedule-chronos') return 'ops'
-  if (patch.cover === 'data-prism' || patch.cover === 'knowledge-archive') return 'research'
-  return detectLaneTopicDomain(`${patch.id}::${patch.name}`, collectPatchTexts(patch, groups))
-}
-
-export function detectPatchCoverTheme(
-  patch: PatchbayPatch,
-  groups: readonly PatchbayGroup[],
-  archetype: LaneArchetype | null,
-): BuiltInCoverSlug {
-  if (typeof patch.cover === 'string' && isBuiltInCoverSlug(patch.cover)) {
-    return patch.cover
-  }
-  return detectLaneCoverTheme(archetype, collectPatchTexts(patch, groups))
-}
-
-function collectPatchGroupIds(patch: PatchbayPatch): ReadonlySet<string> {
-  const ids = new Set<string>()
-  const extract = (addr: string) => {
-    if (!addr.startsWith('group:')) return
-    const rest = addr.slice('group:'.length)
-    const dot = rest.indexOf('.')
-    const gid = (dot >= 0 ? rest.slice(0, dot) : rest).trim()
-    if (gid.length > 0) ids.add(gid)
-  }
-  for (const c of patch.cables) {
-    extract(c.fromJack)
-    extract(c.toJack)
-  }
-  return ids
-}
-
 export interface ResolvedPatchIdentity {
   /** The kind the patch TOML holds; null when it holds none. */
   readonly archetype: LaneArchetype | null
+  /** The cover the patch TOML holds; null when it holds none, and the head then draws the patch's own poster. */
   readonly cover: string | null
-  readonly autoTheme: BuiltInCoverSlug
-  readonly topic: LaneTopicDomain
-  readonly hasOverride: boolean
 }
 
-export function resolvePatchIdentity(
-  patch: PatchbayPatch,
-  groups: readonly PatchbayGroup[],
-): ResolvedPatchIdentity {
-  const archetype = parseLaneArchetype(patch.archetype ?? null)
-  const cover = normalizeLaneCover(patch.cover ?? null)
-  return {
-    archetype,
-    cover,
-    autoTheme: detectPatchCoverTheme(patch, groups, archetype),
-    topic: detectPatchTopic(patch, groups),
-    hasOverride: archetype !== null || cover !== null,
-  }
+export function resolvePatchIdentity(patch: PatchbayPatch): ResolvedPatchIdentity {
+  return { archetype: parseLaneArchetype(patch.archetype ?? null), cover: normalizeLaneCover(patch.cover ?? null) }
 }

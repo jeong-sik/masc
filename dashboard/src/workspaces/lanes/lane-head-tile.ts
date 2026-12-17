@@ -1,11 +1,11 @@
 /**
- * Hybrid Representative Head tile (`LaneHeadTile`) & shared `종류 · 대표 헤드 설정`
- * popover (`LaneHeadPopover`) used across both `Lanes -> 목록` and `Lanes -> 패치베이`.
+ * Hybrid Representative Head tile (`LaneHeadTile`) & the `종류 · 대표 헤드 설정`
+ * popover (`LaneHeadPopover`) of `Lanes -> 패치베이`.
  *
  * - All 12 built-in `.webp` covers are Vite static imports (`img-src 'self' data:;`
  *   compliant, zero runtime `fetch()` requests).
- * - Procedural `poster-<hex>` slugs, auto de-duplicated siblings, and image `onError`
- *   fallbacks render the tactile 3-face isometric Bauhaus/Braun poster synthesizer.
+ * - A patch with no cover, a procedural `poster-<hex>` slug and an image that fails to
+ *   load render the tactile 3-face isometric Bauhaus/Braun poster synthesizer.
  * - Zero JSX (React 19 + `htm` tagged templates), zero nested `<button>` elements.
  */
 
@@ -27,63 +27,53 @@ import coverSecurityVault from '../../assets/lanes/cover-security-vault.webp'
 import coverSoloWorkbench from '../../assets/lanes/cover-solo-workbench.webp'
 import { LaneGenerativePoster } from './lane-generative-poster'
 import {
+  BUILT_IN_COVER_SLUGS,
   defaultCoverThemeForArchetype,
   hashLaneSeed,
   isBuiltInCoverSlug,
   isPosterCoverSlug,
-  LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
-  LANE_TOPIC_LABELS,
   nextPosterCoverSlug,
   normalizeLaneCover,
   type BuiltInCoverSlug,
   type LaneArchetype,
-  type LaneTopicDomain,
 } from './lane-identity'
 import './lane-head.css'
 
-export interface BuiltInCoverOption {
-  readonly slug: BuiltInCoverSlug
+interface BuiltInCover {
   readonly label: string
   readonly subtitle: string
   readonly src: string
 }
 
-export const BUILT_IN_LANE_COVERS: readonly BuiltInCoverOption[] = [
-  { slug: 'it-studio', label: '개발·배포', subtitle: '코드·리뷰·릴리스', src: coverItStudio },
-  { slug: 'publishing-house', label: '출판·교열', subtitle: '원고·교정·조판', src: coverPublishingHouse },
-  { slug: 'music-studio', label: '음악 제작', subtitle: '스템·믹싱·마스터', src: coverMusicStudio },
-  { slug: 'goal-campaign', label: '마일스톤', subtitle: '목표 단계·달성', src: coverGoalCampaign },
-  { slug: 'security-vault', label: '보안·감사', subtitle: '인증·권한·시크릿', src: coverSecurityVault },
-  { slug: 'radar-telemetry', label: '인프라·관측', subtitle: '순찰·헬스·로그', src: coverRadarTelemetry },
-  { slug: 'data-prism', label: '데이터·분석', subtitle: '통계·지표·벤치', src: coverDataPrism },
-  { slug: 'design-atelier', label: '디자인·UI', subtitle: '화면·레이아웃·테마', src: coverDesignAtelier },
-  { slug: 'incident-rescue', label: '장애 대응', subtitle: '긴급·핫픽스·복구', src: coverIncidentRescue },
-  { slug: 'knowledge-archive', label: '지식·메모리', subtitle: '위키·색인·회고', src: coverKnowledgeArchive },
-  { slug: 'schedule-chronos', label: '스케줄·배치', subtitle: '정기·예약·크론', src: coverScheduleChronos },
-  { slug: 'solo-workbench', label: '단독 공방', subtitle: '단독 집중 작업', src: coverSoloWorkbench },
-] as const
-
-const COVER_SRC_BY_SLUG: Readonly<Record<BuiltInCoverSlug, string>> = {
-  'it-studio': coverItStudio,
-  'publishing-house': coverPublishingHouse,
-  'music-studio': coverMusicStudio,
-  'goal-campaign': coverGoalCampaign,
-  'security-vault': coverSecurityVault,
-  'radar-telemetry': coverRadarTelemetry,
-  'data-prism': coverDataPrism,
-  'design-atelier': coverDesignAtelier,
-  'incident-rescue': coverIncidentRescue,
-  'knowledge-archive': coverKnowledgeArchive,
-  'schedule-chronos': coverScheduleChronos,
-  'solo-workbench': coverSoloWorkbench,
+/** Each shipped cover's picture and words. A slug with no entry here does not compile. */
+const BUILT_IN_COVERS: Readonly<Record<BuiltInCoverSlug, BuiltInCover>> = {
+  'it-studio': { label: '개발·배포', subtitle: '코드·리뷰·릴리스', src: coverItStudio },
+  'publishing-house': { label: '출판·교열', subtitle: '원고·교정·조판', src: coverPublishingHouse },
+  'music-studio': { label: '음악 제작', subtitle: '스템·믹싱·마스터', src: coverMusicStudio },
+  'goal-campaign': { label: '마일스톤', subtitle: '목표 단계·달성', src: coverGoalCampaign },
+  'security-vault': { label: '보안·감사', subtitle: '인증·권한·시크릿', src: coverSecurityVault },
+  'radar-telemetry': { label: '인프라·관측', subtitle: '순찰·헬스·로그', src: coverRadarTelemetry },
+  'data-prism': { label: '데이터·분석', subtitle: '통계·지표·벤치', src: coverDataPrism },
+  'design-atelier': { label: '디자인·UI', subtitle: '화면·레이아웃·테마', src: coverDesignAtelier },
+  'incident-rescue': { label: '장애 대응', subtitle: '긴급·핫픽스·복구', src: coverIncidentRescue },
+  'knowledge-archive': { label: '지식·메모리', subtitle: '위키·색인·회고', src: coverKnowledgeArchive },
+  'schedule-chronos': { label: '스케줄·배치', subtitle: '정기·예약·크론', src: coverScheduleChronos },
+  'solo-workbench': { label: '단독 공방', subtitle: '단독 집중 작업', src: coverSoloWorkbench },
 }
+
+export interface BuiltInCoverOption extends BuiltInCover {
+  readonly slug: BuiltInCoverSlug
+}
+
+export const BUILT_IN_LANE_COVERS: readonly BuiltInCoverOption[] =
+  BUILT_IN_COVER_SLUGS.map((slug) => ({ slug, ...BUILT_IN_COVERS[slug] }))
 
 export function resolveLaneCoverSrc(cover: string | null | undefined): string | null {
   const normalized = normalizeLaneCover(cover)
   if (normalized === null) return null
   if (isPosterCoverSlug(normalized)) return null
-  if (isBuiltInCoverSlug(normalized)) return COVER_SRC_BY_SLUG[normalized]
+  if (isBuiltInCoverSlug(normalized)) return BUILT_IN_COVERS[normalized].src
   if (normalized.startsWith('/')) return normalized
   return null
 }
@@ -98,20 +88,17 @@ export type LaneHeadSize =
 export interface LaneHeadTileProps {
   /** The kind a person chose; null draws the neutral accent and names no kind. */
   readonly archetype: LaneArchetype | null
-  readonly topic: LaneTopicDomain
+  /** What the poster varies by: the same seed always draws the same poster. */
   readonly seed: string
-  readonly theme?: BuiltInCoverSlug
-  readonly cover?: string | null
+  /** The cover a person chose; null draws the seed's own poster. */
+  readonly cover: string | null
   readonly size: LaneHeadSize
   readonly live?: boolean
-  readonly tone?: 'info' | 'bad' | 'warn' | 'idle'
-  readonly alt?: string
-  readonly className?: string
-  readonly autoMode?: 'pinned' | 'curated' | 'poster'
+  readonly tone?: 'warn' | 'idle'
 }
 
-export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧/런타임 미사용 — 자동 포스터로 유지됩니다'
-export const AI_COVER_UNAVAILABLE_STATUS = 'AI 미연결 · 자동 포스터 사용 중'
+export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧이나 런타임을 쓸 수 없어 커버를 바꾸지 않았습니다'
+export const AI_COVER_UNAVAILABLE_STATUS = '지금은 AI 커버를 만들 수 없습니다'
 
 let sessionAiQuotaExhausted = false
 
@@ -161,35 +148,28 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
     || props.size === 'pb-flagship'
     || props.size === 'thumb'
     || props.size === 'gallery'
-  const archLabel = props.archetype !== null ? LANE_ARCHETYPE_META[props.archetype].label : null
-  const topicLabel = LANE_TOPIC_LABELS[props.topic]
-  const resolvedTheme: BuiltInCoverSlug =
-    props.theme
-    ?? (typeof props.cover === 'string' && isBuiltInCoverSlug(props.cover)
-      ? props.cover
-      : defaultCoverThemeForArchetype(props.archetype))
+  const posterTheme: BuiltInCoverSlug = props.cover !== null && isBuiltInCoverSlug(props.cover)
+    ? props.cover
+    : defaultCoverThemeForArchetype(props.archetype)
   const posterSeed = isPosterCoverSlug(props.cover) ? `${props.cover}::${props.seed}` : props.seed
-  const showDot = Boolean(props.live) || props.tone === 'bad' || props.tone === 'warn'
-  const dotTone = props.tone === 'bad' ? 'bad' : props.tone === 'warn' ? 'warn' : 'live'
+  const warned = props.tone === 'warn'
+  const showDot = Boolean(props.live) || warned
 
   return html`
     <span
-      className=${`lh-tile lh-tile--${props.size}${props.className ? ` ${props.className}` : ''}`}
+      className=${`lh-tile lh-tile--${props.size}`}
       data-archetype=${props.archetype ?? undefined}
-      data-topic=${props.topic}
-      data-theme-slug=${resolvedTheme}
-      data-auto-mode=${props.autoMode ?? (showCover ? 'curated' : 'poster')}
       data-variant=${String(variant)}
       data-has-cover=${showCover ? 'true' : 'false'}
       data-live=${props.live ? 'true' : 'false'}
-      aria-hidden=${props.alt === '' ? 'true' : undefined}
+      aria-hidden="true"
     >
       ${showCover
         ? html`
             <img
               className="lh-cover-img"
               src=${effectiveImgSrc}
-              alt=${props.alt ?? (archLabel !== null ? `${archLabel} · ${topicLabel} 커버` : `${topicLabel} 커버`)}
+              alt=""
               loading="lazy"
               decoding="async"
               onError=${() => setFailedSrc(coverSrc)}
@@ -197,13 +177,13 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
           `
         : html`
             <${LaneGenerativePoster}
-              theme=${resolvedTheme}
+              theme=${posterTheme}
               seed=${posterSeed}
               wide=${isWide}
             />
           `}
       ${showDot && html`
-        <span className="lh-status-dot" data-tone=${dotTone} aria-hidden="true"></span>
+        <span className="lh-status-dot" data-tone=${warned ? 'warn' : 'live'} aria-hidden="true"></span>
       `}
     </span>
   `
@@ -216,13 +196,8 @@ export interface LaneHeadPopoverProps {
   /** The kind chosen so far; null when none is. */
   readonly currentArchetype: LaneArchetype | null
   readonly currentCover: string | null
-  readonly autoTheme?: BuiltInCoverSlug
-  readonly topic: LaneTopicDomain
   readonly seed: string
-  readonly hasOverride: boolean
   readonly disabled?: boolean
-  /** A card keeps its choice in this browser's storage; a patch keeps it in its TOML. */
-  readonly savedOnThisDeviceOnly?: boolean
   readonly isAdmin?: boolean
   readonly aiCoverAvailable?: boolean
   readonly aiQuotaExhausted?: boolean
@@ -231,15 +206,13 @@ export interface LaneHeadPopoverProps {
   readonly onGenerateAiCover?: () => void
   readonly onSelectArchetype: (next: LaneArchetype | null) => void
   readonly onSelectCover: (next: string | null) => void
-  readonly onResetAuto: () => void
+  readonly onReset: () => void
   readonly onClose: () => void
 }
 
 export function LaneHeadPopover(props: LaneHeadPopoverProps) {
   const disabled = Boolean(props.disabled)
-  const activeTheme = props.autoTheme ?? defaultCoverThemeForArchetype(props.currentArchetype)
   const isPosterPinned = isPosterCoverSlug(props.currentCover)
-  const previewPosterSeed = isPosterPinned ? `${props.currentCover}::${props.seed}` : props.seed
   const showAiGenerateBtn =
     Boolean(props.isAdmin)
     && Boolean(props.aiCoverAvailable)
@@ -265,9 +238,6 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
         <p className="lh-pop-note" data-testid=${`${props.testId}-arch-note`}>
           종류는 표시·분류용이에요. 신호 흐름은 바뀌지 않아요.
         </p>
-        ${props.savedOnThisDeviceOnly && html`
-          <p className="lh-pop-note" data-testid=${`${props.testId}-device-note`}>이 기기에만 저장돼요.</p>
-        `}
         <div className="lh-arch-grid">
           <button
             type="button"
@@ -298,7 +268,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
 
       <div className="lh-pop-section">
         <div className="lh-pop-label-row">
-          <span className="lh-pop-label">대표 헤드 (12종 · 자동 다양화)</span>
+          <span className="lh-pop-label">대표 헤드</span>
           ${props.currentCover !== null && !disabled && html`
             <button
               type="button"
@@ -318,21 +288,18 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
             data-testid=${`${props.testId}-cover-svg`}
             aria-pressed=${props.currentCover === null}
             disabled=${disabled}
-            title="키워드에 맞는 테마 커버를 자동 매칭하고, 같은 테마끼리는 고유 포스터로 구분합니다"
+            title="커버를 고르지 않은 패치는 패치마다 다른 포스터를 씁니다"
             onClick=${() => props.onSelectCover(null)}
           >
             <${LaneHeadTile}
               archetype=${props.currentArchetype}
-              topic=${props.topic}
-              theme=${activeTheme}
               seed=${props.seed}
-              cover=${activeTheme}
+              cover=${null}
               size="pb-slim"
-              alt=""
             />
             <span className="lh-mode-copy">
-              <span className="lh-mode-title">자동 생성</span>
-              <span className="lh-mode-sub">테마 매칭 · 중복 방지</span>
+              <span className="lh-mode-title">기본 포스터</span>
+              <span className="lh-mode-sub">패치마다 다른 구도</span>
             </span>
           </button>
 
@@ -347,12 +314,9 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
           >
             <${LaneHeadTile}
               archetype=${props.currentArchetype}
-              topic=${props.topic}
-              theme=${activeTheme}
-              seed=${previewPosterSeed}
-              cover=${null}
+              seed=${props.seed}
+              cover=${isPosterPinned ? props.currentCover : null}
               size="pb-slim"
-              alt=""
             />
             <span className="lh-mode-copy">
               <span className="lh-mode-title">새 포스터 구도</span>
@@ -398,12 +362,9 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
             >
               <${LaneHeadTile}
                 archetype=${props.currentArchetype}
-                topic=${props.topic}
-                theme=${opt.slug}
                 seed=${props.seed}
                 cover=${opt.slug}
                 size="gallery"
-                alt=""
               />
               <span className="lh-cover-name">${opt.label}</span>
             </button>
@@ -416,8 +377,8 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
           type="button"
           className="lh-reset-btn"
           data-testid=${`${props.testId}-reset`}
-          disabled=${disabled || !props.hasOverride}
-          onClick=${props.onResetAuto}
+          disabled=${disabled || (props.currentArchetype === null && props.currentCover === null)}
+          onClick=${props.onReset}
         >
           기본값으로 되돌리기
         </button>

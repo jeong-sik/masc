@@ -4885,7 +4885,7 @@ type Mutation {
   uploadCheckHarness(contentBase64: String!): CheckHarnessUpload!
   cancelCheckRun(runId: String!): CheckRunCancel!
   setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
-  generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
+  generateLaneCover(archetype: PatchbayLaneArchetype, title: String!): GenerateLaneCoverResult!
   changeSharedStorageGrant(action: SharedStorageGrantAction!, expectedRevision: String!, keeperName: String!, keeperRevision: String, storage: String!): SharedStorageGrantOutcome!
   changeSharedStorageAddonGrant(action: SharedStorageGrantAction!, expectedRevision: String!, installationId: String!, storage: String!, workerRevision: String): SharedStorageGrantOutcome!
   registerSharedStoragePreset(name: String, presetId: String!, subfolder: String): SharedStorageRegistrationOutcome!

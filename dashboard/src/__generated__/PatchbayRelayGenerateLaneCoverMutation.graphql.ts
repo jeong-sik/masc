@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f058de99bc5345a7cd1032fec8b20b7d>>
+ * @generated SignedSource<<489e945808cde010710a75477100ae49>>
  * @lightSyntaxTransform
  */
 
@@ -12,7 +12,6 @@ export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%f
 export type PatchbayRelayGenerateLaneCoverMutation$variables = {
   archetype?: PatchbayLaneArchetype | null | undefined;
   title: string;
-  topic?: string | null | undefined;
 };
 export type PatchbayRelayGenerateLaneCoverMutation$data = {
   readonly generateLaneCover: {
@@ -47,11 +46,6 @@ var v0 = [
     "defaultValue": null,
     "kind": "LocalArgument",
     "name": "title"
-  },
-  {
-    "defaultValue": null,
-    "kind": "LocalArgument",
-    "name": "topic"
   }
 ],
 v1 = [
@@ -76,11 +70,6 @@ v2 = [
         "kind": "Variable",
         "name": "title",
         "variableName": "title"
-      },
-      {
-        "kind": "Variable",
-        "name": "topic",
-        "variableName": "topic"
       }
     ],
     "concreteType": null,
@@ -150,16 +139,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "4a700033fed54bd8b7ede6095633d9ef",
+    "cacheID": "de174c4e1615f76f2b5f9d20756dc1e5",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelayGenerateLaneCoverMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelayGenerateLaneCoverMutation(\n  $archetype: PatchbayLaneArchetype\n  $title: String!\n  $topic: String\n) {\n  generateLaneCover(archetype: $archetype, title: $title, topic: $topic) {\n    __typename\n    ... on GenerateLaneCoverSuccess {\n      coverUrl\n      runtimeId\n    }\n    ... on LaneCoverGeneratorUnavailable {\n      reason\n    }\n    ... on LaneCoverValidationFailure {\n      reason\n    }\n  }\n}\n"
+    "text": "mutation PatchbayRelayGenerateLaneCoverMutation(\n  $archetype: PatchbayLaneArchetype\n  $title: String!\n) {\n  generateLaneCover(archetype: $archetype, title: $title) {\n    __typename\n    ... on GenerateLaneCoverSuccess {\n      coverUrl\n      runtimeId\n    }\n    ... on LaneCoverGeneratorUnavailable {\n      reason\n    }\n    ... on LaneCoverValidationFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "de1996fb175e68ce4d50c6249e6d5945";
+(node as any).hash = "32c32df2e7225b3383afadb60994ff23";
 
 export default node;

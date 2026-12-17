@@ -147,7 +147,6 @@ export type SetKeeperGroupOutcome =
 export interface GenerateLaneCoverInput {
   readonly title: string
   readonly archetype: LaneArchetype | null
-  readonly topic: string | null
 }
 
 export type GenerateLaneCoverOutcome =
@@ -655,9 +654,8 @@ const patchbayGenerateLaneCoverMutation = graphql`
   mutation PatchbayRelayGenerateLaneCoverMutation(
     $archetype: PatchbayLaneArchetype
     $title: String!
-    $topic: String
   ) {
-    generateLaneCover(archetype: $archetype, title: $title, topic: $topic) {
+    generateLaneCover(archetype: $archetype, title: $title) {
       __typename
       ... on GenerateLaneCoverSuccess {
         coverUrl
@@ -1380,7 +1378,6 @@ export const defaultPatchbayTransport: PatchbayTransport = {
       {
         archetype: toGraphqlLaneArchetype(input.archetype),
         title: input.title,
-        topic: input.topic,
       },
     )
     if (!res.ok) return res

@@ -131,6 +131,13 @@ it connects and whenever it changes, and the page drops the frames it holds
 of another one. A page that was showing a replay keeps its place if the new
 edition reaches it; otherwise it goes live.
 
+A tab can stay open while the worker is replaced by one of another package.
+The worker writes the page's name into the page it serves, and the stream
+names the page its worker serves now: a tab that shows another page loads
+itself again. The worker reads the page's files once, before it takes the
+port. A worker that cannot read them serves no screen and says why in the
+`trpg/screen` row.
+
 ### Who can read it
 
 The screen answers GET only, and only to this machine. A request whose Host
@@ -145,7 +152,7 @@ machine, the port needs a tunnel of its own; this package opens none.
 | `/` | The page: `screen/index.html` and its modules |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>` | The frames after line `n`, their edition, and how many lines the log holds |
-| `/api/live?after=<n>` | An event stream: `table` names the edition and how many lines it holds, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
+| `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds and the page served, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
 The page is plain JavaScript modules with no build step, and it draws in 2D

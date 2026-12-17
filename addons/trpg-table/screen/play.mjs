@@ -74,7 +74,7 @@ const TURNS = 3
 /**
  * The theme a frame names. The worker that wrote the frame knows every theme
  * in its themes.json, so a name this page does not know came from another
- * package than the page: the tab was open while the worker changed.
+ * package than the page: the worker changed while the page was loading.
  */
 export function themeOf(/** @type {Themes} */ { themes }, /** @type {string} */ name) {
   if (!Object.hasOwn(themes, name)) throw new Error(`this page knows no theme ${name}: reload the page`)

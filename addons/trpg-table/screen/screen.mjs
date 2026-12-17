@@ -8,9 +8,10 @@
 // edition when it connects and whenever the frames change under it; the page
 // drops what it holds when the name changes, and only the stream changes it.
 //
-// The shapes the page reads are those of its own package. The stream names the
-// page that the worker serves too, and a page that is another loads itself
-// again before it reads a frame.
+// The shapes the page reads are those of its own package. The worker writes
+// the page's name into the page, and the stream names the page that the worker
+// serves now: a tab left open on another page loads itself again before it
+// draws a frame of the new worker.
 import {
   CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
   TOLD_TOP, arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek,
@@ -52,6 +53,8 @@ const EMPTY_ALPHA = 0.22
 const READS_PER_FRAME = 2
 const STARS = 140
 const STAR_SEED = 20261216
+/** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
+const PAGE = document.body.dataset.page
 
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
@@ -602,6 +605,12 @@ function follow() {
   // that follow are of that edition; the ones the page holds of another are dropped.
   stream.addEventListener('table', (event) => {
     const named = /** @type {Named} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data))
+    // The worker of another package took over.
+    if (named.page !== PAGE) {
+      stream.close()
+      window.location.reload()
+      return
+    }
     connected = true
     problem = null
     misread = null

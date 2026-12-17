@@ -17,6 +17,8 @@ const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json
  * @type {import('../trpg-table/screen/play.mjs').Layout}
  */
 const LAYOUT = { columns: 78, wide: [], rule: '─', full: '█', empty: '░', limit: 100 }
+/** The name the worker wrote into this page. */
+const PAGE_NAME = 'this page'
 const UNOPENED = 'UNOPENED'
 /** What the worker tells of a die. The tray writes it once the die has landed; a tumbling die has none of it. */
 const LANDED = 'd20 17 +2 = 19'
@@ -83,6 +85,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   const made = []
   /** @type {{ url: string, closed: boolean, emit: (name: string, data: object) => void }[]} */
   const streams = []
+  let reloads = 0
   /** @type {string[][]} */
   const draws = []
   /** @type {string[]} */
@@ -129,14 +132,15 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     document: { getElementById: (/** @type {string} */ id) => elements.get(id) ?? null, documentElement: { lang: '' },
       title: '', visibilityState: seen ? 'visible' : 'hidden',
-      body: { dataset: {}, style: {
+      body: { dataset: { page: PAGE_NAME }, style: {
         setProperty: (/** @type {string} */ name, /** @type {string} */ colour) => { around[name] = colour },
       } },
       addEventListener: (/** @type {string} */ name, /** @type {() => void} */ listener) => {
         if (name === 'visibilitychange') seeing.push(listener)
       } },
     // Reduced motion lands a die at once, unless the test wants to see it tumble.
-    window: { matchMedia: () => ({ matches: !motion }), devicePixelRatio: 1, setTimeout: later, clearTimeout },
+    window: { matchMedia: () => ({ matches: !motion }), devicePixelRatio: 1, setTimeout: later, clearTimeout,
+      location: { reload: () => { reloads += 1 } } },
     // The browser draws a frame of an animation when the test says so.
     requestAnimationFrame: (/** @type {(now: number) => void} */ run) => painting.push(run),
     fetch: (/** @type {string} */ url) => new Promise((resolve, reject) => {
@@ -207,6 +211,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       await settle()
     },
     stream: () => streams[streams.length - 1],
+    reloads: () => reloads,
     /** The tab goes into the background, or comes back to the front. */
     look: async (/** @type {'hidden' | 'visible'} */ state) => {
       globalThis.document.visibilityState = state
@@ -239,6 +244,10 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       page.stream().emit(event, data)
       await settle()
     },
+    /** The stream names [edition], its lines, and the page that its worker serves. */
+    named: async (/** @type {string} */ edition, /** @type {number} */ total, served = PAGE_NAME) => {
+      await page.hear('table', { edition, total, page: served })
+    },
     seek: async (/** @type {number} */ seq) => {
       const scrub = /** @type {Element} */ (elements.get('scrub'))
       scrub.value = String(seq)
@@ -259,7 +268,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
 async function open(/** @type {string} */ name, /** @type {Served} */ worker, motion = false) {
   const page = await load(name, worker, motion)
   await page.answerAll()
-  await page.hear('table', { edition: worker.edition, total: worker.total })
+  await page.named(worker.edition, worker.total)
   return page
 }
 
@@ -271,7 +280,7 @@ test('a read of another edition is not kept, and the stream starts the page over
   // The worker answered that read from its old log, and the log was replaced before the answer came.
   const old = { edition: 'A.0', total: LONG, frames: [frame('A.0', 120)], unopened: [] }
   Object.assign(page.worker, { edition: 'B.0', total: 500 })
-  await page.hear('table', { edition: 'B.0', total: 500 })
+  await page.named('B.0', 500)
   // A replay keeps its place in the new frames, and reads it again.
   assert.equal(page.reads.length, 2)
   await page.answer(1)
@@ -289,6 +298,14 @@ test('a read of another edition is not kept, and the stream starts the page over
   assert.deepEqual(page.reads.map((read) => read.url), ['/api/frames?after=0&limit=100'])
   await page.answer()
   assert.equal(page.canvas(), 'B.0#50')
+})
+
+test('a tab open while another package took the worker over loads itself again', async () => {
+  const page = await open('another-page', { edition: 'A.0', total: 3 })
+  Object.assign(page.worker, { edition: 'B.0', total: 4, theme: 'garden' })
+  await page.named('B.0', 4, 'another page')
+  // The shapes of the other package are not this page's to read: it reads nothing more before it is loaded.
+  assert.deepEqual([page.reloads(), page.stream().closed, page.reads.length, page.canvas()], [1, true, 0, 'A.0#3'])
 })
 
 test('a read that fails leaves the frame on the canvas, and the next move reads again', async () => {
@@ -318,7 +335,7 @@ test('a failed read is said until a read works or the stream names the edition, 
     await page.hear('problem', { problem: 'line 2 of log.jsonl is not JSON' })
     assert.equal(page.status(), 'line 2 of log.jsonl is not JSON')
     // The stream names the edition again: neither is said any more, and the frame is read again.
-    await page.hear('table', { edition: 'A.0', total: LONG })
+    await page.named('A.0', LONG)
     assert.deepEqual([page.status(), page.reads.map((read) => read.url)],
       ['Replay', ['/api/frames?after=100&limit=100']])
     await page.answer()
@@ -329,7 +346,7 @@ test('a failed read of another edition leaves nothing of the old log on the canv
   const page = await open('failed-rebase', { edition: 'A.0', total: 3, theme: 'space' })
   assert.deepEqual([page.canvas(), page.theme()], ['A.0#3', 'space'])
   Object.assign(page.worker, { edition: 'B.0', total: 2, theme: 'classic' })
-  await page.hear('table', { edition: 'B.0', total: 2 })
+  await page.named('B.0', 2)
   await page.fail()
   assert.deepEqual([page.canvas(), page.theme(), page.status()], ['', THEMES.default, 'Failed to fetch'])
   // The next frame of the stream is drawn, and the failure goes.
@@ -341,7 +358,7 @@ test('a frame the stream brings is drawn while a read of it is out', async () =>
   const page = await open('held', { edition: 'A.0', total: 59 })
   // The worker started again on a log one line longer: the stream names it and sends its newest frame.
   Object.assign(page.worker, { edition: 'B.0', total: 60 })
-  await page.hear('table', { edition: 'B.0', total: 60 })
+  await page.named('B.0', 60)
   assert.deepEqual(page.reads.map((read) => read.url), ['/api/frames?after=0&limit=100'])
   await page.hear('frame', frame('B.0', 60))
   assert.equal(page.canvas(), 'B.0#60')
@@ -406,7 +423,7 @@ test('a read answered before the log had the frame is made once more', async () 
   const page = await open('grown', { edition: 'A.0', total: 100 })
   // The stream came back after the log grew, and sent only the newest frame's count.
   Object.assign(page.worker, { total: 150 })
-  await page.hear('table', { edition: 'A.0', total: 150 })
+  await page.named('A.0', 150)
   assert.deepEqual(page.reads.map((read) => read.url), ['/api/frames?after=100&limit=100'])
   await page.answer(0, { edition: 'A.0', total: 100, frames: [], unopened: [] })
   assert.deepEqual(page.reads.map((read) => read.url), ['/api/frames?after=100&limit=100'])
@@ -467,7 +484,7 @@ test('a die cut off mid-roll lands on what the log says', async () => {
 test('a roll of a log the stream dropped does not draw over the frame of the new one', async () => {
   const page = await rolling('stale-roll')
   Object.assign(page.worker, { edition: 'B.0', total: 500, theme: 'space' })
-  await page.hear('table', { edition: 'B.0', total: 500 })
+  await page.named('B.0', 500)
   await page.answer()
   assert.deepEqual([page.canvas(), page.theme()], ['B.0#100', 'space'])
   await page.animate()
@@ -477,7 +494,7 @@ test('a roll of a log the stream dropped does not draw over the frame of the new
 test('a die of a dropped log lands, and goes when the read answers with yet another log', async () => {
   const page = await rolling('dropped-roll')
   Object.assign(page.worker, { edition: 'B.0', total: 500 })
-  await page.hear('table', { edition: 'B.0', total: 500 })
+  await page.named('B.0', 500)
   await page.animate()
   assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#100', true])
   Object.assign(page.worker, { edition: 'C.0', total: 600, theme: 'space' })
@@ -521,7 +538,7 @@ test('a frame under a theme or in an ink the page does not know is said, and the
   assert.deepEqual([page.canvas(), page.status(), page.theme()], ['A.0#7', '', 'space'])
   // Nothing of a dropped log stays on the canvas, whatever the new one is played under.
   Object.assign(page.worker, { edition: 'B.0', total: 2, theme: 'garden' })
-  await page.hear('table', { edition: 'B.0', total: 2 })
+  await page.named('B.0', 2)
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.theme(), page.status()],
     ['', THEMES.default, 'this page knows no theme garden: reload the page'])
@@ -559,13 +576,13 @@ test('the page draws nothing before it has the layout and the themes, and reads 
   assert.deepEqual(page.reads.map((read) => read.url), ['/api/layout'])
   await page.fail()
   assert.deepEqual([page.canvas(), page.status()], ['', 'Failed to fetch'])
-  await page.hear('table', { edition: 'A.0', total: 3 })
+  await page.named('A.0', 3)
   assert.equal(page.canvas(), '')
   await page.answer()
   assert.deepEqual(page.reads.map((read) => read.url), ['/themes.json'])
   await page.refuse(0, 'not from this screen')
   assert.deepEqual([page.canvas(), page.status(), page.drawn()], ['', 'not from this screen', []])
-  await page.hear('table', { edition: 'A.0', total: 3 })
+  await page.named('A.0', 3)
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.status()], ['A.0#3', ''])
   for (const path of ['/api/layout', '/themes.json']) assert.equal(page.made.filter((url) => url === path).length, 2, path)
@@ -576,7 +593,7 @@ test('an empty log whose first read failed shows the unopened table once a read 
   await page.answer()
   await page.fail()
   assert.deepEqual([page.canvas(), page.status()], ['', 'Failed to fetch'])
-  await page.hear('table', { edition: 'A.0', total: 0 })
+  await page.named('A.0', 0)
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.status()], [UNOPENED, 'No campaign is open yet'])
   // The read made again when the first failed served both the page and the stream's naming.
@@ -587,7 +604,7 @@ test('a problem the stream named goes when the stream names the edition again', 
   const page = await open('problem', { edition: 'A.0', total: 3 })
   await page.hear('problem', { problem: 'line 2 of log.jsonl is not JSON' })
   assert.equal(page.status(), 'line 2 of log.jsonl is not JSON')
-  await page.hear('table', { edition: 'A.0', total: 3 })
+  await page.named('A.0', 3)
   assert.deepEqual([page.status(), page.canvas(), page.reads.length], ['', 'A.0#3', 0])
 })
 
@@ -597,7 +614,7 @@ test('a replay playing over a log that is deleted stops, and the page shows the 
   await page.press('play')
   assert.equal(page.canvas(), 'A.0#20')
   Object.assign(page.worker, { edition: 'B.0', total: 0 })
-  await page.hear('table', { edition: 'B.0', total: 0 })
+  await page.named('B.0', 0)
   assert.deepEqual([page.canvas(), page.status(), page.reads.length], [UNOPENED, 'No campaign is open yet', 0])
   assert.equal(globalThis.document.body.dataset.mode, 'live')
 })
@@ -612,7 +629,7 @@ test('a tab no one sees holds no stream, and follows from the frames it holds wh
   await page.look('visible')
   assert.notEqual(page.stream(), before)
   assert.deepEqual([page.stream().url, page.stream().closed], ['/api/live?after=3', false])
-  await page.hear('table', { edition: 'A.0', total: 5 })
+  await page.named('A.0', 5)
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.status()], ['A.0#5', ''])
 })

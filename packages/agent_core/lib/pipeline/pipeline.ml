@@ -384,13 +384,43 @@ let stage_collect
           derives from the response, because history and tool dispatch read
           [response.content] separately: normalizing only one of them would
           leave a tool_result whose tool_use is absent from the transcript.
-          A response that will not enter the tool-execution branch retains no
-          ToolUse or unreadable inventory here. The raw trace above keeps the
-          wire text, so no evidence is lost by narrowing what replay carries. *)
+          The raw trace retains readable wire blocks; the warning records how
+          many readable and unreadable calls a terminal response excludes. *)
+       let executable =
+         Llm_provider.Stop_reason_wire.tool_execution_admitted response.stop_reason
+       in
+       let discarded_tool_call_count =
+         if executable
+         then 0
+         else
+           let open Llm_provider.Types in
+           let readable =
+             List.fold_left
+               (fun count block ->
+                  match block with
+                  | ToolUse _ -> count + 1
+                  | Text _
+                  | Thinking _
+                  | ReasoningDetails _
+                  | RedactedThinking _
+                  | ToolResult _
+                  | ToolReference _
+                  | Image _
+                  | Document _
+                  | Audio _ -> count)
+               0 response.content
+           in
+           readable + List.length response.unreadable_tool_uses
+       in
+       if discarded_tool_call_count > 0
+       then
+         Log.warn _log (fun m ->
+           m
+             "stop_reason=%s dropped %d unexecuted tool call(s) before history and replay"
+             (Llm_provider.Types.stop_reason_to_metric_label response.stop_reason)
+             discarded_tool_call_count);
        let executable_unreadable_tool_uses =
-         if Llm_provider.Stop_reason_wire.tool_execution_admitted response.stop_reason
-         then response.unreadable_tool_uses
-         else []
+         if executable then response.unreadable_tool_uses else []
        in
        let admission =
          Agent_tools.admit_tool_use_names

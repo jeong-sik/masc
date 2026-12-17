@@ -1144,10 +1144,11 @@ let on_event t (evt : Agent_core.Types.sse_event) =
     (match Keeper_stream_phase.on_stop_reason t.stream_phase stop_reason with
      | Keeper_stream_phase.Stop_reason_unchanged -> ()
      | Keeper_stream_phase.Stop_reason_first stop_reason ->
-       (* The canonical producer drops every ToolUse at MaxTokens, including
-          already closed blocks with parseable arguments. Keep the source-map
-          inventory aligned without certifying a cut-off call as executable. *)
-       (if stop_reason = Agent_core.Types.MaxTokens
+       (* EndTurn and UnmatchedToolCalls may still reconcile to StopToolUse.
+          Every other non-executable stop reason is terminal for these blocks,
+          so keep the source-map inventory aligned with response admission. *)
+       (if Agent_core.Llm_provider.Stop_reason_wire.discard_tool_blocks_before_reconciliation
+             stop_reason
         then discard_scope_tools t t.current_stream_scope
         else finalize_open_blocks t);
        t.stream_phase <- Keeper_stream_phase.Stop_reason_seen stop_reason;

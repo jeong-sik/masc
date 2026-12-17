@@ -129,6 +129,22 @@ let response_stop_class_of_stop_reason (reason : Types.stop_reason)
   | Types.Unknown _ -> Tool_dispatch_laws.Unknown_stop
 ;;
 
+let discard_tool_blocks_before_reconciliation reason =
+  match response_stop_class_of_stop_reason reason with
+  | Tool_dispatch_laws.Stop_tool_use
+  | Tool_dispatch_laws.End_turn
+  | Tool_dispatch_laws.Unmatched_tool_calls -> false
+  | Tool_dispatch_laws.Max_tokens
+  | Tool_dispatch_laws.Stop_sequence
+  | Tool_dispatch_laws.Refusal
+  | Tool_dispatch_laws.Content_filter
+  | Tool_dispatch_laws.Repetition_truncation
+  | Tool_dispatch_laws.Pause_turn
+  | Tool_dispatch_laws.Compaction
+  | Tool_dispatch_laws.Context_window_exceeded
+  | Tool_dispatch_laws.Unknown_stop -> true
+;;
+
 let tool_execution_admitted reason =
   Tool_dispatch_laws.tool_execution_admitted (response_stop_class_of_stop_reason reason)
 ;;

@@ -1409,6 +1409,10 @@ let turns_in_flight ~base_path =
     List.filter_map Keeper_owner.turn_in_flight (Atomic.get pool.owner_handles))
 ;;
 
+(* A stop of an Owner without a running turn shorter than this is the
+   ordinary immediate answer and is not logged (#49684). *)
+let slow_idle_stop_sec = 0.5
+
 let begin_stopping_all ~base_path =
   let base_path = pool_key base_path in
   match
@@ -1421,20 +1425,33 @@ let begin_stopping_all ~base_path =
     (* Server shutdown waits here for every Owner whose turn is still running,
        and it cannot be cut by the hook timeout (#49684). Each such stop names
        its Keeper, the turn's lane and age, and how long the stop took. An
-       Owner without a turn answers at once and is not named. *)
+       Owner without a turn normally answers at once; when its drain loop is
+       busy with an earlier command the answer can still be late, so a stop
+       without a turn that takes [slow_idle_stop_sec] or more is named too. *)
+    let keeper_name_of owner =
+      match (Keeper_owner.projection owner).Keeper_owner_reducer.meta with
+      | Some meta -> Some meta.name
+      | None -> None
+    in
     let stop owner =
       match Keeper_owner.turn_in_flight owner with
-      | None -> Keeper_owner.begin_stopping owner
+      | None ->
+        (* NDT-OK: wall time only measures this stop for the operator log. *)
+        let requested_at = Unix.gettimeofday () in
+        let result = Keeper_owner.begin_stopping owner in
+        let stop_s = Unix.gettimeofday () -. requested_at in
+        if stop_s >= slow_idle_stop_sec
+        then
+          Log.Keeper.info ?keeper_name:(keeper_name_of owner)
+            "keeper_owner: shutdown stopped an owner without a running turn stop_s=%.2f outcome=%s"
+            stop_s
+            (match result with Ok () -> "ok" | Error _ -> "error");
+        result
       | Some turn ->
         (* NDT-OK: wall time only measures this stop for the operator log. *)
         let requested_at = Unix.gettimeofday () in
         let result = Keeper_owner.begin_stopping owner in
-        let keeper_name =
-          match (Keeper_owner.projection owner).Keeper_owner_reducer.meta with
-          | Some meta -> Some meta.name
-          | None -> None
-        in
-        Log.Keeper.info ?keeper_name
+        Log.Keeper.info ?keeper_name:(keeper_name_of owner)
           "keeper_owner: shutdown stopped a running turn lane=%s turn_age_s=%.1f stop_s=%.2f outcome=%s"
           (Keeper_owner.turn_lane_to_string turn.Keeper_owner.lane)
           (requested_at -. turn.Keeper_owner.started_at)

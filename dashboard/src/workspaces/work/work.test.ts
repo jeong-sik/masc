@@ -1,6 +1,6 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from '../../lib/html'
-import { fireEvent, render } from '@testing-library/react'
+import { fireEvent } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -60,7 +60,19 @@ import {
   parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
+import { renderInShell as render } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import {
+  gqlTaskHistoryFirstRead,
+  gqlTaskHistoryNextRead,
+  gqlTaskHistoryPage,
+  gqlTaskHistoryProblem,
+  shownTaskHistory,
+  taskGid,
+  taskHistoryCursor,
+  taskHistoryDisclosure,
+  toggleTaskHistory,
+} from '../../test-support/task-history'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
@@ -1549,9 +1561,6 @@ describe('workspaces/work', () => {
           }
           return gqlPlanning()
         }
-        if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-          return jsonResponse({ entries: [], has_more: false, next_cursor: null })
-        }
         return jsonResponse({ error: 'unsupported_route' }, 404)
       }) as typeof fetch
 
@@ -1660,46 +1669,106 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
   })
 
-  it('Tasks tab fetches cursor-paginated history with task_id + positive limit, handles 409 source changed, and aborts stale history fetch on rapid task switch', async () => {
-    const requestedUrls: string[] = []
-    let resolveSlowT1!: (resp: Response) => void
-    const abortedTasks: string[] = []
-
-    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+  it('Tasks tab reads a Task history once it is opened, pages through it, and starts over after the ledger changed', async () => {
+    const step = (n: number) => ({ offset: n * 100, event: { kind: `step-${n}` } })
+    const firstPages = [
+      gqlTaskHistoryPage([step(3), step(2)], { hasNextPage: true }),
+      gqlTaskHistoryPage([step(4), step(3)], { hasNextPage: true }),
+    ]
+    const laterPages = [
+      gqlTaskHistoryPage([step(1)], { hasNextPage: true }),
+      gqlTaskHistoryProblem({ __typename: 'TaskHistorySourceChanged' }),
+    ]
+    const historyReads: { op: string; vars: Record<string, unknown> }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      requestedUrls.push(url)
       if (isTasksGql(url)) {
-        return Promise.resolve(gqlTasks([
-          gqlTask({ id: 'task-99', title: 'Audit history cursor', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
-          gqlTask({ id: 'task-100', title: 'Second task fast', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
-        ]))
+        return gqlTasks([
+          gqlTask({ id: 'task-99', title: 'Task with a history', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
+        ])
       }
-      if (isScheduledAutomationPageRead(url)) {
-        return Promise.resolve(jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) }))
+      const asked = parseGateGraphqlRequest(input, init)
+      if (asked?.op === 'TaskHistorySectionQuery') {
+        historyReads.push(asked)
+        return jsonResponse(gqlTaskHistoryFirstRead('task-99', firstPages.shift()!))
       }
-      if (url.startsWith('/graphql')) {
-        return Promise.resolve(gqlPlanning())
+      if (asked?.op === 'TaskHistorySectionNextPageQuery') {
+        historyReads.push(asked)
+        return jsonResponse(gqlTaskHistoryNextRead('task-99', laterPages.shift()!))
       }
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-        if (url.includes('task_id=task-99') && !url.includes('cursor=')) {
-          init?.signal?.addEventListener('abort', () => abortedTasks.push('task-99'))
-          return new Promise<Response>((resolve) => {
-            resolveSlowT1 = resolve
-          })
-        }
-        if (url.includes('cursor=cur-2')) {
-          return Promise.resolve(jsonResponse({ error: { code: 'task_history_source_changed', message: 'source rotated' } }, 409))
-        }
-        return Promise.resolve(jsonResponse({
-          schema: 'masc.task-history.page/v2',
-          task_id: 'task-100',
-          cursor: null,
-          sources: [{ source: 'backlog', state: 'observed' }],
-          events: [{ source: 'backlog', file: 'tasks.jsonl', offset: 256, event: { kind: 'created_fast' } }],
-          next_cursor: 'cur-2',
-        }))
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    const historyButton = (name: string) => [...taskHistoryDisclosure(container).querySelectorAll<HTMLButtonElement>('button')]
+      .filter((button) => button.textContent?.trim() === name)
+    const loadedCount = () => /\d+/.exec(taskHistoryDisclosure(container).querySelector('summary')!.textContent ?? '')?.[0]
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(4)
+    expect(historyReads).toEqual([])
+    expect(loadedCount()).toBeUndefined()
+
+    toggleTaskHistory(container)
+    await flushUi()
+    expect(historyReads).toEqual([{ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } }])
+    expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2'])
+    expect(loadedCount()).toBe('2')
+
+    historyButton('이전 이력 더 불러오기')[0]!.click()
+    await flushUi()
+    expect(historyReads[1]).toEqual({
+      op: 'TaskHistorySectionNextPageQuery',
+      vars: { count: 20, cursor: taskHistoryCursor(200), id: taskGid('task-99') },
+    })
+    expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
+    expect(loadedCount()).toBe('3')
+
+    // The ledger changed before the third page: the loaded events stay, and
+    // the notice offers to read from the start.
+    historyButton('이전 이력 더 불러오기')[0]!.click()
+    await flushUi()
+    expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
+    expect(historyButton('이전 이력 더 불러오기')).toEqual([])
+    const reread = taskHistoryDisclosure(container).querySelector<HTMLButtonElement>('[role="alert"] button')!
+
+    reread.click()
+    await flushUi()
+    expect(historyReads[3]).toEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } })
+    expect(shownTaskHistory(container)).toEqual(['step-4', 'step-3'])
+    expect(taskHistoryDisclosure(container).querySelector('[role="alert"]')).toBeNull()
+    expect(historyButton('이전 이력 더 불러오기')).toHaveLength(1)
+
+    // Another Task starts closed and unread.
+    ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
+      .find((row) => row.textContent?.includes('Second task'))!.click()
+    await flushUi(4)
+    expect(taskHistoryDisclosure(container).open).toBe(false)
+    expect(shownTaskHistory(container)).toEqual([])
+    expect(historyReads).toHaveLength(4)
+  })
+
+  it('Tasks tab keeps a late history answer out of the Task picked after it', async () => {
+    let answerFirstTask!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-99', title: 'Slow task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
+        ])
       }
-      return Promise.resolve(jsonResponse({}))
+      const asked = parseGateGraphqlRequest(input, init)
+      if (asked?.op === 'TaskHistorySectionQuery') {
+        return asked.vars.taskId === 'task-99'
+          ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
+          : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-100' } }])))
+      }
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
     }) as typeof fetch
 
     render(
@@ -1707,42 +1776,18 @@ describe('workspaces/work', () => {
       { container },
     )
     await flushUi(4)
-
-    // Switch rapidly to task-100 while task-99 history is still pending
-    const task100Btn = [...container.querySelectorAll('button.wk-row-btn')].find((b) =>
-      b.textContent?.includes('Second task fast'),
-    ) as HTMLButtonElement
-    expect(task100Btn).toBeDefined()
-    task100Btn.click()
+    toggleTaskHistory(container)
+    await flushUi(2)
+    ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
+      .find((row) => row.textContent?.includes('Second task'))!.click()
     await flushUi(4)
-
-    expect(abortedTasks).toContain('task-99')
-    expect(container.textContent).toContain('created_fast')
-
-    // Late resolution of task-99 history MUST NOT overwrite task-100
-    resolveSlowT1(jsonResponse({
-      schema: 'masc.task-history.page/v2',
-      task_id: 'task-99',
-      cursor: null,
-      sources: [],
-      events: [{ source: 'backlog', file: 'tasks.jsonl', offset: 128, event: { kind: 'STALE_TASK99_EVENT' } }],
-      next_cursor: null,
-    }))
-    await flushUi(4)
-    expect(container.textContent).toContain('created_fast')
-    expect(container.textContent).not.toContain('STALE_TASK99_EVENT')
-
-    const historyCalls = requestedUrls.filter((u) => u.startsWith('/api/v1/dashboard/tasks/history/page'))
-    expect(historyCalls.some((u) => u.includes('task_id=task-100') && u.includes('limit=20'))).toBe(true)
-
-    // Click load more -> triggers 409 task_history_source_changed banner
-    const loadMoreBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('이전 이력 더 불러오기'),
-    )
-    expect(loadMoreBtn).toBeDefined()
-    loadMoreBtn!.click()
+    toggleTaskHistory(container)
     await flushUi()
-    expect(container.textContent).toContain('409 task_history_source_changed')
+    expect(shownTaskHistory(container)).toEqual(['step-100'])
+
+    answerFirstTask(jsonResponse(gqlTaskHistoryFirstRead('task-99', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-99' } }]))))
+    await flushUi()
+    expect(shownTaskHistory(container)).toEqual(['step-100'])
   })
 
   it('skips observer reads for a rejected Inbox source until an explicit read succeeds', async () => {
@@ -2764,9 +2809,6 @@ describe('workspaces/work', () => {
         })
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-        return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-unlinked-1', events: [], next_cursor: null })
-      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -3887,9 +3929,6 @@ describe('workspaces/work', () => {
         return jsonResponse({ data: gqlScheduledAutomationDetailData(nightlyReq) })
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-        return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
-      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -4069,9 +4108,6 @@ describe('workspaces/work', () => {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-        return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
-      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -4146,9 +4182,6 @@ describe('workspaces/work', () => {
       }
       if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-        return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-2', events: [], next_cursor: null })
-      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -4260,9 +4293,14 @@ describe('workspaces/work', () => {
   // would not reach it either.
   it.each(['done', 'todo', 'claimed', 'in_progress'])('Tasks reads a linked %s task out of the archive and shows it without the backlog controls', async (status) => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const fetchMock = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', {
-      task: { id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goal_id: null },
-    }))
+    const fetchMock = taskLinkFetch(
+      () => taskInspectionResponse('task-old', 'archive', {
+        task: { id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goal_id: null },
+      }),
+      (url) => parseGateGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
+        ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
+        : undefined,
+    )
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
@@ -4291,7 +4329,11 @@ describe('workspaces/work', () => {
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection'))
       .toEqual(['/api/v1/dashboard/tasks/inspection?task_id=task-old'])
     // Its history and verdicts are read by id, like a listed task's.
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/history/page?task_id=task-old')).not.toHaveLength(0)
+    toggleTaskHistory(container)
+    await flushUi()
+    expect(requestedUrls(fetchMock, '/graphql').map((url) => parseGateGraphqlRequest(url)))
+      .toContainEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-old' } })
+    expect(shownTaskHistory(container)).toEqual(['step-1'])
     expect(requestedUrls(fetchMock, '/graphql').some((url) =>
       isTaskVerificationsRead(url) && decodeURIComponent(url).includes('"taskId":"task-old"'),
     )).toBe(true)
@@ -5068,7 +5110,6 @@ describe('workspaces/work', () => {
       if (url.startsWith('/graphql') && url.includes('TaskSourcesPlanningQuery')) {
         return gqlPlanning()
       }
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) return jsonResponse({ events: [], next_cursor: null })
       if (isTaskVerificationsRead(url, init)) {
         return gqlVerificationRequests({
           requests: [

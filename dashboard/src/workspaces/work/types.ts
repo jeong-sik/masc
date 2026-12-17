@@ -1055,22 +1055,6 @@ export function checkTaskGoalLinkable(
   return ok(true)
 }
 
-export interface TaskHistoryEvent {
-  readonly source: string
-  readonly file: string
-  readonly offset: number
-  readonly event: unknown
-}
-
-export interface TaskHistoryPageData {
-  readonly schema: string
-  readonly task_id: string
-  readonly cursor: string | null
-  readonly sources: readonly { readonly source: string; readonly state: 'observed' | 'not-created' }[]
-  readonly events: readonly TaskHistoryEvent[]
-  readonly next_cursor: string | null
-}
-
 // ── 3. Unified HITL Inbox Types ───────────────────────────────────────────
 
 export interface ToolApprovalWait {

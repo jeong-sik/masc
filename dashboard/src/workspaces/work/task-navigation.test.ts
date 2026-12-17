@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -13,6 +13,7 @@ import {
   gqlScheduledAutomationPageData,
   parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
+import { renderInShell as render } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
 import { WorkWorkspace } from './index'
 import { executionKey, loadTaskSources, planningKey } from './task-sources'

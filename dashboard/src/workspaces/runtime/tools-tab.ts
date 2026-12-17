@@ -129,7 +129,7 @@ import {
   preloadToolsTabMcpClients,
   readMcpClientsAfterChange,
 } from './mcp-clients-reads'
-import { followReads } from '../../core/observer-notice'
+import { followReads, noticeNamesFor } from '../../core/observer-notice'
 
 type ToolsSubSection = 'catalog' | 'quality' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
@@ -1086,7 +1086,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       return resourceCache.fetch<GateConnectorsResponse>(
         GATE_CONNECTORS_KEY,
         fetchGateConnectors,
-        { ttlMs: 15_000, reason },
+        { ttlMs: 15_000, topics: noticeNamesFor(['gate_connectors']), reason },
       )
     }
     if (targetSection === 'clients') {

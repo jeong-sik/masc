@@ -7,7 +7,7 @@
  * connector, grouped by Keeper. Nothing is stored for it, and no channel id is asked for.
  *
  * The read is taken when the workspace opens and after the server announces a connector change
- * (`gate_connector_changed`). A refresh that fails for a reason that may pass keeps the marks of the last
+ * (`gate_connector`). A refresh that fails for a reason that may pass keeps the marks of the last
  * read; the roster says the refresh failed and offers to read again.
  */
 
@@ -18,6 +18,7 @@ import type {
   KeeperChannelBindingsQuery$data,
 } from '../../__generated__/KeeperChannelBindingsQuery.graphql'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { noticeNamesFor } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -57,8 +58,11 @@ export const keeperChannelBindingsQuery = graphql`
 
 export const KEEPER_CHANNEL_BINDINGS_KEY = 'keepers:channel-bindings'
 
-/** What the server announces when a connector's bindings, names or state change. */
-export const CONNECTOR_TOPICS = ['gate_connector_changed'] as const
+/**
+ * The names a connector change is filed under: the server's notices that name the connector read, which
+ * `observer.ts` marks stale, and the key a connector write on this page marks stale itself.
+ */
+export const CONNECTOR_TOPICS = noticeNamesFor(['gate_connectors'])
 
 const SIGNED_OUT = 'signed_out'
 

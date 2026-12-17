@@ -41,6 +41,7 @@ export = [
   "radio_agent_requests",
   "radio_agent_resolve",
   "radio_shifts",
+  "radio_listeners",
 ]
 
 [world.skills]
@@ -82,6 +83,9 @@ presentation = '''{"description":"Multi-channel live multimedia broadcast statio
   {"lane_id":"radio/air","path":["listeners"],"label":"Listening tabs","format":"number"},
   {"lane_id":"radio/air","path":["listeners_hidden"],"label":"Hidden tabs","format":"number"},
   {"lane_id":"radio/air","path":["listeners_apple"],"label":"Apple Music connected","format":"number"},
-  {"lane_id":"radio/air","path":["listeners_station"],"label":"Hearing station audio","format":"number"}
+  {"lane_id":"radio/air","path":["listeners_station"],"label":"Hearing station audio","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_last_hour_low"],"label":"Last hour lowest","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_last_hour_high"],"label":"Last hour highest","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_last_hour_average"],"label":"Last hour average","format":"number"}
 ]}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

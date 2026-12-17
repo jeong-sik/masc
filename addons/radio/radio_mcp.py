@@ -97,6 +97,24 @@ def _read_page(envelope, result, args, *, operator, limit):
     return best
 
 
+def _newest_hours(envelope, result, limit, *, operator):
+    """Keep the newest hours of a listener record that fit the escaped MCP frame."""
+    content = result["structuredContent"]
+    page = content["result"] if operator else content
+    rows = page["hours"]
+    low, high = 1, len(rows) - 1
+    best = result  # Preserve the frame error if not even the newest hour fits.
+    while low <= high:
+        kept = (low + high) // 2
+        part = {**page, "hours": rows[len(rows) - kept:], "older_hours_omitted": len(rows) - kept}
+        candidate = {**result, **tool_result({**content, "result": part} if operator else part)}
+        if len(frame_bytes({**envelope, "result": candidate})) <= limit:
+            best, low = candidate, kept + 1
+        else:
+            high = kept - 1
+    return best
+
+
 async def response(worker, raw, name, version, *, limit=None):
     request_id = None
     try:
@@ -137,6 +155,13 @@ async def response(worker, raw, name, version, *, limit=None):
                     # Keep the original read intact if the optional link alone
                     # would push a newsroom page over the negotiated frame limit.
                     result = {**result, **tool_result({k: v for k, v in page.items() if k != "my_reserve_request"})}
+                elif (limit is not None and tool in ("lane_call", "lane_operator") and isinstance(args, dict)
+                      and args.get("tool") == "radio_listeners" and result.get("isError") is False
+                      and (tool == "lane_call" or result["structuredContent"]["status"] == "confirmed")
+                      and len(frame_bytes({**envelope, "result": result})) > limit):
+                    # Many channels over many hours can outgrow the frame. The
+                    # newest hours stay; one channel or fewer hours reads the rest.
+                    result = _newest_hours(envelope, result, limit, operator=tool == "lane_operator")
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
         return {**envelope, "result": result}

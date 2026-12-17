@@ -88,12 +88,20 @@ participating Keepers through Patchbay cables.
   or goes silent. One address may send twice that many reports a minute, since
   every tab can share one address behind a proxy. The station stores only hourly
   totals: `listener_hours` sums listening seconds by channel, hour, hidden, Apple
-  Music and source, splitting a stretch at the hour, and `listener_peaks` keeps
-  the most tabs heard at once on each channel in each hour. No key, address or
-  name is stored. The `radio/air` observation adds `listeners`,
-  `listeners_hidden`, `listeners_apple` and `listeners_station` for the operator
-  dashboard. Listener pages never show them. Without the keys, receivers send
-  nothing, `/listening` answers 404 and these readings are absent.
+  Music and source, splitting a stretch at the hour. Once a report period the
+  station also samples the tabs listening on each enabled channel and in all;
+  `listener_channel_samples` and `listener_station_samples` keep each hour's
+  sample count, lowest, highest and total, so an hour nobody listened reads 0.
+  Sampling starts three periods after the worker starts or counting turns on, so
+  that every listening tab has reported first. An hour with no sample, because
+  the worker or counting was off, has no row. No key, address or name is
+  stored. The `radio/air` observation adds `listeners`, `listeners_hidden`,
+  `listeners_apple` and `listeners_station`, and for the last full hour
+  `listeners_last_hour_low`, `listeners_last_hour_high` and
+  `listeners_last_hour_average`. A Keeper reads up to 168 hours, per channel and
+  in all, with `radio_listeners`. Listener pages never show any of them. Without
+  the keys, receivers send nothing, `/listening` answers 404, these readings are
+  absent and `radio_listeners` is refused.
 
   When you confirm an upload cannot play in the embedded player, list its
   exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.

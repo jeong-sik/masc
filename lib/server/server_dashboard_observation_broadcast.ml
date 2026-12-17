@@ -25,17 +25,33 @@ let observations = function
       keeper name [`Keeper_memory_health]
   | Keeper { keeper = name; change = Async_requests } ->
       keeper name [`Async_requests]
+  | Keeper { keeper = name; change = Asks } -> keeper name [`Keeper_composite; `Keeper_asks]
+  | Keeper { keeper = name; change = Tool_approval_waits } ->
+      keeper name [`Keeper_composite; `Tool_approval_waits]
+  | Keeper { keeper = name; change = Tool_approval_mode } ->
+      keeper name [`Keeper_composite; `Tool_approval_mode]
   | Keeper { keeper = name; change =
-      Asks | Tool_approval_waits | Tool_approval_mode
-      | Event_queue | Waiting_inventory _ } ->
+      Event_queue
+      | Waiting_inventory Keeper_waiting_inventory_broadcast.(Event_queue | Chat_operation) } ->
+      keeper name [`Keeper_composite; `Keeper_queue]
+  (* The Gate queue lists every Keeper's waiting approvals in one read. *)
+  | Keeper { keeper = name; change =
+      Waiting_inventory Keeper_waiting_inventory_broadcast.(Approval_count | Approval_detail) } ->
       keeper name [`Keeper_composite]
-      @ workspace [`Gate]
+      @ workspace [`Gate_queue]
   | Keeper { change = Chat; _ } -> []
   | Every_keeper_row -> workspace [`Keeper_composite; `Ide_presence]
-  | Gate _ -> workspace [`Gate; `Gate_tool_events]
-  | Connector _ -> workspace [`Gate]
+  | Gate Approvals -> workspace [`Gate_queue; `Gate_tool_events]
+  | Gate Rules -> workspace [`Gate_policy; `Gate_tool_events]
+  (* A lane's mode decides which queued rows wait for a person
+     (Keeper_gate_person.waits_for_person), so the queue read changes too. *)
+  | Gate (Mode | External_mode) -> workspace [`Gate_policy; `Gate_queue; `Gate_tool_events]
+  | Gate (Installation_asks _) -> workspace [`Installation_asks; `Gate_tool_events]
+  | Connector _ -> workspace [`Gate_connector]
   | Store Schedule -> workspace [`Scheduled_automation]
-  | Store Pending_confirms -> workspace [`Gate]
+  (* No read that follows a notice selects the operator's pending
+     confirmations. *)
+  | Store Pending_confirms -> []
   | Store Runtime_config -> workspace [`Runtime_resolved; `Skills; `Tools]
   | Store Skill_catalog -> workspace [`Skills; `Skill_usage; `Tools; `Tool_metrics]
   | Store (Tools | Lane_addon_exports) -> workspace [`Tools; `Tool_metrics]
@@ -57,7 +73,7 @@ let observations = function
       @ workspace [`Tool_metrics; `Gate_tool_events; `Ide_events; `Activity; `Telemetry]
   | Keeper_approval_audit { keeper = name; event = _ } ->
       keeper name [`Keeper_composite]
-      @ workspace [`Gate; `Gate_tool_events; `Telemetry]
+      @ workspace [`Gate_queue; `Gate_tool_events; `Telemetry]
   | Dataset (Keeper_metrics { keeper = name }) ->
       keeper name [`Keeper_turns]
       @ workspace [`Model_metrics; `Telemetry]

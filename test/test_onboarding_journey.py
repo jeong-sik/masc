@@ -1146,10 +1146,9 @@ class Journey(StepByStep):
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
     def test_native_auth_invite_reads_the_base_url_of_runtime_toml(self):
         # masc auth invite builds its link on the address a server on the base
-        # path reads: with no MASC_HTTP_BASE_URL in the shell, the one in
-        # [transport] http_base_url of the workspace's runtime.toml. A value
-        # the server would refuse refuses the command before anything is
-        # written.
+        # path reads: [transport] http_base_url of the workspace's runtime.toml.
+        # A value the server would refuse refuses the command before anything
+        # is written.
         with tempfile.TemporaryDirectory() as home:
             home = str(Path(home).resolve())
             base = Path(home, 'accounts')
@@ -1164,17 +1163,21 @@ class Journey(StepByStep):
                 return subprocess.run([BINARY, *arguments, '--base-path', str(base)], env=dict(environment, **extra),
                                       capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
 
-            # What bootstrap prints is not shown: it names the first invitation.
-            bootstrapped = masc('auth', 'bootstrap', '--external-store', home + '/external/external.jsonl',
-                                MASC_HTTP_BASE_URL='http://127.0.0.1:8946')
-            self.assertEqual(bootstrapped.returncode, 0, 'masc auth bootstrap did not activate the workspace')
             declared = base / '.masc/config/runtime.toml'
-            shipped = declared.read_text()
+            declared.parent.mkdir(parents=True)
+            shipped = (ROOT / 'config/runtime.toml').read_text()
             self.assertEqual(shipped.count('\n[transport]\n'), 1)
 
             def declare(value):
                 declared.write_text(shipped.replace(
                     '\n[transport]\n', '\n[transport]\nhttp_base_url = "' + value + '"\n'))
+
+            # Bootstrap reads the address before it writes anything, so the
+            # file names it first. What bootstrap prints is not shown: it names
+            # the first invitation.
+            declare('http://127.0.0.1:8946')
+            bootstrapped = masc('auth', 'bootstrap', '--external-store', home + '/external/external.jsonl')
+            self.assertEqual(bootstrapped.returncode, 0, 'masc auth bootstrap did not activate the workspace')
 
             declare('https://masc-accounts.example.test')
             invited = masc('auth', 'invite')
@@ -1214,20 +1217,25 @@ class Journey(StepByStep):
                 return subprocess.run([BINARY, *arguments, '--base-path', str(base)], env=dict(environment, **extra),
                                       capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
 
-            # What bootstrap prints is not shown: it names the first invitation.
-            bootstrapped = masc('auth', 'bootstrap', '--external-store', home + '/external/external.jsonl',
-                                MASC_HTTP_BASE_URL='http://127.0.0.1:' + port)
-            self.assertEqual(bootstrapped.returncode, 0, 'masc auth bootstrap did not activate the workspace')
-            # What people may connect is where the server reads it:
-            # the runtime.toml of this build, readable by its owner only.
+            # Bootstrap reads the address before it writes anything, so the
+            # workspace's runtime.toml names it first: the file this build
+            # ships, with no TLS listener. The port of the shipped file may be
+            # another server's on this host, and the server reads it from this
+            # file only.
             declared = base / '.masc/config/runtime.toml'
-            self.assertEqual(declared.read_bytes(), (ROOT / 'config/runtime.toml').read_bytes())
-            self.assertEqual(declared.stat().st_mode & 0o777, 0o600)
-            # No TLS listener: the port of the shipped file may be another
-            # server's on this host, and the server reads it from this file only.
-            turned_off, replaced = re.subn(r'(?m)^https_port = \d+$', 'https_port = 0', declared.read_text())
+            declared.parent.mkdir(parents=True)
+            turned_off, replaced = re.subn(r'(?m)^https_port = \d+$', 'https_port = 0',
+                                           (ROOT / 'config/runtime.toml').read_text())
             self.assertEqual(replaced, 1)
-            declared.write_text(turned_off)
+            written = turned_off.replace(
+                '\n[transport]\n', '\n[transport]\nhttp_base_url = "http://127.0.0.1:' + port + '"\n', 1)
+            declared.write_text(written)
+            # What bootstrap prints is not shown: it names the first invitation.
+            bootstrapped = masc('auth', 'bootstrap', '--external-store', home + '/external/external.jsonl')
+            self.assertEqual(bootstrapped.returncode, 0, 'masc auth bootstrap did not activate the workspace')
+            # What people may connect is where the server reads it, in the
+            # file bootstrap found and kept.
+            self.assertEqual(declared.read_text(), written)
             started = masc('restart', '--port', port, '--host', '127.0.0.1')
             named = re.search(r'^Started pid (\d+)\.', started.stdout, re.MULTILINE)
             self.assertIsNotNone(named, started.stdout + started.stderr)
@@ -1263,10 +1271,11 @@ class Journey(StepByStep):
             self.assertEqual(json.loads(masc('setup-server', '--port', other).stdout)['status'], 'free')
 
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-    def test_native_bootstrap_places_runtime_toml_before_it_activates(self):
-        # A bootstrap that cannot put runtime.toml in place activates nothing:
-        # the same command goes through once the path is free, which an
-        # activated workspace refuses. It keeps the file that is there by then.
+    def test_native_bootstrap_reads_the_base_url_of_runtime_toml_first(self):
+        # Bootstrap reads the address of the link from runtime.toml before it
+        # writes anything: with no file it refuses, names the key and writes
+        # nothing. Once the operator's file names the address, the same
+        # command goes through and keeps the file as it is.
         with tempfile.TemporaryDirectory() as home:
             home = str(Path(home).resolve())
             base = Path(home, 'accounts')
@@ -1275,8 +1284,7 @@ class Journey(StepByStep):
             Path(home, 'external').mkdir()
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb',
-                               MASC_HTTP_BASE_URL='http://127.0.0.1:1')
+            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
 
             def bootstrap():
                 # What bootstrap prints is not shown: it names the first invitation.
@@ -1287,20 +1295,21 @@ class Journey(StepByStep):
 
             config_root = base / '.masc/config'
             declared = config_root / 'runtime.toml'
-            config_root.write_text('')  # A file where the directory of runtime.toml goes.
             refused = bootstrap()
-            self.assertNotEqual(refused.returncode, 0, 'bootstrap went on without a runtime.toml')
-            self.assertIn(str(declared), refused.stderr)
-            config_root.unlink()
+            self.assertNotEqual(refused.returncode, 0, 'bootstrap went on without a base URL')
+            self.assertIn('transport.http_base_url', refused.stderr)
+            self.assertFalse(config_root.exists(), 'the refused bootstrap made a config root')
             config_root.mkdir()
-            operators = '# the operator wrote this\n'
+            operators = '# the operator wrote this\n[transport]\nhttp_base_url = "http://127.0.0.1:1"\n'
             declared.write_text(operators)
-            self.assertEqual(bootstrap().returncode, 0, 'the refused bootstrap had activated the workspace')
+            self.assertEqual(bootstrap().returncode, 0, 'bootstrap refused the base URL of the file')
             self.assertEqual(declared.read_text(), operators)
 
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-    def test_native_bootstrap_that_a_check_refuses_makes_no_config_root(self):
-        # The checks of the activation come before runtime.toml is placed.
+    def test_native_bootstrap_that_a_check_refuses_leaves_runtime_toml_alone(self):
+        # The checks of the activation run after the address is read and
+        # before anything is written: the operator's runtime.toml stays as it
+        # is and nothing joins it.
         refused = (('config.json holds a key the account settings no longer have',
                     '{"enabled":true,"require_token":true,"account_mode":"Single_user"}', 'outside'),
                    ('the external store is inside the base path', '{}', 'inside'))
@@ -1312,16 +1321,21 @@ class Journey(StepByStep):
                 (base / '.masc/auth/config.json').write_text(config)
                 Path(home, 'external').mkdir()
                 store = {'outside': home + '/external/external.jsonl', 'inside': str(base / 'external.jsonl')}[store]
+                declared = base / '.masc/config/runtime.toml'
+                declared.parent.mkdir()
+                operators = '[transport]\nhttp_base_url = "http://127.0.0.1:1"\n'
+                declared.write_text(operators)
                 environment = {key: value for key, value in os.environ.items()
                                if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-                environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb',
-                                   MASC_HTTP_BASE_URL='http://127.0.0.1:1')
+                environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
                 # What bootstrap prints is not shown: it can name an invitation.
                 bootstrapped = subprocess.run(
                     [BINARY, 'auth', 'bootstrap', '--external-store', store, '--base-path', str(base)],
                     env=environment, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
                 self.assertNotEqual(bootstrapped.returncode, 0, 'the bootstrap went through')
-                self.assertFalse((base / '.masc/config').exists(), 'the refused bootstrap left a config root')
+                self.assertNotIn('transport.http_base_url', bootstrapped.stderr, 'the address was refused, not the check')
+                self.assertEqual([path.name for path in declared.parent.iterdir()], ['runtime.toml'])
+                self.assertEqual(declared.read_text(), operators)
 
     def test_declaration_alone_never_skips_first_preparation(self):
         state = observation('/workspace', [('workspace', 'satisfied'), ('keeper_declaration', 'satisfied')])

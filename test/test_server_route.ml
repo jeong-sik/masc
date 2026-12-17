@@ -508,11 +508,8 @@ let remove_tree path =
 ;;
 
 let with_http_environment f =
-  let bindings =
-    [ "MASC_HOST", "127.0.0.1"
-    ; "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"
-    ]
-  in
+  Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") @@ fun () ->
+  let bindings = [ "MASC_HOST", "127.0.0.1" ] in
   let previous = List.map (fun (name, _) -> name, Sys.getenv_opt name) bindings in
   List.iter (fun (name, value) -> Unix.putenv name value) bindings;
   Fun.protect

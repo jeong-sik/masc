@@ -6,8 +6,8 @@ let paths = [Server_model_metrics_stream.stream_path;
   Server_routes_http_routes_log_stream.stream_path]
 
 let with_workspace f =
-  let bindings = ["MASC_HOST", "127.0.0.1";
-    "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"] in
+  Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") @@ fun () ->
+  let bindings = ["MASC_HOST", "127.0.0.1"] in
   let previous = List.map (fun (name, _) -> name, Sys.getenv_opt name) bindings in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in

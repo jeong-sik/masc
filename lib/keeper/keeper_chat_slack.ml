@@ -141,7 +141,7 @@ let redacted_http_url_opt url =
 
 (* Same rule as the Discord adapter, reached the same way: resolve first, then
    fold. This file used to strip one trailing slash off the argument and leave
-   the env value alone, so the same server produced a different link depending
+   the configured value alone, so the same server produced a different link depending
    on which branch ran (#30476). *)
 let public_voice_audio_url ?base_url token =
   let base =

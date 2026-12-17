@@ -268,14 +268,14 @@ let test_json_wire_shapes () =
        ])
     body;
   let overridden =
-    R.make ~status:`Conflict C.Not_ready "MASC_HTTP_BASE_URL is not set"
+    R.make ~status:`Conflict C.Not_ready "transport.http_base_url is not set"
   in
   check int "status override honored" 409 (Httpun.Status.to_code overridden.status);
   check
     json_testable
     "overridden refusal JSON"
     (`Assoc
-       [ "error", `String "MASC_HTTP_BASE_URL is not set"
+       [ "error", `String "transport.http_base_url is not set"
        ; "code", `String "not_ready"
        ])
     (R.to_json overridden);

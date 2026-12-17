@@ -3,7 +3,7 @@
 
     [GET /play/agent.md] ({!Play_invite.agent_guide_path}) is public and
     answers [text/markdown]: the prompt [play.agent_guide] with this server's
-    public base URL ([MASC_HTTP_BASE_URL]) in front of the seat's MCP door, the
+    public base URL ([transport.http_base_url]) in front of the seat's MCP door, the
     seat, the screen and every move route, and each move's tool schema. It
     carries no token. Its game guides section lists the Skills the DOS machine
     add-on publishes ({!Server_play_skills}) with their URLs, or says why there

@@ -614,12 +614,15 @@ http_base_url = "https://masc-accounts.example.test/"
   let path = Filename.concat cfg_dir "runtime.toml" in
   Out_channel.with_open_bin path (fun oc -> output_string oc toml);
   Config_boot_overrides.reset_for_tests ();
-  (* The file is read only where the shell sets no value of its own. *)
-  let inherited_base_url = Sys.getenv_opt Env_config_core.http_base_url_env_key in
-  Unix.unsetenv Env_config_core.http_base_url_env_key;
+  (* A shell variable of the base URL slot's name is not an input: the file's
+     value is the one the consumer reads. *)
+  let inherited_base_url = Sys.getenv_opt Env_config_core.http_base_url_name in
+  Unix.putenv Env_config_core.http_base_url_name "https://shell.example.test";
   Fun.protect
     ~finally:(fun () ->
-      Option.iter (Unix.putenv Env_config_core.http_base_url_env_key) inherited_base_url;
+      (match inherited_base_url with
+       | Some value -> Unix.putenv Env_config_core.http_base_url_name value
+       | None -> Unix.unsetenv Env_config_core.http_base_url_name);
       Config_boot_overrides.reset_for_tests ();
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -656,12 +659,6 @@ http_base_url = "https://masc-accounts.example.test/"
          Alcotest.(check (option string)) "transport.http_base_url consumer"
            (Some "https://masc-accounts.example.test")
            (Env_config_core.masc_http_base_url_opt ());
-         (* A value of the shell is a per-launch override and wins. *)
-         Unix.putenv Env_config_core.http_base_url_env_key "https://masc.example.test";
-         Alcotest.(check (option string)) "MASC_HTTP_BASE_URL wins over the file"
-           (Some "https://masc.example.test")
-           (Env_config_core.masc_http_base_url_opt ());
-         Unix.unsetenv Env_config_core.http_base_url_env_key;
          (* Fail closed if a string consumer encounters a non-string typed boot value *)
          Config_boot_overrides.set_typed "MASC_TEST_TYPED_STRING_MISMATCH" (Config_boot_overrides.Int 7);
          Alcotest.(check bool) "get_string fails closed on typed non-string" true
@@ -698,77 +695,6 @@ let test_a_base_url_that_is_not_an_origin_stops_the_load () =
                    (Keeper_runtime_config.load_failure_to_string failure)
                    Env_config_core.http_base_url_toml_key)))
     [ "masc.example.com"; "https://masc.example.com/app"; "" ]
-;;
-
-(* A server that started with no base URL holds the address it bound in the
-   variable, written by the process itself. A base URL the operator then adds
-   to the file waits for a restart; it is not hidden by an export. A value the
-   shell exported does hide it. *)
-let test_a_first_base_url_in_the_file_waits_for_a_restart () =
-  let key = Env_config_core.http_base_url_env_key in
-  let inherited = Sys.getenv_opt key in
-  Config_boot_overrides.reset_for_tests ();
-  Fun.protect
-    ~finally:(fun () ->
-      (match inherited with
-       | Some value -> Unix.putenv key value
-       | None -> Unix.unsetenv key);
-      Config_boot_overrides.reset_for_tests ())
-    (fun () ->
-       let doc =
-         match
-           Keeper_toml_loader.parse_toml
-             "[transport]\nhttp_base_url = \"https://masc.example.test\"\n"
-         with
-         | Ok doc -> doc
-         | Error message -> Alcotest.failf "the document does not parse: %s" message
-       in
-       let status () =
-         match Keeper_runtime_config.overlay_application_to_yojson doc with
-         | `Assoc fields ->
-           (match List.assoc_opt "status" fields with
-            | Some (`String status) -> status
-            | Some _ | None -> Alcotest.fail "the overlay has no status")
-         | _ -> Alcotest.fail "the overlay is not an object"
-       in
-       (* What [masc_config] shows for the variable: the listener's value is
-          not the shell's. *)
-       let snapshot_source () =
-         Env_config_snapshot.all_categories ()
-         |> List.concat_map (fun (_category, entries) ->
-           match entries with
-           | `List entries -> entries
-           | _ -> [])
-         |> List.find_map (function
-           | `Assoc fields ->
-             (match List.assoc_opt "env" fields, List.assoc_opt "source" fields with
-              | Some (`String name), Some (`String source) when String.equal name key ->
-                Some source
-              | _ -> None)
-           | _ -> None)
-       in
-       Config_boot_overrides.put_process_env key "http://127.0.0.1:8935";
-       Alcotest.(check string)
-         "the bound address does not hide the file"
-         "pending_restart"
-         (status ());
-       Alcotest.(check (option string))
-         "the snapshot does not show the bound address as the shell's"
-         (Some "default")
-         (snapshot_source ());
-       (* The getter still reads the variable first, so a boot value that a
-          later load stored waits for a restart as well. *)
-       Config_boot_overrides.set key "https://masc.example.test";
-       Alcotest.(check string)
-         "a boot value stored after the listener wrote the variable waits"
-         "pending_restart"
-         (status ());
-       Unix.putenv key "https://shell.example.test";
-       Alcotest.(check string) "an export of the shell does" "preempted_by_env" (status ());
-       Alcotest.(check (option string))
-         "the snapshot shows an export of the shell as the shell's"
-         (Some "env")
-         (snapshot_source ()))
 ;;
 
 let () =
@@ -812,7 +738,5 @@ let () =
             test_typed_boot_overrides_decoded_without_string_roundtrip
         ; Alcotest.test_case "a base URL that is not an origin stops the load" `Quick
             test_a_base_url_that_is_not_an_origin_stops_the_load
-        ; Alcotest.test_case "a first base URL in the file waits for a restart" `Quick
-            test_a_first_base_url_in_the_file_waits_for_a_restart
         ] )
     ]

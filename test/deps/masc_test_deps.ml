@@ -179,6 +179,22 @@ let with_process_env key value f =
   Fun.protect ~finally:(fun () -> install inherited) f
 ;;
 
+(* Runs [f] with [value] ([None]: absent) as transport.http_base_url of the
+   runtime file, where the loader puts it, then puts back the value the boot
+   store held. A case that has not loaded runtime.toml still reads a variable
+   of the slot's name, so the variable is absent while [f] runs. *)
+let with_http_base_url value f =
+  let name = Env_config_core.http_base_url_name in
+  with_process_env name None @@ fun () ->
+  let previous = Config_boot_overrides.get_typed_opt name in
+  let install = function
+    | Some typed -> Config_boot_overrides.set_typed name typed
+    | None -> Config_boot_overrides.clear name
+  in
+  install (Option.map (fun url -> Config_boot_overrides.String url) value);
+  Fun.protect ~finally:(fun () -> install previous) f
+;;
+
 (* Runs [f] with [root] as the workspace this process has adopted, then puts
    the previous choice back. The config resolver drops its cached answer on
    the way in and on the way out, so [f] and the code after it each read their

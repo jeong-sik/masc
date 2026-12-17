@@ -789,7 +789,7 @@ let resolve_authoritative_endpoint_url ~installation_id ~binding_id =
   | None ->
     Error
       (Public_https_required
-         "외부 서비스에 자동 등록하려면 먼저 공개 HTTPS 주소(위 1클릭 터널 또는 MASC_HTTP_BASE_URL)가 필요합니다.")
+         "외부 서비스에 자동 등록하려면 먼저 공개 HTTPS 주소(위 1클릭 터널 또는 runtime.toml 의 transport.http_base_url)가 필요합니다.")
   | Some public_origin ->
     build_public_webhook_url ~public_origin ~installation_id ~binding_id
     |> Result.map_error (fun msg -> Public_https_required msg)

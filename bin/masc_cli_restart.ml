@@ -134,7 +134,7 @@ let login_client_remedy : Server_account_login.refusal -> string = function
     Printf.sprintf
       "The redirect in config.json or the base URL is wrong. The replacement reads the \
        base URL as this command did: %s. Fix the wrong one and run restart again."
-      Env_config_core.http_base_url_setting_names
+      Env_config_core.http_base_url_setting
   | Server_account_login.Google_client_refused
       (Login_client.Client_refused
         (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
@@ -220,7 +220,7 @@ let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = functio
        address it serves: %s. The base URL is read as this command read it: %s. Fix it \
        and run restart again."
       (Server_request_authority.trust_policy_error_to_string error)
-      Env_config_core.http_base_url_setting_names
+      Env_config_core.http_base_url_setting
   | Stop_refused (Upgrade.Stop_server_changed as refusal) ->
     Printf.sprintf "The stop request was not sent: %s; run restart again."
       (Upgrade.account_stop_refusal_to_string refusal)

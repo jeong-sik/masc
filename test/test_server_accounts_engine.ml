@@ -128,16 +128,17 @@ let installation_at root =
 
 (* No TLS listener, no public identity and the default HTTP mode: the
    listener is the loopback port alone, whatever the shell of the run holds.
-   An empty value is read as unset. A child process of the case inherits
-   the two variables. The port name is declared file-owned as the boot load
-   of runtime.toml declares it, and the port is where that load puts it, in
-   this process only, so the child sets both again. *)
+   A child process of the case inherits the mode variable. The port and base
+   URL names are declared file-owned as the boot load of runtime.toml declares
+   them, and the values are where that load puts them, in this process only,
+   so the child sets them again. *)
 let listen_on_loopback_alone () =
-  Config_boot_overrides.declare_file_owned [ Env_config.Transport.https_port_name ];
+  Config_boot_overrides.declare_file_owned
+    [ Env_config.Transport.https_port_name; Env_config_core.http_base_url_name ];
   Config_boot_overrides.set_typed
     Env_config.Transport.https_port_name
     (Config_boot_overrides.Int 0);
-  Unix.putenv "MASC_HTTP_BASE_URL" "";
+  Config_boot_overrides.clear Env_config_core.http_base_url_name;
   Unix.putenv "MASC_USE_H2" "auto"
 ;;
 

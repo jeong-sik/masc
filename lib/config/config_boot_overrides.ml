@@ -89,9 +89,9 @@ let is_file_owned name =
 ;;
 
 (* Values this process wrote into its own environment. The listener writes the
-   address it bound into MASC_HTTP_BASE_URL when no base URL is configured, so
-   its readers and its children see one address. A variable that still holds
-   the value the process wrote did not come from the shell that started it. *)
+   host it bound into MASC_HOST, so its readers and its children see one
+   address. A variable that still holds the value the process wrote did not
+   come from the shell that started it. *)
 let process_written : string StringMap.t Atomic.t = Atomic.make StringMap.empty
 
 let put_process_env name value =

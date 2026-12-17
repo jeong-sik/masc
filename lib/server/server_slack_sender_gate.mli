@@ -69,7 +69,7 @@ val verdict
     with ids, codes and the authorization reason only, and hands a notice to
     [tell]. [place] is where the event was written, for a guest grant of a
     channel ({!Slack_sender_access.decide}). The link page uses
-    [MASC_HTTP_BASE_URL].
+    [transport.http_base_url].
 
     [text] is the text of the message on the turn path, and [None] on the
     others. On the turn path, a direct message from a writer whose account

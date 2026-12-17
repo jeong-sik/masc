@@ -53,12 +53,12 @@ let public_base () =
     Error
       ( `Conflict
       , Server_refusal.json ~code:Server_refusal.Code.Not_ready
-          "MASC_HTTP_BASE_URL is not set, so there is no address to join at" )
+          "transport.http_base_url is not set, so there is no address to join at" )
   | Some base when not (Play_invite.is_http_public_base_url base) ->
     Error
       ( `Conflict
       , Server_refusal.json ~code:Server_refusal.Code.Not_ready
-          "MASC_HTTP_BASE_URL is not an http(s) base URL, so there is no address to join at" )
+          "transport.http_base_url is not an http(s) base URL, so there is no address to join at" )
   | Some base -> Ok base
 
 let guide_response () =

@@ -279,7 +279,7 @@ let with_fixture f =
     let state = Masc.Mcp_server.For_testing.create_state ~base_path:root in
     let config = Masc.Mcp_server.workspace_config state in
     Masc_test_deps.with_workspace root (fun () ->
-    Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
+    Masc_test_deps.with_http_base_url (Some public_base) (fun () ->
       Eio_main.run (fun env ->
         Masc_test_deps.init_eio_clock env;
         Fs_compat.set_fs (Eio.Stdenv.fs env);

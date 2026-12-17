@@ -139,10 +139,10 @@ let truncate_to ~max_len s =
 
 (* ── Rich block delivery helpers ─────────────────────────────────── *)
 
-(* Fold after resolving, not inside one branch. The env value is a base URL
-   the same way the argument is, and it arrives unfolded: MASC_HTTP_BASE_URL
-   is taken verbatim, and [Server_bootstrap_http.make_http_config] leaves an
-   existing one alone. Folding only the argument made the two branches answer
+(* Fold after resolving, not inside one branch. The configured value is a base
+   URL the same way the argument is, and it arrives unfolded:
+   transport.http_base_url is taken verbatim. Folding only the argument made
+   the two branches answer
    differently for one server, and made this file disagree with its Slack
    sibling (#30476). *)
 let public_voice_audio_url ?base_url token =

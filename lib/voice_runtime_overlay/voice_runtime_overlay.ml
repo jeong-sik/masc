@@ -239,8 +239,8 @@ let normalize_base_url value =
 
 (* Where the overlay reaches the MASC server.
 
-   A configured base URL ([MASC_HTTP_BASE_URL], or else transport.http_base_url
-   of runtime.toml) says it outright and wins. Without it the server is the
+   A configured base URL (transport.http_base_url of runtime.toml) says it
+   outright and wins. Without it the server is the
    one on this machine, so the address is loopback and the port is the one it
    listens on.
 

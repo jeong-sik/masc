@@ -36,6 +36,23 @@ let without_env name f =
       | None -> Unix.unsetenv name)
     f
 
+(* transport.http_base_url as the load of runtime.toml leaves it in the boot
+   store ([None]: absent). A case that has not loaded runtime.toml still reads
+   a variable of the slot's name, so the variable is absent while [f] runs.
+   Both go back afterwards. *)
+let with_base_url value f =
+  let name = Env_config_core.http_base_url_name in
+  let inherited = Sys.getenv_opt name in
+  Unix.unsetenv name;
+  Fun.protect ~finally:(fun () -> Option.iter (Unix.putenv name) inherited) @@ fun () ->
+  let previous = Config_boot_overrides.get_typed_opt name in
+  let install = function
+    | Some typed -> Config_boot_overrides.set_typed name typed
+    | None -> Config_boot_overrides.clear name
+  in
+  install (Option.map (fun url -> Config_boot_overrides.String url) value);
+  Fun.protect ~finally:(fun () -> install previous) f
+
 let identity_dir base_path =
   Filename.concat (Filename.concat base_path ".masc") "identity"
 
@@ -522,13 +539,13 @@ let test_client_document_uses_the_configured_origin_and_callbacks () =
   let check_unpublished () =
     check Alcotest.bool "no document" true (Oauth.client_metadata_json () = None)
   in
-  without_env "MASC_HTTP_BASE_URL" check_unpublished;
-  List.iter (fun origin -> with_env "MASC_HTTP_BASE_URL" origin check_unpublished)
+  with_base_url None check_unpublished;
+  List.iter (fun origin -> with_base_url (Some origin) check_unpublished)
     [ "http://masc.example.org"; "https://localhost"; "https://127.0.0.1"
     ; "https://[::1]"; "https://masc.example.org:0"; "https://user@masc.example.org"
     ; "https://masc.example.org/path"; "https://masc.example.org?query"
     ];
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org:443/" @@ fun () ->
+  with_base_url (Some "https://masc.example.org:443/") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
   configured Settings.cimd_enabled (Boot.Bool false) check_unpublished;
@@ -556,7 +573,7 @@ let test_each_provider_names_the_callback_it_accepts () =
   and calendly = provider_or_fail "calendly" in
   let loopback = "http://127.0.0.1:55137/api/v1/keepers/oauth/callback" in
   let public = "https://masc.example.org/api/v1/keepers/oauth/callback" in
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" (fun () ->
+  with_base_url (Some "https://masc.example.org") (fun () ->
     with_env "MASC_HTTP_PORT" "55137" (fun () ->
       check (Alcotest.result Alcotest.string Alcotest.pass) "the public base URL for linear"
         (Ok public)
@@ -655,11 +672,11 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
   let linear = provider_or_fail "linear" and slack = provider_or_fail "slack"
   and calendly = provider_or_fail "calendly" in
   let expected = "http://127.0.0.1:55138/api/v1/keepers/oauth/callback" in
-  without_env "MASC_HTTP_BASE_URL" (fun () ->
+  with_base_url None (fun () ->
     without_env "MASC_HOST" (fun () ->
       with_env "MASC_HTTP_PORT" "55138" (fun () ->
         check (Alcotest.result Alcotest.string Alcotest.pass)
-          "unset MASC_HTTP_BASE_URL and MASC_HOST falls back to local loopback"
+          "unset transport.http_base_url and MASC_HOST falls back to local loopback"
           (Ok expected)
           (Oauth.redirect_uri_for linear);
         check Alcotest.bool "https-only provider refuses missing https base URL" true
@@ -668,7 +685,7 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
           (Ok expected) (Oauth.redirect_uri_for slack);
         check Alcotest.bool "callback_json reports loopback url without problem" true
           (Oauth.callback_json () = `Assoc [ "url", `String expected ]))));
-  without_env "MASC_HTTP_BASE_URL" (fun () ->
+  with_base_url None (fun () ->
     with_env "MASC_HTTP_PORT" "55138" (fun () ->
       List.iter
         (fun host ->
@@ -678,10 +695,10 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
               (Ok expected)
               (Oauth.redirect_uri_for linear)))
         [ "0.0.0.0"; "::" ]));
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" (fun () ->
+  with_base_url (Some "https://masc.example.org") (fun () ->
     without_env "MASC_HOST" (fun () ->
       check (Alcotest.result Alcotest.string Alcotest.pass)
-        "explicit MASC_HTTP_BASE_URL takes precedence over loopback fallback"
+        "explicit transport.http_base_url takes precedence over loopback fallback"
         (Ok "https://masc.example.org/api/v1/keepers/oauth/callback")
         (Oauth.redirect_uri_for linear)))
 
@@ -721,11 +738,11 @@ let test_request_authority_keeps_local_callbacks_local () =
         rows
     | _ -> Alcotest.fail "the listing is not a list"
   in
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" (fun () ->
+  with_base_url (Some "https://masc.example.org") (fun () ->
     with_env "MASC_HOST" "127.0.0.1" (fun () ->
       with_env "MASC_HTTP_PORT" "55137" (fun () ->
         check (Alcotest.result Alcotest.string Alcotest.pass)
-          "local request uses local callback for Server_callback even with MASC_HTTP_BASE_URL"
+          "local request uses local callback for Server_callback even with transport.http_base_url"
           (Ok local_cb)
           (Oauth.redirect_uri_for ~request_authority:local_authority linear);
         check Alcotest.bool "callback_json follows local request authority" true
@@ -763,11 +780,11 @@ let test_request_authority_keeps_local_callbacks_local () =
           "public request still uses loopback for Loopback_callback"
           (Ok local_cb)
           (Oauth.redirect_uri_for ~request_authority:public_authority canva))));
-  without_env "MASC_HTTP_BASE_URL" (fun () ->
+  with_base_url None (fun () ->
     with_env "MASC_HOST" "127.0.0.1" (fun () ->
       with_env "MASC_HTTP_PORT" "55137" (fun () ->
         check (Alcotest.result Alcotest.string Alcotest.pass)
-          "local request succeeds for Server_callback without MASC_HTTP_BASE_URL"
+          "local request succeeds for Server_callback without transport.http_base_url"
           (Ok local_cb)
           (Oauth.redirect_uri_for ~request_authority:local_authority linear);
         check (Alcotest.result Alcotest.string Alcotest.pass) "Slack accepts the local callback"

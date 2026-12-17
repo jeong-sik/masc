@@ -37,7 +37,7 @@ val make_trust_policy :
     are the actual listener identity, [https_port] is the TLS listener's port
     when one is open ([transport.https_port]), so [bind_host]:[https_port]
     over https is that listener's own identity, and [explicit_base_url] is
-    the configured public identity (normally [MASC_HTTP_BASE_URL]).  No
+    the configured public identity (normally [transport.http_base_url]).  No
     request header is a trust-policy input. A wildcard bind host is
     represented by the configured loopback peer because wildcard addresses
     cannot be wire authorities. *)

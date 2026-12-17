@@ -2,13 +2,16 @@ open Result.Syntax
 
 type scope = Every_carried | Declared
 
+type host_packages = Write_host_packages | Skip_host_packages
+
 type image_outcome = Built | Already_built
+
+type image = { image : string; image_outcome : image_outcome }
 
 type installed = {
   manifest_path : string;
   folder : Lane_addon_carried.folder_outcome;
-  image : string;
-  image_outcome : image_outcome;
+  image : image option;
 }
 
 type failure =
@@ -18,7 +21,11 @@ type failure =
 
 type report = { package : Lane_addon_carried.id; result : (installed, failure) result }
 
-type outcome = { reports : report list; unread : Lane_addon_config.issue list }
+type outcome = {
+  reports : report list;
+  not_requested : Lane_addon_carried.id list;
+  unread : Lane_addon_config.issue list;
+}
 
 type error =
   | Base_path_not_absolute of string
@@ -59,8 +66,8 @@ let write_context context files =
 (* The context holds the image inputs and nothing else, laid out as the
    Dockerfile reads them, so the label names everything the image is built
    from. [--quiet] leaves the terminal to docker's errors. *)
-let build ~docker ~image id =
-  let digest = Lane_addon_carried.image_digest id in
+let build ~docker ~image (inputs : Lane_addon_carried.image) =
+  let digest = inputs.Lane_addon_carried.image_digest in
   if holds_label ~docker ~image digest then Ok Already_built
   else
     match Filename.temp_dir "masc-exact-image-" "" with
@@ -68,7 +75,7 @@ let build ~docker ~image id =
     | context ->
       let result =
         match
-          write_context context (Lane_addon_carried.image_inputs id);
+          write_context context inputs.Lane_addon_carried.inputs;
           With_process.with_process_args_in docker
             [| docker; "build"; "--quiet"; "--label"; Lane_addon_carried.image_label ^ "=" ^ digest;
                "--tag"; image; context |]
@@ -93,14 +100,28 @@ let install ~docker ~packages id =
   let* package = Lane_addon_manifest.load ~path:manifest_path
     |> Result.map_error (fun error ->
         Manifest_unloadable { path = manifest_path; reason = Lane_addon_manifest.error_to_string error }) in
-  let* container = Lane_addon_types.container package
-    |> Result.map_error (fun reason -> Manifest_unloadable { path = manifest_path; reason }) in
-  let image = container.Lane_addon_types.image in
-  let* image_outcome = match container.Lane_addon_types.runtime with
-    | Lane_addon_types.Docker -> build ~docker ~image id
-    | Lane_addon_types.Apple_container ->
-      Error (Image_not_built { image; reason = "the package runs on Apple container; this setup builds Docker images" }) in
-  Ok { manifest_path; folder; image; image_outcome }
+  let+ image = match package.Lane_addon_types.execution with
+    | Lane_addon_types.Host_process _ -> Ok None
+    | Lane_addon_types.Container container ->
+      let image = container.Lane_addon_types.image in
+      let+ image_outcome = match container.Lane_addon_types.runtime, Lane_addon_carried.image id with
+        | Lane_addon_types.Docker, Some inputs -> build ~docker ~image inputs
+        | Lane_addon_types.Docker, None ->
+          Error (Image_not_built { image; reason = "the package carries no Dockerfile" })
+        | Lane_addon_types.Apple_container, (Some _ | None) ->
+          Error (Image_not_built { image; reason = "the package runs on Apple container; this setup builds Docker images" }) in
+      Some ({ image; image_outcome } : image) in
+  { manifest_path; folder; image }
+
+(* RFC server-carries-its-machine-addon-packages 3.4: a package that runs on
+   the host is written only by an install that put its worker beside MASC, so
+   an install without the worker never pairs a new package with an older
+   worker. A manifest that does not read is installed, and the install
+   reports why. *)
+let not_requested ~host_packages id =
+  match host_packages, Lane_addon_carried.runs_on_host id with
+  | Skip_host_packages, Ok true -> true
+  | Skip_host_packages, (Ok false | Error _) | Write_host_packages, (Ok _ | Error _) -> false
 
 (* The declarations are read where the server reads them. *)
 let selected ~base_path = function
@@ -113,12 +134,14 @@ let selected ~base_path = function
        Lane_addon_config.declared_carried
          ~directory:(Lane_addon_config.directory ~config_root:resolution.config_root.path))
 
-let run ~base_path ~docker ~scope =
+let run ~base_path ~docker ~scope ~host_packages =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
   else
     let chosen, unread = selected ~base_path scope in
+    let skipped, written = List.partition (not_requested ~host_packages) chosen in
     let packages = Config_dir_resolver.packages_dir ~base_path in
-    Ok { reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) chosen;
+    Ok { reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written;
+         not_requested = skipped;
          unread }
 
 let error_message = function
@@ -138,10 +161,17 @@ let failure_message id = function
 let report_line { package; result } =
   let name = Lane_addon_carried.name package in
   match result with
-  | Ok { manifest_path; folder; image; image_outcome } ->
+  | Ok { manifest_path; folder; image = Some { image; image_outcome } } ->
     Printf.sprintf "%s: %s %s, image %s %s" name (Filename.dirname manifest_path)
       (folder_word folder) image (image_word image_outcome)
+  | Ok { manifest_path; folder; image = None } ->
+    Printf.sprintf "%s: %s %s, runs on the host" name (Filename.dirname manifest_path)
+      (folder_word folder)
   | Error failure -> Printf.sprintf "%s: %s" name (failure_message package failure)
+
+let not_requested_line id =
+  Printf.sprintf "%s: not written; it runs on the host, and --host-packages writes it from an \
+                  install that puts its worker beside masc" (Lane_addon_carried.name id)
 
 let unread_line (issue : Lane_addon_config.issue) =
   Printf.sprintf "%s was not read: %s" issue.source_path issue.message

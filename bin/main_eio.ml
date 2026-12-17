@@ -1954,16 +1954,20 @@ let exact_addon_setup_cmd =
   Cmd.v
     (Cmd.info
        "exact-addon-setup"
-       ~doc:"Install the Exact worker packages this masc carries."
+       ~doc:"Install the Lane Add-on packages this masc carries."
        ~man:
          [ `S Manpage.s_description
          ; `P
-             "For candle-appraiser and hitl-auto-judge, it writes the package this masc carries to \
+             "For each package this masc carries, it writes the package to \
               .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
-              where <digest> names its contents, and builds the Docker image the package \
-              names. An existing folder is never \
+              where <digest> names its contents. For candle-appraiser and hitl-auto-judge \
+              it builds the Docker image the package names. An existing folder is never \
               rewritten; one that holds other files is reported. An image that already \
               has the label of these files is not built again."
+         ; `P
+             "dos-machine-host and msx-machine-host run on the host. They are written only \
+              with --host-packages, which an install passes when it put their workers \
+              beside this masc. A declaration that names one finds its worker there."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \
               writes no declaration and starts nothing. A package that fails does not \
@@ -1973,16 +1977,22 @@ let exact_addon_setup_cmd =
               name with package. The release installer runs it so on every install."
          ])
     Term.(
-      const (fun base_path declared ->
+      const (fun base_path declared host_packages ->
         Masc_cli_exact_addon_setup.run
           ~base_path:(Env_config.normalize_masc_base_path_input base_path)
-          ~declared)
+          ~declared ~host_packages)
       $ base_path
       $ Arg.(
           value
           & flag
           & info [ "declared" ]
-              ~doc:"Install only the packages the workspace's Lane declarations name with package."))
+              ~doc:"Install only the packages the workspace's Lane declarations name with package.")
+      $ Arg.(
+          value
+          & flag
+          & info [ "host-packages" ]
+              ~doc:"Also write the packages that run on the host. Pass it only when their \
+                    workers are installed beside this masc."))
 
 let voice_local_setup_cmd =
   let voice =

@@ -730,20 +730,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
-    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
-      declaration_id: ask.declaration_id,
-      ask_id: ask.ask_id,
-      answers,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      setBanner(null)
-      pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
-      await loadAddons('manual')
-    } else {
-      setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
+    try {
+      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
+        declaration_id: ask.declaration_id,
+        ask_id: ask.ask_id,
+        answers,
+      })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setBanner(null)
+        pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
+        await loadAddons('manual')
+      } else {
+        setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
+      }
+    } finally {
+      // A session that took over began with no answer on its way: the session effect emptied the set.
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setSendingAsks((prev) => new Set([...prev].filter((sent) => sent !== key)))
+      }
     }
-    setSendingAsks((prev) => new Set([...prev].filter((sent) => sent !== key)))
   }
 
   // A catalog or preview still on its way must not reopen what was closed.

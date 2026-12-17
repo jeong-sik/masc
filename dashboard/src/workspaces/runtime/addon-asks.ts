@@ -11,7 +11,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { answersOf, AskQuestionEditor, type AskAnswerDraft, type AskDraft, type AskAnswers } from '../work/ask-question-editor'
-import type { AskChoiceItem, AskQuestionItem } from '../work/types'
+import { asNonEmptyString, type AskChoiceItem, type AskQuestionItem } from '../work/types'
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from './types'
 
 function decodeMode(raw: string, context: string): AskQuestionItem['mode'] {
@@ -37,8 +37,10 @@ function decodeQuestion(raw: unknown, context: string): AskQuestionItem {
     header: expectRequiredStringField(question, 'header', context),
     prompt: expectRequiredStringField(question, 'prompt', context),
     mode: decodeMode(expectRequiredStringField(question, 'mode', context), context),
-    // Sent only with a question whose author invited words.
-    freeTextHint: freeText.hint === undefined ? null : expectNullableStringField(freeText, 'hint', `${context}.free_text`),
+    // Sent only with a question whose author invited words. A blank hint is none, as the Inbox reads it.
+    freeTextHint: freeText.hint === undefined
+      ? null
+      : asNonEmptyString(expectNullableStringField(freeText, 'hint', `${context}.free_text`)),
     choices: expectRequiredArrayField<unknown>(question, 'choices', context)
       .map((choice, index) => decodeChoice(choice, `${context}.choices[${index}]`)),
   }

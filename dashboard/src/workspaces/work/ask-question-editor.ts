@@ -1,6 +1,7 @@
 /**
  * The editor the Inbox and the Add-ons tab share: it answers the questions of an ask, a Keeper's or an installed
- * Add-on's. The server sends and takes both in the same form (`Keeper_ask_operator_projection`).
+ * Add-on's. Both are `Keeper_ask` questions on the server, and both routes read the answer with
+ * `Keeper_ask.submissions_of_json`.
  */
 import { useId, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'

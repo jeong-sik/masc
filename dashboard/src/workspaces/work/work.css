@@ -352,6 +352,13 @@
   min-width: 0;
 }
 
+.wk-input:disabled,
+.wk-select:disabled,
+.wk-textarea:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .wk-input:focus,
 .wk-select:focus,
 .wk-textarea:focus {

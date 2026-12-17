@@ -135,6 +135,8 @@ type refused_reason =
   | Refused_invalid_toml
   | Refused_invalid_schema
   | Refused_invalid_graph
+  | Refused_walk_law
+      (** {!Patchbay_walks.check_written} refuses a walk of the patch. *)
   | Refused_duplicate_id
       (** Two add-on declaration files name the same installation id
           ([Lane_addon_config.Duplicate_id]); the snapshot refuses both. *)
@@ -165,7 +167,14 @@ val scan_dir : config_root:string -> scan_result
     directory yields empty lists. Any [enabled] patch a cycle names is
     quarantined into [refused_patches] with [Refused_invalid_graph] and the
     cycle's patch IDs and witness path; unaffected and disabled patches stay in
-    [active_patches]. *)
+    [active_patches].
+
+    The [enabled] patches that are left are then held to the walk laws a
+    file can break by what is written in it
+    ({!Patchbay_walks.check_written}): a file put in the folder by hand never
+    went through {!save_atomic}. A patch with a walk those laws refuse is
+    quarantined with [Refused_walk_law] and the refusals, cables that touch
+    no walk included. *)
 
 (** A cable whose source jack has no runtime producer or engine source. *)
 type unproduced_cable = {

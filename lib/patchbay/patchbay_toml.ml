@@ -1303,6 +1303,7 @@ type refused_reason =
   | Refused_invalid_toml
   | Refused_invalid_schema
   | Refused_invalid_graph
+  | Refused_walk_law
   | Refused_duplicate_id
 
 let refused_reason_to_string = function
@@ -1313,6 +1314,7 @@ let refused_reason_to_string = function
   | Refused_invalid_toml -> "invalid_toml"
   | Refused_invalid_schema -> "invalid_schema"
   | Refused_invalid_graph -> "invalid_graph"
+  | Refused_walk_law -> "walk_law"
   | Refused_duplicate_id -> "duplicate_id"
 
 let refused_reason_of_parse_error = function
@@ -1601,6 +1603,38 @@ let scan_dir ~config_root =
                         :: quarantined ))
               sorted_docs ([], [])
       in
+      (* A file put in the folder by hand never went through [save_atomic],
+         so the enabled patches that are left are held here to the walk laws
+         a file can break by what is written in it. *)
+      let walk_refusals =
+        Patchbay_walks.check_written
+          (List.filter_map
+             (fun (d : patch_doc) ->
+               if d.enabled then Some (d.id, d.walks, d.cables) else None)
+             active_patches)
+      in
+      let active_patches, walk_refused =
+        List.fold_right
+          (fun (d : patch_doc) (keep, quarantined) ->
+            match
+              List.filter
+                (fun refusal ->
+                  String.equal (Patchbay_walks.refused_patch refusal) d.id)
+                walk_refusals
+            with
+            | [] -> (d :: keep, quarantined)
+            | _ :: _ as own ->
+                ( keep,
+                  {
+                    id_or_file = d.id;
+                    reason = Refused_walk_law;
+                    detail =
+                      String.concat "; "
+                        (List.map Patchbay_walks.refusal_to_string own);
+                  }
+                  :: quarantined ))
+          active_patches ([], [])
+      in
       let sort_refused =
         List.sort (fun (a : refused_patch) (b : refused_patch) ->
             String.compare a.id_or_file b.id_or_file)
@@ -1609,7 +1643,7 @@ let scan_dir ~config_root =
         active_patches;
         refused_patches =
           sort_refused invalid_files
-          @ sort_refused (cycle_refused @ unreadable_ids);
+          @ sort_refused (cycle_refused @ walk_refused @ unreadable_ids);
       }
 
 type unproduced_cable = {

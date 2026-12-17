@@ -3,7 +3,7 @@ rfc: "a-patch-cable-runs-a-named-keeper-walk"
 title: "패치 케이블이 이름 붙은 Keeper walk 를 부른다"
 status: Draft
 created: 2026-12-15
-updated: 2026-12-16
+updated: 2026-12-17
 author: claude
 related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "a-keeper-answers-its-slack-guests"]
 ---
@@ -242,6 +242,10 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - §3.9 배선 규칙을 맞는다.
 - walk 출력에서 출발해 같은 walk 의 `in.run` 으로 돌아오는 고리가 없다. 지금 루프 검사는 켜진 패치 전체를 함께 본다(`patchbay_toml.ml:1658-1696`). walk 를 일(work)의 한 종류로 더한다.
 - 권한: `walk:` 입력 잭을 `requires_operator_authority_in_port` 에 더한다(`patchbay_first_class.mli:154`). `[[walks]]` 가 있는 패치의 쓰기와 지우기는 지금 `authorize_write`·`authorize_delete` 길로 운영자 권한을 본다(`patchbay_toml.mli:61-110`).
+
+패치 폴더에 손으로 넣은 파일은 저장을 거치지 않는다. 그래서 패치를 읽을 때도 켜진 패치에 같은 walk 규칙을 본다.
+규칙을 어긴 패치는 통째로 뺀다. walk 와 닿지 않는 케이블도 같이 빠진다. 대시보드의 거절 목록에 사유 `walk_law` 와 어긴 규칙이 보인다.
+읽을 때 보지 않는 것은 첫 줄뿐이다. 파일은 그대로인데 Keeper 등록은 바뀔 수 있다. 그래서 `keeper` 가 등록된 운영 Keeper 인지는 저장할 때와 walk 가 돌 때마다 본다.
 
 ### 3.11 닫힌 결정과 Rocq 증명
 

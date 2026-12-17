@@ -275,9 +275,23 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
        (fun (row : Keeper_slack_guest_inbox_line.received) ->
          Authz_types.Slack_guest_grant_id.to_string row.grant_id)
        (rig.guest_rows ()));
-  check (list string) "both direct writers are told to link"
-    [ Rig.told Access.Not_linked; Rig.told Access.Not_linked ]
-    !(rig.ephemerals)
+  (* Each notice carries a code of its own, and the later one ends the
+     earlier: one live code per account. Newest first. *)
+  match !(rig.ephemerals) with
+  | [ later; earlier ] ->
+    let later_code = Rig.code_in later and earlier_code = Rig.code_in earlier in
+    check (list string) "both direct writers are told to link"
+      [ Rig.told_with_code Access.Not_linked later_code
+      ; Rig.told_with_code Access.Not_linked earlier_code ]
+      [ later; earlier ];
+    let live link_code =
+      Option.is_some
+        (Slack_account.Link_codes.peek Server_slack_link_codes.store ~now:(Ptime_clock.now ())
+           link_code)
+    in
+    check (pair bool bool) "only the later code is live" (true, false)
+      (live later_code, live earlier_code)
+  | texts -> failf "expected two notices, got %d" (List.length texts)
 ;;
 
 (* A guest calls the Keeper once: their reply in that thread, which

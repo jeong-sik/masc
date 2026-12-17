@@ -459,6 +459,16 @@ let unlink_slack_link t request reqd =
     with_body reqd (fun body -> respond reqd (Slack_link_routes.unlink t browser ~body)))
 ;;
 
+let slack_link_code t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_link_routes.code t browser ~body)))
+;;
+
+let redeem_slack_link_code t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_link_routes.redeem t browser ~body)))
+;;
+
 let add_slack_link_routes t router =
   router
   |> Server_route.get Server_route.Always_public Slack_link_routes.page_path slack_link_page
@@ -466,6 +476,8 @@ let add_slack_link_routes t router =
   |> Server_route.post access Slack_link_routes.start_path (start_slack_link t)
   |> Server_route.get access Slack_link_routes.callback_path (slack_link_callback t)
   |> Server_route.post access Slack_link_routes.unlink_path (unlink_slack_link t)
+  |> Server_route.post access Slack_link_routes.code_path (slack_link_code t)
+  |> Server_route.post access Slack_link_routes.redeem_path (redeem_slack_link_code t)
 ;;
 
 (* ---- the Slack guests of a Keeper (user decision 2026-12-14) ---- *)

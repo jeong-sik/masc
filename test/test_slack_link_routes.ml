@@ -232,6 +232,7 @@ let with_installation ?(configured = true) f =
                 (if configured
                  then Some { S.client = slack_client; cache = Oidc_slack_exchange.cache () }
                  else None)
+            ; codes = Slack_account.Link_codes.create ()
             }
           in
           f { routes; zone; log_path; store_path = store; clock; slack; admin; admin_id; member }))
@@ -597,6 +598,91 @@ let a_server_without_a_slack_client_starts_nothing () =
       (Yojson.Safe.to_string (Yojson.Safe.from_string listed.R.body)))
 ;;
 
+(* ---- a one-time code of a Keeper app (RFC a-keeper-app-links-its-owners-slack-account) ---- *)
+
+let issued t ~team_id ~user_id =
+  Slack_account.Link_codes.issue
+    t.routes.S.codes
+    ~now:(instant_of_ms !(t.clock))
+    ~keeper:"leader"
+    ~team_id:(get_ok (Slack_team_id.of_string team_id))
+    ~slack_user_id:(get_ok (Slack_user_id.of_string user_id))
+;;
+
+let code_body link_code = Yojson.Safe.to_string (`Assoc [ "code", `String link_code ])
+let look ?(csrf = true) t cookie link_code = S.code t.routes (request ~csrf cookie) ~body:(code_body link_code)
+let redeem ?(csrf = true) t cookie link_code = S.redeem t.routes (request ~csrf cookie) ~body:(code_body link_code)
+
+let a_code_links_without_a_slack_client () =
+  with_installation ~configured:false (fun t ->
+    let link_code = issued t ~team_id:"T0WORK1" ~user_id:"U0OWNER" in
+    let looked = look t (Some t.member) link_code in
+    Alcotest.(check int) "a look" 200 (code looked);
+    Alcotest.(check string)
+      "what the page shows"
+      {|{"keeper":"leader","team_id":"T0WORK1","slack_user_id":"U0OWNER"}|}
+      looked.R.body;
+    Alcotest.(check int) "a second look" 200 (code (look t (Some t.member) link_code));
+    let linked = redeem t (Some t.member) link_code in
+    Alcotest.(check int) ("the redeem: " ^ linked.R.body) 204 (code linked);
+    Alcotest.(check (list string)) "the link" [ "T0WORK1/U0OWNER" ] (accounts t t.member);
+    Alcotest.(check int) "the same code again" 404 (code (redeem t (Some t.member) link_code));
+    Alcotest.(check int) "a look after" 404 (code (look t (Some t.member) link_code));
+    Alcotest.(check int) "a text never issued" 404 (code (look t (Some t.member) "0123")))
+;;
+
+let a_refused_request_leaves_the_code_live () =
+  with_installation (fun t ->
+    let link_code = issued t ~team_id:"T0WORK1" ~user_id:"U0OWNER" in
+    Alcotest.(check int) "no session" 401 (code (redeem t None link_code));
+    Alcotest.(check bool)
+      "no CSRF token"
+      true
+      (code (redeem ~csrf:false t (Some t.member) link_code) >= 400);
+    Alcotest.(check int)
+      "a body without the code"
+      400
+      (code (S.redeem t.routes (request (Some t.member)) ~body:{|{"link_id":"x"}|}));
+    Alcotest.(check (list string)) "nothing linked" [] (accounts t t.member);
+    Alcotest.(check int) "the code is still live" 204 (code (redeem t (Some t.member) link_code)))
+;;
+
+let a_code_of_a_linked_account_is_refused_and_spent () =
+  with_installation (fun t ->
+    let first = issued t ~team_id:"T0WORK1" ~user_id:"U0OWNER" in
+    Alcotest.(check int) "the Admin links" 204 (code (redeem t (Some t.admin) first));
+    let second = issued t ~team_id:"T0WORK1" ~user_id:"U0OWNER" in
+    let refused = redeem t (Some t.member) second in
+    Alcotest.(check int) ("the Member: " ^ refused.R.body) 409 (code refused);
+    Alcotest.(check int) "the code is spent" 404 (code (redeem t (Some t.member) second));
+    Alcotest.(check (list string)) "the Admin keeps the link" [ "T0WORK1/U0OWNER" ] (accounts t t.admin);
+    Alcotest.(check (list string)) "the Member has none" [] (accounts t t.member))
+;;
+
+let contains ~sub text =
+  let n = String.length sub in
+  let rec at i = i + n <= String.length text && (String.equal (String.sub text i n) sub || at (i + 1)) in
+  at 0
+;;
+
+(* The script's paths and members are format arguments, all strings, so an
+   argument out of order compiles. The page itself is checked here. *)
+let the_page_names_each_route_in_its_place () =
+  let page = S.page ~nonce:(Csp_nonce.draw ()) in
+  List.iter
+    (fun expected -> Alcotest.(check bool) expected true (contains ~sub:expected page.R.body))
+    [ {|const team = query.get("team");|}
+    ; {|const code = query.get("code");|}
+    ; {|post("/auth/slack/link/unlink", { link_id: link.link_id })|}
+    ; {|rest.delete("code");|}
+    ; {|post("/auth/slack/link/code", { code: code })|}
+    ; {|post("/auth/slack/link/redeem", { code: code })|}
+    ; {|fetch("/api/v1/auth/slack-links")|}
+    ; {|post("/auth/slack/link/start", team ? { team: team } : {})|}
+    ; "본인 계정이 아니면 연결하지 마세요."
+    ]
+;;
+
 let () =
   Alcotest.run
     "slack_link_routes"
@@ -627,6 +713,21 @@ let () =
             "a server without a Slack client starts nothing"
             `Quick
             a_server_without_a_slack_client_starts_nothing
+        ] )
+    ; ( "code"
+      , [ Alcotest.test_case "a code links without a Slack client" `Quick a_code_links_without_a_slack_client
+        ; Alcotest.test_case
+            "a refused request leaves the code live"
+            `Quick
+            a_refused_request_leaves_the_code_live
+        ; Alcotest.test_case
+            "a code of a linked account is refused and spent"
+            `Quick
+            a_code_of_a_linked_account_is_refused_and_spent
+        ; Alcotest.test_case
+            "the page names each route in its place"
+            `Quick
+            the_page_names_each_route_in_its_place
         ] )
     ]
 ;;

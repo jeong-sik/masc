@@ -13,6 +13,7 @@ type t =
   | Not_allowed
   | Not_configured
   | Not_found
+  | Code_not_live
   | Already_linked
   | Internal_error
   | Bad_gateway
@@ -22,7 +23,7 @@ let status = function
   | Bad_request -> R.Bad_request_400
   | Not_finished | Signed_out -> R.Unauthorized_401
   | Another_person | Several_sessions | Not_allowed -> R.Forbidden_403
-  | Not_configured | Not_found -> R.Not_found_404
+  | Not_configured | Not_found | Code_not_live -> R.Not_found_404
   | Already_linked -> R.Conflict_409
   | Internal_error -> R.Internal_error_500
   | Bad_gateway -> R.Bad_gateway_502
@@ -38,6 +39,8 @@ let sentence = function
   | Not_allowed -> "이 계정은 Slack 계정을 연결할 수 없어요."
   | Not_configured -> "이 서버에는 Slack 연결이 설정되어 있지 않아요."
   | Not_found -> "이 연결은 없어요."
+  | Code_not_live ->
+    "이 연결 주소는 쓸 수 없어요. Slack에서 Keeper 앱에 다시 말을 걸어 새 주소를 받아 주세요."
   | Already_linked -> "이 Slack 계정은 이미 연결되어 있어요. 연결을 끊은 뒤에 다시 연결할 수 있어요."
   | Internal_error -> "서버가 연결을 마치지 못했어요."
   | Bad_gateway -> "Slack이 예상과 다르게 답했어요. 다시 해 주세요."

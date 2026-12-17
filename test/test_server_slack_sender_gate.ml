@@ -35,8 +35,21 @@ let an_unlinked_writer_is_told_to_link_and_no_turn_runs () =
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
-  check (list string) "told to link on their workspace's page" [ told Access.Not_linked ]
+  let link_code =
+    match !(rig.ephemerals) with
+    | [ text ] -> Rig.code_in text
+    | texts -> failf "expected one notice, got %d" (List.length texts)
+  in
+  check (list string) "told to link on their workspace's page, with a code"
+    [ Rig.told_with_code Access.Not_linked link_code ]
     !(rig.ephemerals);
+  (match Slack_account.Link_codes.peek Server_slack_link_codes.store ~now:(Ptime_clock.now ()) link_code with
+   | None -> fail "the code of the notice is not live"
+   | Some { Slack_account.Link_codes.keeper; account } ->
+     check string "the Keeper whose app turned the writer away" Rig.keeper keeper;
+     check string "the writer's account" (Rig.team ^ "/U0STRANGER")
+       (Authz_types.Slack_team_id.to_string (Slack_account.team_id account)
+        ^ "/" ^ Authz_types.Slack_user_id.to_string (Slack_account.slack_user_id account)));
   nothing_kept_of rig "U0STRANGER"
 ;;
 

@@ -22,4 +22,4 @@
   slack_guest_gateway_cases
   slack_reaction_turn_cases)
  (libraries alcotest masc masc.keeper_chat_operations masc_test_deps slack_id_token_fixture
-  ptime yojson))
+  ptime ptime.clock yojson))

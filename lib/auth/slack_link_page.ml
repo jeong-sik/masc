@@ -8,8 +8,11 @@ type routes =
   { start : string
   ; unlink : string
   ; links : string
+  ; code : string
+  ; redeem : string
   ; team_member : string
   ; link_id_member : string
+  ; code_member : string
   }
 
 let page_path = "/auth/slack/link"
@@ -93,7 +96,9 @@ let linked ~return_to =
 let script routes =
   Printf.sprintf
     {|const csrfHeader = "%s";
-const team = new URLSearchParams(location.search).get("%s");
+const query = new URLSearchParams(location.search);
+const team = query.get("%s");
+const code = query.get("%s");
 const here = location.pathname + location.search;
 const status = document.getElementById("status");
 const list = document.getElementById("links");
@@ -138,6 +143,47 @@ function row(link) {
   item.append(text, remove);
   return item;
 }
+const claim = document.getElementById("claim");
+const claimAccount = document.getElementById("claim-account");
+const claimLink = document.getElementById("claim-link");
+function codeGone() {
+  claim.hidden = true;
+  const rest = new URLSearchParams(location.search);
+  rest.delete("%s");
+  const search = rest.toString();
+  history.replaceState(null, "", location.pathname + (search ? "?" + search : ""));
+}
+async function refusal(answer, fallback) {
+  if (!answer) return fallback;
+  const body = await answer.json().catch(() => null);
+  return body && typeof body.error === "string" ? body.error : fallback;
+}
+async function showClaim() {
+  const answer = await post("%s", { %s: code });
+  if (!answer || answer.status !== 200) {
+    status.textContent = await refusal(answer, "연결 주소를 확인하지 못했어요. 잠시 뒤에 다시 열어 주세요.");
+    if (answer && answer.status === 404) codeGone();
+    return;
+  }
+  const pending = await answer.json();
+  claimAccount.textContent =
+    "Keeper " + pending.keeper + "의 Slack 앱 · 워크스페이스 " + pending.team_id +
+    " · 사용자 " + pending.slack_user_id;
+  claim.hidden = false;
+}
+claimLink.addEventListener("click", async () => {
+  claimLink.disabled = true;
+  const answer = await post("%s", { %s: code });
+  claimLink.disabled = false;
+  if (answer && answer.status === 204) {
+    codeGone();
+    status.textContent = "Slack 계정을 연결했어요. Slack에서 Keeper에게 다시 말을 걸어 주세요.";
+    load();
+    return;
+  }
+  status.textContent = await refusal(answer, "연결하지 못했어요. 잠시 뒤에 다시 눌러 주세요.");
+  if (answer && answer.status !== 401 && answer.status !== 403) codeGone();
+});
 async function load() {
   const session = await readSession();
   if (session.status === 401) {
@@ -158,7 +204,7 @@ async function load() {
   list.replaceChildren(...body.slack_links.map(row));
   document.getElementById("none").hidden = body.slack_links.length > 0;
   connect.hidden = !body.connect;
-  status.textContent = body.connect ? "" : "이 서버에는 Slack 연결이 설정되어 있지 않아요.";
+  if (!body.connect && !code) status.textContent = "이 서버에는 Slack 연결이 설정되어 있지 않아요.";
 }
 connect.addEventListener("click", async () => {
   connect.disabled = true;
@@ -173,11 +219,19 @@ connect.addEventListener("click", async () => {
   connect.disabled = false;
   status.textContent = "Slack 연결을 시작하지 못했어요. 잠시 뒤에 다시 눌러 주세요.";
 });
-load();|}
+load().then(() => {
+  if (code && csrf) showClaim();
+});|}
     Authz_browser_request.csrf_header
     routes.team_member
+    routes.code_member
     routes.unlink
     routes.link_id_member
+    routes.code_member
+    routes.code
+    routes.code_member
+    routes.redeem
+    routes.code_member
     routes.links
     routes.start
     routes.team_member
@@ -209,6 +263,12 @@ let page routes ~nonce =
                ; "<p id=\"none\" class=\"hint\">연결된 Slack 계정이 없어요.</p>"
                ; "<ul id=\"links\" class=\"notes\"></ul>"
                ; "<p><button id=\"connect\" type=\"button\" class=\"primary block\" hidden>Slack 계정 연결하기</button></p>"
+               ; "<div id=\"claim\" hidden>"
+               ; "<h2>이 Slack 계정을 연결할까요?</h2>"
+               ; "<p id=\"claim-account\"></p>"
+               ; "<p>이 Slack 계정이 Slack 앱에서 당신으로 Keeper 에게 말하게 됩니다. 본인 계정이 아니면 연결하지 마세요.</p>"
+               ; "<p><button id=\"claim-link\" type=\"button\" class=\"primary block\">연결</button></p>"
+               ; "</div>"
                ; "<p id=\"status\" class=\"hint\" role=\"status\"></p>"
                ]
            ; Printf.sprintf "<script %s>%s</script>" (Csp_nonce.attribute nonce) (script routes)

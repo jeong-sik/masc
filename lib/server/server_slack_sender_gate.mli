@@ -51,8 +51,19 @@ type _ verdict =
 
 (** The page where the writer links their Slack account, opened on their
     own workspace ({!Slack_link_routes.page_path}), or [None] without a
-    base URL. A workspace id that is not Slack's is left out of the query. *)
-val link_page_url : base_url:string option -> sender_team_id:string option -> string option
+    base URL. A workspace id that is not Slack's is left out of the query.
+    [code] is a one-time code of the writer's account, when one was issued:
+    the page links that account once the person confirms it. *)
+val link_page_url
+  :  base_url:string option
+  -> sender_team_id:string option
+  -> code:string option
+  -> string option
+
+(** Gives a one-time code for the Slack account that wrote the event
+    ({!Slack_account.Link_codes.issue}). *)
+type issue_link_code =
+  team_id:Authz_types.Slack_team_id.t -> slack_user_id:Authz_types.Slack_user_id.t -> string
 
 (** What the gateway does for [decision]. Pure. [link_page] goes into the
     notice for a writer who is not linked. *)
@@ -67,10 +78,17 @@ val verdict
     with ids, codes and the authorization reason only, and hands a notice to
     [tell]. [place] is where the event was written, for a guest grant of a
     channel ({!Slack_sender_access.decide}). The link page uses
-    [MASC_HTTP_BASE_URL]. *)
+    [MASC_HTTP_BASE_URL].
+
+    On the turn path, a writer whose account no live link names gets a link
+    page that carries a code from [issue_link_code] (RFC
+    a-keeper-app-links-its-owners-slack-account, D2), when the event names
+    both the writer's workspace and a user id that are Slack's. The ambient
+    and home paths tell nothing and issue none. [None] issues no code. *)
 val gate
   :  path:'paths path
   -> tell:(string -> unit)
+  -> issue_link_code:issue_link_code option
   -> keeper_name:string
   -> channel_id:string
   -> event_id:string

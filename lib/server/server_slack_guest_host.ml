@@ -36,6 +36,7 @@ let recheck (received : Line.received) : Message.recheck =
   | Access.Guest_refused { linked = _; refusal = _ } ->
     let link_page =
       Gate.link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
+        ~code:None
     in
     let verdict = Gate.verdict ~path:Gate.Turn ~link_page decision in
     (match verdict with

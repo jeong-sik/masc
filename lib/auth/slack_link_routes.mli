@@ -15,6 +15,8 @@
     - [POST /auth/slack/link/start] ({!start_path}): {!start}.
     - [GET /auth/slack/link/callback] ({!callback_path}): {!callback}.
     - [POST /auth/slack/link/unlink] ({!unlink_path}): {!unlink}.
+    - [POST /auth/slack/link/code] ({!code_path}): {!code}.
+    - [POST /auth/slack/link/redeem] ({!redeem_path}): {!redeem}.
 
     The start, the list and the unlink act through a browser session
     ({!Login_routes.acting}); the start and the unlink change something, so
@@ -38,6 +40,10 @@ type slack =
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; codes : Slack_account.Link_codes.store
+        (** The one-time codes that the Slack apps of the Keepers issue to
+            the accounts they turn away, the same store in the whole server
+            process. A code links whether or not [slack] is set. *)
   }
 
 (** ["/auth/slack/link"]. *)
@@ -55,6 +61,12 @@ val unlink_path : string
 
 (** ["/api/v1/auth/slack-links"]. *)
 val links_path : string
+
+(** ["/auth/slack/link/code"]. *)
+val code_path : string
+
+(** ["/auth/slack/link/redeem"]. *)
+val redeem_path : string
 
 (** The page at {!page_path}. It holds no request data: its script reads the
     query and the session. [nonce] is the nonce of its script and sheet. *)
@@ -102,3 +114,17 @@ val callback
     names no live link of this person (another person's link gets the same
     404), or a JSON [{"error": ...}]. *)
 val unlink : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
+
+(** [body] is [{"code": ...}], a one-time code from the page's query. The
+    answer is a 200 [{"keeper", "team_id", "slack_user_id"}]
+    for a live code, which stays live ({!Slack_account.Link_codes.peek}), and
+    a 404 [{"error": ...}] ({!Slack_link_failure.Code_not_live}) for any
+    other text. The page shows these before the person confirms. *)
+val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
+
+(** [body] is [{"code": ...}]. The code ends here
+    ({!Slack_account.Link_codes.redeem}), and its account is linked to the
+    person of the session. The answer is a 204, a 404 for a code that is not
+    live, or the JSON failure of the link: a 409 for an account with a live
+    link. A refused link spends the code. *)
+val redeem : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

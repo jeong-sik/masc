@@ -1786,6 +1786,7 @@ let judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~base_dir ~convers
           holds messages, and a notice for an emoji is noise. *)
        (match
           Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore
+            ~issue_link_code:None
             ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:
@@ -2023,11 +2024,16 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       let tell =
         tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
       in
+      let issue_link_code ~team_id ~slack_user_id =
+        Slack_account.Link_codes.issue Server_slack_link_codes.store ~now:(Ptime_clock.now ())
+          ~keeper:keeper_name ~team_id ~slack_user_id
+      in
       let place =
         guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id
       in
       (match
-         Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name
+         Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~tell
+           ~issue_link_code:(Some issue_link_code) ~keeper_name
            ~channel_id ~event_id ~user_id ~sender_team_id ~place
        with
        | Server_slack_sender_gate.Admitted -> admit (Some resolution)
@@ -2146,6 +2152,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
         let keeper_name = resolution.State.keeper_name in
         (match
            Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore
+             ~issue_link_code:None
              ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
              ~sender_team_id:event_team_id ~place:Slack_sender_access.Direct_message
          with
@@ -2235,6 +2242,7 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
     let keeper_name = resolution.State.keeper_name in
     (match
        Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore
+            ~issue_link_code:None
          ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
          ~place:(guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
      with

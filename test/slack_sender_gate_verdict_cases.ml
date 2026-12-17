@@ -102,14 +102,20 @@ let contains text part =
 
 let an_unlinked_writer_is_sent_to_the_page_of_their_workspace () =
   let base = "https://masc.example" in
-  let url = Gate.link_page_url ~base_url:(Some base) in
+  let url = Gate.link_page_url ~base_url:(Some base) ~code:None in
   check (option string) "the writer's workspace"
     (Some (base ^ Slack_link_routes.page_path ^ "?team=T0TEAM1"))
     (url ~sender_team_id:(Some "T0TEAM1"));
   check (option string) "no workspace named" (Some (base ^ Slack_link_routes.page_path))
     (url ~sender_team_id:None);
   check (option string) "no public address" None
-    (Gate.link_page_url ~base_url:None ~sender_team_id:(Some "T0TEAM1"));
+    (Gate.link_page_url ~base_url:None ~sender_team_id:(Some "T0TEAM1") ~code:(Some "ab12"));
+  check (option string) "a code after the workspace"
+    (Some (base ^ Slack_link_routes.page_path ^ "?team=T0TEAM1&code=ab12"))
+    (Gate.link_page_url ~base_url:(Some base) ~sender_team_id:(Some "T0TEAM1") ~code:(Some "ab12"));
+  check (option string) "a code alone"
+    (Some (base ^ Slack_link_routes.page_path ^ "?code=ab12"))
+    (Gate.link_page_url ~base_url:(Some base) ~sender_team_id:None ~code:(Some "ab12"));
   let told = notice_of (Gate.verdict ~path:Gate.Turn ~link_page:page Access.Not_linked) in
   check bool "the notice carries the page" true (contains told page_url);
   check bool "without a page the notice says so another way" false

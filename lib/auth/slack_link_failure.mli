@@ -18,6 +18,9 @@ type t =
   | Not_allowed
   | Not_configured  (** The server has no Slack client. *)
   | Not_found
+  | Code_not_live
+      (** A one-time link code was never issued, was used, was replaced, or
+          is past its lifetime ({!Slack_account.Link_codes}). *)
   | Already_linked  (** The Slack account has a live link, the person's own included. *)
   | Internal_error
   | Bad_gateway

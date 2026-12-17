@@ -20,16 +20,72 @@ type _ verdict =
       }
       -> _ verdict
 
-let link_page_url ~base_url ~sender_team_id =
+(* The values need no escape: a team id is letters and digits
+   ({!Authz_types.Slack_team_id}), a code lowercase hex. *)
+let link_page_url ~base_url ~sender_team_id ~code =
   match base_url with
   | None -> None
   | Some base ->
-    let query =
+    let team =
       match Option.map Authz_types.Slack_team_id.of_string sender_team_id with
-      | Some (Ok team) -> "?team=" ^ Authz_types.Slack_team_id.to_string team
-      | Some (Error (_ : Authz_id.error)) | None -> ""
+      | Some (Ok team) -> [ "team=" ^ Authz_types.Slack_team_id.to_string team ]
+      | Some (Error (_ : Authz_id.error)) | None -> []
+    in
+    let code =
+      match code with
+      | Some code -> [ "code=" ^ code ]
+      | None -> []
+    in
+    let query =
+      match team @ code with
+      | [] -> ""
+      | pairs -> "?" ^ String.concat "&" pairs
     in
     Some (base ^ Slack_link_routes.page_path ^ query)
+;;
+
+type issue_link_code =
+  team_id:Authz_types.Slack_team_id.t -> slack_user_id:Authz_types.Slack_user_id.t -> string
+
+(* An account that no live link names is the one a code can help. *)
+let asks_for_a_link = function
+  | Access.Not_linked | Access.Guest_refused { linked = false; refusal = _ } -> true
+  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Links_not_in_force
+  | Access.Guest { grant = _; linked = _ }
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Guest_refused { linked = true; refusal = _ }
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment -> false
+;;
+
+(* Only the turn path tells its writer anything, so only it spends a code. *)
+let link_code
+  : type paths.
+    path:paths path
+    -> issue_link_code:issue_link_code option
+    -> user_id:string
+    -> sender_team_id:string option
+    -> Access.decision
+    -> string option
+  =
+  fun ~path ~issue_link_code ~user_id ~sender_team_id decision ->
+  match path with
+  | Ambient | Home -> None
+  | Turn ->
+    (match issue_link_code with
+     | None -> None
+     | Some issue ->
+       if not (asks_for_a_link decision)
+       then None
+       else (
+         match
+           ( Option.map Authz_types.Slack_team_id.of_string sender_team_id
+           , Authz_types.Slack_user_id.of_string user_id )
+         with
+         | Some (Ok team_id), Ok slack_user_id -> Some (issue ~team_id ~slack_user_id)
+         | (None | Some (Error (_ : Authz_id.error))), (Ok _ | Error (_ : Authz_id.error))
+         | Some (Ok _), Error (_ : Authz_id.error) -> None))
 ;;
 
 let not_linked_notice = function
@@ -106,6 +162,7 @@ let gate
   : type paths.
     path:paths path
     -> tell:(string -> unit)
+    -> issue_link_code:issue_link_code option
     -> keeper_name:string
     -> channel_id:string
     -> event_id:string
@@ -114,7 +171,7 @@ let gate
     -> place:Access.place
     -> paths verdict
   =
-  fun ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ->
+  fun ~path ~tell ~issue_link_code ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ->
   let decision =
     Access.decide
       (Runtime_account_access.keeper_access_environment ())
@@ -124,7 +181,10 @@ let gate
       ~place
   in
   let link_page =
-    link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
+    link_page_url
+      ~base_url:(Env_config_core.masc_http_base_url_opt ())
+      ~sender_team_id
+      ~code:(link_code ~path ~issue_link_code ~user_id ~sender_team_id decision)
   in
   let turned_away detail =
     Log.Server.info

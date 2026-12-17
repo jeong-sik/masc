@@ -19,24 +19,31 @@ type slack =
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; codes : Slack_account.Link_codes.store
   }
 
 let page_path = Page.page_path
 let start_path = page_path ^ "/start"
 let callback_path = page_path ^ "/callback"
 let unlink_path = page_path ^ "/unlink"
+let code_path = page_path ^ "/code"
+let redeem_path = page_path ^ "/redeem"
 let links_path = "/api/v1/auth/slack-links"
 let team_member = "team"
 let return_member = "return"
 let dashboard_return = "dashboard"
 let link_id_member = "link_id"
+let code_member = "code"
 
 let page_routes =
   { Page.start = start_path
   ; unlink = unlink_path
   ; links = links_path
+  ; code = code_path
+  ; redeem = redeem_path
   ; team_member
   ; link_id_member
+  ; code_member
   }
 ;;
 
@@ -268,6 +275,7 @@ let unlink t request ~body =
                R.Not_found_404
                ("this person has no Slack link " ^ Authz_types.Slack_link_id.to_string link_id)
            | ( Failure.Bad_request
+             | Failure.Code_not_live
              | Failure.Not_finished
              | Failure.Signed_out
              | Failure.Another_person
@@ -279,4 +287,62 @@ let unlink t request ~body =
              | Failure.Bad_gateway
              | Failure.Unavailable ) as failure ->
              refused (Failure.status failure) (Authz_slack_link.error_to_string error))))
+;;
+
+(* ---- a one-time code of a Keeper app (RFC a-keeper-app-links-its-owners-slack-account) ---- *)
+
+(* The code travels in a body, never in the path or the query of these
+   routes, so no request line that a log may keep carries it. *)
+let code_request body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | `Assoc [ (name, `String code) ] when String.equal name code_member -> Ok code
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error {|the body is not {"code": "..."}|}
+;;
+
+let pending_json { Slack_account.Link_codes.keeper; account } =
+  `Assoc
+    [ "keeper", `String keeper
+    ; "team_id", `String (Authz_types.Slack_team_id.to_string (Slack_account.team_id account))
+    ; ( "slack_user_id"
+      , `String (Authz_types.Slack_user_id.to_string (Slack_account.slack_user_id account)) )
+    ]
+;;
+
+let code t request ~body =
+  match R.acting t.login request with
+  | Error answer -> answer
+  | Ok ((_ : Bs.Cookie.t), (_ : Bs.signed_in)) ->
+    (match code_request body with
+     | Error text -> refused R.Bad_request_400 text
+     | Ok code ->
+       (match Slack_account.Link_codes.peek t.codes ~now:(t.login.R.now ()) code with
+        | None -> json_failure Failure.Code_not_live
+        | Some pending ->
+          { R.status = R.Ok_200
+          ; headers = [ "content-type", "application/json"; no_store ]
+          ; body = Yojson.Safe.to_string (pending_json pending)
+          }))
+;;
+
+(* The code ends before the link is written: a link the zone refuses, or
+   one it could not write, spends the code all the same, and the person
+   writes to the Keeper app again for a new one. *)
+let redeem t request ~body =
+  match R.acting t.login request with
+  | Error answer -> answer
+  | Ok ((_ : Bs.Cookie.t), { Bs.user_id; session_id = _; expires_at_ms = _ }) ->
+    (match code_request body with
+     | Error text -> refused R.Bad_request_400 text
+     | Ok code ->
+       (match Slack_account.Link_codes.redeem t.codes ~now:(t.login.R.now ()) code with
+        | None -> json_failure Failure.Code_not_live
+        | Some account ->
+          (match
+             Authz_slack_link.link t.login.R.zone ~person:user_id ~draw:t.login.R.draw account
+           with
+           | Ok (_ : Authz_types.Slack_link_id.t) ->
+             { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+           | Error error -> json_failure (Failure.of_link_error error))))
 ;;

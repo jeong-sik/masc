@@ -329,6 +329,33 @@ let told decision =
   notice_of
     (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
        ~link_page:
-         (Server_slack_sender_gate.link_page_url ~base_url:(Some base_url) ~sender_team_id:(Some team))
+         (Server_slack_sender_gate.link_page_url ~base_url:(Some base_url) ~sender_team_id:(Some team)
+            ~code:None)
+       decision)
+;;
+
+(* The one-time code that a notice's link page carries: 64 hex characters
+   after "code=" (RFC a-keeper-app-links-its-owners-slack-account, D2). *)
+let code_in text =
+  let marker = "code=" in
+  let n = String.length marker in
+  let rec find i =
+    if i + n > String.length text
+    then None
+    else if String.equal (String.sub text i n) marker
+    then Some (i + n)
+    else find (i + 1)
+  in
+  match find 0 with
+  | Some start when start + 64 <= String.length text -> String.sub text start 64
+  | Some _ | None -> failf "no code in the notice %S" text
+;;
+
+let told_with_code decision link_code =
+  notice_of
+    (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
+       ~link_page:
+         (Server_slack_sender_gate.link_page_url ~base_url:(Some base_url) ~sender_team_id:(Some team)
+            ~code:(Some link_code))
        decision)
 ;;

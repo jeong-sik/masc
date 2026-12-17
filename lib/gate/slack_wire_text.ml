@@ -1,3 +1,8 @@
+type broadcast =
+  | Here
+  | Channel_members
+  | Everyone
+
 type piece =
   | Text of string
   | User_mention of
@@ -5,59 +10,169 @@ type piece =
       ; label : string option
       ; raw : string
       }
+  | Channel_mention of
+      { channel_id : string
+      ; label : string option
+      ; raw : string
+      }
+  | Usergroup_mention of
+      { usergroup_id : string
+      ; label : string option
+      ; raw : string
+      }
+  | Broadcast of broadcast
+  | Date of { fallback : string }
+  | Link of
+      { url : string
+      ; label : string option
+      }
+  | Unknown_special of string
+
+let starts_at s i prefix =
+  let n = String.length prefix in
+  i + n <= String.length s && String.equal (String.sub s i n) prefix
+
+(* Slack encodes exactly these three characters in text; any other [&] is a
+   literal ampersand. *)
+let decode_entities s =
+  if not (String.contains s '&') then s
+  else begin
+    let len = String.length s in
+    let b = Buffer.create len in
+    let rec go i =
+      if i < len then
+        if s.[i] <> '&' then begin
+          Buffer.add_char b s.[i];
+          go (i + 1)
+        end
+        else if starts_at s i "&amp;" then begin
+          Buffer.add_char b '&';
+          go (i + 5)
+        end
+        else if starts_at s i "&lt;" then begin
+          Buffer.add_char b '<';
+          go (i + 4)
+        end
+        else if starts_at s i "&gt;" then begin
+          Buffer.add_char b '>';
+          go (i + 4)
+        end
+        else begin
+          Buffer.add_char b '&';
+          go (i + 1)
+        end
+    in
+    go 0;
+    Buffer.contents b
+  end
 
 let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+let is_id s = (not (String.equal s "")) && String.for_all is_id_char s
+let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false
 
-type scan =
-  | Mention of piece * int  (** The mention and the index just past it. *)
-  | Not_a_mention  (** Plain text here; a later [<@] may still be one. *)
-  | No_close_left  (** No [>] after this point, so nothing later closes. *)
+let non_blank = function
+  | Some s when not (String.equal (String.trim s) "") -> Some s
+  | Some _ | None -> None
 
-(* What the escape starting at [i] ("<@" then U or W) is. Stopping at the
-   first missing [>] keeps a long unclosed run linear: every later escape
-   would search for the same absent [>]. *)
-let mention_at text i =
-  let len = String.length text in
-  let id_start = i + 2 in
-  let id_end = ref id_start in
-  while !id_end < len && is_id_char text.[!id_end] do incr id_end done;
-  let id_end = !id_end in
-  let user_id = String.sub text id_start (id_end - id_start) in
-  if id_end >= len then No_close_left
-  else if text.[id_end] = '>' && String.length user_id >= 2 then
-    Mention
-      (User_mention { user_id; label = None; raw = String.sub text i (id_end + 1 - i) }, id_end + 1)
-  else if text.[id_end] = '|' then
-    match String.index_from_opt text id_end '>' with
-    | Some close ->
-      let label = String.sub text (id_end + 1) (close - id_end - 1) in
-      if String.equal (String.trim label) "" then Not_a_mention
-      else
-        Mention
-          ( User_mention { user_id; label = Some label; raw = String.sub text i (close + 1 - i) }
-          , close + 1 )
-    | None -> No_close_left
-  else Not_a_mention
+(* The target before the first [|], and the label after it, if any. *)
+let split_label inner =
+  match String.index_opt inner '|' with
+  | None -> (inner, None)
+  | Some k -> (String.sub inner 0 k, Some (String.sub inner (k + 1) (String.length inner - k - 1)))
+
+let decoded_label label = Option.map decode_entities (non_blank label)
+
+let user_mention ~raw rest =
+  let user_id, label = split_label rest in
+  let well_formed_id =
+    String.length user_id >= 2 && (user_id.[0] = 'U' || user_id.[0] = 'W') && is_id user_id
+  in
+  match label with
+  | Some written when String.equal (String.trim written) "" -> None
+  | Some _ | None ->
+    if well_formed_id then
+      Some (User_mention { user_id; label = Option.map decode_entities label; raw })
+    else None
+
+let special ~raw rest =
+  let name, label = split_label rest in
+  match name with
+  | "here" -> Broadcast Here
+  | "channel" -> Broadcast Channel_members
+  | "everyone" -> Broadcast Everyone
+  | _ -> (
+    match String.split_on_char '^' name with
+    | [ "subteam"; usergroup_id ] when is_id usergroup_id ->
+      Usergroup_mention { usergroup_id; label = decoded_label label; raw }
+    | "date" :: _ :: _ -> (
+      match decoded_label label with
+      | Some fallback -> Date { fallback }
+      | None -> Unknown_special raw)
+    | _ -> Unknown_special raw)
+
+(* What the escape between [<] and [>] is; [None] when it is no escape and the
+   [<] is plain text. *)
+let escape_of ~raw inner =
+  let len = String.length inner in
+  if len = 0 then None
+  else
+    let rest = String.sub inner 1 (len - 1) in
+    match inner.[0] with
+    | '@' -> user_mention ~raw rest
+    | '#' ->
+      let channel_id, label = split_label rest in
+      if is_id channel_id then
+        Some (Channel_mention { channel_id; label = decoded_label label; raw })
+      else None
+    | '!' -> Some (special ~raw rest)
+    | _ ->
+      let url, label = split_label inner in
+      if String.equal url "" || String.exists is_space url then None
+      else Some (Link { url = decode_entities url; label = decoded_label label })
+
+(* The [>] that closes the escape opened just before [from], or [None] when
+   another [<] or the end comes first. Escapes never hold a raw [<], so
+   stopping there keeps the whole scan linear. *)
+let rec close_of text from =
+  if from >= String.length text then None
+  else
+    match text.[from] with
+    | '>' -> Some from
+    | '<' -> None
+    | _ -> close_of text (from + 1)
 
 let pieces text =
   let len = String.length text in
-  let starts_mention i =
-    i + 2 < len && text.[i] = '<' && text.[i + 1] = '@' && (text.[i + 2] = 'U' || text.[i + 2] = 'W')
+  let run = Buffer.create len in
+  let acc = ref [] in
+  let flush () =
+    if Buffer.length run > 0 then begin
+      acc := Text (decode_entities (Buffer.contents run)) :: !acc;
+      Buffer.clear run
+    end
   in
-  (* [run_start] is where the current plain run began. *)
-  let flush run_start i acc =
-    if i > run_start then Text (String.sub text run_start (i - run_start)) :: acc else acc
+  let plain_char i =
+    Buffer.add_char run text.[i];
+    i + 1
   in
-  let rec loop run_start i acc =
-    if i >= len then List.rev (flush run_start i acc)
-    else if starts_mention i then
-      match mention_at text i with
-      | Mention (mention, next) -> loop next next (mention :: flush run_start i acc)
-      | Not_a_mention -> loop run_start (i + 1) acc
-      | No_close_left -> List.rev (flush run_start len acc)
-    else loop run_start (i + 1) acc
+  let rec loop i =
+    if i < len then
+      if text.[i] <> '<' then loop (plain_char i)
+      else
+        match close_of text (i + 1) with
+        | None -> loop (plain_char i)
+        | Some close -> (
+          let raw = String.sub text i (close - i + 1) in
+          match escape_of ~raw (String.sub text (i + 1) (close - i - 1)) with
+          | None -> loop (plain_char i)
+          | Some piece ->
+            flush ();
+            acc := piece :: !acc;
+            loop (close + 1))
   in
-  loop 0 0 []
+  loop 0;
+  flush ();
+  List.rev !acc
 
 let user_ids text =
   let seen = Hashtbl.create 8 in
@@ -66,5 +181,32 @@ let user_ids text =
       | User_mention { user_id; _ } when not (Hashtbl.mem seen user_id) ->
         Hashtbl.replace seen user_id ();
         Some user_id
-      | User_mention _ | Text _ -> None)
+      | User_mention _ | Text _ | Channel_mention _ | Usergroup_mention _ | Broadcast _
+      | Date _ | Link _ | Unknown_special _ ->
+        None)
     (pieces text)
+
+let broadcast_text = function
+  | Here -> "@here"
+  | Channel_members -> "@channel"
+  | Everyone -> "@everyone"
+
+let render ~user text =
+  pieces text
+  |> List.map (function
+    | Text plain -> plain
+    | User_mention { user_id; label; raw } -> (
+      match user ~user_id ~label with
+      | Some name -> "@" ^ name
+      | None -> raw)
+    | Channel_mention { label = Some name; _ } -> "#" ^ name
+    | Channel_mention { label = None; raw; _ } -> raw
+    | Usergroup_mention { label = Some name; _ } -> name
+    | Usergroup_mention { label = None; raw; _ } -> raw
+    | Broadcast range -> broadcast_text range
+    | Date { fallback } -> fallback
+    | Link { url; label = None } -> url
+    | Link { url; label = Some label } when String.equal label url -> url
+    | Link { url; label = Some label } -> Printf.sprintf "[%s](%s)" label url
+    | Unknown_special raw -> raw)
+  |> String.concat ""

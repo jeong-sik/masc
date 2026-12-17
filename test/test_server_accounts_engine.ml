@@ -178,7 +178,6 @@ let judged installation =
     Read.boot
       ~base_path:installation.base
       ~config_dir:(Some installation.config)
-      ~anonymous_mutations:false
   with
   | Ok (Read.Multi_account multi_account) -> multi_account
   | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "the boot found an unbootstrapped workspace"

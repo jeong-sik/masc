@@ -187,7 +187,7 @@ let request ~net ~port ?host ~meth path =
 exception Served
 
 let multi_account_of ~base ~config =
-  match Read.boot ~base_path:base ~config_dir:(Some config) ~anonymous_mutations:false with
+  match Read.boot ~base_path:base ~config_dir:(Some config) with
   | Ok (Read.Multi_account multi_account) -> multi_account
   | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "the boot found an unbootstrapped workspace"
   | Error (first, rest) -> Alcotest.failf "the boot refused: %s" (String.concat "; " (first :: rest))

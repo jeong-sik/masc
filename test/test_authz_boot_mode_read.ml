@@ -82,7 +82,7 @@ let install_record_file dirs =
   | Error error -> Alcotest.fail (I.locate_error_to_string error)
 ;;
 
-let input dirs = Read.input ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false
+let input dirs = Read.input ~base_path:dirs.base ~config_dir:(Some dirs.config)
 
 let decision_label = function
   | Read.Boot_auto_bootstrap -> "boot auto bootstrap"
@@ -388,7 +388,7 @@ let test_log_of_another_bootstrap () =
     let i = input dirs in
     let stop = Read.Authorization_uncertain in
     Alcotest.check decision "row 8" (Read.Stop stop) (Read.decide i);
-    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false with
+    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
      | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
        Alcotest.fail "row 8 booted"
      | Error (first, rest) ->
@@ -413,36 +413,25 @@ let test_log_of_another_bootstrap () =
 
 let test_boot_entry () =
   with_dirs (fun dirs ->
-    let boot ~anonymous_mutations =
-      Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations
-    in
-    (match boot ~anonymous_mutations:false with
+    let boot () = Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) in
+    (match boot () with
      | Ok (Read.Needs_auto_bootstrap { base_path; login_clients = _ }) ->
        Alcotest.(check string) "fresh base path needs auto bootstrap" dirs.base base_path
      | Ok (Read.Multi_account _) -> Alcotest.fail "fresh workspace booted Multi_account directly"
      | Error (first, _) -> Alcotest.failf "fresh workspace refused: %s" first);
     write_config dirs {|{}|};
-    (match boot ~anonymous_mutations:false with
-     | Ok (Read.Needs_auto_bootstrap { base_path; login_clients = _ }) ->
-       Alcotest.(check string) "Multi_account fresh needs auto bootstrap" dirs.base base_path
-     | Ok (Read.Multi_account _) -> Alcotest.fail "unbootstrapped Multi_account booted directly"
-     | Error (first, _) -> Alcotest.failf "refused: %s" first);
-    write_config dirs {|{}|};
-    match boot ~anonymous_mutations:true with
-    | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account _) ->
-      Alcotest.fail "anonymous_mutations=true must be refused on fresh workspace too"
-    | Error (first, _) ->
-      Alcotest.(check string)
-        "anonymous mutations refused"
-        (B.refusal_to_string B.Anonymous_mutations_in_multi_account)
-        first)
+    match boot () with
+    | Ok (Read.Needs_auto_bootstrap { base_path; login_clients = _ }) ->
+      Alcotest.(check string) "Multi_account fresh needs auto bootstrap" dirs.base base_path
+    | Ok (Read.Multi_account _) -> Alcotest.fail "unbootstrapped Multi_account booted directly"
+    | Error (first, _) -> Alcotest.failf "refused: %s" first)
 ;;
 
 let test_boot_multi_account () =
   with_dirs (fun dirs ->
     bootstrap dirs;
     write_config dirs {|{}|};
-    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false with
+    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
      | Error (first, _) -> Alcotest.failf "refused: %s" first
      | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "bootstrapped workspace asked for auto bootstrap"
      | Ok (Read.Multi_account multi_account) ->
@@ -454,7 +443,7 @@ let test_boot_multi_account () =
     List.iter
       (fun (label, config, refusal) ->
         write_config dirs config;
-        match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false with
+        match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
         | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
           Alcotest.failf "booted with %s" label
         | Error (first, (_ : string list)) ->
@@ -466,16 +455,7 @@ let test_boot_multi_account () =
         , {|{"github":{"client_id":""}}|}
         , B.Config_unreadable
             {|auth_config_of_yojson: field "github": field "client_id" is empty|} )
-      ];
-    write_config dirs {|{}|};
-    match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:true with
-    | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
-      Alcotest.fail "booted with anonymous mutations on"
-    | Error (first, (_ : string list)) ->
-      Alcotest.(check string)
-        "the reason is the anonymous mutations"
-        (B.refusal_to_string B.Anonymous_mutations_in_multi_account)
-        first)
+      ])
 ;;
 
 (* A host tool works on both fresh and active Multi_account workspaces without

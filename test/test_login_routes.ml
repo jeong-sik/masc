@@ -835,7 +835,6 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
               ~config_dir:(Some config_dir)
               ~external_store:None
               ~operator_keepers:[]
-              ~anonymous_mutations:false
               ~now_ms
           with
           | Ok result -> result

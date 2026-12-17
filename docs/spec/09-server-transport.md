@@ -734,10 +734,6 @@ sequenceDiagram
 인증은 환경변수로 켜거나 끄지 않는다. 로그인 클라이언트 설정은
 [계정 서버 설정](../guides/account-server-setup.md)에 있다.
 
-| 환경변수 | 기본값 | 설명 |
-|---------|--------|------|
-| `MASC_ALLOW_ANONYMOUS_MUTATIONS` | `false` | `true` 이면 서버가 시작하지 않는다 |
-
 ### 13.4 SSE 설정
 
 | 환경변수 | 기본값 | 설명 |

@@ -221,17 +221,26 @@ let decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_re
     |> Result.map_error Lane_addon_manifest.error_to_string in
   Option.iter (fun f -> f ~raw_manifest_path ~raw_package:package) on_manifest_loaded;
   let manifest_path = load_path in
-  (* RFC server-carries-its-exact-worker-packages 3.3: the worker of a carried
-     package starts only from an image built from this server's own copy of
-     the image inputs. *)
+  (* The worker of a carried package is the one this server's install
+     provides: a container starts only from an image built from this server's
+     own copy of the image inputs (RFC server-carries-its-exact-worker-packages
+     3.3), and a host worker only from the file beside the MASC executable (RFC
+     server-carries-its-machine-addon-packages 3.4). *)
   let* package = match package_source, package.execution with
     | Manifest_path, (Lane_addon_types.Container _ | Lane_addon_types.Host_process _) -> Ok package
     | Carried carried, Lane_addon_types.Container container ->
-        let image_label : Lane_addon_types.image_label =
-          { label_key = Lane_addon_carried.image_label; label_value = Lane_addon_carried.image_digest carried } in
-        Ok { package with execution = Lane_addon_types.Container { container with image_label = Some image_label } }
-    | Carried carried, Lane_addon_types.Host_process _ ->
-        Error (Printf.sprintf "package %s does not run in a container" (Lane_addon_carried.name carried)) in
+        (match Lane_addon_carried.image carried with
+         | None ->
+             Error (Printf.sprintf "package %s runs in a container but carries no Dockerfile"
+               (Lane_addon_carried.name carried))
+         | Some image ->
+             let image_label : Lane_addon_types.image_label =
+               { label_key = Lane_addon_carried.image_label; label_value = image.Lane_addon_carried.image_digest } in
+             Ok { package with execution =
+                    Lane_addon_types.Container { container with image_label = Some image_label } })
+    | Carried _, Lane_addon_types.Host_process host ->
+        Ok { package with execution =
+               Lane_addon_types.Host_process { host with command_lookup = Lane_addon_types.Beside_masc } } in
   let* package = match List.assoc_opt "tool_hooks" fields with
     | None -> Ok package
     | Some value ->

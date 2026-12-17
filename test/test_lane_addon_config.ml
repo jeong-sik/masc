@@ -976,9 +976,18 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
       match Lane_addon_manifest.load ~path:manifest with
       | Error error -> fail (name ^ ": " ^ Lane_addon_manifest.error_to_string error)
       | Ok package ->
-          check string (name ^ " declares its own id") name package.id;
           check string (name ^ " declares the revision its folder names") revision package.revision;
-          check bool (name ^ " declares exact outputs") true (package.exact_outputs <> []))
+          match package.execution, unwrap (Lane_addon_carried.runs_on_host id) with
+          | Lane_addon_types.Container _, false ->
+              check string (name ^ " declares its own id") name package.id;
+              check bool (name ^ " declares exact outputs") true (package.exact_outputs <> []);
+              check bool (name ^ " carries its image inputs") true (Lane_addon_carried.image id <> None)
+          | Lane_addon_types.Host_process _, true ->
+              check string (name ^ " is the host variant of the package its manifest declares")
+                (package.id ^ "-host") name;
+              check bool (name ^ " has no image") true (Lane_addon_carried.image id = None)
+          | Lane_addon_types.Container _, true | Lane_addon_types.Host_process _, false ->
+              failf "%s: runs_on_host disagrees with the manifest" name)
     Lane_addon_carried.all)
 
 (* RFC server-carries-its-machine-addon-packages 3.2: a build whose package
@@ -996,6 +1005,43 @@ let a_changed_byte_names_another_folder () =
         (String.equal (String.sub (Lane_addon_carried.digest files) 0 12)
            (String.sub (Lane_addon_carried.digest changed) 0 12)))
     Lane_addon_carried.all
+
+(* RFC server-carries-its-machine-addon-packages 3.3 and 3.4: a declaration
+   names the DOS package that runs on the host, and its worker is looked up
+   only beside the MASC executable. *)
+let a_declaration_names_a_carried_host_package () = with_directory (fun _root packages directory ->
+  let path = Filename.concat directory "dos.toml" in
+  let declare keys = write path (Printf.sprintf
+    "id = \"dos\"\nrun_id = \"memory\"\noperator_authority = true\n%s[binding]\nsources = []\n" keys) in
+  let lookup (d : Config.declaration) = match d.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup
+    | Lane_addon_types.Container _ -> failf "%s runs in a container" d.id in
+  declare "package = \"dos-machine-host\"\n";
+  (match load_declaration ~path with
+   | Ok _ -> fail "a host package that is not installed was accepted"
+   | Error message ->
+       List.iter (fun word -> check bool ("the refusal names " ^ word) true (contains message word))
+         ["is not installed"; "--host-packages"]);
+  let folder = place_carried packages Lane_addon_carried.Dos_machine_host in
+  let declaration = unwrap (load_declaration ~path) in
+  check string "the declaration reads the folder's host manifest"
+    (Unix.realpath (Filename.concat folder "lane.host.toml")) declaration.manifest_path;
+  check string "and keeps the id the worker's state is kept under" "dos-machine" declaration.package.id;
+  check bool "its worker is looked up beside MASC" true
+    (lookup declaration = Lane_addon_types.Beside_masc);
+  declare (Printf.sprintf "manifest_path = %S\n" (Filename.concat folder "lane.host.toml"));
+  let by_path = unwrap (load_declaration ~path) in
+  check bool "a manifest_path to the same folder looks the worker up as written" true
+    (lookup by_path = Lane_addon_types.As_written);
+  check bool "so the two declarations have different revisions" false
+    (String.equal declaration.revision by_path.revision);
+  declare "package = \"dos-machine-host\"\n";
+  write (Filename.concat folder "skills/dos-play/SKILL.md") "another skill\n";
+  match load_declaration ~path with
+  | Ok _ -> fail "a folder with a changed skill was accepted"
+  | Error message ->
+      check bool "the changed skill is named" true
+        (contains message "skills/dos-play/SKILL.md has other bytes"))
 
 let a_declaration_names_a_carried_package () = with_directory (fun _root packages directory ->
   let path = Filename.concat directory "judge.toml" in
@@ -1024,9 +1070,12 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   let image_label (d : Config.declaration) = match d.package.execution with
     | Lane_addon_types.Container container -> container.image_label
     | Lane_addon_types.Host_process _ -> failf "%s does not run in a container" d.id in
+  let image_digest = match Lane_addon_carried.image carried with
+    | Some image -> image.Lane_addon_carried.image_digest
+    | None -> fail "hitl-auto-judge carries no image inputs" in
   check bool "the carried declaration requires this server's image digest" true
     (image_label declaration = Some { Lane_addon_types.label_key = Lane_addon_carried.image_label;
-                                      label_value = Lane_addon_carried.image_digest carried });
+                                      label_value = image_digest });
   check bool "the manifest_path declaration requires no image label" true (image_label by_path = None);
   let names_image_label (d : Config.declaration) =
     match Lane_addon_types.execution_package_json d.package with
@@ -1412,7 +1461,8 @@ hooks = ["validate_input", "validate_output"]
   let native = match load "max_reply_bytes = 4096" with
     | Ok package -> package | Error error -> fail (Lane_addon_manifest.error_to_string error) in
   check bool "host execution is a distinct specification" true
-    (match native.execution with Lane_addon_types.Host_process {max_reply_bytes=4096} -> true
+    (match native.execution with
+      | Lane_addon_types.Host_process {max_reply_bytes=4096; command_lookup=Lane_addon_types.As_written} -> true
       | Host_process _ | Container _ -> false);
   check int "shared protocol reads native envelope" 4096 (Lane_addon_types.max_reply_bytes native);
   check bool "container API cannot coerce native execution" true (Result.is_error (Lane_addon_types.container native));
@@ -1796,6 +1846,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "carried packages are complete manifests" `Quick carried_packages_are_complete_manifests;
      test_case "a changed byte names another carried folder" `Quick a_changed_byte_names_another_folder;
      test_case "a declaration names a carried package" `Quick a_declaration_names_a_carried_package;
+     test_case "a declaration names a carried host package" `Quick a_declaration_names_a_carried_host_package;
      test_case "exact outputs are selectable independently from tool hooks" `Quick exact_outputs_are_selected_independently;
      test_case "shipped DOS chain packages declare enforceable binding contracts" `Quick shipped_dos_chain_declares_binding_contracts;
      test_case "the output-statistics host manifest differs only in execution" `Quick output_statistics_host_manifest_differs_only_in_execution;

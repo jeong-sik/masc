@@ -2004,8 +2004,8 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons/slice?')) {
         sliceReads.push(url)
-        return jsonResponse({ rows: [{
-          id: 'line-1', lane_id: `${id}/trpg/screen`, observed_at: 1, fields: { line: 1, text: 'TRPG 탁자  ·  라운드 1', ink: 'cyan' },
+        return jsonResponse({ complete: true, coverage: [], rows: [{
+          id: `${id}/1/line-1`, lane_id: `${id}/trpg/screen`, observed_at: 1, fields: { line: 1, text: 'TRPG 탁자  ·  라운드 1', ink: 'cyan' },
         }] })
       }
       if (url === '/api/v1/lane-addons') return jsonResponse({

@@ -912,7 +912,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const selectedSource = selectedAttached && !rackError ? machineStreamSources.find((source) => source.addonId === selectedInstance.addon_id) : undefined
   // A package that declares a screen is watched the way a machine is: this tab is the console.
-  const selectedScreenLane = selectedAttached && !rackError ? screenLane(selectedInstance) : null
+  const selectedScreenLane = selectedAttached && !rackError && playerTarget ? screenLane(selectedInstance) : null
   const screenCard = useRef<HTMLElement>(null)
   const hasSelection = selectedModule !== null || selectedInstance !== null
   const showMachineStreamCard = (addonsObs.kind === 'value' && !showPast && !hasSelection) || selectedSource !== undefined || spectator !== null

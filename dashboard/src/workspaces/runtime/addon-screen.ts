@@ -64,7 +64,7 @@ export function AddonScreen({ instanceId, runId, lane }: AddonScreenProps) {
         return
       }
       try {
-        setLines(decodeScreenLines(result.value))
+        setLines(decodeScreenLines(result.value, instanceId))
         setStatus('live')
       } catch {
         setStatus('failed')

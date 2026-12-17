@@ -516,6 +516,9 @@ const patchbayRelayQuery = graphql`
         unreadableLineCount
       }
       configuredKeeperNames
+      walkToolNames
+      walkMemoryNames
+      walkHostKeeperNames
       aiCoverAvailable
     }
   }
@@ -1134,6 +1137,11 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     availableAddons,
     outJacks: data.outJacks.map(mapOutJack),
     configuredKeeperNames: [...data.configuredKeeperNames],
+    walkVocabulary: {
+      tools: [...data.walkToolNames],
+      memories: [...data.walkMemoryNames],
+      hostKeepers: [...data.walkHostKeeperNames],
+    },
     aiCoverAvailable: data.aiCoverAvailable,
     goalThroughput: {
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],

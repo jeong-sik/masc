@@ -7621,6 +7621,9 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               },
               passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
+              walkToolNames: ['masc_web_search'],
+              walkMemoryNames: ['none', 'digest'],
+              walkHostKeeperNames: ['b-1'],
               aiCoverAvailable: true,
             },
           },
@@ -7734,6 +7737,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     })
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
+    expect(res.value.walkVocabulary).toEqual({ tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['b-1'] })
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
   })
 

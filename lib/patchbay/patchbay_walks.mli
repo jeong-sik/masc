@@ -38,6 +38,13 @@ val memory_name : Patch_walk_laws.memory_mode -> string
 (** The value the [memory] key takes for this mode: ["none"] or
     ["digest"]. *)
 
+val all_tool_names : string list
+(** Every name a [tools] entry may hold: {!walk_tool_name} of each tool the
+    laws list. *)
+
+val all_memory_names : string list
+(** Every value the [memory] key may take: {!memory_name} of each mode. *)
+
 (** Why one [[[walks]]] table was refused. *)
 type parse_error =
   | Unknown_key of string

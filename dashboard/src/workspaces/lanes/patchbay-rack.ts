@@ -2205,8 +2205,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return nextUniqueSlug(activePreset.patch.id, reserved)
   }, [activePreset, takenPatchIds, priorDraftId])
   const isDisabledCopy = protectsDraftId || (presetHasConflict && presetConflictMode === 'new')
-  // The sheet and the save share one document. Studio template jacks are examples
-  // until the user chooses a running installation and its outputs.
+  // The sheet and the save share one document. The Add-on jacks of a template that binds its
+  // outputs are examples until the user chooses a running installation and its outputs.
   const presetPatch = ((): PatchbayPatch | null => {
     if (activePreset === null || outputBlocked) return null
     const raw = outputs?.patch ??
@@ -6231,7 +6231,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 roster=${roster}
                 saving=${saving || outputBlocked}
                 disabledNote=${(name: string) => personal(name)
-                  ? '개인 Keeper는 이 일반 패치에서 초대를 받을 수 없습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
+                  ? '이 일반 패치의 신호는 개인 Keeper에게 가지 않습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
                 qualificationOf=${(requires: readonly string[], name: string) =>
                   memberQualification(requires, identityRead, name)}
                 onChange=${setPresetChoices}

@@ -1,10 +1,11 @@
 /**
  * Applying a template whose card binds its outputs to a chosen installation (`chosen_installation`).
  *
- * The template's cables from Lane Add-on outputs name the installation it was written against, so
- * they are examples. The operator picks one running installation; each of its outputs may take the
- * cable the template runs into a group it carries, share that group with another output, or stay
- * unconnected. The template's other cables stay as they are.
+ * The Add-on installation the template names is an example. The operator picks a running one, which
+ * takes its seat wherever the patch names it. Each output of the picked installation may take the
+ * place of one of the template's outputs and gets every cable the template runs from there. Several
+ * outputs may take one place. The cables of a place no output takes are left out, and so is a group
+ * that nothing else in the patch names.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
@@ -14,10 +15,11 @@ import { html } from '../../lib/html'
 import { readLaneAddons } from '../runtime/addon-address'
 import { isServingWorker, LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import {
-  nextUniqueSlug, parseInJack, parseOutJack, validatePatchSlug,
-  type PatchbayAddonPort, type PatchbayCable, type PatchbayPatch,
+  moduleAddrKey, nextUniqueSlug, parseOutJack, shortJackLabel, splitJackMarker,
+  type PatchbayAddonPort, type PatchbayPatch,
 } from './patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
+import { namedGroupIds } from './patchbay-rack-scope'
 import './patchbay-preset-outputs.css'
 
 // The rack also draws jacks inferred from existing cables. Only accept jacks Patchbay reports
@@ -38,56 +40,78 @@ function runningInstallations(payload: LaneAddonsPayload, addons: readonly Patch
     })
     if (!outputs.length) return []
     const key = JSON.stringify([worker.instance_id, worker.incarnation, worker.revision, decl.id, outputs.map(o => o.jack).sort()])
-    return [{ id: decl.id, key, outputs }]
+    const module = moduleAddrKey({ kind: 'addon', runId: addon.runId, installationId: decl.id })
+    return [{ id: decl.id, module, key, outputs }]
   })
 }
 
 type Installation = ReturnType<typeof runningInstallations>[number]
 
-const fromAddonOutput = (cable: PatchbayCable): boolean => {
-  const from = parseOutJack(cable.fromJack)
-  return from?.owner.kind === 'addon' && from.port.kind === 'addon_output'
+/** An Add-on output the template runs cables from: a place for an output of the picked installation. */
+interface Place {
+  readonly jack: string
+  readonly outputId: string
+  /** The Add-on module the template names. */
+  readonly seat: string
+  readonly leadsTo: readonly string[]
 }
 
-// Destinations and cable policies come from the template: its cables from a Lane Add-on output
-// into the dispatch_one input of a group it carries. An output the template names starts on its
-// cable's group; a group chosen for another output takes the first cable into it.
-function templateSlots(preset: PatchbayPreset) {
-  return preset.patch.cables.flatMap(cable => {
-    const from = parseOutJack(cable.fromJack)
-    const to = parseInJack(cable.toJack)
-    if (from?.owner.kind !== 'addon' || from.port.kind !== 'addon_output'
-      || to?.target.kind !== 'group' || to.port.kind !== 'group_dispatch_one') return []
-    const groupId = to.target.id
-    const group = preset.groups.find(item => item.id === groupId)
-    return group ? [{ group, cable, id: from.port.outputId }] : []
-  })
+function placesOf({ patch, groups }: PatchbayPreset): readonly Place[] {
+  const groupNameById = new Map(groups.map(group => [group.id, group.name]))
+  const places = new Map<string, Place>()
+  for (const { fromJack, toJack } of patch.cables) {
+    const from = parseOutJack(fromJack)
+    if (from?.owner.kind !== 'addon' || from.port.kind !== 'addon_output') continue
+    places.set(fromJack, {
+      jack: fromJack,
+      outputId: from.port.outputId,
+      seat: moduleAddrKey(from.owner),
+      leadsTo: [...(places.get(fromJack)?.leadsTo ?? []), shortJackLabel(toJack, groupNameById)],
+    })
+  }
+  return [...places.values()]
 }
 
+/** `routes` holds the operator's choices: the place each output takes, by jack, or '' for none. */
 type Selection = { installation: string; routes: ReadonlyMap<string, string> }
 
 function bindOutputs(preset: PatchbayPreset, installation: Installation | undefined, routes: Selection['routes']) {
-  const slots = templateSlots(preset)
-  const choices = slots.flatMap((slot, index) =>
-    slots.findIndex(other => other.group.id === slot.group.id) === index ? [slot.group] : [])
-  const used = new Set<string>()
-  const cables: PatchbayCable[] = []
+  const places = placesOf(preset)
   const rows = (installation?.outputs ?? []).map(({ jack, id }) => {
-    const selected = routes.get(jack) ?? slots.find(slot => slot.id === id)?.group.id
-    const slot = slots.find(item => item.group.id === selected)
-    if (slot) {
-      const slug = validatePatchSlug(id) && !used.has(id) ? id : nextUniqueSlug(slot.cable.id, used)
-      used.add(slug)
-      cables.push({ ...slot.cable, fromJack: jack, id: slug })
-    }
-    return { jack, id, group: slot?.group.id ?? '' }
+    const chosen = routes.get(jack)
+    return { jack, id, place: places.find(place => chosen === undefined ? place.outputId === id : place.jack === chosen) }
   })
-  const groups = preset.groups.filter(group => rows.some(row => row.group === group.id))
-  const kept = preset.patch.cables.filter(cable => !fromAddonOutput(cable))
-  const patch: PatchbayPatch | null = cables.length
-    ? { ...preset.patch, cables: [...kept, ...cables], enabled: false, operatorAuthority: false }
-    : null
-  return { choices, rows, groups, patch }
+  const seated = (module: string) =>
+    installation !== undefined && places.some(place => place.seat === module) ? installation.module : module
+  const seatedAll = (modules: readonly string[] = []) => [...new Set(modules.map(seated))]
+  const seatedJack = (jack: string, marker: '.out.' | '.in.') => {
+    const parts = splitJackMarker(jack, marker)
+    return parts === null ? jack : seated(parts[0]) + marker + parts[1]
+  }
+  const used = new Set<string>()
+  const cables = preset.patch.cables.flatMap(cable => {
+    const sources = places.some(place => place.jack === cable.fromJack)
+      ? rows.filter(row => row.place?.jack === cable.fromJack).map(row => row.jack)
+      : [seatedJack(cable.fromJack, '.out.')]
+    return sources.map(fromJack => {
+      const id = used.has(cable.id) ? nextUniqueSlug(cable.id, used) : cable.id
+      used.add(id)
+      return { ...cable, id, fromJack, toJack: seatedJack(cable.toJack, '.in.') }
+    })
+  })
+  const patch: PatchbayPatch = {
+    ...preset.patch,
+    cables,
+    mounted: seatedAll(preset.patch.mounted),
+    bays: (preset.patch.bays ?? []).map(bay => ({ ...bay, modules: seatedAll(bay.modules) })),
+    enabled: false,
+    operatorAuthority: false,
+  }
+  const named = namedGroupIds(patch)
+  const namedByTemplate = namedGroupIds(preset.patch)
+  const groups = preset.groups.filter(({ id }) => named.has(id) || !namedByTemplate.has(id))
+  const empty = places.filter(place => !rows.some(row => row.place === place))
+  return { places, rows, groups, empty, patch: empty.length < places.length ? patch : null }
 }
 
 export function usePresetOutputs(
@@ -147,7 +171,7 @@ export function usePresetOutputs(
           ${binding.rows.map(row => html`
             <label key=${row.jack}>
               <code title=${row.jack}>${row.id}</code>
-              <select className="pb-select" disabled=${saving || stale} value=${row.group}
+              <select className="pb-select" disabled=${saving || stale} value=${row.place?.jack ?? ''}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                   if (!selection || !installation) return
                   const routes = new Map(selection.routes).set(row.jack, e.currentTarget.value)
@@ -157,12 +181,18 @@ export function usePresetOutputs(
                   setSelection({ ...selection, routes })
                 }}>
                 <option value="">연결 안 함</option>
-                ${binding.choices.map(group => html`<option key=${group.id} value=${group.id}>${group.name} · ${group.id}</option>`)}
+                ${binding.places.map(place => html`
+                  <option key=${place.jack} value=${place.jack}>${place.leadsTo.join(', ')} · ${place.outputId} 자리</option>
+                `)}
               </select>
             </label>
           `)}
+          ${installation && binding.empty.length > 0 && html`
+            <p role="status">비어 있는 자리: ${binding.empty.map(place => place.outputId).join(', ')}.
+              이 자리에서 나가는 케이블은 저장하지 않습니다. 있어야 할 출력이 안 보이면 설치 설정을 확인하세요.</p>
+          `}
           <p className="pb-sheet-sub">출력을 하나 이상 연결하세요. 일반 패치로 꺼진 채 저장합니다.
-            개인 Keeper는 초대를 받지 못합니다. 운영자 Keeper와 기존 배선을 확인한 뒤 켜세요.</p>
+            개인 Keeper에게는 신호가 가지 않습니다. 운영자 Keeper와 기존 배선을 확인한 뒤 켜세요.</p>
           <p className="pb-sheet-sub">설치 두 곳이 같은 이름의 도구를 한 Keeper에게 내보이면 그 도구는 빠집니다.
             수신자마다 한 설치의 도구만 보이게 설정하세요.</p>
         `}

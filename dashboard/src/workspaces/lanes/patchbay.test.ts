@@ -3536,6 +3536,7 @@ describe('PatchbayRack DOM integration', () => {
   // A running installation whose worker exports no tool the template's groups use: the binding
   // reads outputs, never a package's tools or names. `studio-broken` is never rung.
   type BindingSetup = { readonly presetId: string; readonly templates?: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
+  const STUDIO = { panel: 'addon:radio/radio.out.studio-discuss', editors: 'addon:radio/radio.out.studio-check' }
   const STUDIO_SETUP: BindingSetup = {
     presetId: 'preset-radio-studio',
     outputs: ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review'],
@@ -3570,16 +3571,19 @@ describe('PatchbayRack DOM integration', () => {
     }
     const submit = () => q('pb-preset-sheet-submit') as HTMLButtonElement
     const panel = within(container.querySelector<HTMLElement>('[aria-label="Add-on 출력 연결"]')!)
+    /** Gives one of the installation's outputs the place of one of the template's, or of none. */
+    const seatOutput = (output: string, jack: string) =>
+      fireEvent.change(panel.getByLabelText(output), { target: { value: jack } })
     const selectInstallation = () => {
       const installation = panel.getByRole('combobox', { name: '설치' }) as HTMLSelectElement
       fireEvent.change(installation, { target: { value: installation.options[1]!.value } })
     }
-    return { submit, selectInstallation, panel, publish, inventory, transport, saved }
+    return { submit, selectInstallation, seatOutput, panel, publish, inventory, transport, saved }
   }
 
   it('previews only the installation outputs selected for the patch that 적용 saves', async () => {
     const asked: Array<{ id: string; toml: string }> = []
-    const { selectInstallation, submit, panel, saved } = await mountBindingSheet(async (id, toml) => {
+    const { selectInstallation, submit, seatOutput, saved } = await mountBindingSheet(async (id, toml) => {
       asked.push({ id, toml })
       const studio = findPatchbayPreset('preset-radio-studio')!.patch
       if (!toml.includes('addon:east/festival.out.studio-outdoors')) {
@@ -3606,9 +3610,9 @@ describe('PatchbayRack DOM integration', () => {
     expect(asked).toEqual([])
     selectInstallation()
     await waitFor(() => expect(asked.at(-1)?.toml).toContain('addon:east/festival.out.studio-check'))
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    seatOutput('studio-check', '')
     expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
     await waitFor(() => expect(fold.querySelector('.pc-src')?.textContent).toContain('festival'))
     expect(fold.querySelector('.pc-src')?.textContent).toContain('studio-panel')
     expect(asked).toHaveLength(2)
@@ -3629,7 +3633,7 @@ describe('PatchbayRack DOM integration', () => {
     const { submit, selectInstallation, panel, saved } = await mountBindingSheet(undefined,
       { presetId: 'preset-chosen-sample', templates: [template], outputs: ['alpha', 'beta'] })
     selectInstallation()
-    expect((panel.getByLabelText('alpha') as HTMLSelectElement).value).toBe('studio-editors')
+    expect((panel.getByLabelText('alpha') as HTMLSelectElement).value).toBe('addon:sample/sample.out.alpha')
     expect((panel.getByLabelText('beta') as HTMLSelectElement).value).toBe('')
     await act(async () => { fireEvent.click(submit()) })
     expect(saved).toHaveLength(1)
@@ -3637,6 +3641,51 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('from = "domain:tasks.out.task_submitted"')
     expect(saved[0]!.toml).toContain('from = "addon:east/festival.out.alpha"')
     expect(saved[0]!.toml).not.toContain('addon:sample/sample')
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('keeps every cable and group of a bound template, wherever its outputs lead', async () => {
+    const studio = shippedPresetTemplates.find(t => t.templateId === 'preset-radio-studio')!
+    const cable = (id: string, fromJack: string, toJack: string, held: Partial<PatchbayCable> = {}): PatchbayCable =>
+      ({ ...studio.patch.cables[0]!, id, fromJack, toJack, ...held })
+    const template: PatchbayTemplate = {
+      ...studio,
+      templateId: 'preset-table-sample',
+      groups: ['party', 'judges', 'gm', 'ops'].map(id => ({ ...studio.groups[0]!, id, name: id })),
+      patch: {
+        ...studio.patch,
+        id: 'preset-table-sample',
+        mounted: ['addon:table/table'],
+        cables: [
+          cable('scene', 'addon:table/table.out.scene', 'group:party.in.broadcast'),
+          cable('scene-log', 'addon:table/table.out.scene', 'keeper:scribe.in.inbox'),
+          cable('digest', 'addon:table/table.out.digest', 'group:party.in.broadcast',
+            { wake: 'CARRY', gate: 'not(group_has_idle:judges)' }),
+          // No output takes this place. The gate above still watches the judges, so only ops goes.
+          cable('alarm', 'addon:table/table.out.alarm', 'group:ops.in.dispatch_one'),
+          cable('alarm-judges', 'addon:table/table.out.alarm', 'group:judges.in.dispatch_one'),
+          cable('close', 'group:party.out.all_idle', 'group:gm.in.dispatch_one'),
+          cable('reread', 'group:gm.out.turn_closed', 'addon:table/table.in.refresh'),
+        ],
+      },
+    }
+    const { submit, selectInstallation, seatOutput, panel, transport, saved } = await mountBindingSheet(undefined,
+      { presetId: 'preset-table-sample', templates: [template], outputs: ['scene', 'digest', 'weather'] })
+    selectInstallation()
+    expect(panel.getByText(/비어 있는 자리/).textContent).toContain('alarm')
+    seatOutput('weather', 'addon:table/table.out.digest')
+    await act(async () => { fireEvent.click(submit()) })
+    const patch = parseCanonicalExamplePatchToml('preset-table-sample', saved[0]!.toml.replace(/^mounted = .*\n/m, ''))
+    expect(patch.cables.map(({ id, fromJack, toJack, wake, gate }) => [id, fromJack, toJack, wake, gate])).toEqual([
+      ['scene', 'addon:east/festival.out.scene', 'group:party.in.broadcast', 'NOW', null],
+      ['scene-log', 'addon:east/festival.out.scene', 'keeper:scribe.in.inbox', 'NOW', null],
+      ['digest', 'addon:east/festival.out.digest', 'group:party.in.broadcast', 'CARRY', 'not(group_has_idle:judges)'],
+      ['digest-1', 'addon:east/festival.out.weather', 'group:party.in.broadcast', 'CARRY', 'not(group_has_idle:judges)'],
+      ['close', 'group:party.out.all_idle', 'group:gm.in.dispatch_one', 'NOW', null],
+      ['reread', 'group:gm.out.turn_closed', 'addon:east/festival.in.refresh', 'NOW', null],
+    ])
+    expect(saved[0]!.toml).toContain('mounted = ["addon:east/festival"]')
+    expect(vi.mocked(transport.saveGroup).mock.calls.map(([group]) => group.id)).toEqual(['party', 'judges', 'gm'])
     act(() => { resourceCache.clearAll() })
   })
 
@@ -3672,7 +3721,7 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('binds template groups only to selected, produced outputs of the running installation', async () => {
-    const { submit, selectInstallation, panel, publish, inventory, transport, saved } = await mountBindingSheet()
+    const { submit, selectInstallation, seatOutput, panel, publish, inventory, transport, saved } = await mountBindingSheet()
     expect(submit().disabled).toBe(true)
     expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
     selectInstallation()
@@ -3683,13 +3732,13 @@ describe('PatchbayRack DOM integration', () => {
       .map(id => (panel.getByLabelText(id) as HTMLSelectElement).value)).toEqual(['', '', ''])
     await act(async () => { fireEvent.click(q('pb-preset-step-studio-editors')!) })
     expect((q('pb-preset-seat-studio-editors-r-2') as HTMLInputElement).disabled).toBe(true)
-    expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe('studio-editors')
+    expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe(STUDIO.editors)
     await toggleSeat(container, 'studio-editors', 'r-1')
     expect(q('pb-preset-sheet-skip')).toBeTruthy()
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    seatOutput('studio-check', '')
     expect(submit().disabled).toBe(true)
     expect(q('pb-preset-sheet-skip')).toBeNull()
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
     expect(submit().disabled).toBe(false)
     // A worker the server is retiring still reads `attached`.
     for (const gone of [{ stopping: true }, { runtime_presence: 'retained' as const }]) {
@@ -3700,8 +3749,8 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'second' }] }) })
     expect(submit().disabled).toBe(true)
     selectInstallation()
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-check', '')
+    seatOutput('studio-outdoors', STUDIO.panel)
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(1)
     expect(transport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'studio-panel', createOnly: true }))
@@ -3716,10 +3765,10 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('keeps an editor assigned when a second installation output joins a different group', async () => {
-    const { submit, selectInstallation, panel, transport, saved } = await mountBindingSheet()
+    const { submit, selectInstallation, seatOutput, transport, saved } = await mountBindingSheet()
     selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(2)
     expect(transport.setKeeperGroup).toHaveBeenCalledExactlyOnceWith('r-1', 'studio-editors')
@@ -3728,15 +3777,15 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('forgets an assignment once the last output to its group is removed', async () => {
-    const { submit, selectInstallation, panel, transport } = await mountBindingSheet()
+    const { submit, selectInstallation, seatOutput, transport } = await mountBindingSheet()
     selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-editors' } })
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    seatOutput('studio-outdoors', STUDIO.editors)
+    seatOutput('studio-check', '')
     // The editors keep a step while one output still goes to them, and the Keeper keeps the seat.
     expect((q('pb-preset-seat-studio-editors-r-1') as HTMLInputElement).checked).toBe(true)
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: 'studio-editors' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
+    seatOutput('studio-check', STUDIO.editors)
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(2)
     expect(transport.setKeeperGroup).not.toHaveBeenCalled()

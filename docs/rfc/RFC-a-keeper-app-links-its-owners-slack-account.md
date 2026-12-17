@@ -86,9 +86,10 @@ RFC 8628(기기 인증)과 같은 모양이다. 믿기 어려운 쪽(Slack 계�
 
 ### D5. 연결 기록은 지금과 같다
 
-- `Authz_slack_link.link` 가 받는 값을 추상 타입 `Slack_account.verified` 로 바꾼다. 만드는 길은 둘이다.
-  - `of_id_token : Oidc_slack.verified_identity -> verified` (지금 길)
-  - `Slack_link_code.redeem` 이 돌려주는 값. 이 모듈만 만들 수 있다.
+- `Authz_slack_link.link` 가 받는 값을 추상 타입 `Slack_account.t` 로 바꾼다. 만드는 길은 둘이다.
+  - `Slack_account.of_id_token : Oidc_slack.verified_identity -> t` (지금 길)
+  - `Slack_account.Link_codes.redeem` 이 돌려주는 값.
+- 코드 보관소는 `Slack_account` 안에 둔다. 타입을 만드는 함수를 모듈 밖에 열지 않으려면 두 길이 같은 모듈에 있어야 한다.
 - 기록 몸(`team_id`, `slack_user_id`)과 상태 규칙(`Authz_slack_link_state`)은 바꾸지 않는다. 어느 길로 확인했는지는 기록에 남기지 않는다. 연결이 무엇인지는 같고, 그 칸이 없어도 진실이 상하지 않는다.
 - 이미 연결된 계정이면 지금처럼 `Already_linked` 다.
 - `Authz_slack_link.owner` 의 이름과 타입은 바꾸지 않는다. 보낸 사람 판정과 다른 RFC 가 이 함수를 읽는다.
@@ -122,7 +123,7 @@ RFC 8628(기기 인증)과 같은 모양이다. 믿기 어려운 쪽(Slack 계�
 
 각 PR 은 시험과 함께 들어간다.
 
-1. `Slack_account.verified` 와 `Slack_link_code`(주기, 쓰기, 수명, 하나만 살아 있기). `Authz_slack_link.link` 가 새 타입을 받는다. 동작은 아직 같다.
+1. `Slack_account.t` 와 `Slack_account.Link_codes`(주기, 보기, 쓰기, 수명, 하나만 살아 있기). `Authz_slack_link.link` 가 새 타입을 받는다. 동작은 아직 같다.
 2. 돌려보내는 안내가 코드를 붙인 주소를 준다. `users.info` 로 이름을 받아 둔다.
 3. 연결 화면의 확인 단계와 `POST /auth/slack/link/redeem`.
 4. `docs/guides/slack-keeper-app.ko.md` 에 「로그인 앱이 없는 워크스페이스에서 연결하기」.

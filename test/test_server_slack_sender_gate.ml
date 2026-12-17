@@ -148,6 +148,25 @@ let a_mention_is_judged_by_the_writers_own_workspace () =
 
 (* ---- the ambient path ---- *)
 
+(* The writer's workspace each chat row of [account] keeps. *)
+let kept_writer_workspaces account =
+  match
+    Keeper_chat_store.load_history_page_result ~base_dir:(Env_config_core.base_path ())
+      ~keeper_name:Rig.keeper ()
+  with
+  | Error error -> fail (Keeper_chat_history_page.error_to_string error)
+  | Ok page ->
+    List.filter_map
+      (fun (m : Keeper_chat_store.chat_message) ->
+        match m.speaker with
+        | Some { speaker_id = Some id; _ } when String.equal id account ->
+          Some (Option.value m.sender_workspace_id ~default:"-")
+        | Some _ | None -> None)
+      page.Keeper_chat_store.history_messages
+;;
+
+(* The Admin's row also keeps the writer's workspace, which is not the
+   workspace the delivery named, so a later read finds the Admin's link. *)
 let ambient_writers_are_kept_only_when_admitted () =
   Rig.with_rig @@ fun rig ->
   let sat_in ~user_id ~ts = rig.ambient (Rig.message ~mentions_bot:false ~user_id ~ts ()) in
@@ -164,6 +183,7 @@ let ambient_writers_are_kept_only_when_admitted () =
     (Rig.receipt_label (sat_in ~user_id:"U0ADMIN1" ~ts:"1710000000.000008"));
   check (pair int int) "one row and one stimulus" (1, 1) (rig.kept ());
   check int "no turn" 0 !(rig.turns);
+  check (list string) "the writer's workspace" [ Rig.team ] (kept_writer_workspaces "U0ADMIN1");
   named rig "U0ADMIN1"
 ;;
 

@@ -26,6 +26,7 @@ const task = (id: string, status: TaskStatus, updatedAt: string | null): TaskIte
   cancelledBy: null,
   cancelReason: null,
   unansweredRejection: null,
+  flawRejections: { kind: 'read', rows: [] },
   handoff: { kind: 'absent' },
 })
 

@@ -38,6 +38,7 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `queue_operation`, `compact_cancellation`, `event_queue_transition` | [Cancellation.projected_retry](queue_operation/Composition.v) | For the same operation and finite snapshots, replay needs the exact snapshot, revision and reason. The address must characterize the fields and timestamps. The reason code and digest must distinguish reasons. |
 | `keeper_working_context`, `event_queue_transition`, `queue_operation` | [Terminal.pocket_iff](queue_operation/Composition.v) | A retained schedule reference needs the same current generation and every member of its pocket must still be readable. |
 | `keeper_working_context`, `event_queue_transition`, `task_lifecycle` | [Replay.queued_to_repair](keeper_working_context/Composition.v) | A captured rejection can become obsolete after resubmission. The working context pass checks the surviving sources of a mixed pocket. |
+| `task_lifecycle`, `failure_progress` | [counted_rejections_within_the_first](failure_progress/Composition.v) | The verdict's backlog write reads the Task's rows and appends the new row under one lock. An approval writes no row. [the_rows_need_no_pass](failure_progress/Composition.v) shows that the rows give every rejection the same progress. |
 
 ## A Keeper turn
 

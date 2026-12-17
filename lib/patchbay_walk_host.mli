@@ -23,24 +23,27 @@
 
     @stability Evolving *)
 
-(** How a result leaves. *)
-type exits = {
-  wiring : patch_id:string -> (Patchbay_toml.patch_doc option, string) result;
-      (** The enabled patch as it stands now; [None] when no enabled patch has
-          the id. [Error] when the patches could not be read. *)
+(** The patches as one reading found them. *)
+type reading = {
+  patch : Patchbay_toml.patch_doc option;
+      (** The enabled patch with the id asked for; [None] when none has it. *)
   send :
-    patch_id:string ->
     cable_ids:string list ->
     happened_at:float ->
     outcome:string option ->
     Patchbay_signal.trigger_envelope ->
     ((string * Patch_walk_laws.send_result) list, string) result;
-      (** Routes the walk's end through the cables in one step
+      (** Routes the walk's end through those cables of [patch] in one step
           ({!Patchbay_engine.step_walk_end}) and answers, for each cable, what
-          became of it. [outcome] is the answer's text, for the Keepers the
-          cables reach. [Error] when nothing can be said of any cable: every
-          one is sent again. *)
+          became of it. The step goes by this reading: a patch saved since
+          leads the result to no other receiver. [outcome] is the answer's
+          text, for the Keepers the cables reach. [Error] when nothing can be
+          said of any cable: every one is sent again. *)
 }
+
+(** How a result leaves. Reads the patches once; [Error] when they could not
+    be read. *)
+type exits = patch_id:string -> (reading, string) result
 
 (** What a walk runs on. *)
 type ground = {

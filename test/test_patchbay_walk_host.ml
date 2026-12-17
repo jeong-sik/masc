@@ -378,14 +378,12 @@ let test_only_waiting_cables_are_sent_again () =
   let wired = ref (Error "a patch file is not read") in
   let sent = ref [] in
   let answer = ref (fun (_ : string) -> Laws.Send_retry_later) in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome
-             (envelope : S.trigger_envelope) ->
-          sent := (cable_ids, outcome, envelope.event_id) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome (envelope : S.trigger_envelope) =
+    sent := (cable_ids, outcome, envelope.event_id) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids)
+  in
+  let exits ~patch_id:_ =
+    Result.map (fun patch -> { Host.patch = Some patch; send }) !wired
   in
   let walk = walk_named first "lookup" in
   let task_id = create_task config "Ship the importer" in
@@ -433,6 +431,58 @@ let test_only_waiting_cables_are_sent_again () =
     (List.rev !sent);
   Host.publish_owed ~ground:nothing_left ~config ~exits;
   Alcotest.(check int) "a closed receipt sends nothing" 2 (List.length !sent)
+
+(* A patch is saved after the host reads it and before the waiting result
+   goes out, and it leads the same cable to another Keeper. The result goes
+   where the patch the host read leads it. The saved text has another length,
+   so the patch cache takes the file for a new one even when its times have
+   not moved. *)
+let test_a_patch_saved_while_a_result_goes_out () =
+  with_workspace @@ fun ~base_path ~config ->
+  let told keeper =
+    patch_text
+      [ ( "tell"
+        , "walk:lookup.out.answered"
+        , Printf.sprintf "keeper:%s.in.inbox" keeper
+        , "now" )
+      ]
+  in
+  save_patch ~base_path (told "watcher");
+  let walk = walk_named (read_patch (told "watcher")) "lookup" in
+  let exits = Masc.Patchbay_runtime.walk_exits ~config in
+  let not_sent ~patch_id =
+    Result.map
+      (fun reading ->
+        { reading with
+          Host.send =
+            (fun ~cable_ids:_ ~happened_at:_ ~outcome:_ _ ->
+              Error "nothing is sent yet")
+        })
+      (exits ~patch_id)
+  in
+  let saved_after_the_reading ~patch_id =
+    let reading = exits ~patch_id in
+    save_patch ~base_path (told "alpha");
+    reading
+  in
+  let task_id = create_task config "Ship the importer" in
+  let (_ : string) =
+    delivered_row
+      (dispatch
+         ~ground:(ground ~base_path ~given:(ref []) (Answers "ship it"))
+         ~config ~exits:not_sent ~walk
+         (task_event ~event_id:"ev-1" ~task_id))
+  in
+  check_statuses "the cable waits" ("settled", [ ("tell", "pending") ])
+    (receipt ~config ~walk ~event_id:"ev-1");
+  Host.publish_owed ~ground:nothing_left ~config ~exits:saved_after_the_reading;
+  check_rows ~base_path "the Keeper wired since gets no past answer" []
+    "alpha";
+  check_rows ~base_path "the Keeper the result was for gets it"
+    [ ("immediate", Some "ship it") ] "watcher";
+  check_statuses "the cable took the answer"
+    ("emitted", [ ("tell", "accepted") ])
+    (receipt ~config ~walk ~event_id:"ev-1")
 
 (* What a stopped server leaves: its claim names a process that is gone. *)
 let left_by_a_stopped_server ~config (r : R.t) =
@@ -487,13 +537,12 @@ let test_a_start_takes_up_left_walks () =
   let now = read_patch (patch_text ~second:"Read it twice." cables) in
   let wired = ref (Ok taken) in
   let sent = ref [] in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
-          sent := (cable_ids, outcome) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome _ =
+    sent := (cable_ids, outcome) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
+  in
+  let exits ~patch_id:_ =
+    Result.map (fun patch -> { Host.patch = Some patch; send }) !wired
   in
   let lookup = walk_named taken "lookup" and second = walk_named taken "second" in
   let task_id = create_task config "Ship the importer" in
@@ -589,14 +638,11 @@ let test_a_walk_reads_its_host_memory () =
   in
   let walk = walk_named patch "second" in
   let sent = ref [] in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Ok (Some patch))
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
-          sent := (cable_ids, outcome) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome _ =
+    sent := (cable_ids, outcome) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
+  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
   let task_id = create_task config "Ship the importer" in
   let friday = Memory.render ~facts:[ memory_fact "the launch is on Friday" ] in
   let monday = Memory.render ~facts:[ memory_fact "the launch is on Monday" ] in
@@ -692,14 +738,11 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
   let reviewer = Patchbay_walks.Reviewed_by checker in
   let wired = ref patch in
   let sent = ref [] in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Ok (Some !wired))
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
-          sent := (cable_ids, outcome) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome _ =
+    sent := (cable_ids, outcome) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
+  let exits ~patch_id:_ = Ok { Host.patch = Some !wired; send } in
   let task_id = create_task config "Ship the importer" in
   let event event_id = task_event ~event_id ~task_id in
   let note = Memory.render ~facts:[ memory_fact "answers name no customer" ] in
@@ -817,6 +860,8 @@ let () =
             test_one_event_runs_one_walk
         ; Alcotest.test_case "only waiting cables are sent again" `Quick
             test_only_waiting_cables_are_sent_again
+        ; Alcotest.test_case "a patch saved while a result goes out" `Quick
+            test_a_patch_saved_while_a_result_goes_out
         ] )
     ; ( "restart"
       , [ Alcotest.test_case "a start takes up left walks" `Quick

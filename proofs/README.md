@@ -1101,12 +1101,11 @@ keeps the ids of the cables that the result goes out on
 (`Patchbay_engine.walk_end_cables`) and a hash of the patch, both from the
 patch as it is when the receipt settles. If the patch is gone, disabled or
 refused at that time, the receipt keeps no id and the result goes nowhere.
-Each pass that sends the result reads the patch again and asks `decide_send`
-about every kept id. An id is allowed only while the hash is the same. The
-runtime then reads the patches once more and gives the ids to send to
-`Patchbay_engine.step_walk_end`. That step keeps the one patch with
-`Patch_walk_laws.Fanout.on_patch`, and
-`Patchbay_heard_at_laws.heard_decide` says where the event is heard.
+Each pass that sends the result reads the patches again and asks `decide_send`
+about every kept id. An id is allowed only while the hash is the same. The ids
+to send go to `Patchbay_engine.step_walk_end` with the patches of that same
+reading. That step keeps the one patch with `Patch_walk_laws.Fanout.on_patch`,
+and `Patchbay_heard_at_laws.heard_decide` says where the event is heard.
 
 - [WalkEnd.started_iff](patch_walk/Composition.v) gives the cables that a
   step starts: the ones with the given ids that leave a walk of that name, by
@@ -1118,12 +1117,13 @@ runtime then reads the patches once more and gives the ids to send to
   out patches that share an id and the patches of a turnless cycle. A waiting
   cable of such a patch becomes undeliverable.
 - `WalkEnd.no_later_receiver` shows that nothing else starts when the router
-  reads the patch that the host compared. Each cable that the result starts
+  goes by the patch that the host compared. Each cable that the result starts
   then has a pending id and leads where it led when the receipt settled. The
-  runtime does not ensure this condition. `publish_settled` in
-  [the host](../lib/patchbay_walk_host.ml) compares the hash, then
-  `walk_exits` in [the runtime](../lib/patchbay_runtime.ml) reads the patches
-  again. No lock and no second comparison joins the two readings.
+  code meets this condition with one reading. `walk_exits` in
+  [the runtime](../lib/patchbay_runtime.ml) reads the patches once and gives
+  the host the patch and a `send` that routes by that reading.
+  `publish_settled` in [the host](../lib/patchbay_walk_host.ml) compares the
+  hash of that patch and calls that `send`.
 - `WalkEnd.edited_patch_gets_nothing` is for a pass in which the host finds
   the patch edited, gone, disabled or refused. The host sends nothing, every
   pending id becomes undeliverable, and the receipt can emit.
@@ -1134,15 +1134,17 @@ runtime then reads the patches once more and gives the ids to send to
 - `WalkEnd.neither_check_alone` shows two mistakes. Hearing and the ids alone
   start the other patch's cable of the same id. The patch and the ids alone
   start a cable that was rewired away from the walk after its id was recorded.
-- `WalkEnd.a_save_between_the_readings` shows what that gap allows. The host
-  compares one reading and the router acts on the next. When a patch saved
-  between the two leads a pending cable to another receiver, the result goes
-  there.
+- `WalkEnd.a_save_between_the_readings` shows why the comparison and the route
+  share one reading. If the router read the patches again after the
+  comparison, a patch saved in between could lead a pending cable to another
+  receiver, and the result would start that cable.
 
 The model assumes that two different patches never have the same hash.
 `test_a_walks_end_leaves_only_by_its_own_patch` runs the router on two patches
 that declare a walk of one name. `test_only_waiting_cables_are_sent_again`
 runs the host through a receipt that settles late and then through an edit.
+`test_a_patch_saved_while_a_result_goes_out` runs the host with `walk_exits`
+and saves the patch after the host has read it and before the result goes out.
 
 ### Failure progress
 

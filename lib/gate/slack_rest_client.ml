@@ -670,8 +670,12 @@ let add_reaction_error_reason = function
 
 let http_too_many_requests = 429
 
-let build_add_reaction_request ~token ~channel_id ~timestamp ~name =
-  let url = "https://slack.com/api/reactions.add" in
+type removal_outcome =
+  | Reaction_removed
+  | Reaction_already_absent
+
+let reaction_request ~meth ~token ~channel_id ~timestamp ~name =
+  let url = "https://slack.com/api/" ^ meth in
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   let body =
     Yojson.Safe.to_string
@@ -682,6 +686,9 @@ let build_add_reaction_request ~token ~channel_id ~timestamp ~name =
          ])
   in
   (url, headers, body)
+
+let build_add_reaction_request = reaction_request ~meth:"reactions.add"
+let build_remove_reaction_request = reaction_request ~meth:"reactions.remove"
 
 (* Retry-After holds whole seconds. *)
 let retry_after_sec headers =
@@ -694,7 +701,11 @@ let retry_after_sec headers =
        else None)
     headers
 
-let parse_add_reaction_response (response : Masc_http_client.response) =
+(* reactions.add and reactions.remove answer alike. [already] is the code by
+   which Slack says the message already stands as asked: [already_reacted] for
+   an add, [no_reaction] for a remove. *)
+let parse_reaction_response ~already ~changed ~unchanged
+    (response : Masc_http_client.response) =
   let rate_limited () =
     Rate_limited { retry_after_sec = retry_after_sec response.headers }
   in
@@ -711,8 +722,8 @@ let parse_add_reaction_response (response : Masc_http_client.response) =
       (match
          Gate_rest_json.bool_field "ok" json, Gate_rest_json.string_field "error" json
        with
-       | Some true, _ -> Ok Reaction_added
-       | (Some false | None), Some "already_reacted" -> Ok Reaction_already_present
+       | Some true, _ -> Ok changed
+       | (Some false | None), Some code when String.equal code already -> Ok unchanged
        | (Some false | None), Some "ratelimited" -> Error (rate_limited ())
        | (Some false | None), Some error ->
          (match refusal_outcome_of_code error with
@@ -721,25 +732,29 @@ let parse_add_reaction_response (response : Masc_http_client.response) =
             Error (Rejected { error; messages = response_messages json }))
        | (Some false | None), None -> Error (Transport (Other "ok=false without an error code")))
 
-let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ~timestamp ~name () =
-  let url, headers, body =
-    build_add_reaction_request ~token ~channel_id ~timestamp ~name
-  in
+let parse_add_reaction_response =
+  parse_reaction_response ~already:"already_reacted" ~changed:Reaction_added
+    ~unchanged:Reaction_already_present
+
+let parse_remove_reaction_response =
+  parse_reaction_response ~already:"no_reaction" ~changed:Reaction_removed
+    ~unchanged:Reaction_already_absent
+
+let send_reaction_request ?clock ~timeout_sec ~parse (url, headers, body) =
   let send () =
     match
       Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ()
     with
     | Error message -> Error (Transport (Network message))
-    | Ok response -> parse_add_reaction_response response
+    | Ok response -> parse response
   in
   match send () with
   | Error (Rate_limited { retry_after_sec = Some retry_after_sec } as limited) ->
     (match clock with
      | Some clock when retry_after_sec <= default_http_timeout_sec ->
-       (* Slack named the wait and applied nothing. A resend that lands on a
-          reaction already there answers already_reacted, so it cannot add
-          the reaction twice. *)
+       (* Slack named the wait and applied nothing. A resend that finds the
+          message already as asked answers [already_reacted] or [no_reaction],
+          so it cannot apply the change twice. *)
        Eio.Time.sleep clock retry_after_sec;
        send ()
      | Some _ | None -> Error limited)
@@ -747,6 +762,16 @@ let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     | Error
         (Rate_limited { retry_after_sec = None } | Server_error _ | Rejected _ | Transport _) )
     as result -> result
+
+let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~timestamp ~name () =
+  build_add_reaction_request ~token ~channel_id ~timestamp ~name
+  |> send_reaction_request ?clock ~timeout_sec ~parse:parse_add_reaction_response
+
+let remove_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~timestamp ~name () =
+  build_remove_reaction_request ~token ~channel_id ~timestamp ~name
+  |> send_reaction_request ?clock ~timeout_sec ~parse:parse_remove_reaction_response
 
 (* ---- Private file download (files:read) & SSRF guard ---- *)
 

@@ -702,6 +702,33 @@ let test_parse_add_reaction_response_splits_partial_codes () =
   | Ok _ | Error (R.Rate_limited _ | R.Server_error _ | R.Transport _) ->
     fail "any other code applied nothing, so it is Rejected"
 
+(* reactions.remove answers like reactions.add; [no_reaction] means the
+   message already stands as asked, which is not a refusal. *)
+let test_remove_reaction_reads_no_reaction_as_absent () =
+  let url, _, body =
+    R.build_remove_reaction_request ~token:"xoxb-test" ~channel_id:"C1"
+      ~timestamp:"1700000000.000100"
+      ~name:(match R.reaction_name_of_string "eyes" with
+             | Ok name -> name
+             | Error detail -> fail detail)
+  in
+  check string "method" "https://slack.com/api/reactions.remove" url;
+  check string "body names the message and the emoji"
+    {|{"channel":"C1","timestamp":"1700000000.000100","name":"eyes"}|} body;
+  let parse body =
+    R.parse_remove_reaction_response { Masc_http_client.status = 200; headers = []; body }
+  in
+  (match parse {|{"ok":true}|} with
+   | Ok R.Reaction_removed -> ()
+   | Ok R.Reaction_already_absent | Error _ -> fail "ok:true removed it");
+  (match parse {|{"ok":false,"error":"no_reaction"}|} with
+   | Ok R.Reaction_already_absent -> ()
+   | Ok R.Reaction_removed | Error _ -> fail "no_reaction is already absent");
+  match parse {|{"ok":false,"error":"already_reacted"}|} with
+  | Error (R.Rejected { error; _ }) -> check string "an add's code is a refusal here" "already_reacted" error
+  | Ok _ | Error (R.Rate_limited _ | R.Server_error _ | R.Transport _) ->
+    fail "already_reacted does not settle a remove"
+
 let () =
   run "Slack_rest_client"
     [
@@ -709,6 +736,8 @@ let () =
         [
           test_case "fatal and internal codes may have applied" `Quick
             test_parse_add_reaction_response_splits_partial_codes;
+          test_case "remove reads no_reaction as absent" `Quick
+            test_remove_reaction_reads_no_reaction_as_absent;
         ] );
       ( "conversations_history",
         [

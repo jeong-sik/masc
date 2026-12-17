@@ -67,10 +67,11 @@ val metric_discord_outbound_replies : string
     Labels: [event], [route]. *)
 val metric_slack_gateway_events : string
 
-(** Triggered Slack inbound messages after keeper binding lookup.
+(** Triggered Slack inbound messages after keeper binding lookup, and the
+    reactions that show their turn's state.
     Labels: [outcome] =
     [dropped_unbound | dispatch_unavailable | gate_error | receipt_reacted |
-     receipt_reaction_error]. *)
+     receipt_reaction_error | turn_state_reacted | turn_state_reaction_error]. *)
 val metric_slack_inbound_dispatch : string
 
 (** Record-only ambient Slack messages (parity with Discord).

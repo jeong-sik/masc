@@ -29,6 +29,11 @@ type inbound_outcome =
   | Receipt_reacted
       (** A message the Keeper's queue took was marked with a reaction. *)
   | Receipt_reaction_error  (** The reaction on a taken message failed. *)
+  | Turn_state_reacted
+      (** A message's reactions now show its turn's state. *)
+  | Turn_state_reaction_error
+      (** Slack refused a reaction that shows a turn's state, or no token
+          could send it. *)
   | Dropped_keeper_has_own_app
       (** A shared-app row named a Keeper whose own app receives instead. *)
 

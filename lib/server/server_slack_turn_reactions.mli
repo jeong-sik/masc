@@ -1,0 +1,58 @@
+(** A Slack message's reactions show where its Keeper turn stands (RFC
+    a-keeper-uses-slack-to-the-full §3.2, E1).
+
+    Each message a Keeper's queue took is one chat operation, whose [source]
+    names the Slack channel and the message's [ts]. The reaction is a
+    projection of the operation's state: it never changes the state, and a
+    reaction Slack refuses is logged and counted, not retried. *)
+
+(** What the message shows. *)
+type mark =
+  | Received  (** The queue took it: 👀 [eyes]. *)
+  | Working  (** The turn runs: ⏳ [hourglass_flowing_sand]. *)
+  | Answered  (** The turn ended with its answer: ✅ [white_check_mark]. *)
+  | Failed  (** The turn ended without one: ❌ [x]. *)
+  | Stopped
+      (** A person stopped the turn or took the message off the queue: ⏹️
+          [black_square_for_stop]. *)
+
+val mark_of_state : Keeper_chat_operation.state -> mark
+(** [Failed] with [Turn_cancelled], the stop button's settlement, is
+    [Stopped]; every other failure is [Failed]. *)
+
+val marks_of_batch : Keeper_chat_operation.t list -> (Keeper_chat_operation.t * mark) list
+(** The marks of one batch, in its order. A batch runs as one turn: a claim
+    moves only its head to [Running], and its members stay [Queued] until
+    the head settles. So while any operation of the batch runs, a [Queued]
+    member is [Working]. Every other operation has the {!mark_of_state} of
+    its own state. *)
+
+val reaction : mark -> (Slack_rest_client.reaction_name, string) result
+(** The Slack emoji name the mark puts on the message. *)
+
+val superseded : mark -> mark list
+(** The marks whose reactions come off when [mark] goes on. A turn that
+    ends takes off both [Received] and [Working]. *)
+
+(** Where the reactions go. *)
+type target =
+  { channel_id : string
+  ; message_ts : string
+  ; direct_messages_team_id : string option
+  }
+
+val target_of_source : Yojson.Safe.t -> target option
+(** [None] for a source that does not decode, that is not a Slack turn, or
+    that carries no message [ts]. *)
+
+type t
+
+val start : sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
+(** One fiber on [sw] applies projections in the order they were asked for,
+    so a turn's [Working] lands before its end. *)
+
+val project : t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
+(** Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
+    waits on Slack: the Keeper's Owner calls this while it settles a turn.
+    The new mark goes on before the old ones come off; when Slack refuses
+    the new mark, the old ones stay. *)

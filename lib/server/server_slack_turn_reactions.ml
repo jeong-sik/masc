@@ -1,0 +1,178 @@
+type mark =
+  | Received
+  | Working
+  | Answered
+  | Failed
+  | Stopped
+
+module Op = Keeper_chat_operation
+
+let mark_of_state : Op.state -> mark = function
+  | Op.Queued -> Received
+  | Op.Running _ -> Working
+  | Op.Succeeded _ -> Answered
+  | Op.Cancelled _ -> Stopped
+  | Op.Failed { failure = { kind = Op.Turn_cancelled; _ }; _ } -> Stopped
+  | Op.Failed
+      { failure =
+          { kind =
+              ( Interrupted_by_restart | Turn_exception | Store_unavailable
+              | No_queued_operation | Invalid_input | Turn_invariant | Delivery_failed )
+          ; _
+          }
+      ; _
+      } -> Failed
+;;
+
+(* Slack's own names for the five emoji (RFC §3.2). *)
+let emoji_name = function
+  | Received -> "eyes"
+  | Working -> "hourglass_flowing_sand"
+  | Answered -> "white_check_mark"
+  | Failed -> "x"
+  | Stopped -> "black_square_for_stop"
+;;
+
+let reaction mark = Slack_rest_client.reaction_name_of_string (emoji_name mark)
+
+(* A claim moves only the batch's head to Running; the members stay Queued
+   until the head settles and the store copies its end onto them. *)
+let marks_of_batch operations =
+  let running =
+    List.exists
+      (fun (operation : Op.t) ->
+         match operation.state with
+         | Op.Running _ -> true
+         | Op.Queued | Op.Succeeded _ | Op.Failed _ | Op.Cancelled _ -> false)
+      operations
+  in
+  List.map
+    (fun (operation : Op.t) ->
+       ( operation
+       , match operation.state with
+         | Op.Queued -> if running then Working else Received
+         | (Op.Running _ | Op.Succeeded _ | Op.Failed _ | Op.Cancelled _) as state ->
+           mark_of_state state ))
+    operations
+;;
+
+let superseded = function
+  | Received -> [ Working ]
+  | Working -> [ Received ]
+  | Answered | Failed | Stopped -> [ Received; Working ]
+;;
+
+type target =
+  { channel_id : string
+  ; message_ts : string
+  ; direct_messages_team_id : string option
+  }
+
+(* The Slack gateway writes every source it submits through this codec, so a
+   source that does not decode is not a Slack message. *)
+let target_of_source source =
+  match Keeper_chat_operation_payload.source_of_json source with
+  | Error _ -> None
+  | Ok { Keeper_chat_operation_payload.continuation_channel; external_message_id; _ } ->
+    (match continuation_channel, external_message_id with
+     | Keeper_continuation_channel.Slack { channel_id; direct_messages_team_id; _ }, Some message_ts
+       -> Some { channel_id; message_ts; direct_messages_team_id }
+     | Keeper_continuation_channel.Slack _, None
+     | ( ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+         | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+         | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+         | Keeper_continuation_channel.Unrouted _ )
+       , (Some _ | None) ) -> None)
+;;
+
+type job =
+  { keeper_name : string
+  ; target : target
+  ; mark : mark
+  }
+
+type t = { jobs : job Eio.Stream.t }
+
+let record_failure ~keeper_name ~target ~mark detail =
+  Slack_observability.record_inbound_dispatch Slack_observability.Turn_state_reaction_error;
+  Log.Server.warn
+    "slack turn state reaction failed (keeper=%s channel=%s ts=%s mark=%s): %s"
+    keeper_name target.channel_id target.message_ts (emoji_name mark) detail
+;;
+
+(* The new mark goes on before the old ones come off, so the message is
+   never bare between them. When the new mark is refused the old ones stay:
+   the message keeps its last shown state, and the next projection tries
+   again. *)
+let show ~clock ~token ~keeper_name target mark =
+  let call_with mark call =
+    match reaction mark with
+    | Error detail -> Error detail
+    | Ok name ->
+      call ~name
+      |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
+  in
+  let put =
+    call_with mark (fun ~name ->
+      Slack_rest_client.add_reaction ~clock ~token ~channel_id:target.channel_id
+        ~timestamp:target.message_ts ~name ()
+      |> Result.map (fun (_ : Slack_rest_client.reaction_outcome) -> ()))
+  in
+  match put with
+  | Error detail -> record_failure ~keeper_name ~target ~mark detail
+  | Ok () ->
+    let failures =
+      List.filter_map
+        (fun old ->
+           match
+             call_with old (fun ~name ->
+               Slack_rest_client.remove_reaction ~clock ~token ~channel_id:target.channel_id
+                 ~timestamp:target.message_ts ~name ()
+               |> Result.map (fun (_ : Slack_rest_client.removal_outcome) -> ()))
+           with
+           | Ok () -> None
+           | Error detail -> Some (old, detail))
+        (superseded mark)
+    in
+    (match failures with
+     | [] -> Slack_observability.record_inbound_dispatch Slack_observability.Turn_state_reacted
+     | _ :: _ ->
+       List.iter (fun (old, detail) -> record_failure ~keeper_name ~target ~mark:old detail) failures)
+;;
+
+let apply ~clock { keeper_name; target; mark } =
+  match
+    Server_slack_delivery_token.await ~keeper_name ~channel_id:target.channel_id
+      ~direct_messages_team_id:target.direct_messages_team_id
+  with
+  | Error error -> record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
+  | Ok token -> show ~clock ~token ~keeper_name target mark
+;;
+
+(* Unbounded on purpose: [project] runs inside a Keeper's Owner, which must
+   not wait on Slack. The queue drains at Slack's answer speed, and each
+   message adds at most three reactions and takes off two (RFC §3.2). *)
+let start ~sw ~clock =
+  let jobs = Eio.Stream.create max_int in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec loop () =
+      let job = Eio.Stream.take jobs in
+      (try apply ~clock job with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | exn ->
+         Log.Server.warn "slack turn state reactions for keeper=%s raised: %s" job.keeper_name
+           (Printexc.to_string exn));
+      loop ()
+    in
+    loop ());
+  { jobs }
+;;
+
+let project t ~keeper_name operations =
+  List.iter
+    (fun ((operation : Op.t), mark) ->
+       match target_of_source operation.source with
+       | None -> ()
+       | Some target -> Eio.Stream.add t.jobs { keeper_name; target; mark })
+    (marks_of_batch operations)
+;;

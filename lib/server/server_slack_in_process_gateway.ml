@@ -948,8 +948,9 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
       }
 
 (* The mark a message gets when its Keeper's queue takes it, as on Discord:
-   the turn posts the answer when it runs, so the queue receipt is not text. *)
-let receipt_reaction = Slack_rest_client.reaction_name_of_string "eyes"
+   the turn posts the answer when it runs, so the queue receipt is not text.
+   The turn's later states replace it (Server_slack_turn_reactions). *)
+let receipt_reaction = Server_slack_turn_reactions.reaction Server_slack_turn_reactions.Received
 
 type reply_failure =
   | Reply_app_unreachable of Slack_app.token_error
@@ -996,11 +997,51 @@ let send_ephemeral ~app ~clock ~channel_id ~user_id ~thread_ts ~text =
     Slack_rest_client.post_ephemeral ~clock ~token ~channel_id ~user_id ?thread_ts ~text ()
     |> Result.map_error (fun error -> Reply_not_sent error)
 
+(* The receipt runs on the ingress lane, so the Owner may claim the turn
+   before 👀 lands, and the turn's own projection then finds no 👀 to take
+   off (Server_slack_turn_reactions). The Owner answers this read in the
+   order it claims: a read after the claim sees the turn started, and a
+   read before it means the turn's projection comes after 👀 landed. *)
+let take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted =
+  let { channel_id; message_ts; keeper_name; operation_id; _ } = accepted in
+  let started =
+    match Keeper_chat_operation.Operation_id.of_string operation_id with
+    | Error detail -> Error detail
+    | Ok id ->
+      Keeper_owner_registry.batch_operations ~base_path:base_dir ~keeper_name id
+      |> Result.map_error Keeper_owner_registry.command_error_to_string
+      |> Result.map (fun batch ->
+        List.exists
+          (fun ((operation : Keeper_chat_operation.t), mark) ->
+             Keeper_chat_operation.Operation_id.equal operation.operation_id id
+             &&
+             match mark with
+             | Server_slack_turn_reactions.Received -> false
+             | Server_slack_turn_reactions.(Working | Answered | Failed | Stopped) -> true)
+          (Server_slack_turn_reactions.marks_of_batch batch))
+  in
+  let taken_back =
+    match started with
+    | Error detail -> Error detail
+    | Ok false -> Ok ()
+    | Ok true ->
+      Slack_rest_client.remove_reaction ~clock ~token ~channel_id ~timestamp:message_ts ~name ()
+      |> Result.map (fun (_ : Slack_rest_client.removal_outcome) -> ())
+      |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
+  in
+  match taken_back with
+  | Ok () -> ()
+  | Error detail ->
+    Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reaction_error;
+    Log.Server.warn
+      "slack receipt reaction not taken back (channel=%s keeper=%s operation=%s): %s"
+      channel_id keeper_name operation_id detail
+
 (* Runs only after [accepted_receipt] answered [Durable_accepted], so the
    operation is in the Keeper's queue. The gateway's bot token is read here,
    so a missing one fails the way a refused request does: logged and counted
    as a failed receipt. *)
-let mark_receipt ~app ~clock accepted =
+let mark_receipt ~app ~clock ~base_dir accepted =
   let { channel_id; message_ts; keeper_name; operation_id; _ } = accepted in
   let marked =
     match gateway_bot_token app, receipt_reaction with
@@ -1009,11 +1050,13 @@ let mark_receipt ~app ~clock accepted =
     | Some token, Ok name ->
       Slack_rest_client.add_reaction ~clock ~token ~channel_id ~timestamp:message_ts
         ~name ()
+      |> Result.map (fun outcome -> token, name, outcome)
       |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
   in
   match marked with
-  | Ok (Slack_rest_client.Reaction_added | Slack_rest_client.Reaction_already_present) ->
-    Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reacted
+  | Ok (token, name, (Slack_rest_client.Reaction_added | Slack_rest_client.Reaction_already_present)) ->
+    Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reacted;
+    take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted
   | Error detail ->
     Slack_observability.record_inbound_dispatch
       Slack_observability.Receipt_reaction_error;
@@ -1788,7 +1831,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
            let lane = Connector_ingress_lane.Keeper_lane accepted.keeper_name in
            let ingress_event_id = Connector_ingress_lane.{source="slack_triggered"; opaque_id=event_id} in
            let delivery = match deliver with Some deliver -> deliver
-             | None -> fun () -> mark_receipt ~app ~clock accepted in
+             | None -> fun () -> mark_receipt ~app ~clock ~base_dir accepted in
            (* The durable Keeper operation owns the actual reply. This lane
               only marks the message as received; failure is not lost ingress. *)
            match Connector_ingress_lane.submit ingress ~lane ~event_id:ingress_event_id delivery with

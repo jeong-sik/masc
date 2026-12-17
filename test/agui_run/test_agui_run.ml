@@ -262,7 +262,10 @@ let with_server ?execute f =
       require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
       let operation_runner =
-        let runner = Stream.operation_runner ~state ~clock in
+        let runner =
+          Stream.operation_runner ~state ~clock
+            ~turn_reactions:(Server_slack_turn_reactions.start ~sw ~clock)
+        in
         match execute with
         | None -> { runner with ready = (fun ~keeper_name:_ -> false) }
         | Some execute -> { runner with ready = (fun ~keeper_name:_ -> true); execute }

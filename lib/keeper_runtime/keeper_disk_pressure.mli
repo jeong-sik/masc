@@ -92,3 +92,7 @@ val equal_reading : reading -> reading -> bool
 val reset_for_tests : unit -> unit
 val observation_fields : unit -> (string * Yojson.Safe.t) list
 val snapshot_json : ?now:float -> masc_root:string -> unit -> Yojson.Safe.t
+
+val measured_json : masc_root:string -> unit -> Yojson.Safe.t
+(** {!snapshot_json} from a new probe of [masc_root]. It neither reads nor
+    fills the probe cache, so the answer is measured during the call. *)

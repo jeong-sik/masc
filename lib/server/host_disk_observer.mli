@@ -8,8 +8,7 @@
     When the reading differs from the previous one, the fiber reports a
     [host_disk] Dashboard observation for that workspace. Readers follow that
     announcement and do not ask on a timer. They read [Query.hostDisk], which
-    answers from this fiber's measurement through the probe cache or from a
-    newer probe. *)
+    probes the directory again for each read. *)
 
 val install :
   state:Mcp_server.server_state -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit

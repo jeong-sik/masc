@@ -1438,7 +1438,7 @@ let make_host_disk_field ~authorize =
       | Error msg -> Error msg
       | Ok config ->
           Ok
-            (Keeper_disk_pressure.snapshot_json
+            (Keeper_disk_pressure.measured_json
                ~masc_root:(Workspace.masc_dir config) ()
              |> decode_disk_observation))
 

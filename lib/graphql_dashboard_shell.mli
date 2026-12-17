@@ -30,11 +30,10 @@ val make_host_disk_field :
   authorize:('ctx -> (Workspace.config, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field
 (** Build [Query.hostDisk: DashboardShellDiskObservation] once with the
-    schema. It reads {!Keeper_disk_pressure.snapshot_json} for the
-    workspace's [.masc] directory, the path the host disk observer measures.
-    The probe cache can answer with the observer's last measurement, and a
-    new probe answers otherwise, so a reader that follows [host_disk] reads
-    the announced disk or a newer one. [null] when
+    schema. Each read probes the workspace's [.masc] directory, the path the
+    host disk observer measures, without the probe cache
+    ({!Keeper_disk_pressure.measured_json}), so a reader that follows
+    [host_disk] reads a measurement taken after the announcement. [null] when
     the probe's answer does not decode. The caller authorizes every read
     before the probe. *)
 

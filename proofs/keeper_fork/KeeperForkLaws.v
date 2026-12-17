@@ -515,6 +515,22 @@ Theorem unknown_keeps_key {D R P : Type} (d : D) (p : P) :
   quarantined (Joined o) Destination_closed = false.
 Proof. auto. Qed.
 
+(** A station can establish that its invitation closed. A chat service gives
+    no such evidence, so a reply whose end is unknown would keep its room
+    for good. The writer has left by then, and the transcript says that the
+    reply is unconfirmed. Only order is at stake: a reply that lands late can
+    follow a newer one. *)
+Definition held {D R P : Type} (channel : bool) (s : phase D R P) (obs : observation) :=
+  negb channel && quarantined s obs.
+
+Theorem unknown_reply_frees_room {D R P : Type} (s : phase D R P) obs :
+  held true s obs = false.
+Proof. reflexivity. Qed.
+
+Theorem station_hold_unchanged {D R P : Type} (s : phase D R P) obs :
+  held false s obs = quarantined s obs.
+Proof. reflexivity. Qed.
+
 Section Schedule.
 Context {key ticket : Type}.
 Variable same : key -> key -> bool.
@@ -1419,15 +1435,15 @@ End Handoff.
 
 (** A journaled transcript is readable as evidence but never a new
     request. In particular an unknown send cannot publish a draft to
-    history, and a replay has no power to mint another answer. *)
+    history, and a replay has no power to mint another answer. A fork that
+    failed sent nothing. Its message goes back to the Keeper's own turn,
+    which writes the history. *)
 Inductive channel_line (D : Type) :=
 | Spoken (answer : D)
-| Reply_failed
 | Reply_unknown
 | Reply_cancelled.
 
 Arguments Spoken {D}.
-Arguments Reply_failed {D}.
 Arguments Reply_unknown {D}.
 Arguments Reply_cancelled {D}.
 
@@ -1438,7 +1454,7 @@ Definition channel_history (o : outcome D R P) : option (channel_line D) :=
   match o with
   | Proposed _ => None
   | Applied d r => if verified d r then Some (Spoken d) else None
-  | Failed _ => Some Reply_failed
+  | Failed _ => None
   | Uncertain _ _ => Some Reply_unknown
   | Cancelled => Some Reply_cancelled
   end.
@@ -1471,32 +1487,77 @@ Qed.
 Theorem unknown_drafts_irrelevant x y p q :
   channel_history (Uncertain x p) = channel_history (Uncertain y q).
 Proof. reflexivity. Qed.
+
+(** Whether a message goes back to the Keeper's own turn. *)
+Definition handed_back (s : phase D R P) :=
+  match settled s with Some (Failed _) => true | _ => false end.
+
+Theorem handed_back_has_no_line o :
+  handed_back (Ready o) = true -> channel_history o = None.
+Proof. destruct o; unfold handed_back; simpl; intro H; try discriminate H; reflexivity. Qed.
+
+(** A send that may have reached the channel never goes back, so the
+    speaker cannot get two answers. *)
+Theorem possible_send_stays mode d a s :
+  step mode (Dispatching d) a = Some s -> handed_back s = true ->
+  exists p, a = Reject p.
+Proof.
+  destruct a; simpl; try discriminate;
+    repeat match goal with |- context [match ?x with _ => _ end] => destruct x end;
+    intros H; inversion H; subst; simpl; try discriminate; eauto.
+Qed.
+
+Theorem handed_back_survives_join o :
+  handed_back (Joined o) = handed_back (Ready o).
+Proof. reflexivity. Qed.
 End Transcript.
 
 (** Native operations and existing chat operations share an owner. Under
     that owner's serialization, earlier ordinary work keeps its lane.
     When ordinary work follows a fork it can be accepted immediately but
     must wait to be claimed. These rules also apply to file-bearing events
-    and to old work that crosses a change of policy. *)
-Definition native_route t f (offered pending_turn : bool) :=
-  route_operation t f (offered && negb pending_turn).
+    and to old work that crosses a change of policy.
 
-Theorem native_start_iff t f p pending :
-  native_route t f p pending = Start_dialogue <->
-    t = Unseen /\ f = Unseen /\ p = true /\ pending = false.
-Proof.
-  unfold native_route. rewrite new_dialogue_only, andb_true_iff, negb_true_iff.
-  tauto.
-Qed.
+    A fork has no tools. It answers only while the Keeper is busy with
+    another turn. An idle Keeper answers itself. [returned] says that the
+    fork was handed back. If it is the fork of this exact message, the
+    message is an ordinary one, and no second fork starts for it. *)
+Definition native_route t f (returned offered busy pending_turn : bool) :=
+  match f, returned with
+  | Matching, true => route_operation t Unseen false
+  | _, _ => route_operation t f (offered && busy && negb pending_turn)
+  end.
 
-Theorem earlier_turn_stays_serial p :
-  native_route Unseen Unseen p true = Queue_turn.
-Proof. now destruct p. Qed.
+Theorem native_start_iff t f r p busy pending :
+  native_route t f r p busy pending = Start_dialogue <->
+    t = Unseen /\ f = Unseen /\ p = true /\ busy = true /\ pending = false.
+Proof. destruct t, f, r, p, busy, pending; simpl; intuition discriminate. Qed.
 
-Theorem native_replay_stays_put t f p a b :
+Theorem idle_keeper_answers r p pending :
+  native_route Unseen Unseen r p false pending = Queue_turn.
+Proof. now destruct r, p, pending. Qed.
+
+Theorem earlier_turn_stays_serial r p busy :
+  native_route Unseen Unseen r p busy true = Queue_turn.
+Proof. now destruct r, p, busy. Qed.
+
+(** A redelivery finds the first decision, whether or not the Keeper is
+    still busy. *)
+Theorem native_replay_stays_put t f r p p' busy busy' a b :
   t <> Unseen \/ f <> Unseen ->
-  native_route t f p a = native_route t f (negb p) b.
-Proof. destruct t, f; simpl; intuition. Qed.
+  native_route t f r p busy a = native_route t f r p' busy' b.
+Proof. destruct t, f, r; simpl; intuition congruence. Qed.
+
+(** The returned message gets one turn. A repeated hand-back, or the same
+    event sent again by the service, finds that turn. *)
+Theorem returned_message_gets_one_turn p busy pending :
+  native_route Unseen Matching true p busy pending = Queue_turn /\
+  native_route Matching Matching true p busy pending = Reuse_turn.
+Proof. split; reflexivity. Qed.
+
+Theorem changed_message_is_refused r p busy pending :
+  native_route Unseen Conflict r p busy pending = Refuse_operation.
+Proof. now destruct r. Qed.
 
 Section RoomOrder.
 Context {id : Type}.
@@ -1527,8 +1588,8 @@ Theorem unreadable_blocks_only_native k :
   may_claim_turn (Some k) None = false /\ may_claim_turn None None = true.
 Proof. split; reflexivity. Qed.
 
-Theorem no_overlap_from_either_side t f p pending k active a :
-  (native_route t f p pending = Start_dialogue -> pending = false) /\
+Theorem no_overlap_from_either_side t f r p busy pending k active a :
+  (native_route t f r p busy pending = Start_dialogue -> pending = false) /\
   (In a active -> same_conversation eq_id k a = true ->
      may_claim_turn (Some k) (Some active) = false).
 Proof.
@@ -1540,8 +1601,8 @@ Qed.
 End RoomOrder.
 
 (** A previous lifetime cannot start another turn or deliver its private
-    result to a new owner. It may still have an external writer or an
-    unresolved send. An unobservable room set needs a fresh observation. *)
+    result to a new owner. It may still have an external writer. An
+    unobservable room set needs a fresh observation. *)
 Definition same_dialogue_owner {id : Type} (eq_id : id -> id -> bool)
     (trace_equal : bool) (expected : id) (live : option id) :=
   match live with Some actual => trace_equal && eq_id expected actual | None => false end.
@@ -1561,21 +1622,22 @@ Section Earlier.
 Context {D R P : Type}.
 Local Notation state := (phase D R P).
 Definition room_predecessor (same : bool) (s : state) :=
-  same || occupied s || quarantined s Unresolved.
+  same || occupied s.
 
-Theorem previous_only_effects (s : state) :
-  room_predecessor false s = true <->
-    occupied s = true \/ quarantined s Unresolved = true.
-Proof. simpl. apply orb_true_iff. Qed.
+Theorem previous_only_writers (s : state) :
+  room_predecessor false s = true <-> occupied s = true.
+Proof. reflexivity. Qed.
 
 Theorem retired_wait_cannot_block :
   room_predecessor false Waiting = false /\
   room_predecessor false (Ready Cancelled) = false.
 Proof. split; reflexivity. Qed.
 
-Theorem older_unknown_holds d p :
+(** A retired owner never writes its transcript line, so nothing would ever
+    release a room that waited for it. *)
+Theorem older_writer_holds d p :
   room_predecessor false (Dispatching d) = true /\
-  room_predecessor false (Joined (Uncertain d p)) = true.
+  room_predecessor false (Ready (Uncertain d p)) = false.
 Proof. split; reflexivity. Qed.
 
 Definition writer_left_room (s next : state) :=
@@ -1585,6 +1647,10 @@ Theorem retirement_wake s next :
   occupied s = true -> room_predecessor false next = false ->
   writer_left_room s next = true.
 Proof. unfold writer_left_room. intros -> ->. reflexivity. Qed.
+
+Theorem unknown_send_wakes_room d p :
+  writer_left_room (Dispatching d) (Ready (Uncertain d p)) = true.
+Proof. reflexivity. Qed.
 End Earlier.
 
 Definition retry_observation (missing due changed ready : bool) :=
@@ -1646,33 +1712,34 @@ Definition turn_record (id : turn_identity) (exact : bool) :=
   | Identity_conflict => Conflict
   end.
 
-Definition alias_route scoped alias exact f p pending :=
-  native_route (turn_record (original_turn scoped alias) exact) f p pending.
+Definition alias_route scoped alias exact f returned p busy pending :=
+  native_route (turn_record (original_turn scoped alias) exact) f returned p busy pending.
 
-Theorem alias_new_iff scoped alias exact f p pending :
-  let path := alias_route scoped alias exact f p pending in
+Theorem alias_new_iff scoped alias exact f returned p busy pending :
+  let path := alias_route scoped alias exact f returned p busy pending in
   (path = Start_dialogue \/ path = Queue_turn) <->
-  scoped = false /\ (alias = Absent_alias \/ alias = Separate_channel) /\ f = Unseen.
+  scoped = false /\ (alias = Absent_alias \/ alias = Separate_channel) /\
+  (f = Unseen \/ f = Matching /\ returned = true).
 Proof.
-  destruct scoped,alias,exact,f,p,pending; simpl; intuition discriminate.
+  destruct scoped,alias,exact,f,returned,p,busy,pending; simpl; intuition discriminate.
 Qed.
 
-Theorem two_receipts_refused exact f p pending :
-  alias_route true Same_event exact f p pending = Refuse_operation.
+Theorem two_receipts_refused exact f returned p busy pending :
+  alias_route true Same_event exact f returned p busy pending = Refuse_operation.
+Proof. now destruct f, returned. Qed.
+
+Theorem unknown_alias_refused scoped exact f returned p busy pending :
+  alias_route scoped Unknown_alias exact f returned p busy pending = Refuse_operation.
+Proof. now destruct f, returned. Qed.
+
+Theorem alias_migration f returned p busy pending :
+  alias_route false Same_event true f returned p busy pending =
+  alias_route true Absent_alias true f returned p busy pending.
 Proof. reflexivity. Qed.
 
-Theorem unknown_alias_refused scoped exact f p pending :
-  alias_route scoped Unknown_alias exact f p pending = Refuse_operation.
-Proof. reflexivity. Qed.
-
-Theorem alias_migration f p pending :
-  alias_route false Same_event true f p pending =
-  alias_route true Absent_alias true f p pending.
-Proof. reflexivity. Qed.
-
-Theorem unrelated_time_collision scoped exact f p pending :
-  alias_route scoped Separate_channel exact f p pending =
-  alias_route scoped Absent_alias exact f p pending.
+Theorem unrelated_time_collision scoped exact f returned p busy pending :
+  alias_route scoped Separate_channel exact f returned p busy pending =
+  alias_route scoped Absent_alias exact f returned p busy pending.
 Proof. reflexivity. Qed.
 
 Definition new_turn_key {A : Type} (connector : bool) (wire scoped : A) :=

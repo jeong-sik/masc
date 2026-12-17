@@ -83,11 +83,12 @@ let persist_as_tool_blob ~base_dir ?redaction ~mime ~raw_payload ~width ~height 
       }
 
 let persisted_attachment ?redaction ~base_dir (att : attachment) =
-  (* Persist supported binary payloads in [Attachment_store] (never base64 in
-     [Tool_blob_store]) and replace [att.data] with the canonical attachment
-     URL [/api/v1/attachments/att_<64hex>]. Textual / unsupported attachments
-     (e.g. .txt/.md/.csv/.json) and non-base64 payloads are redacted and stored
-     durably in [Tool_blob_store] so zero text originals are lost. *)
+  (* Persist base64 payloads the store accepts in [Attachment_store] (never
+     base64 in [Tool_blob_store]) and replace [att.data] with the canonical
+     attachment URL [/api/v1/attachments/att_<64hex>]. Text the store keeps
+     (e.g. .txt/.csv/.json) is redacted first. Payloads the store refuses and
+     non-base64 payloads are redacted and stored durably in [Tool_blob_store]
+     so zero text originals are lost. *)
   let store = Attachment_store.create ~base_path:base_dir in
   let existing_id =
     match Attachment_store.parse_id (String.trim att.id) with
@@ -128,6 +129,14 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
         ~height:att.height
         att
     | Ok bytes ->
+      (* No signature names text, so the store keeps such bytes as [Text].
+         They are redacted before [put], as the tool-blob path below redacts
+         them; bytes a signature names (images, documents, media) are not. *)
+      let bytes =
+        match redaction, Attachment_store.sniff_mime bytes with
+        | Some r, None -> Keeper_secret_redaction.redact_text r bytes
+        | None, (None | Some _) | Some _, Some _ -> bytes
+      in
       let declared_mime =
         let m = String.trim att.mime_type in
         if String.equal m "" then None else Some m

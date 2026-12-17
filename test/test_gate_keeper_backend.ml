@@ -984,6 +984,23 @@ let test_keeper_multimodal_input_preserves_binary_document () =
   | Ok _ -> fail "PDF should remain one AGENT_CORE document block"
   | Error err -> fail ("PDF document projection failed: " ^ err)
 
+(* [text/html] is no attachment type: before 5a it was inlined as text; now a
+   provider document input would receive markup it refuses, so intake refuses
+   it and names the type. *)
+let test_keeper_multimodal_input_refuses_an_unnamed_document_type () =
+  let attachments, media =
+    document_input ~mime_type:"text/html"
+      ~payload:(Base64.encode_string "<h1>heading</h1>")
+  in
+  match
+    to_agent_core_blocks ~media_store:test_media_store ~attachments
+      [ Keeper_multimodal_input.User_document media ]
+  with
+  | Ok _ -> fail "text/html should not reach the provider as a document"
+  | Error err ->
+      check bool "the refusal names the media type" true
+        (string_contains err "text/html")
+
 let test_keeper_multimodal_input_rejects_invalid_text_document_payload () =
   let attachments, media =
     document_input ~mime_type:"text/markdown" ~payload:"%%%"
@@ -4898,6 +4915,8 @@ let () =
             test_keeper_multimodal_input_names_text_documents_for_the_reader;
           test_case "multimodal input preserves binary documents" `Quick
             test_keeper_multimodal_input_preserves_binary_document;
+          test_case "multimodal input refuses an unnamed document type" `Quick
+            test_keeper_multimodal_input_refuses_an_unnamed_document_type;
           test_case "multimodal input rejects invalid text document payload" `Quick
             test_keeper_multimodal_input_rejects_invalid_text_document_payload;
           test_case "multimodal input accepts mixed-case data URL" `Quick

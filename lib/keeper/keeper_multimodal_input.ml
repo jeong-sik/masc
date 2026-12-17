@@ -829,6 +829,10 @@ let hydrate_attachments ~base_path ~attachments blocks =
 type document_projection =
   | Text_attachment of Text_format.t
   | Preserve_document
+  | Unsupported_document
+      (* A media type the attachment store does not name, such as
+         [text/html]: no reader takes it, and a provider document input
+         would refuse it, so the block is refused at intake. *)
 
 (* A text attachment (Text_format) enters history as a document block under
    its canonical MIME type, and Keeper_media_reading's [builtin.text] reader
@@ -843,8 +847,9 @@ let document_projection_of_media_type media_type =
       | Attachment_store.Audio_wav | Attachment_store.Audio_ogg
       | Attachment_store.Audio_midi | Attachment_store.Audio_mp4
       | Attachment_store.Audio_webm | Attachment_store.Video_mp4
-      | Attachment_store.Video_webm | Attachment_store.Video_quicktime )
-  | None -> Preserve_document
+      | Attachment_store.Video_webm | Attachment_store.Video_quicktime ) ->
+    Preserve_document
+  | None -> Unsupported_document
 
 (* The reading of a document block names only its digest, so a text block
    before it names the file: its name, attachment id, MIME type and size. *)
@@ -906,6 +911,12 @@ let document_blocks ~att ~attachment_id ~media_type data =
         [ Llm_provider.Types.document_block ~media_type
             ~source:(Llm_provider.Types.Base64 data)
         ]
+  | Unsupported_document ->
+      Error
+        (Printf.sprintf
+           "document user block %S has media type %S, which no attachment \
+            type names"
+           attachment_id media_type)
 
 let document_block_to_agent_core ?base_path ~attachments media =
   match resolve_media_payload ?base_path ~attachments "document" media with

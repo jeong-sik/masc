@@ -10,9 +10,12 @@
  */
 
 import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
+import { inJack, moduleAddrKey, outJack } from './patchbay-address'
 import {
+  newCable,
   nextUniqueSlug,
   renderPatchToml,
+  TOOL_RESULT_PORTS,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbayPatch,
@@ -86,6 +89,21 @@ export interface WalkthroughAutofillResult {
   readonly triggerPulse?: WalkthroughPulseRequest
 }
 
+const BUILDERS: WalkthroughGroupSpec = {
+  id: 'builders',
+  name: '구현 그룹',
+  role: '작업 구현·제출',
+  description: '작업 구현·제출',
+  instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출합니다',
+}
+const REVIEWERS: WalkthroughGroupSpec = {
+  id: 'reviewers',
+  name: '리뷰 그룹',
+  role: '교차 검토',
+  description: '교차 검토',
+  instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토합니다',
+}
+
 export const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   id: 'track-basic-handoff',
   code: '01',
@@ -98,22 +116,7 @@ export const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   patchId: 'walkthrough-basic-handoff',
   patchName: '연습 · 첫 그룹 바통 터치',
   patchDescription: 'Task creation wakes a builder. A builder submission wakes a reviewer. Both exclude the actor.',
-  groups: [
-    {
-      id: 'builders',
-      name: '구현 그룹',
-      role: '작업 구현·제출',
-      description: '작업 구현·제출',
-      instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출합니다',
-    },
-    {
-      id: 'reviewers',
-      name: '리뷰 그룹',
-      role: '교차 검토',
-      description: '교차 검토',
-      instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토합니다',
-    },
-  ],
+  groups: [BUILDERS, REVIEWERS],
   sandboxTools: [],
   steps: [
     {
@@ -143,6 +146,23 @@ export const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   ],
 }
 
+const INCIDENT_RESCUE: WalkthroughGroupSpec = {
+  id: 'incident-group',
+  name: '장애 구조 그룹',
+  role: '실패 즉시 대응',
+  description: '실패 즉시 대응',
+  instructions: '실패한 도구 실행의 원인을 진단하고 복구합니다',
+}
+const OPS_CHRONICLE: WalkthroughGroupSpec = {
+  id: 'ops-chronicle',
+  name: '운영 기록 그룹',
+  role: '성공 이력 적재',
+  description: '성공 이력 적재',
+  instructions: '상태 전이 성공 결과를 모아 회고 기록을 남깁니다',
+}
+const LANE_ACT: PatchbayToolPort = { toolName: 'masc_lane_act', category: 'lane', outPorts: TOOL_RESULT_PORTS }
+const TRANSITION: PatchbayToolPort = { toolName: 'masc_transition', category: 'task', outPorts: TOOL_RESULT_PORTS }
+
 const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   id: 'track-tools-tapout',
   code: '02',
@@ -155,34 +175,8 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   patchId: 'walkthrough-tools-tapout',
   patchName: '연습 · Tools 이벤트 감지',
   patchDescription: 'Output-only tool tap-out: a failure wakes the rescue group, a success rides the next turn',
-  groups: [
-    {
-      id: 'incident-group',
-      name: '장애 구조 그룹',
-      role: '실패 즉시 대응',
-      description: '실패 즉시 대응',
-      instructions: '실패한 도구 실행의 원인을 진단하고 복구합니다',
-    },
-    {
-      id: 'ops-chronicle',
-      name: '운영 기록 그룹',
-      role: '성공 이력 적재',
-      description: '성공 이력 적재',
-      instructions: '상태 전이 성공 결과를 모아 회고 기록을 남깁니다',
-    },
-  ],
-  sandboxTools: [
-    {
-      toolName: 'masc_lane_act',
-      category: 'lane',
-      outPorts: ['succeeded', 'failed'],
-    },
-    {
-      toolName: 'masc_transition',
-      category: 'task',
-      outPorts: ['succeeded', 'failed'],
-    },
-  ],
+  groups: [INCIDENT_RESCUE, OPS_CHRONICLE],
+  sandboxTools: [LANE_ACT, TRANSITION],
   steps: [
     {
       id: 'expand-tools',
@@ -324,74 +318,69 @@ export function createWalkthroughSandboxPatch(
   return { ...base, toml: renderPatchToml(base) }
 }
 
+/** A connection a course teaches. */
+type TaughtCable = Pick<PatchbayCable, 'fromJack' | 'toJack' | 'wake' | 'excludeActor'>
+
 function findCable(
   cables: readonly PatchbayCable[],
-  fromJack: string,
-  toJack: string,
+  { fromJack, toJack }: TaughtCable,
 ): PatchbayCable | undefined {
   return cables.find((c) => c.fromJack === fromJack && c.toJack === toJack)
 }
 
 function appendCable(
   draft: PatchbayPatch,
-  spec: {
-    readonly fromJack: string
-    readonly toJack: string
-    readonly wake?: PatchbayCable['wake']
-    readonly excludeActor?: boolean
-  },
+  taught: TaughtCable,
 ): { readonly nextDraft: PatchbayPatch; readonly cableId: string } {
-  const existing = findCable(draft.cables, spec.fromJack, spec.toJack)
+  const { wake, excludeActor } = taught
+  const existing = findCable(draft.cables, taught)
   if (existing !== undefined) {
-    const nextWake = spec.wake ?? existing.wake
-    const nextExcl = spec.excludeActor ?? existing.excludeActor
-    if (existing.wake === nextWake && existing.excludeActor === nextExcl) {
+    if (existing.wake === wake && existing.excludeActor === excludeActor) {
       return { nextDraft: draft, cableId: existing.id }
     }
     const updated: PatchbayPatch = {
       ...draft,
-      cables: draft.cables.map((c) =>
-        c.id === existing.id ? { ...c, wake: nextWake, excludeActor: nextExcl } : c,
-      ),
+      cables: draft.cables.map((c) => (c.id === existing.id ? { ...c, wake, excludeActor } : c)),
     }
     return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: existing.id }
   }
-  const id = nextUniqueSlug('cable', draft.cables.map((c) => c.id))
-  const created: PatchbayCable = {
-    id,
-    fromJack: spec.fromJack,
-    toJack: spec.toJack,
-    wake: spec.wake ?? 'NOW',
-    whenFilter: 'any',
-    excludeActor: spec.excludeActor
-      ?? (spec.toJack.includes('.in.dispatch_one') || spec.toJack.includes('.in.route_owner')),
-    gate: null,
-    lastSubjectKey: null,
-    lastFiredAt: null,
-  }
+  const created: PatchbayCable = { ...newCable(draft.cables, taught.fromJack, taught.toJack), wake, excludeActor }
   const updated: PatchbayPatch = {
     ...draft,
     cables: [...draft.cables, created],
   }
-  return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: id }
+  return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: created.id }
 }
 
-/** A builder submission feeds course 1's reviewer. */
-const BUILDERS_SUBMITTED = 'group:builders.out.task_submitted'
-// The example, the step buttons and the progress check all teach the same two connections.
-const toBuilders = {
+const groupKey = (group: WalkthroughGroupSpec) => moduleAddrKey({ kind: 'group', id: group.id })
+const toolKey = (tool: PatchbayToolPort) => moduleAddrKey({ kind: 'tool', name: tool.toolName })
+
+// The example, the step buttons and the progress check of a course all teach the same two connections.
+const toBuilders: TaughtCable = {
   // A builder submission also rings the domain's submission jack. It must not start another build.
-  fromJack: 'domain:tasks.out.task_created',
-  toJack: 'group:builders.in.dispatch_one',
+  fromJack: outJack(moduleAddrKey({ kind: 'domain', source: 'tasks' }), 'task_created'),
+  toJack: inJack(groupKey(BUILDERS), 'dispatch_one'),
   wake: 'NOW',
   excludeActor: true,
-} as const
-const toReviewers = {
-  fromJack: BUILDERS_SUBMITTED,
-  toJack: 'group:reviewers.in.dispatch_one',
+}
+const toReviewers: TaughtCable = {
+  fromJack: outJack(groupKey(BUILDERS), 'task_submitted'),
+  toJack: inJack(groupKey(REVIEWERS), 'dispatch_one'),
   wake: 'NOW',
   excludeActor: true,
-} as const
+}
+const failureToRescue: TaughtCable = {
+  fromJack: outJack(toolKey(LANE_ACT), 'failed'),
+  toJack: inJack(groupKey(INCIDENT_RESCUE), 'dispatch_one'),
+  wake: 'NOW',
+  excludeActor: true,
+}
+const successToChronicle: TaughtCable = {
+  fromJack: outJack(toolKey(TRANSITION), 'succeeded'),
+  toJack: inJack(groupKey(OPS_CHRONICLE), 'broadcast'),
+  wake: 'CARRY',
+  excludeActor: false,
+}
 
 export const HANDOFF_SOURCE = toBuilders.fromJack
 
@@ -412,8 +401,8 @@ export function evaluateWalkthroughProgress(
     case 'track-basic-handoff': {
       const { fromJack: src1, toJack: dst1 } = toBuilders
       const { fromJack: src2, toJack: dst2 } = toReviewers
-      const c1 = findCable(cables, src1, dst1)
-      const c2 = findCable(cables, src2, dst2)
+      const c1 = findCable(cables, toBuilders)
+      const c2 = findCable(cables, toReviewers)
 
       const s1 = c1 !== undefined || input.armedOutJack === src1
       const s2 = c1 !== undefined
@@ -449,12 +438,10 @@ export function evaluateWalkthroughProgress(
     }
 
     case 'track-tools-tapout': {
-      const srcFail = 'tool:masc_lane_act.out.failed'
-      const dstFail = 'group:incident-group.in.dispatch_one'
-      const srcOk = 'tool:masc_transition.out.succeeded'
-      const dstOk = 'group:ops-chronicle.in.broadcast'
-      const cFail = findCable(cables, srcFail, dstFail)
-      const cOk = findCable(cables, srcOk, dstOk)
+      const { fromJack: srcFail, toJack: dstFail } = failureToRescue
+      const { fromJack: srcOk, toJack: dstOk } = successToChronicle
+      const cFail = findCable(cables, failureToRescue)
+      const cOk = findCable(cables, successToChronicle)
 
       const toolsExpanded = input.expandedStrips.has('tools')
       const s1 = toolsExpanded || cFail !== undefined || cOk !== undefined
@@ -527,10 +514,6 @@ export function applyWalkthroughStepAutofill(
     }
 
     case 'track-tools-tapout': {
-      const srcFail = 'tool:masc_lane_act.out.failed'
-      const dstFail = 'group:incident-group.in.dispatch_one'
-      const srcOk = 'tool:masc_transition.out.succeeded'
-      const dstOk = 'group:ops-chronicle.in.broadcast'
       if (progress.activeStepIndex === 0) {
         return {
           nextDraft: null,
@@ -538,28 +521,11 @@ export function applyWalkthroughStepAutofill(
           closePopover: true,
         }
       }
-      if (progress.activeStepIndex === 1) {
-        const { nextDraft, cableId } = appendCable(draft, {
-          fromJack: srcFail,
-          toJack: dstFail,
-          wake: 'NOW',
-          excludeActor: true,
-        })
-        return {
-          nextDraft,
-          armedOutJack: null,
-          selectedCableId: cableId,
-          expandStripKey: 'tools',
-          closePopover: true,
-        }
-      }
-      if (progress.activeStepIndex === 2) {
-        const { nextDraft, cableId } = appendCable(draft, {
-          fromJack: srcOk,
-          toJack: dstOk,
-          wake: 'CARRY',
-          excludeActor: false,
-        })
+      if (progress.activeStepIndex === 1 || progress.activeStepIndex === 2) {
+        const { nextDraft, cableId } = appendCable(
+          draft,
+          progress.activeStepIndex === 1 ? failureToRescue : successToChronicle,
+        )
         return {
           nextDraft,
           armedOutJack: null,
@@ -570,7 +536,7 @@ export function applyWalkthroughStepAutofill(
       }
       return {
         nextDraft: null,
-        triggerPulse: { kind: 'jack', fromJack: srcFail },
+        triggerPulse: { kind: 'jack', fromJack: failureToRescue.fromJack },
       }
     }
   }

@@ -49,6 +49,7 @@ import {
 } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { splitInJack, splitOutJack, type JackParts } from './patchbay-address'
 import { getPatchbayEnvironment } from './patchbay-environment'
 import { decodeCablePassages, patchbayCablePassagesQuery, type ReadCablePassages } from './patchbay-cable-passages'
 import {
@@ -878,19 +879,13 @@ function toGraphqlLaneArchetype(raw: LaneArchetype | null): PatchbayLaneArchetyp
   }
 }
 
-/**
- * Normalizes a canonical full jack address (`tool:x.out.succeeded`) or bare
- * port name (`succeeded`) to the bare port suffix for UI jack construction.
- */
-export function normalizeOutPortSuffix(raw: string): string {
-  const marker = raw.lastIndexOf('.out.')
-  return marker >= 0 ? raw.slice(marker + 5) : raw
+/** The port of a jack in a module's list. The server writes every jack of those lists whole. */
+function portOf(jack: string, parts: JackParts | null): string {
+  if (parts === null) throw new Error(`Patchbay jack without a module and a port: ${jack}`)
+  return parts.port
 }
-
-export function normalizeInPortSuffix(raw: string): string {
-  const marker = raw.lastIndexOf('.in.')
-  return marker >= 0 ? raw.slice(marker + 4) : raw
-}
+const outPortOf = (jack: string) => portOf(jack, splitOutJack(jack))
+const inPortOf = (jack: string) => portOf(jack, splitInJack(jack))
 
 function mapOutJack(j: { readonly jack: string; readonly produced: boolean }): PatchbayOutJack {
   return { jack: j.jack, produced: j.produced }
@@ -1103,15 +1098,15 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
   const availableTools: PatchbayToolPort[] = data.availableTools.map((t) => ({
     toolName: t.toolName,
     category: t.category,
-    outPorts: t.outPorts.map(normalizeOutPortSuffix),
+    outPorts: t.outPorts.map(outPortOf),
   }))
   const availableAddons: PatchbayAddonPort[] = data.availableAddons.map((a) => ({
     runId: a.runId,
     installationId: a.installationId,
     outputs: [...a.outputs],
     actions: [...a.actions],
-    inPorts: a.inPorts.map(normalizeInPortSuffix),
-    outPorts: a.outPorts.map(normalizeOutPortSuffix),
+    inPorts: a.inPorts.map(inPortOf),
+    outPorts: a.outPorts.map(outPortOf),
     outJacks: a.outJacks.map(mapOutJack),
   }))
   return {

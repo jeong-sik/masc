@@ -91,10 +91,20 @@ import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-d
 import { usePatchbayLiveReread } from './patchbay-live'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import { useJackDrag } from './patchbay-jack-drag'
-import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
+import {
+  inJack,
+  moduleAddrKey,
+  outJack,
+  parseModuleAddr,
+  splitInJack,
+  splitOutJack,
+  validatePatchSlug,
+  type InPortName,
+} from './patchbay-address'
 import {
   buildFlowSummaryChips,
   cableFlowStateLabel,
+  cableTouches,
   canConnectJacks,
   createEmptyPatch,
   describeCableFlow,
@@ -110,10 +120,12 @@ import {
   GOAL_PHASE_OPTIONS,
   humanFilterLabel,
   humanGateLabel,
+  humanToolName,
   APPROVAL_CLEAR_LABEL,
   GROUP_HAS_IDLE_LABEL,
   isGoalSource,
   isFusionSeat,
+  newCable,
   nextFreePatchId,
   nextUniqueSlug,
   patchFromTemplate,
@@ -130,6 +142,7 @@ import {
   renderPatchToml,
   shortJackLabel,
   shortPortLabel,
+  TOOL_RESULT_PORTS,
   utilityKindLabel,
   wakeOptionsFor,
   type GateEvalContext,
@@ -177,11 +190,7 @@ import {
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
-import {
-  defaultPatchbayTransport,
-  normalizeOutPortSuffix,
-  type PatchbayTransport,
-} from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import {
   hiddenIn,
@@ -447,20 +456,17 @@ function foldLabel(expanded: boolean, hidden: number): string {
   return expanded ? '접기' : `+${hidden} 잭`
 }
 
-function formatToolShortName(toolName: string): string {
-  return toolName.replace(/^(masc_|music_)/, '').replace(/_/g, ' ')
-}
+const keeperKey = (name: string) => moduleAddrKey({ kind: 'keeper', name })
+const toolKey = (tool: PatchbayToolPort) => moduleAddrKey({ kind: 'tool', name: tool.toolName })
+const addonKey = (addon: Pick<PatchbayAddonPort, 'runId' | 'installationId'>) =>
+  moduleAddrKey({ kind: 'addon', runId: addon.runId, installationId: addon.installationId })
 
 function wiredOutPortsFor(moduleKey: string, cables: readonly PatchbayCable[]): readonly string[] {
-  const prefix = `${moduleKey}.out.`
-  const out: string[] = []
-  for (const cable of cables) {
-    if (cable.fromJack.startsWith(prefix)) {
-      const port = cable.fromJack.slice(prefix.length)
-      if (port.length > 0 && !out.includes(port)) out.push(port)
-    }
-  }
-  return out
+  const ports = cables.flatMap((cable) => {
+    const from = splitOutJack(cable.fromJack)
+    return from?.module === moduleKey ? [from.port] : []
+  })
+  return [...new Set(ports)]
 }
 
 function mergeUnique(base: readonly string[], extra: readonly string[]): readonly string[] {
@@ -472,12 +478,9 @@ function mergeUnique(base: readonly string[], extra: readonly string[]): readonl
   return out
 }
 
+/** A card lists a tool's events one by one, so `all`, which stands for every one of them, is left out. */
 function defaultPortsForTool(tool: PatchbayToolPort): readonly string[] {
-  const wanted = ['succeeded', 'failed']
-  const available = tool.outPorts
-    .map(normalizeOutPortSuffix)
-    .filter((p) => p.length > 0 && p !== 'all')
-  return available.length > 0 ? [...new Set(available)] : wanted
+  return tool.outPorts.filter((port) => port !== 'all')
 }
 
 function mergeWiredTools(
@@ -492,7 +495,7 @@ function mergeWiredTools(
       byName.set(out.owner.name, {
         toolName: out.owner.name,
         category: 'wired',
-        outPorts: ['succeeded', 'failed'],
+        outPorts: TOOL_RESULT_PORTS,
       })
     }
   }
@@ -572,13 +575,11 @@ function mergeWiredAddons(
 }
 
 function extractQuorumPorts(groupId: string, cables: readonly PatchbayCable[], preferredK: number): readonly number[] {
-  const prefix = `group:${groupId}.in.quorum:`
   const ks = new Set<number>()
   for (const cable of cables) {
-    if (cable.toJack.startsWith(prefix)) {
-      const parsed = Number.parseInt(cable.toJack.slice(prefix.length), 10)
-      if (Number.isSafeInteger(parsed) && parsed >= 1) ks.add(parsed)
-    }
+    const to = parseInJack(cable.toJack)
+    if (to?.target.kind !== 'group' || to.target.id !== groupId || to.port.kind !== 'group_quorum') continue
+    if (Number.isSafeInteger(to.port.required) && to.port.required >= 1) ks.add(to.port.required)
   }
   ks.add(Math.max(1, preferredK))
   return [...ks].sort((a, b) => a - b)
@@ -975,7 +976,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const webhookDeclByKey = useMemo(() => {
     const map = new Map<string, WebhookDeclarationInventory>()
     for (const decl of webhookDecls) {
-      map.set(`addon:${decl.runId}/${decl.installationId}`, decl)
+      map.set(addonKey(decl), decl)
     }
     return map
   }, [webhookDecls])
@@ -1049,7 +1050,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
 
   const [focusedGoalId, setFocusedGoalId] = useState<string | null>(null)
-  const [selectedGoalSource, setSelectedGoalSource] = useState('domain:goals')
+  const [selectedGoalSource, setSelectedGoalSource] = useState(() => moduleAddrKey({ kind: 'domain', source: 'goals' }))
   const [category, setCategory] = useState<PatchbayCategoryFilter>('all')
   const [toolFilter, setToolFilter] = useState('')
   const [expandedStrips, setExpandedStrips] = useState<ReadonlySet<string>>(() => new Set())
@@ -1865,8 +1866,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           (t) => t.toolName.toLowerCase().includes(q) || t.category.toLowerCase().includes(q),
         )
     return [...matched].sort((a, b) => {
-      const aw = wiredModuleKeys.has(`tool:${a.toolName}`) ? 0 : 1
-      const bw = wiredModuleKeys.has(`tool:${b.toolName}`) ? 0 : 1
+      const aw = wiredModuleKeys.has(toolKey(a)) ? 0 : 1
+      const bw = wiredModuleKeys.has(toolKey(b)) ? 0 : 1
       if (aw !== bw) return aw - bw
       return a.toolName.localeCompare(b.toolName)
     })
@@ -1910,9 +1911,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const top: PatchbayAddonPort[] = []
     const bot: PatchbayAddonPort[] = []
     for (const addon of allAddons) {
-      const key = `addon:${addon.runId}/${addon.installationId}`
+      const key = addonKey(addon)
       const hasWiredOut = wiredOutPortsFor(key, cables).length > 0
-      const hasWiredIn = cables.some((c) => c.toJack.startsWith(`${key}.in.`))
+      const hasWiredIn = cables.some((c) => splitInJack(c.toJack)?.module === key)
       if (activePreset !== null && !hasWiredOut && !hasWiredIn && armedOutJack === null) {
         continue
       }
@@ -1933,7 +1934,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ...keepersWiredBy(cables),
     ])
     return [...names]
-      .map((name) => ({ name, wired: wiredModuleKeys.has(`keeper:${name}`) }))
+      .map((name) => ({ name, wired: wiredModuleKeys.has(keeperKey(name)) }))
       .sort((a, b) => {
         if (a.wired !== b.wired) return a.wired ? -1 : 1
         return a.name.localeCompare(b.name)
@@ -2823,11 +2824,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const handleRemoveUtility = (utilityId: string) => {
     if (shapeLocked) return
-    const prefix = `utility:${utilityId}.`
     mutateDraft((prev) => removeUtilityFromPatch(prev, utilityId))
     if (selectedCableId !== null) {
       const sel = cables.find((c) => c.id === selectedCableId)
-      if (sel && (sel.fromJack.startsWith(prefix) || sel.toJack.startsWith(prefix))) {
+      if (sel && cableTouches(sel, moduleAddrKey({ kind: 'utility', id: utilityId }))) {
         setSelectedCableId(null)
         setPinnedFlowId(null)
       }
@@ -2908,33 +2908,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
       )
       return false
     }
-    const id = nextUniqueSlug('cable', cables.map((c) => c.id))
-    const newCable: PatchbayCable = {
-      id,
-      fromJack,
-      toJack,
-      wake: 'NOW',
-      whenFilter: 'any',
-      excludeActor: toJack.includes('.in.dispatch_one') || toJack.includes('.in.route_owner'),
-      gate: null,
-      lastSubjectKey: null,
-      lastFiredAt: null,
-    }
-    const nextCables = [...cables, newCable]
+    const added = newCable(cables, fromJack, toJack)
+    const nextCables = [...cables, added]
     const slug = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)
     if (draft === null) {
-      startNewPatch({ ...createEmptyPatch(slug, slug), cables: [newCable] })
+      startNewPatch({ ...createEmptyPatch(slug, slug), cables: [added] })
       pushShellToast(`${slug} 초안을 꺼진 채로 만들었습니다. 패치 활성화 스위치를 켜고 저장하세요.`, 'info')
     } else {
-      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, added] }))
     }
     setArmedOutJack(null)
     setHoveredInJack(null)
     setPointer(null)
-    setSelectedCableId(id)
+    setSelectedCableId(added.id)
     setPinnedFlowId(null)
     waveSeqRef.current += 1
-    triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }), slug)
+    triggerWave(traceCablePulse(added.id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }), slug)
     return true
   }
 
@@ -3024,27 +3013,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (!check.ok) {
       return { state: 'failed', message: rejectReasonCode(check.reason) }
     }
-    const id = nextUniqueSlug('cable', ctx.cables.map((c) => c.id))
-    const newCable: PatchbayCable = {
-      id,
-      fromJack,
-      toJack,
-      wake: 'NOW',
-      whenFilter: 'any',
-      excludeActor: toJack.includes('.in.dispatch_one') || toJack.includes('.in.route_owner'),
-      gate: null,
-      lastSubjectKey: null,
-      lastFiredAt: null,
-    }
-    const nextCables = [...ctx.cables, newCable]
+    const added = newCable(ctx.cables, fromJack, toJack)
+    const nextCables = [...ctx.cables, added]
 
     // Never silently save unrelated unsaved edits.
     if (ctx.draft !== null && (ctx.dirty || ctx.isNewPatch || ctx.hasFormInput)) {
-      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
-      setSelectedCableId(id)
+      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, added] }))
+      setSelectedCableId(added.id)
       setPinnedFlowId(null)
       waveSeqRef.current += 1
-      triggerWave(traceCablePulse(id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
+      triggerWave(traceCablePulse(added.id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
       return {
         state: 'draft_added',
         patchId: ctx.draft.id,
@@ -3063,13 +3041,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
           return {
             ...empty,
             enabled: true,
-            cables: [newCable],
-            operatorAuthority: patchRequiresOperatorAuthority({ ...empty, cables: [newCable] }),
+            cables: [added],
+            operatorAuthority: patchRequiresOperatorAuthority({ ...empty, cables: [added] }),
           }
         })()
       : (() => {
           const cloned = clonePatch(ctx.draft!)
-          const appended = [...cloned.cables, newCable]
+          const appended = [...cloned.cables, added]
           return {
             ...cloned,
             cables: appended,
@@ -3122,10 +3100,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
             setSelectedPatchId(saved.id)
             setIsNewPatch(false)
             setDirty(false)
-            setSelectedCableId(id)
+            setSelectedCableId(added.id)
             setPinnedFlowId(null)
             waveSeqRef.current += 1
-            triggerWave(traceCablePulse(id, saved.cables, saved.utilities, {
+            triggerWave(traceCablePulse(added.id, saved.cables, saved.utilities, {
               waveId: waveSeqRef.current,
               gateContext: cur.gateContext,
             }), saved.id)
@@ -3364,7 +3342,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const showGroups = category === 'all' || category === 'groups' || category === 'goals'
 
   // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
-  const addonKey = (a: PatchbayAddonPort) => moduleAddrKey({ kind: 'addon', runId: a.runId, installationId: a.installationId })
   const domainSources = useMemo(() => {
     const sources = DOMAIN_SOURCES.map(({ source, ports }) => ({
       address: moduleAddrKey({ kind: 'domain', source }), ports,
@@ -3395,12 +3372,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     for (const output of snapshot?.outJacks ?? []) {
       const out = parseOutJack(output.jack)
-      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(output.jack)
+      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(out.portName)
     }
     for (const cable of cables) {
       const out = parseOutJack(cable.fromJack)
       const input = parseInJack(cable.toJack)
-      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(cable.fromJack)
+      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(out.portName)
       if (input?.target.kind === 'fusion') ports(input.target.id)
     }
     return [...profiles]
@@ -3423,10 +3400,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     : []
   const shelfTopAddons = onShelf(rackMode, shelfScope, topAddons, addonKey)
   const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
-  const shelfTools = onShelf(rackMode, shelfScope, filteredTools, (t) => moduleAddrKey({ kind: 'tool', name: t.toolName }))
+  const shelfTools = onShelf(rackMode, shelfScope, filteredTools, toolKey)
   const shelfUtilities = onShelf(rackMode, shelfScope, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
   const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
-  const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => moduleAddrKey({ kind: 'keeper', name: k.name }))
+  const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => keeperKey(k.name))
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
   const domainOnShelf = showDomain && (shelfSources.length > 0 || shelfGoalSources.length > 0)
   // In 편집 the tools card stays when no tool matches the search, to say so.
@@ -3751,6 +3728,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The module cards drawn this render say here what they send out and take in, for the card a hover opens.
   const summaryModules = new Map<string, ModuleSummaryInput>()
 
+  const inPort = (moduleKey: string, port: InPortName, label: string, tone: PortTone): BayPort => {
+    const jack = inJack(moduleKey, port)
+    return { jack, label, tone, wired: wiredJacks.has(jack), dir: 'in' }
+  }
+  const outPort = (moduleKey: string, port: string, label: string, tone: PortTone): BayPort => {
+    const jack = outJack(moduleKey, port)
+    return { jack, label, tone, wired: wiredJacks.has(jack), dir: 'out' }
+  }
+
   const renderDomainStrip = () => {
     const stripKey = 'domain'
     const isExpanded = expandedStrips.has(stripKey)
@@ -3761,15 +3747,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     for (const dom of shelfSources) {
       const key = dom.address
       for (const port of mergeUnique(dom.ports, wiredOutPortsFor(key, cables))) {
-        const jack = `${key}.out.${port}`
-        if (!wiredJacks.has(jack) && inactiveOutput(jack, producedByJack)) continue
-        allPorts.push({
-          jack,
-          label: shortJackLabel(jack),
-          tone: 'orange',
-          wired: wiredJacks.has(jack),
-          dir: 'out',
-        })
+        const shown = outPort(key, port, shortJackLabel(outJack(key, port)), 'orange')
+        if (shown.wired || !inactiveOutput(shown.jack, producedByJack)) allPorts.push(shown)
       }
     }
     for (const source of shelfGoalSources) {
@@ -3839,11 +3818,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const renderFusionStrip = ([id, outputs]: [string, Set<string>]) => {
     const address = moduleAddrKey({ kind: 'fusion', id })
-    const target = `${address}.in.deliberate`
-    const input: BayPort = { jack: target, label: shortPortLabel('deliberate'), tone: 'blue', wired: wiredJacks.has(target), dir: 'in' }
-    const out: BayPort[] = [...outputs].map((jack) => ({
-      jack, label: shortPortLabel(jack.slice(jack.lastIndexOf('.out.') + 5)), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out',
-    }))
+    const input = inPort(address, 'deliberate', shortPortLabel('deliberate'), 'blue')
+    const out = [...outputs].map((port) => outPort(address, port, shortPortLabel(port), 'blue'))
     return html`
       <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
         data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
@@ -3854,10 +3830,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const renderScheduleStrip = (id: string) => {
     const address = moduleAddrKey({ kind: 'schedule', id })
-    const outputs: BayPort[] = ['tick', 'all'].map((port) => {
-      const jack = `${address}.out.${port}`
-      return { jack, label: shortPortLabel(port), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out' }
-    })
+    const outputs = ['tick', 'all'].map((port) => outPort(address, port, shortPortLabel(port), 'blue'))
     return html`
       <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
         data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
@@ -3868,7 +3841,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   /** Unified bidirectional Plugin / Webhook card (renders ONCE per installation, zero duplicates!). */
   const renderUnifiedAddonStrip = (addon: PatchbayAddonPort, shelf: JackShelf) => {
-    const key = `addon:${addon.runId}/${addon.installationId}`
+    const key = addonKey(addon)
     const isExpanded = expandedStrips.has(key)
     const webhookDecl = webhookDeclByKey.get(key) ?? null
     const isWebhookAddon = webhookDecl !== null && (isDynamicWebhookPackage(webhookDecl.packageId) || webhookDecl.bindings.length > 0)
@@ -3883,12 +3856,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
 
     const inputActions = addon.actions.filter((name) => addon.inPorts.includes(`act:${name}`))
-    const refreshJack = `${key}.in.refresh`
-    const includeRefresh = !isPureWebhook || wiredJacks.has(refreshJack)
+    const refresh = inPort(key, 'refresh', '새로고침', 'blue')
     const allIn: BayPort[] = [
-      ...(includeRefresh
-        ? [{ jack: refreshJack, label: '새로고침', tone: 'blue' as const, wired: wiredJacks.has(refreshJack), dir: 'in' as const }]
-        : []),
+      ...(!isPureWebhook || refresh.wired ? [refresh] : []),
       ...inputActions.map((act) => {
         const bound = outboundByPort.get(act)
         const label = bound !== undefined
@@ -3896,13 +3866,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           : isPureWebhook
             ? `발신: ${act}`
             : `실행: ${act}`
-        return {
-          jack: `${key}.in.act:${act}`,
-          label,
-          tone: 'blue' as const,
-          wired: wiredJacks.has(`${key}.in.act:${act}`),
-          dir: 'in' as const,
-        }
+        return inPort(key, `act:${act}`, label, 'blue')
       }),
     ]
 
@@ -3914,20 +3878,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
       baseOutNames.length > 0 ? baseOutNames : (isExpanded ? ['all'] : []),
       wiredOutPortsFor(key, cables),
     )
-    const allOut: BayPort[] = allOutNames.map((port) => {
-      const jack = `${key}.out.${port}`
+    const allOut = allOutNames.map((port) => {
       const bound = inboundByPort.get(port)
       const signalLabel = signalTransportLabelForPort(port)
       const label = bound !== undefined
         ? `수신: ${port} · ${signalLabel ?? protocolShortLabel(bound.protocol)}`
         : shortPortLabel(port)
-      return {
-        jack,
-        label,
-        tone: 'blue',
-        wired: wiredJacks.has(jack),
-        dir: 'out',
-      }
+      return outPort(key, port, label, 'blue')
     })
 
     const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
@@ -4067,22 +4024,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const stripKey = 'tools'
     const isFiltering = shownToolFilter.trim().length > 0
     const isExpanded = expandedStrips.has(stripKey) || isFiltering
-    const toolKeys = allTools.map((t) => `tool:${t.toolName}`)
+    const toolKeys = allTools.map(toolKey)
     const allPorts: BayPort[] = []
     for (const tool of shelfTools) {
-      const key = `tool:${tool.toolName}`
-      const shortName = formatToolShortName(tool.toolName)
+      const key = toolKey(tool)
+      const owner = humanToolName(tool.toolName)
       for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
-        const jack = `${key}.out.${port}`
-        if (port === 'called' && !wiredJacks.has(jack) && inactiveOutput(jack, producedByJack)) continue
-        allPorts.push({
-          jack,
-          owner: shortName,
-          label: shortPortLabel(port),
-          tone: 'ochre',
-          wired: wiredJacks.has(jack),
-          dir: 'out',
-        })
+        const shown = outPort(key, port, shortPortLabel(port), 'ochre')
+        if (port === 'called' && !shown.wired && inactiveOutput(shown.jack, producedByJack)) continue
+        allPorts.push({ ...shown, owner })
       }
     }
     const { visible, hiddenCount } = filterBayPorts(
@@ -4093,7 +4043,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       true,
       walkthroughTargetJack,
     )
-    const wiredToolCount = allTools.filter((t) => wiredModuleKeys.has(`tool:${t.toolName}`)).length
+    const wiredToolCount = toolKeys.filter((key) => wiredModuleKeys.has(key)).length
     return html`
       <article
         className="pb-strip-card pb-strip-card--top pb-strip-card--tools"
@@ -4140,32 +4090,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
 
   const renderUtilityStrip = (util: PatchbayUtility) => {
-    const key = `utility:${util.id}`
+    const key = moduleAddrKey({ kind: 'utility', id: util.id })
     const isExpanded = expandedStrips.has(key)
     const isBlocked = blockedUtils.has(util.id)
     const gateState = util.kind === 'GATE' ? evaluateGateState(util.gate, gateContext) : 'open'
     const branches = util.kind === 'SWITCH' ? parseSwitchBranches(util) : []
     const allIn: BayPort[] = util.kind === 'FUSION_INPUT' ? []
-      : [{
-          jack: `${key}.in.trigger`,
-          label: '입력',
-          tone: util.kind === 'GATE' ? 'green' : 'blue',
-          wired: wiredJacks.has(`${key}.in.trigger`),
-          dir: 'in',
-        }]
+      : [inPort(key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
 
     const allOut: BayPort[] = util.kind === 'FUSION_OUTPUT' ? [] : util.kind === 'SWITCH'
-      ? branches.map((br) => {
-          const jack = `${key}.out.branch:${br.name}`
-          return { jack, label: shortPortLabel(`branch:${br.name}`), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out' }
-        })
-      : [{
-          jack: `${key}.out.fire`,
-          label: '통과',
-          tone: 'green',
-          wired: wiredJacks.has(`${key}.out.fire`),
-          dir: 'out',
-        }]
+      ? branches.map(({ name }) => outPort(key, `branch:${name}`, shortPortLabel(`branch:${name}`), 'blue'))
+      : [outPort(key, 'fire', '통과', 'green')]
 
     const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
@@ -4263,7 +4198,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           kind: 'patch',
           enabled: draft.enabled,
           lines: cables
-            .filter((c) => c.toJack.startsWith(`${moduleKey}.in.`))
+            .filter((c) => splitInJack(c.toJack)?.module === moduleKey)
             .map((c) => ({
               id: c.id,
               flowText: describeCableFlow(c, groupNameById, utilById),
@@ -4278,11 +4213,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     // A member's own card is its member's; a Keeper in no group is seated by the name its cables call.
     keepers: new Map<string, SeatedKeeper>([
       ...keepersWiredBy(draft?.cables ?? []).map((name) => {
-        const address = moduleAddrKey({ kind: 'keeper', name })
+        const address = keeperKey(name)
         return [address, { kind: 'direct', name, address }] as const
       }),
       ...groups.flatMap((g) =>
-        g.members.map((m) => [moduleAddrKey({ kind: 'keeper', name: m.name }), { kind: 'member', group: g, member: m }] as const),
+        g.members.map((m) => [keeperKey(m.name), { kind: 'member', group: g, member: m }] as const),
       ),
     ]),
     keeperNow: props.keeperNow,
@@ -4313,7 +4248,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ? undefined
       : [
           ...[...keepersWithProfile].map((name) => ({
-            address: moduleAddrKey({ kind: 'keeper', name }),
+            address: keeperKey(name),
             label: name,
             kind: 'keeper' as const,
           })),
@@ -4321,43 +4256,27 @@ export function PatchbayRack(input: PatchbayRackProps) {
         ]
 
   const renderGroupStrip = (group: PatchbayGroup) => {
-    const key = `group:${group.id}`
+    const key = groupAddressOf(group)
     const isExpanded = expandedStrips.has(key)
     const preferredK = quorumByGroup[group.id] ?? 2
     const quorumKs = extractQuorumPorts(group.id, cables, preferredK)
     const duty = roleByGroupId?.get(group.id) || group.description || ''
     const openMember = group.members.find((m) => memberCardKey(group.id, m.name) === openKeeperKey) ?? null
 
-    const allIn: BayPort[] = [
-      { jack: `${key}.in.dispatch_one`, label: shortPortLabel('dispatch_one'), tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
-      { jack: `${key}.in.route_owner`, label: shortPortLabel('route_owner'), tone: 'orange', wired: wiredJacks.has(`${key}.in.route_owner`), dir: 'in' },
-      { jack: `${key}.in.broadcast`, label: shortPortLabel('broadcast'), tone: 'orange', wired: wiredJacks.has(`${key}.in.broadcast`), dir: 'in' },
-      ...quorumKs.map((k) => ({
-        jack: `${key}.in.quorum:${k}`,
-        label: `${k}명 합동`,
-        tone: 'blue' as const,
-        wired: wiredJacks.has(`${key}.in.quorum:${k}`),
-        dir: 'in' as const,
-      })),
+    const allIn = [
+      ...(['dispatch_one', 'route_owner', 'broadcast'] as const).map((port) => inPort(key, port, shortPortLabel(port), 'orange')),
+      ...quorumKs.map((k) => inPort(key, `quorum:${k}`, `${k}명 합동`, 'blue')),
     ]
 
     const offeredOut = group.checks.length > 0 ? [...GROUP_DEFAULT_OUT_PORTS, ...CHECK_OUT_PORTS] : GROUP_DEFAULT_OUT_PORTS
-    const allOut: BayPort[] = mergeUnique(offeredOut, wiredOutPortsFor(key, cables)).map((port) => {
-      const jack = `${key}.out.${port}`
-      return {
-        jack,
-        label: shortPortLabel(port),
-        tone: 'orange',
-        wired: wiredJacks.has(jack),
-        dir: 'out',
-      }
-    })
+    const allOut = mergeUnique(offeredOut, wiredOutPortsFor(key, cables))
+      .map((port) => outPort(key, port, shortPortLabel(port), 'orange'))
 
     const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
     const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    const showQuorumStepper = !shapeLocked && (isExpanded || inFiltered.visible.some((p) => p.jack.includes('.in.quorum:')))
+    const showQuorumStepper = !shapeLocked && (isExpanded || inFiltered.visible.some((p) => parseInJack(p.jack)?.port.kind === 'group_quorum'))
     const titleText = group.name || formatSlugTitle(group.id)
 
     // The Keepers an admin can put in this group or take out of it. Only a
@@ -4604,29 +4523,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const renderKeepersStrip = () => {
     const stripKey = 'keepers'
     const isExpanded = expandedStrips.has(stripKey)
-    const keeperKeys = shelfKeepers.map((k) => `keeper:${k.name}`)
+    const keeperKeys = shelfKeepers.map((k) => keeperKey(k.name))
     // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
     const wiredShelfKeepers = shelfKeepers.filter((k) => k.wired)
     const openDirectKeeper = wiredShelfKeepers.find((k) => directCardKey(k.name) === openKeeperKey)
-    const allIn: BayPort[] = shelfKeepers.map((k) => {
-      const jack = `keeper:${k.name}.in.inbox`
-      return { jack, label: k.name, tone: 'orange', wired: wiredJacks.has(jack), dir: 'in' }
-    })
+    const allIn = shelfKeepers.map((k) => inPort(keeperKey(k.name), 'inbox', k.name, 'orange'))
     const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
     const allOut: BayPort[] = []
     for (const k of shelfKeepers) {
-      const key = `keeper:${k.name}`
+      const key = keeperKey(k.name)
       const offeredOut = startsChecks.has(k.name) ? [...KEEPER_DEFAULT_OUT_PORTS, ...CHECK_OUT_PORTS] : KEEPER_DEFAULT_OUT_PORTS
       for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
-        const jack = `${key}.out.${port}`
-        allOut.push({
-          jack,
-          owner: k.name,
-          label: shortPortLabel(port),
-          tone: 'orange',
-          wired: wiredJacks.has(jack),
-          dir: 'out',
-        })
+        allOut.push({ ...outPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
       }
     }
     // Every Keeper's 받은함 is a place a cable can go, so none is folded away.
@@ -4681,7 +4589,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               facts=${keeperCardFacts(openDirectKeeper.name, props.keeperNow)}
               turn=${memberTurnByName.get(openDirectKeeper.name) ?? null}
               inboundTo="keeper"
-              inbound=${inboundCables(moduleAddrKey({ kind: 'keeper', name: openDirectKeeper.name }))}
+              inbound=${inboundCables(keeperKey(openDirectKeeper.name))}
               onClose=${() => setOpenKeeperKey(null)}
             />
           `}
@@ -5011,7 +4919,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
               >
                 ${allTools.map((t) => html`
-                  <option key=${t.toolName} value=${t.toolName}>${formatToolShortName(t.toolName)}</option>
+                  <option key=${t.toolName} value=${t.toolName}>${humanToolName(t.toolName)}</option>
                 `)}
               </select>
             `}

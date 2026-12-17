@@ -3846,8 +3846,11 @@ let snapshot m ~access ?instance_id () =
   let past = List.map retained past in
   let output = { rows = List.concat_map (fun (e : entry) -> e.output.rows) live;
     coverage = List.concat_map (fun e -> status_coverage e :: e.output.coverage) live } in
+  (* [stopping] is not in the phase: a worker that failed and is being retired
+     keeps [failed] until its cleanup ends, and Restart refuses it. *)
   let live_json (entry : entry) = `Assoc (("runtime_presence", `String "live")
       :: ("host_requests", host_status_json entry.host_status)
+      :: ("stopping", `Bool entry.stopping)
       :: restart_request_field entry :: entry_fields entry) in
   Ok (`Assoc (("configuration", configuration_json m ~access)
     :: ("instances", `List (List.map live_json live @ past)) :: output_fields output))

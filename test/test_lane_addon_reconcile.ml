@@ -1217,6 +1217,7 @@ let test_restart_replaces_a_declared_worker_once () =
     await_yield (fun () -> starts state <> []);
     let id = List.hd (starts state) in
     await_ready real_clock config id;
+    check bool "a running worker is not stopping" true (member "stopping" (instance config id) = `Bool false);
     let receipt = unwrap (restart config id) in
     check string "the receipt names the worker that was asked for" id (text "instance_id" receipt);
     check bool "the receipt carries the request" true (restart_request receipt <> `Null);

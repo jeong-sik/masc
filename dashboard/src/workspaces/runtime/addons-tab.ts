@@ -48,6 +48,15 @@ import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type Packag
 import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
+import {
+  RESTART_CONFIRM_LINES,
+  RESTART_PATH,
+  canRestart,
+  restartConfirmTitle,
+  restartRequestOf,
+  restartWaitingText,
+  type RestartTarget,
+} from './addon-restart'
 import { mediaCandidate } from './addon-media'
 import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
@@ -236,6 +245,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createManifestListId = useId()
   // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
   const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
+  // A restart request cannot be withdrawn, so the tab asks first (RFC §3.6).
+  const [restartConfirm, setRestartConfirm] = useState<RestartTarget | null>(null)
+  // The ref stops a second click before the disabled button renders.
+  const restartSendingRef = useRef<string | null>(null)
+  const [restartSending, setRestartSending] = useState<string | null>(null)
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
@@ -257,6 +271,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setAttachedSelectId(null)
     setCreatedSelectSourcePath(null)
     setDetachConfirm(null)
+    setRestartConfirm(null)
     setPastOverride(null)
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
@@ -517,6 +532,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && selectedInstance.instance_id === addressedInstanceId
     ? addressedDeclaration.id : selectedInstance?.instance_id
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
+  // A request waits only on a worker that is not being retired and whose
+  // declaration is not off: either way the pass ends the worker, not restarts it.
+  const restartRequest = selectedAttached && selectedInstance !== null && selectedInstance.stopping === false
+    && selectedModule?.enabled !== false ? restartRequestOf(selectedInstance) : null
   // The rack can fall back to another module for browsing. Never bind
   // private controls to that fallback when a specific target was lost.
   const explicitTarget = selectedModuleId !== null ? selectedModule?.id === selectedModuleId
@@ -653,6 +672,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
       'success',
     )
     void loadAddons('manual')
+  }
+
+  const handleRestart = async (instanceId: string) => {
+    if (!hasAdminAddonAccess() || restartSendingRef.current !== null) return
+    restartSendingRef.current = instanceId
+    setRestartSending(instanceId)
+    const startEpoch = currentSessionEpoch()
+    try {
+      const res = await apiMutate<unknown>('POST', RESTART_PATH, { instance_id: instanceId })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: `다시 시작 실패: ${res.error.message}` })
+        return
+      }
+      setBanner(null)
+      // Another worker's confirmation may have opened while this one was sent.
+      setRestartConfirm((current) => (current?.instanceId === instanceId ? null : current))
+      pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
+      void loadAddons('manual')
+    } finally {
+      restartSendingRef.current = null
+      if (mountedRef.current) setRestartSending(null)
+    }
   }
 
   const handleObserve = async (instanceId: string) => {
@@ -1494,11 +1536,35 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
               ${selectedAttached && html`<button type="button" className="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
+              ${canAdminAddons && canRestart(selectedInstance) && html`
+                <button type="button" className="btn-ghost"
+                  onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
+              `}
               ${selectedAttached && canAdminAddons && html`
                 <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance)}>Detach</button>
               `}
             </div>
           </div>
+          ${canAdminAddons && restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id
+            && canRestart(selectedInstance) && html`
+            <div role="alertdialog" aria-label="다시 시작 확인" data-testid="addon-restart-confirm" className="wka-card"
+              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+              <div style=${{ fontWeight: 600, overflowWrap: 'anywhere' }}>${restartConfirmTitle(restartConfirm)}</div>
+              <ul style=${{ margin: 0, paddingLeft: 'var(--sp-4)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+                ${RESTART_CONFIRM_LINES.map((line) => html`<li key=${line}>${line}</li>`)}
+              </ul>
+              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                <button type="button" className="btn-ghost" onClick=${() => setRestartConfirm(null)}>취소</button>
+                <button type="button" className="btn-primary" disabled=${restartSending !== null}
+                  onClick=${() => void handleRestart(restartConfirm.instanceId)}>다시 시작 확인</button>
+              </div>
+            </div>
+          `}
+          ${restartRequest !== null && html`
+            <p role="status" data-testid="addon-restart-waiting" style=${{ margin: 0, fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
+              ${restartWaitingText(restartRequest)}
+            </p>
+          `}
           ${musicDiagnostic && html`
             <p role="status" data-testid="music-lane-diagnostic" style=${{ margin: 0, color: 'var(--warn-fg, var(--err-fg))', fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
               ${musicDiagnostic}

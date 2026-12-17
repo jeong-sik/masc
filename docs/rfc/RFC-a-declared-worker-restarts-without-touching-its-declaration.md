@@ -117,7 +117,7 @@ Restart instance_id:                       (dispatch 안, 접근이 Operator_con
 
 `Restart` 는 항목 필드에 `restart_request`(`requested_at`, `held_by`)를 더해 돌려준다. 영수증은 설정 저장 때처럼 요청을 접수했다는 뜻이다(`lane_addon_runtime.mli:677-679`).
 
-목록과 `Inspect` 는 `snapshot` 의 `live_json` 에서 같은 필드를 더한다(`lane_addon_runtime.ml:3836-3838`, `5720-5723`). `runtime_presence` 와 `host_requests` 가 이미 그 자리에서 더해진다. 값이 있고 워커가 멈추는 중이 아니면 "다시 시작 대기 중"이다.
+목록과 `Inspect` 는 `snapshot` 의 `live_json` 에서 같은 필드를 더한다(`lane_addon_runtime.ml:3836-3838`, `5720-5723`). `runtime_presence` 와 `host_requests` 가 이미 그 자리에서 더해진다. 워커가 멈추는 중인지(`stopping`)도 같은 자리에서 더한다. 스스로 끝난 워커는 정리가 끝날 때까지 단계가 `failed` 로 남아서, 단계만으로는 멈추는 중인지 알 수 없다(`lane_addon_runtime.ml:1907-1914`). 요청 값이 있고 `stopping` 이 거짓이면 "다시 시작 대기 중"이다.
 
 `entry_fields` 와 `entry_fields_with` 에는 넣지 않는다. 둘 다 저장소에 닿는다. `persist` 는 `entry_fields_with` 를 바인딩에 쓰고(`1014-1018`), Evidence 는 `entry_json` 을 통째로 고정해 저장한다(`5774-5787`).
 
@@ -129,7 +129,7 @@ HTTP 길 하나를 더한다. `Token_permission CanAdmin` 이고 Detach 와 같�
 
 ### 3.6 대시보드
 
-랙 상세의 「워커 제어」 카드에 「다시 시작」 버튼을 둔다. Detach 버튼 옆이다. 보이는 조건은 서버가 받는 조건과 같다. 관리자이고, 워커 행이 `runtime_presence = "live"` 이고, 그 행에 `configuration` 이 있고, 단계가 `detaching` 이 아니다. 랙의 `isRunning` 은 쓰지 않는다(`dashboard/src/workspaces/runtime/addon-rack.ts:655`). 관측에 실패한 워커는 돌고 있어도 `isRunning` 이 거짓인데, 점검이 스스로 바꾸지 않아서 다시 시작이 가장 필요한 워커다(`lane_addon_runtime.ml:1984-1990`, `4443-4448`).
+랙 상세의 「워커 제어」 카드에 「다시 시작」 버튼을 둔다. Detach 버튼 옆이다. 보이는 조건은 서버가 받는 조건과 같다. 관리자이고, 워커 행이 `runtime_presence = "live"` 이고, 그 행에 `configuration` 이 있고, `stopping` 이 거짓이다. 랙의 `isRunning` 은 쓰지 않는다(`dashboard/src/workspaces/runtime/addon-rack.ts:655`). 관측에 실패한 워커는 돌고 있어도 `isRunning` 이 거짓인데, 점검이 스스로 바꾸지 않아서 다시 시작이 가장 필요한 워커다(`lane_addon_runtime.ml:1984-1990`, `4443-4448`).
 
 누르면 Detach 와 같은 확인 창이 뜬다. 문장은 다음 넷을 말한다.
 

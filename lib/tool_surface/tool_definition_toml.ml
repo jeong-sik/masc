@@ -653,6 +653,7 @@ type loaded =
   ; agent_core_projection : Masc_domain.tool_schema option
   ; help : help option
   ; loading : loading
+  ; max_concurrency : int option
   ; same_turn_result : same_turn_result
   ; operator_remote_description : string option
   ; shell_command : string list option
@@ -919,6 +920,14 @@ let tool_of_pairs ~name pairs =
       let* flag = as_bool ~context:"defer_loading" value in
       Ok (if flag then Deferrable else Always_loaded)
   in
+  let* max_concurrency =
+    match List.assoc_opt "max_concurrency" pairs with
+    | None -> Ok None
+    | Some value ->
+      let* limit = as_int ~context:"max_concurrency" value in
+      if limit > 0 then Ok (Some limit)
+      else Error (sprintf "max_concurrency must be positive, got %d" limit)
+  in
   let* same_turn_result =
     match List.assoc_opt "same_turn_result_stub" pairs with
     | None -> Ok Repeat_sent_whole
@@ -995,6 +1004,7 @@ let tool_of_pairs ~name pairs =
         ; "agent_core_projection"
         ; "help"
         ; "defer_loading"
+        ; "max_concurrency"
         ; "same_turn_result_stub"
         ; "operator_remote_description"
         ; "shell_command"
@@ -1020,6 +1030,7 @@ let tool_of_pairs ~name pairs =
     ; agent_core_projection
     ; help
     ; loading
+    ; max_concurrency
     ; same_turn_result
     ; operator_remote_description
     ; shell_command

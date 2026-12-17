@@ -497,6 +497,11 @@ let make_tool_bundle_for_capability_surface
     List.concat_map
       (fun ((descriptor : Keeper_tool_descriptor.t), schema) ->
          let internal = descriptor.internal_name in
+         let max_concurrency =
+           match Tool_concurrency_declarations.declared internal with
+           | None -> None
+           | Some declaration -> declaration
+         in
          (* A static declaration holds even when a hook normalizes the input.
             Input-dependent or missing declarations remain effect-possible. *)
          let call_effect _ =
@@ -508,10 +513,10 @@ let make_tool_bundle_for_capability_surface
            match descriptor.execution with
            | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial ->
              Some
-               (Agent_core.Tool.ordinary_descriptor ~call_effect Agent_core.Tool_contract.Serial)
+               (Agent_core.Tool.ordinary_descriptor ?max_concurrency ~call_effect Agent_core.Tool_contract.Serial)
            | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Concurrent ->
              Some
-               (Agent_core.Tool.ordinary_descriptor ~call_effect
+               (Agent_core.Tool.ordinary_descriptor ?max_concurrency ~call_effect
                   Agent_core.Tool_contract.Concurrent)
            | Keeper_tool_descriptor.Terminal ->
              Some
@@ -662,8 +667,8 @@ let make_tool_bundle_for_capability_surface
                             Ok (Some (Agent_core.Tool.scoped_call ~scope ~additional_scopes handler))
                           | [] -> invalid_arg "prepared file producer returned no file footprint")
                  in
-                 Some (Agent_core.Tool.ordinary_descriptor_scoped
-                   ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare)
+                 Some (Agent_core.Tool.ordinary_descriptor_scoped_with_limit
+                   ?max_concurrency ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare ())
                | None -> agent_core_descriptor
              in
              ( Agent_core.Tool.of_schema ?descriptor:agent_core_descriptor

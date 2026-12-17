@@ -1829,8 +1829,11 @@ let adapter_loop_with_transport
       if String.equal flushable "" then ()
       else
         let candidate_wire = markdown_of_text ~mentionable flushable in
+        (* The limit as [reply_pieces] counts it, every mention escaped: text
+           past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
-           || utf8_codepoint_count candidate_wire > slack_markdown_limit
+           || utf8_codepoint_count (markdown_of_text ~mentionable:[] flushable)
+              > slack_markdown_limit
         then ()
         else
           let cadence_ready =

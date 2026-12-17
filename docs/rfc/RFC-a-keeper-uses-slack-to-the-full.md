@@ -114,7 +114,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 스트림 안 블록 | `appendStream` 의 `chunks` 중 `type: "blocks"` 항목 | 글 조각만 보낸다. 끝낼 때(`stopStream`)는 블록을 붙인다(`lib/gate/slack_chat_stream.ml:195`) | R2 |
 | 템플릿 | Block Kit 템플릿 분류 | 안 됨 | L3 |
 | 거절 이유 | `response_metadata.messages` | #60315(층 1) | L1 |
-| 답 글의 사람 멘션 | `<@U…>` 표기. 문서는 mrkdwn 글에서만 보여 준다 | 스레드에서 Keeper 에게 말한 사람과 턴을 연 사람만 멘션된다. 다른 사람과 `@here`·`@channel` 은 글자로 나간다 | M1 |
+| 답 글의 사람 멘션 | `<@U…>` 표기. 문서는 mrkdwn 글에서만 보여 준다 | 최근 기록에서 그 스레드에 글을 쓴 사람과 턴을 연 사람만 멘션된다. 다른 사람과 `@here`·`@channel` 은 글자로 나간다 | M1 |
 
 ### 2.5 이모지
 

@@ -919,6 +919,20 @@ let test_an_answer_past_the_markdown_limit_goes_on_in_the_thread () =
     [ "start: text " ^ head; "stop s1 active: "; "send blocks: tail" ]
     (stream_calls_of_run [ reply_details (head ^ "tail"); run_finished ])
 
+(* The answer is cut as if its mentions were escaped, which makes each three
+   characters longer: 11,999 as written, 12,014 as counted. Live text that has
+   passed the cut waits, or the stream would be deleted and sent again. *)
+let test_live_text_past_the_first_piece_waits_for_the_answer () =
+  let mentions = String.concat "" (List.init 5 (fun _ -> "<@U1>")) in
+  let answer = mentions ^ String.make 11_974 'a' in
+  check (list string) "one stream, and the rest in the thread"
+    [ "start: text " ^ mentions ^ String.make 11_960 'a'
+    ; "stop s1 active: "
+    ; "send blocks: " ^ String.make 14 'a'
+    ]
+    (stream_calls_of_run ~mentionable:[ "U1" ]
+       [ said 0 (answer ^ " "); reply_details answer; run_finished ])
+
 let code_lines count = String.concat "" (List.init count (fun _ -> String.make 99 'x' ^ "\n"))
 
 (* A code block longer than a piece is cut at a line end; the first piece
@@ -2721,6 +2735,8 @@ let () =
             test_an_answer_without_tools_is_one_stream
         ; test_case "a streamed answer mentions only mentionable people" `Quick
             test_a_streamed_answer_mentions_only_mentionable_people
+        ; test_case "live text past the first piece waits" `Quick
+            test_live_text_past_the_first_piece_waits_for_the_answer
         ; test_case "an answer past the markdown limit goes on in the thread" `Quick
             test_an_answer_past_the_markdown_limit_goes_on_in_the_thread
         ; test_case "a code block past the limit is closed and opened again" `Quick

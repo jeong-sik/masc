@@ -62,6 +62,12 @@ val display_label : t -> user_id:string -> string option
     handle). [None] when the lookup failed or no name is usable — callers
     render the raw id. Serves from cache within the TTLs; fetches otherwise. *)
 
+val user_info :
+  t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
+(** What [users.info] says of the user, from the same cache. A failure is
+    given to the caller and, unlike in {!display_label}, asked again on the
+    next call. *)
+
 (** Who the bot's own mention stands for in one message: the connector-wide
     rule of {!Connector_self_mention}. [Bot_user_id_unknown] is the case where
     [auth.test] gave no bot user id; every mention then renders through the

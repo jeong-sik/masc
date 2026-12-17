@@ -165,10 +165,23 @@ type slack_event =
       }
   | Reaction_added of
       { channel_id : string
-      ; message_ts : string
-      ; user_id : string
-      ; reaction : string
+      ; message_ts : string  (** The message reacted to. *)
+      ; user_id : string  (** Who reacted. *)
+      ; reaction : string  (** The emoji's Slack name, without colons. *)
+      ; message_author_id : string option
+          (** Who wrote the message ([item_user]). Slack leaves it out for a
+              message no user wrote, such as an incoming webhook's. *)
+      ; conversation : conversation_kind option
+          (** From [item.channel_type], as on [message]. *)
+      ; event_ts : string
+          (** When they reacted. It tells a reaction taken off and put on
+              again from the first one. *)
+      ; team_id : string option
+          (** The workspace the Events API wrapper names, not the reactor's:
+              the event carries none of theirs. *)
       }
+      (** An emoji a person or a bot put on a message. A reaction on a file
+          is an {!Ignored_event}. *)
   | Agent_session_stopped of
       { channel_id : string
       ; thread_ts : string
@@ -331,7 +344,8 @@ type ignored_reason =
       (** The writer's Slack account is linked, and its masc person may not
           send this Keeper a turn. *)
   | Sender_unjudged
-      (** The process published no access to judge the writer with. *)
+      (** The process published no access to judge the writer with, or
+          Slack did not say who put a reaction on. *)
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string
@@ -355,7 +369,8 @@ type gateway_effect =
   | Emit_ambient of delivery
       (** Record-only delivery (parity with the Discord FSM): a
           [Message_create] from a human author that failed [trigger_policy],
-          or a [Reaction_added] from someone other than the bot itself. The
+          or a [Reaction_added] on a message the bot did not write, from
+          someone other than the bot. The
           I/O layer routes it to the caller's [on_ambient]; it must not start
           a turn. *)
   | Emit_thread_message of delivery

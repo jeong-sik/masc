@@ -49,10 +49,12 @@ val run :
       inbound [message] events. The bot token ([xoxb-...]) for outbound REST
       is the senders' concern, not this loop's.
     - [on_event] receives [Message_create] / [App_mention] events that pass the
-      trigger policy. [Reaction_added] and ignored events do not start a turn.
+      trigger policy, and a [Reaction_added] on a message the bot wrote.
+      Ignored events do not start a turn.
     - [on_ambient] receives the record-only lane (parity with the Discord gateway): human
       [Message_create] events that failed the trigger policy and
-      [Reaction_added] events from users other than the bot itself. It must
+      [Reaction_added] events on other messages from users other than the
+      bot itself. It must
       not start a turn.
     - [on_thread_message] receives a person's thread reply that the trigger
       policy left to the host ({!Slack_gateway_state.Emit_thread_message}).
@@ -63,6 +65,12 @@ val run :
     exception withholds ACK; cancellation propagates. Duplicate delivery keeps
     the original event ID and reaches the host again. Control envelopes retain
     their ordinary transport ACK. The network ACK is not a domain completion.
+
+    Events are taken one at a time, in the order they came, except a
+    [Reaction_added]: the host asks Slack about it first, so it is taken in
+    its own fiber on [sw] and the events behind it do not wait. Its ACK goes
+    only to the connection it came on; if that one is gone, Slack sends the
+    event again.
 
     Internally:
     1. Create {!Slack_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
@@ -100,6 +108,17 @@ module For_testing : sig
   (** The actual delivery boundary used by the socket loop. No ACK on host
       refusal/exception; the ACK function runs only after the host receipt.
       An ACK exception propagates: the durable original remains replayable. *)
+
+  val hand_over :
+    sw:Eio.Switch.t ->
+    admit:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    send_ack:(string -> unit) ->
+    refused:(string -> unit) ->
+    Slack_gateway_state.delivery ->
+    unit
+  (** [deliver] as the loop calls it: a [Reaction_added] in its own fiber on
+      [sw], any other event before it returns. [refused] hears a host refusal,
+      and a reaction's failed ACK. *)
 
   val input_to_step :
     closed_by_other:(unit -> Slack_app.identity_rejection option) ->

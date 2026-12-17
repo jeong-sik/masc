@@ -59,6 +59,19 @@ let link (f : F.t) ~person ~account =
 
 type receipt = (Gw.ingress_receipt, Gw.ingress_refusal) result
 
+(* A turn handed to the Keeper's queue. *)
+type asked =
+  { delivery : Gate_keeper_backend.connector_delivery
+  ; operation_id : string
+  ; content : string
+  }
+
+(* The bot the reactions are for, another bot, and a person [users.info]
+   gives no workspace for. Everyone else is a person of [team]. *)
+let own_bot = "UOWNBOT"
+let robot = "U0ROBOT"
+let of_no_workspace = "U0NOWHERE"
+
 type t =
   { fixture : F.t
   ; submit : Gw.slack_event -> receipt
@@ -67,9 +80,12 @@ type t =
   ; thread : Gw.slack_event -> receipt
         (** A thread reply the trigger policy left to the host. *)
   ; ambient : Gw.slack_event -> receipt
+  ; react : reads:Server_slack_reaction_turn.reads -> Gw.slack_event -> receipt
+      (** A reaction, through the shared app, whose bot is [own_bot]. *)
   ; open_home : user_id:string -> receipt
       (** The Messages tab of [keeper]'s own app, opened in [team]. *)
   ; turns : int ref
+  ; asked : asked list ref  (** The same turns, newest first. *)
   ; ephemerals : string list ref  (** Newest first. *)
   ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
   ; prompts_sent : int ref
@@ -120,9 +136,11 @@ let with_rig f =
   let clock = Eio.Stdenv.clock env in
   let base_dir = Env_config_core.base_path () in
   let turns = ref 0 in
-  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
-      ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+  let asked = ref [] in
+  let dispatch_for_delivery delivery ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content =
     incr turns;
+    asked := { delivery; operation_id = idempotency_key; content } :: !asked;
     Gate_protocol.Reply
       { content = "queued"; structured = None; stats = None
       ; message_request =
@@ -132,7 +150,6 @@ let with_rig f =
             ; status = Gate_protocol.Queued; modalities = [ "text" ]; transport = Some channel
             ; metadata = [] } }
   in
-  let dispatch_for_delivery _ = dispatch in
   let ephemerals = ref [] in
   let post_ephemeral ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
     ephemerals := text :: !ephemerals;
@@ -145,7 +162,9 @@ let with_rig f =
         looked_up := user_id :: !looked_up;
         Ok
           { Slack_rest_client.user_id; name = None; real_name = None
-          ; display_name = Some (display_name user_id) })
+          ; display_name = Some (display_name user_id)
+          ; team_id = (if String.equal user_id of_no_workspace then None else Some team)
+          ; is_bot = Some (String.equal user_id robot) })
       ~now:(fun () -> 0.0) ()
   in
   let prompts_sent = ref 0 in
@@ -216,8 +235,14 @@ let with_rig f =
     ; ambient =
         G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:host_team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
+    ; react =
+        (fun ~reads ->
+          G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:team ~deliver:ignore
+            ~user_directory ~bot_user_id:own_bot ~post_ephemeral ~reaction_reads:reads ingress
+            ~dispatch_for_delivery ~clock ~base_dir)
     ; open_home
     ; turns
+    ; asked
     ; ephemerals
     ; looked_up
     ; prompts_sent

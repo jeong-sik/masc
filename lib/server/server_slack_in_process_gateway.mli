@@ -27,8 +27,13 @@
     fails the trigger policy is persisted as durable external attention plus a
     single chat-store user line, committed as a durable [Connector_attention]
     stimulus, and followed by a best-effort wake hint for the bound keeper,
-    once its writer passes the same sender gate. Reactions are record-only observability signal on both connectors; a
-    reaction never starts a turn.
+    once its writer passes the same sender gate.
+
+    A person's reaction on a message the app's bot wrote is a turn, answered
+    in that message's thread ({!Server_slack_reaction_turn}, RFC
+    a-keeper-uses-slack-to-the-full §3.3). A guest's is not taken, and a
+    reactor turned away is told nothing. A reaction on any other message is
+    only counted.
 
     Off by default: with neither shared token the shared app does not start
     and logs that at info level; with only [SLACK_BOT_TOKEN] it warns that
@@ -195,6 +200,7 @@ module For_testing : sig
        text:string ->
        unit ->
        (unit, string) result) ->
+    ?reaction_reads:Server_slack_reaction_turn.reads ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
       (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->

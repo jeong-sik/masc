@@ -16,7 +16,7 @@
    than a lock held across HTTP. *)
 
 type entry =
-  | Label of string
+  | Known of Slack_rest_client.user_info_ok
   | Fetch_failed
 
 type cache_capacity =
@@ -79,10 +79,6 @@ let config t = t.config
 
 let with_mu t f = Mutex.protect t.mu f
 
-let entry_ttl t = function
-  | Label _ -> t.config.success_ttl_sec
-  | Fetch_failed -> t.config.failure_ttl_sec
-
 (* Slack's documented display precedence: the user-chosen display name, then
    the profile real name, then the legacy handle. A profile with no usable
    name resolves to [None] (rendered as the raw id by callers). *)
@@ -91,6 +87,11 @@ let label_of_user_info (info : Slack_rest_client.user_info_ok) =
   | Some label, _, _ | None, Some label, _ | None, None, Some label ->
     Some label
   | None, None, None -> None
+
+(* A profile without a usable name is asked again as soon as a failure. *)
+let entry_ttl t = function
+  | Known info when Option.is_some (label_of_user_info info) -> t.config.success_ttl_sec
+  | Known _ | Fetch_failed -> t.config.failure_ttl_sec
 
 let live_entry t ~user_id =
   let found = with_mu t (fun () -> Hashtbl.find_opt t.cache user_id) in
@@ -161,6 +162,19 @@ let store_entry t ~user_id entry =
     Hashtbl.replace t.cache user_id
       { entry; fetched_at = now; last_used_seq = t.next_seq })
 
+let fetch_and_store t ~user_id =
+  let fetched = t.fetch ~user_id in
+  store_entry t ~user_id
+    (match fetched with Ok info -> Known info | Error _ -> Fetch_failed);
+  fetched
+
+(* A remembered failure is asked again: the caller has nothing to show
+   instead, and its event is sent again a few times at most. *)
+let user_info t ~user_id =
+  match live_entry t ~user_id with
+  | Some (Known info) -> Ok info
+  | Some Fetch_failed | None -> fetch_and_store t ~user_id
+
 let display_label t ~user_id =
   (* Slack omits [user] on bot and system events, so an empty id reaches here.
      It can never resolve -- users.info answers user_not_found -- and letting it
@@ -170,25 +184,18 @@ let display_label t ~user_id =
   then None
   else
     match live_entry t ~user_id with
-  | Some (Label label) -> Some label
+  | Some (Known info) -> label_of_user_info info
   | Some Fetch_failed -> None
   | None ->
-    let entry =
-      match t.fetch ~user_id with
-      | Ok info ->
-        (match label_of_user_info info with
-         | Some label -> Label label
-         | None -> Fetch_failed)
-      | Error error ->
-        Log.Server.warn
-          "slack users.info failed for %s (raw id will render until retry \
-           in %.0fs): %s"
-          user_id t.config.failure_ttl_sec
-          (Format.asprintf "%a" Slack_rest_client.pp_error error);
-        Fetch_failed
-    in
-    store_entry t ~user_id entry;
-    (match entry with Label label -> Some label | Fetch_failed -> None)
+    (match fetch_and_store t ~user_id with
+     | Ok info -> label_of_user_info info
+     | Error error ->
+       Log.Server.warn
+         "slack users.info failed for %s (raw id will render until retry \
+          in %.0fs): %s"
+         user_id t.config.failure_ttl_sec
+         (Format.asprintf "%a" Slack_rest_client.pp_error error);
+       None)
 
 type self = Connector_self_mention.t =
   | Bot_user_id_unknown

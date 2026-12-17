@@ -6,7 +6,8 @@
 ; approval presser is judged by their link, and an untrusted zone turns
 ; every entry into a retry. A Keeper's guests: what reaches the guest inbox,
 ; which thread replies go there, who is told what, and the bot token a
-; guest's answer is posted with. The verdict of each decision on each path
+; guest's answer is posted with. A person's reaction on the bot's message
+; opens a turn in that message's thread. The verdict of each decision on each path
 ; is checked without the gateway. No network.
 ;
 ; There is no (action ...) field, so the targeted CI runner builds the
@@ -18,5 +19,7 @@
   test_server_slack_sender_gate
   slack_sender_gate_rig
   slack_sender_gate_verdict_cases
-  slack_guest_gateway_cases)
- (libraries alcotest masc masc_test_deps slack_id_token_fixture ptime yojson))
+  slack_guest_gateway_cases
+  slack_reaction_turn_cases)
+ (libraries alcotest masc masc.keeper_chat_operations masc_test_deps slack_id_token_fixture
+  ptime yojson))

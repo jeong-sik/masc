@@ -30,7 +30,7 @@ Keeper 는 Slack 계정을 masc 계정에 이은 사람에게만 답한다. 이�
 | `channels:history`, `channels:read` | 앱이 들어간 공개 채널의 글을 읽는다 |
 | `groups:history`, `groups:read` | 앱이 들어간 비공개 채널의 글을 읽는다 |
 | `reactions:read`, `reactions:write` | 반응 이벤트를 받고, 반응을 단다 |
-| `users:read` | 글쓴이 이름을 찾는다 |
+| `users:read` | 글쓴이 이름을 찾고, 반응을 단 사람이 누구인지 확인한다 |
 | `files:read`, `files:write` | 받은 파일을 읽고 파일을 올린다 |
 
 받는 이벤트도 매니페스트에 들어 있다.
@@ -38,7 +38,7 @@ Keeper 는 Slack 계정을 masc 계정에 이은 사람에게만 답한다. 이�
 | 이벤트 | 하는 일 |
 |---|---|
 | `app_mention`, `message.channels`, `message.groups`, `message.im` | 글을 받는다 |
-| `reaction_added` | 반응을 받아 세기만 한다. Keeper 에게는 가지 않는다 |
+| `reaction_added` | Keeper 가 쓴 글에 사람이 이모지를 달면 Keeper 가 그 글의 스레드에서 턴을 연다. 다른 글의 반응은 세기만 한다 |
 | `agent_session_stopped` | Slack 의 중지 버튼으로 진행 중인 턴을 멈춘다 |
 | `app_home_opened` | 메시지 탭을 열면 추천 질문을 보인다 |
 | `app_context_changed` | 사람이 보고 있는 채널을 Keeper 에게 알려 준다 |

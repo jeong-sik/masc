@@ -16,7 +16,7 @@ type thread = {
 }
 
 (* The thread a [triggered] Slack row put the Keeper in. Rows of other
-   surfaces, ambient rows and rows without a message say nothing. *)
+   surfaces and ambient rows say nothing. *)
 let joined_thread_of_item (item : Keeper_external_attention.item) =
   match admission_route item, item.Keeper_external_attention.external_message with
   | ( Ok Triggered_route
@@ -33,10 +33,19 @@ let joined_thread_of_item (item : Keeper_external_attention.item) =
           | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ )
       ; _
       }
-  | Ok Triggered_route, None
   | Ok Ambient_route, (Some _ | None)
   | Error _, (Some _ | None) ->
     None
+  | Ok Triggered_route, None -> (
+    (* A reaction on the Keeper's message: the row names no message, and its
+       surface names the thread the turn answers in. *)
+    match item.conversation.surface with
+    | Surface_ref.Slack { channel_id; thread_ts = Some root_ts; _ } ->
+      Some { channel_id; root_ts }
+    | Surface_ref.Slack { thread_ts = None; _ }
+    | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+    | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
+      None)
 
 module Thread_set = Set.Make (struct
   type t = thread

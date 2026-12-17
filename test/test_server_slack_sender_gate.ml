@@ -1,7 +1,8 @@
 (* Who a Keeper answers through a Slack app (user decision 2026-12-14): the
    gateway against a real zone ({!Slack_sender_gate_rig}) on the turn path,
    the ambient path, the app's Messages tab and a tool approval button, its
-   guests ({!Slack_guest_gateway_cases}), and the pure verdicts
+   guests ({!Slack_guest_gateway_cases}), reactions on the bot's messages
+   ({!Slack_reaction_turn_cases}), and the pure verdicts
    ({!Slack_sender_gate_verdict_cases}). A refusal is told apart by its
    receipt and by the notice its variant gives, never by the wording. *)
 
@@ -208,6 +209,7 @@ let () =
             a_mention_is_judged_by_the_writers_own_workspace
         ; test_case "an event dropped unread" `Quick an_event_dropped_unread_names_nobody
         ] )
+    ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases
     ; "guest reply token", Slack_guest_gateway_cases.reply_token_cases
     ; ( "ambient"

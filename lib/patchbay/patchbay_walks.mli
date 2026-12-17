@@ -92,9 +92,11 @@ val reviewer : walk list -> walk -> (reviewer, Patchbay_first_class.slug) result
     such a patch when it is saved or read ([Review_missing]), so a caller
     holding one runs nothing for it. *)
 
-(** A Slack guest app as the law names one. Guest jacks land in §6 layer 3;
-    until then no cable names a guest app, and this type has no value. *)
-type guest_app = |
+(** A Keeper Slack guests write to, as the law names one. Two are the same
+    when [guests_of] is: one Keeper's guests are the same guests in every patch.
+    [patch_id] is the patch whose cable names the Keeper, for
+    {!refused_patch}. *)
+type guest_keeper = { guests_of : string; patch_id : string }
 
 type law_walk = string * Patchbay_first_class.slug
 (** A walk as the law names it: the id of the patch that declares it, and its
@@ -102,18 +104,22 @@ type law_walk = string * Patchbay_first_class.slug
 
 val equal_law_walk : law_walk -> law_walk -> bool
 
-type refusal = (law_walk, guest_app) Patch_walk_laws.refusal
+type refusal = (law_walk, guest_keeper) Patch_walk_laws.refusal
 
 val law_cable :
   patch_id:string ->
   walks:walk list ->
   Patchbay_signal.cable ->
-  (law_walk, guest_app) Patch_walk_laws.cable
+  (law_walk, guest_keeper) Patch_walk_laws.cable
 (** A cable of the patch [patch_id], whose walks are [walks], as the law
     reads it.
     - From [walk:<w>.out.answered], [out.blocked] or [out.failed]:
-      [From_walk ((patch_id, w), _)]. Every other source: [From_other].
-    - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)].
+      [From_walk ((patch_id, w), _)]. From [keeper:<k>.out.guest_message]:
+      [From_guest_message k]. Every other source: [From_other].
+    - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)], except from the
+      guests of a Keeper that is not the walk's [keeper]: [To_other], which
+      the laws refuse as they refuse any guest cable that runs no walk.
+    - To [keeper:<k>.in.guest_reply]: [To_guest_reply k].
     - To [keeper:<k>.in.inbox] from a walk of [walks] whose [keeper] is
       [k]: [To_host_inbox]. The inbox of any other Keeper, and every other
       target: [To_other]. *)
@@ -138,13 +144,22 @@ val check :
 val check_written :
   (string * walk list * Patchbay_signal.cable list) list -> refusal list
 (** {!check} with each host taken as an operator Keeper: the laws a patch
-    file breaks by what is written in it. Whether a walk's host is an
+    file breaks by what is written in it. A patch that breaks one on its own
+    is out before the others are checked together, so it takes no Keeper's
+    guests from a sound patch. Whether a walk's host is an
     operator Keeper is not written there, and a Keeper can stop being one
     while the file stays as it is. A save decides it for the patch it writes
     ({!check}), and each run of the walk decides it again. *)
 
 val refused_patch : refusal -> string
-(** The id of the patch whose walk the refusal names. Every refusal names a
-    walk or a guest app, and no guest app exists. *)
+(** The id of the patch the refusal is about: the one whose walk it names, or
+    whose cable names the Keeper. For [Guest_message_twice] that is the later
+    of the two cables in the order {!check} was given the patches. *)
 
 val refusal_to_string : refusal -> string
+
+val guest_walk :
+  keeper:string -> walk list -> Patchbay_signal.cable list -> walk option
+(** The walk the patch with these walks and cables names for the Slack guests
+    of [keeper]: the one its [out.guest_message] cable runs. The laws let a
+    patch have at most one. *)

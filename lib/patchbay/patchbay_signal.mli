@@ -300,6 +300,9 @@ type validation_error =
       source_tool : string;
       filter_tool : string;
     }
+  | Conditional_guest_cable of { cable_id : string }
+      (** A cable from [out.guest_message] or into [in.guest_reply] with a
+          filter or a gate. *)
   | Turnless_cycle of Patchbay_first_class.cycle_error
 
 val validation_error_to_string : validation_error -> string

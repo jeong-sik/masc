@@ -728,6 +728,7 @@ let static_out_ports =
     Patchbay_first_class.Out_check_failed;
     Patchbay_first_class.Out_check_stopped;
     Patchbay_first_class.Out_check_invalid;
+    Patchbay_first_class.Out_guest_message;
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;
     Patchbay_first_class.Out_goal_verifying;

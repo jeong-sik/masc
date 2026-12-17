@@ -29,10 +29,17 @@
       cable from a walk into the inbox of the walk's own Keeper is
       [To_host_inbox]; another Keeper's inbox and every group, Add-on,
       utility, Switch, Gate, Fusion, webhook and connector jack is
-      [To_other]. Walk references carry their patch, because a walk address
-      resolves only in the patch that declares it.
-    - [check] and [stage_tools] take the caller's equality on walk and app
-      names; it must decide equality.
+      [To_other]. A guest cable into the walk of a Keeper other than the
+      guest's is read as [To_other] too, so that the walk which answers a
+      guest is the guest's own Keeper's rests on that reading. Walk references
+      carry their patch, because a walk address resolves only in the patch
+      that declares it.
+    - [check] and [stage_tools] take the caller's equality on walk and
+      Keeper names; it must decide equality. A caller may carry more beside a
+      Keeper's name, such as whose cable it is, as long as its equality is
+      that of the names: no rule reads the rest.
+    - Which walk answers a guest message: the guest inbox reads the two guest
+      cables itself for each message, and the engine routes nothing for them.
     - The loop check and the operator authority a patch write needs; both
       stay in the patch store.
     - Whether each [walk_tool] value reads nothing private and needs no
@@ -307,11 +314,12 @@ Qed.
 End Bucket.
 End Fanout.
 
-(** Where a cable starts. [W] names a walk with its patch, [A] a Slack app.
+(** Where a cable starts. [W] names a walk with its patch, [A] a
+    Keeper that Slack guests write to.
     [From_other] is every other out jack. *)
 Inductive cable_source (W A : Type) :=
 | From_walk (w : W) (p : walk_out)
-| From_guest_message (app : A)
+| From_guest_message (keeper : A)
 | From_other.
 Arguments From_walk {W A}.
 Arguments From_guest_message {W A}.
@@ -324,7 +332,7 @@ Arguments From_other {W A}.
     so [To_other] may lead anywhere. *)
 Inductive cable_target (W A : Type) :=
 | To_walk_run (w : W)
-| To_guest_reply (app : A)
+| To_guest_reply (keeper : A)
 | To_host_inbox
 | To_other.
 Arguments To_walk_run {W A}.
@@ -340,7 +348,8 @@ Arguments Build_cable {W A}.
 Arguments cable_from {W A}.
 Arguments cable_to {W A}.
 
-(** Why a save is refused. Each names the walk or the app it is about. *)
+(** Why a save is refused. Each names the walk or the Keeper it is
+    about. *)
 Inductive refusal (W A : Type) :=
 | Duplicate_walk (w : W)
 | Host_not_operator (w : W)
@@ -351,13 +360,14 @@ Inductive refusal (W A : Type) :=
 | Reviewer_sends_outside (w : W)
 | Reviewer_wired (w : W)
 | Unknown_walk (w : W)
-| Guest_message_not_to_walk (app : A)
-| Guest_message_twice (app : A)
+| Guest_message_not_to_walk (keeper : A)
+| Guest_message_twice (keeper : A)
 | Guest_walk_unreviewed (w : W)
 | Guest_walk_other_input (w : W)
 | Guest_answer_twice (w : W)
+| Guest_walk_unanswered (w : W)
 | Guest_answer_elsewhere (w : W)
-| Reply_not_from_guest_walk (app : A).
+| Reply_not_from_guest_walk (keeper : A).
 Arguments Duplicate_walk {W A}.
 Arguments Host_not_operator {W A}.
 Arguments Digest_sends_outside {W A}.
@@ -372,6 +382,7 @@ Arguments Guest_message_twice {W A}.
 Arguments Guest_walk_unreviewed {W A}.
 Arguments Guest_walk_other_input {W A}.
 Arguments Guest_answer_twice {W A}.
+Arguments Guest_walk_unanswered {W A}.
 Arguments Guest_answer_elsewhere {W A}.
 Arguments Reply_not_from_guest_walk {W A}.
 
@@ -391,7 +402,7 @@ Inductive wiring_rule :=
 | Rule_guest_target
 | Rule_answer
 | Rule_reply
-| Rule_unique_guest_apps.
+| Rule_unique_guest_keepers.
 
 Definition all_rules : wiring_rule -> bool := fun _ => true.
 
@@ -456,7 +467,7 @@ Section Wiring.
     | To_other => false
     end.
 
-  (** [c] carries app [a]'s guest messages into walk [w]. *)
+  (** [c] carries the messages of Keeper [a]'s guests into walk [w]. *)
   Definition guest_input (a : A) (w : W) (c : cable W A) : bool :=
     match cable_from c with
     | From_guest_message a' =>
@@ -470,7 +481,7 @@ Section Wiring.
     | From_other => false
     end.
 
-  (** Some app's guest messages reach walk [w]. *)
+  (** Some Keeper's guest messages reach walk [w]. *)
   Definition is_guest_walk (cs : list (cable W A)) (w : W) : bool :=
     existsb
       (fun c =>
@@ -536,11 +547,17 @@ Section Wiring.
     if is_guest_walk cs (wd_id d) && two_or_more (plugs_run (wd_id d)) false cs
     then [Guest_walk_other_input (wd_id d)] else [].
 
-  (** A guest walk's answer leaves on one cable. *)
+  (** A guest walk's answer leaves on one cable: on two a guest would be
+      answered twice, and on none the walk would run and no guest would hear
+      it. *)
   Definition guest_one_answer_rule (cs : list (cable W A)) (d : walk_decl W)
       : list (refusal W A) :=
-    if is_guest_walk cs (wd_id d) && two_or_more (answers_from (wd_id d)) false cs
-    then [Guest_answer_twice (wd_id d)] else [].
+    if is_guest_walk cs (wd_id d) then
+      (if two_or_more (answers_from (wd_id d)) false cs
+       then [Guest_answer_twice (wd_id d)] else [])
+      ++ (if existsb (answers_from (wd_id d)) cs
+          then [] else [Guest_walk_unanswered (wd_id d)])
+    else [].
 
   Definition endpoint_rule (ws : list (walk_decl W)) (c : cable W A) : list (refusal W A) :=
     (match cable_from c with
@@ -570,7 +587,8 @@ Section Wiring.
     | From_other => []
     end.
 
-  (** A guest walk's answer goes to the reply jack of the app it hears. *)
+  (** A guest walk's answer goes to the reply jack of the Keeper whose
+      guests it hears. *)
   Definition answer_rule (cs : list (cable W A)) (c : cable W A) : list (refusal W A) :=
     match cable_from c with
     | From_walk w Walk_answered =>
@@ -589,7 +607,7 @@ Section Wiring.
     | From_other => []
     end.
 
-  (** A reply jack hears only the answer of the walk its own app's guests
+  (** A reply jack hears only the answer of the walk its own Keeper's guests
       reach. *)
   Definition reply_rule (cs : list (cable W A)) (c : cable W A) : list (refusal W A) :=
     match cable_to c with
@@ -607,7 +625,7 @@ Section Wiring.
     | To_other => []
     end.
 
-  Definition guest_apps (cs : list (cable W A)) : list A :=
+  Definition guest_keepers (cs : list (cable W A)) : list A :=
     flat_map
       (fun c =>
          match cable_from c with
@@ -644,7 +662,7 @@ Section Wiring.
     gate on Rule_unique_walks (map Duplicate_walk (repeated W_eqb [] (map wd_id ws)))
     ++ flat_map (walk_refusals_with on ws cs) ws
     ++ flat_map (cable_refusals_with on ws cs) cs
-    ++ gate on Rule_unique_guest_apps (map Guest_message_twice (repeated A_eqb [] (guest_apps cs))).
+    ++ gate on Rule_unique_guest_keepers (map Guest_message_twice (repeated A_eqb [] (guest_keepers cs))).
 
   (** Every refusal of the walks and cables of the enabled patches, in a
       fixed order. A save goes through only when this is empty. *)
@@ -751,7 +769,7 @@ Section Wiring.
       repeated W_eqb [] (map wd_id ws) = []
       /\ (forall d, In d ws -> walk_refusals_with all_rules ws cs d = [])
       /\ (forall c, In c cs -> cable_refusals_with all_rules ws cs c = [])
-      /\ repeated A_eqb [] (guest_apps cs) = [].
+      /\ repeated A_eqb [] (guest_keepers cs) = [].
   Proof.
     intros ws cs H. unfold check, check_with in H. rewrite !gate_all in H.
     apply app_eq_nil in H as [H1 H]. apply app_eq_nil in H as [H2 H].
@@ -846,10 +864,13 @@ Section Wiring.
   Qed.
 
   Lemma guest_one_answer_rule_nil : forall cs d, guest_one_answer_rule cs d = [] ->
-      is_guest_walk cs (wd_id d) = true -> two_or_more (answers_from (wd_id d)) false cs = false.
+      is_guest_walk cs (wd_id d) = true ->
+      two_or_more (answers_from (wd_id d)) false cs = false
+      /\ existsb (answers_from (wd_id d)) cs = true.
   Proof.
-    intros cs d H Hg. unfold guest_one_answer_rule in H. apply if_nil in H.
-    rewrite Hg in H. exact H.
+    intros cs d H Hg. unfold guest_one_answer_rule in H. rewrite Hg in H.
+    apply app_eq_nil in H as [H1 H2]. split; [exact (if_nil _ _ H1)|]. revert H2.
+    destruct (existsb (answers_from (wd_id d)) cs); intros H2; [reflexivity | discriminate].
   Qed.
 
   Lemma endpoint_rule_nil : forall ws c, endpoint_rule ws c = [] ->
@@ -993,8 +1014,8 @@ Section Wiring.
     exists d, r. rewrite Hid. repeat split; assumption.
   Qed.
 
-  Theorem checked_guest_apps_are_unique : forall ws cs, check ws cs = [] ->
-      NoDup (guest_apps cs).
+  Theorem checked_guest_keepers_are_unique : forall ws cs, check ws cs = [] ->
+      NoDup (guest_keepers cs).
   Proof.
     intros ws cs H. destruct (check_parts ws cs H) as [_ [_ [_ H4]]].
     exact (proj1 (repeated_nil A_eqb A_eqb_eq _ [] H4)).
@@ -1014,13 +1035,17 @@ Section Wiring.
 
   Theorem checked_guest_walks_answer_on_one_cable : forall ws cs g a w,
       check ws cs = [] -> In g cs -> cable_from g = From_guest_message a ->
-      cable_to g = To_walk_run w -> length (filter (answers_from w) cs) <= 1.
+      cable_to g = To_walk_run w -> length (filter (answers_from w) cs) = 1.
   Proof.
     intros ws cs g a w H Hg Hgf Hgt.
     destruct (guest_cable_walk ws cs g a w H Hg Hgf Hgt) as [d [_ [Hid [Hgw Hwr]]]].
     destruct (walk_refusals_parts ws cs d Hwr) as [_ [_ [_ [_ [_ [_ [_ Hans]]]]]]].
-    pose proof (guest_one_answer_rule_nil cs d Hans Hgw) as Htwo. rewrite Hid in Htwo.
-    exact (two_or_more_length _ _ Htwo).
+    destruct (guest_one_answer_rule_nil cs d Hans Hgw) as [Htwo Hone].
+    rewrite Hid in Htwo, Hone.
+    pose proof (two_or_more_length _ _ Htwo) as Hle.
+    apply existsb_exists in Hone. destruct Hone as [c [Hc Hans']].
+    assert (In c (filter (answers_from w) cs)) as Hin by (apply filter_In; split; assumption).
+    destruct (filter (answers_from w) cs) as [|x xs]; [destruct Hin | simpl in *; lia].
   Qed.
 
   Theorem checked_guest_answers_reach_their_reply : forall ws cs g a w c,
@@ -1686,7 +1711,7 @@ Definition guest_in : cable nat nat :=
 Definition guest_out : cable nat nat :=
   {| cable_from := From_walk 0 Walk_answered; cable_to := To_guest_reply 0 |}.
 
-(** The two walks of RFC 3.1, wired to a Slack app as RFC 3.9 says. *)
+(** The two walks of RFC 3.1, wired to a Keeper's guests as RFC 3.9 says. *)
 Theorem the_rfc_example_patch_is_accepted :
   check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in; guest_out] = [].
 Proof. vm_compute. reflexivity. Qed.
@@ -1826,6 +1851,17 @@ Proof.
   reflexivity.
 Qed.
 
+(** The same rule refuses a guest walk whose answer has no cable. *)
+Theorem bug_dropping_the_one_answer_rule_leaves_a_guest_unanswered :
+  check_with Nat.eqb Nat.eqb (all_but Rule_guest_one_answer)
+    [guest_walk; quiet_reviewer] [guest_in] = []
+  /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer] [guest_in] <> []
+  /\ filter (answers_from Nat.eqb 0) [guest_in] = [].
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  reflexivity.
+Qed.
+
 (** The guest message goes to walk 5, which no patch declares. *)
 Definition guest_to_undeclared : cable nat nat :=
   {| cable_from := From_guest_message 0; cable_to := To_walk_run 5 |}.
@@ -1886,7 +1922,7 @@ Proof.
   intros w p H. discriminate H.
 Qed.
 
-(** A second guest walk hears the same app. *)
+(** A second guest walk hears the same Keeper's guests. *)
 Definition second_guest_walk : walk_decl nat :=
   {| wd_id := 2; wd_host_is_operator := true; wd_tools := [];
      wd_memory := Memory_digest; wd_review := Some 1 |}.
@@ -1897,13 +1933,13 @@ Definition guest_in_2 : cable nat nat :=
 Definition guest_out_2 : cable nat nat :=
   {| cable_from := From_walk 2 Walk_answered; cable_to := To_guest_reply 0 |}.
 
-Theorem bug_dropping_the_unique_guest_apps_rule_answers_one_message_twice :
-  check_with Nat.eqb Nat.eqb (all_but Rule_unique_guest_apps)
+Theorem bug_dropping_the_unique_guest_keepers_rule_answers_one_message_twice :
+  check_with Nat.eqb Nat.eqb (all_but Rule_unique_guest_keepers)
     [guest_walk; quiet_reviewer; second_guest_walk]
     [guest_in; guest_out; guest_in_2; guest_out_2] = []
   /\ check Nat.eqb Nat.eqb [guest_walk; quiet_reviewer; second_guest_walk]
        [guest_in; guest_out; guest_in_2; guest_out_2] <> []
-  /\ ~ NoDup (guest_apps [guest_in; guest_out; guest_in_2; guest_out_2])
+  /\ ~ NoDup (guest_keepers [guest_in; guest_out; guest_in_2; guest_out_2])
   /\ cable_to guest_out = cable_to guest_out_2.
 Proof.
   split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
@@ -1946,7 +1982,7 @@ Proof.
     eexists. eexists. split; [exact H1 | exact H2].
   - destruct bug_dropping_the_reply_rule_sends_a_guest_unreviewed_text as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
-  - destruct bug_dropping_the_unique_guest_apps_rule_answers_one_message_twice as [H1 [H2 _]].
+  - destruct bug_dropping_the_unique_guest_keepers_rule_answers_one_message_twice as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
 Qed.
 

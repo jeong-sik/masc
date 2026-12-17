@@ -111,6 +111,7 @@ type out_port_kind =
   | Out_check_failed
   | Out_check_stopped
   | Out_check_invalid
+  | Out_guest_message
 [@@deriving enumerate]
 
 let out_port_kind_name = function
@@ -158,6 +159,7 @@ let out_port_kind_name = function
   | Out_check_failed -> "CHECK_FAILED"
   | Out_check_stopped -> "CHECK_STOPPED"
   | Out_check_invalid -> "CHECK_INVALID"
+  | Out_guest_message -> "GUEST_MESSAGE"
 
 let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_all -> Out_all
@@ -204,6 +206,7 @@ let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_check_failed -> Out_check_failed
   | FC.Out_check_stopped -> Out_check_stopped
   | FC.Out_check_invalid -> Out_check_invalid
+  | FC.Out_guest_message -> Out_guest_message
 
 let out_port_argument : FC.out_port -> string option = function
   | FC.Out_addon_output output_id -> Some output_id
@@ -226,7 +229,7 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
-  | FC.Out_check_invalid ->
+  | FC.Out_check_invalid | FC.Out_guest_message ->
       None
 
 type in_port_kind =
@@ -240,6 +243,7 @@ type in_port_kind =
   | In_addon_act
   | In_utility_trigger
   | In_walk_run
+  | In_guest_reply
 [@@deriving enumerate]
 
 let in_port_kind_name = function
@@ -253,6 +257,7 @@ let in_port_kind_name = function
   | In_addon_act -> "ADDON_ACT"
   | In_utility_trigger -> "UTILITY_TRIGGER"
   | In_walk_run -> "WALK_RUN"
+  | In_guest_reply -> "GUEST_REPLY"
 
 let in_port_kind : FC.in_port -> in_port_kind = function
   | FC.In_keeper_inbox -> In_keeper_inbox
@@ -265,19 +270,22 @@ let in_port_kind : FC.in_port -> in_port_kind = function
   | FC.In_addon_act _ -> In_addon_act
   | FC.In_utility_trigger -> In_utility_trigger
   | FC.In_walk_run -> In_walk_run
+  | FC.In_guest_reply -> In_guest_reply
 
 let in_port_argument : FC.in_port -> string option = function
   | FC.In_addon_act action_id -> Some action_id
   | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
   | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
-  | FC.In_addon_refresh | FC.In_utility_trigger | FC.In_walk_run ->
+  | FC.In_addon_refresh | FC.In_utility_trigger | FC.In_walk_run
+  | FC.In_guest_reply ->
       None
 
 let in_port_quorum : FC.in_port -> int option = function
   | FC.In_group_quorum required -> Some required
   | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
   | FC.In_group_broadcast | FC.In_fusion_deliberate | FC.In_addon_refresh
-  | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run ->
+  | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run
+  | FC.In_guest_reply ->
       None
 
 type 'ctx types = {

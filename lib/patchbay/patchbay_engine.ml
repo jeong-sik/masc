@@ -667,7 +667,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | In_group_quorum required -> enough required
     | In_group_dispatch_one | In_group_broadcast -> enough 1
     | In_keeper_inbox | In_addon_refresh | In_addon_act _
-    | In_fusion_deliberate | In_utility_trigger | In_walk_run -> false
+    | In_fusion_deliberate | In_utility_trigger | In_walk_run | In_guest_reply ->
+        false
   in
   let outgoing (patch : Patchbay_toml.patch_doc) utility port =
     List.filter (fun (next : Patchbay_signal.cable) ->
@@ -771,6 +772,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
             if not (can_wake patch keeper_name)
             then [ withheld_from keeper_name ]
             else [ wake_for keeper_name ]
+        (* The guest inbox sends the reply; the engine delivers nothing. *)
         | Patchbay_first_class.In_group_dispatch_one
         | Patchbay_first_class.In_group_route_owner
         | Patchbay_first_class.In_group_broadcast
@@ -779,7 +781,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_addon_act _
         | Patchbay_first_class.In_fusion_deliberate
         | Patchbay_first_class.In_utility_trigger
-        | Patchbay_first_class.In_walk_run ->
+        | Patchbay_first_class.In_walk_run
+        | Patchbay_first_class.In_guest_reply ->
             [])
     | Patchbay_first_class.Mod_group gid -> (
         let candidates = group_candidates patch cable gid in
@@ -825,7 +828,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               | In_group_quorum required -> [short required]
               | In_group_route_owner | In_group_dispatch_one | In_group_broadcast
               | In_keeper_inbox | In_addon_refresh | In_addon_act _
-              | In_fusion_deliberate | In_utility_trigger | In_walk_run -> [no_member])
+              | In_fusion_deliberate | In_utility_trigger | In_walk_run
+              | In_guest_reply -> [no_member])
         | Roles.Absent -> [no_member]
         | Roles.Listed ->
             match cable.to_jack.port with
@@ -859,7 +863,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
             | Patchbay_first_class.In_addon_act _
             | Patchbay_first_class.In_fusion_deliberate
             | Patchbay_first_class.In_utility_trigger
-            | Patchbay_first_class.In_walk_run ->
+            | Patchbay_first_class.In_walk_run
+            | Patchbay_first_class.In_guest_reply ->
                 [])
     | Patchbay_first_class.Mod_addon { run_id; installation_id } -> (
         match cable.to_jack.port with
@@ -908,7 +913,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_fusion_deliberate
         | Patchbay_first_class.In_utility_trigger
-        | Patchbay_first_class.In_walk_run ->
+        | Patchbay_first_class.In_walk_run
+        | Patchbay_first_class.In_guest_reply ->
             [])
     | Patchbay_first_class.Mod_fusion preset -> (
         match cable.to_jack.port with
@@ -938,7 +944,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
         | Patchbay_first_class.In_utility_trigger
-        | Patchbay_first_class.In_walk_run ->
+        | Patchbay_first_class.In_walk_run
+        | Patchbay_first_class.In_guest_reply ->
             [])
     (* A Gate or a Switch delivers nothing itself. It passes the same event
        on to the cables that leave it in the same patch, each with its own
@@ -1063,7 +1070,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
         | Patchbay_first_class.In_fusion_deliberate
-        | Patchbay_first_class.In_walk_run ->
+        | Patchbay_first_class.In_walk_run
+        | Patchbay_first_class.In_guest_reply ->
             [])
     (* The walk is this patch's own: an address to a walk the patch does not
        declare is refused when the patch is read. So is a walk that names a
@@ -1100,7 +1108,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
         | Patchbay_first_class.In_fusion_deliberate
-        | Patchbay_first_class.In_utility_trigger ->
+        | Patchbay_first_class.In_utility_trigger
+        | Patchbay_first_class.In_guest_reply ->
             [])
     (* Output-only modules: [validate_in_jack] refuses a cable into them. *)
     | Patchbay_first_class.Mod_goal _

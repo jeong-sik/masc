@@ -209,7 +209,9 @@ max_bytes = 67108864
 history_exchanges = 10
 history_bytes = 32768
 # Guest walks that run at once in this server, at least 1. A guest walk waits
-# for the same account slot as its Keeper's own turns.
+# for the same account slot as its Keeper's own turns. Where a patch answers the
+# guests, its walk holds the slot here through its review, and waits for a
+# [patch_walks] slot while holding it.
 max_concurrent_walks = 2
 
 [patch_walks]

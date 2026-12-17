@@ -36,14 +36,14 @@ Slack 손님 RFC 의 남은 항목(§5 의 5~9)을 설계하다 보니 손님 �
 - walk 의 도구는 walk 전용 디스패처가 부른다. Keeper 신원을 쓰지 않고, Keeper 도구 기록과 Patchbay 도구 사건을 내지 않는다.
 - 정책(도구, 지시문, 페르소나, 기억판)은 walk 를 가져갈 때 한 번 정해 영수증에 적는다.
 - `review` 는 같은 패치의 다른 walk 를 검토자로 지정한다. 검토를 지정한 경우에는 검토자가 통과시킨 답만 `out.answered` 로 나간다.
-- Slack 손님 말에서 시작한 walk 는 검토가 반드시 있고, 답은 같은 앱의 손님 답장 잭으로만 간다. 저장할 때 막는다.
+- Slack 손님 말에서 시작한 walk 는 검토가 반드시 있고, 답은 같은 Keeper 의 손님 답장 잭으로만 간다. 저장할 때 막는다.
 
 ## 1. 용어
 
 - **보통 턴**: Keeper 가 자기 큐의 줄로 여는 턴. 세션을 이어 가고, Keeper 마다 고정된 도구를 받는다.
 - **walk**: 운영 Keeper 의 페르소나와 런타임을 빌려 한 번 도는 실행. 세션 기록이 없다.
 - **walk 선언**: 패치의 `[[walks]]` 한 항목.
-- **손님 walk**: Slack 손님 말 출력 잭에서 케이블로 깨어나는 walk(§3.9).
+- **손님 walk**: 운영 Keeper 의 손님 말 출력 잭에서 케이블로 깨어나는 walk(§3.9).
 
 ## 2. 지금 모양
 
@@ -240,16 +240,27 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 
 손님 말은 masc 계정이 없는 사람의 말이고, 답은 masc 밖으로 나간다. 그래서 배선을 닫는다.
 
-- `slack:<app>.out.guest_message` 는 `walk:<id>.in.run` 에만 꽂는다. 켜진 패치 전체에서 케이블 하나뿐이다. 사이에 Gate, Switch, 다른 단계를 두지 않는다.
+- 잭은 Keeper 에 있다. 손님 말은 `keeper:<k>.out.guest_message` 에서 나오고, 답은 `keeper:<k>.in.guest_reply` 로 들어간다. Slack 앱 하나를 여러 Keeper 가 같이 쓸 수 있어서, 앱으로는 어느 Keeper 의 손님인지 정해지지 않는다.
+- `keeper:<k>.out.guest_message` 는 그 패치가 `keeper = "<k>"` 로 선언한 walk 의 `in.run` 에만 꽂는다. 다른 Keeper 의 walk 에 꽂으면 손님이 허락받지 않은 Keeper 의 페르소나와 기억으로 답을 받는다.
+- 그 케이블은 켜진 패치 전체에서 Keeper 마다 하나뿐이다. 사이에 Gate, Switch, 다른 단계를 두지 않는다.
   - Keeper `in.inbox` 같은 다른 입력에 꽂으면 손님 말이 보통 턴으로 들어간다. 손님 RFC §2.5 가 막은 길이다.
   - 케이블이 둘이면 한 손님 말에 답이 둘 나간다.
 - 그 walk 는 `review` 가 있다.
 - 그 walk 의 `in.run` 에는 그 케이블 하나만 꽂는다. 다른 케이블이 꽂히면 손님 대화가 없는 사건에도 답장 잭으로 답이 나간다.
-- 그 walk 의 `out.answered` 는 같은 앱의 `slack:<app>.in.reply` 에만 꽂는다. `in.inbox`, 웹훅 `in.act:send`, 다른 walk 에 꽂지 않는다. 그 케이블도 하나뿐이다. 둘이면 한 손님에게 같은 답이 두 번 간다.
+- 그 walk 의 `out.answered` 는 같은 Keeper 의 `in.guest_reply` 에만 꽂는다. `in.inbox`, 웹훅 `in.act:send`, 다른 walk 에 꽂지 않는다. 그 케이블은 꼭 하나다. 없으면 손님이 답을 받지 못하고, 둘이면 같은 답이 두 번 간다.
   - `in.inbox` 에 꽂으면 Librarian 이 그 줄을 읽고(`keeper_librarian_context_io.ml:39-47`), 그 사실이 기억 요약으로 다른 손님의 walk 에 들어간다.
-- `out.blocked` 와 `out.failed` 는 닫힌 코드만 실으므로 어디에 꽂아도 된다.
-- `slack:<app>.in.reply` 는 검토를 통과한 답(`Answered_reviewed`)만 받는다. 보내기 직전에 손님 허락을 다시 본다(손님 RFC §3.2).
+- 두 케이블에는 조건(`when`)과 케이블 gate 를 두지 않는다. 받은편지함이 케이블을 직접 읽고 조건은 보지 않으므로, 적힌 조건은 지켜지지 않는 약속이 된다. 저장할 때 거절한다.
+- `out.blocked` 와 `out.failed` 는 닫힌 코드만 싣는다. 배선 규칙은 손님 답장 잭으로 가는 것만 막는다. 포인터가 없으므로 포인터가 있어야 하는 잭(`in.run`, `in.deliberate`, `in.route_owner`)에는 꽂을 수 없다. 한 번만 보낸다. 전하지 못하면 로그에 남고 다시 보내지 않는다.
+- `keeper:<k>.in.guest_reply` 는 검토를 통과한 답(`Answered_reviewed`)만 받는다. 보내기 직전에 손님 허락을 다시 본다(손님 RFC §3.2).
 - 한 손님 대화의 말은 도착 순서대로 하나씩 돈다. 손님 받은편지함의 가져가기·답하기 줄이 이 순서를 지킨다(손님 RFC §3.2).
+- 두 잭은 엔진이 사건을 나르는 잭이 아니다. 받은편지함 실행기가 손님 말마다 켜진 패치를 읽어 walk 를 고르고, 통과한 답을 스스로 보낸다. 그래서 손님 walk 는 §3.5 의 영수증과 답 저장소를 쓰지 않는다. 끊긴 실행을 다시 돌리는 일도, 답을 한 번만 보내는 일도 받은편지함의 줄이 정한다.
+- 받은편지함이 패치를 읽은 결과와 하는 일:
+  - 그 Keeper 의 손님 케이블이 있다: 그 walk 로 답한다. 막혔거나 실패하면 「지금은 답할 수 없습니다」를 보낸다.
+  - 없다: 손님 RFC §3.3 의 손님 walk(도구와 기억 없음)로 답한다.
+  - 패치 폴더나 파일을 하나라도 열지 못했다: 답하지 않고 「지금은 답할 수 없습니다」를 보낸다. 열지 못한 파일이 검토를 지정했을 수 있어서, 검토 없는 손님 walk 로 대신 답하지 않는다.
+  - 빠진 패치(TOML 오타, 모르는 칸, 심볼릭 링크처럼 일반 파일이 아닌 것, §3.10 의 규칙을 어김)는 없는 패치다. 손님 walk 가 검토 없이 답한다. 읽히지 않는 글에서는 누구의 손님을 적었는지 알 수 없다. 여기서 답을 멈추면 상관없는 파일의 오타 하나가 모든 운영 Keeper 의 손님을 막는다. 규칙을 어긴 패치는 어느 Keeper 인지 알 수 있지만 같은 길로 둔다. 손님 walk 에는 도구와 기억이 없으므로 패치가 없을 때보다 더 드러나는 것이 없다. 빠진 패치는 대시보드 「설정 오류」에 나온다. 빠진 패치가 있는 채로 손님 walk 가 답할 때마다 서버 로그에도 이름과 까닭을 남긴다.
+- 검토하는 walk 의 `keeper` 는 다른 운영 Keeper 여도 된다. 그러면 손님 말과 초안을 그 Keeper 의 런타임이 읽는다. 돌아오는 것은 통과나 닫힌 사유뿐이다.
+- 손님 케이블의 `wake` 와 `exclude_actor` 는 뜻이 없다. 손님 말은 큐를 거치지 않고, 손님은 Keeper 가 아니다.
 
 ### 3.10 저장할 때 보는 것
 
@@ -257,8 +268,8 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 
 - `keeper` 가 등록된 운영 Keeper 다.
 - `tools` 의 이름이 모두 `walk_tool` 로 바뀐다.
-- `memory = "digest"` 이면 `tools` 에 `sends_outside` 도구가 없다. 그 walk 의 `out.answered` 는 walk 를 가진 Keeper 의 `in.inbox` 에만 꽂는다. 손님 walk 라면 자기 앱의 손님 답장 잭에도 꽂을 수 있다. 그 Keeper 의 보통 턴은 이미 그 기억을 모두 가진다. 다른 Keeper 의 `in.inbox` 로 가면 그 Keeper 의 턴과 Librarian 이 남의 기억을 읽는다. Switch·Gate·Fusion·웹훅을 거치면 답에 섞인 기억의 사실이 검색 도구가 있는 walk 나 masc 밖으로 나간다.
-  - `out.blocked` 와 `out.failed` 는 닫힌 코드만 실어 어디에 꽂아도 된다. 어느 잭이 울렸는지와 막은 사유 코드로 기억이 몇 비트 샐 수 있다. 이것은 받아들인다.
+- `memory = "digest"` 이면 `tools` 에 `sends_outside` 도구가 없다. 그 walk 의 `out.answered` 는 walk 를 가진 Keeper 의 `in.inbox` 에만 꽂는다. 손님 walk 라면 그 Keeper 의 손님 답장 잭에도 꽂을 수 있다. 그 Keeper 의 보통 턴은 이미 그 기억을 모두 가진다. 다른 Keeper 의 `in.inbox` 로 가면 그 Keeper 의 턴과 Librarian 이 남의 기억을 읽는다. Switch·Gate·Fusion·웹훅을 거치면 답에 섞인 기억의 사실이 검색 도구가 있는 walk 나 masc 밖으로 나간다.
+  - `out.blocked` 와 `out.failed` 는 닫힌 코드만 실어 이 규칙을 받지 않는다. 어느 잭이 울렸는지와 막은 사유 코드로 기억이 몇 비트 샐 수 있다. 이것은 받아들인다.
 - `review` 를 지정했다면 같은 패치의 walk 이고 §3.7 조건을 맞는다. 손님 walk 에는 반드시 지정한다.
 - 검토자 walk 에는 `sends_outside` 도구가 없다(§3.7).
 - §3.9 배선 규칙을 맞는다.
@@ -266,7 +277,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - 권한: `walk:` 입력 잭을 `requires_operator_authority_in_port` 에 더한다(`patchbay_first_class.mli:154`). `[[walks]]` 가 있는 패치의 쓰기와 지우기는 지금 `authorize_write`·`authorize_delete` 길로 운영자 권한을 본다(`patchbay_toml.mli:61-110`).
 
 패치 폴더에 손으로 넣은 파일은 저장을 거치지 않는다. 그래서 패치를 읽을 때도 켜진 패치에 같은 walk 규칙을 본다.
-규칙을 어긴 패치는 통째로 뺀다. walk 와 닿지 않는 케이블도 같이 빠진다. 대시보드의 거절 목록에 사유 `walk_law` 와 어긴 규칙이 보인다.
+규칙을 어긴 패치는 통째로 뺀다. walk 와 닿지 않는 케이블도 같이 빠진다. 혼자서도 규칙을 어긴 패치를 먼저 빼고, 남은 패치끼리 겹침을 본다. 그래서 검토자를 빠뜨린 패치가 같은 Keeper 의 멀쩡한 패치를 밀어내지 않는다. 멀쩡한 패치 둘이 같은 Keeper 의 손님을 적었으면 id 가 앞선 것만 남는다. 대시보드의 거절 목록에 사유 `walk_law` 와 어긴 규칙이 보인다.
 읽을 때 보지 않는 것은 첫 줄뿐이다. 파일은 그대로인데 Keeper 등록은 바뀔 수 있다. 그래서 `keeper` 가 등록된 운영 Keeper 인지는 저장할 때와 walk 가 돌 때마다 본다.
 
 ### 3.11 닫힌 결정과 Rocq 증명
@@ -285,7 +296,7 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
   - 실행한 조회 도구는 선언한 도구이고, 모두 `walk_tool` 이다. 판정 도구는 검토 단계에만 있고 맨 앞에 있다. 검토 단계의 조회 도구는 walk 가 지정한 검토자의 것이다.
   - `memory = digest` 인 walk 의 실행 도구에는 `sends_outside` 가 없다. 그 답은 walk 를 가진 Keeper 의 받은편지함이나 손님 답장 잭으로만 간다. 검토 단계에도 `sends_outside` 도구가 없다.
   - 손님 말은 검토가 있는 walk 의 `in.run` 으로만 간다. 그 잭에는 손님 케이블 하나만 꽂혀 있다.
-  - 손님 walk 의 답은 케이블 하나로 같은 앱의 손님 답장 잭에만 간다. 답장 잭은 손님 walk 의 답만 듣는다.
+  - 손님 walk 의 답은 꼭 하나인 케이블로 같은 Keeper 의 손님 답장 잭에만 간다. 답장 잭은 손님 walk 의 답만 듣는다.
   - `Answered_reviewed` 는 검토를 지정한 walk 가 답하고 검토가 `Pass` 하나를 낸 경우에만 나온다. 일반 `Answered` 는 검토를 지정하지 않은 walk 에서만 나온다. 손님 답장 잭은 `Answered_reviewed` 만 받는다.
   - `out.blocked` 와 `out.failed` 는 초안을 싣지 않는다.
   - 영수증은 한 단계씩 앞으로만 간다. 중복 도착과 동시 가져가기를 섞은 어떤 순서에서도 영수증은 최대 한 번 `Settled` 가 된다. `Emitted` 는 기다리는 수신처가 없을 때만 기록한다.
@@ -325,7 +336,7 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
 - walk 가 세션을 이어 가는 일. walk 의 결과를 Keeper 기억에 쓰는 일.
 - 도구 목록 칸에서 walk 도구를 자동으로 고르는 일(§3.2).
 - 효과를 내는 도구를 walk 에 주는 일. 검토는 답만 막고 도구 효과는 막지 못한다. 효과 도구는 승인 경계를 따로 설계하는 RFC 에서 연다.
-- 개인 Keeper 의 walk. 패치는 운영자가 저장하므로, 운영자가 남의 개인 Keeper 를 돌리는 길이 된다.
+- 개인 Keeper 의 walk. 패치는 운영자가 저장하므로, 운영자가 남의 개인 Keeper 를 돌리는 길이 된다. 개인 Keeper 의 손님은 도구도 기억도 없는 손님 walk 로 둔다(사용자 결정, 2026-12-17).
 - 검토자가 답을 고쳐 쓰는 일.
 - 페르소나를 손님에게 숨기는 일. Keeper 지시문은 walk 에 들어가므로 답에 드러날 수 있다. 손님을 받는 운영 Keeper 의 지시문에는 비밀을 두지 않는다. 안내서와 walk 카드가 이것을 알린다.
 
@@ -336,8 +347,8 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
 0. **손님 대화 키에 손님 넣기**: 손님 대화 키(`keeper_slack_guest_conversation.ml:7-12`)는 `engine_name`, `team_id`, `channel_id`, `thread` 뿐이다. 같은 스레드의 다른 손님과 나눈 말이 다음 손님의 walk 에 들어간다. 키에 손님의 `(team_id, user_id)` 를 더한다. 이 대화 저장은 아직 어느 릴리스에도 없으므로 옛 기록을 바꾸는 코드는 만들지 않는다. 답은 지금처럼 스레드에 보낸다. 스레드는 Slack 에서 모두에게 보이고, 이 고침은 모델이 보는 맥락만 나눈다. walk 층과 상관없이 먼저 들어간다.
 1. **walk 선언과 실행**: Rocq suite `patch_walk` 와 뽑은 결정(§3.11), `patchbay_loop` 에 walk 더하기, `[[walks]]` 파서와 저장 검사(§3.10), 잭(§3.5), `walk_tool` 과 walk 디스패처(§3.2, §3.3), `Patch_walk` walk owner 와 실행·정리(§3.4), 영수증과 답 저장소(§3.5), 프롬프트 순서(§3.6), passage 기록. 기억은 `none` 만, 검토는 아직 없음.
 2. **기억과 검토**: `memory = "digest"`(§3.8), `review`(§3.7).
-3. **Slack 손님을 walk 로**: Slack 앱에 `slack:<app>.out.guest_message` 출력 잭과 `slack:<app>.in.reply` 입력 잭, §3.9 배선 검사. 손님 대화는 0층의 키로 저장하고, 사건 기록에 그 손님의 대화만 싣는다. 받은편지함의 가져가기·답하기 줄은 그대로 두고, walk 를 고르는 일만 패치로 옮긴다. `[slack_guests] max_concurrent_walks` 는 `[patch_walks] max_concurrent` 로 합친다. 손님 RFC 를 같은 층에서 고친다.
-4. **대시보드**: 패치 편집기에 walk 카드. 도구, 기억과 그 경고, 검토자, 저장 거절 사유를 보여 준다.
+3. **운영 Keeper 의 Slack 손님을 walk 로**: Keeper 에 `out.guest_message` 출력 잭과 `in.guest_reply` 입력 잭, §3.9 배선 검사. 손님 대화는 0층의 키로 저장하고, walk 에 그 손님의 대화만 준다. 받은편지함의 가져가기·답하기 줄은 그대로 두고, walk 를 고르는 일만 패치로 옮긴다. `[slack_guests] max_concurrent_walks` 와 `[patch_walks] max_concurrent` 는 합치지 않는다. 앞의 것은 손님 말을 몇 개까지 같이 다루는지, 뒤의 것은 패치 walk 를 몇 개까지 같이 돌리는지다. 패치가 없는 Keeper 의 손님은 앞의 것만 쓴다. 손님 RFC 를 같은 층에서 고친다.
+4. **대시보드**: 패치 편집기에 walk 카드와 손님 잭 꽂기. 그때까지 손님 패치는 파일로 적는다. 도구, 기억과 그 경고, 검토자, 저장 거절 사유를 보여 준다.
 
 ## 7. 손님 RFC 와의 관계
 
@@ -349,7 +360,7 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
 - 도구마다 「사적 기록을 읽는가」 칸: 만들지 않는다. walk 도구는 닫힌 합이다(§3.2).
 - 손님 도구 묶음과 대기열 도구 금지: §3.2, §3.9 가 된다.
 - 대시보드 손님 카드: 6절 4층의 walk 카드가 된다.
-- 안내서의 손님 절: 그대로 쓴다.
+- 안내서의 손님 절: 3층에서 쓴다(`docs/guides/slack-keeper-app.ko.md` 7번).
 
 ## 8. 잴 것
 
@@ -359,7 +370,6 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
 
 ## 9. 열린 질문
 
-- 개인 Keeper 의 손님은 지금처럼 도구도 기억도 없는 손님 walk 로 둔다. 3층에서 이 길을 walk 로 옮길지, 그대로 둘지 정한다.
 - `walk_tool` 에 다음으로 더할 값. 워크스페이스 위키 읽기처럼 Keeper 신원 없이 공용 기록을 읽는 도구가 후보다.
 - 효과를 내는 도구의 승인 경계. 이 RFC 밖이다.
 - 손님에게 보여도 되는 페르소나를 따로 둘 칸이 필요한가. 쓰면서 본다.

@@ -86,6 +86,7 @@ type ('w, 'a) refusal =
 | Guest_walk_unreviewed of 'w
 | Guest_walk_other_input of 'w
 | Guest_answer_twice of 'w
+| Guest_walk_unanswered of 'w
 | Guest_answer_elsewhere of 'w
 | Reply_not_from_guest_walk of 'a
 
@@ -103,7 +104,7 @@ type wiring_rule =
 | Rule_guest_target
 | Rule_answer
 | Rule_reply
-| Rule_unique_guest_apps
+| Rule_unique_guest_keepers
 
 val all_rules : wiring_rule -> bool
 
@@ -173,7 +174,7 @@ val reply_rule :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list ->
   ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_apps : ('a1, 'a2) cable list -> 'a2 list
+val guest_keepers : ('a1, 'a2) cable list -> 'a2 list
 
 val gate :
   (wiring_rule -> bool) -> wiring_rule -> ('a1, 'a2) refusal list -> ('a1,

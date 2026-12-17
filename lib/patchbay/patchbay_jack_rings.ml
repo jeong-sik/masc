@@ -12,6 +12,7 @@ type installed_addon = {
 
 type source =
   | Observer
+  | Guest_inbox
   | Utility_output
   | Addon_output of string
   | Addon_action of string
@@ -19,6 +20,7 @@ type source =
 
 let source ({ owner; port } : FC.out_jack) =
   match port with
+  | FC.Out_guest_message -> Guest_inbox
   | FC.Out_utility_fire | FC.Out_switch_branch _ -> Utility_output
   | FC.Out_addon_output output_id -> Addon_output output_id
   | FC.Out_addon_action_completed action_id -> Addon_action action_id
@@ -100,7 +102,7 @@ let acts_asked_by (patch : Patchbay_toml.patch_doc) =
         | FC.In_keeper_inbox | FC.In_group_dispatch_one
         | FC.In_group_route_owner | FC.In_group_broadcast
         | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
-        | FC.In_utility_trigger | FC.In_walk_run ->
+        | FC.In_utility_trigger | FC.In_walk_run | FC.In_guest_reply ->
             None)
       patch.cables
 
@@ -130,6 +132,7 @@ let rings ~installed ~kinds ~walks ~asks ~fired (jack : FC.out_jack) =
   &&
   match source jack with
   | Observer -> Patchbay_producer.produces ~walks jack
+  | Guest_inbox -> true
   | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
@@ -190,7 +193,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
       match (source cable.from_jack, utility_id_of cable.from_jack.owner) with
       | Utility_output, Some utility_id -> Hashtbl.add outgoing utility_id cable
       | Utility_output, None -> ()
-      | ( ( Observer | Addon_output _ | Addon_action _
+      | ( ( Observer | Guest_inbox | Addon_output _ | Addon_action _
           | Addon_any ),
           (Some _ | None) ) ->
           if may_open cable.gate && rings_alone cable.from_jack then
@@ -213,7 +216,8 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
         | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
         | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
         | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
-        | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_walk_run -> ());
+        | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_walk_run
+        | FC.In_guest_reply -> ());
         if not (Hashtbl.mem fired utility_id) && passes_something utility_id spec then begin
           Hashtbl.replace fired utility_id ();
           List.iter (fun (out : S.cable) ->

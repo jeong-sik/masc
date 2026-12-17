@@ -51,12 +51,13 @@ let test_build_post_message_request_url_and_headers () =
 let test_build_post_message_request_body_with_thread () =
   let _, _, body =
     R.build_post_message_request ~token:"t" ~channel_id:"C123"
-      ~text:"**hello** [world](https://example.com)"
+      ~text:"**hello** [world](https://example.com) <@U1ALICE> <!channel>"
       ~thread_ts:"1710000000.123456" ()
   in
   let fields = assoc_fields body in
   check string "channel" "C123" (field_string fields "channel");
-  check string "markdown preserved" "**hello** [world](https://example.com)"
+  check string "markdown preserved, and nobody is called"
+    "**hello** [world](https://example.com) &lt;@U1ALICE> &lt;!channel>"
     (field_string fields "markdown_text");
   check_field_absent fields "text";
   check_field_absent fields "blocks";

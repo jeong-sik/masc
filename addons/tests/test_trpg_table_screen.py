@@ -19,6 +19,8 @@ from screen import WIDTH, lines, wrap  # noqa: E402
 from table import Log  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
 OPENING = {"narration": "축축한 지하 감옥. 두 도적은 흘림 건초 위에서 정신을 차린다. 머리가 울리고 입맛이 쓰다.",
            "situation": "녹슨 감방 문의 자물쇠가 자유와의 마지막 걸림돌이다.", "dc": 13,
@@ -30,7 +32,7 @@ SECOND = {"narration": "브린의 어깨에 문이 열린다.", "situation": "�
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 class Wrap(unittest.TestCase):

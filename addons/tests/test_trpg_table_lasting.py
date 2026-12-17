@@ -22,6 +22,8 @@ from rules import Ability, Abilities, Check, Effect, Member, character  # noqa: 
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
@@ -41,7 +43,7 @@ def payload_of(request: dict) -> dict:
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 def chose(request_id: str, choice: str) -> dict[str, object]:

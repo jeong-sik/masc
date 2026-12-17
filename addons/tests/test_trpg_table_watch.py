@@ -26,6 +26,8 @@ from table import Log  # noqa: E402
 from watch import LANE, PAGES, POLICY, SITE, Serving, Unavailable, Watch  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
            "effects": [], "ended": False}
 SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
@@ -51,7 +53,7 @@ class Racing(Frames):
 
 
 def answered(output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 class Served(unittest.TestCase):

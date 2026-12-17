@@ -1,18 +1,19 @@
-"""The table as a screen: lines of text, for the Dashboard to draw the way it
-draws a machine's screen.
+"""The table as a screen: lines of text and the dice on them.
 
-The table draws itself and nothing draws for it. A line is text and an ink.
-Where a line goes and how wide a letter is, is the screen's business."""
+The table lays out its own screen. A line is text and an ink. The page the
+worker serves (watch.py, screen/) draws the lines and rolls the dice under
+the campaign's theme; nothing outside the package draws for it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
+import sys
 import unicodedata
 from typing import Mapping
 
-from rules import Ability
+from rules import DIE, Ability
 from table import Table
 
-LANE = "trpg/screen"
 WIDTH = 78
 FULL, EMPTY = "█", "░"
 HISTORY = 6
@@ -46,7 +47,7 @@ class Words:
 
 
 KO = Words(
-    title="TRPG 탁자", round="라운드", no_campaign="캠페인이 열려 있지 않습니다. 겜마가 trpg_open 으로 연다.",
+    title="TRPG 탁자", round="라운드", no_campaign="캠페인이 열려 있지 않습니다. 겜마가 trpg_open 으로 엽니다.",
     situation="상황", question="질문", difficulty="난이도", party="파티", down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
@@ -63,9 +64,30 @@ EN = Words(
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
 
 
+def wide(char: str) -> bool:
+    """A letter that takes two columns."""
+    return unicodedata.east_asian_width(char) in "WF"
+
+
 def width(text: str) -> int:
     """Columns a line takes, where a wide letter takes two."""
-    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+    return sum(2 if wide(char) else 1 for char in text)
+
+
+@cache
+def wide_letters() -> tuple[tuple[int, int], ...]:
+    """Every wide letter, as runs of code points from first to last. The page
+    places each letter by these runs, so it counts columns the way width()
+    does, with the letter tables of this Python."""
+    runs: list[tuple[int, int]] = []
+    for code in range(sys.maxunicode + 1):
+        if not wide(chr(code)):
+            continue
+        if runs and runs[-1][1] == code - 1:
+            runs[-1] = (runs[-1][0], code)
+        else:
+            runs.append((code, code))
+    return tuple(runs)
 
 
 def wrap(text: str, limit: int = WIDTH) -> list[str]:
@@ -79,13 +101,10 @@ def wrap(text: str, limit: int = WIDTH) -> list[str]:
             # The letter does not fit: the last word of the line moves on with
             # it, or the line is cut where it is when it holds no space.
             while line and used + width(char) > limit:
-                if " " in line:
-                    head, _, tail = line.rpartition(" ")
-                    out.append(head)
-                    line, used = tail, width(tail)
-                else:
-                    out.append(line)
-                    line, used = "", 0
+                cut = line.rfind(" ")
+                out.append(line if cut < 0 else line[:cut])
+                line = "" if cut < 0 else line[cut + 1:]
+                used = width(line)
             line += char
             used += width(char)
         out.append(line.rstrip())
@@ -122,12 +141,39 @@ def health(hp: int, max_hp: int) -> str:
     return FULL * filled + EMPTY * (blocks - filled)
 
 
+def shown_rounds(table: Table) -> list[int]:
+    """The round being played and the one before it. That round explains the
+    scene on the screen, so its dice stay under the ones of the round being
+    played."""
+    return sorted({d.round_no for d in table.declarations if d.round_no >= table.round_no - 1})
+
+
+def dice(table: Table | None) -> list[dict[str, object]]:
+    """Every die the screen shows, for the page to draw beside the lines that
+    tell it. A seat that held back rolled nothing."""
+    if table is None:
+        return []
+    out: list[dict[str, object]] = []
+    for round_no in shown_rounds(table):
+        for declaration in (d for d in table.declarations if d.round_no == round_no):
+            roll = declaration.roll
+            if roll is None:
+                continue
+            out.append({"kind": "die", "sides": DIE, "value": roll.die, "modifier": roll.modifier,
+                        "total": roll.total, "dc": roll.dc, "success": roll.success, "round": round_no,
+                        "seat": declaration.seat,
+                        "ability": None if declaration.ability is None else declaration.ability.value})
+    return out
+
+
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
         return [said(EN.title, "cyan"), blank(), said(EN.no_campaign, "grey")]
     words = WORDS.get(table.language, EN)
-    out: list[Line] = [said(f"{words.title}  ·  {words.round} {table.round_no}", "cyan"), rule(words.party)]
+    # Before the first scene no round is being played, so the title names none.
+    title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
+    out: list[Line] = [said(title, "cyan"), rule(words.party)]
     for member in table.characters:
         scores = " ".join(f"{words.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
         state = words.down if member.down else words.operator if member.operator else ""
@@ -137,7 +183,9 @@ def lines(table: Table | None) -> list[Line]:
         if member.items:
             out.extend(said(text, "grey") for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
     out.append(rule(words.history))
-    for scene in table.scenes[-HISTORY:]:
+    # The scene being played stands in full under this list. The list holds the rounds before it, or it
+    # would open with the same words twice.
+    for scene in table.scenes[:-1][-HISTORY:]:
         # One line to a scene that is over: what it opened with.
         out.append(said(fitting(f"  {words.round} {scene.round_no}  ", scene.narration)[0], "grey"))
     if table.scene is not None:
@@ -150,8 +198,7 @@ def lines(table: Table | None) -> list[Line]:
     # The round before explains the scene being played, so its dice stay on
     # the screen under the ones of the round being played.
     out.append(rule(words.declarations))
-    shown_rounds = sorted({d.round_no for d in table.declarations if d.round_no >= table.round_no - 1})
-    for round_no in shown_rounds:
+    for round_no in shown_rounds(table):
         out.append(said(f"  {words.round} {round_no}", "grey"))
         for declaration in (d for d in table.declarations if d.round_no == round_no):
             roll = declaration.roll

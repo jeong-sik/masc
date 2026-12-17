@@ -1,0 +1,213 @@
+"""The table as frames (addons/trpg-table/frames.py): the screen after each line
+of the log, which the page plays back and follows."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
+
+from flow import Flow, Prompts, Refused  # noqa: E402
+from frames import UNOPENED, Frames, Page, Readable, Served, Unreadable  # noqa: E402
+from rules import Ability  # noqa: E402
+from screen import dice, lines  # noqa: E402
+from events import Step  # noqa: E402
+from table import Log, fold  # noqa: E402
+
+PROMPTS = Prompts("You are the game master.")
+OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
+           "effects": [], "ended": False}
+SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
+          "effects": [], "ended": False}
+
+
+def answered(output: object) -> dict[str, object]:
+    return {"status": "answered", "output": output}
+
+
+def campaign(state: Path, theme: str, rounds: int) -> None:
+    """A campaign played in [state]: opened, its first scene narrated, then
+    [rounds] rounds in which both seats declare, the round closes and the
+    next scene is narrated."""
+    flow = Flow(Log(state), PROMPTS, lambda _request: True)
+    opened = flow.open("request-1", "두 도적", "ko", (), 1.0, theme=theme)
+    assert not isinstance(opened, Refused), opened
+    flow.log.append(list(opened))
+    assert flow.deliver(str(flow.listing()[0]["request_id"]), answered(OPENING), 2.0)
+    at = 2.0
+    for _ in range(rounds):
+        for seat in ("trpg-brin", "trpg-kiri"):
+            at += 1
+            outcome = flow.declare(seat, "문을 찬다", Ability.STR, at)
+            assert not isinstance(outcome, Refused), outcome
+            flow.log.append(list(outcome))
+        at += 1
+        resolved = flow.resolve(at)
+        assert not isinstance(resolved, Refused), resolved
+        flow.log.append(list(resolved))
+        at += 1
+        assert flow.deliver(str(flow.listing()[0]["request_id"]), answered(SECOND), at)
+
+
+class Frame(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+        self.flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+
+    def open(self) -> None:
+        opened = self.flow.open("request-1", "두 도적", "ko", (), 1.0, theme="sea")
+        assert not isinstance(opened, Refused), opened
+        self.flow.log.append(list(opened))
+
+    def declare(self, seat: str, at: float) -> None:
+        outcome = self.flow.declare(seat, "문을 찬다", Ability.STR, at)
+        assert not isinstance(outcome, Refused), outcome
+        self.flow.log.append(list(outcome))
+
+    def narrate(self, scene: dict[str, object], at: float) -> None:
+        assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(scene), at)
+
+    def play(self) -> None:
+        self.open()
+        self.narrate(OPENING, 2.0)
+        self.declare("trpg-brin", 3.0)
+        self.declare("trpg-kiri", 3.5)
+        resolved = self.flow.resolve(4.0)
+        assert not isinstance(resolved, Refused), resolved
+        self.flow.log.append(list(resolved))
+        self.narrate(SECOND, 5.0)
+
+    def written(self) -> list[Step]:
+        return Frames(self.state, "t")._log.read()  # pyright: ignore[reportPrivateUsage]
+
+    def test_a_frame_is_the_screen_after_each_line_of_the_log(self):
+        self.play()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        page = frames.page(0, 100)
+        assert isinstance(page, Page)
+        lines_of_log = self.written()
+        self.assertEqual((page.total, [f["seq"] for f in page.frames]),
+                         (len(lines_of_log), list(range(1, len(lines_of_log) + 1))))
+        for number, shown in enumerate(page.frames, start=1):
+            table = fold([event for line in lines_of_log[:number] for event in line])
+            assert table is not None
+            self.assertEqual((shown["lines"], shown["dice"], shown["at"]), (lines(table), dice(table), table.at))
+        last = page.frames[-1]
+        self.assertEqual((sorted(last), last["theme"], last["language"]),
+                         (["at", "dice", "language", "lines", "seq", "theme"], "sea", "ko"))
+
+    def test_a_replay_shows_the_dice_the_log_holds(self):
+        self.play()
+        first, second = Frames(self.state, "a"), Frames(self.state, "b")
+        first.refresh()
+        second.refresh()
+        pages = first.page(0, 100), second.page(0, 100)
+        assert isinstance(pages[0], Page) and isinstance(pages[1], Page)
+        self.assertTrue([shown["dice"] for shown in pages[0].frames if shown["dice"]])
+        self.assertEqual([shown["dice"] for shown in pages[0].frames], [shown["dice"] for shown in pages[1].frames])
+        table = self.flow.table()
+        assert table is not None
+        self.assertEqual([d["value"] for d in dice(table)], [d.roll.die for d in table.declarations if d.roll])
+
+    def test_a_page_starts_after_the_frame_named_and_stops_at_the_limit(self):
+        self.play()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        page = frames.page(2, 2)
+        assert isinstance(page, Page)
+        self.assertEqual([f["seq"] for f in page.frames], [3, 4])
+        beyond = frames.page(page.total, 10)
+        assert isinstance(beyond, Page)
+        self.assertEqual((beyond.total, beyond.frames), (page.total, ()))
+
+    def test_an_unopened_table_has_no_frame_and_the_page_shows_the_waiting_screen(self):
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        self.assertEqual(frames.page(0, 10), Page("t.0", 0, ()))
+        self.assertEqual(list(UNOPENED), lines(None))
+
+    def test_a_watcher_wakes_when_the_log_gains_a_line(self):
+        self.open()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        version, served = frames.watch(-1, 0)
+        self.assertEqual(served, Readable("t.0", 1))
+        seen: list[tuple[int, Served]] = []
+        waiter = threading.Thread(target=lambda: seen.append(frames.watch(version, 10)))
+        waiter.start()
+        self.narrate(OPENING, 2.0)
+        frames.refresh()
+        waiter.join(5)
+        self.assertFalse(waiter.is_alive())
+        self.assertEqual(seen[0][1], Readable("t.0", 2))
+        self.assertNotEqual(seen[0][0], version)
+
+    def test_a_watcher_with_nothing_new_waits_out_its_time(self):
+        self.open()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        version, _ = frames.watch(-1, 0)
+        frames.refresh()
+        self.assertEqual(frames.watch(version, 0.05), (version, Readable("t.0", 1)))
+
+    def test_a_log_that_cannot_be_read_is_said_and_not_shown_empty(self):
+        folder = self.state / "trpg-table"
+        folder.mkdir()
+        (folder / "log.jsonl").write_text('{"events": [{"kind": "ended", "reason": "x", "at": 1.0}]}\n',
+                                          encoding="utf-8")
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        problem = frames.page(0, 10)
+        assert isinstance(problem, Unreadable)
+        self.assertIn("does not open a campaign", problem.reason)
+        self.assertEqual(frames.watch(-1, 0)[1], problem)
+
+    def test_a_log_replaced_under_the_reader_is_folded_again_as_the_next_edition(self):
+        self.play()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        old = frames.page(0, 100)
+        assert isinstance(old, Page)
+        # Another campaign, longer than this one, takes the log's place between two reads.
+        with tempfile.TemporaryDirectory() as other:
+            campaign(Path(other), "space", 2)
+            replacement = (Path(other) / "trpg-table" / "log.jsonl").read_bytes()
+        (self.state / "trpg-table" / "log.jsonl").write_bytes(replacement)
+        frames.refresh()
+        page = frames.page(0, 100)
+        assert isinstance(page, Page)
+        lines_of_log = self.written()
+        self.assertGreater(len(lines_of_log), old.total)
+        self.assertEqual((page.edition, page.total), ("t.1", len(lines_of_log)))
+        for number, shown in enumerate(page.frames, start=1):
+            table = fold([event for line in lines_of_log[:number] for event in line])
+            assert table is not None
+            self.assertEqual((shown["theme"], shown["lines"], shown["dice"]), ("space", lines(table), dice(table)))
+
+    def test_a_deleted_log_is_an_unopened_table_of_the_next_edition(self):
+        self.play()
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        version, _ = frames.watch(-1, 0)
+        (self.state / "trpg-table" / "log.jsonl").unlink()
+        frames.refresh()
+        self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 0)))
+        self.assertEqual(frames.page(0, 10), Page("t.1", 0, ()))
+        # A new campaign opens on the next edition: its first frame is frame 1.
+        self.open()
+        frames.refresh()
+        page = frames.page(0, 10)
+        assert isinstance(page, Page)
+        self.assertEqual((page.edition, [shown["seq"] for shown in page.frames]), ("t.1", [1]))
+
+
+if __name__ == "__main__":
+    unittest.main()

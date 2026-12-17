@@ -16,7 +16,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
-from projection import CHARACTERS, DECLARATIONS, SCENES, SCREEN, TABLE, rows  # noqa: E402
+from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Ability, Abilities, Check, Effect, Member, character  # noqa: E402
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
@@ -127,8 +127,8 @@ class Lasting(unittest.TestCase):
         table.declare("brin")
         path = self.state / "trpg-table" / "log.jsonl"
         raw = path.read_bytes()
-        # open, the scene with its question, the declaration
-        self.assertEqual([len(json.loads(line)["events"]) for line in raw.split(b"\n") if line], [2, 2, 1])
+        # open with its theme, the scene with its question, the declaration
+        self.assertEqual([len(json.loads(line)["events"]) for line in raw.split(b"\n") if line], [3, 2, 1])
         for cut in range(len(raw)):
             path.write_bytes(raw[:cut])
             fresh = Flow(Log(self.state), PROMPTS, always)
@@ -140,7 +140,20 @@ class Lasting(unittest.TestCase):
         self.assertEqual([type(event) for event in Log(self.state).read()][-1], e.OperatorAsked)
         Harness(self.state).declare("kiri")
         self.assertEqual([len(json.loads(line)["events"]) for line in path.read_bytes().split(b"\n") if line],
-                         [2, 2, 1])
+                         [3, 2, 1])
+
+    def test_a_log_written_before_themes_reads_as_the_classic_look(self):
+        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (character("brin", "브린", False, SCORES),), 1.0),
+                  e.NarrationRequested("narrate-c-1-1-1", 1, 2.0)]
+        table = fold(opened)
+        assert table is not None
+        self.assertEqual(table.theme, "classic")
+        themed = fold((*opened, e.ThemeChosen("dungeon", 3.0)))
+        assert themed is not None
+        self.assertEqual(themed.theme, "dungeon")
+        # The log keeps only a theme the package knows, so a restarted worker reads what it wrote.
+        with self.assertRaises(LogError):
+            e.event_of_json({"kind": "theme_chosen", "theme": "garden", "at": 3.0})
 
     def test_a_log_that_does_not_open_a_campaign_is_an_error(self):
         (self.state / "trpg-table").mkdir()
@@ -158,7 +171,7 @@ class Lasting(unittest.TestCase):
         table.declare("brin")
         self.assertEqual([r for r in rows(table.table()) if r["lane_id"] == SCENES], before)
         self.assertEqual(sorted({r["lane_id"] for r in rows(table.table())}),
-                     sorted((SCENES, CHARACTERS, DECLARATIONS, TABLE, SCREEN)))
+                     sorted((SCENES, CHARACTERS, DECLARATIONS, TABLE)))
         status = next(r for r in rows(table.table()) if r["lane_id"] == TABLE)
         self.assertEqual((status["fields"]["round"], status["fields"]["waiting_for"], status["fields"]["ended"]),
                          (1, ["kiri", "me"], None))
@@ -217,6 +230,8 @@ class Codec(unittest.TestCase):
                 e.Declared(1, "me", SKIPPED, None, None, 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),
+                e.ThemeChosen("sea", 10.75),
+                e.ThemeChosen("sea", 10.75),
                 e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
                 e.Ended(STORY_CONCLUDED, 12.0)]
 

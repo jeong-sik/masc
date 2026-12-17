@@ -28,6 +28,8 @@ let verification_lookup_producer_root_absent =
   "verification.lookup.producer_root_absent"
 ;;
 let verification_contract = "verification.contract"
+let verification_confirmation = "verification.confirmation"
+let verification_confirmation_new_flaws = "verification.confirmation.new_flaws"
 let verification_required_evidence = "verification.required_evidence"
 
 let verification_evidence_posture_note_only =

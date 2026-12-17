@@ -139,7 +139,7 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
       (function
         | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
           Some attachment_id
-        | Keeper_chat_operation_payload.Slack_image _ -> None)
+        | Keeper_chat_operation_payload.Slack_file _ -> None)
       source.connector_attachments
   in
   match attachment_ids, source.continuation_channel with

@@ -485,14 +485,24 @@ session to `processing`, and retain timed-out prompt coordinates for
 be remembered once.
 
 **Multimodal files (`files:read` & `files:write`)**:
-- *Inbound images (`files:read`)*: supported image attachments (`image/png`,
-  `image/jpeg`, `image/gif`, `image/webp`) on inbound Slack messages are
-  downloaded with the owning app's bot token through a strict HTTPS Slack-host
-  guard (`*.slack.com` / `files.slack.com`, never forwarding the `Authorization`
-  header across non-Slack redirects) under the bounded image byte limit,
-  persisted via `Keeper_attachment_store`, and materialized as `user_blocks` on
-  the Keeper turn. If `files:read` is missing or download fails, text metadata
-  fallback keeps the message intact so inbound messages are never dropped.
+- *Inbound files (`files:read`)*: the gateway answers Slack within its
+  3-second window and keeps only each file's metadata on the chat operation
+  (`slack_file`: Slack file ID, name, MIME type, size, private download URL).
+  The turn downloads the files when it starts
+  (`lib/server/server_slack_inbound_files.ml`) with the app's bot token, taken
+  through the same lookup a reply uses, so a channel no longer bound to the
+  Keeper reads nothing. Downloads go through a strict HTTPS Slack-host guard
+  (`*.slack.com` / `files.slack.com`, never forwarding the `Authorization`
+  header across non-Slack redirects) under one deadline per message. Images
+  the model takes (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) are
+  bounded by `vision.max_image_bytes` and handed on as images; documents and
+  UTF-8 text are bounded by the attachment store and handed on as documents,
+  the way a dashboard upload arrives. A file Slack types as an archive, an
+  executable, audio or video is not downloaded; one Slack types as
+  `application/octet-stream` is kept only when its bytes are UTF-8 text. A file the turn does not read adds one line to the
+  message with the reason, such as a missing download URL or Slack answering
+  `200 text/html` (a sign-in page) instead of the file. The message text
+  always keeps one line per file.
 - *Outbound file uploads (`files:write`)*: Keeper-generated local media and
   `keeper_surface_post` file attachments upload via Slack's 3-step external
   upload flow (`files.getUploadURLExternal` → binary `POST` to Slack upload URL

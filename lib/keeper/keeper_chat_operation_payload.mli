@@ -17,9 +17,21 @@ val admit_person_caller
   -> pat:Authz_types.Pat_binding.t
   -> (person_caller, Runtime_account_access.refusal) result
 
+(** A file a person posted with a Slack message, as its event named it. The
+    turn downloads it when it starts (RFC
+    a-keeper-answers-slack-with-rich-blocks-and-files §3.5). [None] is a
+    field the event did not carry. *)
+type slack_file =
+  { file_id : string
+  ; name : string option
+  ; mimetype : string option
+  ; size : int option  (** Bytes. *)
+  ; url : string option  (** [url_private_download], else [url_private]. *)
+  }
+
 type connector_attachment =
   | Discord_image of { attachment_id : string }
-  | Slack_image of { attachment_id : string }
+  | Slack_file of slack_file
 
 type decoded_source =
   { submitted_by : string
@@ -105,8 +117,9 @@ val input_to_json :
 
 val with_connector_attachments :
   source:Yojson.Safe.t -> connector_attachment list -> (Yojson.Safe.t, string) result
-(** Retain attachment IDs on a Discord or Slack source matching its original
-    message. Sources without attachments retain their existing wire version. *)
+(** Retain a Discord source's attachment IDs, or a Slack source's file
+    metadata, on a source matching its original message. Sources without
+    attachments retain their existing wire version. *)
 
 val source_of_json : Yojson.Safe.t -> (decoded_source, string) result
 val input_of_json : Yojson.Safe.t -> (decoded_input, string) result

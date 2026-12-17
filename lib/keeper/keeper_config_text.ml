@@ -16,11 +16,6 @@ let bool_of_string raw =
   else if v = "0" || v = "false" || v = "no" || v = "n" || v = "off" then Some false
   else None
 
-let bool_of_env_default name ~(default : bool) =
-  match Env_config_core.raw_value_opt name with
-  | None -> default
-  | Some raw -> Option.value (bool_of_string raw) ~default
-
 (* ── Name validation ────────────────────────────────────────── *)
 
 let validate_name name =

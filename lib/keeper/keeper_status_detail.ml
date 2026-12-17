@@ -165,7 +165,7 @@ let status_options_of_fields fields =
     optional_bool_argument
       fields
       Keeper_status_options_defaults.Argument.fast
-      ~default:(keeper_status_fast_default ())
+      ~default:Keeper_status_options_defaults.fast
   in
   let* tail_order = tail_order_of_fields fields in
   let* tail_turns =

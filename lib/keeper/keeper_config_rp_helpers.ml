@@ -5,13 +5,6 @@
 
     @since God file decomposition *)
 
-(* Delegations to the canonical clamped readers. *)
-let int_of_env_default name ~default ~min_v ~max_v =
-  Env_config_core.get_int_clamped ~default ~min_v ~max_v name
-
-let float_of_env_default name ~default ~min_v ~max_v =
-  Env_config_core.get_float_clamped ~default ~min_v ~max_v name
-
 let _rp_validate_int ~min ~max key v =
   if v >= min && v <= max then Ok ()
   else Error (Printf.sprintf "%s must be in [%d, %d], got %d" key min max v)

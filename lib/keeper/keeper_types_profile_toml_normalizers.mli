@@ -1,10 +1,5 @@
 val default_runtime_id : unit -> string
-val bool_of_env_default : string -> default:bool -> bool
 val bool_of_string : string -> bool option
-val int_of_env_default :
-  string -> default:int -> min_v:int -> max_v:int -> int
-val float_of_env_default :
-  string -> default:float -> min_v:float -> max_v:float -> float
 val validate_name : string -> bool
 val utf8_repair_string : string -> string
 val keeper_bootstrap_proactive_warmup_sec : unit -> int
@@ -12,7 +7,6 @@ val keeper_bootstrap_stagger_step_sec : unit -> int
 val keeper_bootstrap_retry_interval_sec : unit -> int
 val keeper_batch_limit : unit -> int
 val keeper_unified_temperature : unit -> float
-val keeper_status_fast_default : unit -> bool
 val keeper_enable_thinking : unit -> bool option
 val ensure_runtime_params_init : unit -> unit
 type sandbox_profile =

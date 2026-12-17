@@ -10,8 +10,6 @@
 
 val bool_of_string : string -> bool option
 
-val bool_of_env_default : string -> default:bool -> bool
-
 (* ── Name validation ────────────────────────────────────────── *)
 
 val validate_name : string -> bool

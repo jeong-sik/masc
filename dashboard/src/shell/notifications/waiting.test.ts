@@ -61,6 +61,31 @@ const about = (item: ShellNotification) => item.id.split('#')[0]
 const ids = () => shellNotifications.value.map(about).sort()
 const unread = () => shellNotifications.value.filter((item) => !item.read).map(about)
 
+/** Lets every promise the watcher started settle. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+interface WorkerNotice { readonly data: unknown; readonly close: () => void }
+
+/** The dashboard's worker registered in this browser, holding `notices`. */
+function stubWorker(notices: WorkerNotice[]) {
+  const shown: { title: string; options: NotificationOptions & { renotify?: boolean } }[] = []
+  let listing: () => Promise<WorkerNotice[]> = async () => [...notices]
+  const registration = {
+    showNotification: vi.fn(async (title: string, options: NotificationOptions & { renotify?: boolean }) => {
+      shown.push({ title, options })
+      notices.push({ data: options.data, close: vi.fn() })
+    }),
+    getNotifications: vi.fn(() => listing()),
+  }
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { getRegistration: vi.fn(async () => registration) },
+  })
+  return { shown, registration, listWith: (next: () => Promise<WorkerNotice[]>) => { listing = next } }
+}
+
+const waitNotice = (source: string, path: string): WorkerNotice => ({ data: { kind: 'wait', source, path }, close: vi.fn() })
+
 describe('what began to wait for a person', () => {
   let waiting: WaitingNotifications
 
@@ -71,6 +96,7 @@ describe('what began to wait for a person', () => {
 
   afterEach(() => {
     waiting.stop()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
     vi.unstubAllGlobals()
     pushPermission.value = 'unsupported'
     setPushOpener(() => {})
@@ -109,7 +135,7 @@ describe('what began to wait for a person', () => {
     expect(`${told!.title} ${told!.body}`).not.toContain('secret')
   })
 
-  it('shows a browser notification whose click opens the item', () => {
+  it('shows a browser notification whose click opens the item', async () => {
     const shown: { title: string; options: NotificationOptions; onclick: null | (() => void); close: () => void }[] = []
     vi.stubGlobal('Notification', class {
       static permission = 'granted'
@@ -122,11 +148,108 @@ describe('what began to wait for a person', () => {
     setPushOpener(open)
     readApprovals(approval('ap-0'))
     readApprovals(approval('ap-0'), approval('ap-1'))
+    await settle()
     expect(shown.map((item) => item.title)).toEqual(['도구 승인 요청 · sangsu'])
-    // Another tab has seen other waits. The tag must not depend on them, or each tab shows its own.
-    expect(shown[0]!.options.tag).toBe(`masc.shell.notification:approval:tool:ap-1:${ASKED_AT}#1`)
+    // One tag per Inbox item, as the worker gives a pushed wait: other tabs and
+    // pushes replace this notice instead of adding theirs.
+    expect(shown[0]!.options).toMatchObject({ tag: 'masc.wait:/work/inbox/ap-1?source=tool_approval', renotify: true })
     shown[0]!.onclick?.()
     expect(open).toHaveBeenCalledWith('/work/inbox/ap-1?source=tool_approval')
+  })
+
+  it('shows a wait through the dashboard worker where it is registered', async () => {
+    const worker = stubWorker([])
+    pushPermission.value = 'granted'
+    readApprovals()
+    readApprovals(approval('ap-1'))
+    await settle()
+    expect(worker.shown).toHaveLength(1)
+    expect(worker.shown[0]!.options).toMatchObject({
+      tag: 'masc.wait:/work/inbox/ap-1?source=tool_approval',
+      renotify: true,
+      data: { kind: 'wait', source: 'approvals', path: '/work/inbox/ap-1?source=tool_approval' },
+    })
+  })
+
+  it('closes the notice of a wait that ended, and of nothing else', async () => {
+    const ended = waitNotice('asks', '/work/inbox/ask-1')
+    const others = [
+      waitNotice('asks', '/work/inbox/ask-2'),
+      waitNotice('approvals', '/work/inbox/ask-1'),
+      { data: { kind: 'shell', path: '/work/inbox/ask-1' }, close: vi.fn() },
+    ]
+    stubWorker([ended, ...others])
+    readAsks(ask('ask-1'), ask('ask-2'))
+    await settle()
+    expect(ended.close).not.toHaveBeenCalled()
+    readAsks(ask('ask-2'))
+    await settle()
+    expect(ended.close).toHaveBeenCalledOnce()
+    for (const other of others) expect(other.close).not.toHaveBeenCalled()
+  })
+
+  it('on its first read of a list closes what ended while the dashboard was closed', async () => {
+    const gone = waitNotice('asks', '/work/inbox/ask-old')
+    const kept = [waitNotice('asks', '/work/inbox/ask-1'), waitNotice('approvals', '/work/inbox/ap-old?source=tool_approval')]
+    stubWorker([gone, ...kept])
+    readAsks(ask('ask-1'))
+    await settle()
+    expect(gone.close).toHaveBeenCalledOnce()
+    // The approvals list was not read: nothing is known of its waits.
+    for (const notice of kept) expect(notice.close).not.toHaveBeenCalled()
+  })
+
+  it('tells a Gate row again when its phase changes, closing its notice before', async () => {
+    const notices: WorkerNotice[] = []
+    const worker = stubWorker(notices)
+    pushPermission.value = 'granted'
+    readGate()
+    readGate(gate('gate-1', 'queued'))
+    await settle()
+    readGate(gate('gate-1', 'human_required'))
+    await settle()
+    expect(worker.shown.map((item) => item.options.tag)).toEqual([
+      'masc.wait:/work/inbox/gate-1?source=channel_gate',
+      'masc.wait:/work/inbox/gate-1?source=channel_gate',
+    ])
+    // Closed so the new one sounds where tags are ignored; the new one stays.
+    expect(notices.map((notice) => vi.mocked(notice.close).mock.calls.length)).toEqual([1, 0])
+  })
+
+  it('without the worker, closes the notice this tab showed when its wait ends', async () => {
+    const shown: { close: ReturnType<typeof vi.fn> }[] = []
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+      onclick: null | (() => void) = null
+      onclose: null | (() => void) = null
+      readonly close = vi.fn()
+      constructor() { shown.push(this) }
+    })
+    pushPermission.value = 'granted'
+    readAsks()
+    readAsks(ask('ask-7'))
+    await settle()
+    expect(shown).toHaveLength(1)
+    readAsks()
+    await settle()
+    expect(shown[0]!.close).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the notice of a wait that began again while the browser listed notices', async () => {
+    const notice = waitNotice('asks', '/work/inbox/ask-1')
+    const worker = stubWorker([notice])
+    readAsks(ask('ask-1'))
+    await settle()
+    let answer: (notices: WorkerNotice[]) => void = () => {}
+    worker.listWith(() => new Promise((resolve) => { answer = resolve }))
+    readAsks()
+    await settle()
+    // The browser is listing its notices when the item waits again.
+    expect(worker.registration.getNotifications).toHaveBeenCalledTimes(2)
+    readAsks(ask('ask-1'))
+    answer([notice])
+    await settle()
+    expect(notice.close).not.toHaveBeenCalled()
   })
 
   it('marks an item read when it no longer waits', () => {

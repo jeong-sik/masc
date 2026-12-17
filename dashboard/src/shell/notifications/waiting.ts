@@ -26,16 +26,23 @@ import {
   type PendingGoalConfirmItem,
 } from '../shell-state'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
-import { showPushNotification } from './push'
+import { closeEndedWaitNotifications, showWaitNotification } from './push'
 import { addShellNotifications, markShellNotificationRead } from './store'
 
-/** The lists whose rows the Inbox asks a person to answer. */
+/** The lists whose rows the Inbox asks a person to answer. Passing one as a
+ *  `WaitSource` checks that the server's pushes use the same names. */
 type WaitingSource = Exclude<HitlSourceKey, 'verification'>
 
 interface WaitingItem {
   /** Names one wait for as long as it lasts. */
   readonly key: string
+  /** The Inbox item: a Gate row keeps it while its phase changes. */
+  readonly path: string
   readonly seed: ShellNotificationSeed
+}
+
+function waitingItem(key: string, seed: Omit<ShellNotificationSeed, 'href'>, path: string): WaitingItem {
+  return { key, path, seed: { ...seed, href: path } }
 }
 
 const MS_PER_SECOND = 1000
@@ -45,33 +52,25 @@ function askedAtMs(seconds: number | null, observedAt: number): number {
 }
 
 function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
-  return {
-    key: ask.askId,
-    seed: {
-      id: `ask:waiting:${ask.askId}`,
-      kind: 'ask',
-      title: `새 Ask · ${ask.keeper}`,
-      body: clipNotificationText(ask.prompt),
-      at: askedAtMs(ask.askedAt, observedAt),
-      href: inboxItemPath('keeper_ask', ask.askId),
-    },
-  }
+  return waitingItem(ask.askId, {
+    id: `ask:waiting:${ask.askId}`,
+    kind: 'ask',
+    title: `새 Ask · ${ask.keeper}`,
+    body: clipNotificationText(ask.prompt),
+    at: askedAtMs(ask.askedAt, observedAt),
+  }, inboxItemPath('keeper_ask', ask.askId))
 }
 
 /** Names the tool only. The question and the arguments can carry what the call
  *  would send, and a browser notification is shown outside the dashboard. */
 function toolApprovalWaiting(approval: PendingApprovalItem, observedAt: number): WaitingItem {
-  return {
-    key: approval.revision,
-    seed: {
-      id: `approval:tool:${approval.revision}`,
-      kind: 'approval',
-      title: `도구 승인 요청 · ${approval.keeper}`,
-      body: `${approval.tool || approval.toolCallId} — 승인이나 거절을 기다립니다.`,
-      at: askedAtMs(approval.askedAt, observedAt),
-      href: inboxItemPath('tool_approval', approval.approvalId),
-    },
-  }
+  return waitingItem(approval.revision, {
+    id: `approval:tool:${approval.revision}`,
+    kind: 'approval',
+    title: `도구 승인 요청 · ${approval.keeper}`,
+    body: `${approval.tool || approval.toolCallId} — 승인이나 거절을 기다립니다.`,
+    at: askedAtMs(approval.askedAt, observedAt),
+  }, inboxItemPath('tool_approval', approval.approvalId))
 }
 
 function gatePhaseText(phase: Exclude<ApprovalQueuePhase, 'judging'> | null): string {
@@ -92,32 +91,24 @@ function gateWaiting(gate: PendingGateItem, observedAt: number): WaitingItem | n
   const phase = decodeApprovalQueuePhase(gate.phase)
   if (!gate.waitsForPerson || phase === 'judging') return null
   const key = `${gate.id}:${gate.phase}`
-  return {
-    key,
-    seed: {
-      id: `approval:gate:${key}`,
-      kind: 'approval',
-      title: `Gate 승인 요청 · ${gate.keeper}`,
-      body: `${gate.toolName} — ${gatePhaseText(phase)}`,
-      // `requestedAt` is when the row was queued, not when a later phase began.
-      at: phase === 'queued' ? askedAtMs(gate.requestedAt, observedAt) : observedAt,
-      href: inboxItemPath('channel_gate', gate.id),
-    },
-  }
+  return waitingItem(key, {
+    id: `approval:gate:${key}`,
+    kind: 'approval',
+    title: `Gate 승인 요청 · ${gate.keeper}`,
+    body: `${gate.toolName} — ${gatePhaseText(phase)}`,
+    // `requestedAt` is when the row was queued, not when a later phase began.
+    at: phase === 'queued' ? askedAtMs(gate.requestedAt, observedAt) : observedAt,
+  }, inboxItemPath('channel_gate', gate.id))
 }
 
 function goalWaiting(goal: PendingGoalConfirmItem, observedAt: number): WaitingItem {
-  return {
-    key: goal.goalId,
-    seed: {
-      id: `approval:goal:${goal.goalId}`,
-      kind: 'approval',
-      title: 'Goal 완료 확인 요청',
-      body: clipNotificationText(goal.title),
-      at: readInstantMs(goal.updatedAt) ?? observedAt,
-      href: inboxItemPath('goal_confirmation', goal.goalId),
-    },
-  }
+  return waitingItem(goal.goalId, {
+    id: `approval:goal:${goal.goalId}`,
+    kind: 'approval',
+    title: 'Goal 완료 확인 요청',
+    body: clipNotificationText(goal.title),
+    at: readInstantMs(goal.updatedAt) ?? observedAt,
+  }, inboxItemPath('goal_confirmation', goal.goalId))
 }
 
 export interface WaitingNotifications {
@@ -133,12 +124,15 @@ export function watchWaitingNotifications(): WaitingNotifications {
    *  though the panel still holds the notification before. Counted per item, so
    *  two open tabs give one wait the same id and the browser shows it once. */
   const waits = new Map<string, number>()
+  /** Per list, the Inbox items that wait now. */
+  const waitingPaths = new Map<WaitingSource, ReadonlySet<string>>()
 
   const compare = (source: WaitingSource, items: readonly WaitingItem[]): void => {
     const before = seen.get(source)
     const now = new Map<string, string>()
     const arrived: ShellNotificationSeed[] = []
-    for (const { key, seed } of items) {
+    const pathOf = new Map<string, string>()
+    for (const { key, path, seed } of items) {
       const known = before?.get(key)
       let id = known
       if (id === undefined) {
@@ -147,16 +141,23 @@ export function watchWaitingNotifications(): WaitingNotifications {
         id = `${seed.id}#${nth}`
       }
       now.set(key, id)
+      pathOf.set(id, path)
       if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
     }
     seen.set(source, now)
+    waitingPaths.set(source, new Set(items.map((item) => item.path)))
+    const stillWaits = (path: string): boolean => waitingPaths.get(source)?.has(path) === true
+    // The first read closes what ended while the dashboard was closed.
+    const ended = before === undefined ? [] : [...before].filter(([key]) => !now.has(key))
+    if (before === undefined || ended.length > 0) void closeEndedWaitNotifications(source, stillWaits)
     if (before === undefined) return
     // Answered, decided or timed out: it no longer asks for attention.
-    for (const [key, id] of before) {
-      if (!now.has(key)) markShellNotificationRead(id)
-    }
+    for (const [, id] of ended) markShellNotificationRead(id)
     for (const item of addShellNotifications(arrived)) {
-      if (!item.read) showPushNotification(item)
+      const path = pathOf.get(item.id)
+      if (!item.read && path !== undefined) {
+        void showWaitNotification({ source, path, title: item.title, body: item.body })
+      }
     }
   }
 
@@ -186,6 +187,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
     reset: () => {
       seen.clear()
       waits.clear()
+      waitingPaths.clear()
     },
     stop,
   }

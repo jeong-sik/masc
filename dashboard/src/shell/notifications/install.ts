@@ -12,7 +12,7 @@ import { extractObserverTopics, subscribeObserverFrames } from '../../core/obser
 import type { FetchReason } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
 import { activeOverlay } from '../shell-state'
-import { setPushOpener, syncPushPermission } from './push'
+import { listenForWorkerOpens, setPushOpener, syncPushPermission } from './push'
 import {
   clearShellNotifications, setNotificationPanelOpenPredicate,
 } from './store'
@@ -98,6 +98,7 @@ export function installShellNotifications(): () => void {
   setPushOpener((href) => {
     navigate(href)
   })
+  const stopWorkerOpens = listenForWorkerOpens()
   const waiting = watchWaitingNotifications()
 
   let debounce: ReturnType<typeof setTimeout> | null = null
@@ -161,6 +162,7 @@ export function installShellNotifications(): () => void {
   void refreshShellNotifications('mount')
 
   return () => {
+    stopWorkerOpens()
     waiting.stop()
     unsubscribeEpoch()
     unsubscribeFrames()

@@ -75,11 +75,11 @@ the row shows.
 
 ## The screen
 
-The worker serves the table's screen itself, on port 19474 of the machine it
-runs on (`--screen-port` in `lane.toml`). Open `http://127.0.0.1:19474/` in a
-browser there. The Add-ons tab shows the same address on the `trpg/screen`
-row, or why the worker could not take the port. The table plays on without
-its screen, and the worker tries the port again every five seconds.
+The worker serves the table's screen itself, on a loopback port of the machine
+it runs on. `--screen-port` in `lane.toml` names the port. The `trpg/screen`
+reading in the Add-ons tab shows the address to open in a browser there, or
+why the worker could not take the port. The table plays on without its
+screen, and the worker tries the port again until it gets it.
 
 The screen is the table as text, drawn on a canvas: the party with its hit
 points and what it carries, the scene being played, the dice of the round

@@ -159,6 +159,41 @@ describe('Keeper Fork evidence', () => {
     expect(fetcher.mock.calls[2]?.[0]).not.toContain('before=')
   })
 
+  it('keeps the same selection and cursor for a delayed matching SSE handshake', async () => {
+    let reconnect!: observer.ReconnectListener
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation(fn => { reconnect = fn; return () => {} })
+    const older = page({ rows: [
+      { ...base, ticket: '8', task_id: 'earlier' },
+      { ...base, ticket: '7', task_id: 'selected', fork_id: 'b'.repeat(64) },
+    ] })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response(page({ next_before: base.ticket })))
+      .mockResolvedValueOnce(response(older))
+      .mockResolvedValueOnce(response(older))
+      .mockResolvedValueOnce(response(page()))
+      .mockResolvedValueOnce(response(page({ view: 'outstanding', rows: [] })))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(show())
+    fireEvent.click(await view.findByRole('button', { name: /다음/ }))
+    fireEvent.click(await view.findByRole('button', { name: /selected/ }))
+    act(() => observer.setObserverSseInstanceId('scope-one'))
+    expect(view.getByRole('button', { name: /selected/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    await act(async () => reconnect())
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+    expect(fetcher.mock.calls[2]?.[0]).toContain(`before=${base.ticket}`)
+    expect(view.getByRole('button', { name: /selected/ }).getAttribute('aria-pressed')).toBe('true')
+    act(() => observer.setObserverSseInstanceId(null))
+    fireEvent.click(view.getByRole('button', { name: /이전/ }))
+    await view.findByRole('button', { name: /outline/ })
+    fireEvent.click(view.getByRole('button', { name: /미해결/ }))
+    await view.findByRole('status')
+    expect(fetcher).toHaveBeenCalledTimes(5)
+    for (const call of fetcher.mock.calls.slice(1)) {
+      expect(new Headers(call[1].headers).get('x-masc-sse-instance-id')).toBe('scope-one')
+    }
+  })
+
   it('will not offer an unscoped cursor', async () => {
     const payload = page({ next_before: base.ticket })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(payload, 200, 'scope-one, scope-two')))

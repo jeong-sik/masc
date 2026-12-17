@@ -80,9 +80,9 @@ the input body. Deploy this revision with the
 [worker state hard cut](../../docs/guides/EXACT-WORKER-STATE-HARD-CUT.md).
 
 The masc server carries this package. Declare it with `package = "candle-appraiser"`,
-then run `masc exact-addon-setup --declared --base-path <base-path>`, which writes
+then run `masc carried-addon-setup --declared --base-path <base-path>`, which writes
 the package under `<base-path>/.masc/packages/` and builds its image
-([TOML installation](../../docs/guides/lane-addon-toml.md#서버가-가진-exact-패키지)).
+([TOML installation](../../docs/guides/lane-addon-toml.md#서버가-가진-패키지)).
 State that still holds worker record v1 needs the hard cut above before the move.
 A declaration that pins the package with `manifest_path` builds the image from
 the repository root instead:

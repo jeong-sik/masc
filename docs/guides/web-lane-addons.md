@@ -57,9 +57,10 @@ Candle에서는 서버가 운영자 권한으로 평가를 요청하고, 응답�
 
 ### 패키지와 실행기 준비
 
-- **서버가 제공하는 Candle Appraiser와 HITL Auto Judge**는 선언에서 `package`로 선택한다.
-  `masc exact-addon-setup --declared --base-path <base-path>`는 선언에 쓰인 패키지 파일과
-  Docker 이미지를 준비한다. [서버 내장 패키지 설치](lane-addon-toml.md#서버가-가진-exact-패키지)
+- **서버가 제공하는 Candle Appraiser, HITL Auto Judge, DOS·MSX host 판**은 선언에서 `package`로 선택한다.
+  `masc carried-addon-setup --declared --base-path <base-path>`는 선언에 쓰인 패키지 파일과
+  Docker 이미지를 준비한다. DOS·MSX host 판은 worker를 masc 옆에 깐 설치가
+  `--host-packages`로 쓴다. [서버 내장 패키지 설치](lane-addon-toml.md#서버가-가진-패키지)
 - **직접 준비한 패키지**는 `manifest_path`로 선택한다. `lane.toml`의 `runtime`에 맞는
   실행 환경을 먼저 준비한다. 기본값은 Docker다. Docker 없이 설치하려면 `apple_container`에 맞는
   이미지 또는 `host_process`를 지원하는 MCP stdio 실행 파일이 필요하다.

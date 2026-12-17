@@ -153,7 +153,7 @@ LibreOffice 를 호스트에서 돌리지 않는다. 문서 안의 외부 링크
 
 **이미지와 설치**
 
-- masc 가 이미지 입력(Dockerfile 과 worker)을 들고 있다. Exact worker package 와 같은 방식이다(`lib/exact_addon_setup.mli:1-12`).
+- masc 가 이미지 입력(Dockerfile 과 worker)을 들고 있다. Exact worker package 와 같은 방식이다(`lib/carried_addon_setup.mli:1-15`).
 - 담는 것: LibreOffice(writer·calc·impress), Poppler, pandoc, `fonts-nanum`·`fonts-noto-cjk`, rhwp CLI.
 - rhwp 는 소스에서 빌드하지 않는다. 소스 빌드는 이 맥에서 41분, 최대 메모리 8.5 GiB 였다(§4.2).
   upstream 이 릴리스마다 내는 Linux 바이너리(x86_64·aarch64)를 판 번호로 고정해 받는다.

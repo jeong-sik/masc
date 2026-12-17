@@ -37,14 +37,16 @@ ID instead: a later manual Attach does not resume the earlier volume.
 
 Detach/disable removes the worker, not its named volume. It does not save live
 CPU/RAM state automatically. Save a checkpoint and confirm its receipt before
-stopping a machine you want to resume. A replacement worker starts unloaded;
-restore an explicit checkpoint after it becomes available. DOS may report an
-autosave, but does not restore it automatically.
+stopping a machine you want to resume. A replacement MSX worker starts
+unloaded; restore an explicit checkpoint after it becomes available. A
+replacement DOS worker picks the game up from its autosave, when one is
+there, before its first call.
 
 ## Run a machine as a host process
 
 `addons/dos-machine/lane.host.toml` and `addons/msx-machine/lane.host.toml` run
-the same workers without Docker or an image. They keep the package ID
+the same workers without Docker or an image. The server carries both as
+`dos-machine-host` and `msx-machine-host`. They keep the package ID
 (`dos-machine`, `msx-machine`), so the dashboard and TUI find the machine as
 before. The host replaces the `{state_dir}` argument with a private directory
 below the Lane store, `native-state/<hash>/state`, and the worker's
@@ -64,22 +66,28 @@ operator_authority = true
 id = "dos-machine-host"
 enabled = true
 run_id = "shared-dos"
-manifest_path = "<path>/addons/dos-machine/lane.host.toml"
+package = "dos-machine-host"
 
 [binding]
 sources = []
 ```
 
-- **Executable:** `masc-dos-addon-worker` or `masc-msx-addon-worker` must be on
-  the MASC server's `PATH`, with `masc-native-addon-launcher`. Build the worker
-  from the same commit as the server, so the observation format cannot drift
-  from the server's reader: `scripts/install-local-build.sh --machine-workers`
-  installs both workers beside the server from one build. A later install
-  that finds either worker beside the server builds and replaces both without
-  the option, so the workers follow the server. Each worker and its
-  manifest also move together: a worker built before `--max-reply-bytes`
-  refuses that argument, and a newer worker does not start without it. Pull
-  the manifest, install the build, then restart the server.
+- **One build:** the package, the worker and the server come from one commit,
+  so the observation format and the worker's arguments cannot drift apart.
+  `scripts/install-local-build.sh --machine-workers` installs
+  `masc-dos-addon-worker` and `masc-msx-addon-worker` beside the server, then
+  writes both packages with `masc carried-addon-setup --host-packages`. A
+  later install that finds either worker beside the server builds and
+  replaces both without the option, and writes the packages again. A
+  declaration with `package` starts the worker only from beside the MASC
+  executable and never reads `PATH`. `masc-native-addon-launcher` must be
+  there too. Restart the server after the install.
+- **Switching from `manifest_path`:** change the line to
+  `package = "dos-machine-host"` and keep `operator_authority = true`. The
+  revision changes, so the worker is replaced once. Its state directory stays:
+  it follows the declaration ID and the package ID, and neither changes. A
+  declaration that keeps `manifest_path` looks the worker up on `PATH`, and
+  its manifest changes only when someone copies a new one.
 - **Operator only:** only the operator saves `operator_authority = true`. A
   host process has no container isolation, no closed network and no CPU, memory
   or PID limits.

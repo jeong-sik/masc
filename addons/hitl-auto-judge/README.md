@@ -23,9 +23,9 @@ original ID, digest and result. Existing worker state needs the
 the host dispatch is not connected.
 
 The masc server carries this package. Declare it with `package = "hitl-auto-judge"`,
-then run `masc exact-addon-setup --declared --base-path <base-path>`, which writes
+then run `masc carried-addon-setup --declared --base-path <base-path>`, which writes
 the package under `<base-path>/.masc/packages/` and builds its image
-([TOML installation](../../docs/guides/lane-addon-toml.md#서버가-가진-exact-패키지)).
+([TOML installation](../../docs/guides/lane-addon-toml.md#서버가-가진-패키지)).
 A declaration that pins the package with `manifest_path` builds the image from
 the repository root instead:
 

@@ -53,7 +53,7 @@ MASC 쪽 Radio 컨트롤러가 10분 동안 1분마다 떴다가 죽었다.
 인용한 줄은 main `91958a95b3d` 기준이다.
 
 - `install-local-build.sh`(1027행)와 `install.sh`(1761행)가 쓰는 Add-on 패키지는
-  `masc exact-addon-setup` 이 쓰는 것뿐이다. 그 목록(`lib/lane_addon/lane_addon_carried.ml`)은
+  `masc carried-addon-setup` 이 쓰는 것뿐이다. 그 목록(`lib/lane_addon/lane_addon_carried.ml`)은
   `candle-appraiser`, `hitl-auto-judge` 둘이고, 둘 다 Docker 로 도는 Exact 패키지다.
 - 릴리스 런타임 묶음은 `lib/`, `python/`, `licenses/` 만 싣는다(`install.sh` 1259행).
   Radio 는 저장소 체크아웃에서만 게시된다.

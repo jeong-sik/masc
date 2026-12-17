@@ -40,16 +40,6 @@ export type PatchbayUnresolvedStatus =
   | 'INVALID_REFERENCE'
   | 'UNREADABLE_GROUP'
 
-export type PatchbayPayloadRefKind =
-  | 'task'
-  | 'goal'
-  | 'verification'
-  | 'fusion_run'
-  | 'addon_output'
-  | 'board_post'
-  | 'schedule_occurrence'
-  | 'check'
-
 export type PatchbaySignalKind =
   | 'trigger'
   | 'gate'
@@ -513,24 +503,12 @@ export type JackRejectReason =
   | 'duplicate_cable'
   | 'combinational_cycle'
   | 'turnless_addon_cycle'
-  | 'conflicting_tool_filter'
   | 'incompatible_payload_ref'
   | 'operator_authority_required'
 
 export type JackCompatibility =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: JackRejectReason }
-
-export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
-  'task',
-  'goal',
-  'verification',
-  'fusion_run',
-  'addon_output',
-  'board_post',
-  'schedule_occurrence',
-  'check',
-]
 
 export const DOMAIN_SOURCES: readonly {
   readonly source: PatchbayDomainSource
@@ -547,34 +525,6 @@ export const WAKE_OPTIONS: readonly { readonly mode: PatchbayWakeMode; readonly 
   { mode: 'AT_TICK', label: '주기마다 모아서', toml: 'at_tick' },
   { mode: 'CARRY', label: '다음 턴에 동봉', toml: 'carry' },
 ]
-
-export const FILTER_PRESETS: readonly string[] = [
-  'any',
-  'verdict:approved',
-  'verdict:rejected',
-  'has_ref:task',
-  'has_ref:goal',
-  'has_ref:verification',
-  'has_ref:addon_output',
-  'has_ref:board_post',
-  'has_ref:schedule_occurrence',
-]
-
-export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null {
-  switch (raw) {
-    case 'task':
-    case 'goal':
-    case 'verification':
-    case 'fusion_run':
-    case 'addon_output':
-    case 'board_post':
-    case 'schedule_occurrence':
-    case 'check':
-      return raw
-    default:
-      return null
-  }
-}
 
 export function isGoalSource(owner: ParsedModuleAddr): boolean {
   return owner.kind === 'goal' || (owner.kind === 'domain' && owner.source === 'goals')
@@ -805,12 +755,18 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
   }
 }
 
-export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {
+/**
+ * Whether an event from this port can point at a stored record. A deliberation reads the record
+ * its event points at, so a Fusion takes no cable from a port that can point at none
+ * (`Patchbay_first_class.produced_ref_kinds`, `required_refs_of_in_port`). The server checks the
+ * rest of a cable's references when it saves the patch.
+ */
+function carriesPayloadRef(port: ParsedOutPort): boolean {
   switch (port.kind) {
+    case 'group_all_idle':
+      return false
     case 'board_event':
-      return ['board_post']
     case 'goal_event':
-      return ['goal']
     case 'task_submitted':
     case 'task_created':
     case 'task_claimed':
@@ -820,25 +776,17 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'approval_requested':
     case 'approval_approved':
     case 'approval_rejected':
-      return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
     case 'verdict_stopped':
-      return ['verification', 'task', 'goal']
     case 'check_passed':
     case 'check_failed':
     case 'check_stopped':
     case 'check_invalid':
-      return ['check', 'task', 'goal']
     case 'fusion_settled':
     case 'fusion_degraded':
-      return ['fusion_run']
     case 'addon_output':
-      return ['addon_output']
     case 'schedule_tick':
-      return ['schedule_occurrence']
-    case 'group_all_idle':
-      return []
     case 'turn_closed':
     case 'all':
     case 'utility_fire':
@@ -847,22 +795,7 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'tool_succeeded':
     case 'tool_failed':
     case 'addon_action_completed':
-      return ALL_PAYLOAD_REF_KINDS
-  }
-}
-
-export function requiredRefKinds(port: ParsedInPort): readonly PatchbayPayloadRefKind[] {
-  switch (port.kind) {
-    case 'keeper_inbox':
-    case 'group_dispatch_one':
-    case 'group_route_owner':
-    case 'group_broadcast':
-    case 'group_quorum':
-    case 'utility_trigger':
-    case 'fusion_deliberate':
-    case 'addon_refresh':
-    case 'addon_act':
-      return []
+      return true
   }
 }
 
@@ -1020,13 +953,16 @@ export interface ConnectJackOptions {
  * depends on the groups' members, and the server answers that when it saves the patch
  * (`PatchbayPatch.selfRunningLoop`). Connecting to `addon:...in.act:<action>` requires
  * operator authority (`isAdmin`).
+ *
+ * A cable is drawn without a `when` filter, so this check reads none. The server checks
+ * a cable's filter when it reads or saves the patch (`validate_filter_refs`,
+ * `validate_tool_filter`).
  */
 export function canConnectJacks(
   fromJack: string,
   toJack: string,
   utilities: readonly PatchbayUtility[] = [],
   existingCables: readonly PatchbayCable[] = [],
-  whenFilter = 'any',
   options?: ConnectJackOptions,
 ): JackCompatibility {
   const from = parseOutJack(fromJack)
@@ -1058,7 +994,7 @@ export function canConnectJacks(
   if (isFusionSeat(sourceSeat) || isFusionSeat(targetSeat)) {
     if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
     if (!isFusionSeat(sourceSeat) || !isFusionSeat(targetSeat) || sourceSeat.fusionPreset !== targetSeat.fusionPreset
-      || sourceSeat.id === targetSeat.id || whenFilter !== 'any') return { ok: false, reason: 'incompatible_module_port' }
+      || sourceSeat.id === targetSeat.id) return { ok: false, reason: 'incompatible_module_port' }
     const judge = targetSeat.kind === 'FUSION_JUDGE' || targetSeat.kind === 'FUSION_FINAL'
     const allowed = sourceSeat.kind === 'FUSION_INPUT' ? targetSeat.kind === 'FUSION_PANEL'
       : sourceSeat.kind === 'FUSION_PANEL' ? judge
@@ -1084,7 +1020,7 @@ export function canConnectJacks(
   switch (to.target.kind) {
     case 'fusion':
       if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
-      if (producedRefKinds(from.port).length === 0) return { ok: false, reason: 'incompatible_payload_ref' }
+      if (!carriesPayloadRef(from.port)) return { ok: false, reason: 'incompatible_payload_ref' }
       break
     case 'keeper':
       if (to.port.kind !== 'keeper_inbox') {
@@ -1141,27 +1077,6 @@ export function canConnectJacks(
     return { ok: false, reason: cycleReason }
   }
 
-  const produced = producedRefKinds(from.port)
-  const required = requiredRefKinds(to.port)
-  for (const req of required) {
-    if (!produced.includes(req)) {
-      return { ok: false, reason: 'incompatible_payload_ref' }
-    }
-  }
-  const trimmedFilter = whenFilter.trim()
-  if (from.owner.kind === 'tool' && trimmedFilter.startsWith('tool:')) {
-    const filterTool = trimmedFilter.slice('tool:'.length)
-    if (!isBlank(filterTool) && filterTool !== from.owner.name) {
-      return { ok: false, reason: 'conflicting_tool_filter' }
-    }
-  }
-  if (trimmedFilter.startsWith('has_ref:')) {
-    const refKind = parsePayloadRefKind(trimmedFilter.slice('has_ref:'.length))
-    if (refKind !== null && !produced.includes(refKind)) {
-      return { ok: false, reason: 'incompatible_payload_ref' }
-    }
-  }
-
   return { ok: true }
 }
 
@@ -1187,8 +1102,6 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return '즉시 순환 금지'
     case 'turnless_addon_cycle':
       return 'Add-on 즉시 순환 금지'
-    case 'conflicting_tool_filter':
-      return '도구 필터 불일치'
     case 'incompatible_payload_ref':
       return '참조 데이터 불일치'
     case 'operator_authority_required':

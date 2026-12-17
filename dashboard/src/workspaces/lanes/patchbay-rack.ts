@@ -2898,7 +2898,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
    *  False when the pair is refused; the reason is then shown. */
   const connectJacks = (fromJack: string, toJack: string): boolean => {
     if (!canBeginCable || inactiveOutput(fromJack, producedByJack)) return false
-    const check = canConnectJacks(fromJack, toJack, utilities, cables, 'any', {
+    const check = canConnectJacks(fromJack, toJack, utilities, cables, {
       isAdmin: props.isAdmin,
       peerEnabledPatches,
     })
@@ -3006,7 +3006,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         toJack,
       }
     }
-    const check = canConnectJacks(fromJack, toJack, ctx.utilities, ctx.cables, 'any', {
+    const check = canConnectJacks(fromJack, toJack, ctx.utilities, ctx.cables, {
       isAdmin: ctx.isAdmin,
       peerEnabledPatches: ctx.peerEnabledPatches,
     })
@@ -3300,7 +3300,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
     const compat = hoveredInJack !== null
-      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, 'any', {
+      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, {
           isAdmin: props.isAdmin,
           peerEnabledPatches,
         }).ok
@@ -3316,7 +3316,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const isCompatibleTarget = useCallback(
     (toJack: string) =>
       armedOutJack !== null
-      && canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', {
+      && canConnectJacks(armedOutJack, toJack, utilities, cables, {
         isAdmin: props.isAdmin,
         peerEnabledPatches,
       }).ok,
@@ -3637,7 +3637,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
 
     const compat = armedOutJack !== null
-      ? canConnectJacks(armedOutJack, port.jack, utilities, cables, 'any', {
+      ? canConnectJacks(armedOutJack, port.jack, utilities, cables, {
           isAdmin: props.isAdmin,
           peerEnabledPatches,
         })

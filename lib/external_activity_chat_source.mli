@@ -9,7 +9,9 @@ type t =
       (** The answer the operation wrote once to the Keeper's conversation,
           from the turn whose answer the channel received. *)
   | Posted_message of { message_id : string }
-      (** The conversation row a post wrote after it reached the channel. *)
+      (** The conversation row that holds the text of a post or of a fork's
+          reply. A post writes it after the send; a fork's reply, when it
+          joins the Keeper's transcript. *)
 
 val valid : t -> bool
 (** Identifiers are non-empty. *)

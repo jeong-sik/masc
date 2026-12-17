@@ -23,7 +23,7 @@ type message =
 (* Where an outgoing row's text lives in the Keeper's conversation. *)
 type address =
   | Answer of { operation_id : string; turn_ref : string }
-  | Sent_row of string
+  | Sent_row of string  (* written by its own send: a post or a fork's reply *)
 
 type row = {
   id : string;
@@ -106,8 +106,9 @@ let surface_service = function
   | Some (Surface_ref.Slack _) -> Some "slack"
   | Some (Surface_ref.Dashboard _ | Webhook _ | Agent | Broadcast | Gate _) | None -> None
 
-(* A post records the files that went out as Attach blocks without a source;
-   a reply's blocks can differ from what the channel received. *)
+(* A row that its own send wrote, a post's or a fork reply's, records the
+   files that went out as Attach blocks without a source; a turn's reply
+   blocks can differ from what the channel received. *)
 let sent_files ~redact (row : Keeper_chat_store.chat_message) =
   List.filter_map (fun block ->
     match block with

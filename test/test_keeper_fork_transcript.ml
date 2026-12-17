@@ -233,6 +233,10 @@ let transcript ~uid ~base_path ~database =
       check "only confirmed answers become assistant text"
         (if confirmed then response.role=Assistant && response.content=answer
          else response.role=Request_failure && response.content<>answer);
+      (* The send names this row in the connector timeline before it joins. *)
+      check "a confirmed answer's row is named by its send receipt"
+        (not confirmed || response.id = Keeper_fork_transcript.answer_row
+                            ~receipt:(require (D.receipt d ~answer ~posted:"202")));
       let module Scope = Keeper_world_observation_message_scope in
       check "no parent wake even after a prefix write"
         (question.mentions=[] && question.disposition=Fork_exchange && response.disposition=Fork_exchange &&

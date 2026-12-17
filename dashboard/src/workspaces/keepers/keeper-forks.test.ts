@@ -63,28 +63,40 @@ describe('Keeper Fork evidence', () => {
 
   it('distinguishes transcript handoff from parent turns across mixed pages', async () => {
     const slack: KeeperFork = { ...base, kind: 'slack', task_id: null, result: 'applied' }
+    // An unknown send frees its room, so a channel reply is never held.
     const discord: KeeperFork = {
-      ...slack, kind: 'discord', fork_id: 'c'.repeat(64), ticket: '9', result: 'uncertain', held: true,
+      ...slack, kind: 'discord', fork_id: 'c'.repeat(64), ticket: '9', result: 'uncertain',
     }
+    const returned: KeeperFork = { ...slack, fork_id: 'e'.repeat(64), ticket: '8', result: 'handed_back' }
     for (const invalid of [
-      { ...slack, result: 'proposed' as const }, { ...discord, held: false }, { ...slack, held: true },
+      { ...slack, result: 'proposed' as const }, { ...slack, result: 'failed' as const },
+      { ...discord, held: true }, { ...slack, held: true },
+      { ...base, result: 'handed_back' as const },
       { ...discord, installation: 'station' },
       { ...slack, observed_turns: 1, latest_opening: { turn: '1', at: 7 } },
     ]) expect(() => decodeKeeperForks(page({ rows: [invalid] }), 'vesper', 'recent', null)).toThrow()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(page({
-      outstanding: { ...page().outstanding, total: 1, held_destinations: 1 },
-      rows: [slack, discord, { ...base, ticket: '6', fork_id: 'd'.repeat(64) }],
+      rows: [slack, discord, returned, { ...base, ticket: '6', fork_id: 'd'.repeat(64) }],
     }))))
     const view = render(show())
-    const slackRow = await view.findByRole('button', { name: /Slack/ })
-    expect(slackRow.textContent).toContain('대화 기록 반영')
+    const slackRow = await view.findByRole('button', { name: /#9223372036854775807/ })
+    expect(slackRow.textContent).toContain('방에 답함')
     const details = () => view.getByRole('complementary').textContent
-    expect(details()).toContain('전송 확인')
+    expect(details()).toContain('방에 답함')
     expect(details()).not.toContain('부모 큐')
     expect(details()).not.toContain('턴 입력')
-    fireEvent.click(view.getByRole('button', { name: /Discord/ }))
-    expect(details()).toContain('전송 여부 미확인')
+    const discordRow = view.getByRole('button', { name: /Discord/ })
+    expect(discordRow.textContent).toContain('답 전달 미확인')
+    fireEvent.click(discordRow)
+    expect(details()).toContain('답 전달 미확인')
+    expect(details()).toContain('같은 답을 다시 보내지 않고')
     expect(details()).not.toContain('턴 입력')
+    const returnedRow = view.getByRole('button', { name: /#8(?!\d)/ })
+    expect(returnedRow.textContent).toContain('Keeper 턴으로 넘김')
+    expect(returnedRow.textContent).not.toContain('실패')
+    fireEvent.click(returnedRow)
+    expect(details()).toContain('Keeper 큐')
+    expect(details()).toContain('다음 턴에 넘겼습니다')
     fireEvent.click(view.getByRole('button', { name: /outline/ }))
     expect(details()).toContain('부모 큐')
     expect(details()).toContain('턴 입력')

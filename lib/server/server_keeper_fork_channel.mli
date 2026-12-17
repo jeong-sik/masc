@@ -8,7 +8,9 @@ val channel :
     that does not fit in one message, so one receipt names the whole answer.
     It uses the bot that an ordinary reply in the room uses. The send runs
     once. A refusal by the service proves that nothing was posted. A lost
-    answer proves nothing, and that send is not repeated.
+    answer proves nothing, and that send is not repeated. The connector
+    timeline records the send when it happens; a confirmed answer points
+    at the transcript row that will hold its text.
 
     [settled] puts the final reaction on the Slack message. Discord messages
     carry none. *)

@@ -272,10 +272,13 @@ let is_webhook_receipt_id value =
     | Some d -> String.equal (Agent_core_sha256.to_hex d) hex
     | None -> false
 
+(* A fork's reply has no turn. Its text gets its own conversation row, as a
+   post's does, so it names that row. *)
 let source_fits source interaction = match source, interaction with
-  | Attention _, (Message | Ambient) | Operation_reply _, Reply _ | Posted_message _, Post _ -> true
+  | Attention _, (Message | Ambient) | Operation_reply _, Reply _
+  | Posted_message _, (Post _ | Reply _) -> true
   | Attention _, (Reply _ | Post _) | Operation_reply _, (Message | Ambient | Post _)
-  | Posted_message _, (Message | Ambient | Reply _) -> false
+  | Posted_message _, (Message | Ambient) -> false
 
 let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
   let service, kind, state, label, installation, http, tenant_id = fields event in

@@ -23,7 +23,7 @@ import {
 } from '../core/observer'
 import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { resourceCache } from '../core/resource-cache'
-import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
+import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import { schedulePagePath } from '../workspaces/work/schedule-observation'
 import { loadSchedulePage } from '../workspaces/work/schedule-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
@@ -809,6 +809,43 @@ describe('Proposal A+ Shell components', () => {
     fetchImpl.mockClear()
     await refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
     expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('reads a list that failed at the transport again by itself, later each time, until it answers', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+      let offline = true
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (isKeeperAsksOpenRead(url)) return hitlJson({ error: 'not a member' }, 403)
+        if (!isKeeperToolApprovalsRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+        return offline
+          ? hitlJson({ error: 'approval store offline' }, 503)
+          : hitlJson({ data: keeperToolApprovalsData([{ approvalId: 'apr-after-outage' }]) })
+      })
+      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)
+      await refreshPendingHitl(fetchImpl)
+      expect(hitlSourceStatus.value).toMatchObject({ approvals: { kind: 'failed' }, asks: { kind: 'failed' } })
+      fetchImpl.mockClear()
+
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_BASE_MS)
+      expect(operations()).toEqual(['KeeperToolApprovalsQuery'])
+      offline = false
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_BASE_MS * 2 - 1)
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(operations()).toEqual(['KeeperToolApprovalsQuery', 'KeeperToolApprovalsQuery'])
+      expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
+      expect(pendingApprovals.value.map(({ approvalId }) => approvalId)).toEqual(['apr-after-outage'])
+
+      // Neither the list that answered nor the one the server refused is read on a timer.
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_MAX_MS * 2)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('leaves an in-flight full refresh intact when a rejected source notifies', async () => {

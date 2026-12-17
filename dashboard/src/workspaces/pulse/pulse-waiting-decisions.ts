@@ -4,8 +4,9 @@
 // The shell reads five lists for the quick peek and the Inbox: tool
 // approvals, Keeper asks, Channel Gate rows, Goal confirmations and
 // verifications. It reads them at boot, on the observer frames that name
-// them, on reconnect and when one of those screens opens. The queue lists the
-// same signals, so the first screen adds no read of its own. `pulse-model.ts`
+// them, on reconnect, when the quick peek opens, and again by itself after a
+// read that failed at the transport. The queue lists the same signals, so the
+// first screen adds no read of its own. `pulse-model.ts`
 // makes the rows of the first two, this module those of the other three, and
 // the notes on a list that was not read whole cover all five.
 //

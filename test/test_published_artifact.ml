@@ -1080,7 +1080,10 @@ let test_link_addresses_the_artifact_detail_route () =
     (A.public_url ~public_base id);
   Alcotest.(check string) "public fixed revision link"
     ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3")
-    (A.public_url ~public_base ~revision:3 id)
+    (A.public_url ~public_base ~revision:3 id);
+  Alcotest.(check string) "share link"
+    ("https://masc.example.test/shared/artifacts/" ^ id)
+    (A.share_url ~public_base id)
 
 let test_catalog_settled_cache_hit_and_tamper_invalidation () = with_base (fun base_path ->
   let artifact, _ = publish ~base_path (request "settled catalog report") in

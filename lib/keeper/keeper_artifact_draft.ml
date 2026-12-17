@@ -333,7 +333,7 @@ let refused_discuss = function
       ~message:(Store.discuss_error_message Store.Discuss_commit_uncertain)
       (`Assoc [ "status", `String "commit_uncertain" ])
 
-let handle ?is_keeper ~base_path ~keeper ~args () =
+let handle ?is_keeper ~base_path ~public_base ~keeper ~args () =
   let start_time = Tool_timing.start () in
   let keeper_pred =
     match is_keeper with
@@ -344,8 +344,8 @@ let handle ?is_keeper ~base_path ~keeper ~args () =
   | Error message -> fail Tool_result.Policy_rejection message
   | Ok command ->
     (match command with
-     | Find query -> Discovery.find ~base_path query
-     | Published id -> Discovery.published ~base_path ~id
+     | Find query -> Discovery.find ~base_path ~public_base query
+     | Published id -> Discovery.published ~base_path ~public_base ~id
      | Open { artifact_id; revision } ->
        (match
           Store.open_draft ~is_keeper:keeper_pred ~base_path ~actor:keeper
@@ -461,17 +461,20 @@ let handle ?is_keeper ~base_path ~keeper ~args () =
           Eio.Cancel.protect (fun () ->
             ok_result ~base_path start_time
               (`Assoc
-                 [ "status", `String "published"
-                 ; "already_current", `Bool already_current
-                 ; "artifact",
-                   Published_artifact.summary_to_json
-                     ~id:draft.target.artifact_id publication
-                 ; "target", Draft.target_to_json draft.target
-                 ; "base_publication", `Int draft.base_publication
-                 ; "base_sha256", `String draft.base_sha256
-                 ; "rev", `Int draft.rev
-                 ; "next_request_id", `String (Random_id.uuid_v7 ())
-                 ]))
+                 ([ "status", `String "published"
+                  ; "already_current", `Bool already_current
+                  ; "artifact",
+                    Published_artifact.summary_to_json
+                      ~id:draft.target.artifact_id publication
+                  ; "target", Draft.target_to_json draft.target
+                  ; "base_publication", `Int draft.base_publication
+                  ; "base_sha256", `String draft.base_sha256
+                  ; "rev", `Int draft.rev
+                  ; "next_request_id", `String (Random_id.uuid_v7 ())
+                  ]
+                  @ Published_artifact.public_link_fields ~public_base
+                      ~revision:publication.Published_artifact.revision
+                      draft.target.artifact_id)))
         | Store.Publication_moved { latest } ->
           fail_data
             ~class_:Tool_result.Workflow_rejection

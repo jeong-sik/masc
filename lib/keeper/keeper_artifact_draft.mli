@@ -7,6 +7,7 @@
 val handle :
   ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   base_path:string ->
+  public_base:string option ->
   keeper:string ->
   args:Yojson.Safe.t ->
   unit ->

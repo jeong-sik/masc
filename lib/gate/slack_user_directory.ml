@@ -198,7 +198,7 @@ type self = Connector_self_mention.t =
    reaches keeper prompts and durable transcripts. Only the user-mention
    escape is touched; channel ([<#…>]), special ([<!…>]) and link
    ([<http…>]) escapes pass through unchanged. An unresolvable mention keeps
-   its exact wire form — lossless, never a guessed name. {!Slack_mention}
+   its exact wire form — lossless, never a guessed name. {!Slack_wire_text}
    reads the wire format. *)
 let rewrite_mentions t ~self ?(known_keeper_of_bot = fun _ -> None) text =
   let keeper_label ~user_id =
@@ -206,10 +206,10 @@ let rewrite_mentions t ~self ?(known_keeper_of_bot = fun _ -> None) text =
     | Some _ as keeper_name -> keeper_name
     | None -> known_keeper_of_bot user_id
   in
-  Slack_mention.pieces text
+  Slack_wire_text.pieces text
   |> List.map (function
-    | Slack_mention.Text plain -> plain
-    | Slack_mention.User_mention { user_id; label = None; raw } -> (
+    | Slack_wire_text.Text plain -> plain
+    | Slack_wire_text.User_mention { user_id; label = None; raw } -> (
       let label =
         match keeper_label ~user_id with
         | Some _ as keeper_name -> keeper_name
@@ -218,7 +218,7 @@ let rewrite_mentions t ~self ?(known_keeper_of_bot = fun _ -> None) text =
       match label with
       | Some label -> "@" ^ label
       | None -> raw)
-    | Slack_mention.User_mention { user_id; label = Some written; raw = _ } ->
+    | Slack_wire_text.User_mention { user_id; label = Some written; raw = _ } ->
       (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
       let label =
         match keeper_label ~user_id with

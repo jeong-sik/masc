@@ -302,7 +302,7 @@ let pollable ~bot_user_id (m : Rest.history_message) : bool =
   (match bot_user_id with
    | Some bot ->
      (* Both [<@id>] and the labelled [<@id|label>] name the bot. *)
-     not (List.mem bot (Slack_mention.user_ids m.Rest.text))
+     not (List.mem bot (Slack_wire_text.user_ids m.Rest.text))
    | None -> true)
 ;;
 

@@ -655,7 +655,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       let user_name = string_field_opt "username" payload in
       let files = decode_inbound_files payload in
       let parent_user_id = string_field_opt "parent_user_id" payload in
-      let mentioned_user_ids = Slack_mention.user_ids text in
+      let mentioned_user_ids = Slack_wire_text.user_ids text in
       let mentions_bot =
         match bot_user_id with
         | Some id -> List.mem id mentioned_user_ids

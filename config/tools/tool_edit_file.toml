@@ -9,6 +9,8 @@ content='let x = 1'. Good patch: path='lib/foo.ml', mode='patch', \
 old_string='old', new_string='new'. Bad: path='', content=''. Bad: \
 mode='create' (use overwrite). Creates parent dirs."""
 
+max_concurrency = 2
+
 [[params]]
 name = "path"
 type = "string"

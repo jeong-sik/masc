@@ -92,6 +92,10 @@ type loaded =
   ; help : help option
   ; loading : loading
     (** From the file's [defer_loading] key; [Always_loaded] when absent. *)
+  ; max_concurrency : int option
+    (** From the file's [max_concurrency] key; [None] means no declared limit.
+        A present value is a positive TOML integer used as execution metadata,
+        never part of the provider input JSON Schema. *)
   ; same_turn_result : same_turn_result
     (** From the file's [same_turn_result_stub] key; [Repeat_sent_whole] when
         absent or [false]. *)
@@ -129,7 +133,7 @@ val load
     [[params]], [keeper_projection]
     (a table of [description] / [additional_properties] / [[params]]),
     [agent_core_projection] (the same table grammar), [defer_loading]
-    (bool), [same_turn_result_stub] (bool), [operator_remote_description] (non-empty string), and
+    (bool), [max_concurrency] (positive integer), [same_turn_result_stub] (bool), [operator_remote_description] (non-empty string), and
     [help] (a table of [short_description] / [when_to_use] /
     [details_markdown] strings and [key_constraints] / [doc_refs] /
     [prompt_hints] / [examples] / [alternatives] string lists, at least one

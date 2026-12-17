@@ -5,7 +5,7 @@
       "id": "s0.turn_preview",
       "at_ms": 2000,
       "change": null,
-      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_turn_preview_changed", "name": "k1"}}],
+      "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_turn_preview_changed", "name": "k1"}}],
       "frames": [{"kind": "raw", "event": {"type": "keeper_turn_preview_changed", "name": "k1"}}],
       "reads": {}
     },
@@ -13,7 +13,7 @@
       "id": "s0.chat_appended",
       "at_ms": 6000,
       "change": null,
-      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_chat_appended", "name": "k1"}}],
+      "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_chat_appended", "name": "k1"}}],
       "frames": [{"kind": "raw", "event": {"type": "keeper_chat_appended", "name": "k1"}}],
       "reads": {}
     },
@@ -38,10 +38,11 @@
       "id": "s0.agent_core",
       "at_ms": 14000,
       "change": null,
-      "inputs": [{"kind": "input", "input": {"tag": "Agent_core", "keeper": "k1", "change": "Tool_completed"}}],
+      "note": "A native turn names its agent agent_core-<runtime> (keeper_turn_driver.ml:4205). The server takes that name for the Keeper of keeper_runtime_trace, so that notice reaches no reader.",
+      "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "agent_core:tool_completed", "event_type": "tool_completed", "ts_unix": 1797000014, "agent_name": "agent_core-p1.m1", "tool_name": "Execute", "payload": {"agent_name": "agent_core-p1.m1", "tool_name": "Execute"}}}],
       "frames": [
+        {"kind": "raw", "event": {"type": "agent_core:tool_completed", "event_type": "tool_completed", "ts_unix": 1797000014, "agent_name": "agent_core-p1.m1", "tool_name": "Execute", "payload": {"agent_name": "agent_core-p1.m1", "tool_name": "Execute"}}},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {}
@@ -50,7 +51,8 @@
       "id": "s0.telemetry_sample",
       "at_ms": 18000,
       "change": null,
-      "inputs": [{"kind": "input", "input": {"tag": "Telemetry_sample"}}],
+      "note": "The event is about the workspace, and the Dashboard's stream passes such an event only by its name (server_account_dashboard_bridge.ml:144-163). Only the notices arrive.",
+      "inputs": [{"kind": "raw_event", "event": {"type": "agent_core_telemetry_sample", "provider_id": "p1", "model_id": "m1", "ts_unix": 1797000018, "payload": {"recorded_at": 1797000018, "sample": {"provider_id": "p1", "model_id": "m1", "ttfb_ms": 300, "total_duration_ms": 1200, "serialization_ms": 1, "usage_reported": false, "input_tokens": null, "output_tokens": null, "throughput_tokens_per_s": null, "cost_usd": null, "cache_hit": null, "status": {"kind": "success"}, "retry_count": 0}}}}],
       "frames": [
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "model_metrics"},
@@ -64,7 +66,7 @@
       "change": null,
       "note": "k1's memory is written. The memory health watcher announces both memory datasets (server_memory_health_broadcast.ml:46-52).",
       "inputs": [
-        {"kind": "raw_event", "event": {"type": "workspace_dataset_changed", "dataset": "memory_health", "keeper": "k1"}},
+        {"kind": "raw_event", "keeper": "k1", "event": {"type": "workspace_dataset_changed", "dataset": "memory_health", "keeper": "k1"}},
         {"kind": "raw_event", "event": {"type": "workspace_dataset_changed", "dataset": "world_memory"}}
       ],
       "frames": [
@@ -78,7 +80,7 @@
       "id": "s0.async_requests",
       "at_ms": 26000,
       "change": null,
-      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_async_requests_changed", "name": "k1"}}],
+      "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_async_requests_changed", "name": "k1"}}],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_async_requests_changed", "name": "k1"}},
         {"kind": "notice", "topic": "async_requests", "keeper": "k1"}
@@ -89,7 +91,7 @@
       "id": "s0.tool_approval_mode",
       "at_ms": 30000,
       "change": null,
-      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}}],
+      "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}}],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
@@ -102,6 +104,7 @@
       "id": "s0.gate_rules",
       "at_ms": 34000,
       "change": null,
+      "note": "The event is about the workspace, and the Dashboard's stream passes such an event only by its name (server_account_dashboard_bridge.ml:144-163). Only the notices arrive.",
       "inputs": [{"kind": "raw_event", "event": {"type": "approval_rules_changed"}}],
       "frames": [
         {"kind": "notice", "topic": "gate"},
@@ -114,7 +117,7 @@
       "id": "s0.keeper_asks",
       "at_ms": 38000,
       "change": null,
-      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_asks_changed", "name": "k1"}}],
+      "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_asks_changed", "name": "k1"}}],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_asks_changed", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
@@ -128,8 +131,8 @@
       "at_ms": 42000,
       "change": {"do": "queue_enqueue_plain", "keeper": "k2"},
       "inputs": [
-        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
-        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+        {"kind": "raw_event", "keeper": "k2", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "keeper": "k2", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
       ],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
@@ -145,8 +148,8 @@
       "at_ms": 46000,
       "change": {"do": "queue_cancel_by_operator", "keeper": "k2"},
       "inputs": [
-        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
-        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+        {"kind": "raw_event", "keeper": "k2", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "keeper": "k2", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
       ],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},

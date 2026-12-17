@@ -9,6 +9,7 @@
 import { act } from '@testing-library/react'
 import { vi } from 'vitest'
 import { observerHeaders } from '../../fixtures/observer/headers'
+import { OBSERVER_LAST_EVENT_ID_HEADER } from '../lib/observer-protocol'
 import { gqlDashboardGateQueueData } from './gate-graphql'
 import { keeperToolApprovalsData } from './keeper-tool-approvals'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from './keepers-graphql'
@@ -139,7 +140,6 @@ export function createNoticeServer(): NoticeServer {
   const revision = Object.fromEntries(FIVE_READS.map((read) => [read, 1])) as Record<ReadName, number>
   let counts = zeroCounts()
   let lastId = 0
-  let connections = 0
   let stream: ReadableStreamDefaultController<Uint8Array> | null = null
   let gap: { readonly held: Promise<void>; readonly release: () => void } | null = null
   let gapPending = false
@@ -148,11 +148,11 @@ export function createNoticeServer(): NoticeServer {
     stream?.enqueue(encoder.encode(text))
   }
 
-  const openObserver = async (): Promise<Response> => {
-    connections += 1
+  const openObserver = async (init: RequestInit | undefined): Promise<Response> => {
     const held = gap?.held
     if (held !== undefined) await held
-    const replay = connections === 1 ? 'fresh' : gapPending ? 'resumed-after-gap' : 'resumed'
+    const cursor = new Headers(init?.headers).get(OBSERVER_LAST_EVENT_ID_HEADER)
+    const replay = cursor === null ? 'fresh' : gapPending ? 'resumed-after-gap' : 'resumed'
     const missedThrough = lastId + 1
     const headers: Record<string, string> = { ...observerHeaders, 'x-masc-sse-replay': replay }
     if (replay === 'resumed-after-gap') headers['x-masc-sse-replay-missed-through'] = String(missedThrough)
@@ -190,7 +190,7 @@ export function createNoticeServer(): NoticeServer {
 
   const serve = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = requestUrl(input)
-    if (url.includes('/api/v1/auth/events')) return openObserver()
+    if (url.includes('/api/v1/auth/events')) return openObserver(init)
     if (url.includes('/graphql')) return answerGraphql(url, init)
     return Response.json({})
   }

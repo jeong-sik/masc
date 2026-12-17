@@ -102,7 +102,7 @@ effective_limit limits = Some chosen -> In (Some chosen) limits
 Also add `effective_limit_some_positive`:
 
 ```coq
-Forall (fun limit => match limit with Some value => 0 < value | None => True) limits ->
+Forall (fun limit => match limit with Some value => 0 < value | None => True end) limits ->
 effective_limit limits = Some chosen -> 0 < chosen
 ```
 

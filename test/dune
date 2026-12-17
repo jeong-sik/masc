@@ -2415,7 +2415,7 @@
 (test
  (name test_keeper_stream_tool_accum)
  (modules test_keeper_stream_tool_accum)
- (libraries alcotest masc masc.masc_types masc.agent_core unix))
+ (libraries alcotest masc masc.masc_types masc.agent_core unix yojson))
 
 ; The stream phase rules the SSE bridge and the tool accumulator share.
 
@@ -5522,7 +5522,7 @@
 (test
  (name test_keeper_owned_jobs)
  (modules test_keeper_owned_jobs)
- (libraries masc_test_deps masc.operator masc.server masc.skill_config masc.skill_reference masc.skill_snapshot_service mtime.clock.os keeper_owned_job_fixture_transport))
+ (libraries masc_test_deps masc.operator masc.server masc.skill_config masc.skill_reference masc.skill_snapshot_service mtime.clock.os keeper_owned_job_fixture_transport masc.tool_async_laws))
 
 (test
  (name test_h5_media_failover_continuity)

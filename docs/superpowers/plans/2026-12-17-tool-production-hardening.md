@@ -121,7 +121,9 @@ gh stack init
 - Modify: `proofs/tool_batch/ToolBatchLaws.v:230-251`
 - Modify: `proofs/tool_batch/Assumptions.v`
 - Modify: `proofs/suites.tsv`
+- Modify: `lib/keeper/keeper_owned_job_store.mli`
 - Modify: `test/test_keeper_owned_jobs.ml`
+- Modify: `test/dune:5520`
 - Modify: `test/tool_batch_laws/test_tool_batch_laws.ml`
 - Modify: `test/tool_async_laws/test_tool_async_laws.ml`
 - Modify generated files only through the verifier: `lib/tool_batch_laws/*`, `lib/tool_async_laws/*`
@@ -131,7 +133,7 @@ gh stack init
 - Produces:
   - `ready_job_resolves_once` over `guarded_resolve (@A.result_ready H E current result)`.
   - `effective_limit_some_member : effective_limit limits = Some chosen -> In (Some chosen) limits`.
-  - `effective_limit_some_positive` under `Forall (fun limit => match limit with Some value => 0 < value | None => True) limits`.
+  - `effective_limit_some_positive` under `Forall (fun limit => match limit with Some value => 0 < value | None => True end) limits`.
   - Registry count `tool_batch = 26`; `tool_async = 12`.
 
 - [ ] **Step 1: Pin the exact contract and adapter gaps**
@@ -194,6 +196,7 @@ git commit -m "feat(proofs): state exact readiness and least-limit contracts"
 - Modify: `docs/spec/SPEC-INDEX.md:32-52,78-96`
 - Modify: `packages/agent_core/test/test_backend_openai_codec.ml`
 - Modify: `test/test_keeper_stream_tool_accum.ml`
+- Modify: `test/dune:2416`
 
 **Interfaces:**
 - Consumes: Task 1/2 production behavior and proof contracts, `Backend_openai_parse.parse_openai_response_result`, `Agent_tools.admit_tool_use_names`, `Backend_openai_serialize.openai_messages_of_message`, `Openai_wire.parse_openai_sse_chunk`, `Streaming.openai_sse_parse_result_to_events`, `Complete_stream_acc`, `Keeper_stream_tool_accum.seal_turn`.
@@ -247,11 +250,11 @@ git diff --check
 git status --short --branch
 ```
 
-Expected: every executed behavior/proof check passes. Report the two known generated trailing-space warnings separately instead of claiming a clean `git diff --check`. Do not claim CI or real provider/Docker behavior.
+Expected: every executed behavior/proof check passes. Report any generated trailing-space warning separately instead of manually trimming extraction files or claiming unrelated style cleanup. Do not claim CI or real provider/Docker behavior.
 
 - [ ] **Step 5: Independent review, issue and PR preparation**
 
-Create one issue linking the complete Native Stack. Request independent current-head source review for every layer, especially the three-write bound, invalid TOML, provisional reconciliation, proof membership and actual SSE controls.
+Link the complete Native Stack to issue #60412. Request independent current-head source review for every layer, especially the three-write bound, invalid TOML, provisional reconciliation, proof membership and actual SSE controls.
 
 Create draft PRs with `gh stack submit --auto`, apply the repository PR template and actual evidence, then add one `changelog.d/<PR-number>.md` per layer. Do not self-approve or merge.
 

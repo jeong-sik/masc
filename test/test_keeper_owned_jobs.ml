@@ -2170,10 +2170,42 @@ let test_start_action_contract () =
     (fun phase ->
        check bool "terminal phase reconciles without relaunch" true
          (Store.start_action phase ~cancel_requested:false = Store.Reconcile_existing))
-    [ Store.Exited { container_id = "job"; exit_code = 0 }
+    [ Store.Create_requested
+    ; Store.Created "job"
+    ; Store.Start_requested "job"
+    ; Store.Running "job"
+    ; Store.Exited { container_id = "job"; exit_code = 0 }
     ; Store.Cancelled_before_start (Some "job")
     ; Store.Cancelled_before_start None
     ; Store.Cancelled_unconfirmed_launch
+    ]
+;;
+
+let test_store_adapter_contract () =
+  List.iter
+    (fun (phase, expected) ->
+       check bool (Store.phase_to_string phase ^ " adapter") true
+         (Store.phase_to_laws phase = expected))
+    [ Store.Prepared, Tool_async_laws.Prepared
+    ; Store.Create_requested, Tool_async_laws.Create_requested
+    ; Store.Created "job", Tool_async_laws.Created "job"
+    ; Store.Start_requested "job", Tool_async_laws.Start_requested "job"
+    ; Store.Running "job", Tool_async_laws.Running "job"
+    ; Store.Exited { container_id = "job"; exit_code = 7 }, Tool_async_laws.Exited ("job", 7)
+    ; Store.Cancelled_before_start (Some "job"), Tool_async_laws.Cancelled_before_start (Some "job")
+    ; Store.Cancelled_before_start None, Tool_async_laws.Cancelled_before_start None
+    ; Store.Cancelled_unconfirmed_launch, Tool_async_laws.Cancelled_unconfirmed_launch
+    ];
+  with_fixture @@ fun _env _initialize fixture ->
+  let blobs = Tool_blob_store.create ~base_path:fixture.base_path in
+  let artifact = Tool_blob_store.put_durable blobs ~bytes:"adapter" ~mime:"text/plain" in
+  List.iter
+    (fun (actual, expected, label) ->
+       check bool (label ^ " output adapter") true (Store.outputs_to_laws actual = expected))
+    [ None, Tool_async_laws.No_outputs, "absent"
+    ; Some (Store.Outputs_complete (artifact, artifact)), Tool_async_laws.Complete_outputs, "complete"
+    ; Some (Store.Outputs_unavailable { evidence = "unavailable" }),
+      Tool_async_laws.Unavailable_outputs, "unavailable"
     ]
 ;;
 
@@ -2190,6 +2222,8 @@ let () = match Array.to_list Sys.argv with
           test_store_transition_contract
       ; test_case "start action launches only fresh uncancelled Prepared" `Quick
           test_start_action_contract
+      ; test_case "store adapters preserve every phase and output constructor" `Quick
+          test_store_adapter_contract
       ; test_case "owned job logs redact secrets before tool_blobs publication" `Quick
           test_owned_job_logs_redact_secrets_before_blob_publication
       ; test_case "structured launch, original source, restart and artifact ownership" `Quick test_running_restart_exit_and_artifacts

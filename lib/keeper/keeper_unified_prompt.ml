@@ -28,6 +28,7 @@ end)
 
 type prepared_prompt =
   { common_layers : Keeper_context_layers.prepared_content option Layer_map.t
+  ; board_with_references : Keeper_context_layers.prepared_content option
   ; frame : Keeper_context_layers.prepared_content
   ; user_message : string
   ; current_task_id : string option
@@ -1311,6 +1312,51 @@ let render_board_observations
   ^ (events |> List.map format_board_event_text |> String.concat "\n")
 ;;
 
+let board_activity events =
+  match events with
+  | [] -> None
+  | _ :: _ ->
+    Some (render_fragment Prompt_names.keeper_world_board_activity_heading
+            ["count", string_of_int (List.length events)] ^ "\n"
+          ^ render_board_observations events ^ "\n\n")
+;;
+
+(* Keep the current event, its receipt and route whole. Only a typed fork
+   event can contribute an optional preceding result. A Board post with
+   lookalike content is ordinary text. *)
+let board_references events =
+  let reduce preview =
+    let member = Yojson.Safe.Util.member in
+    match Yojson.Safe.from_string preview with
+    | `Assoc fields ->
+      (match List.assoc_opt "previous_proposal" fields with
+       | Some (`Assoc _ as prior) when member "basis" prior = `String "current"
+                                      && member "result" prior <> `Null ->
+         let link = `Assoc ["fork_id",member "fork_id" prior;
+                            "sequence",member "sequence" prior; "basis",`String "current"] in
+         let value = `Assoc (List.remove_assoc "previous_proposal" fields
+                             @ ["previous_proposal",link; "previous_proposal_status",`String "capacity"]) in
+         Some (Yojson.Safe.to_string value)
+       | None | Some _ -> None)
+    | _ -> None
+    | exception Yojson.Json_error _ -> None in
+  let changed = ref false in
+  let events = List.map (fun (event:Keeper_world_observation.pending_board_event) ->
+    match event.event_kind,event.preview with
+    | Fork_completed _,Some preview ->
+      (match reduce preview with
+       | Some text when String.length text < String.length preview ->
+         changed := true; {event with preview=Some text}
+       | None | Some _ -> event)
+    | (Fork_completed _ | Board_post_created _ | Board_post_updated _
+      | Board_comment_added _ | Board_reaction_changed _ | Board_vote_cast _
+      | Fusion_completed | Delegate_completed _ | Ask_answered_row _ | Composition_completed
+      | Owned_job_completed _ | Schedule_due _ | External_attention _ | Completion_authority_rejected _
+      | Task_outcome _ | Task_cancelled _ | Work_event _),_ -> event) events in
+  if !changed then Option.map Keeper_context_layers.prepare_content (board_activity events)
+  else None
+;;
+
 (* The keeper's own published posts, rendered as neutral observation rows.
    post_id is included so the model can fetch the full body via board get and
    judge for itself whether a new post would repeat earlier content. No
@@ -1960,6 +2006,8 @@ let prepare_prompt_internal
     | Current_task_missing {task_id; _} | Current_task_unavailable {task_id; _} ->
       Some (Keeper_id.Task_id.to_string task_id)
   in
+  let board_events = List.filter Keeper_world_observation.is_board_context_event
+      observation.pending_board_events in
   let content_of : Keeper_context_layers.layer_id -> string option = function
     | Keeper_context_layers.Direct_input_source -> None
     (* 1. Active goals — stable turn context. Titles render when the caller
@@ -2258,24 +2306,7 @@ let prepare_prompt_internal
     (* 10. Board activity — reactive trigger. All authors and post kinds share
        one neutral observation renderer. Exact mention remains routing context;
        it never promotes Board content to instruction authority. *)
-    | Keeper_context_layers.Board_activity ->
-      let board_events =
-        List.filter
-          Keeper_world_observation.is_board_context_event
-          observation.pending_board_events
-      in
-      if board_events <> [] then (
-        let total = List.length board_events in
-        let ubuf = Buffer.create 256 in
-        Buffer.add_string ubuf
-          (render_fragment
-             Prompt_names.keeper_world_board_activity_heading
-             [ "count", string_of_int total ]
-           ^ "\n");
-        Buffer.add_string ubuf (render_board_observations board_events);
-        Buffer.add_string ubuf "\n\n";
-        Some (Buffer.contents ubuf))
-      else None
+    | Keeper_context_layers.Board_activity -> board_activity board_events
     (* 11. Fleet messages — rendered row-wise via [prepare_rows] in
        [prepared_of] below (RFC §4.2) so resumed sessions omit broadcasts
        already held in the window. *)
@@ -2343,7 +2374,7 @@ let prepare_prompt_internal
        :: (scheduled_requests @ answered_asks
            @ [ Keeper_wake_reply_delivery.render ~origin_channel ]))
   in
-  { common_layers; frame; user_message; current_task_id
+  { common_layers; board_with_references=board_references board_events; frame; user_message; current_task_id
   ; own_recent_actions=observation.own_recent_actions; workspace_memory; wiki_contents; shared_storage }
 ;;
 
@@ -2364,11 +2395,16 @@ let project_prompt prepared ?workspace_memory_access ?own_recent_actions
       |> Option.map Keeper_context_layers.prepare_content
     | Own_recent_actions -> own_recent_actions_section
     | Recent_work -> Option.map Keeper_context_layers.prepare_content (format_recent_work recent_work)
+    | Board_activity ->
+      (match prepared.board_with_references,workspace_memory_access with
+       | Some smaller, Some access when not (Keeper_request_tool_access.attach_previous access) ->
+         Some smaller
+       | (Some _ | None), (Some _ | None) -> Layer_map.find layer prepared.common_layers)
     | Active_goals | Direct_input_source | Goal_observations | Goals_awaiting_proof | Current_task | Approval_authority
     | Connected_surfaces
     | Namespace_state | Lane_updates | Autonomous_trigger | Scheduled_automation
     | Completion_authority | Task_cancellations | Work_events | Pending_mentions
-    | Own_board_posts | Board_activity | Fleet_messages ->
+    | Own_board_posts | Fleet_messages ->
       (* Captured and assembled through the same immutable [ordered] keys. *)
       Layer_map.find layer prepared.common_layers
   in

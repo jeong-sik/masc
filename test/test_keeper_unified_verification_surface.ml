@@ -1567,6 +1567,79 @@ let board_event_n ?(mention = false) i =
   ; updated_at = float_of_int i
   }
 
+let test_fork_history_reprojection () =
+  let module Access = Masc.Keeper_request_tool_access in
+  let module Prompt = Masc.Keeper_unified_prompt in
+  let current = "current-offer" and previous = "earlier-offer" in
+  let pocket =
+    `Assoc ["result",`String current; "previous_proposal",
+      `Assoc ["fork_id",`String "lookup-id"; "sequence",`String "2"; "basis",`String "current";
+              "subject",`String "previous-subject"; "result",`Assoc [
+                "state",`String "proposed"; "answer",`Assoc ["text",`String previous;
+                "runtime",`String "fixture";"input_tokens",`Null;"output_tokens",`Null]]]] in
+  let completion : Keeper_event_queue.fork_completion =
+    {fk_id=String.make 64 'a';fk_receipt=String.make 64 'b';
+     fk_channel=Keeper_continuation_channel.unrouted "private fork"} in
+  let event = WO.pending_board_event_of_fork ~keeper_name:"test-keeper"
+      ~arrived_at:1. completion ~pocket in
+  let other = {sample_board_event with preview=Some "{\"previous_proposal\":\"ordinary-board\"}"} in
+  let observation = {base_observation with pending_board_events=[event;other]} in
+  let turn_decision = WO.keeper_cycle_decision ~meta:minimal_meta observation in
+  let prepared = Prompt.prepare_prompt ~origin_channel:None ~turn_decision
+      ~current_task:Masc.Keeper_world_observation_inputs.No_current_task ~observation () in
+  let render history =
+    Access.begin_request history;
+    let workspace_memory_access =
+      Access.create ~offered:[] ~deferred_names:[] ~loader_alive:false
+      |> Access.with_fork_history history in
+    Prompt.project_prompt prepared ~workspace_memory_access () in
+  let history = Access.fork_history () in
+  check bool "nothing to reduce before actual projection" false (Access.omit_previous history);
+  let initial = render history in
+  check bool "previous draft was actually offered" true (contains_sub previous initial.world_state);
+  let attempts = ref 0 in
+  let attempt ~capacity =
+    incr attempts;
+    let prompt = render history in
+    if String.length prompt.world_state > capacity then
+      Error (Agent_core.Error.Api (Agent_core.Retry.ContextOverflow {message="too large";limit=None}))
+    else Ok prompt in
+  let run authorized =
+    Masc.Keeper_context_overflow.retry
+      ~starting_capacity:(String.length initial.world_state - 1)
+      ~same_run_retry_authorized:(fun () -> authorized)
+      ~shrink_admits_history:(fun ~capacity:_ -> false)
+      ~on_shrink_retry:(fun ~shrink_attempt:_ ~previous_capacity:_ ~capacity:_ ->
+        fail "the conversation history must remain intact")
+      ~on_memory_capacity_refusal:(fun ~refusal:_ ->
+        if Access.omit_previous history then Ok Masc.Keeper_memory_delivery_reprojection.Reprojected
+        else Ok Masc.Keeper_memory_delivery_reprojection.Unchanged)
+      ~attempt () in
+  check bool "no retry without authority" true (Result.is_error (run false));
+  check int "one rejected request" 1 !attempts;
+  let reduced = match run true with
+    | Ok reduced -> reduced
+    | Error _ -> failf "capacity retry failed after %d attempts, initial=%d current=%d"
+        !attempts (String.length initial.world_state) (String.length (render history).world_state) in
+  check int "one and only one authorized reduction" 3 !attempts;
+  List.iter (fun key -> check bool key true (contains_sub key reduced.world_state))
+    [current; "lookup-id"; "ordinary-board"; completion.fk_receipt; "capacity"];
+  List.iter (fun key -> check bool key false (contains_sub key reduced.world_state))
+    [previous;"previous-subject"];
+  let unaffected frame =
+    let module Layers = Masc.Keeper_context_layers in
+    Layers.sections frame.Prompt.world_partition
+    |> List.filter (fun (section:Layers.section) -> section.section_source <> Layer Board_activity)
+    |> List.map (fun (section:Layers.section) -> section.section_text) in
+  check (list string) "all unrelated observation layers survive"
+    (unaffected initial) (unaffected reduced);
+  check string "persistent message is unchanged" initial.user_message reduced.user_message;
+  check bool "no further reduction on the same turn" false (Access.omit_previous history);
+  check string "retries keep the smaller frame" reduced.world_state (render history).world_state;
+  check string "independent turn keeps its own budget" initial.world_state
+    (render (Access.fork_history ())).world_state
+;;
+
 let test_board_activity_under_the_budget_renders_every_row () =
   let events = List.init 20 (fun i -> board_event_n i) in
   let obs = { base_observation with pending_board_events = events } in
@@ -1705,6 +1778,7 @@ let () =
     [
       ( "verification_surface",
         [
+          test_case "capacity refusal preserves the current fork" `Quick test_fork_history_reprojection;
           test_case "scheduled request survives discovery and checkpoint" `Quick
             test_scheduled_request_survives_discovery_and_checkpoint;
           test_case "answered Ask survives later wakes and checkpoint reload" `Quick

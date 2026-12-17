@@ -551,15 +551,17 @@ let classify_review_verdict_json (args : Yojson.Safe.t)
 ;;
 
 (* One [report_review_verdict] call against what the review already holds.
-   The verifier may resend a verdict after a parse refusal, and that resend is
-   the verdict only when it carries the decision the refused call named. The
-   refusals whose decision is known are a REJECT without a reason or with
-   flaws that cannot be used, and an APPROVE that names flaws; a resend of
-   the same decision is kept. A resend that changes the decision, or
-   follows a refusal whose decision cannot be read, keeps the violation: the
-   evaluator reversed or never stated itself, and the completion gate must not
-   open on that. Only the latest refusal counts: it is the one the resend
-   answers. A second call after a recorded verdict is always a violation. *)
+   The verifier may resend a verdict after a parse refusal. The refusals
+   whose decision is known are a REJECT without a reason or with flaws that
+   cannot be used, and an APPROVE that names flaws; a resend of the same
+   decision is kept. The refusal of an APPROVE that names flaws also offers
+   a REJECT that names the flaws that block, and that resend is kept too: a
+   REJECT leaves the completion gate shut. A refused REJECT resent as
+   APPROVE, or a resend after a refusal whose decision cannot be read, keeps
+   the violation: the evaluator reversed or never stated itself, and the
+   completion gate must not open on that. Only the latest refusal counts: it
+   is the one the resend answers. A second call after a recorded verdict is
+   always a violation. *)
 type verdict_call =
   { recorded : verdict option
   ; refusal : verdict_refusal option
@@ -573,12 +575,11 @@ type verdict_answer =
 
 let empty_verdict_call = { recorded = None; refusal = None; violation = None }
 
-let resend_keeps_refused_decision refusal verdict =
+let resend_answers_refusal refusal verdict =
   match refusal, verdict with
-  | (Reject_without_reason | Reject_flaws_unusable), Reject _ | Approve_with_flaws, Approve _ ->
-    true
+  | (Reject_without_reason | Reject_flaws_unusable), Reject _
+  | Approve_with_flaws, (Approve _ | Reject _) -> true
   | (Reject_without_reason | Reject_flaws_unusable), Approve _
-  | Approve_with_flaws, Reject _
   | Unreadable_verdict, (Approve _ | Reject _) -> false
 ;;
 
@@ -597,7 +598,7 @@ let step_verdict_call call args =
        let violation =
          match call.refusal with
          | None -> call.violation
-         | Some refusal when resend_keeps_refused_decision refusal verdict -> None
+         | Some refusal when resend_answers_refusal refusal verdict -> None
          | Some _ -> call.violation
        in
        { call with recorded = Some verdict; violation }, Verdict_recorded verdict

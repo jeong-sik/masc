@@ -26,7 +26,7 @@ type = "object"
 name = "id"
 type = "string"
 required = true
-description = "Short id for the flaw, such as missing-alt-text."
+description = "Short id for the flaw, such as missing-alt-text, with no whitespace at either end."
 
 [[params.items.params]]
 name = "description"

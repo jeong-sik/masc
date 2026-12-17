@@ -55,6 +55,8 @@ let test_a_flaw_list_is_refused_whole () =
   in
   check "no flaw" (Some Rejection_flaws.No_flaws) [];
   check "a blank id" (Some Rejection_flaws.Blank_id) [ "a", "x"; " ", "y" ];
+  check "an id with a space after it" (Some (Rejection_flaws.Padded_id "a "))
+    [ "a", "x"; "a ", "y" ];
   check "a blank description" (Some (Rejection_flaws.Blank_description "b"))
     [ "a", "x"; "b", "  " ];
   check "an id named twice" (Some (Rejection_flaws.Repeated_id "a"))
@@ -260,6 +262,7 @@ let test_flaws_that_make_no_list_refuse_the_reject () =
   in
   refused "an empty list" (`List []);
   refused "a blank id" (`List [ flaw_json " " "x" ]);
+  refused "an id with whitespace around it" (`List [ flaw_json "a" "x"; flaw_json "\ta" "y" ]);
   refused "a blank description" (`List [ flaw_json "a" "" ]);
   refused "an id named twice" (`List [ flaw_json "a" "x"; flaw_json "a" "y" ]);
   refused "a flaw without a description" (`List [ `Assoc [ "id", `String "a" ] ]);
@@ -284,7 +287,7 @@ let run_verdict_calls calls =
     calls
 ;;
 
-let test_a_refused_list_is_answered_by_the_same_decision () =
+let test_a_refusal_is_answered_by_the_decision_it_offers () =
   let unusable = verdict_json ~reason:"missing" ~flaws:(`List []) "REJECT" in
   let reject = verdict_json ~reason:"missing" ~flaws:(`List [ flaw_json "a" "x" ]) "REJECT" in
   let approve_with_flaws = verdict_json ~flaws:(`List [ flaw_json "a" "x" ]) "APPROVE" in
@@ -301,10 +304,13 @@ let test_a_refused_list_is_answered_by_the_same_decision () =
   (match answered "an APPROVE resent without flaws" [ approve_with_flaws; approve ] with
    | Some (AR.Approve _) -> ()
    | Some (AR.Reject _) | None -> Alcotest.fail "the resent APPROVE is the verdict");
+  (* The APPROVE's refusal offers a REJECT that names the flaws that block. *)
+  (match answered "a refused APPROVE answered by a REJECT" [ approve_with_flaws; reject ] with
+   | Some (AR.Reject { flaws = Some _; _ }) -> ()
+   | Some (AR.Reject { flaws = None; _ } | AR.Approve _) | None ->
+     Alcotest.fail "the REJECT that answers the refused APPROVE is the verdict");
   Alcotest.(check bool) "a refused REJECT resent as APPROVE" true
-    (Option.is_some (run_verdict_calls [ unusable; approve ]).violation);
-  Alcotest.(check bool) "a refused APPROVE resent as REJECT" true
-    (Option.is_some (run_verdict_calls [ approve_with_flaws; reject ]).violation)
+    (Option.is_some (run_verdict_calls [ unusable; approve ]).violation)
 ;;
 
 let test_a_goal_verdict_takes_no_flaws () =
@@ -475,8 +481,8 @@ let () =
         ; Alcotest.test_case "flaws that make no list refuse the REJECT" `Quick
             test_flaws_that_make_no_list_refuse_the_reject
         ; Alcotest.test_case "an APPROVE takes no flaws" `Quick test_an_approve_takes_no_flaws
-        ; Alcotest.test_case "a refused list is answered by the same decision" `Quick
-            test_a_refused_list_is_answered_by_the_same_decision
+        ; Alcotest.test_case "a refusal is answered by the decision it offers" `Quick
+            test_a_refusal_is_answered_by_the_decision_it_offers
         ; Alcotest.test_case "a Goal verdict takes no flaws" `Quick
             test_a_goal_verdict_takes_no_flaws
         ; Alcotest.test_case "a retained result keeps its flaws" `Quick

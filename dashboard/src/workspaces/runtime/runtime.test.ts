@@ -1926,9 +1926,11 @@ describe('workspaces/runtime', () => {
   it('asks before a restart of a declared worker and shows the request waiting', async () => {
     const id = 'declared-worker'
     let restartBody: unknown = null
+    let restartPosts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/restart' && init?.method === 'POST') {
+        restartPosts += 1
         restartBody = JSON.parse(String(init.body))
         return jsonResponse({ instance_id: id, restart_request: { requested_at: 1, held_by: null } })
       }
@@ -1952,10 +1954,16 @@ describe('workspaces/runtime', () => {
     await act(() => button('다시 시작')!.click())
     expect(container.querySelector('[data-testid="addon-restart-confirm"]')?.textContent).toContain('취소할 수 없습니다')
     expect(restartBody).toBeNull()
-    await act(() => button('다시 시작 확인')!.click())
+    // A double click lands before the disabled button renders.
+    await act(() => {
+      const confirm = button('다시 시작 확인')!
+      confirm.click()
+      confirm.click()
+    })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-restart-waiting"]')?.textContent)
       .toContain('image is not on the host'))
     expect(restartBody).toEqual({ instance_id: id })
+    expect(restartPosts).toBe(1)
     expect(container.querySelector('[data-testid="addon-restart-confirm"]')).toBeNull()
   })
 

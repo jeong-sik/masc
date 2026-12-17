@@ -247,6 +247,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
   // A restart request cannot be withdrawn, so the tab asks first (RFC §3.6).
   const [restartConfirm, setRestartConfirm] = useState<RestartTarget | null>(null)
+  // The ref stops a second click before the disabled button renders.
+  const restartSendingRef = useRef<string | null>(null)
+  const [restartSending, setRestartSending] = useState<string | null>(null)
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
@@ -672,18 +675,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleRestart = async (instanceId: string) => {
-    if (!hasAdminAddonAccess()) return
+    if (!hasAdminAddonAccess() || restartSendingRef.current !== null) return
+    restartSendingRef.current = instanceId
+    setRestartSending(instanceId)
     const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<unknown>('POST', RESTART_PATH, { instance_id: instanceId })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `다시 시작 실패: ${res.error.message}` })
-      return
+    try {
+      const res = await apiMutate<unknown>('POST', RESTART_PATH, { instance_id: instanceId })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: `다시 시작 실패: ${res.error.message}` })
+        return
+      }
+      setBanner(null)
+      // Another worker's confirmation may have opened while this one was sent.
+      setRestartConfirm((current) => (current?.instanceId === instanceId ? null : current))
+      pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
+      void loadAddons('manual')
+    } finally {
+      restartSendingRef.current = null
+      if (mountedRef.current) setRestartSending(null)
     }
-    setBanner(null)
-    setRestartConfirm(null)
-    pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
-    void loadAddons('manual')
   }
 
   const handleObserve = async (instanceId: string) => {
@@ -1534,7 +1545,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `}
             </div>
           </div>
-          ${canAdminAddons && restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id && html`
+          ${canAdminAddons && restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id
+            && canRestart(selectedInstance) && html`
             <div role="alertdialog" aria-label="다시 시작 확인" data-testid="addon-restart-confirm" className="wka-card"
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <div style=${{ fontWeight: 600, overflowWrap: 'anywhere' }}>${restartConfirmTitle(restartConfirm)}</div>
@@ -1543,7 +1555,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
               </ul>
               <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
                 <button type="button" className="btn-ghost" onClick=${() => setRestartConfirm(null)}>취소</button>
-                <button type="button" className="btn-primary" onClick=${() => void handleRestart(restartConfirm.instanceId)}>다시 시작 확인</button>
+                <button type="button" className="btn-primary" disabled=${restartSending !== null}
+                  onClick=${() => void handleRestart(restartConfirm.instanceId)}>다시 시작 확인</button>
               </div>
             </div>
           `}

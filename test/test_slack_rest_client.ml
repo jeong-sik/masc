@@ -450,8 +450,7 @@ let test_parse_conversations_replies_page () =
        | messages -> failf "expected two messages, got %d" (List.length messages))
 
 (* A writer's workspace is [user_team], else [team], of each message; a
-   message naming neither, or only a blank one, has none. The installing
-   workspace is never taken for the writer's. *)
+   message naming neither, or only a blank one, has none. *)
 let test_replies_message_carries_writer_team () =
   let body =
     {|{"ok":true,"messages":[|}

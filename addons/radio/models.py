@@ -44,6 +44,7 @@ MAX_LOCAL_VOICE_TIMEOUT = 900
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
 MAX_SUPERTONIC_PRESET = 255 - len(".json")
 AIR_TICK_SECONDS = 0.2
+# Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
 TIMED_WINDOW_SECONDS = 8 * 60
 VOICE_LOOKAHEAD_SECONDS = 20
 TIMED_REST_SECONDS = 4 * 3600
@@ -535,13 +536,13 @@ def _strict_int(value, name: str, *, minimum: int, maximum: int) -> int:
     return value
 
 
-def _timed_minutes(value) -> tuple[int, ...]:
+def _timed_minutes(value, window: int) -> tuple[int, ...]:
     if not isinstance(value, list):
         raise ValueError("timed_minutes must list minutes of the hour")
     minutes = sorted(_strict_int(minute, "timed_minutes", minimum=0, maximum=59) for minute in value)
     gaps = [(after - before) * 60 for before, after in zip(minutes, minutes[1:] + [minutes[0] + 60])] if minutes else []
-    if any(gap <= TIMED_WINDOW_SECONDS for gap in gaps):
-        raise ValueError(f"timed_minutes must leave more than {TIMED_WINDOW_SECONDS // 60} minutes between windows")
+    if any(gap <= window for gap in gaps):
+        raise ValueError("timed_minutes must leave more than timed_window_seconds between windows")
     return tuple(minutes)
 
 
@@ -996,6 +997,10 @@ class StationConfig:
     # Local minutes of the hour that open a window for one station notice. Outside them
     # notices rest and songs cover a quiet presenter. Empty keeps notices as ordinary fill.
     timed_minutes: tuple[int, ...] = ()
+    # Seconds after a timed minute in which its notice, campaign or ad may still start.
+    timed_window_seconds: int = TIMED_WINDOW_SECONDS
+    # Seconds a campaign or ad rests on a channel after it airs.
+    timed_rest_seconds: int = TIMED_REST_SECONDS
     request_hold_seconds: int = 0
     # Seconds a finished guest reply keeps automatic songs and station originals off the air
     # while the presenter is away. 0 waits for the presenter without a limit.
@@ -1432,7 +1437,8 @@ class StationConfig:
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
-            "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "request_hold_seconds",
+            "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "timed_window_seconds",
+            "timed_rest_seconds", "request_hold_seconds",
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
@@ -1501,7 +1507,11 @@ class StationConfig:
         )
         notice_repeat = _strict_int(st.get("notice_repeat_seconds", 0), "notice_repeat_seconds",
                                     minimum=0, maximum=3600)
-        timed_minutes = _timed_minutes(st.get("timed_minutes", []))
+        timed_window = _strict_int(st.get("timed_window_seconds", TIMED_WINDOW_SECONDS), "timed_window_seconds",
+                                   minimum=60, maximum=1800)
+        timed_rest = _strict_int(st.get("timed_rest_seconds", TIMED_REST_SECONDS), "timed_rest_seconds",
+                                 minimum=0, maximum=86400)
+        timed_minutes = _timed_minutes(st.get("timed_minutes", []), timed_window)
         request_hold = _strict_int(
             st.get("request_hold_seconds", 0), "request_hold_seconds", minimum=0, maximum=3600,
         )
@@ -1697,6 +1707,7 @@ class StationConfig:
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             panel_pickup_hold_seconds=pickup_hold,
             notice_repeat_seconds=notice_repeat, timed_minutes=timed_minutes,
+            timed_window_seconds=timed_window, timed_rest_seconds=timed_rest,
             request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
@@ -1728,6 +1739,10 @@ class StationConfig:
             snapshot.pop("panel_pickup_hold_seconds")
         if not timed_minutes:
             snapshot.pop("timed_minutes")
+        if timed_window == TIMED_WINDOW_SECONDS:
+            snapshot.pop("timed_window_seconds")
+        if timed_rest == TIMED_REST_SECONDS:
+            snapshot.pop("timed_rest_seconds")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:

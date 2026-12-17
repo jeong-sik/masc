@@ -36,7 +36,6 @@ from media_vault import MediaVault
 from editorial import Preview, awaiting_refresh, editorial_current
 from models import (
     AIR_TICK_SECONDS,
-    TIMED_REST_SECONDS,
     VOICE_LOOKAHEAD_SECONDS,
     AskState,
     BreakState,
@@ -2573,16 +2572,17 @@ class AirEngine:
 
     def _music_deadline(self, ch, st, now, end, cue, panel_lead=0):
         limit = min(end if ch.shows else now + cue.seconds,
-                    self.breaks.next_timed_at(ch.id, now, st.tz()) or now + cue.seconds)
+                    self.breaks.next_timed_at(ch.id, now, st.tz(), st.timed_window_seconds) or now + cue.seconds)
         if panel_lead:
             limit = min(limit, now + panel_lead)
         # A late campaign can come off its repeat limit inside the current
         # booked window. The next hourly minute alone would miss that cut.
-        recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
+        recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
         if recent:
             missed = self.breaks.missed_opening(
                 StationClip("", "", cue.filename, min(cue.seconds, limit - now), None),
-                channel=ch.id, now=now, tz=st.tz(), remaining=end - now if ch.shows else None,
+                channel=ch.id, now=now, tz=st.tz(), window=st.timed_window_seconds, rest=st.timed_rest_seconds,
+                remaining=end - now if ch.shows else None,
                 last_slot=self.store.last_station_slot(ch.id), recent_timed=recent,
             )
             if missed and now < missed.earliest < limit:
@@ -2633,7 +2633,7 @@ class AirEngine:
         if not reel or reel.suspended:
             return False
         tz = st.tz()
-        if not any(c.rotation.due_at(cut, tz) is not None for c in reel.short):
+        if not any(c.rotation.due_at(cut, tz, st.timed_window_seconds) is not None for c in reel.short):
             return False
         if panel_lead is not None:
             return panel_lead > 0 and self.reserve.panel_booking(self, ch, cut, panel_lead) is not None
@@ -3482,7 +3482,8 @@ class AirEngine:
         """The first minute between `start` and `end` at which an hourly spot would air."""
         reel = self.breaks
         at: float | None = start
-        while reel is not None and (at := reel.next_timed_at(ch.id, at, st.tz())) is not None and at < end:
+        while (reel is not None and (at := reel.next_timed_at(ch.id, at, st.tz(), st.timed_window_seconds)) is not None
+               and at < end):
             if self._timed_spot_due(ch, st, at, slot_end, key):
                 return at
         return None
@@ -3937,7 +3938,7 @@ class AirEngine:
         if st.timed_minutes:
             if not self.breaks:
                 return None
-            slot = timed_slot(st.timed_minutes, now, st.tz())
+            slot = timed_slot(st.timed_minutes, now, st.tz(), st.timed_window_seconds)
             if slot is not None:
                 before = math.nextafter(slot, -math.inf)
                 if (not self.store.recent_notices(ch.id, before) and not self.store.recent_timed_starts(ch.id, before)
@@ -4070,8 +4071,8 @@ class AirEngine:
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
-            recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
-            timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
+            recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
+            timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed_window=st.timed_window_seconds,
                                 last_slot=last_slot, preferred=preferred, recent_timed=set(recent))
             if timed:
                 return timed
@@ -4082,7 +4083,8 @@ class AirEngine:
                 report = self._report(ch, now, left)
                 if report:
                     opening = reel.missed_opening(
-                        report, channel=ch.id, now=now, tz=tz, remaining=left, last_slot=last_slot, recent_timed=recent,
+                        report, channel=ch.id, now=now, tz=tz, window=st.timed_window_seconds, rest=st.timed_rest_seconds,
+                        remaining=left, last_slot=last_slot, recent_timed=recent,
                     )
                     if opening is None:
                         return report
@@ -4237,7 +4239,7 @@ class AirEngine:
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None
-            self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(now, tz),
+            self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(now, tz, st.timed_window_seconds),
                                            clip.rotation.end, original_sha256=clip.original_sha256)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)

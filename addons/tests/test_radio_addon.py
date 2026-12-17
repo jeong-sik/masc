@@ -25,6 +25,7 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
 
 from air import AirEngine, HANDOVER_SECONDS, LocalPlayback, THREAD_HISTORY_TURNS
 from models import (
+    TIMED_WINDOW_SECONDS,
     AskState,
     ControlCommand,
     LiveConfig,
@@ -6054,8 +6055,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertTrue(jan.eligible("main", at, tz, 60))
         self.assertFalse(jan.eligible("main", at - 1, tz, 60))
         self.assertFalse(jan.eligible("main", at + .01, tz, 60))
-        self.assertEqual(jan.due_at(at + 479.99, tz), at)
-        self.assertIsNone(jan.due_at(at + 480, tz))
+        self.assertEqual(jan.due_at(at + 479.99, tz, TIMED_WINDOW_SECONDS), at)
+        self.assertIsNone(jan.due_at(at + 480, tz, TIMED_WINDOW_SECONDS))
         for row in ({"kind": "ad"}, {"kind": "ad", "minute": 30}, {"kind": "news"},
                     {**payload, "ends_at": "2027-01-01T00:00:00"}, {**payload, "minute": False},
                     {**payload, "months": [0]}, {**payload, "months": []},
@@ -6100,19 +6101,19 @@ models = ["runtime", "eleven_flash_v2_5"]
         tz = ZoneInfo("Asia/Seoul")
         now = _kst_ts(16, 37)
         fresh = Rotation("campaign", (), (), now - 60, now + 7200, 30)
-        self.assertIsNone(fresh.due_at(now, tz))
-        self.assertEqual(fresh.due_at(now + 53 * 60, tz), now + 53 * 60)
+        self.assertIsNone(fresh.due_at(now, tz, TIMED_WINDOW_SECONDS))
+        self.assertEqual(fresh.due_at(now + 53 * 60, tz, TIMED_WINDOW_SECONDS), now + 53 * 60)
         midnight = datetime(2027, 1, 1, tzinfo=tz).timestamp()
         january = Rotation("ad", (1,), (), midnight - 86400, midnight + 86400, 59)
-        self.assertIsNone(january.due_at(midnight, tz))
+        self.assertIsNone(january.due_at(midnight, tz, TIMED_WINDOW_SECONDS))
 
     def test_rounded_microsecond_does_not_change_the_campaign_slot(self):
         import math
         tz = ZoneInfo("Asia/Seoul")
         slot = _kst_ts(16, 30)
         ad = Rotation("ad", (), (), slot - 3600, slot + 3600, 30)
-        self.assertEqual(ad.due_at(math.nextafter(slot + 60, -math.inf), tz), slot)
-        self.assertEqual(ad.due_at(slot + 60, tz), slot)
+        self.assertEqual(ad.due_at(math.nextafter(slot + 60, -math.inf), tz, TIMED_WINDOW_SECONDS), slot)
+        self.assertEqual(ad.due_at(slot + 60, tz, TIMED_WINDOW_SECONDS), slot)
 
     def test_a_legacy_header_cannot_turn_an_expired_ad_into_an_evergreen_notice(self):
         index = self.data_dir / "station-breaks.json"
@@ -6122,7 +6123,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         index.write_text(json.dumps({"version": 1, "clips": [ad]}))
         index.chmod(0o600)
         with self.assertRaisesRegex(ValueError, "version 2"):
-            load_breaks(self.data_dir, self.store.audio_dir)
+            load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
 
     async def test_notices_try_the_whole_available_reel_before_repeating_even_after_restart(self):
         from worker import reload_station_breaks
@@ -6269,10 +6270,10 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(set(pick.call_args.args[0]), {clips[0], clips[3]})
 
     def test_broken_calendar_link_is_a_load_error(self):
-        self.assertIsNone(load_breaks(self.data_dir, self.store.audio_dir))
+        self.assertIsNone(load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=()))
         (self.data_dir / "station-breaks.json").symlink_to("removed-calendar")
         with self.assertRaises((OSError, ValueError)):
-            load_breaks(self.data_dir, self.store.audio_dir)
+            load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
 
     async def test_campaign_waits_for_song_and_gives_the_mic_back_without_splitting_the_pair(self):
         self.now = _kst_ts(16, 27)
@@ -6896,11 +6897,11 @@ models = ["runtime", "eleven_flash_v2_5"]
         manifest = self.data_dir / "station-breaks.json"
         manifest.write_text(json.dumps(dict(version=1, clips=clips)))
         with patch("station_breaks.probe_audio_duration", return_value=12) as probe:
-            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+            loaded = load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
             self.assertEqual(len(loaded.library), 2)
             probe.return_value = 3
             with self.assertRaisesRegex(ValueError, "duration"):
-                load_breaks(self.data_dir, self.store.audio_dir)
+                load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
             probe.return_value = 12
             for name in loaded.library:
                 (self.store.audio_dir / name).unlink()
@@ -6913,7 +6914,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             source.write_bytes(b"other file")
             self.assertFalse(loaded.ready())
             with self.assertRaisesRegex(ValueError, "differs"):
-                load_breaks(self.data_dir, self.store.audio_dir)
+                load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
 
     async def test_clock_waits_only_until_the_first_channel_needs_a_cut(self):
         from worker import air_loop
@@ -7030,7 +7031,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             (folder / (digest + ".mp3")).write_bytes(raw)
         (self.data_dir / "station-breaks.json").write_text(json.dumps(dict(version=1, clips=clips)))
         with patch("station_breaks.probe_audio_duration", return_value=12):
-            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+            loaded = load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
         target = self.store.audio_dir / loaded.music[0].filename
         before_stat = os.lstat(target)
         before_stamp = voice_stamp(self.store.audio_dir, target.name)

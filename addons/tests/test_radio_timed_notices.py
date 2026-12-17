@@ -1,6 +1,7 @@
 """One station notice at each booked minute. Songs cover a quiet presenter in between."""
 from datetime import datetime
 from pathlib import Path
+import sqlite3
 import sys
 import unittest
 
@@ -264,6 +265,79 @@ class TimedNotices(test_radio_reserve.ReserveStation):
             value = f'"{invalid}"' if isinstance(invalid, str) else str(invalid).lower()
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "timed_minutes"):
                 self.use(timed_minutes=value)
+
+
+    def campaign(self):
+        spot = StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=30))
+        self.add_clip(spot)
+
+    async def test_a_campaign_waits_no_longer_than_the_window(self):
+        await self.history()
+        self.use(timed_minutes=[0, 30], timed_window_seconds=120)
+        self.campaign()
+        # A song holds the air from 16:29 to 16:33. The 16:30 window closed at 16:32.
+        self.now = _kst_ts(16, 29) + 86400
+        if current := self.store.current_segment():
+            self.store.finish_segment(current["id"], now=self.now)
+        key = self.air._programme_key(self.member, self.now)
+        song = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, speaker="host-a",
+                                          speaker_name="host-a", track_id=self.track["id"], duration=240,
+                                          programme_key=key, now=self.now)
+        self.assertIsNotNone(self.store.start_segment(song["id"], self.now))
+        started = await self.broadcast(_kst_ts(16, 45) + 86400)
+        self.assertNotIn("Campaign", [s["title"] for s in started])
+
+    async def test_a_campaign_returns_after_its_rest(self):
+        await self.history()
+        self.use(timed_minutes=[0, 30], timed_rest_seconds=1800)
+        self.campaign()
+        started = await self.broadcast(_kst_ts(17, 40) + 86400)
+        campaigns = [s for s in started if s["title"] == "Campaign"]
+        self.assertEqual([m[:4] for m in self.minutes(campaigns)], ["16:3", "17:3"])
+
+    def test_the_window_and_rest_are_read_in_seconds(self):
+        self.use(timed_minutes=[0, 20, 40], timed_window_seconds=1000, timed_rest_seconds=0)
+        self.assertEqual((self.config.station.timed_window_seconds, self.config.station.timed_rest_seconds), (1000, 0))
+        for keys in ({"timed_minutes": [0, 15], "timed_window_seconds": 900},
+                     {"timed_window_seconds": 59}, {"timed_window_seconds": 1801},
+                     {"timed_rest_seconds": -1}, {"timed_rest_seconds": 86401}, {"timed_window_seconds": "480"}):
+            with self.subTest(keys=keys), self.assertRaisesRegex(ValueError, "timed_"):
+                self.use(**{k: f'"{v}"' if isinstance(v, str) else v for k, v in keys.items()})
+
+    async def test_a_reel_must_book_its_campaigns_at_the_timed_minutes(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        from worker import reload_station_breaks
+        folder = self.home / "station-breaks"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        rows = []
+        for title, extra in (("ID", {"kind": "bumper"}), ("Song", {"kind": "original", "music_after": 4}),
+                             ("Campaign", {"kind": "campaign", "minute": 15, "starts_at": "2026-01-01T00:00:00+09:00",
+                                           "ends_at": "2027-01-01T00:00:00+09:00"})):
+            raw = b"ID3" + title.encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            (folder / f"{digest}.mp3").write_bytes(raw)
+            rows.append({"title": title, "notice": title, "sha256": digest, "seconds": 9, **extra})
+        (self.home / "station-breaks.json").write_text(json.dumps({"version": 2, "clips": rows}))
+        with patch("station_breaks.probe_audio_duration", return_value=9):
+            self.use(timed_minutes=[0, 15, 30])
+            seen = await reload_station_breaks(self.air, self.home, None)
+            self.assertFalse(self.air.breaks_error)
+            # The file is the same. The new minutes alone send it back through the check.
+            self.use(timed_minutes=[0, 30])
+            await reload_station_breaks(self.air, self.home, seen)
+            self.assertTrue(self.air.breaks_error)
+            self.use(timed_minutes=[])
+            seen = await reload_station_breaks(self.air, self.home, seen)
+            self.assertFalse(self.air.breaks_error)
+            # A locked store keeps the checked reel and the loop alive.
+            def locked(_config):
+                raise sqlite3.OperationalError("database is locked")
+
+            with patch.object(type(self.air.config), "station", property(locked)):
+                self.assertEqual(await reload_station_breaks(self.air, self.home, seen), seen)
+            self.assertFalse(self.air.breaks_error)
 
 
 if __name__ == "__main__":

@@ -82,8 +82,9 @@ class Reserve:
         approval_stamp = _private_stamp(approval_path, max_bytes=MAX_CONFIG_BYTES)
         approval = read_private_file(approval_path)
         # Use the producer's parser and audio measurements without touching its playback cache.
+        # The receiver plays no timed spot. The worker checks their minutes against timed_minutes.
         with tempfile.TemporaryDirectory() as scratch:
-            reel = load_breaks_document(json.loads(approval), home, Path(scratch), ffmpeg=ffmpeg)
+            reel = load_breaks_document(json.loads(approval), home, Path(scratch), timed_minutes=(), ffmpeg=ffmpeg)
             if (not reel or read_private_file(approval_path) != approval
                     or _private_stamp(approval_path, max_bytes=MAX_CONFIG_BYTES) != approval_stamp):
                 raise ValueError("The break library changed while checking it")

@@ -61,10 +61,24 @@ let latest_generation_survives_a_full_history_envelope () = with_store (fun root
   check (list string) "the committed generation crosses the full history envelope"
     [(row 24 "").id] (List.map (fun (row : Types.row) -> row.id) latest.rows);
   check bool "an earlier corrupt record cannot veto the committed generation" true (complete latest);
+  check (option string) "the receipt names the exact committed range"
+    (Some "sequence window 24..24; window [unbounded, unbounded]; rows and source coverage inspected through 24/of:24; no matching row records omitted; all inspected source coverage returned; retained observations readable")
+    (receipt latest).detail;
   check_bound max_bytes latest;
   let empty = query store ~expected_seq:0 ~max_bytes ~from_seq:1 () in
   check int "an uncommitted binding has an empty latest generation" 0 (List.length empty.rows);
   check bool "the empty committed range is complete" true (complete empty))
+let sequence_range_boundaries () = with_store (fun _root store ->
+  List.iter (fun (expected_seq, from_seq) ->
+    check bool (Printf.sprintf "range %d..%d is refused" from_seq expected_seq) true
+      (Result.is_error (Store.query_observations store ~instance_id ~expected_seq ~from_seq
+        ~max_bytes:4096 ~since:None ~until:None ~lane_id:None)))
+    [0, 0; 2, 3; -1, 1; 0, 2];
+  append store max_int "latest";
+  let latest = query store ~expected_seq:max_int ~max_bytes:4096 ~from_seq:max_int () in
+  check (list string) "the maximum sequence terminates after its own record"
+    [(row max_int "").id] (List.map (fun (row : Types.row) -> row.id) latest.rows);
+  check bool "the maximum sequence is complete" true (complete latest))
 let covered_history ~count ~detail () = with_store (fun _root store ->
   for seq = 1 to count do append ~coverage:[source seq detail] store seq "observation" done;
   let max_bytes = 4096 in
@@ -459,6 +473,7 @@ let () = run "bounded Lane history" ["queries", [
     sequence_graph_is_published_and_rejects_nonlocal_or_broken_links;
   test_case "history growth and explicit window" `Quick bounded_history;
   test_case "latest generation survives a full history envelope" `Quick latest_generation_survives_a_full_history_envelope;
+  test_case "sequence range boundaries terminate" `Quick sequence_range_boundaries;
   test_case "recent window crosses a long covered history" `Quick (covered_history ~count:40 ~detail:None);
   test_case "selected coverage precedes deferred coverage within one reply" `Quick
     (covered_history ~count:3 ~detail:(Some (String.make 1100 'x')));

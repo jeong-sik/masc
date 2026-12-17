@@ -773,7 +773,7 @@ let test_latest_slice_reads_only_the_named_committed_observation () =
     let latest = unwrap (dispatch config Runtime.Slice
       ["instance_id", `String id; "latest", `Bool true]) in
     check string "the host names the selected instance" id (text "instance_id" latest);
-    check int "the host names the committed observation" committed (int "observation_seq" latest);
+    check Alcotest.int "the host names the committed observation" committed (int "observation_seq" latest);
     check bool "an unrelated damaged binding cannot veto the selected observation" true
       (member "complete" latest |> Yojson.Safe.Util.to_bool);
     let prefix = Printf.sprintf "%s/%d/" id committed in

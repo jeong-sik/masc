@@ -1107,32 +1107,30 @@ let execute_keeper_stream_tool_streaming
                 ~failure_class)
            "keeper tool call failed: masc_keeper_msg"
        | Tool_result.Completed () | Tool_result.Deferred () -> ());
-      let telemetry_enabled = Env_config_core.telemetry_enabled () in
-      if telemetry_enabled then (
-        match state.Mcp_server.fs with
-        | Some fs ->
-            (try
-               let telemetry_error_kind =
-                 if success then None
-                 else Telemetry_eio.error_kind_of_string "tool_failure"
-               in
-               let telemetry_failure_class =
-                 match disposition with
-                 | Tool_result.Failed failure_class -> Some failure_class
-                 | Tool_result.Completed () | Tool_result.Deferred () -> None
-               in
-               Telemetry_eio.track_tool_called ~fs config
-                 ~tool_name:"masc_keeper_msg" ~agent_id:agent_name ~success
-                 ~duration_ms
-                 ~source:(Tool_registry.string_of_source Agent_internal)
-                 ?failure_class:telemetry_failure_class
-                 ?error_kind:telemetry_error_kind ?error_message:error_detail ()
-             with
-             | Eio.Cancel.Cancelled _ as e -> raise e
-             | exn ->
-               Log.Misc.error "telemetry tracking failed: %s"
-                 (Printexc.to_string exn))
-        | None -> ());
+      (match state.Mcp_server.fs with
+       | Some fs ->
+           (try
+              let telemetry_error_kind =
+                if success then None
+                else Telemetry_eio.error_kind_of_string "tool_failure"
+              in
+              let telemetry_failure_class =
+                match disposition with
+                | Tool_result.Failed failure_class -> Some failure_class
+                | Tool_result.Completed () | Tool_result.Deferred () -> None
+              in
+              Telemetry_eio.track_tool_called ~fs config
+                ~tool_name:"masc_keeper_msg" ~agent_id:agent_name ~success
+                ~duration_ms
+                ~source:(Tool_registry.string_of_source Agent_internal)
+                ?failure_class:telemetry_failure_class
+                ?error_kind:telemetry_error_kind ?error_message:error_detail ()
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn ->
+              Log.Misc.error "telemetry tracking failed: %s"
+                (Printexc.to_string exn))
+       | None -> ());
       Tool_registry.record_call_if_known ~source:Agent_internal
         ~tool_name:"masc_keeper_msg"
         ~disposition

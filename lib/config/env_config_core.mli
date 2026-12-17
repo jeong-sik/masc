@@ -257,9 +257,3 @@ val resolve_against_base_path : string -> string
 (** {1 Auth} *)
 
 val client_token_env_key : string
-
-(** {1 Logging / telemetry} *)
-
-val telemetry_enabled_env_key : string
-
-val telemetry_enabled : unit -> bool

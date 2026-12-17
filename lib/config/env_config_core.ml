@@ -652,14 +652,3 @@ let resolve_against_base_path raw_path =
 (** The bearer a client (masc-tui, masc-stdio, an emitted MCP config) reads
     when the operator sets it; [masc login --client-env] defaults to it. *)
 let client_token_env_key = "MASC_TOKEN"
-
-(** {1 Logging / Telemetry} *)
-
-(** SSOT for observability env-var names (issue 8352). The log level names
-    belong to {!Log}, which reads them. *)
-let telemetry_enabled_env_key = "MASC_TELEMETRY_ENABLED"
-
-(** Log level string (e.g. "debug", "info", "warn", "error"). *)
-(** Whether telemetry tracking is enabled. Default: true. *)
-let telemetry_enabled () =
-  get_bool ~default:true telemetry_enabled_env_key

@@ -941,6 +941,8 @@ let upload ~filename ~media_type ?description bytes =
   Ok { upload_filename; upload_media_type; upload_description; upload_bytes = bytes }
 
 let upload_filename upload = upload.upload_filename
+let upload_media_type upload = upload.upload_media_type
+let upload_byte_size upload = String.length upload.upload_bytes
 
 type boundary = Boundary of string
 
@@ -1157,17 +1159,18 @@ let voice_message_payload_json ~reply_to_message_id clip =
             , allowed_mentions_json ~is_reply:(Option.is_some reply_to_message_id) [] )
           ]))
 
+let voice_clip_upload clip =
+  { upload_filename = voice_message_filename
+  ; upload_media_type = voice_message_media_type
+  ; upload_description = None
+  ; upload_bytes = clip.voice_ogg
+  }
+
 let build_voice_message_request ~token ~channel_id ~boundary
     ?reply_to_message_id ~clip () =
   let payload = voice_message_payload_json ~reply_to_message_id clip in
-  let file =
-    { upload_filename = voice_message_filename
-    ; upload_media_type = voice_message_media_type
-    ; upload_description = None
-    ; upload_bytes = clip.voice_ogg
-    }
-  in
-  multipart_message_request ~token ~channel_id ~boundary ~payload [ file ]
+  multipart_message_request ~token ~channel_id ~boundary ~payload
+    [ voice_clip_upload clip ]
 
 let send_voice_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token

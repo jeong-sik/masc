@@ -399,6 +399,8 @@ val upload :
     characters. [bytes] travel unchanged; an empty file is allowed. *)
 
 val upload_filename : upload -> string
+val upload_media_type : upload -> string
+val upload_byte_size : upload -> int
 
 val send_files :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -441,6 +443,10 @@ val voice_clip :
     {!voice_waveform_max_points} bytes, and [ogg] begins with the Ogg capture
     pattern ["OggS"]. Discord's clients send mono 48 kHz Opus at 32 kbps;
     the bytes are not decoded here. *)
+
+val voice_clip_upload : voice_clip -> upload
+(** The file a voice message sends: its Ogg stream under Discord's voice
+    message file name and media type. *)
 
 val send_voice_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

@@ -270,7 +270,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
        its value. Tests inject [fresh_nonce]. *)
     ?(fresh_nonce = Discord_rest_client.fresh_nonce)
-    ?(on_visible_reply = fun _ -> ()) ?(on_send_result = fun _ -> ()) () =
+    ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   let post_reply = post_message ~reply_to_message_id in
   let send_reply = send_message ~reply_to_message_id in
   (* Waiting out the edit interval needs a clock. Without one (and without an
@@ -497,7 +497,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               Result.bind head_result (fun () -> send_rest rest)
         in
-        let final_result, reply_text, visible =
+        let text_result, reply_text, visible =
           match Keeper_chat_reply_draft.final draft with
           | Some (Keeper_chat_blocks.Connector_text text) ->
               deliver (delivered_messages text), Some text, true
@@ -524,12 +524,19 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         in
         let final_result =
           if Option.is_some reply_to_message_id
-          then combine_delivery_results final_result !rich_delivery
-          else final_result
+          then combine_delivery_results text_result !rich_delivery
+          else text_result
         in
         on_send_result final_result;
-        if visible then on_visible_reply final_result
-        else if !sent_rich then on_visible_reply !rich_delivery;
+        (* Only text the channel received in full names the answer; a failed
+           or partial send reports its result without it. *)
+        let answer =
+          match text_result with
+          | Ok () -> Keeper_chat_reply_draft.answer_turn draft
+          | Error _ -> None
+        in
+        if visible then on_visible_reply ~answer final_result
+        else if !sent_rich then on_visible_reply ~answer:None !rich_delivery;
         (match reply_text with
          | Some text when Result.is_ok final_result ->
              List.iter send_rich_embed (rich_embeds_of_text text)
@@ -553,7 +560,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               send_reply ~content
         in
         on_send_result result;
-        on_visible_reply result;
+        on_visible_reply ~answer:None result;
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
         rich_delivery := Ok ();

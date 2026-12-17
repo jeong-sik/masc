@@ -119,7 +119,7 @@ val adapter_loop :
   events:Keeper_chat_events.t ->
   ?base_path:string ->
   ?base_url:string ->
-  ?on_visible_reply:((unit, error) result -> unit) ->
+  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -170,7 +170,10 @@ val adapter_loop :
 
     [on_visible_reply] observes the transport result of an answer, status,
     rich message or terminal error notice. Intermediate diagnostics, discarded
-    drafts and silent turns have no such result.
+    drafts and silent turns have no such result. [answer] is the turn whose
+    answer text the channel received in full
+    ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
+    status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Interim protocol diagnostics do not
     settle the callback, so an earlier diagnostic cannot hide a later final
@@ -290,7 +293,7 @@ module For_testing : sig
        bytes:string ->
        (string, error) result) ->
     ?base_url:string ->
-    ?on_visible_reply:((unit, error) result -> unit) ->
+    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

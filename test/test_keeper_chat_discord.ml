@@ -247,7 +247,7 @@ let test_terminal_callback_once_for_fallback_post () =
   let final_posts = ref [] in
   let visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-fallback"; thread_id = "thread-fallback" }
       ; Masc.Keeper_chat_events.Text_delta {text="hello"; response=Server_text}
@@ -436,7 +436,7 @@ let test_adapter_empty_terminal_settles_ok () =
   let sends = ref 0 in
   let visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_finished { run_id = "run-empty" } ]
       ~post_message:(fun ~nonce:_ ~content:_ ->
         incr sends;
@@ -480,7 +480,7 @@ let test_terminal_callback_reports_final_patch_failure () =
   let patch_calls = ref 0 in
   let visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-patch"; thread_id = "thread-patch" }
       ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Server_text}
@@ -542,7 +542,7 @@ let test_overflow_stops_at failed () =
   in
   let outcomes =
     run_adapter ~reply_to_message_id:"901"
-      ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+      ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       ~note_target:(fun target -> targets := target :: !targets)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "overflow"; thread_id = "thread" }
@@ -595,7 +595,7 @@ let test_private_errors_never_reach_channel () =
   in
   let sends = ref [] and visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error protocol_error
       ; Masc.Keeper_chat_events.Event_error { message = diagnostic }
       ]
@@ -1300,6 +1300,62 @@ let test_draft_attempt_restart_keeps_the_settled_answer () =
   check string "the settled answer stays" "text: The answer."
     (draft_final restarted)
 
+(* The timeline reads a reply's text from the answer row of this turn, so
+   only a delivery of that answer may name it. *)
+let test_draft_answer_turn_names_only_an_answer () =
+  let turn = Ids.Turn_ref.make ~trace_id:"draft-answer" ~absolute_turn:2 in
+  let settled turn_outcome =
+    Draft.settle Draft.empty
+      { Masc.Keeper_chat_events.reply = "The answer."
+      ; turn_outcome
+      ; turn_ref = turn
+      ; terminal_stream_scope = None
+      }
+  in
+  let turn_of draft = Option.map Ids.Turn_ref.to_string (Draft.answer_turn draft) in
+  check (option string) "an answer names its turn"
+    (Some (Ids.Turn_ref.to_string turn))
+    (turn_of (settled Masc.Keeper_turn_outcome.Visible_reply));
+  check (option string) "a checkpoint status names none" None
+    (turn_of (settled Masc.Keeper_turn_outcome.Continuation_checkpoint));
+  check (option string) "text the server wrote unsettled names none" None
+    (turn_of
+       (Draft.append_text Draft.empty
+          ~response:Masc.Keeper_chat_events.Server_text "Reconciliation needed."))
+
+let test_visible_reply_names_the_answer_turn_only () =
+  let answers ?(sends = true) events =
+    let seen = ref [] in
+    let sent () = if sends then Ok () else Error (Discord_rest_client.Network "refused") in
+    ignore
+      (run_adapter
+         ~on_visible_reply:(fun ~answer _ ->
+           seen := Option.map Ids.Turn_ref.to_string answer :: !seen)
+         ~delete_message:(fun ~message_id:_ -> Ok ())
+         events
+         ~post_message:(fun ~nonce:_ ~content:_ ->
+           Result.map (fun () -> "message") (sent ()))
+         ~edit_message:(fun ~message_id:_ ~content:_ -> sent ())
+         ~send_message:(fun ~content:_ -> sent ())
+        : (unit, Discord_rest_client.error) result list);
+    List.rev !seen
+  in
+  let start = Masc.Keeper_chat_events.Run_started { run_id = "run"; thread_id = "thread" } in
+  let finish = Masc.Keeper_chat_events.Run_finished { run_id = "run" } in
+  let turn = Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:"discord-reply" ~absolute_turn:1) in
+  check (list (option string)) "the answer names its turn" [ Some turn ]
+    (answers [ start; reply_details "The answer."; finish ]);
+  check (list (option string)) "an answer the channel refused names none" [ None ]
+    (answers ~sends:false [ start; reply_details "The answer."; finish ]);
+  check (list (option string)) "a status names none" [ None ]
+    (answers
+       [ start
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval "held"
+       ; finish
+       ]);
+  check (list (option string)) "an error notice names none" [ None ]
+    (answers [ start; Masc.Keeper_chat_events.Event_error { message = "provider failed" } ])
+
 let () =
   run "keeper_chat_discord"
     [ ( "streaming-redaction"
@@ -1404,6 +1460,10 @@ let () =
             test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it
         ; test_case "an attempt restart keeps the settled answer" `Quick
             test_draft_attempt_restart_keeps_the_settled_answer
+        ; test_case "the answer turn names only an answer" `Quick
+            test_draft_answer_turn_names_only_an_answer
+        ; test_case "a visible reply names only the answer turn" `Quick
+            test_visible_reply_names_the_answer_turn_only
         ] )
     ; ( "rich-blocks"
       , [ test_case "audio URL uses base URL" `Quick

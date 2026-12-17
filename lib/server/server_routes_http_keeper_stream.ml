@@ -3320,9 +3320,20 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 External_activity_capture.chat ~base_path ~keeper:keeper_name
                   ?room:(External_activity_capture.room operation_payload.source.surface)
                   ~key:(External_activity_capture.reply_key ~operation_id ~first_seq) channel in
-              fun result ->
-                observe (External_activity.Reply
-                  (match result with Ok () -> Confirmed | Error _ -> Unconfirmed))
+              fun ~answer result ->
+                (* The operation writes its answer to the conversation once,
+                   under this id and the answer's turn; the timeline reads the
+                   text from there. A status sent while the operation waits is
+                   not that answer, so it points at nothing. *)
+                let source =
+                  Option.map (fun turn ->
+                    External_activity.Operation_reply
+                      { operation_id; turn_ref = Ids.Turn_ref.to_string turn })
+                    answer
+                in
+                observe ?source
+                  (External_activity.Reply
+                    (match result with Ok () -> Confirmed | Error _ -> Unconfirmed))
             in
             let settle_delivery result =
               (* See terminal delivery race: the first resolver is authoritative. *)
@@ -3459,7 +3470,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 and Slack ones, which is why iMessage has no
                 [Keeper_chat_*] adapter module beside theirs. *)
              | Keeper_continuation_channel.Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;_} ->
-               let observe = observe_reply Telegram in
+               let observe = observe_reply Telegram ~answer:None in
                fork_adapter (fun () ->
                  let load_blocks turn_ref =
                    let select (row:Keeper_chat_store.chat_message) =
@@ -3484,7 +3495,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                    observe sent;
                    sent)))
              | Keeper_continuation_channel.Imessage { chat_guid; _ } ->
-               let observe = observe_reply Imessage in
+               let observe = observe_reply Imessage ~answer:None in
                (match Channel_gate_imessage_state.reply_target ~chat_guid with
                 | Error detail ->
                   settle_delivery (Error detail);

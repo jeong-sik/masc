@@ -149,7 +149,7 @@ let test_assistant_row_carries_its_clip () =
   in
   K.append_assistant_message_result ~base_dir ~keeper_name ~content:"spoken"
     ~surface:(Surface_ref.Dashboard { session_id = None }) ~audio ()
-  |> ok;
+  |> ok |> ignore;
   check_heard heard 1 "an assistant row is heard";
   let token =
     match List.assoc_opt "audio" (List.hd !heard) with

@@ -425,7 +425,8 @@ val append_tool_calls_result :
 (** [append_assistant_message_result] is {!append_assistant_message} that
     returns [Error msg] on a write failure instead of swallowing it (the failure
     is still counted + warn-logged). For callers whose own contract requires
-    surfacing a chat-append failure — e.g. {!Fusion_sink.emit}. *)
+    surfacing a chat-append failure — e.g. {!Fusion_sink.emit}. [Ok] carries the
+    new row's id, the [id] a later read returns for it. *)
 val append_assistant_message_result :
   base_dir:string ->
   keeper_name:string ->
@@ -438,7 +439,7 @@ val append_assistant_message_result :
   ?turn_ref:Ids.Turn_ref.t ->
   ?stream_lifecycle:stream_lifecycle_event list ->
   unit ->
-  (unit, string) result
+  (string, string) result
 
 (** Idempotent terminal assistant append. The per-Keeper lookup and append are
     serialized, so callback re-entry and restart recovery converge on one row

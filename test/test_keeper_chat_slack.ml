@@ -266,7 +266,7 @@ let test_adapter_terminal_success_once () =
   let sends = ref [] in
   let visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-1"; thread_id = "thread-1" }
       ; Masc.Keeper_chat_events.Text_delta {text="done"; response=Server_text}
@@ -379,7 +379,7 @@ let test_private_errors_never_reach_channel () =
   in
   let sends = ref [] and visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error protocol_error
       ; Masc.Keeper_chat_events.Event_error { message = diagnostic }
       ]
@@ -486,7 +486,7 @@ let test_adapter_empty_terminal_settles_ok () =
   let sends = ref 0 in
   let visible = ref [] in
   let outcomes =
-    run_adapter ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+    run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Run_finished { run_id = "run-empty" } ]
       ~send_plain:(fun ~content:_ ->
         incr sends;

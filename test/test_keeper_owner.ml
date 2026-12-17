@@ -6419,7 +6419,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          Keeper_chat_store.append_assistant_message_result ~base_dir:base_path
            ~keeper_name:meta.name
            ~turn_ref:(Ids.Turn_ref.make ~trace_id:"owned-delegate" ~absolute_turn:8)
-           ~content:"OTHER-TURN-REPLY" () |> Result.get_ok;
+           ~content:"OTHER-TURN-REPLY" () |> Result.get_ok |> ignore;
          let other_key = Keeper_chat_delivery_identity.Operation
            (Keeper_chat_delivery_identity.Request_id.of_string "different-owned-operation" |> Result.get_ok) in
          Keeper_chat_store.append_assistant_message_once ~base_dir:base_path

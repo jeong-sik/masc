@@ -93,6 +93,10 @@ let prepare ~base_path files =
     in
     Ok (Some (Channel_gate_discord_state.Voice clip))
 
+let sent_files = function
+  | Channel_gate_discord_state.Uploads (first, rest) -> first :: rest
+  | Channel_gate_discord_state.Voice clip -> [ Discord_rest_client.voice_clip_upload clip ]
+
 let attachment_store_error id error =
   Printf.sprintf "attachment %s: %s" id (Attachment_store.get_error_to_string error)
 

@@ -400,9 +400,13 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
           in
           (* Slack and Discord already recorded the original event at their
              attention boundary. These native routes enter at the gate. *)
+          (* The owner is read here, before the submit, not when it reports. *)
           let capture channel =
-            External_activity_capture.chat ~base_path:config.Workspace.base_path ~keeper:keeper_name
-              ~key:(Keeper_chat_operation.Operation_id.to_string operation_id) channel in
+            let observe =
+              External_activity_capture.chat ~base_path:config.Workspace.base_path
+                ~keeper:keeper_name
+                ~key:(Keeper_chat_operation.Operation_id.to_string operation_id) channel in
+            fun interaction -> observe interaction in
           let notify = match delivery.continuation_channel with
             | Telegram _ -> capture Telegram
             | Imessage _ -> capture Imessage

@@ -147,7 +147,7 @@ type principal =
 | 말한 사람 | 주인공 |
 |---|---|
 | 대시보드(`Owner`) | 턴 길이 확인한 masc 사람이면 `Person`. 계정 없는 설치면 `Operator`. 그 밖은 `Nobody` |
-| Slack 사람(`External`), 계정을 쓰는 설치 | 게이트웨이가 `Linked_and_allowed p` 로 판정한 `Person p` |
+| Slack 사람(`External`), 계정을 쓰는 설치 | 턴을 열 때 게이트와 같은 판정(`Slack_sender_access.decide`)을 다시 해서 `Linked_and_allowed p` 면 `Person p`. 메시지가 기다리는 사이 연결이 풀렸으면 `Nobody` |
 | Slack 사람, 계정 없는 설치. Discord 사람. user id 가 없는 화자 | `Nobody`. 아무도 확인하지 않았다 |
 | 에이전트 세션 | `Nobody` |
 | Keeper | 보낸 쪽이 실어 보낸 주인공(§3.5) |
@@ -157,11 +157,15 @@ type principal =
 
 - 주인공은 턴을 열 때 한 번 정한다(`Keeper_turn_principal`).
   - 말한 사람과 턴을 도는 Keeper 의 주인으로 `Outside_text_laws.speaker` 를 만든다. 증명한 `principal_of` 가 주인공을 낸다.
-  - 주인공은 턴 문맥(`Keeper_tool_call_log_context.turn_context`)에 실려 도구 호출마다 따라간다. 턴 밖의 호출은 `Nobody` 다.
-- 개인 Keeper 의 턴은 주인만 연다. 그래서 대시보드, Slack, 자율 깨어남, 재개의 주인공이 모두 주인이다.
+  - 주인공은 턴이 만드는 도구 묶음에 실린다. 그래서 그 턴의 도구 호출은 모두 같은 값을 읽는다. 재시작 뒤 이어서 도는 호출도 같다.
+  - 턴 밖의 호출은 `Nobody` 다.
+- 개인 Keeper 의 턴은 주인만 연다. 그래서 대시보드, Slack, 자율 깨어남의 주인공이 모두 주인이다.
+- 재개는 원래 말한 사람으로 주인공을 다시 판정한다.
+  - 공식 클라이언트 재개는 같은 operation 의 원래 말한 사람을 넘겨받는다(`Resumed`).
+  - Gate 결정 뒤 이어가기는 원래 말한 사람을 그대로 싣고 온다.
 - 실을 칸이 아직 없는 경우는 `Nobody` 로 둔다. 모르는 주인공을 사람으로 채우지 않는다.
   - Keeper 가 보낸 메시지: 보낸 쪽이 주인공을 싣는 일은 3층이다.
-  - 운영 Keeper 의 재개와 예약 회차: 턴 기록과 예약 줄에 주인공을 적는 일은 3층이다.
+  - 운영 Keeper 의 예약 회차: 예약 줄에 주인공을 적는 일은 3층이다.
   - 계정을 쓰는 설치에서 운영 Keeper 가 받은 대시보드 메시지: 턴 길이 보낸 사람을 싣는 일은 1층의 다음 조각이다.
 
 판정할 때 zone 을 한 번 읽고, 그 한 장면에서 세션 기록의 신원마다 처지를 정한다.

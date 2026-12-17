@@ -27,6 +27,7 @@ type context =
        so async tools (masc_fusion) can route their completion wake back to
        the originating channel. [None] on non-connector turns and on callers
        without turn context (AGENT_CORE handler defaults, tests). *)
+  ; principal : Outside_text_writer.principal option
   ; gate_context : (unit -> Keeper_gate.causal_context) option
     (* Exact outer-turn evidence for contextual Gate judgment. Runtime handlers
        pass it through without inspecting the snapshot. *)
@@ -420,7 +421,10 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
-         ~principal:(Keeper_tool_call_log_context.principal_of ctx.source_context)
+         ~principal:
+           (match ctx.principal with
+            | Some principal -> principal
+            | None -> Outside_text_laws.Nobody)
          ~args)
   | Tool_surface_post ->
     Some

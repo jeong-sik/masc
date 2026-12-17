@@ -205,6 +205,9 @@ val run_turn
   -> woken_by:Keeper_event_queue.stimulus list
   -> ?wake_reason:Keeper_registry.wake_reason
   -> ?person_caller:Keeper_chat_operation_payload.person_caller
+  -> ?resumes:Keeper_input_speaker.t
+     (** The speaker of the turn an official-client resume continues. The
+         resume works for that turn's principal ({!Keeper_turn_principal}). *)
   -> turn_kind:Turn_record.turn_kind
   -> approval_admission:Keeper_approval_origin.admission
      (** Host-owned direct operation or exact admitted-source context. It is

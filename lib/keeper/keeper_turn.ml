@@ -939,6 +939,9 @@ let run_keeper_invocation_turn_admitted_inner
                                         Keeper_input_speaker.Host_prompt
                                           Keeper_input_speaker.Official_client_resume
                                       | None -> input_speaker)
+		                                ?resumes:(match official_checkpoint_resume with
+                                      | Some _ -> Some input_speaker
+                                      | None -> None)
 		                                ~woken_by:[]
 		                                ?person_caller
 		                                ~turn_kind:Turn_record.Direct

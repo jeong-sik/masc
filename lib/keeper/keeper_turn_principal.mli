@@ -7,7 +7,7 @@
     gives the principal. Text the principal wrote has no standing; every
     other writer has one ({!Outside_text_writer}). *)
 
-type principal = Authz_types.User_id.t Outside_text_laws.principal
+type principal = Outside_text_writer.principal
 
 val slack_route_decision :
   keeper_name:string ->
@@ -40,10 +40,16 @@ val of_turn :
   keeper_name:string ->
   walk_owner:Keeper_turn_driver.walk_owner ->
   input_speaker:Keeper_input_speaker.t ->
+  resumes:Keeper_input_speaker.t option ->
   continuation_channel:Keeper_continuation_channel.t option ->
   principal
 (** {!speaker} with the zone read for what it asks: the installation runs
     without accounts when the access environment is the test operator's or
     the zone's mode is [Off] or [Not_bootstrapped]; a channel's person is the
     one a Slack route's sender judgment admits as [Linked_and_allowed]. A
-    zone that cannot be read gives neither. *)
+    zone that cannot be read gives neither.
+
+    [resumes] is the speaker of the turn an official-client resume continues
+    in the same operation. The resume works for that turn's principal,
+    judged again now ([Resumed]). Without it a resume works for the owner of
+    a person's Keeper and for nobody on any other Keeper. *)

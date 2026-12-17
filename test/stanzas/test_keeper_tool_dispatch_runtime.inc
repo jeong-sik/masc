@@ -15,6 +15,8 @@
   masc.keeper_runtime
   masc.gate
   fs_compat_test_support
+  ; Surface reads outside a turn work for the proved laws' Nobody.
+  masc.outside_text_laws
   masc.skill_config
   masc.skill_snapshot))
 

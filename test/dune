@@ -1233,6 +1233,9 @@
  ;; test_artifacts_endpoint reads generated media at the media path the
  ;; server registers its route under.
  masc.media_ref_scan
+ ;; test_fact_retention_reachability reads a thread as a call outside a turn,
+ ;; whose principal is the proved laws' Nobody.
+ masc.outside_text_laws
  masc.agent_core))
 
 

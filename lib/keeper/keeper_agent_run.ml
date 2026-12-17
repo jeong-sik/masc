@@ -633,6 +633,7 @@ let run_turn
       ~(woken_by : Keeper_event_queue.stimulus list)
       ?wake_reason
       ?person_caller
+      ?resumes
       ~(turn_kind : Turn_record.turn_kind)
       ~(approval_admission : Keeper_approval_origin.admission)
       ~(skill_snapshot : Skill_catalog_snapshot.t)
@@ -727,7 +728,7 @@ let run_turn
   | Ok walk_owner ->
   let principal =
     Keeper_turn_principal.of_turn ~keeper_name:meta.name ~walk_owner ~input_speaker
-      ~continuation_channel
+      ~resumes ~continuation_channel
   in
   let native_binding, native_resume = match native_continuation with
     | None -> None, None

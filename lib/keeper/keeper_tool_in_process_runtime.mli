@@ -185,7 +185,7 @@ val handle_wiki_read_with_outcome
 val handle_surface_read_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
-  -> principal:Authz_types.User_id.t Outside_text_laws.principal
+  -> principal:Outside_text_writer.principal
   -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
 (** [principal] is whom the turn works for: a Slack thread read marks each

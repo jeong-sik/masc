@@ -181,7 +181,6 @@ val set_turn_context :
   ?network_mode:Keeper_types_profile_sandbox.network_mode ->
   ?runtime_profile:string ->
   ?answer_source_ids:string list ->
-  ?principal:Authz_types.User_id.t Outside_text_laws.principal ->
   unit ->
   unit
 (** [set_turn_context ~cell ...] stores the current effective turn policy

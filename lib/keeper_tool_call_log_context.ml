@@ -23,7 +23,6 @@ type turn_context =
   ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option
   ; answer_source_ids : string list
-  ; principal : Authz_types.User_id.t Outside_text_laws.principal option
   }
 
 let empty_turn_context =
@@ -44,7 +43,6 @@ let empty_turn_context =
   ; network_mode = None
   ; runtime_profile = None
   ; answer_source_ids = []
-  ; principal = None
   }
 ;;
 
@@ -71,7 +69,6 @@ let set_turn_context
       ?network_mode
       ?runtime_profile
       ?(answer_source_ids = [])
-      ?principal
       ()
   =
   cell
@@ -92,14 +89,7 @@ let set_turn_context
      ; network_mode
      ; runtime_profile
      ; answer_source_ids
-     ; principal
      }
-;;
-
-let principal_of (context : turn_context option) =
-  match Option.bind context (fun context -> context.principal) with
-  | Some principal -> principal
-  | None -> Outside_text_laws.Nobody
 ;;
 
 let get_turn_context_record ~(cell : cell) () = !cell

@@ -639,7 +639,7 @@ let the_speaker_decides_the_principal () =
   check string "an Operator Keeper's resume" "nobody" (principal fleet resume)
 ;;
 
-let turn_principal ~route ~input_speaker keeper =
+let turn_principal ?resumes ~route ~input_speaker keeper =
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
       ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None
@@ -648,8 +648,16 @@ let turn_principal ~route ~input_speaker keeper =
   | Error (_ : Agent_core.Error.t) -> "refused"
   | Ok walk_owner ->
     principal_label
-      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~input_speaker
+      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~input_speaker ~resumes
          ~continuation_channel:(Some route))
+;;
+
+(* An Operator Keeper's turn whose speaker has no Slack route to judge. *)
+let fleet_principal ~input_speaker =
+  principal_label
+    (Keeper_turn_principal.of_turn ~keeper_name:operator_keeper
+       ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
+       ~input_speaker ~resumes:None ~continuation_channel:None)
 ;;
 
 (* A Slack turn of an Operator Keeper works for the person the link names
@@ -667,6 +675,35 @@ let a_slack_turn_works_for_the_linked_person () =
     check string "a stranger" "nobody" (slack_turn "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
       (slack_turn "U0MEMBER1" person_keeper))
+;;
+
+(* The console works for the operator only while the installation runs
+   without accounts. A person's channel message without a Slack route has no
+   judgment to name them. *)
+let the_console_works_for_the_operator_only_without_accounts () =
+  with_installation (fun t ->
+    let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
+    check string "accounts on" "nobody" (fleet_principal ~input_speaker:dashboard);
+    check string "a channel person without a Slack route" "nobody"
+      (fleet_principal ~input_speaker:(slack_speaker "U0ADMIN1"));
+    turn_accounts_off t;
+    check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard))
+;;
+
+(* An official-client resume works for the principal of the turn it
+   continues, judged again; without that turn's speaker it works for nobody. *)
+let a_resume_works_for_the_turn_it_continues () =
+  with_installation (fun t ->
+    let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
+    let admin_route = dm_route "U0ADMIN1" in
+    check string "the Admin's Slack turn" (person t.admin_user_id)
+      (turn_principal ~resumes:(slack_speaker "U0ADMIN1") ~route:admin_route
+         ~input_speaker:resume operator_keeper);
+    check string "a stranger's Slack turn" "nobody"
+      (turn_principal ~resumes:(slack_speaker "U0STRANGER") ~route:(dm_route "U0STRANGER")
+         ~input_speaker:resume operator_keeper);
+    check string "no turn to continue" "nobody"
+      (turn_principal ~route:admin_route ~input_speaker:resume operator_keeper))
 ;;
 
 let () =
@@ -704,6 +741,8 @@ let () =
     ; ( "principal"
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
         ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
+        ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
+        ; test_case "a resume" `Quick a_resume_works_for_the_turn_it_continues
         ] )
     ]
 ;;

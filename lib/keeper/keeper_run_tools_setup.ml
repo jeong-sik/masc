@@ -506,6 +506,7 @@ let prepare_agent_setup
       ~ctx_snapshot
       ~capability_surface
       ?continuation_channel
+      ~principal
       ~gate_context
       ?hitl_resolutions
       ?on_gate_deferred
@@ -879,7 +880,6 @@ let prepare_agent_setup
     ; profile_defaults
     ; turn_ctx_cell
     ; answer_source_ids
-    ; principal
     ; receipt_agent_core_turn_count_ref
     ; receipt_model_used_ref
     ; receipt_stop_reason_ref

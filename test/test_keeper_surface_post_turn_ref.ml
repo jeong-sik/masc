@@ -24,7 +24,7 @@ let scenario () =
           keeper_name = meta.name };
         ctx_work = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"fixture";
         turn_sandbox_factory = None; sw = None; clock = None; proc_mgr = None; net = None;
-        mcp_session_id = None; continuation_channel = None; gate_context = None;
+        mcp_session_id = None; continuation_channel = None; principal = None; gate_context = None;
         turn_ref = Some frozen; gate_grant = None; tool_use_id = None; trace_id = None;
         source_context = None; execution_scope = None; result_projection = None;
         capability_surface = Masc_test_deps.keeper_capability_surface () }

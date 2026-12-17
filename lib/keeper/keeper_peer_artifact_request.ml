@@ -12,6 +12,7 @@ type t =
       ; digest : Keeper_peer_artifact_ref.t option
       }
   | Export of { path : string }
+  | Attach of { path : string; name : string }
   | Materialize of { path : string; artifact : Keeper_peer_artifact_ref.t }
 
 let relative_path path =
@@ -87,6 +88,11 @@ let decode fields =
   | Some (`String "export") ->
       let* () = only ["path"] in
       let* path = path () in Ok (Export {path})
+  | Some (`String "attach") ->
+      let* () = only ["path"; "name"] in
+      let* path = path () in
+      let* name = name path in
+      Ok (Attach {path; name})
   | Some (`String "materialize") ->
       let* () = only ["path"; "artifact"] in
       let* path = path () in

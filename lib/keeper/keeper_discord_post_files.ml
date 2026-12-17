@@ -106,10 +106,25 @@ let attachment_not_held id =
      keeper's ephemeral file)"
     id
 
+(* A Keeper's unposted attachments share one temporary budget, and the store
+   drops the oldest when a newer file overfills it, leaving a marker. Naming
+   that tells the Keeper to make the file again rather than look for an
+   ownership problem. *)
+let attachment_evicted id =
+  Printf.sprintf
+    "attachment %s was dropped from temporary attachments because newer \
+     files filled the %d-byte budget; make or attach it again right before \
+     posting"
+    id Attachment_store.default_ephemeral_max_bytes
+
 let attachment_readable store ~keeper id =
   match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
   | Error error -> Error (attachment_store_error id error)
-  | Ok false -> Error (attachment_not_held id)
+  | Ok false ->
+    (match Attachment_store.parse_id_or_sha256 id with
+     | Ok sha256 when Attachment_store.evicted_marker_exists store ~sha256 ->
+       Error (attachment_evicted id)
+     | Ok _ | Error _ -> Error (attachment_not_held id))
   | Ok true -> Ok ()
 
 let attachment_promoted store id =

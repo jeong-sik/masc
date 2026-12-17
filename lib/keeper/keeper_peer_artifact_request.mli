@@ -9,6 +9,9 @@ type t =
       ; digest : Keeper_peer_artifact_ref.t option
       }
   | Export of { path : string }
+  | Attach of { path : string; name : string }
+      (** Store a sandbox file as one of this Keeper's attachments, so a post
+          can carry it by attachment id. *)
   | Materialize of {
       path : string;
       artifact : Keeper_peer_artifact_ref.t;

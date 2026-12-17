@@ -8,6 +8,7 @@ import { ok } from '../../lib/result'
 import { connectorCalls, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import type { KeeperToolCallsData, KeeperToolResultResponse } from './types'
 import { readConnectorCalls, timelinePageReader } from './connector-timeline-read'
+import { readPersonalCalls } from './connector-personal'
 
 const sources: TimelineSource[] = ['art', 'audio', 'design', 'voice', 'studio', 'print'].map(name => ({
   name, ownership: { kind: 'operator' },
@@ -40,6 +41,15 @@ describe('Progressive connector reads', () => {
     slow.resolve()
     await loader
     expect(done.at(-1)).toBe('art')
+  })
+
+  it('warns only when rows are missing, not when a Keeper has been idle', async () => {
+    const health: Record<string, string> = { art: 'stale', audio: 'coverage_gap', design: 'ok' }
+    const warnings: Record<string, string | undefined> = {}
+    await readConnectorCalls(sources.slice(0, 3), 50, new AbortController().signal,
+      page => { warnings[page.name] = page.warning },
+      async keeper => ok({ ...calls(keeper), health: health[keeper] ?? 'ok' }))
+    expect(warnings).toEqual({ art: undefined, audio: '기록 공백', design: undefined })
   })
 
   it('moves a newly selected Keeper to the next free slot and still reads the roster once', async () => {
@@ -220,6 +230,25 @@ describe('Progressive connector reads', () => {
     slow.resolve()
     expect((await Promise.all(requests)).every(r => !r.ok)).toBe(true)
     expect(started).toHaveLength(active)
+  })
+})
+
+describe('Personal connector reads', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+  it.each([
+    ['stale', undefined],
+    ['coverage_gap', '기록 공백'],
+  ])('reads %s health as warning %s', async (health, warning) => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    vi.stubGlobal('fetch', async () => Response.json({
+      schema: 'masc.personal_tool_activity.v1', keeper: 'art', health, scanned: 0, entries: [],
+    }))
+    const art: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [] }
+    const page = await readPersonalCalls(art, 50, new AbortController().signal)
+    expect(page.warning).toBe(warning)
   })
 })
 

@@ -35,6 +35,15 @@
 - A GraphQL client that reads a refused `savePatch` must handle
   `PatchWalkLawFailure`: walk-law refusals no longer come back as
   `PatchValidationFailure` (#60484).
+- Restart a TUI that was started before the update. A TUI built before #60443
+  skips a notice name it does not know as an undecodable frame: the Keeper row
+  notice renamed here, and for a TUI built before #60468 the split Gate notices
+  as well. Its Keeper rows and Gate lists then do not update on those changes
+  (#60510).
+- A GraphQL client that reads `verificationRocq` must read the prover version
+  from `prover`; `coqc` is gone. A receipt published before the upgrade
+  (`masc.rocq.verification.v1`) shows as an invalid report until a new one is
+  published (#60506).
 
 ### Added
 
@@ -133,6 +142,21 @@
 - Radio: `decide_timeout_seconds` in `station.toml` (default 0.2, more than 0
   and at most 0.2) is how long the station waits for one answer before it
   records the model as unanswered and starts it again (#60489).
+- An identity declaration can say `credential_source = "no_credential"` for an MCP server that takes no sign-in. masc sends that server no `Authorization` header and attaches it without a browser login by listing its tools once. Its `mcp_url` is any `https://` address, or `http://` only when the host is exactly `127.0.0.1`, `localhost` or `[::1]` (#60508).
+- The new `figmadesktop` declaration attaches the Figma desktop app's local MCP server at `http://127.0.0.1:3845/mcp`. It answers while the app is open with that server turned on in Dev Mode, on the machine where masc runs (#60508).
+- Radio: `python3 addons/radio/clock_report.py <state>/clock-shadow.jsonl`
+  checks each difference between the clock and its model against the rows
+  of RFC #60381 §6.1. It lists every difference no row explains, every
+  refused state, state error and unreadable line, and exits 0 only when
+  there are none, the model answered, and the log covers 72 hours (#60511).
+- An identity declaration can say `credential_source = "operator_bearer"` for an MCP server that takes an API key. The operator files the key in the Keeper's secrets under the declared `access_token_env` from the Keeper config tab, and masc sends it as `Authorization: Bearer` over `https://` only. Attaching lists the tools without a browser login and, when nothing is filed, names the env to file it under. masc never renews, revokes or deletes that key: a 401 asks for a new one, and detaching removes the Keeper's tools but leaves the operator's secret in place (#60516).
+- Patchbay: the stages view plugs cables on walk cards and on a Keeper's
+  guest jacks. A walk card offers `in.run` and `out.answered`, `out.blocked`
+  and `out.failed`; a Keeper card offers `out.guest_message` and
+  `in.guest_reply` when the patch declares a walk of that Keeper. The module
+  drawer lists the patch's walks that have no card yet, except a walk that
+  only reviews. The walk laws are still checked when the patch is saved
+  (#60520).
 
 ### Changed
 
@@ -219,6 +243,28 @@
   `PatchValidationFailure`. The Patchbay screen says each law in Korean in the
   alert and under the walk it is about (#60484).
 - `keeper_surface_read` with `mode = "thread"` gives each Slack message its writer's workspace (`team_id`): the message's `user_team`, else `team`, else what `users.info` names, asked once per writer. A bot's message and a writer whose workspace stays unknown carry none. The turn path and the thread read now share one workspace rule. (#60488)
+- When a `dashboard_observation` notice names a topic this build does not
+  know, the TUI reads what the current screen shows again instead of
+  skipping the frame, along with the four lists the rail's attention count is
+  built from, on every screen. It records one incident for each such name,
+  asking to restart the server and the TUI from one build (#60443).
+- The Rocq verification receipt and the GraphQL `verificationRocq` snapshot
+  call the prover version `prover` instead of `coqc`, since Rocq 9 has no
+  `coqc`. The receipt schema is now `masc.rocq.verification.v2`; a v1
+  receipt shows as an invalid report until a new one is published (#60506).
+- The server sends the Keeper row notice as `keeper_row`, and only when a
+  Keeper's phase, row or turn changes, or every row at once. A Keeper's
+  question, tool approval, queue or Gate change no longer sends it. Pulse reads
+  Keeper rows again only after this notice, so those changes no longer make
+  Pulse ask for every Keeper row (#60510).
+- Pulse no longer asks for each Keeper's candle balance, which it does not
+  show (#60510).
+- Radio: the clock shadow log also records what a start was, the station's
+  label for it, which deadline set the seconds left, and a question asked of
+  the panel ahead of airing. While such a question waits, the panel is not
+  waiting and the answer window is the deadline. A `[[gap]]` song the clock
+  cut at a beat for a line is still on air for the model (#60511).
+- `keeper_surface_read` with `mode = "thread"` marks each Slack message with its writer's standing to the turn's principal (`writer`: `principal`, `linked_person`, `guest`, `stranger`, `bot` or `unknown`). Each Keeper turn fixes its principal when it opens, through the proved `principal_of`, and every tool call of the turn carries it. (#60513)
 
 ### Removed
 
@@ -433,6 +479,7 @@
 
 ### Internal
 
+- The pinned Eio fork's `eio_linux` keeps the `uring < 2.14.0` bound that the released `eio_linux` 1.3 carries. Without it a fresh Linux build took `uring` 2.15 and failed in `sched.ml`; no release shipped that state (#60525).
 - `Authz_slack_link.link` takes `Slack_account.t`, made only from a Slack ID token or from the sender of a direct message that carried a live one-time link code. `Slack_account.Link_codes` keeps those codes in memory: a signed-in person takes one, it lives ten minutes, is used once, and is the only live code of its person. (#60439)
 - The Keeper fork store no longer carries the unused per-speaker previous
   exchange read, its admission gap check or the dialogue reader-equality

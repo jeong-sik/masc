@@ -178,7 +178,7 @@ let continuity after =
   (Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"gap-observer" ~kind:Sse.Observer after).Sse.continuity
 ;;
 
-(* The buffer keeps [MASC_SSE_REPLAY_BUFFER_SIZE] events (1000 at most), so
+(* The buffer keeps [Sse.max_buffer_size] (1000) events, so
    1001 of them push the first one out. A cursor before it has missed it; a
    cursor at it has not. *)
 let test_count_eviction_is_a_gap () =

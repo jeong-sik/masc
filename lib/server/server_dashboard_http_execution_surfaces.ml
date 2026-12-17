@@ -10,11 +10,8 @@ type cached_surface = Server_dashboard_http_cache.cached_surface
 let deep_surface_cache_ttl_s = Server_dashboard_http_core_cache.deep_surface_cache_ttl_s
 let shell_surface_cache_ttl_s = Server_dashboard_http_core_cache.shell_surface_cache_ttl_s
 
-(* Transport health probe timeout — env-overridable with sane bounds.
-   SSOT: env_config_snapshot.ml also registers the same env var. *)
-let transport_health_timeout_default_s = 8.0
-let transport_health_timeout_min_s = 3.0
-let transport_health_timeout_max_s = 30.0
+let transport_health_timeout_s = 8.0
+let execution_refresh_timeout_s = 48.0
 
 (* Routed through Env_config_runtime.Dashboard so operators can raise
    the ceiling on slow-disk deployments without a rebuild. The outer
@@ -1585,8 +1582,7 @@ module Execution_completions = Server_workspace_invalidation.Make (struct
 end)
 
 let start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock =
-  let timeout_s = float_of_env_default "MASC_DASHBOARD_EXECUTION_REFRESH_TIMEOUT_S"
-      ~default:48.0 ~min_v:30.0 ~max_v:300.0 in
+  let timeout_s = execution_refresh_timeout_s in
   Server_observation_refresh.install_scoped ~state ~sw
     ~install:(fun ~scope ~sw ~is_current ->
       let owner = execution_owner_for_scope ~state scope in
@@ -1807,13 +1803,7 @@ end
 ;;
 
 let start_transport_health_refresh_loop ~state ~sw ~clock =
-  let timeout_s =
-    float_of_env_default
-      "MASC_DASHBOARD_TRANSPORT_HEALTH_TIMEOUT_S"
-      ~default:transport_health_timeout_default_s
-      ~min_v:transport_health_timeout_min_s
-      ~max_v:transport_health_timeout_max_s
-  in
+  let timeout_s = transport_health_timeout_s in
   let compute () =
     Server_dashboard_http_cache.mark_cached_surface_attempt transport_health_cache;
     Transport_metrics.transport_health_json ()

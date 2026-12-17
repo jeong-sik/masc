@@ -581,10 +581,6 @@ let keepers_json
 
 let persistent_agents_json = Operator_control_snapshot_persistent_agents.persistent_agents_json
 
-let _snapshot_recent_completed_limit () =
-  Dashboard_http_helpers.operator_snapshot_recent_completed_limit ()
-;;
-
 let workspace_observation = Operator_control_snapshot_workspace.workspace_observation
 
 (* snapshot_view variant + parser extracted to

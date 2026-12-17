@@ -15,10 +15,6 @@ val float_of_env_default :
   string -> default:float -> min_v:float -> max_v:float -> float
 (** Parse env var as float and clamp to [\[min_v, max_v\]]. *)
 
-(** {1 Dashboard-tunable limits} *)
-
-val operator_snapshot_recent_completed_limit : unit -> int
-
 (** {1 JSON field accessors (marker-tolerant)} *)
 
 val json_list_field : string -> Yojson.Safe.t -> Yojson.Safe.t list

@@ -1,5 +1,3 @@
-module Env = Server_dashboard_http_v2_envelope
-
 type validation_kind =
   | Invalid_param
   | Validation_failed
@@ -143,7 +141,7 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256 ~rende
        | Ok () -> None
        | Error msg -> Some ("index.md write failed: " ^ msg))
   in
-  let sha256 = Env.sha256_hex rendered in
+  let sha256 = Auth.sha256_hash rendered in
   let audit_action =
     match action with
     | Created -> "wiki_create"
@@ -161,8 +159,21 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256 ~rende
         ([ "slug", `String slug; "revision", `Int revision; "after_sha256", `String sha256 ]
          @ before_fields))
     ~outcome:Audit_log.Success ();
-  Env.announce_v2_dataset
-    ~dataset:"wiki" ~extra:[ "slug", `String slug; "revision", `Int revision ] ();
+  let () =
+    match Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
+      (`Assoc
+        [ "type", `String "tui_v2_dataset_changed"
+        ; "dataset", `String "wiki"
+        ; "slug", `String slug
+        ; "revision", `Int revision
+        ; "ts_unix", `Float (Time_compat.now ())
+        ])
+  with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Log.Server.warn "wiki dataset broadcast skipped: %s" (Printexc.to_string exn)
+  in
   let media_refs, missing_media_refs =
     Wiki_link.page_media_references body
     |> Workspace_media.check_references ~base_path
@@ -211,7 +222,7 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                  match Wiki_pages.read_file_safe path with
                  | Error msg -> Unavailable msg
                  | Ok current_raw ->
-                   let current_sha = Env.sha256_hex current_raw in
+                   let current_sha = Auth.sha256_hash current_raw in
                    (match Wiki_page.parse_frontmatter current_raw with
                     | Error err ->
                       Unavailable

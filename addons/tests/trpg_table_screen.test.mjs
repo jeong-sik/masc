@@ -1,18 +1,22 @@
 // The table's screen page, without a browser: how a die tumbles and lands,
-// which dice a line rolled, where the deck stands, and that the page counts
-// columns and names themes the way the package does.
+// which dice a line rolled, where the deck stands, that the page counts
+// columns the way the package does, and what it takes from themes.json.
 // Run: node --test addons/tests/trpg_table_screen.test.mjs
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
-  THEMES, arrived, cells, deck, face, live, pause, play, rebased, rolled, rolls, seek, step, tick, wideBy, withSpeed,
+  arrived, cells, coloured, cssOf, deck, face, inkOf, live, pause, play, rebased, rolled, rolls, seek, step, themeOf,
+  tick, wideBy, withSpeed,
 } from '../trpg-table/screen/play.mjs'
 
 const PACKAGE = fileURLToPath(new URL('../trpg-table/', import.meta.url))
 // The package imports the add-ons' shared modules (records.py) from the folder above it.
 const ADDONS = fileURLToPath(new URL('../', import.meta.url))
+/** The themes as the worker serves them. @type {import('../trpg-table/screen/play.mjs').Themes} */
+const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json', import.meta.url), 'utf-8'))
 
 /** What the package's own Python answers to [code]. `-B` keeps it from writing into the package. */
 function python(/** @type {string} */ code) {
@@ -22,8 +26,7 @@ function python(/** @type {string} */ code) {
 
 /** @returns {import('../trpg-table/screen/play.mjs').Die} */
 function die(/** @type {Partial<import('../trpg-table/screen/play.mjs').Die>} */ fields = {}) {
-  return { sides: 20, value: 15, modifier: 2, total: 17, dc: 13, success: true, round: 1, seat: 'trpg-brin',
-    ability: 'str', ...fields }
+  return { sides: 20, value: 15, round: 1, seat: 'trpg-brin', told: [], ...fields }
 }
 
 /** @returns {import('../trpg-table/screen/play.mjs').Frame} */
@@ -52,8 +55,8 @@ test('a die tumbles the same way at every replay, and two dice tumble differentl
 
 test('the dice a line rolled are the ones the frame before did not show', () => {
   const brin = die()
-  const kiri = die({ seat: 'trpg-kiri', value: 4, total: 5, success: false })
-  const later = die({ round: 2, value: 11, total: 13 })
+  const kiri = die({ seat: 'trpg-kiri', value: 4 })
+  const later = die({ round: 2, value: 11 })
   assert.deepEqual(rolled(null, frame(1, [brin])), [brin])
   assert.deepEqual(rolled(frame(1, [brin]), frame(2, [brin, kiri])), [kiri])
   // The same seat in the next round rolled again.
@@ -121,8 +124,8 @@ test('the page counts columns the way the package does', () => {
   const samples = ['HP ██████░░░░ 12/20', '── 파티 ──', '  trpg-brin  문을 찬다', '≈ 항해 · 🐉 dragon',
     '全角ＡＢＣ and ｶﾀｶﾅ', '']
   const counted = python(`import json, sys
-from screen import wide_letters, width
-print(json.dumps({"wide": wide_letters(), "widths": [width(t) for t in json.loads(sys.argv[1])]}))`
+from screen import layout, width
+print(json.dumps({"wide": layout()["wide"], "widths": [width(t) for t in json.loads(sys.argv[1])]}))`
     .replace('sys.argv[1]', JSON.stringify(JSON.stringify(samples))))
   const isWide = wideBy(counted.wide)
   const columns = samples.map((text) => {
@@ -133,6 +136,25 @@ print(json.dumps({"wide": wide_letters(), "widths": [width(t) for t in json.load
   assert.deepEqual(columns, counted.widths)
 })
 
-test('the page draws every theme the package names, and no other', () => {
-  assert.deepEqual(Object.keys(THEMES), python('import json\nfrom themes import THEMES\nprint(json.dumps(THEMES))'))
+test('every theme has a colour for each ink the package writes and for the page around the canvas', () => {
+  const inks = python('import json\nfrom themes import Ink\nprint(json.dumps([ink.value for ink in Ink]))')
+  assert.ok(inks.length > 0)
+  for (const name of Object.keys(THEMES.themes)) {
+    const theme = themeOf(THEMES, name)
+    for (const colour of [...inks.map((/** @type {string} */ ink) => inkOf(theme, ink)), ...Object.values(cssOf(theme))]) {
+      assert.match(colour, /^#[0-9a-f]{6}$/, name)
+    }
+  }
+})
+
+test('a theme or an ink the file does not hold is an error, and a line that names no ink is plain text', () => {
+  const theme = themeOf(THEMES, THEMES.default)
+  // The second is a name every object answers to, and no theme.
+  for (const unknown of ['garden', 'toString']) {
+    assert.throws(() => themeOf(THEMES, unknown), new RegExp(`no theme ${unknown}`))
+    assert.throws(() => inkOf(theme, unknown), new RegExp(`no ink ${unknown}`))
+  }
+  assert.deepEqual(coloured(theme, [{ text: 'down', ink: 'red' }, { text: 'plain', ink: null }]),
+    [{ text: 'down', colour: theme.inks.red }, { text: 'plain', colour: theme.inks.white }])
+  assert.throws(() => coloured(theme, [{ text: 'plain', ink: null }, { text: 'odd', ink: 'teal' }]), /no ink teal/)
 })

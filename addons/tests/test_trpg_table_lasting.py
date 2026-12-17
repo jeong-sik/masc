@@ -20,8 +20,11 @@ from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E4
 from records import LogError  # noqa: E402
 from rules import Ability, Abilities, Check, Effect, Member, character  # noqa: E402
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
+from themes import DEFAULT_THEME  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
@@ -41,7 +44,7 @@ def payload_of(request: dict) -> dict:
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 def chose(request_id: str, choice: str) -> dict[str, object]:
@@ -142,12 +145,12 @@ class Lasting(unittest.TestCase):
         self.assertEqual([len(json.loads(line)["events"]) for line in path.read_bytes().split(b"\n") if line],
                          [3, 2, 1])
 
-    def test_a_log_written_before_themes_reads_as_the_classic_look(self):
+    def test_a_log_written_before_themes_reads_as_the_default_theme(self):
         opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (character("brin", "브린", False, SCORES),), 1.0),
                   e.NarrationRequested("narrate-c-1-1-1", 1, 2.0)]
         table = fold(opened)
         assert table is not None
-        self.assertEqual(table.theme, "classic")
+        self.assertEqual(table.theme, DEFAULT_THEME)
         themed = fold((*opened, e.ThemeChosen("dungeon", 3.0)))
         assert themed is not None
         self.assertEqual(themed.theme, "dungeon")
@@ -226,6 +229,7 @@ class Codec(unittest.TestCase):
                 e.NarrationRefused("narrate-c-1-1-1", 1, "why", 4.0),
                 e.DecisionAsked("decision-narrate-c-1-1-1", "narrate-c-1-1-1", 5.0),
                 e.DecisionAnswered("decision-narrate-c-1-1-1", True, {"name": "operator"}, 6.0),
+                e.DecisionWritten("decision-narrate-c-1-1-1", "더 짧게 써 주세요", {"name": "operator"}, 6.5),
                 e.Declared(1, "brin", "문을 찬다", Ability.DEX, roll, 7.0),
                 e.Declared(1, "me", SKIPPED, None, None, 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
@@ -239,6 +243,8 @@ class Codec(unittest.TestCase):
         for fact in self.facts():
             with self.subTest(kind=type(fact).__name__):
                 self.assertEqual(e.event_of_json(e.event_to_json(fact)), fact)
+        # A kind the log learns is read back here too.
+        self.assertEqual({e.event_to_json(fact)["kind"] for fact in self.facts()}, {kind.value for kind in e.Kind})
 
     def test_a_line_holds_a_whole_write_and_refuses_anything_else(self):
         step = (self.facts()[2], self.facts()[7])

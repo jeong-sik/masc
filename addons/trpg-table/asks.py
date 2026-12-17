@@ -1,5 +1,10 @@
 """What the table asks the operator: the seat's declaration each round, and
-the decision when a narration could not be used."""
+the decision when a narration could not be used.
+
+The host keeps an ask by its id and takes the same id again only with the same
+body. An ask that is open while its wording changes here is answered
+`request_id_reused`: the seat holds back for the round, and a decision ends the
+campaign."""
 from __future__ import annotations
 
 from types import MappingProxyType
@@ -7,10 +12,11 @@ from typing import Mapping
 
 from answers import CHOICES_ONLY, WRITTEN
 from records import InvalidResult
-from rules import Ability, Character
+from rules import Ability
 from table import OperatorAsk, Table
 
 INTENT, ABILITY = "intent", "ability"
+CHOICE = "-choice"
 
 
 class Choice:
@@ -44,9 +50,14 @@ def label(table: Table, ability: Ability) -> str:
     return f"{translation} ({ability.value})"
 
 
-def operator(table: Table) -> Character | None:
-    """The operator's seat while it can still act."""
-    return next((c for c in table.characters if c.operator and not c.down), None)
+def decision_questions(ask_id: str) -> tuple[str]:
+    """The question of a decision ask: ask again, or end the table."""
+    return (ask_id + CHOICE,)
+
+
+def operator_questions(ask_id: str) -> tuple[str, str]:
+    """The questions of an operator ask: what to do, then the ability."""
+    return (ask_id + INTENT, ask_id + ABILITY)
 
 
 def decision_ask(table: Table) -> dict[str, object]:
@@ -54,8 +65,9 @@ def decision_ask(table: Table) -> dict[str, object]:
     decision, stall = table.decision, table.stall
     if decision is None or stall is None:
         raise InvalidResult("no decision is asked")
+    question, = decision_questions(decision.ask_id)
     return {"kind": "ask", "request_id": decision.ask_id, "questions": [
-        {"question_id": decision.ask_id + "-choice", "header": words(table, "refused"),
+        {"question_id": question, "header": words(table, "refused"),
          "prompt": stall.reason, "mode": "single", "free_text": CHOICES_ONLY,
          "choices": [{"choice_id": Choice.RETRY, "label": words(table, "retry"), "description": None},
                      {"choice_id": Choice.END, "label": words(table, "end"), "description": None}]}]}
@@ -64,13 +76,14 @@ def decision_ask(table: Table) -> dict[str, object]:
 def operator_ask(table: Table, ask: OperatorAsk) -> dict[str, object]:
     """Two questions to the operator's seat: what the character sets out to
     do, in words, and the ability it does it with."""
-    member, scene = operator(table), table.scene
+    member, scene = table.operator(), table.scene
     if member is None or scene is None:
         raise InvalidResult("the operator's seat is asked nothing")
+    intent_question, ability_question = operator_questions(ask.ask_id)
     return {"kind": "ask", "request_id": ask.ask_id, "questions": [
-        {"question_id": ask.ask_id + INTENT, "header": member.name,
+        {"question_id": intent_question, "header": member.name,
          "prompt": f"{scene.prompt}\n\n{scene.situation}", "mode": "single", "free_text": WRITTEN, "choices": []},
-        {"question_id": ask.ask_id + ABILITY, "header": member.name, "prompt": words(table, "ability"),
+        {"question_id": ability_question, "header": member.name, "prompt": words(table, "ability"),
          "mode": "single", "free_text": CHOICES_ONLY,
          "choices": [{"choice_id": ability.value, "label": label(table, ability), "description": None}
                      for ability in Ability]}]}

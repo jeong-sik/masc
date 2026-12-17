@@ -7,23 +7,37 @@
 // The page keeps the frames of one edition (frames.py). The stream names the
 // edition when it connects and whenever the frames change under it; the page
 // drops what it holds when the name changes, and only the stream changes it.
+//
+// The shapes the page reads are those of its own package. The worker writes
+// the page's name into the page, and the stream names the page that the worker
+// serves now: a tab left open on another page loads itself again before it
+// draws a frame of the new worker.
 import {
-  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, TRAY_HEIGHT,
-  arrived, cells, deck, face, inkOf, live, pause, play, rebased, rolled, rolls, screenSize, seek, step,
-  themeOf, tick, trayColumns, unit, wideBy, withSpeed,
+  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
+  TOLD_TOP, arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek,
+  step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
 
 /** @typedef {import('./play.mjs').Frame} Frame */
 /** @typedef {import('./play.mjs').Die} Die */
 /** @typedef {import('./play.mjs').Line} Line */
+/** @typedef {import('./play.mjs').Layout} Layout */
+/** @typedef {import('./play.mjs').Coloured} Coloured */
 /** @typedef {import('./play.mjs').Theme} Theme */
+/** @typedef {import('./play.mjs').Themes} Themes */
 /** @typedef {import('./play.mjs').Deck} Deck */
-// The worker that serves this page answers these requests too, from the same
-// package: the shapes are those frames.py and watch.py write.
+/**
+ * A die with the colours the lines under it have under a theme.
+ * @typedef {{ die: Die, told: Coloured[] }} Cast
+ */
+/**
+ * What the canvas shows: lines, laid out as the package said, and dice, under one theme.
+ * @typedef {{ layout: Layout, theme: Theme, lines: Coloured[], dice: Cast[] }} Picture
+ */
+// What frames.py and watch.py write.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
-/** @typedef {{ edition: string, total: number }} Named */
+/** @typedef {{ edition: string, total: number, page: string }} Named */
 /** @typedef {{ problem: string }} Problem */
-/** @typedef {{ wide: [number, number][] }} WideLetters */
 
 // A letter one column wide takes a monospace font, whose letters are each as
 // wide as a column. A wide letter takes a Korean font two sizes up, in the
@@ -33,26 +47,22 @@ const NARROW_FONT = '16px Menlo, "DejaVu Sans Mono", Consolas, "Courier New", mo
 const WIDE_FONT = '18px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Pretendard", sans-serif'
 const LABEL_FONT = '12px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
 const NUMERAL_FONT = '26px Menlo, "DejaVu Sans Mono", Consolas, monospace'
-/** Letters the page draws its own way: a rule, and the full and empty cells of a bar of hit points. */
-const RULE = 0x2500
-const FULL = 0x2588
-const EMPTY = 0x2591
 const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
-/** The most frames one request reads; watch.py serves no more. The page reads the log in pages this long. */
-const PAGE_LIMIT = 100
 /** A read that came back without its frame was answered before the log had it, and is made once more. */
 const READS_PER_FRAME = 2
 const STARS = 140
 const STAR_SEED = 20261216
+/** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
+const PAGE = document.body.dataset.page
 
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
     forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '탁자가 아직 열리지 않았습니다',
-    reconnecting: '다시 잇는 중', success: '성공', failure: '실패', difficulty: '난이도', deck: '다시 보기 조작' },
+    reconnecting: '다시 잇는 중', deck: '다시 보기 조작' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
-    reconnecting: 'Reconnecting', success: 'success', failure: 'failure', difficulty: 'DC', deck: 'Replay controls' },
+    reconnecting: 'Reconnecting', deck: 'Replay controls' },
 }
 
 /**
@@ -80,8 +90,6 @@ const buttons = {
   live: /** @type {HTMLButtonElement} */ (element('live')),
 }
 const still = window.matchMedia('(prefers-reduced-motion: reduce)')
-/** The theme of a canvas that shows no campaign: the unopened table, or nothing. */
-const PLAIN = themeOf('classic')
 
 /** @type {Map<number, Frame>} */
 const frames = new Map()
@@ -111,8 +119,9 @@ let shown = -1
  */
 let problem = null
 /**
- * Why a read of the page's own failed. The next read that works clears it,
- * and so does the stream naming the edition.
+ * Why the page cannot show the frame the deck is on: a read of its own failed,
+ * or the frame names a theme or an ink the page does not know. The next frame
+ * shown clears it, and so does the stream naming the edition.
  * @type {string | null}
  */
 let misread = null
@@ -125,13 +134,16 @@ let source = null
 let rolling = 0
 /** @type {number | undefined} */
 let beat
-/** Until the worker says which letters are wide, none is. */
-let isWide = wideBy([])
 /**
- * The read of the letters the worker counts two columns wide, once it is made.
- * @type {Promise<void> | null}
+ * How the package lays its lines out, once it is read.
+ * @type {Layout | null}
  */
-let letters = null
+let layout = null
+/**
+ * The themes, once they are read.
+ * @type {Themes | null}
+ */
+let themes = null
 
 /** @returns {typeof WORDS.en} */
 function words() {
@@ -139,17 +151,57 @@ function words() {
   return frame !== undefined && frame.language === 'ko' ? WORDS.ko : WORDS.en
 }
 
+/** What the worker answers to [path]. A refusal is an error that says why. */
+async function answerTo(/** @type {string} */ path) {
+  const response = await fetch(path)
+  if (!response.ok) throw new Error(/** @type {Problem} */ (await response.json()).problem)
+  return /** @type {unknown} */ (await response.json())
+}
+
 /**
- * Reads frames [after + 1] onwards. Answers how many lines the log holds, or
- * null when the worker serves another edition than the page holds: the
- * stream names that one, and the page starts over then.
- * @param {number} after
+ * A read that is made once. One that works is kept; one that fails is made
+ * again at the next call.
+ * @template T
+ * @param {() => Promise<T>} read
+ * @returns {() => Promise<T>}
+ */
+function once(read) {
+  /** @type {Promise<T> | null} */
+  let made = null
+  return () => {
+    made ??= read().catch((/** @type {unknown} */ error) => {
+      made = null
+      throw error
+    })
+    return made
+  }
+}
+
+/**
+ * Reads how the package lays its lines out. The page draws nothing and reads
+ * no frame before: it would not know where a letter goes, nor how many frames
+ * one read brings.
+ */
+const readLayout = once(async () => {
+  layout = /** @type {Layout} */ (await answerTo('/api/layout'))
+  return layout
+})
+
+/** Reads what each theme looks like. The page draws nothing before: it has no colour of its own. */
+const readThemes = once(async () => {
+  themes = /** @type {Themes} */ (await answerTo('/themes.json'))
+  return themes
+})
+
+/**
+ * Reads frames [after + 1] onwards, [limit] at most. Answers how many lines
+ * the log holds, or null when the worker serves another edition than the page
+ * holds: the stream names that one, and the page starts over then.
+ * @param {number} after @param {number} limit
  * @returns {Promise<number | null>}
  */
-async function readPage(after) {
-  const response = await fetch(`/api/frames?after=${after}&limit=${PAGE_LIMIT}`)
-  if (!response.ok) throw new Error(/** @type {Problem} */ (await response.json()).problem)
-  const page = /** @type {FramePage} */ (await response.json())
+async function readPage(after, limit) {
+  const page = /** @type {FramePage} */ (await answerTo(`/api/frames?after=${after}&limit=${limit}`))
   unopened = page.unopened
   edition ??= page.edition
   if (page.edition !== edition) return null
@@ -158,19 +210,23 @@ async function readPage(after) {
 }
 
 /** Reads the frames after [after], or waits for the read of them that is out. */
-function readFrom(/** @type {number} */ after) {
+function readFrom(/** @type {number} */ after, /** @type {number} */ limit) {
   const out = reading.get(after)
   if (out !== undefined) return out
-  const read = readPage(after).finally(() => {
+  const read = readPage(after, limit).finally(() => {
     if (reading.get(after) === read) reading.delete(after)
   })
   reading.set(after, read)
   return read
 }
 
-/** The page frame [seq] is on, by the frame it starts after: frames 1 to 100 are page 0, 101 to 200 page 100. */
-function pageOf(/** @type {number} */ seq) {
-  return Math.floor((seq - 1) / PAGE_LIMIT) * PAGE_LIMIT
+/**
+ * The page frame [seq] is on, by the frame it starts after. The page reads the
+ * log in pages of [limit] frames: the first [limit] are page 0, the ones after
+ * them page [limit].
+ */
+function pageOf(/** @type {number} */ seq, /** @type {number} */ limit) {
+  return Math.floor((seq - 1) / limit) * limit
 }
 
 /**
@@ -178,31 +234,15 @@ function pageOf(/** @type {number} */ seq) {
  * One read brings it: that of its page, which is waited for when it is out.
  * The page reads no more once [wanted] no longer holds.
  * @param {number} seq
+ * @param {number} limit the most frames one read brings
  * @param {() => boolean} wanted
  */
-async function frameAt(seq, wanted = () => true) {
+async function frameAt(seq, limit, wanted = () => true) {
   for (let reads = 0; !frames.has(seq) && reads < READS_PER_FRAME && wanted(); reads += 1) {
     // No total is a read of another edition: the stream names that one, and the page starts over then.
-    if ((await readFrom(pageOf(seq))) === null) break
+    if ((await readFrom(pageOf(seq, limit), limit)) === null) break
   }
   return frames.get(seq) ?? null
-}
-
-/**
- * Reads the letters the worker counts two columns wide. A read that works is
- * kept; one that fails is made again at the next call. The page draws nothing
- * before: it would count every letter one column.
- */
-function readLetters() {
-  letters ??= (async () => {
-    const answer = await fetch('/api/wide')
-    if (!answer.ok) throw new Error(/** @type {Problem} */ (await answer.json()).problem)
-    isWide = wideBy(/** @type {WideLetters} */ (await answer.json()).wide)
-  })().catch((/** @type {unknown} */ error) => {
-    letters = null
-    throw error
-  })
-  return letters
 }
 
 /** A fixed sequence, so the stars of a theme stand in the same places at every draw. */
@@ -239,10 +279,12 @@ function drawMotif(/** @type {CanvasRenderingContext2D} */ context, /** @type {T
       context.fillRect(Math.floor(at(2) * width), Math.floor(at(3) * bottom), at(4) < 0.12 ? 2 : 1, 1)
     }
     context.globalAlpha = 1
-  }
+  } else if (theme.motif !== 'none') throw new Error(`the page draws no motif ${theme.motif}`)
 }
 
-function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {Line[]} */ lines, /** @type {Theme} */ theme) {
+function drawLines(/** @type {CanvasRenderingContext2D} */ context,
+  /** @type {Picture} */ { layout: { wide, rule, full, empty }, theme, lines }) {
+  const isWide = wideBy(wide)
   context.textBaseline = 'middle'
   context.textAlign = 'center'
   // A screen sets the font thousands of times; it is set again only when it changes.
@@ -252,16 +294,17 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {L
     for (const { char, code, column } of cells(line.text, isWide)) {
       if (char === ' ') continue
       const left = MARGIN_X + column * CELL_WIDTH
-      if (code === FULL || code === EMPTY) {
+      if (char === full || char === empty) {
         // A bar of hit points: cells of the theme's own colour, the empty ones faint.
-        context.globalAlpha = code === FULL ? 1 : EMPTY_ALPHA
+        context.globalAlpha = char === full ? 1 : EMPTY_ALPHA
         context.fillStyle = theme.bar
         context.fillRect(left + 1, middle - BAR_HEIGHT / 2, CELL_WIDTH - 1, BAR_HEIGHT)
         context.globalAlpha = 1
         continue
       }
-      if (code === RULE && theme.frame === '─') {
-        // A rule of lines is drawn as one, so that its cells meet.
+      const mark = char === rule ? theme.frame : char
+      if (mark === null) {
+        // A theme with no mark for its rules gets one line, so that their cells meet.
         context.fillStyle = theme.inks.grey
         context.fillRect(left, Math.round(middle), CELL_WIDTH, 1)
         continue
@@ -272,9 +315,8 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {L
         context.font = wanted
         font = wanted
       }
-      // Any other rule takes the theme's own mark.
-      context.fillStyle = code === RULE ? theme.inks.grey : inkOf(theme, line.ink)
-      context.fillText(code === RULE ? theme.frame : char, left + (span * CELL_WIDTH) / 2, middle + 1)
+      context.fillStyle = char === rule ? theme.inks.grey : line.colour
+      context.fillText(mark, left + (span * CELL_WIDTH) / 2, middle + 1)
     }
   })
   context.textAlign = 'left'
@@ -334,40 +376,38 @@ function drawDie(/** @type {CanvasRenderingContext2D} */ context, /** @type {num
 /**
  * The dice under the lines. A die in [tumbling] shows the face it has at this
  * moment and says nothing of its total until it lands.
- * @param {CanvasRenderingContext2D} context @param {Die[]} dice @param {Theme} theme @param {number} width
- * @param {number} top @param {Map<Die, ReturnType<typeof face>>} tumbling
+ * @param {CanvasRenderingContext2D} context @param {Cast[]} dice @param {Theme} theme
+ * @param {ReturnType<typeof screenSize>} size @param {Map<Die, ReturnType<typeof face>>} tumbling
  */
-function drawTray(context, dice, theme, width, top, tumbling) {
+function drawTray(context, dice, theme, { width, linesBottom, rowHeight }, tumbling) {
   const stride = DIE_SIZE + DIE_GAP
   const columns = trayColumns(width)
-  const said = words()
-  dice.forEach((die, index) => {
+  dice.forEach(({ die, told }, index) => {
     const left = DIE_GAP + (index % columns) * stride
-    const cellTop = top + Math.floor(index / columns) * TRAY_HEIGHT
+    const cellTop = linesBottom + Math.floor(index / columns) * rowHeight
     const now = tumbling.get(die)
     context.font = LABEL_FONT
     context.textBaseline = 'top'
     context.fillStyle = theme.inks.white
     context.fillText(die.seat, left, cellTop + 6, DIE_SIZE)
-    drawDie(context, left, cellTop + 22, now === undefined ? die.value : now.value, theme,
+    drawDie(context, left, cellTop + DIE_TOP, now === undefined ? die.value : now.value, theme,
       now === undefined ? 0 : now.turn, now === undefined ? 0 : now.lift)
     if (now !== undefined && !now.landed) return
-    const signed = die.modifier >= 0 ? `+${die.modifier}` : String(die.modifier)
     context.font = LABEL_FONT
     context.textBaseline = 'top'
-    context.fillStyle = theme.inks.white
-    context.fillText(`d${die.sides} ${die.value} ${signed} = ${die.total}`, left, cellTop + 22 + DIE_SIZE + 2, stride)
-    context.fillStyle = die.success ? theme.inks.green : theme.inks.red
-    context.fillText(`${said.difficulty} ${die.dc} ${die.success ? said.success : said.failure}`, left,
-      cellTop + 22 + DIE_SIZE + 16, stride)
+    told.forEach(({ text, colour }, row) => {
+      context.fillStyle = colour
+      context.fillText(text, left, cellTop + TOLD_TOP + row * TOLD_HEIGHT, stride)
+    })
   })
 }
 
-/** Draws [lines] and [dice] under [theme]; the dice in [tumbling] are mid-roll. */
-function draw(/** @type {Line[]} */ lines, /** @type {Die[]} */ dice, /** @type {Theme} */ theme,
-  /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
+/** Draws a picture; the dice in [tumbling] are mid-roll. */
+function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
+  const { theme, lines, dice } = picture
   paints += 1
-  const { width, height, linesBottom } = screenSize(lines.length, dice.length)
+  const size = screenSize(picture.layout.columns, lines.length, dice)
+  const { width, height, linesBottom } = size
   const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1))
   const pixels = { width: Math.round(width * ratio), height: Math.round(height * ratio) }
   // A rolling die draws sixty times a second: the canvas is sized again only when the screen grows or shrinks.
@@ -383,7 +423,7 @@ function draw(/** @type {Line[]} */ lines, /** @type {Die[]} */ dice, /** @type 
   context.fillStyle = theme.paper
   context.fillRect(0, 0, width, height)
   drawMotif(context, theme, width, linesBottom)
-  drawLines(context, lines, theme)
+  drawLines(context, picture)
   if (dice.length > 0) {
     context.strokeStyle = theme.inks.grey
     context.lineWidth = 1
@@ -391,22 +431,42 @@ function draw(/** @type {Line[]} */ lines, /** @type {Die[]} */ dice, /** @type 
     context.moveTo(0, linesBottom + 0.5)
     context.lineTo(width, linesBottom + 0.5)
     context.stroke()
-    drawTray(context, dice, theme, width, linesBottom, tumbling)
+    drawTray(context, dice, theme, size, tumbling)
   }
   context.strokeStyle = theme.inks.grey
   context.lineWidth = 1
   context.strokeRect(2.5, 2.5, width - 5, height - 5)
-  document.body.dataset.theme = theme.name
+  for (const [name, colour] of Object.entries(cssOf(theme))) document.body.style.setProperty(name, colour)
   const text = lines.map((line) => line.text).join('\n')
   if (reader.textContent !== text) reader.textContent = text
 }
 
 /**
+ * The picture of [lines] and [dice] under [theme]. An ink the theme does not
+ * have is an error, in a line and under a die alike.
+ */
+function pictureOf(/** @type {Layout} */ laid, /** @type {Theme} */ theme, /** @type {Line[]} */ lines,
+  /** @type {Die[]} */ dice) {
+  return { layout: laid, theme, lines: coloured(theme, lines),
+    dice: dice.map((die) => ({ die, told: coloured(theme, die.told) })) }
+}
+
+/**
+ * Takes what is of a dropped log off the canvas. A page that has not read the
+ * layout and the themes has drawn nothing yet.
+ */
+function blank() {
+  if (layout !== null && themes !== null) {
+    draw(pictureOf(layout, themeOf(themes, themes.default), [], []), new Map())
+  }
+}
+
+/**
  * Shows frame [seq]. Moving one frame forward rolls the dice that frame's line
- * rolled. The frame counts as shown once the page holds it. A read that fails,
- * or that answers for another edition, leaves the canvas as it was, or blank
- * when the frame on it is of a dropped edition; the next move shows the frame
- * again.
+ * rolled. The frame counts as shown once the page holds it and knows its theme
+ * and its inks. A read that fails or answers for another edition, and a theme
+ * or an ink the page does not know, leave the canvas as it was, or blank when
+ * the frame on it is of a dropped edition; the next move shows the frame again.
  */
 async function show(/** @type {number} */ seq) {
   const previous = shown
@@ -415,45 +475,44 @@ async function show(/** @type {number} */ seq) {
   const current = () => mine === rolling
   /** @type {Frame | null} */
   let frame = null
+  /** @type {Picture | null} */
+  let found = null
   try {
-    await readLetters()
-    if (seq > 0) frame = await frameAt(seq, current)
-    // The unopened table comes with a read of the frames.
-    else if (unopened.length === 0) await readFrom(0)
+    const laid = await readLayout()
+    const known = await readThemes()
+    if (seq > 0) {
+      frame = await frameAt(seq, laid.limit, current)
+      if (frame !== null) found = pictureOf(laid, themeOf(known, frame.theme), frame.lines, frame.dice)
+    } else {
+      // The unopened table comes with a read of the frames. No campaign names its theme.
+      if (unopened.length === 0) await readFrom(0, laid.limit)
+      found = pictureOf(laid, themeOf(known, known.default), unopened, [])
+    }
   } catch (error) {
     if (!current()) return
     misread = error instanceof Error ? error.message : String(error)
-    // A page that dropped the frames of another log leaves none of them on the canvas.
-    if (shown === -1) draw([], [], PLAIN, new Map())
+    if (shown === -1) blank()
     render()
     return
   }
   // A newer show() owns the canvas.
   if (!current()) return
-  if (seq === 0) {
-    shown = 0
-    misread = null
-    render()
-    draw(unopened, [], PLAIN, new Map())
-    return
-  }
   // No frame came: the worker serves another edition, which the stream names, or its log did not have
-  // the frame yet. A page that dropped the frames of another log leaves none of them on the canvas.
-  if (frame === null) {
-    if (shown === -1) draw([], [], PLAIN, new Map())
+  // the frame yet.
+  if (found === null) {
+    if (shown === -1) blank()
     return
   }
+  const picture = found
   shown = seq
   misread = null
   // The words and the time of day under the deck come from the frame, which the page may hold only now.
   render()
-  const shownFrame = frame
-  const theme = themeOf(shownFrame.theme)
   // The frame before is the one on the canvas, which the page holds unless it dropped the frames.
   const before = previous > 0 && rolls(previous, seq) ? frames.get(previous) ?? null : null
-  const fresh = before === null || still.matches ? [] : rolled(before, shownFrame)
+  const fresh = before === null || frame === null || still.matches ? [] : rolled(before, frame)
   if (fresh.length === 0) {
-    draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+    draw(picture, new Map())
     return
   }
   const duration = ROLL_MS / state.speed
@@ -464,13 +523,13 @@ async function show(/** @type {number} */ seq) {
     // A newer show() stops the roll. While nothing else is drawn, the dice show what the log says.
     if (!current()) {
       if (paints !== painted) return
-      draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+      draw(picture, new Map())
       // The frame is on the canvas now, unless it is of a log the page dropped: that is no frame of the page's.
       if (shown !== -1) shown = seq
       return
     }
     const elapsed = now - started
-    draw(shownFrame.lines, shownFrame.dice, theme, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
+    draw(picture, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
     shown = seq
     painted = paints
     if (elapsed < duration) requestAnimationFrame(roll)
@@ -546,6 +605,12 @@ function follow() {
   // that follow are of that edition; the ones the page holds of another are dropped.
   stream.addEventListener('table', (event) => {
     const named = /** @type {Named} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data))
+    // The worker of another package took over.
+    if (named.page !== PAGE) {
+      stream.close()
+      window.location.reload()
+      return
+    }
     connected = true
     problem = null
     misread = null
@@ -601,6 +666,7 @@ function followWhileSeen() {
   } else if (source === null) follow()
 }
 
+speed.append(...SPEEDS.map((times) => new Option(`${times}×`, String(times))))
 buttons.first.addEventListener('click', () => move(seek(state, 1)))
 buttons.back.addEventListener('click', () => move(step(state, -1)))
 buttons.forward.addEventListener('click', () => move(step(state, 1)))
@@ -625,11 +691,11 @@ document.addEventListener('keydown', (event) => {
 
 async function start() {
   try {
-    await readLetters()
+    const { limit } = await readLayout()
     // The page holds no edition yet, so the first read is of the one the worker serves.
-    const total = (await readFrom(0)) ?? 0
+    const total = (await readFrom(0, limit)) ?? 0
     state = deck(total)
-    if (total > 0) await frameAt(total)
+    if (total > 0) await frameAt(total, limit)
   } catch (error) {
     misread = error instanceof Error ? error.message : String(error)
   }

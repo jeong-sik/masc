@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Protocol, Sequence, assert_never, cast
 
 from records import Log as AppendOnlyLog
-from themes import CLASSIC
+from themes import DEFAULT_THEME
 from records import LogError
 
-from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
-                    NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated, SeatJoined, ThemeChosen, Step,
-                    step_of_json, step_to_json)
+from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
+                    NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
+                    SeatJoined, Step, ThemeChosen, step_of_json, step_to_json)
 from rules import Ability, Character, Check, character
 
 FOLDER = "trpg-table"
@@ -55,11 +55,13 @@ class Pending:
 
 @dataclass(frozen=True, slots=True)
 class Stall:
-    """A narration the model answered with something that cannot be a scene."""
+    """A scene that was asked for and has not come: why the last answer was
+    none, and what the operator last wrote about it."""
 
     request_id: str
     round_no: int
     reason: str
+    words: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +96,7 @@ class Table:
     at: float
     closed: bool
     resolving: bool
-    theme: str = CLASSIC
+    theme: str = DEFAULT_THEME
 
     @property
     def scene(self) -> Scene | None:
@@ -118,19 +120,31 @@ class Table:
         """Every seat that can still act: a character at zero hit points cannot."""
         return tuple(c.seat for c in self.characters if not c.down)
 
+    def operator(self) -> Character | None:
+        """The operator's seat while it can still act. A table has one at most."""
+        return next((c for c in self.characters if c.operator and not c.down), None)
+
+    def undeclared(self) -> tuple[str, ...]:
+        """The seats that can still act and have not declared this round, by name."""
+        return tuple(sorted(set(self.expected_seats()) - self.declared_seats()))
+
+    def waiting_for(self) -> tuple[str, ...]:
+        """The seats the round waits for. Before the first scene and after the
+        campaign ended no round is played, and it waits for none."""
+        return () if self.ended is not None or self.scene is None else self.undeclared()
+
     def complete(self) -> bool:
         """True when the table was opened with its party and every seat that
         can act has declared this round. A table opened with nobody never
         completes a round on its own: it cannot know who is still on the way."""
-        return self.closed and self.scene is not None and set(self.expected_seats()) <= self.declared_seats()
+        return self.closed and self.scene is not None and not self.undeclared()
 
     def closing(self) -> bool:
         """True when the round was closed and nothing is owed before the next
         scene: the operator's seat has declared, holds no seat, or is down."""
-        if not self.resolving or self.scene is None:
-            return False
-        owed = (c.seat for c in self.characters if c.operator and not c.down)
-        return all(seat in self.declared_seats() for seat in owed)
+        operator = self.operator()
+        return self.resolving and self.scene is not None and (
+            operator is None or operator.seat in self.declared_seats())
 
 
 def step(table: Table, event: Event) -> Table:
@@ -150,12 +164,18 @@ def step(table: Table, event: Event) -> Table:
                                                         event.dc, event.prompt, event.at)),
                            pending=None, refusals=0, stall=None, resolving=False, at=event.at)
         case NarrationRefused():
+            # The operator's words stand until the scene is narrated, as the refusal does.
+            words = None if table.stall is None else table.stall.words
             return replace(table, pending=None, refusals=table.refusals + 1,
-                           stall=Stall(event.request_id, event.round_no, event.reason), at=event.at)
+                           stall=Stall(event.request_id, event.round_no, event.reason, words), at=event.at)
         case DecisionAsked():
             return replace(table, decision=Decision(event.ask_id, event.request_id), at=event.at)
         case DecisionAnswered():
             return replace(table, decision=None, at=event.answered_at)
+        case DecisionWritten():
+            if table.stall is None:
+                raise LogError("the operator wrote about a narration that was not refused")
+            return replace(table, decision=None, stall=replace(table.stall, words=event.words), at=event.answered_at)
         case Declared():
             return replace(table, declarations=(*table.declarations, Declaration(
                 event.round_no, event.seat, event.intent, event.ability, event.roll, event.at)), at=event.at)

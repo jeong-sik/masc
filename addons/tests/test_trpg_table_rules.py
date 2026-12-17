@@ -10,9 +10,11 @@ PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
-from rules import Ability, Abilities, Effect, abilities_problem, character, check, effects_problem, max_hp, modifier  # noqa: E402
+from rules import (Ability, Abilities, Effect, Range, abilities_problem, character, check, effects_problem,  # noqa: E402
+                   max_hp, modifier)
 
 SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+LOSS = Range(-10, 0)
 
 
 class Rules(unittest.TestCase):
@@ -50,19 +52,19 @@ class Rules(unittest.TestCase):
 
     def test_effects_that_cannot_be_applied_say_why(self):
         at_the_table = (character("brin", "Brin", False, SCORES), character("kiri", "Kiri", False, SCORES))
-        self.assertIsNone(effects_problem((Effect("brin", -2, "rope"), Effect("kiri", 0, None)), at_the_table,
+        self.assertIsNone(effects_problem((Effect("brin", -2, "rope"), Effect("kiri", 0, None)), at_the_table, LOSS,
                                           opening=False))
-        self.assertEqual(effects_problem((Effect("no-one", -2, None),), at_the_table, opening=False),
+        self.assertEqual(effects_problem((Effect("no-one", -2, None),), at_the_table, LOSS, opening=False),
                          "effect names no-one, which is not at the table")
-        self.assertEqual(effects_problem((Effect("brin", -1, None), Effect("brin", -1, None)), at_the_table,
+        self.assertEqual(effects_problem((Effect("brin", -1, None), Effect("brin", -1, None)), at_the_table, LOSS,
                                          opening=False), "two effects name brin")
-        self.assertEqual(effects_problem((Effect("brin", -11, None),), at_the_table, opening=False),
+        self.assertEqual(effects_problem((Effect("brin", -11, None),), at_the_table, LOSS, opening=False),
                          "brin loses -11, outside -10..0")
-        self.assertEqual(effects_problem((Effect("brin", 0, "  "),), at_the_table, opening=False),
+        self.assertEqual(effects_problem((Effect("brin", 0, "  "),), at_the_table, LOSS, opening=False),
                          "brin gains a blank item")
-        self.assertEqual(effects_problem((Effect("brin", -1, None),), at_the_table, opening=True),
+        self.assertEqual(effects_problem((Effect("brin", -1, None),), at_the_table, LOSS, opening=True),
                          "an opening scene has no effects: nobody has acted yet")
-        self.assertIsNone(effects_problem((), at_the_table, opening=True))
+        self.assertIsNone(effects_problem((), at_the_table, LOSS, opening=True))
 
 
 if __name__ == "__main__":

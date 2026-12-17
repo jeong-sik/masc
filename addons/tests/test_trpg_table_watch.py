@@ -7,6 +7,7 @@ from collections.abc import Callable
 import http.client
 import json
 from pathlib import Path
+import shutil
 import socket
 import sys
 import tempfile
@@ -21,11 +22,16 @@ sys.path.insert(0, str(PACKAGE.parent))
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames, Page, Unreadable  # noqa: E402
 from rules import Ability  # noqa: E402
-from screen import lines, wide_letters  # noqa: E402
+from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from table import Log  # noqa: E402
-from watch import LANE, PAGES, POLICY, SITE, Serving, Unavailable, Watch  # noqa: E402
+from themes import FILE  # noqa: E402
+from watch import (  # noqa: E402
+    LANE, NAME_SLOT, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Site, Unavailable, Watch, read_site,
+)
 
 PROMPTS = Prompts("You are the game master.")
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
            "effects": [], "ended": False}
 SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
@@ -51,7 +57,7 @@ class Racing(Frames):
 
 
 def answered(output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 class Served(unittest.TestCase):
@@ -116,16 +122,23 @@ class Served(unittest.TestCase):
         return out
 
     def test_the_page_and_its_modules_are_served_under_the_package_policy(self):
+        site = read_site()
+        assert isinstance(site, Site), site
         for path, (name, mime) in PAGES.items():
             with self.subTest(path=path):
                 response = self.request(path)
-                self.assertEqual((response.status, response.read()), (200, (SITE / name).read_bytes()))
+                shipped = (SITE / name).read_bytes()
+                # The page carries its name; the rest is served as the package ships it.
+                served = shipped.replace(NAME_SLOT, f'data-page="{site.name}"'.encode()) if path == "/" else shipped
+                self.assertEqual((response.status, response.read()), (200, served))
                 self.assertEqual({header: response.getheader(header) for header in (
                     "Content-Type", "Content-Security-Policy", "X-Content-Type-Options",
                     "Cross-Origin-Resource-Policy", "Referrer-Policy", "Cache-Control")},
                     {"Content-Type": mime, "Content-Security-Policy": POLICY, "X-Content-Type-Options": "nosniff",
                      "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",
                      "Cache-Control": "no-store"})
+        # The page draws by the file the worker reads the themes' names from.
+        self.assertEqual(SITE / PAGES["/themes.json"][0], FILE)
         # The page cannot be framed by another site, and runs only the scripts it is served with.
         self.assertIn("frame-ancestors 'none'", POLICY)
         self.assertIn("script-src 'self';", POLICY)
@@ -143,14 +156,33 @@ class Served(unittest.TestCase):
         self.assertEqual((status, [frame["seq"] for frame in rest["frames"]]), (200, [written]))
         self.assertEqual([die["seat"] for die in rest["frames"][0]["dice"]], ["trpg-brin"])
 
-    def test_the_page_counts_wide_letters_by_the_package_table(self):
-        status, body = self.json("/api/wide")
-        self.assertEqual((status, body), (200, {"wide": [list(run) for run in wide_letters()]}))
+    def test_the_page_is_told_how_the_package_lays_its_lines_out(self):
+        status, body = self.json("/api/layout")
+        self.assertEqual((status, body), (200, {
+            "columns": WIDTH, "wide": [list(run) for run in wide_letters()], "rule": RULE, "full": FULL, "empty": EMPTY,
+            "limit": PAGE_LIMIT}))
         # Hangul syllables are wide, and a box-drawing rule is not.
-        runs = body["wide"]
-        self.assertTrue(any(first <= ord("가") <= last for first, last in runs))
-        self.assertFalse(any(first <= ord("─") <= last for first, last in runs))
-        self.assertEqual(self.request("/api/wide?x=1").status, 404)
+        self.assertTrue(any(first <= ord("가") <= last for first, last in body["wide"]))
+        self.assertFalse(any(first <= ord(RULE) <= last for first, last in body["wide"]))
+        self.assertEqual(self.request("/api/layout?x=1").status, 404)
+        # The most frames it names is the most one read gives.
+        self.assertEqual([self.request(f"/api/frames?after=0&limit={limit}").status
+                          for limit in (body["limit"], body["limit"] + 1)], [200, 400])
+
+    def test_a_page_is_named_by_what_it_is_made_of(self):
+        def name(site: Path = SITE, limit: int = PAGE_LIMIT) -> object:
+            """The name the worker of a package with [site] and [limit] gives its page."""
+            read = read_site(site, limit)
+            assert isinstance(read, Site), read
+            return read.name
+
+        copy = self.state / "site"
+        shutil.copytree(SITE, copy)
+        self.assertEqual(name(copy), name())
+        self.assertNotEqual(name(limit=PAGE_LIMIT + 1), name())
+        script = copy / "play.mjs"
+        script.write_bytes(script.read_bytes() + b"// changed\n")
+        self.assertNotEqual(name(copy), name())
 
     def test_a_query_that_is_not_two_counts_is_refused(self):
         for query in ("", "after=0", "after=0&limit=0", "after=0&limit=101", "after=-1&limit=1", "after=x&limit=1",
@@ -187,10 +219,12 @@ class Served(unittest.TestCase):
                 self.assertEqual(self.request(path).status, 404)
 
     def named(self, event: dict[str, str]) -> dict[str, Any]:
-        """The edition and the count a `table` event names. It carries no id:
-        the browser goes on naming the last frame it had."""
+        """The edition and the count a `table` event names, beside the page
+        served. It carries no id: the browser goes on naming the last frame it had."""
         self.assertEqual((event["event"], "id" in event), ("table", False))
-        return json.loads(event["data"])
+        names = json.loads(event["data"])
+        self.assertIn(f'data-page="{names.pop("page")}"'.encode(), self.request("/").read())
+        return names
 
     def test_the_stream_names_the_edition_then_sends_the_newest_frame_then_each_new_one(self):
         written = self.written()

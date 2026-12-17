@@ -11,11 +11,16 @@ import sys
 import unicodedata
 from typing import Mapping
 
-from rules import DIE, Ability
+from exports import OPEN
+from rules import DIE, Ability, Check
 from table import Table
+from themes import Ink
 
+# The columns a line has. The page leaves a margin of its own beside them.
 WIDTH = 78
-FULL, EMPTY = "█", "░"
+# The letters of a rule, and of the full and the empty cells of a bar of hit points. The page draws them
+# its own way, so layout() names them to it.
+RULE, FULL, EMPTY = "─", "█", "░"
 HISTORY = 6
 Line = dict[str, object]
 
@@ -25,7 +30,6 @@ class Words:
     """The screen's own words, in the campaign's language."""
     title: str
     round: str
-    no_campaign: str
     situation: str
     question: str
     difficulty: str
@@ -41,27 +45,37 @@ class Words:
     ended: str
     success: str
     failure: str
-    held: str
     waiting_for: str
     abilities: Mapping[str, str]
 
 
 KO = Words(
-    title="TRPG 탁자", round="라운드", no_campaign="캠페인이 열려 있지 않습니다. 겜마가 trpg_open 으로 엽니다.",
-    situation="상황", question="질문", difficulty="난이도", party="파티", down="쓰러짐", operator="운영자",
+    title="TRPG 탁자", round="라운드", situation="상황", question="질문", difficulty="난이도", party="파티",
+    down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
-    success="성공", failure="실패", held="참고 있다", waiting_for="선언을 기다리는 자리",
+    success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
     abilities={"str": "힘", "dex": "민", "con": "체", "int": "지", "wis": "지혜", "cha": "매력"})
 EN = Words(
-    title="TRPG table", round="round", no_campaign="No campaign is open. The game master opens one with trpg_open.",
-    situation="Situation", question="Question", difficulty="DC", party="Party", down="down", operator="operator",
+    title="TRPG table", round="round", situation="Situation", question="Question", difficulty="DC", party="Party",
+    down="down", operator="operator",
     items="Items", declarations="Declarations and dice", history="Earlier scenes",
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", ended="ended", success="success",
-    failure="failure", held="holds back", waiting_for="Still to declare",
+    failure="failure", waiting_for="Still to declare",
     abilities={"str": "STR", "dex": "DEX", "con": "CON", "int": "INT", "wis": "WIS", "cha": "CHA"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
+
+
+def words_of(table: Table) -> Words:
+    """The words in the table's language. A campaign may be told in a language
+    the screen has no words in; its screen is worded in English."""
+    return WORDS.get(table.language, EN)
+
+
+def came_of(words: Words, roll: Check) -> tuple[str, Ink]:
+    """The word for how a roll went, and its ink."""
+    return (words.success, Ink.GREEN) if roll.success else (words.failure, Ink.RED)
 
 
 def wide(char: str) -> bool:
@@ -90,6 +104,12 @@ def wide_letters() -> tuple[tuple[int, int], ...]:
     return tuple(runs)
 
 
+def layout() -> dict[str, object]:
+    """What the page must know of these lines to draw them: how many columns a
+    line has, which letters take two, and which letters it draws its own way."""
+    return {"columns": WIDTH, "wide": wide_letters(), "rule": RULE, "full": FULL, "empty": EMPTY}
+
+
 def wrap(text: str, limit: int = WIDTH) -> list[str]:
     """[text] as lines of at most [limit] columns. A line breaks after a space
     when there is one to break at, and anywhere when there is not: Korean
@@ -112,8 +132,8 @@ def wrap(text: str, limit: int = WIDTH) -> list[str]:
 
 
 def rule(label: str) -> Line:
-    head = f"── {label} "
-    return {"text": head + "─" * (WIDTH - width(head)), "ink": "grey"}
+    head = f"{RULE * 2} {label} "
+    return said(head + RULE * (WIDTH - width(head)), Ink.GREY)
 
 
 def fitting(prefix: str, text: str, limit: int = WIDTH) -> list[str]:
@@ -127,8 +147,9 @@ def fitting(prefix: str, text: str, limit: int = WIDTH) -> list[str]:
     return [*wrap(prefix.strip(), limit), *wrap(text, limit)]
 
 
-def said(text: str, ink: str | None = None) -> Line:
-    return {"text": text, "ink": ink}
+def said(text: str, ink: Ink | None = None) -> Line:
+    """A line in [ink]. One that names none is plain text."""
+    return {"text": text, "ink": None if ink is None else ink.value}
 
 
 def blank() -> Line:
@@ -149,79 +170,84 @@ def shown_rounds(table: Table) -> list[int]:
 
 
 def dice(table: Table | None) -> list[dict[str, object]]:
-    """Every die the screen shows, for the page to draw beside the lines that
-    tell it. A seat that held back rolled nothing."""
+    """Every die the screen shows, for the page to draw under the lines: the
+    value it landed on, whose roll of which round it is, and the lines that
+    tell what came of it. A seat that held back rolled nothing."""
     if table is None:
         return []
+    words = words_of(table)
     out: list[dict[str, object]] = []
     for round_no in shown_rounds(table):
         for declaration in (d for d in table.declarations if d.round_no == round_no):
             roll = declaration.roll
             if roll is None:
                 continue
-            out.append({"kind": "die", "sides": DIE, "value": roll.die, "modifier": roll.modifier,
-                        "total": roll.total, "dc": roll.dc, "success": roll.success, "round": round_no,
-                        "seat": declaration.seat,
-                        "ability": None if declaration.ability is None else declaration.ability.value})
+            word, ink = came_of(words, roll)
+            out.append({"sides": DIE, "value": roll.die, "round": round_no, "seat": declaration.seat,
+                        "told": [said(f"d{DIE} {roll.die} {roll.modifier:+d} = {roll.total}"),
+                                 said(f"{words.difficulty} {roll.dc} {word}", ink)]})
     return out
 
 
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
-        return [said(EN.title, "cyan"), blank(), said(EN.no_campaign, "grey")]
-    words = WORDS.get(table.language, EN)
+        # No campaign names a language yet.
+        return [said(EN.title, Ink.CYAN), blank(),
+                said(f"No campaign is open. The game master opens one with {OPEN}.", Ink.GREY)]
+    words = words_of(table)
     # Before the first scene no round is being played, so the title names none.
     title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
-    out: list[Line] = [said(title, "cyan"), rule(words.party)]
+    out: list[Line] = [said(title, Ink.CYAN), rule(words.party)]
     for member in table.characters:
         scores = " ".join(f"{words.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
         state = words.down if member.down else words.operator if member.operator else ""
-        out.extend(said(text, "red" if member.down else None) for text in fitting(
+        out.extend(said(text, Ink.RED if member.down else None) for text in fitting(
             f"  {member.name}  ", f"HP {health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
             f"  {scores}  {state}"))
         if member.items:
-            out.extend(said(text, "grey") for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
+            out.extend(said(text, Ink.GREY) for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
     out.append(rule(words.history))
     # The scene being played stands in full under this list. The list holds the rounds before it, or it
     # would open with the same words twice.
     for scene in table.scenes[:-1][-HISTORY:]:
         # One line to a scene that is over: what it opened with.
-        out.append(said(fitting(f"  {words.round} {scene.round_no}  ", scene.narration)[0], "grey"))
+        out.append(said(fitting(f"  {words.round} {scene.round_no}  ", scene.narration)[0], Ink.GREY))
     if table.scene is not None:
         out.append(blank())
         out.extend(said("  " + text) for text in wrap(table.scene.narration, WIDTH - 2))
         out.append(blank())
-        out.extend(said("  " + text, "yellow")
+        out.extend(said("  " + text, Ink.YELLOW)
                    for text in wrap(f"{words.situation}: {table.scene.situation}", WIDTH - 2))
-        out.extend(said("  " + text, "yellow") for text in wrap(f"{words.question}: {table.scene.prompt}", WIDTH - 2))
+        out.extend(said("  " + text, Ink.YELLOW)
+                   for text in wrap(f"{words.question}: {table.scene.prompt}", WIDTH - 2))
     # The round before explains the scene being played, so its dice stay on
     # the screen under the ones of the round being played.
     out.append(rule(words.declarations))
     for round_no in shown_rounds(table):
-        out.append(said(f"  {words.round} {round_no}", "grey"))
+        out.append(said(f"  {words.round} {round_no}", Ink.GREY))
         for declaration in (d for d in table.declarations if d.round_no == round_no):
             roll = declaration.roll
-            out.extend(said(text, "grey" if roll is None else None)
+            out.extend(said(text, Ink.GREY if roll is None else None)
                        for text in fitting(f"    {declaration.seat}  ", declaration.intent))
             if roll is None:
                 # The operator's seat holds back with the reason in its declaration.
                 continue
-            signed = f"+{roll.modifier}" if roll.modifier >= 0 else str(roll.modifier)
-            out.append(said(f"        d20 {roll.die:>2} {signed:>3} = {roll.total:>3}   {words.difficulty} {roll.dc}"
-                            f"   {words.success if roll.success else words.failure}", "green" if roll.success else "red"))
-    owing = sorted(set(table.expected_seats()) - table.declared_seats())
+            word, ink = came_of(words, roll)
+            out.append(said(f"        d{DIE} {roll.die:>2} {roll.modifier:>+3d} = {roll.total:>3}"
+                            f"   {words.difficulty} {roll.dc}   {word}", ink))
+    owing = table.undeclared()
     if owing:
-        out.extend(said(text, "grey") for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
+        out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
     if table.ended is not None:
-        tail = [said(text, "red") for text in fitting(f"◆ {words.ended}: ", table.ended)]
-    elif table.stall is not None:
-        tail = [said(text, "red") for text in fitting("◆ ", table.stall.reason)]
+        tail = [said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", table.ended)]
     elif table.pending is not None:
-        tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", "cyan")]
+        tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", Ink.CYAN)]
+    elif table.stall is not None:
+        tail = [said(text, Ink.RED) for text in fitting("◆ ", table.stall.reason)]
     elif table.operator_ask is not None:
         # Also a round a Keeper closed: the scene waits for this answer.
-        tail = [said(f"◆ {words.waiting}", "cyan")]
+        tail = [said(f"◆ {words.waiting}", Ink.CYAN)]
     else:
         tail = []
     return [*out, rule(words.title), *tail]

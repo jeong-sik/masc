@@ -2,21 +2,32 @@
 
 Every function here is pure. The die value comes in as an argument, so the
 caller owns the random source and the same campaign, round and seat always
-roll the same number."""
+roll the same number. What a scene may cost a seat comes in the same way: the
+schema of the narration holds it (narrate.py)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Iterable, assert_never
 
+
+@dataclass(frozen=True, slots=True)
+class Range:
+    """The whole numbers from `low` to `high`, both among them."""
+
+    low: int
+    high: int
+
+    def holds(self, value: int) -> bool:
+        return self.low <= value <= self.high
+
+    def __str__(self) -> str:
+        return f"{self.low}..{self.high}"
+
+
 DIE = 20
-ABILITY_MIN = 3
-ABILITY_MAX = 18
+ABILITY_SCORE = Range(3, 18)
 BASE_HP = 10
-DC_MIN = 5
-DC_MAX = 30
-HP_DELTA_MIN = -10
-HP_DELTA_MAX = 0
 
 
 class Ability(StrEnum):
@@ -136,21 +147,18 @@ def character(seat: str, name: str, operator: bool, abilities: Abilities) -> Cha
                      hp=max_hp(abilities), items=())
 
 
-def within(value: int, low: int, high: int) -> bool:
-    return low <= value <= high
-
-
 def abilities_problem(abilities: Abilities) -> str | None:
     """Why these scores cannot sit at the table, or None when they can."""
     for ability in Ability:
-        if not within(abilities.score(ability), ABILITY_MIN, ABILITY_MAX):
-            return f"{ability.value} is outside {ABILITY_MIN}..{ABILITY_MAX}"
+        if not ABILITY_SCORE.holds(abilities.score(ability)):
+            return f"{ability.value} is outside {ABILITY_SCORE}"
     return None
 
 
-def effects_problem(effects: Iterable[Effect], characters: tuple[Character, ...],
+def effects_problem(effects: Iterable[Effect], characters: tuple[Character, ...], loss: Range,
                     *, opening: bool) -> str | None:
-    """Why a narration's effects cannot be applied, or None when they can."""
+    """Why a narration's effects cannot be applied, or None when they can. A
+    scene changes the hit points of a seat by a number in [loss]."""
     seats = {character.seat for character in characters}
     seen: set[str] = set()
     for effect in effects:
@@ -158,8 +166,8 @@ def effects_problem(effects: Iterable[Effect], characters: tuple[Character, ...]
             return f"effect names {effect.seat}, which is not at the table"
         if effect.seat in seen:
             return f"two effects name {effect.seat}"
-        if not within(effect.hp_delta, HP_DELTA_MIN, HP_DELTA_MAX):
-            return f"{effect.seat} loses {effect.hp_delta}, outside {HP_DELTA_MIN}..{HP_DELTA_MAX}"
+        if not loss.holds(effect.hp_delta):
+            return f"{effect.seat} loses {effect.hp_delta}, outside {loss}"
         if effect.item is not None and not effect.item.strip():
             return f"{effect.seat} gains a blank item"
         if opening:

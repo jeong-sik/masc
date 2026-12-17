@@ -28,6 +28,8 @@ BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
 OPENING: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
                               "effects": [], "ended": False}
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -41,7 +43,7 @@ def payload_of(request: dict) -> dict:
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 def chose(request_id: str, choice: str) -> dict[str, object]:
@@ -182,6 +184,26 @@ class Refusal(unittest.TestCase):
         self.assertIsNone(self.table.table().decision)
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["exact_output"])
 
+    def test_words_in_place_of_a_choice_ask_again_and_the_model_reads_them(self):
+        refused = answered("x", {**OPENING, "dc": 99})
+        self.refused(refused)
+        decision = self.table.listed("ask")["request_id"]
+        wrote = said(decision, [("-choice", {"kind": "wrote", "text": "더 짧게 써 주세요"})])
+        assert self.table.flow.deliver(decision, wrote, 3.0)
+        again = self.table.listed("exact_output")
+        self.assertTrue(again["request_id"].endswith("-1-2"))
+        self.assertEqual([payload_of(again)[name] for name in ("refused", "operator_words")],
+                         ["dc is an integer in 5..30", "더 짧게 써 주세요"])
+        # The log holds the words, so a restarted worker asks for the same scene.
+        self.assertEqual(Flow(Log(self.table.state), PROMPTS, always).listing(), self.table.flow.listing())
+        # They stand while the scene has not come, and go with it.
+        self.refused(refused)
+        decision = self.table.listed("ask")["request_id"]
+        assert self.table.flow.deliver(decision, chose(decision, "retry"), 3.0)
+        self.assertEqual(payload_of(self.table.listed("exact_output"))["operator_words"], "더 짧게 써 주세요")
+        self.table.narrate(OPENING)
+        self.assertIsNone(self.table.table().stall)
+
     def test_an_effect_on_an_unknown_seat_or_on_the_opening_is_refused(self):
         self.assertEqual(payload_of(self.table.listed("exact_output"))["declarations"], [])
         self.refused(answered("x", {**OPENING, "effects": [{"seat": "brin", "hp_delta": -1}]}))
@@ -241,7 +263,7 @@ class Refusal(unittest.TestCase):
     def test_a_decision_the_host_brought_no_answer_to_ends_the_table_and_says_how(self):
         self.refused(answered("x", {**OPENING, "narration": " "}))
         decision = self.table.listed("ask")["request_id"]
-        assert self.table.flow.deliver(decision, {"status": "not_allowed", "cause": "lane off"}, 3.0)
+        assert self.table.flow.deliver(decision, {"status": "not_allowed", "reason": "lane off"}, 3.0)
         self.assertEqual((self.table.table().ended, self.table.flow.listing()),
                          ("the decision ended as not_allowed: lane off", ()))
 

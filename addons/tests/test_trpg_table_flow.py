@@ -20,6 +20,7 @@ from narrate import Fits  # noqa: E402
 from projection import rows  # noqa: E402
 from rules import Ability, Abilities, Member, abilities_problem, max_hp  # noqa: E402
 from table import Log, Table  # noqa: E402
+from themes import DEFAULT_THEME, THEMES  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
@@ -28,6 +29,8 @@ BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
 OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": [],
            "ended": False}
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -41,7 +44,7 @@ def payload_of(request: dict) -> dict:
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 def chose(request_id: str, choice: str) -> dict[str, object]:
@@ -152,17 +155,19 @@ class Theme(unittest.TestCase):
         self.assertEqual([type(line).__name__ for line in table.flow.read_events()[:2]],
                          ["CampaignOpened", "ThemeChosen"])
         self.assertEqual(table.table().theme, "sea")
-        # A table opened without one takes the classic look, and only a theme of the package's list opens one.
-        for theme, expected in ((None, "classic"), ("garden", None)):
-            with self.subTest(theme=theme), tempfile.TemporaryDirectory() as state:
-                fresh = Harness(Path(state))
-                outcome = fresh.flow.open("request-2", "premise", "ko", PARTY, 1.0, theme=theme or "classic")
-                if expected is None:
-                    self.assertEqual(outcome, Refused("the theme is one of classic, dungeon, sea, space"))
-                    self.assertFalse((Path(state) / "trpg-table" / "log.jsonl").exists())
-                else:
-                    fresh.flow.log.append(list(outcome))
-                    self.assertEqual(fresh.table().theme, expected)
+
+    def test_a_campaign_that_names_no_theme_is_played_under_the_default_one(self):
+        table = Harness(self.state)
+        outcome = table.flow.open("request-1", "premise", "ko", PARTY, 1.0)
+        assert not isinstance(outcome, Refused), outcome
+        table.flow.log.append(list(outcome))
+        self.assertEqual(table.table().theme, DEFAULT_THEME)
+
+    def test_a_theme_the_package_does_not_have_opens_nothing(self):
+        table = Harness(self.state)
+        self.assertEqual(table.flow.open("request-1", "premise", "ko", PARTY, 1.0, theme="garden"),
+                         Refused(f"the theme is one of {', '.join(THEMES)}"))
+        self.assertFalse((self.state / "trpg-table" / "log.jsonl").exists())
 
 
 class TakingSeats(unittest.TestCase):

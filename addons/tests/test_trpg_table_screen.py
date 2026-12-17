@@ -19,6 +19,8 @@ from screen import WIDTH, lines, wrap  # noqa: E402
 from table import Log  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
 OPENING = {"narration": "축축한 지하 감옥. 두 도적은 흘림 건초 위에서 정신을 차린다. 머리가 울리고 입맛이 쓰다.",
            "situation": "녹슨 감방 문의 자물쇠가 자유와의 마지막 걸림돌이다.", "dc": 13,
@@ -30,7 +32,7 @@ SECOND = {"narration": "브린의 어깨에 문이 열린다.", "situation": "�
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 class Wrap(unittest.TestCase):
@@ -110,11 +112,14 @@ class Screen(unittest.TestCase):
                 "성공" if roll.success else "실패")
             self.assertIn(expected, text)
             self.assertEqual(next(line for line in shown if line["text"] == expected)["ink"], "green" if roll.success else "red")
-        # The dice of the round before are facts too, for a screen that draws them.
-        self.assertEqual([(die["seat"], die["round"], die["value"], die["sides"], die["success"])
-                          for die in dice(table)],
-                         [(d.seat, 1, d.roll.die, 20, d.roll.success)
-                          for d in table.declarations if d.round_no == 1])
+        # The dice of the round before are drawn too. Two short lines tell each, in the words and the ink of
+        # the line above.
+        for die, declaration in zip(dice(table), (d for d in table.declarations if d.round_no == 1), strict=True):
+            roll = declaration.roll
+            assert roll is not None
+            self.assertEqual(die, {"sides": 20, "value": roll.die, "round": 1, "seat": declaration.seat, "told": [
+                {"text": f"d20 {roll.die} {roll.modifier:+d} = {roll.total}", "ink": None},
+                {"text": f"난이도 13 {'성공' if roll.success else '실패'}", "ink": "green" if roll.success else "red"}]})
         self.assertEqual(dice(None), [])
         # Nothing is owed and the round is open: no status line, but the seats that still owe one.
         self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
@@ -126,6 +131,13 @@ class Screen(unittest.TestCase):
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         # Before the first scene no round is played, and the title names none.
         self.assertEqual(lines(flow.table())[0], {"text": "TRPG 탁자", "ink": "cyan"})
+        # Why a narration could not be used is said until it is asked for again.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "dc": 99}), 1.2)
+        self.assertEqual(lines(flow.table())[-1], {"text": "◆ dc is an integer in 5..30", "ink": "red"})
+        decision = flow.listing()[0]["request_id"]
+        assert flow.deliver(decision, {"status": "answered", "responder": {"name": "operator"}, "answered_at": 1.4, "answers": [
+            {"question_id": f"{decision}-choice", "response": {"kind": "chose", "choice_ids": ["retry"]}}]}, 1.4)
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
         self.assertEqual(lines(flow.table())[0]["text"], "TRPG 탁자  ·  라운드 1")
         # An open round with nothing owed says nothing: the closing rule is the last line.

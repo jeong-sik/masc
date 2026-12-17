@@ -47,7 +47,9 @@ A table is played like this:
 A round ends the campaign when the model sets `ended`, when the party is at
 zero hit points, or when the operator ends a table where the model's answer
 could not be used. A refused answer is never repaired: the operator chooses
-between asking again, with the reason told to the model, and ending.
+between asking again, with the reason told to the model, and ending. Words
+the operator writes in place of a choice ask again too. The model reads them
+with the reason until the scene is narrated.
 
 ### Two kinds of table
 
@@ -75,25 +77,29 @@ the row shows.
 
 ## The screen
 
-The worker serves the table's screen itself, on port 19474 of the machine it
-runs on (`--screen-port` in `lane.toml`). Open `http://127.0.0.1:19474/` in a
-browser there. The Add-ons tab shows the same address on the `trpg/screen`
-row, or why the worker could not take the port. The table plays on without
-its screen, and the worker tries the port again every five seconds.
+The worker serves the table's screen itself, on a loopback port of the machine
+it runs on. `--screen-port` in `lane.toml` names the port. The `trpg/screen`
+reading in the Add-ons tab shows the address to open in a browser there, or
+why the worker could not take the port. The table plays on without its
+screen, and the worker tries the port again until it gets it.
 
 The screen is the table as text, drawn on a canvas: the party with its hit
 points and what it carries, the scene being played, the dice of the round
 before and of the round being played, and what the table waits for. The
-package lays out every line (`screen.py`). The page puts each letter on the
-column the package counted for it, by the runs of wide letters the worker
-serves, so a line keeps its shape whatever the font. It draws nothing until
-it has read them, and a read that fails is made again when the page next
+package lays out every line (`screen.py`), and the worker tells the page how:
+how many columns a line has, which letters take two of them, and which
+letters are a rule or a bar of hit points, which the page draws its own way.
+The page puts each letter on the column the package counted for it, so a line
+keeps its shape whatever the font. It draws nothing until it has read the
+layout and the themes, and a read that fails is made again when the page next
 shows a frame.
 
-A campaign is opened under a theme: `classic`, `dungeon`, `sea` or `space`,
-named by `trpg_open`'s `theme` and kept as a fact of the campaign. The page
-owns what each one looks like: paper, inks, the line of a rule, a motif
-(torches, waves, stars) and the dice.
+A campaign is opened under a theme and keeps it as a fact of the campaign.
+The `theme` input of `trpg_open` lists the themes there are.
+`screen/themes.json` holds them once: what each one looks like (paper, inks,
+the cells of a bar, the mark of a rule, a motif and the dice), and which one a
+campaign that names none is played under. The worker offers the names it
+reads there, and the page draws by the same file.
 
 ### Frames and replay
 
@@ -105,11 +111,11 @@ declaration logged. A replay rolls nothing.
   refreshes its frames after it answers each request, and the stream sends
   what is new. A die the newest line rolled tumbles for about a second and
   lands on the value the table rolled.
-- Replay: the deck plays the campaign from its first line, one frame at a time
-  at 1×, 2× or 4×. It steps back and forth and scrubs, and past the newest
-  frame it is live again. A jump shows the dice landed. The page reads the
-  frames it does not hold a hundred at a time, one request for each hundred,
-  and keeps them.
+- Replay: the deck plays the campaign from its first line, one frame at a
+  time, at the speed chosen on it. It steps back and forth and scrubs, and
+  past the newest frame it is live again. A jump shows the dice landed. The
+  page reads the frames it does not hold in pages as long as the worker
+  allows, one request for each page, and keeps them.
 
 Keys: space plays and pauses, ← and → step, Home goes to the first frame and
 End goes live.
@@ -125,6 +131,13 @@ it connects and whenever it changes, and the page drops the frames it holds
 of another one. A page that was showing a replay keeps its place if the new
 edition reaches it; otherwise it goes live.
 
+A tab can stay open while the worker is replaced by one of another package.
+The worker writes the page's name into the page it serves, and the stream
+names the page its worker serves now: a tab that shows another page loads
+itself again. The worker reads the page's files once, before it takes the
+port. A worker that cannot read them serves no screen and says why in the
+`trpg/screen` row.
+
 ### Who can read it
 
 The screen answers GET only, and only to this machine. A request whose Host
@@ -137,9 +150,10 @@ machine, the port needs a tunnel of its own; this package opens none.
 | Path | Answers |
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
-| `/api/frames?after=<n>&limit=<1..100>` | The frames after line `n`, their edition, and how many lines the log holds |
-| `/api/live?after=<n>` | An event stream: `table` names the edition and how many lines it holds, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
-| `/api/wide` | The runs of code points the package counts as two columns |
+| `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
+| `/api/frames?after=<n>&limit=<count>` | The frames after line `n`, their edition, and how many lines the log holds |
+| `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds and the page served, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
+| `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
 The page is plain JavaScript modules with no build step, and it draws in 2D
 without WebAssembly.
@@ -172,8 +186,10 @@ worker rolls nothing again.
 An ability score is 3 to 18 and its modifier is half of what exceeds ten,
 rounded down. A seat that joins by declaring is dealt four dice for each
 ability with the lowest left out. A check is a twenty-sided die plus the
-modifier against the scene's difficulty class. A scene costs a seat at most
-ten hit points and gives it at most one item.
+modifier against the scene's difficulty class. How hard a check may be and
+how many hit points a scene may cost a seat is in `schemas/narrate.json`,
+which the host checks the model's answer against. A scene gives a seat at
+most one item.
 
 ## Install and wiring
 

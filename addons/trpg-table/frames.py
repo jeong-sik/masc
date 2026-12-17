@@ -17,8 +17,8 @@ frames of two logs as one.
 
 A table holds the whole campaign up to its line: tables kept for every line
 would take memory that grows with the square of the campaign's length. The
-reader keeps one table in a hundred, and a page folds the log again from the
-kept table before it."""
+reader keeps the table after every MARK_EVERY lines, and a page folds the log
+again from the kept table before it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -35,7 +35,7 @@ from table import FOLDER, EventSource, Table, advance
 Frame = dict[str, object]
 # The screen before the first line: no campaign is open yet.
 UNOPENED: tuple[Line, ...] = tuple(lines(None))
-# The reader keeps the table after every this many lines.
+# How many lines of the log lie between two tables the reader keeps.
 MARK_EVERY = 100
 
 
@@ -140,7 +140,7 @@ class Frames:
             end = min(after + limit, total)
             if end <= after:
                 return Page(edition, total, ())
-            # One table is kept for each full hundred lines, and [after] is under the lines held.
+            # One table is kept for each full MARK_EVERY lines, and [after] is under the lines held.
             marked = after // MARK_EVERY
             table = self._marks[marked - 1] if marked else None
             folded = self._lines[marked * MARK_EVERY:end]

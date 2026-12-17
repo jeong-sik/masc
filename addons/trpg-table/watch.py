@@ -1,30 +1,38 @@
 """The table's screen, served by the worker on a loopback port.
 
 The worker owns the table, so it serves the table's screen: the page that
-draws it, the frames a replay plays back, and a stream that follows the table
-as it is played, and the letters it counts as two columns wide. Every
-request reads and nothing here writes. The console
-does not carry the page: a person opens the address that the `trpg/screen`
-row names, in a tab of their own.
+draws it, how its lines are laid out, the frames a replay plays back, and a
+stream that follows the table as it is played. Every request reads and
+nothing here writes. The console does not carry the page: a person opens the
+address that the `trpg/screen` row names, in a tab of their own. The tab stays
+open when a worker of another package takes over, so the stream names the page
+that is served now.
 
 The port is the package's own (`--screen-port` in lane.toml). The table plays
 on without it. A worker that cannot take the port says why in that row and
 tries again, so a worker that replaced another takes the port once the one
-before lets it go."""
+before lets it go.
+
+The worker reads the page's files once, before it takes the port: a package's
+files do not change while its worker runs. It writes the page's name into the
+page it serves, so a tab knows the page it was opened with, whatever it reads
+after."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sys
 import threading
-from typing import Callable, cast
+from types import MappingProxyType
+from typing import Callable, Mapping, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from frames import UNOPENED, Frames, Page, Readable, Unreadable
 from projection import row
-from screen import wide_letters
+from screen import layout
 
 HOST = "127.0.0.1"
 LANE = "trpg/screen"
@@ -32,10 +40,13 @@ SITE = Path(__file__).resolve().parent / "screen"
 PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/screen.mjs": ("screen.mjs", "text/javascript; charset=utf-8"),
          "/play.mjs": ("play.mjs", "text/javascript; charset=utf-8"),
-         "/screen.css": ("screen.css", "text/css; charset=utf-8")}
+         "/screen.css": ("screen.css", "text/css; charset=utf-8"),
+         "/themes.json": ("themes.json", "application/json; charset=utf-8")}
+# Where index.html holds the name of the page, empty as the package ships it.
+NAME_SLOT = b'data-page=""'
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-# The most frames one page of a replay holds.
+# The most frames one read of a replay brings.
 PAGE_LIMIT = 100
 # Seconds between the comments that keep a quiet stream open.
 KEEPALIVE_SECONDS = 15.0
@@ -54,6 +65,38 @@ class Serving:
 @dataclass(frozen=True, slots=True)
 class Unavailable:
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Site:
+    """The page as the worker serves it. [layout] is what /api/layout answers:
+    how the lines are laid out and the most frames one read brings. [name] is
+    a digest of the page's files and of [layout]. How a frame is read is in
+    those, so a page of another name may read it wrong. [files] are the
+    bodies served at each path; index.html carries [name] in its slot."""
+    files: Mapping[str, tuple[bytes, str]]
+    layout: Mapping[str, object]
+    name: str
+
+
+def read_site(site: Path = SITE, limit: int = PAGE_LIMIT) -> Site | Unavailable:
+    """The page in the folder [site], as a worker that reads [limit] frames
+    at most serves it."""
+    laid = {**layout(), "limit": limit}
+    try:
+        bodies = {path: ((site / name).read_bytes(), mime) for path, (name, mime) in PAGES.items()}
+    except OSError as error:
+        return Unavailable(f"the screen cannot read its page: {error}")
+    made = hashlib.sha256(json.dumps(laid, sort_keys=True).encode("utf-8"))
+    for body, _ in bodies.values():
+        made.update(body)
+    name = made.hexdigest()
+    page, mime = bodies["/"]
+    # A page without its name would take every worker for another and load itself again and again.
+    if page.count(NAME_SLOT) != 1:
+        return Unavailable(f"the screen's index.html holds {page.count(NAME_SLOT)} slots for its name, not one")
+    named = page.replace(NAME_SLOT, b'data-page="' + name.encode("ascii") + b'"')
+    return Site(MappingProxyType({**bodies, "/": (named, mime)}), MappingProxyType(laid), name)
 
 
 Screen = Serving | Unavailable
@@ -75,10 +118,15 @@ class Watch:
         self._server: _Server | None = None
 
     def start(self) -> None:
-        """Takes the port now if it can, so the first observation names the
-        address. If it cannot, a thread tries again until it can."""
-        if not self._take():
-            threading.Thread(target=self._retry, name="trpg-screen-retry", daemon=True).start()
+        """Reads the page, then takes the port now if it can, so the first
+        observation names the address. If it cannot take the port, a thread
+        tries again until it can. A page it cannot read is not read again."""
+        match read_site():
+            case Unavailable() as unread:
+                self._set(unread)
+            case Site() as site:
+                if not self._take(site):
+                    threading.Thread(target=self._retry, args=(site,), name="trpg-screen-retry", daemon=True).start()
 
     def stop(self) -> None:
         self._stopped.set()
@@ -104,9 +152,9 @@ class Watch:
                 fields = {"state": "unavailable", "text": reason}
         return row(LANE, "screen", "Screen", since, fields)
 
-    def _take(self) -> bool:
+    def _take(self, site: Site) -> bool:
         try:
-            server = _Server((HOST, self.port), self)
+            server = _Server((HOST, self.port), self, site)
         except OSError as error:
             self._set(Unavailable(f"the screen cannot take port {self.port} on {HOST}: {error.strerror or error}"))
             return False
@@ -116,9 +164,9 @@ class Watch:
         threading.Thread(target=server.serve_forever, name="trpg-screen", daemon=True).start()
         return True
 
-    def _retry(self) -> None:
+    def _retry(self, site: Site) -> None:
         while not self._stopped.wait(self._retry_seconds):
-            if self._take():
+            if self._take(site):
                 return
 
     def _set(self, screen: Screen) -> None:
@@ -133,9 +181,10 @@ class Watch:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], watch: Watch):
+    def __init__(self, address: tuple[str, int], watch: Watch, site: Site):
         super().__init__(address, _Handler)
         self.watch = watch
+        self.site = site
 
 
 def _count(text: str) -> int | None:
@@ -168,6 +217,10 @@ class _Handler(BaseHTTPRequestHandler):
     @property
     def watch(self) -> Watch:
         return cast(_Server, self.server).watch
+
+    @property
+    def site(self) -> Site:
+        return cast(_Server, self.server).site
 
     def watch_port(self) -> int:
         return cast(_Server, self.server).server_port
@@ -219,11 +272,11 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.answer(403, {"problem": "not from this screen"})
         split = urlsplit(self.path)
-        if split.path in PAGES and not split.query:
-            name, mime = PAGES[split.path]
-            return self.send(200, (SITE / name).read_bytes(), mime)
-        if split.path == "/api/wide" and not split.query:
-            return self.answer(200, {"wide": wide_letters()})
+        if split.path in self.site.files and not split.query:
+            body, mime = self.site.files[split.path]
+            return self.send(200, body, mime)
+        if split.path == "/api/layout" and not split.query:
+            return self.answer(200, dict(self.site.layout))
         if split.path == "/api/frames":
             query = _numbers(split.query, frozenset({"after", "limit"}))
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:
@@ -253,9 +306,9 @@ class _Handler(BaseHTTPRequestHandler):
     def stream(self, after: int) -> None:
         """The frames after [after], as they are written.
 
-        A stream first names the edition of the frames and how many there are
-        (a `table` event), and names them again when the edition changes under
-        it or the log can be read again. The frames that follow a `table`
+        A stream first names the edition of the frames, how many there are and
+        the page served (a `table` event), and names them again when the edition
+        changes under it or the log can be read again. The frames that follow a `table`
         event are of its edition. A stream that starts far behind sends the
         newest frame only: a replay reads the frames between page by page."""
         frames = self.watch.frames
@@ -275,7 +328,7 @@ class _Handler(BaseHTTPRequestHandler):
                             problem = reason
                     case Readable(now, total):
                         if now != edition or problem is not None:
-                            self.event("table", None, {"edition": now, "total": total})
+                            self.event("table", None, {"edition": now, "total": total, "page": self.site.name})
                             # A page told of another edition drops its frames and reads the ones it shows: the
                             # stream sends only what comes after. A page that names more lines than the log
                             # holds followed another log.

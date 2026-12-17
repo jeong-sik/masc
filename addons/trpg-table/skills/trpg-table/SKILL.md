@@ -37,8 +37,8 @@ Rules of the table:
 Running the table:
 
 - `trpg_open` opens a campaign with a premise and the language of its scenes,
-  under a `theme` when the operator names one: `classic`, `dungeon`, `sea` or
-  `space`. One table holds one campaign.
+  under a `theme` when the operator names one: the tool's `theme` input lists
+  them. One table holds one campaign.
 - `trpg_resolve` closes the round and asks for the next scene. Call it once
   every character that will act has declared. Pass the `round` from `trpg_table`.
   The scene waits for the

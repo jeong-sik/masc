@@ -1,15 +1,8 @@
 /* The page around the table's screen. The screen itself is drawn on the
-   canvas (screen.mjs); this only frames it and lays out the deck. */
-:root {
-  color-scheme: dark;
-  --paper: #000000;
-  --ink: #aaaaaa;
-  --dim: #666666;
-  --accent: #55ffff;
-}
-body[data-theme="dungeon"] { --paper: #050300; --ink: #cfc8bc; --dim: #6e655a; --accent: #ffb000; }
-body[data-theme="sea"] { --paper: #00121f; --ink: #dbe9f2; --dim: #5f8394; --accent: #7fffd4; }
-body[data-theme="space"] { --paper: #0a0016; --ink: #e4daf5; --dim: #7a6c9c; --accent: #c9a0ff; }
+   canvas (screen.mjs); this only frames it and lays out the deck. The colours
+   are the campaign's theme: screen.mjs sets --paper, --ink, --dim and --accent
+   on the body (play.mjs, cssOf), from themes.json. */
+:root { color-scheme: dark; }
 
 html, body { margin: 0; min-height: 100%; }
 body {

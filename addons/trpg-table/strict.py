@@ -2,10 +2,13 @@
 reader cannot read is an error, never a default."""
 from __future__ import annotations
 
-from typing import cast
+from enum import StrEnum
+from typing import TypeVar, cast
 
 from records import LogError
 from rules import Ability, Abilities
+
+_Name = TypeVar("_Name", bound=StrEnum)
 
 
 def obj(value: object, label: str) -> dict[str, object]:
@@ -49,19 +52,25 @@ def array(value: object, label: str) -> list[object]:
     return cast(list[object], value)
 
 
+def named(names: type[_Name], value: object) -> _Name | None:
+    """The member of the closed list [names] that [value] is the name of, or
+    None when it is the name of none."""
+    try:
+        return names(value)
+    except ValueError:
+        return None
+
+
 def abilities_of(value: object, label: str) -> Abilities:
-    """Six ability scores, each named and each an integer."""
+    """A score for every ability and for nothing else."""
     fields = obj(value, label)
-    scores: dict[str, int] = {}
-    for ability in Ability:
-        if ability.value not in fields:
-            raise LogError(f"{label} must name all six abilities")
-        scores[ability.value] = integer(fields[ability.value], f"{label}.{ability.value}")
-    return Abilities(**scores)
+    keys(fields, tuple(ability.value for ability in Ability), label)
+    return Abilities(**{ability.value: integer(fields[ability.value], f"{label}.{ability.value}")
+                        for ability in Ability})
 
 
 def ability_of(value: object) -> Ability:
-    try:
-        return Ability(text(value, "ability"))
-    except ValueError as error:
-        raise LogError("ability must be one of str, dex, con, int, wis, cha") from error
+    ability = named(Ability, text(value, "ability"))
+    if ability is None:
+        raise LogError(f"ability must be one of {', '.join(Ability)}")
+    return ability

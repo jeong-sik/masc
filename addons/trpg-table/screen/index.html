@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/screen.css">
 <script type="module" src="/screen.mjs"></script>
 </head>
-<body data-theme="classic" data-mode="live">
+<body data-mode="live" data-page="">
 <main>
   <canvas id="screen" role="img" aria-describedby="reader"></canvas>
   <pre id="reader" class="reader"></pre>
@@ -19,11 +19,7 @@
     <button id="forward" type="button">▶|</button>
     <input id="scrub" type="range" min="1" max="1" value="1" step="1">
     <output id="where"></output>
-    <select id="speed">
-      <option value="1">1×</option>
-      <option value="2">2×</option>
-      <option value="4">4×</option>
-    </select>
+    <select id="speed"></select>
     <button id="live" type="button">● LIVE</button>
   </nav>
   <p id="status" role="status"></p>

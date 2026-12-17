@@ -21,6 +21,7 @@ import urllib.request
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 SERVER = PACKAGE / "server.py"
 sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
 from themes import THEMES  # noqa: E402
 
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
@@ -37,8 +38,15 @@ OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "l
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
 SCENE = {"narration": "축축한 지하 감옥", "situation": "잠긴 철문", "dc": 12, "prompt": "무엇을 합니까",
          "effects": [], "ended": False}
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 # A test that hangs on a read is killed after this long.
 DEADLINE_SECONDS = 20
+
+
+def narrated(output: object) -> dict[str, object]:
+    """A narration the host answered."""
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 class Worker:
@@ -160,6 +168,30 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.worker.requests(), [])
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
 
+    def test_the_manifest_says_the_names_the_worker_has(self):
+        """The host reads the manifest before the worker runs, so it says the
+        worker's lanes, fields and action again."""
+        manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
+        tools = {tool["name"]: tool["inputSchema"] for tool in self.worker.rpc("tools/list", {})["result"]["tools"]}
+        self.assertIn(manifest["world"]["actions"]["tool"], tools)
+        self.assertEqual(tools["lane_observe"]["properties"]["binding"],
+                         json.loads(manifest["interface"]["binding_schema"]))
+        self.scene()
+        self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
+        lanes = self.worker.lanes(self.worker.observe())
+        # Every lane rings an output but the one that says where the screen is.
+        self.assertEqual({lane for output in manifest["world"]["outputs"].values() for lane in output["lanes"]},
+                         set(lanes) - {"trpg/screen"})
+        shown = json.loads(manifest["interface"]["presentation"])
+        for reading in shown["readings"]:
+            with self.subTest(reading=reading["label"]):
+                field, = reading["path"]
+                self.assertTrue(all(field in row["fields"] for row in lanes[reading["lane_id"]]))
+        button, = shown["actions"]
+        row, = lanes[button["lane_id"]]
+        pressed = {**button["fixed"], **{name: row["fields"][field] for name, (field,) in button["from_row"].items()}}
+        self.assertEqual(self.worker.act("r-1", pressed)["result"], {"round": 1, "closed": True})
+
     def test_a_round_over_stdio(self):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-0",
                                                           "action": {"kind": "declare", "seat": "brin", "intent": "문을 찬다",
@@ -172,7 +204,9 @@ class OverStdio(unittest.TestCase):
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
-        self.assertTrue(self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE}))
+        # The numbers of the prompt are filled in before the host sees it.
+        self.assertNotIn("{{", narration["system"])
+        self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
         question, = self.worker.requests()
         self.assertEqual(question["kind"], "ask")
         declared = self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
@@ -260,6 +294,15 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "open-1",
                                                           "action": {"kind": "retire"}}),
                          "'retire' is not an action of this table")
+        # The fields of an action are the ones its schema names for its kind.
+        for action, problem in (({"kind": "resolve", "seat": "brin"}, "no such fields: seat"),
+                                ({"kind": "declare", "seat": "brin"}, "missing fields: ability, intent"),
+                                ({"kind": "declare", "seat": "brin", "intent": "문을 찬다", "dice": 20},
+                                 "missing fields: ability; no such fields: dice")):
+            with self.subTest(action=action):
+                self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "a-1",
+                                                                  "action": action}),
+                                 f"{action['kind']}: {problem}")
         bound = self.worker.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []},
                                                   "sources": [{"source_id": "x"}]})
         self.assertEqual((bound["isError"], bound["content"][0]["text"]), (True, "this table binds no sources"))
@@ -271,14 +314,14 @@ class OverStdio(unittest.TestCase):
         """Open the campaign, narrate the first scene, and name its question."""
         opened = self.worker.act("open-1", OPEN)
         narration, = self.worker.requests()
-        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
         return f"ask-{opened['result']['campaign']}-1"
 
     def opened_by_a_keeper(self) -> None:
         """A game master opens the campaign and the first scene is narrated."""
         self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko"})
         narration, = self.worker.requests()
-        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
 
     def seen(self, name: str, tool: str, arguments: dict) -> dict:
         """What a Keeper's call answered, which must not be an error."""
@@ -295,7 +338,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"], opened["theme"]),
                          (True, [], True, "dungeon"))
         narration, = self.worker.requests()
-        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
         # The operator has no seat at a table a Keeper opened, so nobody is asked.
         self.assertEqual(self.worker.requests(), [])
         read = self.worker.keeper("trpg-kiri", "trpg_table", {})
@@ -343,7 +386,7 @@ class OverStdio(unittest.TestCase):
         viewed = self.seen("kiri", "trpg_table", {})["round"]
         self.worker.act("next", {"kind": "resolve", "round": viewed})
         pending, = self.worker.requests()
-        self.assertTrue(self.worker.deliver(pending["request_id"], {"status": "answered", "output": SCENE}))
+        self.assertTrue(self.worker.deliver(pending["request_id"], narrated(SCENE)))
         for caller, tool, args in (
                 ("kiri", "trpg_turn", {"round": viewed, "intent": "문을 찬다", "ability": "str"}),
                 ("gm", "trpg_resolve", {"round": viewed})):
@@ -355,7 +398,7 @@ class OverStdio(unittest.TestCase):
         self.assertTrue(self.seen("gm", "trpg_resolve", {"round": current["round"]})["narration_pending"])
 
     def test_the_theme_comes_from_the_package_s_list(self):
-        refused = "the theme is one of classic, dungeon, sea, space"
+        refused = f"the theme is one of {', '.join(THEMES)}"
         for tool, arguments in (("trpg_open", {"premise": "두 도적", "language": "ko", "theme": "garden"}),
                                 ("trpg_open", {"premise": "두 도적", "language": "ko", "theme": 7})):
             with self.subTest(arguments=arguments):
@@ -376,13 +419,13 @@ class OverStdio(unittest.TestCase):
     def test_what_a_keeper_is_refused(self):
         self.opened_by_a_keeper()
         for tool, arguments, message in (
-                ("trpg_table", {"seat": "kiri"}, "trpg_table arguments fields must be exactly []"),
+                ("trpg_table", {"seat": "kiri"}, "trpg_table arguments: no such fields: seat"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다"},
-                 "trpg_turn arguments fields must be exactly ['ability', 'intent', 'round']"),
+                 "trpg_turn arguments: missing fields: ability"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "luck"},
                  "ability must be one of str, dex, con, int, wis, cha"),
                 ("trpg_open", {"premise": "또 하나의 캠페인", "language": "ko"}, "a campaign is already open at this table"),
-                ("trpg_resolve", {}, "trpg_resolve arguments fields must be exactly ['round']"),
+                ("trpg_resolve", {}, "trpg_resolve arguments: missing fields: round"),
                 ("trpg_resolve", {"round": True}, "round must be an integer"),
                 ("trpg_retire", {}, "'trpg_retire' is not a tool of this table")):
             with self.subTest(tool=tool, arguments=arguments):
@@ -470,7 +513,7 @@ class OverStdio(unittest.TestCase):
     def test_a_narration_with_text_the_log_cannot_keep_goes_to_the_operator_once(self):
         self.worker.act("open-1", OPEN)
         narration, = self.worker.requests()
-        bad = {"status": "answered", "output": {**SCENE, "narration": "축축한 \ud800 감옥"}}
+        bad = narrated({**SCENE, "narration": "축축한 \ud800 감옥"})
         self.assertEqual(self.worker.deliver(narration["request_id"], bad), True)
         # Before, every delivery of the same result failed again and the host brought it for ever.
         self.assertFalse(self.worker.deliver(narration["request_id"], bad))
@@ -543,8 +586,8 @@ class OverStdio(unittest.TestCase):
         self.addCleanup(narrow.close)
         self.assertEqual(narrow.act("open-1", OPEN)["status"], "confirmed")
         narration, = narrow.requests()
-        assert narrow.deliver(narration["request_id"], {"status": "answered", "output": {
-            **SCENE, "situation": "긴 복도다. " * 400}})
+        assert narrow.deliver(narration["request_id"], narrated({
+            **SCENE, "situation": "긴 복도다. " * 400}))
         reply = narrow.call("lane_host_requests", {})
         self.assertEqual((reply["isError"], reply["content"][0]["text"]),
                          (True, "a host request does not fit the frame of 7000 bytes"))

@@ -78,6 +78,10 @@ presentation = '''{"description":"Multi-channel live multimedia broadcast statio
   {"lane_id":"radio/air","path":["catalog_tracks"],"label":"Tracks","format":"number"},
   {"lane_id":"radio/air","path":["media_assets"],"label":"Media vault","format":"number"},
   {"lane_id":"radio/air","path":["human_requests_pending"],"label":"Human asks","format":"number"},
-  {"lane_id":"radio/air","path":["external_requests_pending"],"label":"Agent intake","format":"number"}
+  {"lane_id":"radio/air","path":["external_requests_pending"],"label":"Agent intake","format":"number"},
+  {"lane_id":"radio/air","path":["listeners"],"label":"Listening tabs","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_hidden"],"label":"Hidden tabs","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_apple"],"label":"Apple Music connected","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_station"],"label":"Hearing station audio","format":"number"}
 ]}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

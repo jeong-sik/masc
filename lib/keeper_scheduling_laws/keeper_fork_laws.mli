@@ -153,11 +153,11 @@ val recovery_committed : journal_gate -> ('a1, 'a2, 'a3) phase -> journal_gate
 
 val can_recheck : journal_gate -> bool
 
-val certified : ('a2 -> bool) -> scope -> ('a1, 'a2, 'a3) phase -> bool
+val certified : ('a1, 'a2, 'a3) phase -> bool
 
 val recallable :
-  ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> ('a2 -> bool) -> scope ->
-  'a4 -> 'a4 -> 'a5 -> 'a5 -> ('a1, 'a2, 'a3) phase -> bool
+  ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> 'a4 -> 'a4 -> 'a5 -> 'a5 ->
+  ('a1, 'a2, 'a3) phase -> bool
 
 type exposure =
 | Inline_proposal
@@ -208,10 +208,6 @@ type 'id conversation_key =
 
 val same_conversation :
   ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key -> bool
-
-val same_reader :
-  ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key ->
-  bool -> bool -> bool -> bool
 
 type operation_record =
 | Unseen

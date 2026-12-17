@@ -976,45 +976,33 @@ Proof.
   destruct before; simpl in Step; try discriminate; auto.
 Qed.
 
-(** A context edge must point backwards on the appropriate journal clock.
-    Compare settlement sequence for siblings (reverse completion is normal),
-    and admission tickets for sequential turns of a conversation. The
-    adapter supplies a typed audience containing the owner and lifetime.
-    A proposal is only a sibling result. It cannot supply an external reply. *)
+(** A context edge must point backwards on the settlement clock: siblings
+    may complete in reverse order. The adapter supplies a typed audience
+    containing the owner and lifetime. Only a sibling's proposal is
+    recalled, so it cannot supply an external reply. *)
 Section Recall.
 Context {D R P audience clock : Type}.
 Variable same : audience -> audience -> bool.
 Variable earlier : clock -> clock -> bool.
-Variable verified : R -> bool.
 Local Abbreviation state := (phase D R P).
 
-Definition certified (mode : scope) (s : state) :=
-  match mode, settled s with
-  | Private, Some (Proposed _) => true
-  | Scoped, Some (Applied _ r) => verified r
-  | _, _ => false
+Definition certified (s : state) :=
+  match settled s with
+  | Some (Proposed _) => true
+  | _ => false
   end.
 
-Definition recallable (mode : scope) (target origin : audience)
+Definition recallable (target origin : audience)
     (position prior : clock) (s : state) :=
-  same target origin && earlier prior position && certified mode s.
+  same target origin && earlier prior position && certified s.
 
-Theorem recall_exact m a b now past s :
-  recallable m a b now past s = true <->
-  same a b = true /\ earlier past now = true /\ certified m s = true.
+Theorem recall_exact a b now past s :
+  recallable a b now past s = true <->
+  same a b = true /\ earlier past now = true /\ certified s = true.
 Proof. unfold recallable. rewrite !andb_true_iff. tauto. Qed.
 
-Theorem recall_scoped a b now past s :
-  recallable Scoped a b now past s = true ->
-  exists d r, settled s = Some (Applied d r) /\ verified r = true.
-Proof.
-  rewrite recall_exact. intros [_ [_ H]]. unfold certified in H.
-  destruct (settled s) as [[d|d r|p| |d p]|] eqn:E; try discriminate.
-  eauto.
-Qed.
-
 Theorem recall_private a b now past s :
-  recallable Private a b now past s = true ->
+  recallable a b now past s = true ->
   exists d, settled s = Some (Proposed d).
 Proof.
   rewrite recall_exact. intros [_ [_ H]]. unfold certified in H.
@@ -1022,17 +1010,17 @@ Proof.
   eauto.
 Qed.
 
-Theorem foreign_result_hidden m a b now past s :
-  same a b = false -> recallable m a b now past s = false.
+Theorem foreign_result_hidden a b now past s :
+  same a b = false -> recallable a b now past s = false.
 Proof. unfold recallable. now intros ->. Qed.
 
-Theorem no_future_context m a b now past s :
-  earlier past now = false -> recallable m a b now past s = false.
+Theorem no_future_context a b now past s :
+  earlier past now = false -> recallable a b now past s = false.
 Proof. unfold recallable. intros ->. now rewrite Bool.andb_false_r. Qed.
 
-Theorem acknowledgement_preserves_context m a b now past o :
-  recallable m a b now past (Ready o) =
-  recallable m a b now past (Joined o).
+Theorem acknowledgement_preserves_context a b now past o :
+  recallable a b now past (Ready o) =
+  recallable a b now past (Joined o).
 Proof. reflexivity. Qed.
 End Recall.
 
@@ -1232,10 +1220,9 @@ Theorem local_retry_exact permitted reduced settled :
   permitted = true /\ reduced = true /\ settled = true.
 Proof. unfold local_retry. rewrite !andb_true_iff. tauto. Qed.
 
-(** Native messages have two distinct scopes. A conversation orders
-    everyone speaking there. Memory is further partitioned by speaker,
-    receiver and the lifetime of this Keeper. A Discord thread is itself
-    a channel. The parent is part of the binding, never an alias for it. *)
+(** A conversation orders everyone speaking in one Slack thread or Discord
+    channel. A Discord thread is itself a channel. The parent is part of
+    the binding, never an alias for it. *)
 Inductive conversation_key (id : Type) :=
 | SlackThread (team channel root : id)
 | DiscordChannel (guild channel : id).
@@ -1255,9 +1242,6 @@ Definition same_conversation (a b : conversation_key id) :=
   | _,_ => false
   end.
 
-Definition same_reader a b (speaker binding lifetime : bool) :=
-  same_conversation a b && speaker && binding && lifetime.
-
 Theorem distinct_networks t c r g d :
   same_conversation (SlackThread t c r) (DiscordChannel g d) = false.
 Proof. reflexivity. Qed.
@@ -1271,15 +1255,6 @@ Theorem discord_channel_exact g c h d :
   same_conversation (DiscordChannel g c) (DiscordChannel h d) = true <->
   eq_id g h = true /\ eq_id c d = true.
 Proof. simpl. apply andb_true_iff. Qed.
-
-Theorem reader_requires_order a b s d k :
-  same_reader a b s d k = true <->
-  same_conversation a b = true /\ s = true /\ d = true /\ k = true.
-Proof. unfold same_reader. rewrite !andb_true_iff. tauto. Qed.
-
-Theorem another_speaker_forgets a b d k :
-  same_reader a b false d k = false.
-Proof. unfold same_reader. now rewrite andb_false_r. Qed.
 End Conversation.
 
 (** Both admissions are checked by the one writer of the Keeper. A
@@ -1415,11 +1390,6 @@ Theorem delivery_order_for_dialogue a b :
   shares_destination (Some a) (Some b) = true <->
   same_conversation eq_id a b = true.
 Proof. reflexivity. Qed.
-
-Theorem same_reader_same_destination a b s d k :
-  same_reader eq_id a b s d k = true ->
-  shares_destination (Some a) (Some b) = true.
-Proof. rewrite reader_requires_order. simpl. tauto. Qed.
 
 Theorem blocked_handoff {ticket : Type} (busy : list target) (row : target * ticket) :
   free (shares_destination) busy row = true ->

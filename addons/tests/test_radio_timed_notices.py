@@ -7,7 +7,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
-from models import SegmentKind
+from models import SegmentKind, TrackSource
+from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 
 STEP_SECONDS = 5
@@ -36,6 +37,162 @@ class TimedNotices(test_radio_reserve.ReserveStation):
     def minutes(self, segments):
         tz = self.config.station.tz()
         return [datetime.fromtimestamp(s["started_at"], tz).strftime("%H:%M") for s in segments]
+
+    async def stock(self, *seconds):
+        """Yesterday the presenter aired one reviewed song of each length."""
+        tracks = []
+        for i, length in enumerate(seconds):
+            # Without a reel the auto DJ plays any other track in the catalogue.
+            track = self.store.upsert_track(track_id=f"RESERVE{i:04d}", source=TrackSource.YOUTUBE,
+                                            artist=f"가수 {i}", title=f"노래 {i}", seconds=length)
+            tracks.append(track["id"])
+            draft = await self.air.speak(actor="host-a", channel="main", text="오늘의 한 곡입니다. {song}.", consent=True,
+                                         delivery="scripted", listen_for="첫 소절을 들어 보세요.", track_id=track["id"])
+            event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                           (draft["script_id"],)).fetchone()
+            await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, None)
+            await self.air.tick()
+            self.assertEqual((await self.boundary())["track_id"], track["id"])
+            self.now = self.store.current_segment()["ends_at"]
+        self.now = _kst_ts(16, 12) + 86400
+        self.reel()
+        self.configure(after_seconds=1)
+        await self.air.tick()
+        return tracks
+
+    def add_clip(self, clip):
+        (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + bytes(512))
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, clip])
+
+    def songs(self, started):
+        return [s["track_id"] for s in started if s["kind"] == SegmentKind.TRACK]
+
+    async def test_a_window_airs_its_notice_before_the_next_of_many_songs(self):
+        self.use(timed_minutes=[0, 30])
+        ids = await self.stock(*[200] * 18)
+        started = await self.broadcast(_kst_ts(17, 5) + 86400)
+        notices = [s for s in started if s["title"] == "bumper"]
+        self.assertEqual([m[:4] for m in self.minutes(notices)], ["16:3", "17:0"])
+        self.assertGreater(len(self.songs(started)), 10)
+        self.assertEqual(len(set(self.songs(started))), len(self.songs(started)))
+        self.assertTrue(set(self.songs(started)) <= set(ids))
+
+    async def test_the_longest_rested_song_returns_when_no_fresh_one_is_left(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(400, 400, 400)
+        started = self.songs(await self.broadcast(_kst_ts(17, 20) + 86400))
+        self.assertGreater(len(started), 6)
+        self.assertEqual(len(set(started[:3])), 3)
+        self.assertEqual(started[3:], started[:-3])
+        day, _ = self.config.station.broadcast_day(self.now)
+        self.assertFalse(self.air.reserve.inventory(self.air, "main", self.now, day, 180).available)
+
+    async def test_a_returning_song_the_presenter_plays_first_waits_again(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(400, 400, 400)
+        fresh = []
+        while not (pick := self.air.reserve.prepared.get("main")) or pick.last_heard is None:
+            fresh += self.songs(await self.broadcast(self.now + STEP_SECONDS))
+            self.assertLess(len(fresh), 4)
+        self.assertEqual(pick.recording.track_id, fresh[0])
+        # The presenter airs that song first.
+        play = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, speaker="host-a", duration=1,
+                                          track_id=fresh[0], now=self.now)
+        self.store.db.execute("UPDATE segments SET status='finished', started_at=?, ends_at=? WHERE id=?",
+                              (self.now, self.now, play["id"]))
+        self.assertEqual(self.songs(await self.broadcast(self.now + 500))[:1], fresh[1:2])
+
+    async def test_one_song_never_follows_itself(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(400)
+        self.assertEqual(len(self.songs(await self.broadcast(_kst_ts(17, 20) + 86400))), 1)
+
+    async def test_a_station_original_covers_the_time_between_windows(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(200)
+        self.path.unlink()
+        self.add_clip(StationClip("theme", "T", "main-theme.mp3", 100, 2, Rotation("original", channels=("main",))))
+        started = await self.broadcast(self.now + 600)
+        self.assertIn("theme", [s["title"] for s in started])
+
+    async def test_a_campaign_due_after_a_guest_is_not_joined_by_a_notice(self):
+        await self.history()
+        self.use(timed_minutes=[0, 30], panel_pickup_hold_seconds=30)
+        self.add_clip(StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=30)))
+        self.now = _kst_ts(16, 30) + 86400 + 2
+        self.assertIsNotNone(self.air._recent_notices(self.member, self.config.station, self.now))
+        # A spot booked for another minute that starts late still takes this window.
+        self.add_clip(StationClip("Ad", "A", "ad.mp3", 9, None, Rotation("ad", minute=31)))
+        self.now += 60
+        await self.broadcast(self.now + 60)
+        self.assertIsNotNone(self.air._recent_notices(self.member, self.config.station, self.now))
+
+    async def test_a_notice_on_the_first_second_uses_up_its_window(self):
+        await self.history()
+        self.use(timed_minutes=[0, 30])
+        self.now = _kst_ts(16, 30) + 86400
+        await self.air.tick()
+        self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+        play = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station", duration=10,
+                                          audio_file="station-bumper.mp3", now=self.now)
+        self.store.record_station_play(self.store.start_segment(play["id"], self.now), "bumper", None, None)
+        self.assertIsNotNone(self.air._recent_notices(self.member, self.config.station, self.now + 10))
+        self.assertIsNone(self.air._recent_notices(self.member, self.config.station, self.now + 1800))
+
+    async def test_several_songs_can_cover_one_private_answer(self):
+        self.use(timed_minutes=[0, 30], panel_buffer_seconds=800, panel_followup_seconds=800,
+                 panel_ask_timeout_seconds=900, panel_pickup_hold_seconds=30)
+        await self.stock(200, 200, 200, 200, 200, 200)
+        self.configure(after_seconds=1, before_panel=True)
+        self.air.prepare_panel = True
+        await self.broadcast(self.now + 20)
+        question = await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        started = await self.broadcast(self.now + 600)
+        self.assertEqual(len(self.songs(started)), 2)
+        self.assertEqual(self.store.next_queued("main")["id"], question["voice_segment"]["id"])
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                            decision="accept", text="귀가 먼저 열려요.", consent=True)
+        while (await self.boundary())["id"] != answer["segment"]["id"]:
+            pass
+        # The wait for the presenter ends, a song starts, and they ask again behind it.
+        self.assertEqual(len(self.songs(await self.broadcast(self.store.current_segment()["ends_at"] + 60))), 1)
+        followup = await self.air.speak(actor="host-a", text="그러면 눈을 감아 볼까요?", consent=True,
+                                        thread_id=question["panel_ask"]["thread_id"], ask_guest="guest-c")
+        self.assertEqual(len(self.songs(await self.broadcast(self.now + 240))), 1)
+        self.assertEqual(self.store.next_queued("main")["id"], followup["voice_segment"]["id"])
+
+    async def test_a_station_song_keeps_the_line_the_presenter_is_recording(self):
+        for minutes, kept in (([0, 30], True), ([], False)):
+            with self.subTest(timed_minutes=minutes):
+                if not self.air.breaks:
+                    await self.stock(200, 200, 200)
+                self.use(timed_minutes=minutes)
+                before = self.air.queue_revision("host-a", "main", self.now)
+                intro = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="station",
+                                                   duration=5, programme_key="p", now=self.now)
+                song = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, speaker="station",
+                                                  duration=200, track_id=self.track["id"], programme_key="p", now=self.now)
+                self.store.attach_intro(song["id"], intro["id"])
+                self.store.record_station_play(intro, "reserve", None, None)
+                self.assertEqual(self.air.queue_revision("host-a", "main", self.now) == before, kept)
+                self.assertEqual(self.air.scripts.next_song_reserved("main"), not kept)
+                self.store.cancel_queued("main")
+
+    async def test_a_busy_presenter_costs_one_introduction(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(200, 200, 200)
+        self.voice.calls.clear()
+        for line in range(6):
+            await self.prepare()
+            await self.air.speak(actor="host-a", channel="main", text=f"{line}번째 이야기입니다.", consent=True,
+                                 delivery="ad_lib")
+            await self.prepare()
+            while self.store.next_queued("main"):
+                await self.boundary()
+            self.now += 2
+        self.assertEqual(len([speaker for speaker, _ in self.voice.calls if speaker == "station"]), 1)
+        self.assertEqual(len(self.songs(await self.broadcast(self.now + 60))), 1)
 
     async def test_a_quiet_hour_has_one_notice_per_window_and_a_song_without_waiting_for_one(self):
         await self.history()

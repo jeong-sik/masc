@@ -1729,23 +1729,43 @@ class RadioStore:
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
-    def playout_identity(self, channel: str) -> list[tuple]:
+    # A reserve introduction or the song it announces. A skipped or failed one
+    # still counts as a decision about the queue.
+    _STATION_SONG = """(s.status IN ('queued','playing','finished') AND EXISTS (
+        SELECT 1 FROM station_plays p WHERE p.category='reserve' AND p.segment_id=coalesce(
+            (SELECT i.intro_segment_id FROM track_intros i WHERE i.track_segment_id=s.id), s.id)))"""
+
+    def station_songs(self, ids: list[str]) -> set[str]:
+        return {r[0] for r in self.db.execute(
+            f"SELECT s.id FROM segments s WHERE s.id IN (SELECT value FROM json_each(?)) AND {self._STATION_SONG}",
+            (json.dumps(ids),),
+        )}
+
+    def queued_song(self, channel: str, *, station_songs: bool = True) -> bool:
+        return self.db.execute(
+            f"""SELECT 1 FROM segments s WHERE s.channel=? AND s.status=? AND s.kind=?
+                   AND (? OR NOT {self._STATION_SONG}) LIMIT 1""",
+            (channel, SegmentStatus.QUEUED, SegmentKind.TRACK, station_songs),
+        ).fetchone() is not None
+
+    def playout_identity(self, channel: str, *, station_songs: bool = True) -> list[tuple]:
         """Preserve the last deliberate insertion even after the queue drains."""
         # Only an actual, untimed station play can fill a gap without
         # invalidating a DJ decision. Keep queued spots, timed notices, failed
         # or interrupted plays, newsroom speech and unregistered station items.
         # Keep the two lookups indexed and deduplicate an active last insertion.
         rows = self.db.execute(
-            """SELECT id, status, started_at, ends_at FROM segments
+            f"""SELECT id, status, started_at, ends_at FROM segments
                WHERE rowid IN (
-                   SELECT rowid FROM segments WHERE channel = ?1 AND status IN ('playing', 'queued')
-                     AND (station_fill = 0 OR status = 'queued')
+                   SELECT s.rowid FROM segments s WHERE s.channel = ?1 AND s.status IN ('playing', 'queued')
+                     AND (s.station_fill = 0 OR s.status = 'queued') AND (?2 OR NOT {self._STATION_SONG})
                    UNION ALL
-                   SELECT MAX(rowid) FROM segments INDEXED BY idx_segments_decision
-                     WHERE channel = ?1 AND (station_fill = 0 OR status NOT IN ('playing', 'finished'))
+                   SELECT MAX(s.rowid) FROM segments s INDEXED BY idx_segments_decision
+                     WHERE s.channel = ?1 AND (s.station_fill = 0 OR s.status NOT IN ('playing', 'finished'))
+                       AND (?2 OR NOT {self._STATION_SONG})
                )
                ORDER BY created_at, id""",
-            (channel,),
+            (channel, station_songs),
         )
         return [tuple(row) for row in rows]
 
@@ -2662,6 +2682,14 @@ class RadioStore:
             (json.dumps(sorted(used)), channel, since, until, json.dumps(credits)),
         )
         return {r[0] for r in matches}
+
+    def last_track_starts(self, channel: str) -> dict[str, float]:
+        """When each recording last started on this channel, whoever chose it."""
+        return dict(self.db.execute(
+            """SELECT track_id, max(started_at) FROM segments
+                WHERE channel=? AND kind='track' AND track_id IS NOT NULL AND started_at IS NOT NULL
+                GROUP BY track_id""", (slug(channel, "channel"),),
+        ).fetchall())
 
     def aired_tracks(self, channel: str, since: float, until: float, *, replacing: str | None = None) -> set[str]:
         """All aired IDs plus releases matching the credits at the actual start."""

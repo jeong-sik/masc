@@ -1140,17 +1140,23 @@ restarts. The default is 0 and the maximum is 3,600 seconds.
 
 To air one notice at set times instead, list minutes of the hour under
 `[station]`, for example `timed_minutes = [0, 30]`. Each minute opens an
-eight-minute window. The first cut inside it airs one station ID or promo,
-unless a timed advert or campaign has started in that window. Notices rest
-at every other time. A quiet presenter is then covered by an introduced
-station original or a song from the music reserve below, also while the
-presenter's next line is being prepared, reviewed or recorded, and while a
-guest prepares a private answer if the song fits that wait. The song plays
-to its end and the prepared line follows it. If nothing fits before a timed
-spot or the end of a programme, the station is quiet until then. Set
-`panel_pickup_hold_seconds` as well, or a guest's reply keeps songs off the
-air until the presenter returns. Windows must be more than eight minutes
-apart. The default is an empty list, which keeps notices as ordinary fill.
+eight-minute window. The first gap inside it airs one station ID or promo
+ahead of any song. A timed advert or campaign that is due or has started in
+that window takes its place. Notices rest at every other time, and
+introduced station originals and the music reserve below cover a quiet
+presenter, also while the next line is being prepared, reviewed or
+recorded. The song plays to its end and the prepared line follows it. It
+leaves the presenter's `queue_revision` and their `one_song_ahead` slot as
+they were. While a guest prepares a private answer, only a reserve song can
+air, and only with `before_panel` in `music-reserve.json` and if it fits
+that wait.
+
+Without notices the station is quiet when nothing fits before a timed spot
+or the end of a programme, and between windows once every song has aired
+and no reserve is set up. Set `panel_pickup_hold_seconds` as well, or a
+guest's reply keeps songs off the air until the presenter returns. Windows
+must be more than eight minutes apart. The default is an empty list, which
+keeps notices as ordinary fill.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
@@ -1500,7 +1506,11 @@ it would now overrun the shift or a spot, or its required source is unavailable.
 With `one_song_ahead`, a different song in review also holds the only slot.
 With `timed_minutes` under `[station]`, the reserve starts without waiting
 for `after_seconds`, and neither a presenter who is still preparing nor a
-song in review holds it back.
+song in review holds it back. When no fresh song fits, the one that has
+rested longest on this channel returns before `song_cooldown_hours` or
+`one_play_per_day` would allow it. These limits still apply to the
+presenter's own picks, and `available` stays at 0, so the curator is still
+asked for new music.
 
 Optionally set `"before_panel": true` in this file. While the station is
 holding an unheard opening exchange and the announcement threshold has

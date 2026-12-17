@@ -1,0 +1,612 @@
+// @ts-check
+// The table's screen in a tab of its own. The worker serves this page and its
+// frames (watch.py): the page follows the table live, plays its history back
+// frame by frame, and rolls each new die until it lands on the value the log
+// holds. Every letter stands on the cell the package counted for it.
+//
+// The page keeps the frames of one edition (frames.py). The stream names the
+// edition when it connects and whenever the frames change under it; the page
+// drops what it holds when the name changes, and only the stream changes it.
+import {
+  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, TRAY_HEIGHT,
+  arrived, cells, deck, face, inkOf, live, pause, play, rebased, rolled, rolls, screenSize, seek, step,
+  themeOf, tick, trayColumns, unit, wideBy, withSpeed,
+} from './play.mjs'
+
+/** @typedef {import('./play.mjs').Frame} Frame */
+/** @typedef {import('./play.mjs').Die} Die */
+/** @typedef {import('./play.mjs').Line} Line */
+/** @typedef {import('./play.mjs').Theme} Theme */
+/** @typedef {import('./play.mjs').Deck} Deck */
+// The worker that serves this page answers these requests too, from the same
+// package: the shapes are those frames.py and watch.py write.
+/** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
+/** @typedef {{ edition: string, total: number }} Named */
+/** @typedef {{ problem: string }} Problem */
+/** @typedef {{ wide: [number, number][] }} WideLetters */
+
+// A letter one column wide takes a monospace font, whose letters are each as
+// wide as a column. A wide letter takes a Korean font two sizes up, in the
+// middle of its two columns: at the same size a Hangul letter fills less than
+// three quarters of them.
+const NARROW_FONT = '16px Menlo, "DejaVu Sans Mono", Consolas, "Courier New", monospace'
+const WIDE_FONT = '18px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Pretendard", sans-serif'
+const LABEL_FONT = '12px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
+const NUMERAL_FONT = '26px Menlo, "DejaVu Sans Mono", Consolas, monospace'
+/** Letters the page draws its own way: a rule, and the full and empty cells of a bar of hit points. */
+const RULE = 0x2500
+const FULL = 0x2588
+const EMPTY = 0x2591
+const BAR_HEIGHT = 10
+const EMPTY_ALPHA = 0.22
+/** The most frames one request reads; watch.py serves no more. The page reads the log in pages this long. */
+const PAGE_LIMIT = 100
+/** A read that came back without its frame was answered before the log had it, and is made once more. */
+const READS_PER_FRAME = 2
+const STARS = 140
+const STAR_SEED = 20261216
+
+const WORDS = {
+  ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
+    forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '탁자가 아직 열리지 않았습니다',
+    reconnecting: '다시 잇는 중', success: '성공', failure: '실패', difficulty: '난이도', deck: '다시 보기 조작' },
+  en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
+    forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
+    reconnecting: 'Reconnecting', success: 'success', failure: 'failure', difficulty: 'DC', deck: 'Replay controls' },
+}
+
+/**
+ * @template {HTMLElement} T
+ * @param {string} id
+ * @returns {T}
+ */
+function element(id) {
+  const found = document.getElementById(id)
+  if (found === null) throw new Error(`the page has no #${id}`)
+  return /** @type {T} */ (found)
+}
+
+const canvas = /** @type {HTMLCanvasElement} */ (element('screen'))
+const reader = element('reader')
+const status = element('status')
+const where = element('where')
+const scrub = /** @type {HTMLInputElement} */ (element('scrub'))
+const speed = /** @type {HTMLSelectElement} */ (element('speed'))
+const buttons = {
+  first: /** @type {HTMLButtonElement} */ (element('first')),
+  back: /** @type {HTMLButtonElement} */ (element('back')),
+  play: /** @type {HTMLButtonElement} */ (element('play')),
+  forward: /** @type {HTMLButtonElement} */ (element('forward')),
+  live: /** @type {HTMLButtonElement} */ (element('live')),
+}
+const still = window.matchMedia('(prefers-reduced-motion: reduce)')
+/** The theme of a canvas that shows no campaign: the unopened table, or nothing. */
+const PLAIN = themeOf('classic')
+
+/** @type {Map<number, Frame>} */
+const frames = new Map()
+/**
+ * The edition the frames held are of: none until the first read.
+ * @type {string | null}
+ */
+let edition = null
+/** @type {Line[]} */
+let unopened = []
+let state = deck(0)
+/**
+ * The reads of frames that are out now, by the page each reads.
+ * @type {Map<number, Promise<number | null>>}
+ */
+const reading = new Map()
+/** How many times the canvas was drawn. A roll stopped by a newer show() lands only on its own draw. */
+let paints = 0
+/** The frame on the canvas. No frame is -1: the frames were dropped, or nothing is drawn yet. */
+let shown = -1
+/**
+ * Why the log cannot be read, as the stream says it.
+ * @type {string | null}
+ */
+let problem = null
+/**
+ * Why a read of the page's own failed. The next read that works clears it,
+ * and so does the stream naming the edition.
+ * @type {string | null}
+ */
+let misread = null
+let connected = true
+let rolling = 0
+/** @type {number | undefined} */
+let beat
+/** Until the worker says which letters are wide, none is. */
+let isWide = wideBy([])
+/**
+ * The read of the letters the worker counts two columns wide, once it is made.
+ * @type {Promise<void> | null}
+ */
+let letters = null
+
+/** @returns {typeof WORDS.en} */
+function words() {
+  const frame = frames.get(state.at)
+  return frame !== undefined && frame.language === 'ko' ? WORDS.ko : WORDS.en
+}
+
+/**
+ * Reads frames [after + 1] onwards. Answers how many lines the log holds, or
+ * null when the worker serves another edition than the page holds: the
+ * stream names that one, and the page starts over then.
+ * @param {number} after
+ * @returns {Promise<number | null>}
+ */
+async function readPage(after) {
+  const response = await fetch(`/api/frames?after=${after}&limit=${PAGE_LIMIT}`)
+  if (!response.ok) throw new Error(/** @type {Problem} */ (await response.json()).problem)
+  const page = /** @type {FramePage} */ (await response.json())
+  unopened = page.unopened
+  edition ??= page.edition
+  if (page.edition !== edition) return null
+  for (const frame of page.frames) frames.set(frame.seq, frame)
+  return page.total
+}
+
+/** Reads the frames after [after], or waits for the read of them that is out. */
+function readFrom(/** @type {number} */ after) {
+  const out = reading.get(after)
+  if (out !== undefined) return out
+  const read = readPage(after).finally(() => {
+    if (reading.get(after) === read) reading.delete(after)
+  })
+  reading.set(after, read)
+  return read
+}
+
+/** The page frame [seq] is on, by the frame it starts after: frames 1 to 100 are page 0, 101 to 200 page 100. */
+function pageOf(/** @type {number} */ seq) {
+  return Math.floor((seq - 1) / PAGE_LIMIT) * PAGE_LIMIT
+}
+
+/**
+ * The frame [seq], read from the worker when the page does not hold it yet.
+ * One read brings it: that of its page, which is waited for when it is out.
+ * The page reads no more once [wanted] no longer holds.
+ * @param {number} seq
+ * @param {() => boolean} wanted
+ */
+async function frameAt(seq, wanted = () => true) {
+  for (let reads = 0; !frames.has(seq) && reads < READS_PER_FRAME && wanted(); reads += 1) {
+    // No total is a read of another edition: the stream names that one, and the page starts over then.
+    if ((await readFrom(pageOf(seq))) === null) break
+  }
+  return frames.get(seq) ?? null
+}
+
+/**
+ * Reads the letters the worker counts two columns wide. A read that works is
+ * kept; one that fails is made again at the next call. The page draws nothing
+ * before: it would count every letter one column.
+ */
+function readLetters() {
+  letters ??= (async () => {
+    const answer = await fetch('/api/wide')
+    if (!answer.ok) throw new Error(/** @type {Problem} */ (await answer.json()).problem)
+    isWide = wideBy(/** @type {WideLetters} */ (await answer.json()).wide)
+  })().catch((/** @type {unknown} */ error) => {
+    letters = null
+    throw error
+  })
+  return letters
+}
+
+/** A fixed sequence, so the stars of a theme stand in the same places at every draw. */
+function drawMotif(/** @type {CanvasRenderingContext2D} */ context, /** @type {Theme} */ theme, /** @type {number} */ width,
+  /** @type {number} */ bottom) {
+  if (theme.motif === 'torch') {
+    for (const x of [0, width]) {
+      const glow = context.createRadialGradient(x, bottom / 2, 0, x, bottom / 2, width * 0.42)
+      glow.addColorStop(0, 'rgba(255,150,0,0.16)')
+      glow.addColorStop(1, 'rgba(255,150,0,0)')
+      context.fillStyle = glow
+      context.fillRect(0, 0, width, bottom)
+    }
+  } else if (theme.motif === 'waves') {
+    context.save()
+    context.strokeStyle = theme.inks.grey
+    context.globalAlpha = 0.5
+    for (let band = 0; band < 3; band++) {
+      context.beginPath()
+      for (let x = 0; x <= width; x += 4) {
+        // Three bands in the line under the text.
+        const y = bottom - 4 - band * 5 + Math.sin(x / 26 + band) * 2
+        if (x === 0) context.moveTo(x, y)
+        else context.lineTo(x, y)
+      }
+      context.stroke()
+    }
+    context.restore()
+  } else if (theme.motif === 'stars') {
+    for (let star = 0; star < STARS; star++) {
+      const at = (/** @type {number} */ n) => unit(STAR_SEED + star * 8 + n)
+      context.fillStyle = at(0) < 0.25 ? theme.inks.cyan : theme.inks.grey
+      context.globalAlpha = 0.25 + at(1) * 0.5
+      context.fillRect(Math.floor(at(2) * width), Math.floor(at(3) * bottom), at(4) < 0.12 ? 2 : 1, 1)
+    }
+    context.globalAlpha = 1
+  }
+}
+
+function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {Line[]} */ lines, /** @type {Theme} */ theme) {
+  context.textBaseline = 'middle'
+  context.textAlign = 'center'
+  // A screen sets the font thousands of times; it is set again only when it changes.
+  let font = ''
+  lines.forEach((line, index) => {
+    const middle = MARGIN_Y + (index + 0.5) * CELL_HEIGHT
+    for (const { char, code, column } of cells(line.text, isWide)) {
+      if (char === ' ') continue
+      const left = MARGIN_X + column * CELL_WIDTH
+      if (code === FULL || code === EMPTY) {
+        // A bar of hit points: cells of the theme's own colour, the empty ones faint.
+        context.globalAlpha = code === FULL ? 1 : EMPTY_ALPHA
+        context.fillStyle = theme.bar
+        context.fillRect(left + 1, middle - BAR_HEIGHT / 2, CELL_WIDTH - 1, BAR_HEIGHT)
+        context.globalAlpha = 1
+        continue
+      }
+      if (code === RULE && theme.frame === '─') {
+        // A rule of lines is drawn as one, so that its cells meet.
+        context.fillStyle = theme.inks.grey
+        context.fillRect(left, Math.round(middle), CELL_WIDTH, 1)
+        continue
+      }
+      const span = isWide(code) ? 2 : 1
+      const wanted = span === 2 ? WIDE_FONT : NARROW_FONT
+      if (wanted !== font) {
+        context.font = wanted
+        font = wanted
+      }
+      // Any other rule takes the theme's own mark.
+      context.fillStyle = code === RULE ? theme.inks.grey : inkOf(theme, line.ink)
+      context.fillText(code === RULE ? theme.frame : char, left + (span * CELL_WIDTH) / 2, middle + 1)
+    }
+  })
+  context.textAlign = 'left'
+}
+
+/** A twenty-sided die as it lies with one face up, turned by [turn] and lifted by [lift]. */
+function drawDie(/** @type {CanvasRenderingContext2D} */ context, /** @type {number} */ left, /** @type {number} */ top,
+  /** @type {number} */ value, /** @type {Theme} */ theme, /** @type {number} */ turn, /** @type {number} */ lift) {
+  const centreX = left + DIE_SIZE / 2
+  const centreY = top + DIE_SIZE / 2 + 2 - lift
+  const radius = DIE_SIZE * 0.44
+  const at = (/** @type {number} */ degrees) => {
+    const angle = degrees * Math.PI / 180 + turn
+    return [centreX + radius * Math.cos(angle), centreY - radius * Math.sin(angle)]
+  }
+  const polygon = (/** @type {number[]} */ angles) => {
+    context.beginPath()
+    angles.forEach((angle, index) => {
+      const [x, y] = at(angle)
+      if (index === 0) context.moveTo(x, y)
+      else context.lineTo(x, y)
+    })
+    context.closePath()
+  }
+  const rim = [90, 150, 210, 270, 330, 30]
+  const front = [90, 210, 330]
+  context.lineJoin = 'round'
+  polygon(rim)
+  context.fillStyle = theme.die.face
+  context.fill()
+  polygon(front)
+  context.fillStyle = theme.die.facet
+  context.fill()
+  context.strokeStyle = theme.die.edge
+  context.lineWidth = 2
+  polygon(rim)
+  context.stroke()
+  context.lineWidth = 1.5
+  polygon(front)
+  context.stroke()
+  // The three back corners meet the middle; the face up is the triangle in front.
+  for (const angle of [150, 270, 30]) {
+    const [x, y] = at(angle)
+    context.beginPath()
+    context.moveTo(x, y)
+    context.lineTo(centreX, centreY)
+    context.stroke()
+  }
+  context.fillStyle = theme.die.numeral
+  context.font = NUMERAL_FONT
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  context.fillText(String(value), centreX, centreY + 9)
+  context.textAlign = 'left'
+}
+
+/**
+ * The dice under the lines. A die in [tumbling] shows the face it has at this
+ * moment and says nothing of its total until it lands.
+ * @param {CanvasRenderingContext2D} context @param {Die[]} dice @param {Theme} theme @param {number} width
+ * @param {number} top @param {Map<Die, ReturnType<typeof face>>} tumbling
+ */
+function drawTray(context, dice, theme, width, top, tumbling) {
+  const stride = DIE_SIZE + DIE_GAP
+  const columns = trayColumns(width)
+  const said = words()
+  dice.forEach((die, index) => {
+    const left = DIE_GAP + (index % columns) * stride
+    const cellTop = top + Math.floor(index / columns) * TRAY_HEIGHT
+    const now = tumbling.get(die)
+    context.font = LABEL_FONT
+    context.textBaseline = 'top'
+    context.fillStyle = theme.inks.white
+    context.fillText(die.seat, left, cellTop + 6, DIE_SIZE)
+    drawDie(context, left, cellTop + 22, now === undefined ? die.value : now.value, theme,
+      now === undefined ? 0 : now.turn, now === undefined ? 0 : now.lift)
+    if (now !== undefined && !now.landed) return
+    const signed = die.modifier >= 0 ? `+${die.modifier}` : String(die.modifier)
+    context.font = LABEL_FONT
+    context.textBaseline = 'top'
+    context.fillStyle = theme.inks.white
+    context.fillText(`d${die.sides} ${die.value} ${signed} = ${die.total}`, left, cellTop + 22 + DIE_SIZE + 2, stride)
+    context.fillStyle = die.success ? theme.inks.green : theme.inks.red
+    context.fillText(`${said.difficulty} ${die.dc} ${die.success ? said.success : said.failure}`, left,
+      cellTop + 22 + DIE_SIZE + 16, stride)
+  })
+}
+
+/** Draws [lines] and [dice] under [theme]; the dice in [tumbling] are mid-roll. */
+function draw(/** @type {Line[]} */ lines, /** @type {Die[]} */ dice, /** @type {Theme} */ theme,
+  /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
+  paints += 1
+  const { width, height, linesBottom } = screenSize(lines.length, dice.length)
+  const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1))
+  const pixels = { width: Math.round(width * ratio), height: Math.round(height * ratio) }
+  // A rolling die draws sixty times a second: the canvas is sized again only when the screen grows or shrinks.
+  if (canvas.width !== pixels.width || canvas.height !== pixels.height) {
+    canvas.width = pixels.width
+    canvas.height = pixels.height
+  }
+  const context = canvas.getContext('2d')
+  if (context === null) return
+  context.setTransform(ratio, 0, 0, ratio, 0, 0)
+  context.globalAlpha = 1
+  // The paper covers the whole canvas, so nothing of the draw before shows through.
+  context.fillStyle = theme.paper
+  context.fillRect(0, 0, width, height)
+  drawMotif(context, theme, width, linesBottom)
+  drawLines(context, lines, theme)
+  if (dice.length > 0) {
+    context.strokeStyle = theme.inks.grey
+    context.lineWidth = 1
+    context.beginPath()
+    context.moveTo(0, linesBottom + 0.5)
+    context.lineTo(width, linesBottom + 0.5)
+    context.stroke()
+    drawTray(context, dice, theme, width, linesBottom, tumbling)
+  }
+  context.strokeStyle = theme.inks.grey
+  context.lineWidth = 1
+  context.strokeRect(2.5, 2.5, width - 5, height - 5)
+  document.body.dataset.theme = theme.name
+  const text = lines.map((line) => line.text).join('\n')
+  if (reader.textContent !== text) reader.textContent = text
+}
+
+/**
+ * Shows frame [seq]. Moving one frame forward rolls the dice that frame's line
+ * rolled. The frame counts as shown once the page holds it. A read that fails,
+ * or that answers for another edition, leaves the canvas as it was, or blank
+ * when the frame on it is of a dropped edition; the next move shows the frame
+ * again.
+ */
+async function show(/** @type {number} */ seq) {
+  const previous = shown
+  rolling += 1
+  const mine = rolling
+  const current = () => mine === rolling
+  /** @type {Frame | null} */
+  let frame = null
+  try {
+    await readLetters()
+    if (seq > 0) frame = await frameAt(seq, current)
+    // The unopened table comes with a read of the frames.
+    else if (unopened.length === 0) await readFrom(0)
+  } catch (error) {
+    if (!current()) return
+    misread = error instanceof Error ? error.message : String(error)
+    // A page that dropped the frames of another log leaves none of them on the canvas.
+    if (shown === -1) draw([], [], PLAIN, new Map())
+    render()
+    return
+  }
+  // A newer show() owns the canvas.
+  if (!current()) return
+  if (seq === 0) {
+    shown = 0
+    misread = null
+    render()
+    draw(unopened, [], PLAIN, new Map())
+    return
+  }
+  // No frame came: the worker serves another edition, which the stream names, or its log did not have
+  // the frame yet. A page that dropped the frames of another log leaves none of them on the canvas.
+  if (frame === null) {
+    if (shown === -1) draw([], [], PLAIN, new Map())
+    return
+  }
+  shown = seq
+  misread = null
+  // The words and the time of day under the deck come from the frame, which the page may hold only now.
+  render()
+  const shownFrame = frame
+  const theme = themeOf(shownFrame.theme)
+  // The frame before is the one on the canvas, which the page holds unless it dropped the frames.
+  const before = previous > 0 && rolls(previous, seq) ? frames.get(previous) ?? null : null
+  const fresh = before === null || still.matches ? [] : rolled(before, shownFrame)
+  if (fresh.length === 0) {
+    draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+    return
+  }
+  const duration = ROLL_MS / state.speed
+  const started = performance.now()
+  // The draw count after this roll's last draw; before its first, the count when it began.
+  let painted = paints
+  const roll = (/** @type {number} */ now) => {
+    // A newer show() stops the roll. While nothing else is drawn, the dice show what the log says.
+    if (!current()) {
+      if (paints === painted) draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+      return
+    }
+    const elapsed = now - started
+    draw(shownFrame.lines, shownFrame.dice, theme, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
+    painted = paints
+    if (elapsed < duration) requestAnimationFrame(roll)
+  }
+  requestAnimationFrame(roll)
+}
+
+/** When a line was written, as this machine's time of day. */
+function clock(/** @type {number} */ seconds) {
+  const at = new Date(seconds * 1000)
+  return [at.getHours(), at.getMinutes(), at.getSeconds()].map((part) => String(part).padStart(2, '0')).join(':')
+}
+
+function render() {
+  const said = words()
+  const frame = frames.get(state.at)
+  document.documentElement.lang = said === WORDS.ko ? 'ko' : 'en'
+  // The package's own first line names the table and its round.
+  document.title = frame?.lines[0]?.text.trim() || 'TRPG'
+  const empty = state.total === 0
+  for (const button of Object.values(buttons)) button.disabled = empty
+  buttons.first.disabled = empty || state.at <= 1
+  buttons.back.disabled = empty || state.at <= 1
+  buttons.forward.disabled = empty || state.at >= state.total
+  buttons.live.disabled = empty || state.mode === 'live'
+  buttons.play.textContent = state.playing ? '⏸' : '▶'
+  buttons.play.setAttribute('aria-label', state.playing ? said.pause : said.play)
+  buttons.play.title = state.playing ? said.pause : said.play
+  for (const [name, button] of Object.entries(buttons)) {
+    if (name === 'play') continue
+    const label = /** @type {Record<string, string>} */ ({ first: said.first, back: said.back, forward: said.forward,
+      live: said.toLive })[name]
+    button.setAttribute('aria-label', label)
+    button.title = label
+  }
+  speed.setAttribute('aria-label', said.speed)
+  element('deck').setAttribute('aria-label', said.deck)
+  scrub.max = String(Math.max(1, state.total))
+  scrub.value = String(Math.max(1, state.at))
+  scrub.disabled = empty
+  const written = frame === undefined ? '' : ` · ${clock(frame.at)}`
+  where.textContent = empty ? '' : `${said.frame} ${state.at} / ${state.total}${written}`
+  buttons.live.textContent = `● ${said.live}`
+  document.body.dataset.mode = state.mode
+  // Live is said by the button; the line under the deck says anything else.
+  status.textContent = problem !== null ? problem
+    : !connected ? said.reconnecting
+      : misread !== null ? misread
+        : empty ? said.waiting
+          : state.mode === 'live' ? '' : said.replay
+}
+
+/** Moves the deck, shows the frame it holds and keeps a playing replay beating. */
+function move(/** @type {Deck} */ next) {
+  const from = state.at
+  const wasPlaying = state.playing
+  state = next
+  // A frame that comes in during a replay leaves the replay's beat as it was.
+  const beats = state.playing && (!wasPlaying || state.at !== from)
+  if (beat !== undefined && (!state.playing || beats)) {
+    window.clearTimeout(beat)
+    beat = undefined
+  }
+  if (beats) beat = window.setTimeout(() => move(tick(state)), FRAME_MS / state.speed)
+  render()
+  if (state.at !== from || shown !== state.at) void show(state.at)
+}
+
+function follow() {
+  const source = new EventSource(`/api/live?after=${state.total}`)
+  // The stream names the edition when it connects and whenever the frames change under it. The frames
+  // that follow are of that edition; the ones the page holds of another are dropped.
+  source.addEventListener('table', (event) => {
+    const named = /** @type {Named} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data))
+    connected = true
+    problem = null
+    misread = null
+    if (named.edition === edition) {
+      move(arrived(state, named.total))
+      return
+    }
+    // The frames held and the reads out are of the log before: the page reads the frames again.
+    // Before the first edition the page holds none, and a read out is checked against the one named now.
+    if (edition !== null) {
+      frames.clear()
+      reading.clear()
+    }
+    edition = named.edition
+    shown = -1
+    move(rebased(state, named.total))
+  })
+  source.addEventListener('frame', (event) => {
+    const frame = /** @type {Frame} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data))
+    frames.set(frame.seq, frame)
+    connected = true
+    problem = null
+    move(arrived(state, frame.seq))
+  })
+  source.addEventListener('problem', (event) => {
+    problem = /** @type {Problem} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data)).problem
+    render()
+  })
+  source.addEventListener('open', () => {
+    connected = true
+    render()
+  })
+  // The browser connects again by itself and names the last frame it had.
+  source.addEventListener('error', () => {
+    connected = false
+    render()
+  })
+}
+
+buttons.first.addEventListener('click', () => move(seek(state, 1)))
+buttons.back.addEventListener('click', () => move(step(state, -1)))
+buttons.forward.addEventListener('click', () => move(step(state, 1)))
+buttons.live.addEventListener('click', () => move(live(state)))
+buttons.play.addEventListener('click', () => move(state.playing ? pause(state) : play(state)))
+scrub.addEventListener('input', () => move(seek(state, Number(scrub.value))))
+speed.addEventListener('change', () => move(withSpeed(state, Number(speed.value))))
+document.addEventListener('keydown', (event) => {
+  const target = event.target
+  // The slider and the speed take their own keys, and a button its own press.
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return
+  if (target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) return
+  const key = event.key
+  if (key === ' ') move(state.playing ? pause(state) : play(state))
+  else if (key === 'ArrowLeft') move(step(state, -1))
+  else if (key === 'ArrowRight') move(step(state, 1))
+  else if (key === 'Home') move(seek(state, 1))
+  else if (key === 'End') move(live(state))
+  else return
+  event.preventDefault()
+})
+
+async function start() {
+  try {
+    await readLetters()
+    // The page holds no edition yet, so the first read is of the one the worker serves.
+    const total = (await readFrom(0)) ?? 0
+    state = deck(total)
+    if (total > 0) await frameAt(total)
+  } catch (error) {
+    misread = error instanceof Error ? error.message : String(error)
+  }
+  render()
+  void show(state.at)
+  follow()
+}
+
+void start()

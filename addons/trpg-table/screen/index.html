@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRPG table</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/screen.css">
+<script type="module" src="/screen.mjs"></script>
+</head>
+<body data-theme="classic" data-mode="live">
+<main>
+  <canvas id="screen" role="img" aria-describedby="reader"></canvas>
+  <pre id="reader" class="reader"></pre>
+  <nav id="deck">
+    <button id="first" type="button">⏮</button>
+    <button id="back" type="button">◀</button>
+    <button id="play" type="button">▶</button>
+    <button id="forward" type="button">▶|</button>
+    <input id="scrub" type="range" min="1" max="1" value="1" step="1">
+    <output id="where"></output>
+    <select id="speed">
+      <option value="1">1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+    </select>
+    <button id="live" type="button">● LIVE</button>
+  </nav>
+  <p id="status" role="status"></p>
+</main>
+</body>
+</html>

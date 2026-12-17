@@ -39,6 +39,7 @@
   slack_rest_client
   slack_chat_stream
   slack_context_cache
+  slack_ask_choice
   slack_feedback
   slack_tool_approval
   telegram_rest_client

@@ -377,9 +377,21 @@ let blocks_of_args ~surface args =
                     (Printf.sprintf "blocks[%d] must be a JSON object" index))
              items
          in
-         match block_type_error with
-         | Some message -> Error message
-         | None -> Ok (Some items))
+         let ask_button_error =
+           List.find_mapi
+             (fun index item ->
+                Option.map
+                  (Printf.sprintf
+                     "blocks[%d] carries action_id %S, which is reserved for the \
+                      buttons of a masc_ask question. Remove that element and \
+                      ask with masc_ask"
+                     index)
+                  (Slack_ask_choice.first_action_id item))
+             items
+         in
+         match block_type_error, ask_button_error with
+         | Some message, _ | None, Some message -> Error message
+         | None, None -> Ok (Some items))
      | [ _ ] -> Error "blocks must be an array of Block Kit block objects"
      | _ -> Error "blocks must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"

@@ -181,8 +181,8 @@ Cold jobs can still prepare concurrently, and cache visibility follows GitHub's
 branch rules. This is reuse of preparation, not measured RC speedup or reuse of
 another commit's release artifact.
 
-`rocq-proofs.yml` checks proof inputs and OCaml extraction parity on matching
-pull requests and manual dispatch. See [Rocq verification](guides/ROCQ-VERIFICATION.md).
+The `rocq-proofs` job of `pr-type-check.yml` checks proof inputs and OCaml
+extraction parity on matching pull requests and manual dispatch. See [Rocq verification](guides/ROCQ-VERIFICATION.md).
 Specialized host and packaging proofs remain manual.
 
 ### Run behavior locally before submitting a repair

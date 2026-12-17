@@ -9,6 +9,8 @@ blobless fetch of the pull request's merge commit, once per answer:
   --answer dashboard-since  the commit its `dashboard/` or `schema.graphql`
                             changes are measured from, or `none` when it
                             changes neither
+  --answer rocq-proofs      `true` or `false`: does it need the Rocq proof
+                            verifier (`bash proofs/verify.sh`)
 
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
@@ -58,6 +60,14 @@ NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # and validates Relay queries against the root GraphQL schema.
 DASHBOARD = "dashboard/"
 GRAPHQL_SCHEMA = "schema.graphql"
+# The Rocq verifier reads the proof sources and its own scripts under proofs/,
+# the committed extractions under lib/ (every base in proofs/suites.tsv ends
+# in `_laws`) and its tests. The workflow that defines the job and this script
+# decide when it runs, so a change to either runs it once.
+ROCQ_PROOFS = "proofs/"
+ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
+ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
+ROCQ_CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +113,19 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
     return any(path.startswith(DASHBOARD) or path == GRAPHQL_SCHEMA for path in paths)
+
+
+def is_rocq_input(path: str) -> bool:
+    return (
+        path.startswith(ROCQ_PROOFS)
+        or (path.startswith(ROCQ_TESTS) and path.endswith(".py"))
+        or (path.startswith("lib/") and path.endswith(ROCQ_EXTRACTIONS))
+        or path in ROCQ_CHECK_DEFINITIONS
+    )
+
+
+def needs_rocq_check(paths: Iterable[str]) -> bool:
+    return any(is_rocq_input(path) for path in paths)
 
 
 def _field(value: object, name: str) -> object:
@@ -211,7 +234,7 @@ def main() -> int:
     parser.add_argument("--remote", required=True, help="remote to fetch the stack base from")
     parser.add_argument("--merge", required=True, help="the pull request's merge commit")
     parser.add_argument(
-        "--answer", choices=("type-check", "dashboard-since"), default="type-check"
+        "--answer", choices=("type-check", "dashboard-since", "rocq-proofs"), default="type-check"
     )
     args = parser.parse_args()
     git_dir: str = args.git_dir
@@ -225,6 +248,10 @@ def main() -> int:
         src = needs_type_check(found.paths)
         print(f"src={'true' if src else 'false'}: {found.reason}", file=sys.stderr)
         print("true" if src else "false")
+    elif answer == "rocq-proofs":
+        rocq = needs_rocq_check(found.paths)
+        print(f"rocq={'true' if rocq else 'false'}: {found.reason}", file=sys.stderr)
+        print("true" if rocq else "false")
     else:
         since = dashboard_since(found)
         print(f"dashboard_since={since or 'none'}: {found.reason}", file=sys.stderr)

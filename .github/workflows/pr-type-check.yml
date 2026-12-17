@@ -41,6 +41,16 @@ name: PR type-check (dune build @check)
 # short. A native stack is checked at its top, like `type-check`. The job is
 # not required yet; requiring it, and making auto-merge wait for it, is the
 # second stage the 2026-11-10 decision describes for `type-check`.
+#
+# 2026-12-18: the `rocq-proofs` job (operator request in the Rocq 9.3.1
+# migration session). It ran in rocq-proofs.yml behind a workflow-level
+# `paths:` filter, so a pull request outside the filter had no check context
+# and the check could not be required. It now runs here when the decision
+# script answers `rocq-proofs` true: a change under `proofs/`, to an
+# extracted `lib/**/*_laws.ml(i)`, to `scripts/ci/tests/test_rocq_*.py`, or to
+# this workflow or the decision script. A native stack is checked at its top,
+# like `type-check`. Requiring it in the main ruleset is the second stage,
+# done once a pull request outside the filter shows the skipped context.
 on:
   # workflow_dispatch lets a maintainer re-check a branch on demand, and is the
   # only way to time this job without opening a throwaway source change.
@@ -84,6 +94,7 @@ jobs:
     outputs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
+      rocq: ${{ steps.filter.outputs.rocq }}
     steps:
       # No checkout and no REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
@@ -119,6 +130,7 @@ jobs:
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "workflow_dispatch — no PR to filter, running the check"
             echo "src=true" >> "$GITHUB_OUTPUT"
+            echo "rocq=true" >> "$GITHUB_OUTPUT"
             case "${DISPATCH_DASHBOARD_SINCE:-}" in
               "") ;;
               *)
@@ -156,6 +168,12 @@ jobs:
             *) echo "unexpected answer from the decision script: $src" >&2; exit 1 ;;
           esac
           echo "src=$src" >> "$GITHUB_OUTPUT"
+          rocq="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer rocq-proofs)"
+          case "$rocq" in
+            true|false) ;;
+            *) echo "unexpected rocq-proofs answer from the decision script: $rocq" >&2; exit 1 ;;
+          esac
+          echo "rocq=$rocq" >> "$GITHUB_OUTPUT"
           since="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer dashboard-since)"
           if [ "$since" = none ]; then
             since=""
@@ -318,6 +336,41 @@ jobs:
 
       - name: Type-check the tree (dune build @check)
         run: opam exec -- dune build --root . @check
+
+  rocq-proofs:
+    needs: [changes]
+    # Skipped here, like `type-check`, so every pull request has the context
+    # and the check can be required (see the 2026-12-18 header note).
+    if: needs.changes.outputs.rocq == 'true'
+    runs-on: ubuntu-24.04
+    # The 8.20.1 verifier finished in about 11.5 minutes on this runner.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Verify the Rocq proof suites under proofs/ and check byte-for-byte
+      # parity with their committed OCaml extractions under lib/. The
+      # verifier uses the same pinned image for local Docker runs and CI.
+      - name: Verify Rocq proof suites and extracted OCaml modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/rocq"
+          mkdir -m 700 "$out"
+          bash proofs/verify.sh --with-tests --json >"$out/run.tmp"
+          jq -esf proofs/ci-report.jq "$out/run.tmp" >/dev/null
+          mv "$out/run.tmp" "$out/verified.json"
+
+      - name: Upload the verified Rocq report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocq/verified.json
+          if-no-files-found: error
 
   dashboard:
     needs: [changes]

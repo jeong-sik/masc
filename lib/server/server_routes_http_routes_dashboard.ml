@@ -989,15 +989,6 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value ~status:(status :> Httpun.Status.t)
            ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/inspection" (fun state req reqd ->
-         let task_id=Server_utils.query_param req "task_id" in
-         let config=Mcp_server.workspace_config state in
-         let status,json=Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-           Server_dashboard_task_detail.inspect ~config ~task_id)
-           |> Server_dashboard_task_detail.inspection_response in
-         Http.Response.json_value ~status:(status :> Httpun.Status.t)
-           ~compress:true ~request:req json reqd
-       )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tools" (fun state req reqd ->
            let request = req in
            let keeper =

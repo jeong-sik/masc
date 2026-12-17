@@ -2,7 +2,7 @@
     - [Query.memoryDiff] (backing [/api/v1/memory/diff])
     - [Query.goalConfirmation] (backing [/api/v1/goals/confirmation])
     - [Query.configSchema] (backing [/api/v1/config/schema])
-    - [Query.taskInspection] (backing [/api/v1/dashboard/tasks/inspection])
+    - [Query.taskInspection]
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
     [masc.server]. Every disk or SQLite read offloads via

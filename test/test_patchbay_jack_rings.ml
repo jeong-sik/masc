@@ -222,6 +222,8 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       [ observer "verifier verdict_approved" FC.Mod_verifier FC.Out_verdict_approved ]
   | FC.Out_verdict_rejected ->
       [ observer "verifier verdict_rejected" FC.Mod_verifier FC.Out_verdict_rejected ]
+  | FC.Out_verdict_stopped ->
+      [ observer "verifier verdict_stopped" FC.Mod_verifier FC.Out_verdict_stopped ]
   | FC.Out_group_all_idle ->
       [ observer "group all_idle" (FC.Mod_group (slug "g")) FC.Out_group_all_idle ]
   | FC.Out_goal_phase_changed ->
@@ -356,6 +358,7 @@ type kind =
   | K_task_cancelled
   | K_verdict_approved
   | K_verdict_rejected
+  | K_verdict_stopped
   | K_group_all_idle
   | K_goal_phase_changed
   | K_goal_executing
@@ -402,6 +405,7 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_task_cancelled -> K_task_cancelled
   | FC.Out_verdict_approved -> K_verdict_approved
   | FC.Out_verdict_rejected -> K_verdict_rejected
+  | FC.Out_verdict_stopped -> K_verdict_stopped
   | FC.Out_group_all_idle -> K_group_all_idle
   | FC.Out_goal_phase_changed -> K_goal_phase_changed
   | FC.Out_goal_executing -> K_goal_executing
@@ -447,6 +451,7 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_task_cancelled -> FC.Out_task_cancelled
   | K_verdict_approved -> FC.Out_verdict_approved
   | K_verdict_rejected -> FC.Out_verdict_rejected
+  | K_verdict_stopped -> FC.Out_verdict_stopped
   | K_group_all_idle -> FC.Out_group_all_idle
   | K_goal_phase_changed -> FC.Out_goal_phase_changed
   | K_goal_executing -> FC.Out_goal_executing
@@ -587,6 +592,7 @@ let approval =
       task_id = "task-1";
       verification_id = "ver-1";
       verdict = S.Verdict_approved;
+      flaw_progress = None;
       goals = P.Goals_linked [];
       producer = Some "k";
       actor = Some "run-1";

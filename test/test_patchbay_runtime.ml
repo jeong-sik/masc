@@ -486,18 +486,16 @@ let test_turn_closed_before_the_first_request_gets_a_minted_id () =
       Alcotest.failf "expected only the turn_closed row, got %d"
         (List.length rows)
 
-(* [producer] claims [task_id], starts it and submits it for verification,
-   through the backlog's own writes. Returns the verification it opened. *)
-let submit_for_review config ~producer ~task_id =
-  let moved result =
-    result
-    |> Result.map_error Masc_domain.masc_error_to_string
-    |> Result.get_ok |> ignore
-  in
-  moved
-    (Workspace_task.claim_task_r config ~agent_name:producer ~task_id
-       ~auto_start:true ());
-  moved
+let task_moved result =
+  result
+  |> Result.map_error Masc_domain.masc_error_to_string
+  |> Result.get_ok |> ignore
+
+(* [producer] submits [task_id], which it holds in progress, for
+   verification, through the backlog's own writes. Returns the verification
+   it opened. *)
+let resubmit config ~producer ~task_id =
+  task_moved
     (Workspace_task.transition_task_r config ~task_id ~agent_name:producer
        ~action:Masc_domain.Submit_for_verification
        ~notes:"note:committed-output"
@@ -515,6 +513,14 @@ let submit_for_review config ~producer ~task_id =
       { task_status = Todo | Claimed _ | InProgress _ | Done _ | Cancelled _; _ }
   | None ->
       Alcotest.fail "the Task did not enter verification"
+
+(* [producer] claims [task_id], starts it and submits it for verification.
+   Returns the verification it opened. *)
+let submit_for_review config ~producer ~task_id =
+  task_moved
+    (Workspace_task.claim_task_r config ~agent_name:producer ~task_id
+       ~auto_start:true ());
+  resubmit config ~producer ~task_id
 
 (* The verdict on [task_id], committed as the completion authority commits
    it. *)
@@ -563,6 +569,76 @@ let test_verdict_event_is_named_by_its_verification () =
           task_id );
     ]
     (queued_events ~config "lead")
+
+(* A rejection whose flaws did not shrink rings [verdict_rejected] and
+   [verdict_stopped] together. A rejection without flaws, a first one and a
+   shrunk one ring [verdict_rejected] alone (RFC
+   a-production-template-brings-qualified-desks-and-typed-checks, layer 5). *)
+let test_a_rejection_whose_flaws_did_not_shrink_rings_verdict_stopped () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"stopped"
+    [
+      carry_cable ~id:"c-rejected" ~from:"domain:verifier.out.verdict_rejected"
+        ~to_:"keeper:lead.in.inbox";
+      carry_cable ~id:"c-stopped" ~from:"domain:verifier.out.verdict_stopped"
+        ~to_:"keeper:boss.in.inbox";
+    ];
+  let reject ~task_id ~verification_id ids =
+    let flaws =
+      Option.map
+        (fun ids ->
+          Rejection_flaws.of_list
+            (List.map
+               (fun id -> { Rejection_flaws.id; description = "fix " ^ id })
+               ids)
+          |> Result.map_error Rejection_flaws.refusal_to_string
+          |> Result.get_ok)
+        ids
+    in
+    decide_task config ~task_id ~verification_id
+      ~verdict:(Masc_domain.Verdict_rejected { reason = "not yet"; flaws })
+  in
+  let task_id, verifications =
+    with_installed_runtime ~config (fun () ->
+        let task_id, without_flaws = review_task config in
+        let next ids verification_id =
+          reject ~task_id ~verification_id ids;
+          resubmit config ~producer:"builder-a" ~task_id
+        in
+        let first = next None without_flaws in
+        let shrunk = next (Some [ "alt-text"; "contrast" ]) first in
+        let stopped = next (Some [ "alt-text" ]) shrunk in
+        reject ~task_id ~verification_id:stopped
+          (Some [ "alt-text"; "focus-order" ]);
+        (task_id, [ without_flaws; first; shrunk; stopped ]))
+  in
+  let rejected verification_id =
+    ( verification_id,
+      "low",
+      Printf.sprintf "Task %s was rejected in verification by judge-9." task_id )
+  in
+  let did_not_shrink verification_id =
+    ( verification_id,
+      "low",
+      Printf.sprintf
+        "Task %s was rejected in verification by judge-9, and its flaws did \
+         not shrink."
+        task_id )
+  in
+  match verifications with
+  | [ without_flaws; first; shrunk; stopped ] ->
+      check_rows "verdict_rejected hears every rejection"
+        [
+          rejected without_flaws;
+          rejected first;
+          rejected shrunk;
+          did_not_shrink stopped;
+        ]
+        (queued_events ~config "lead");
+      check_rows "verdict_stopped hears only the one whose flaws did not shrink"
+        [ did_not_shrink stopped ]
+        (queued_events ~config "boss")
+  | _ -> Alcotest.fail "four verifications were opened"
 
 (* The Board's signal hook into the patchbay, as the server sets it. A post,
    a comment under it and an upvote of it each leave one row for a Keeper
@@ -718,12 +794,32 @@ let test_every_fact_reads_as_work () =
        "Task task-1 was cancelled.")
     ; (S.Task_transitioned S.Task_released, "task-1", task, Some "ana",
        "Task task-1 was released back to todo by ana.")
-    ; (S.Verification_verdict { verdict = S.Verdict_approved; producer = Some "ana" },
+    ; (S.Verification_verdict
+         { verdict = S.Verdict_approved; producer = Some "ana"; flaw_progress = None },
        "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-1") ],
        Some "judge", "Task task-1 was approved in verification by judge.")
-    ; (S.Verification_verdict { verdict = S.Verdict_rejected; producer = None },
+    ; (S.Verification_verdict
+         { verdict = S.Verdict_rejected; producer = None; flaw_progress = None },
        "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-2") ],
        Some "judge", "Task task-1 was rejected in verification by judge.")
+    ; (S.Verification_verdict
+         {
+           verdict = S.Verdict_rejected;
+           producer = Some "ana";
+           flaw_progress = Some S.Flaw_progress.Shrunk;
+         },
+       "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-3") ],
+       Some "judge", "Task task-1 was rejected in verification by judge.")
+    ; (S.Verification_verdict
+         {
+           verdict = S.Verdict_rejected;
+           producer = Some "ana";
+           flaw_progress = Some S.Flaw_progress.Not_shrinking;
+         },
+       "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-4") ],
+       Some "judge",
+       "Task task-1 was rejected in verification by judge, and its flaws did \
+        not shrink.")
     ]
     @ List.map
         (fun (phase, words) ->
@@ -3469,6 +3565,10 @@ let () =
             test_turn_closed_before_the_first_request_gets_a_minted_id
         ; Alcotest.test_case "a verdict event is named by its verification"
             `Quick test_verdict_event_is_named_by_its_verification
+        ; Alcotest.test_case
+            "a rejection whose flaws did not shrink rings verdict_stopped"
+            `Quick
+            test_a_rejection_whose_flaws_did_not_shrink_rings_verdict_stopped
         ; Alcotest.test_case "Board writes ring the Board jacks" `Quick
             test_board_writes_ring_the_board_jacks
         ; Alcotest.test_case "only a steer cable's row steers a running turn"

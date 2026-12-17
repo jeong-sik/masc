@@ -145,13 +145,14 @@ let test_every_scenario_has_its_start_and_end_named () =
     (patch_names scenarios_dir)
     (List.sort String.compare (List.map (fun (file, _, _) -> file) scenarios))
 
-(* A rework cable (a rejected verdict, or carry) does not carry the work
-   toward its end, so it is left out when asking whether the end is reached.
-   Every cable, those included, still has to start at a module the work
-   reaches. *)
+(* A rework cable (a rejected verdict, a rejection whose flaws did not
+   shrink, or carry) does not carry the work toward its end, so it is left
+   out when asking whether the end is reached. Every cable, those included,
+   still has to start at a module the work reaches. *)
 let moves_the_work_on (cable : Patchbay_signal.cable) =
   (not (FC.equal_wake_mode cable.wake FC.Wake_carry))
   && not (FC.equal_out_port cable.from_jack.FC.port FC.Out_verdict_rejected)
+  && not (FC.equal_out_port cable.from_jack.FC.port FC.Out_verdict_stopped)
 
 (* Modules the work can reach from [start], following each forward cable from
    the module that rings to the module it plugs into. *)

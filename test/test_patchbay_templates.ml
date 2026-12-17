@@ -441,6 +441,7 @@ let verdict ~producer ~verification_id verdict =
       task_id = "task-1";
       verification_id;
       verdict;
+      flaw_progress = None;
       goals = P.Goals_linked [];
       producer = Some producer;
       actor = Some "verifier-run";
@@ -619,7 +620,7 @@ let task ?(goals = []) ~actor task_id move =
     revision_digest = "revision-" ^ revision; actor = Some actor }
 let judged ~task_id ~producer outcome =
   P.Verdict_given {event_id = "verdict-" ^ task_id; task_id;
-    verification_id = "verification-" ^ task_id; verdict = outcome;
+    verification_id = "verification-" ^ task_id; verdict = outcome; flaw_progress = None;
     goals = P.Goals_linked []; producer = Some producer; actor = Some "verifier-run"}
 let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}

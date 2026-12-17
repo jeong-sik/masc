@@ -1904,7 +1904,11 @@ exclude_actor = true
       subject_key = "task-9";
       fact =
         Patchbay_signal.Verification_verdict
-          { verdict = Patchbay_signal.Verdict_rejected; producer = None };
+          {
+            verdict = Patchbay_signal.Verdict_rejected;
+            producer = None;
+            flaw_progress = None;
+          };
       refs = [ verification_ref "v1" "vr1" ];
       actor = Some "rev-a";
     }
@@ -3444,6 +3448,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            task_id = "t-1";
            verification_id = "ver-1";
            verdict = Patchbay_signal.Verdict_approved;
+           flaw_progress = None;
            goals = Patchbay_producer.Goals_linked [];
            producer = Some "alice";
            actor = Some "judge-rt";
@@ -3919,8 +3924,8 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
       "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
       "true,false"; "not (true)"; "all(true),all(false)" ]
 
-(* One fact of every constructor and every case, and a verdict with and
-   without its producer. *)
+(* One fact of every constructor and every case, a verdict with and
+   without its producer, and a rejection with each flaw progress. *)
 let fact_samples : Patchbay_signal.trigger_fact list =
   let open Patchbay_signal in
   [
@@ -3951,11 +3956,22 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       ]
   @ [ Goal_criterion_reviewed ]
   @ List.map
-      (fun verdict -> Verification_verdict { verdict; producer = None })
+      (fun verdict ->
+        Verification_verdict { verdict; producer = None; flaw_progress = None })
       [ Verdict_approved; Verdict_rejected ]
   @ [
-      Verification_verdict { verdict = Verdict_approved; producer = Some "w1" };
+      Verification_verdict
+        { verdict = Verdict_approved; producer = Some "w1"; flaw_progress = None };
     ]
+  @ List.map
+      (fun progress ->
+        Verification_verdict
+          {
+            verdict = Verdict_rejected;
+            producer = Some "w1";
+            flaw_progress = Some progress;
+          })
+      Flaw_progress.all
   @ [
 
       Addon_output_committed { output_id = "rows" };
@@ -4047,12 +4063,13 @@ let test_every_fact_round_trips_through_json () =
       | Error error -> Alcotest.failf "%s was not read back: %s" label error)
     fact_samples
 
-(* A stored walk end names its ending, a block its reason and a failure its
-   kind, each as one of the walk laws' names. *)
-let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
-  let stored fact = Patchbay_json.envelope_to_yojson (envelope_with fact) in
-  let with_fact fields =
-    match stored (Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered) with
+(* A stored envelope whose fact is [fields] is not read back. *)
+let refused_fact label fields =
+  let stored =
+    match
+      Patchbay_json.envelope_to_yojson
+        (envelope_with (Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered))
+    with
     | `Assoc envelope ->
         `Assoc
           (List.map
@@ -4061,11 +4078,14 @@ let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
              envelope)
     | _ -> Alcotest.fail "an envelope is stored as an object"
   in
-  let refused label fields =
-    match Patchbay_json.envelope_of_yojson ~ctx:label (with_fact fields) with
-    | Error (_ : string) -> ()
-    | Ok _ -> Alcotest.failf "%s was read" label
-  in
+  match Patchbay_json.envelope_of_yojson ~ctx:label stored with
+  | Error (_ : string) -> ()
+  | Ok _ -> Alcotest.failf "%s was read" label
+
+(* A stored walk end names its ending, a block its reason and a failure its
+   kind, each as one of the walk laws' names. *)
+let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
+  let refused = refused_fact in
   let s v = `String v in
   refused "an unknown ending" [ ("kind", s "walk_ended"); ("ending", s "skipped") ];
   refused "an unknown block reason"
@@ -4074,6 +4094,30 @@ let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
     [ ("kind", s "walk_ended"); ("ending", s "failed") ];
   refused "an answer with a reason"
     [ ("kind", s "walk_ended"); ("ending", s "answered"); ("reason", s "secret") ]
+
+(* Only a rejection names its flaws' progress, and only by one of the three
+   names (RFC a-production-template-brings-qualified-desks-and-typed-checks
+   D5). *)
+let test_a_verdict_refuses_a_flaw_progress_it_cannot_have () =
+  let s v = `String v in
+  refused_fact "an approval with a flaw progress"
+    [
+      ("kind", s "verification_verdict");
+      ("verdict", s "approved");
+      ("flaw_progress", s "first");
+    ];
+  refused_fact "a rejection with an unknown flaw progress"
+    [
+      ("kind", s "verification_verdict");
+      ("verdict", s "rejected");
+      ("flaw_progress", s "worse");
+    ];
+  refused_fact "a rejection whose flaw progress is not text"
+    [
+      ("kind", s "verification_verdict");
+      ("verdict", s "rejected");
+      ("flaw_progress", `Int 2);
+    ]
 
 (* --- Walk declarations (RFC a-patch-cable-runs-a-named-keeper-walk §6
    layer 1): a patch declares walks, and a save runs the walk laws on them.
@@ -4652,6 +4696,9 @@ let () =
           Alcotest.test_case
             "a walk end refuses a name the laws do not have" `Quick
             test_a_walk_end_refuses_a_name_the_laws_do_not_have;
+          Alcotest.test_case
+            "a verdict refuses a flaw progress it cannot have" `Quick
+            test_a_verdict_refuses_a_flaw_progress_it_cannot_have;
         ] );
       ( "patchbay_walks",
         [

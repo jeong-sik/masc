@@ -100,6 +100,7 @@ let append rows verification_id ids =
     ~flaws:(flaws ids)
     ~rejected_at:"2026-12-17T00:00:00Z"
   |> ok
+  |> fst
 ;;
 
 (* The baseline is the latest row that did not stop shrinking: a row that

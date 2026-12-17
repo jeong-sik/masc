@@ -785,6 +785,7 @@ let test_payload_ref_kinds_and_cable_validation () =
       (FC.Out_check_failed, [ "check"; "task"; "goal" ]);
       (FC.Out_check_stopped, [ "check"; "task"; "goal" ]);
       (FC.Out_check_invalid, [ "check"; "task"; "goal" ]);
+      (FC.Out_verdict_stopped, [ "verification"; "task"; "goal" ]);
     ];
   List.iter (fun raw ->
     match FC.parse_out_jack raw with

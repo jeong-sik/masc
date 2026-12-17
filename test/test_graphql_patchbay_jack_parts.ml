@@ -57,6 +57,7 @@ let out_rows =
     out_row "domain:tasks.out.task_cancelled" tasks "TASK_CANCELLED";
     out_row "domain:verifier.out.verdict_approved" verifier "VERDICT_APPROVED";
     out_row "domain:verifier.out.verdict_rejected" verifier "VERDICT_REJECTED";
+    out_row "domain:verifier.out.verdict_stopped" verifier "VERDICT_STOPPED";
     out_row "group:builders.out.all_idle" group "GROUP_ALL_IDLE";
     out_row "goal:g-1.out.phase_changed" one_goal "GOAL_PHASE_CHANGED";
     out_row "goal:g-1.out.executing" one_goal "GOAL_EXECUTING";

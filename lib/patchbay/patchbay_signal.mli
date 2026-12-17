@@ -11,6 +11,10 @@ type verdict =
   | Verdict_approved
   | Verdict_rejected
 
+(** How a rejection's flaws compare with its Task's earlier rejections that
+    named flaws. *)
+module Flaw_progress = Patchbay_task_input.Flaw_progress
+
 val equal_verdict : verdict -> verdict -> bool
 val verdict_to_string : verdict -> string
 val verdict_of_string : string -> verdict option
@@ -97,6 +101,11 @@ type trigger_fact =
   | Verification_verdict of {
       verdict : verdict;
       producer : string option;
+      flaw_progress : Flaw_progress.t option;
+          (** [Some] only on a rejection that named flaws (RFC
+              a-production-template-brings-qualified-desks-and-typed-checks
+              D5). A [Not_shrinking] rejection rings [verdict_stopped] beside
+              [verdict_rejected]. *)
     }
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }

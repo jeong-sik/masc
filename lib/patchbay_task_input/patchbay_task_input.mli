@@ -9,13 +9,35 @@ type causal_root = Patchbay_causes.causal_root = { root_event_id : string; revis
 val roots_to_yojson : causal_root list -> Yojson.Safe.t
 val roots_of_yojson : Yojson.Safe.t -> (causal_root list, string) result
 
+(** How a Task rejection's flaws compare with the Task's earlier rejections
+    that named flaws (RFC
+    a-production-template-brings-qualified-desks-and-typed-checks D5). The
+    verdict's commit computes it once, for the row it appends to the Task. *)
+module Flaw_progress : sig
+  type t =
+    | First  (** No earlier rejection was the baseline. *)
+    | Shrunk  (** The ids are a proper subset of the baseline's. *)
+    | Not_shrinking  (** Neither: the rejection rings [verdict_stopped]. *)
+
+  val to_string : t -> string
+  (** ["first"], ["shrunk"] or ["not_shrinking"]. *)
+
+  val of_string : string -> t option
+  val all : t list
+end
+
 type work =
   | Submitted | Completed | Claimed | Started | Cancelled | Released
   | Created
   | Approved of string
-  | Rejected of string
+  | Rejected of string  (** A rejection that named no flaws. *)
+  | Rejected_with_flaws of { producer : string; progress : Flaw_progress.t }
 (** Verdict payloads name the producer. The actor is the deciding authority,
-    and both the event ID and Task revision are the verification ID. *)
+    and both the event ID and Task revision are the verification ID. A
+    rejection that named flaws carries their progress, and its source names
+    it under {!flaw_progress_key}. *)
+
+val flaw_progress_key : string
 
 val move : Action.t -> work
 val action : work -> Action.t option

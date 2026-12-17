@@ -1119,11 +1119,12 @@ let commit_verdict_r
              (* The row and its progress are written with the verdict, in one
                 backlog write: every committed rejection that names flaws has a
                 row, and no other rejection has one. *)
-             let* flaw_rejections =
+             let* flaw_rejections, outcome =
                match verdict with
-               | Masc_domain.Verdict_approved
+               | Masc_domain.Verdict_approved ->
+                 Ok (task.flaw_rejections, Workspace_hooks.Decided_approval)
                | Masc_domain.Verdict_rejected { flaws = None; reason = _ } ->
-                 Ok task.flaw_rejections
+                 Ok (task.flaw_rejections, Workspace_hooks.Decided_rejection)
                | Masc_domain.Verdict_rejected { flaws = Some flaws; reason = _ } ->
                  Flaw_rejection_chain.append
                    task.flaw_rejections
@@ -1131,6 +1132,8 @@ let commit_verdict_r
                    ~authority
                    ~flaws
                    ~rejected_at:now
+                 |> Result.map (fun (rows, (row : Masc_domain.Flaw_rejection.t)) ->
+                   rows, Workspace_hooks.Decided_flaw_rejection row.progress)
                  |> Result.map_error (fun detail ->
                    Masc_domain.Task (Masc_domain.Task_error.InvalidState detail))
              in
@@ -1169,8 +1172,8 @@ let commit_verdict_r
              let verdict_fields, completion_verdict_fields =
                verdict_record ~authority_kind ~authority_actor ~producer ~verification_id in
              let decision = Workspace_hooks.Decision
-                 { task_id; producer; verification_id; authority; verdict;
-                   details = `Assoc completion_verdict_fields } in
+                 { task_id; producer; verification_id; authority; outcome;
+                   details = completion_verdict_fields } in
              let inputs = match observation with
                | None -> [decision]
                | Some move -> [Workspace_hooks.Transition move; decision] in

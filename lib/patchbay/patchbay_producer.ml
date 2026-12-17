@@ -51,6 +51,7 @@ type t =
       task_id : string;
       verification_id : string;
       verdict : S.verdict;
+      flaw_progress : S.Flaw_progress.t option;
       goals : task_goals;
       producer : string option;
       actor : string option;
@@ -148,8 +149,8 @@ let normalize_producer = function
       let trimmed = String.trim raw in
       if String.equal trimmed "" then None else Some trimmed
 
-let verdict_voice ~producer verdict =
-  (FC.Mod_verifier, S.Verification_verdict { verdict; producer })
+let verdict_voice ~producer ~flaw_progress verdict =
+  (FC.Mod_verifier, S.Verification_verdict { verdict; producer; flaw_progress })
 
 let tool_voice ~tool_name outcome =
   let fact =
@@ -263,10 +264,18 @@ let envelope : t -> S.trigger_envelope = function
         actor;
       }
   | Verdict_given
-      { event_id; task_id; verification_id; verdict; goals; producer; actor }
-    ->
+      {
+        event_id;
+        task_id;
+        verification_id;
+        verdict;
+        flaw_progress;
+        goals;
+        producer;
+        actor;
+      } ->
       let producer = normalize_producer producer in
-      let source, fact = verdict_voice ~producer verdict in
+      let source, fact = verdict_voice ~producer ~flaw_progress verdict in
       {
         event_id;
         source;
@@ -454,13 +463,14 @@ let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
   let moved move =
     Task_moved { event_id; task_id; move; goals; revision_digest; actor }
   in
-  let decided producer verdict =
+  let decided producer verdict flaw_progress =
     Verdict_given
       {
         event_id;
         task_id;
         verification_id = event_id;
         verdict;
+        flaw_progress;
         goals;
         producer = Some producer;
         actor;
@@ -474,8 +484,10 @@ let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
   | Started -> moved (Transitioned S.Task_started)
   | Cancelled -> moved (Transitioned S.Task_cancelled)
   | Released -> moved (Transitioned S.Task_released)
-  | Approved producer -> decided producer S.Verdict_approved
-  | Rejected producer -> decided producer S.Verdict_rejected
+  | Approved producer -> decided producer S.Verdict_approved None
+  | Rejected producer -> decided producer S.Verdict_rejected None
+  | Rejected_with_flaws { producer; progress } ->
+      decided producer S.Verdict_rejected (Some progress)
 
 let task_moves =
   Created :: Submitted
@@ -489,7 +501,13 @@ let task_moves =
          S.Task_released;
        ]
 
-let verdicts = [ S.Verdict_approved; S.Verdict_rejected ]
+(* A verdict and its flaws' progress: an approval has none, and a rejection
+   has none or one of each. *)
+let verdicts =
+  (S.Verdict_approved, None) :: (S.Verdict_rejected, None)
+  :: List.map
+       (fun progress -> (S.Verdict_rejected, Some progress))
+       S.Flaw_progress.all
 
 let goal_moves =
   Criterion_reviewed :: List.map (fun phase -> Phase_moved phase) S.all_of_goal_phase
@@ -523,7 +541,7 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_task_created
   | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
   | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
-  | FC.Out_group_all_idle
+  | FC.Out_verdict_stopped | FC.Out_group_all_idle
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
@@ -621,13 +639,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
           })
       task_moves
     @ List.map
-        (fun verdict ->
+        (fun (verdict, flaw_progress) ->
           Verdict_given
             {
               event_id = "w-verdict";
               task_id = "task-1";
               verification_id = "ver-1";
               verdict;
+              flaw_progress;
               goals = Goals_linked [];
               producer = Some keeper_name;
               actor = Some "witness-verifier";
@@ -763,7 +782,7 @@ let has_runtime_source ?utilities (jack : FC.out_jack) =
   | FC.Out_approval_approved | FC.Out_approval_rejected | FC.Out_task_submitted
   | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started
   | FC.Out_task_done | FC.Out_task_cancelled | FC.Out_verdict_approved
-  | FC.Out_verdict_rejected | FC.Out_group_all_idle
+  | FC.Out_verdict_rejected | FC.Out_verdict_stopped | FC.Out_group_all_idle
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped

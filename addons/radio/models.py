@@ -754,6 +754,11 @@ class Recording:
     local_sha256: dict[str, str]
 
 
+# A browser may run a hidden tab's timer once a minute, so a shorter period
+# would not be kept.
+LISTENER_REPORT_SECONDS_MIN = 60
+
+
 @dataclass(frozen=True, slots=True)
 class ListenerLimits:
     """Operator-only listener counting: a report period and the most tabs counted at once."""
@@ -1548,12 +1553,10 @@ class StationConfig:
         if "listener_report_seconds" in st or "listener_tab_limit" in st:
             if not ("listener_report_seconds" in st and "listener_tab_limit" in st):
                 raise ValueError("listener_report_seconds and listener_tab_limit go together")
-            # A browser may run a hidden tab's timer once a minute, so a shorter
-            # period would not be kept. Ten minutes still takes a closed tab out
-            # of the live count within half an hour.
+            # Ten minutes still takes a closed tab out of the live count within half an hour.
             listener_counts = ListenerLimits(
                 period=_strict_int(st["listener_report_seconds"], "listener_report_seconds",
-                                   minimum=60, maximum=600),
+                                   minimum=LISTENER_REPORT_SECONDS_MIN, maximum=600),
                 tabs=_strict_int(st["listener_tab_limit"], "listener_tab_limit", minimum=1, maximum=10000),
             )
         repeat_break_music = st.get("repeat_break_music", True)

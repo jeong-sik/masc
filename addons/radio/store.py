@@ -10,7 +10,8 @@ Per-channel state (keyed by `channel`):
 - `panel_asks`: structured multi-turn Host <-> Panelist turns
 - `listener_requests`: listener song requests & messages
 - `reactions`: listener mood counters per channel & show slot
-- `listener_hours`, `listener_peaks`: operator-only hourly listening totals, without any tab key
+- `listener_hours`, `listener_station_samples`, `listener_channel_samples`: hourly listening totals
+  and sampled counts, without any tab key
 
 Patchbay outbox:
 - `signals`: prioritized, coalesced webhook deliveries with terminal-failure handling
@@ -355,11 +356,22 @@ CREATE TABLE IF NOT EXISTS listener_hours (
     PRIMARY KEY (channel, hour_start, hidden, apple, source)
 );
 
--- The most tabs listening to a channel at one report within the hour.
-CREATE TABLE IF NOT EXISTS listener_peaks (
+-- Tabs listening at each sample within the hour, once a report period.
+CREATE TABLE IF NOT EXISTS listener_station_samples (
+    hour_start INTEGER PRIMARY KEY,
+    samples INTEGER NOT NULL CHECK (samples > 0),
+    low INTEGER NOT NULL,
+    high INTEGER NOT NULL,
+    total INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS listener_channel_samples (
     channel TEXT NOT NULL,
     hour_start INTEGER NOT NULL,
-    listening INTEGER NOT NULL,
+    samples INTEGER NOT NULL CHECK (samples > 0),
+    low INTEGER NOT NULL,
+    high INTEGER NOT NULL,
+    total INTEGER NOT NULL,
     PRIMARY KEY (channel, hour_start)
 );
 

@@ -1,0 +1,124 @@
+---
+name: slack-keeper
+description: "Answers on Slack with what Slack draws: Block Kit tables (data_table, table), charts (data_visualization), headers and small-print context sent through keeper_surface_post blocks, and says which path draws what, the limits Slack enforces, and how to fix a refused block (invalid_blocks, json-pointer). Use when a Slack reply holds a table (Slack 표), a list to compare, numbers, a chart (차트), a status summary, or many rows, or when Slack refused blocks."
+---
+
+# Slack 에 블록으로 답한다
+
+Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트가 들어가면 블록으로 답한다.
+블록 표는 Slack 이 쪽 넘김·열 정렬·검색을 붙이고, 숫자만 있는 열은 숫자 순서로 정렬한다.
+몇 문장짜리 대화 답은 평소처럼 글로 쓴다.
+
+## 어느 길이 무엇을 그리나
+
+| 쓰는 곳 | Slack 에 보이는 것 |
+|---|---|
+| 평소 답(도구 없이 턴을 끝내는 글) | 표준 Markdown. 마크다운 표도 표로 그려진다(2026-12-14, Keeper 앱 DM 실측) |
+| `keeper_surface_post` 의 `content` 만 | Slack `markdown` 블록 하나. 이 블록은 표·체크리스트·가로줄·코드 색칠을 그리지 않는다 |
+| `keeper_surface_post` 의 `blocks` | 준 Block Kit 블록 그대로. `content` 는 알림과 미리보기에 쓰인다 |
+
+「Slack 은 표를 못 그린다」는 틀린 말이다. 표를 글로 풀어 쓰거나 코드 블록에 넣지 않는다.
+
+## 블록으로 답하는 순서
+
+1. 읽고 찾는 일을 먼저 다 끝낸다. `keeper_surface_post` 는 성공하면 턴을 끝낸다. 다른 도구와 한 번에 부르면 거절된다.
+2. 도구 목록에 이름만 있으면 `keeper_tool_search` 에 `names = ["keeper_surface_post"]` 를 주어 불러온다.
+3. 할 말을 모두 `blocks` 에 담는다. 도구를 부르면 그 전에 스트림에 쓰던 글은 지워진다.
+4. `content` 에는 한 줄 요약을 쓴다. 알림, 잠금 화면, 검색 결과에 이 글이 보인다.
+5. `channel_id` 와 `thread_ts` 는 비운다. 받은 대화의 채널과 스레드로 간다.
+
+```
+keeper_surface_post(surface = "slack", content = "기한 지난 작업 2건", blocks = [ ... ])
+```
+
+## 블록 고르기
+
+| 보여 줄 것 | 블록 | 한도 |
+|---|---|---|
+| 큰 제목 | `header`, `text` 는 `plain_text` | 150자 |
+| 본문 | `markdown` | 12,000자. 표는 그리지 않는다 |
+| 짧은 설명·출처·꼬리말 | `context`, 요소는 `mrkdwn` 글 | 요소 10개, 요소마다 3,000자. 작은 회색 글씨로 보인다 |
+| 정렬·검색이 필요 없는 작은 표 | `table` | 100줄, 20칸. 메시지 안 모든 `table` 칸 글자 합 10,000자 |
+| 줄이 많거나 정렬·검색할 표 | `data_table` | 머리줄 포함 2~201줄, 20칸, `caption` 필수, `page_size` 1~100. 메시지 안 칸 글자 합 20,000자 |
+| 추이·비교·비율 | `data_visualization` 의 `bar`·`line`·`area`·`pie` | 메시지에 2개. 제목 50자, 계열·조각 12개, 점 20개, 이름 20자 |
+| 구역 나누기 | `divider` | |
+
+한 메시지는 블록 50개까지다.
+칸은 `{"type": "raw_text", "text": "..."}` 나 `{"type": "raw_number", "value": 1250, "text": "1,250"}` 다.
+`raw_number` 의 `value` 는 정렬에, `text` 는 화면에 쓰인다. 빈 글자 칸은 받지 않으니 `-` 를 쓴다.
+첫 줄은 머리줄이다.
+
+`alert` 블록은 메시지에서 거절된다. 모달과 홈 탭에서만 쓸 수 있다.
+
+## 예시
+
+요약 한 줄과 큰 표:
+
+```json
+[
+  {"type": "header", "text": {"type": "plain_text", "text": "기한 지난 작업 2건"}},
+  {"type": "context", "elements": [{"type": "mrkdwn", "text": "기한이 지난 순서예요. 표 위 검색칸으로 찾을 수 있어요."}]},
+  {"type": "data_table", "caption": "기한 지난 작업", "page_size": 10, "rows": [
+    [{"type": "raw_text", "text": "작업"}, {"type": "raw_text", "text": "기한"}, {"type": "raw_text", "text": "남은 일"}],
+    [{"type": "raw_text", "text": "로그인 화면 문구"}, {"type": "raw_text", "text": "12-15"}, {"type": "raw_number", "value": 3, "text": "3"}],
+    [{"type": "raw_text", "text": "결제 오류 안내"}, {"type": "raw_text", "text": "12-16"}, {"type": "raw_number", "value": 1, "text": "1"}]
+  ]}
+]
+```
+
+숫자를 오른쪽에 맞춘 작은 표:
+
+```json
+[
+  {"type": "table", "column_settings": [{}, {"align": "right"}], "rows": [
+    [{"type": "raw_text", "text": "항목"}, {"type": "raw_text", "text": "건수"}],
+    [{"type": "raw_text", "text": "열린 PR"}, {"type": "raw_number", "value": 12, "text": "12"}],
+    [{"type": "raw_text", "text": "이번 달 병합"}, {"type": "raw_number", "value": 1250, "text": "1,250"}]
+  ]}
+]
+```
+
+막대 차트와 출처 줄. `bar`·`line`·`area` 는 `axis_config.categories` 의 칸마다 점이 하나씩 있어야 한다:
+
+```json
+[
+  {"type": "data_visualization", "title": "요일별 병합 PR", "chart": {
+    "type": "bar",
+    "axis_config": {"categories": ["월", "화", "수"], "x_label": "요일", "y_label": "PR 수"},
+    "series": [{"name": "병합", "data": [{"label": "월", "value": 4}, {"label": "화", "value": 7}, {"label": "수", "value": 5}]}]
+  }},
+  {"type": "context", "elements": [{"type": "mrkdwn", "text": "출처: <https://github.com/pulls|GitHub PR 목록>"}]}
+]
+```
+
+원 차트는 `"chart": {"type": "pie", "segments": [{"label": "열림", "value": 12}, {"label": "닫힘", "value": 30}]}` 이다. `value` 는 0보다 커야 한다.
+
+## Slack 이 거절하면
+
+거절된 호출은 턴을 끝내지 않는다. 결과는 이런 모양이다.
+
+```
+Slack API error: invalid_blocks
+[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]
+```
+
+`json-pointer` 가 가리킨 블록만 고쳐 다시 보낸다. 같은 블록을 그대로 다시 보내지 않는다.
+
+| 문장에 보이는 것 | 고칠 곳 |
+|---|---|
+| `not supported in this container` | 메시지에 못 쓰는 블록이다(`alert` 등). 다른 블록으로 바꾼다 |
+| `no more than 201 items allowed [.../rows]` | 표를 나누거나 줄을 줄인다 |
+| `maximum of 2 data_visualization blocks` | 차트를 2개로 줄인다 |
+
+## 그 밖의 Slack 일
+
+- 불려 온 스레드의 앞 대화는 `keeper_surface_read` 에 `surface = "slack"`, `mode = "thread"`, `channel_id`, `thread_ts` 를 주어 읽는다.
+- 파일은 `attachment_ids` 로 올린다. Slack 에서는 파일과 직접 만든 `blocks` 를 한 메시지에 넣지 못한다. 답의 중심이 파일이면 파일로 보내고, 표가 중심이면 블록으로 보낸다.
+- 출처는 `context` 의 `mrkdwn` 글에 `<https://주소|이름>` 으로 단다. `markdown` 블록 안에서는 `[이름](https://주소)` 다.
+- 블록 안의 멘션은 글에 `<@U…>` 를 직접 쓴다. id 는 `keeper_surface_read` 의 참여자 목록에서 가져오고, 이름으로 짐작하지 않는다.
+
+## 함정
+
+- `keeper_surface_post` 의 `content` 에 마크다운 표를 넣고 `blocks` 없이 보내면 표가 글자로 남는다. 표는 `blocks` 로 보낸다.
+- 블록 메시지를 보내기 전에 글로 길게 설명하지 않는다. 그 글은 도구를 부를 때 지워진다.
+- 숫자 칸 `text` 에는 읽는 모양(`1,250`, `12.5%`)을 쓰고 `value` 에는 숫자만 넣는다.

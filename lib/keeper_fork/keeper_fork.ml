@@ -204,13 +204,15 @@ let phase_name (s : phase) =
   | Joined _ -> "joined"
 ;;
 
+let basis_for i basis =
+  match i.basis, basis with
+  | Some before, Some now when String.equal before now -> Laws.Same_basis
+  | Some _, Some _ -> Changed_basis
+  | (Some _ | None), None | None, Some _ -> Missing_basis
+;;
+
 let pocket i ~sequence ~basis result =
-  let relevance =
-    match i.basis, basis with
-    | Some before, Some now when String.equal before now -> Laws.Same_basis
-    | Some _, Some _ -> Changed_basis
-    | (Some _ | None), None | None, Some _ -> Missing_basis
-  in
+  let relevance = basis_for i basis in
   let origin =
     match i.source with
     | Thought r -> `Assoc ["tool_use_id", str r.call; "resource", map_option str r.resource]
@@ -225,4 +227,13 @@ let pocket i ~sequence ~basis result =
            "basis", str (match Laws.relevance_of relevance with
                          | Current -> "current" | Historical -> "historical");
            "result", result_to_json result ]
+;;
+
+let previous_pocket ~target prior ~sequence ~basis result =
+  let same_task = Option.equal String.equal target.task prior.task in
+  match Laws.project_previous (basis_for prior basis) same_task true with
+  | Inline_proposal -> pocket prior ~sequence ~basis result
+  | Historical_link | Capacity_link ->
+    `Assoc ["fork_id", str (id prior); "sequence", str (Int64.to_string sequence);
+            "basis", str "historical"]
 ;;

@@ -121,7 +121,15 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
     let visible (row : Store.row) =
       String.equal trace row.input.trace && same_origin row continuation_channel in
     let* fields = fields args in
-    match Tool_schemas_fork.find_definition name with
+    let action = Tool_schemas_fork.find_definition name in
+    let* include_proposal, fields =
+      match action, List.assoc_opt "include_proposal" fields with
+      | Some {action=Status;_}, Some (`Bool flag) ->
+        Ok (flag, List.remove_assoc "include_proposal" fields)
+      | (Some {action=(Start | Status | Cancel);_} | None), Some _ ->
+        refuse "include_proposal requires a boolean on a status read"
+      | (Some {action=(Start | Status | Cancel);_} | None), None -> Ok (false, fields) in
+    match action with
     | None -> refuse "unknown fork tool"
     | Some {action=Start; _} ->
       let* () = if List.for_all (fun (k, _) -> List.mem k ["subject"; "context"; "resource"]) fields
@@ -162,7 +170,7 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
             | Created row -> row, false | Existing row -> row, true in
           Ok (`Assoc ["fork_id", `String row.id; "replayed", `Bool replay;
                       "phase", `String (F.phase_name row.phase)]))
-    | Some {action=Status; _} when fields = [] ->
+    | Some {action=Status; _} when fields = [] && not include_proposal ->
       let* policy = policy (Keeper_fork_policy.load ~base_path) in
       let* rows = stored (io (fun () -> Store.pending_for db ~keeper)) in
       let occupied = List.fold_left (fun n (r : Store.row) ->
@@ -176,7 +184,19 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
       (match found with
        | Some row when visible row ->
          (match action with
-          | Status -> Ok (summary row)
+          | Status ->
+            if not include_proposal then Ok (summary row)
+            else (
+              (* The storage read yields. Require the original live owner
+                 again before disclosing an explicitly requested draft. *)
+              let* live = policy (Access.current_trace ~base_path ~keeper) in
+              let authorized = String.equal trace live && visible row in
+              match F.Laws.read_proposal include_proposal authorized row.phase, row.settled with
+              | Some draft, Some (sequence,_) ->
+                let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
+                Ok (`Assoc ["status", summary row;
+                            "proposal", F.pocket row.input ~sequence ~basis (Proposed draft)])
+              | None, _ | Some _, None -> refuse "no readable settled proposal")
           | Cancel -> write ~base_path ~keeper ~trace (fun () ->
               let* updated = stored ~mutation:id (Runner.cancel runner row) in
               Ok (summary updated))

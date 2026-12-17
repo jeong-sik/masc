@@ -93,3 +93,7 @@ Print Assumptions recall_private.
 Print Assumptions foreign_result_hidden.
 Print Assumptions no_future_context.
 Print Assumptions acknowledgement_preserves_context.
+Print Assumptions inline_previous_exact.
+Print Assumptions changed_previous_hidden.
+Print Assumptions reproject_previous_once.
+Print Assumptions read_proposal_exact.

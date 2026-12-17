@@ -601,8 +601,8 @@ let test_fork_delivery_protects_one_source () =
               let prior = Option.get (Q.fork_completion a1) in
               check string "the consumed proposal is available in its original thread"
                 prior.fk_id (previous |> member "fork_id" |> to_string);
-              check string "the actual answer survives the next intake"
-                "a1" (previous |> member "result" |> member "answer" |> member "text" |> to_string))
+              check bool "a missing live basis keeps only an explicit history link"
+                true (member "result" previous = `Null && member "basis" previous = `String "historical"))
             else if expected.post_id = b1.post_id || expected.post_id = a1.post_id then
               check bool "no previous proposal from a different route" true (previous = `Null)
           | _ -> fail "expected one pocket");

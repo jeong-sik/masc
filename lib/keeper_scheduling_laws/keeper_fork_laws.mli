@@ -156,3 +156,12 @@ val certified : ('a2 -> bool) -> scope -> ('a1, 'a2, 'a3) phase -> bool
 val recallable :
   ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> ('a2 -> bool) -> scope ->
   'a4 -> 'a4 -> 'a5 -> 'a5 -> ('a1, 'a2, 'a3) phase -> bool
+
+type exposure =
+| Inline_proposal
+| Historical_link
+| Capacity_link
+
+val project_previous : basis -> bool -> bool -> exposure
+
+val read_proposal : bool -> bool -> ('a1, 'a2, 'a3) phase -> 'a1 option

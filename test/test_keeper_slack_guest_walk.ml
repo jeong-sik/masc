@@ -88,11 +88,15 @@ let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
     ]
     @ (if check_fork then
          [ "python3 -c " ^ shell_quote
-             ("import sys; args=sys.argv[1:]; "
+             (* Native_none leaves schema lookup only. No dynamic or
+                declared tools may be discoverable by that lookup. *)
+             ("import json, sys; args=sys.argv[1:]; "
               ^ "assert any(a.startswith('--session-id=') for a in args); "
               ^ "assert not any(a.startswith('--resume') for a in args); "
               ^ "assert '--no-session-persistence' in args and '--strict-mcp-config' in args; "
-              ^ "assert args[args.index('--tools')+1] == 'ToolSearch', 'unexpected fork tool set'")
+              ^ "assert args[args.index('--tools')+1] == 'ToolSearch', 'unexpected fork tool set'; "
+              ^ "assert '--allowedTools' not in args and '--setting-sources=' in args; "
+              ^ "assert json.loads(args[args.index('--mcp-config')+1]) == {'mcpServers':{}}")
            ^ " \"$@\"" ]
        else [])
     @ [ "session=''"
@@ -650,6 +654,27 @@ let test_fork_replay_and_delivery () =
             (Keeper_event_queue_state.transition_outbox state = []);
           check string "lost producer ACK after consumption" receipt (deliver ());
           check int "no second parent turn" 0 (List.length (queue ()));
+          enroll 2;
+          let work = success (call ~invocation:"old-proposal" "keeper_fork" original) in
+          let id = J.member "fork_id" work in
+          let include_prior = `Assoc ["fork_id",id; "include_proposal",`Bool true] in
+          refused (call "keeper_fork_status" include_prior);
+          refused (call "keeper_fork_status" (`Assoc ["include_proposal",`Bool true]));
+          refused (call "keeper_fork_cancel" include_prior);
+          let running = stored (Store.claim store ~keeper ~trace ~slots:1 ~now:3.) |> Option.get in
+          let prior = stored (Store.change store ~now:4. running
+             (Propose {text="the earlier answer"; runtime="test"; input_tokens=None; output_tokens=None})) in
+          ignore (stored (Store.change store ~now:5. prior (Acknowledge (Option.get (Store.receipt prior)))));
+          refused (call ~channel:(route "two") "keeper_fork_status" include_prior);
+          refused (call ~origin:"retired" "keeper_fork_status" include_prior);
+          let ordinary = success (call "keeper_fork_status" (`Assoc ["fork_id",id])) in
+          check bool "ordinary status never embeds an answer" false
+            (contains ~sub:"the earlier answer" (Yojson.Safe.to_string ordinary));
+          let recalled = success (call "keeper_fork_status" include_prior) in
+          check string "explicit read returns the prior proposal" "the earlier answer"
+            J.(recalled |> member "proposal" |> member "result" |> member "answer" |> member "text" |> to_string);
+          check bool "explicit read omits the working context" false
+            (contains ~sub:"chosen context only" (Yojson.Safe.to_string recalled));
           let entry, refresh = Option.get (Keeper_registry.observe_current_owner ~base_path keeper) in
           check bool "live observation" true (Option.is_some (refresh ()));
           let operation_id = Keeper_shutdown_types.Operation_id.generate () in

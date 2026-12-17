@@ -147,13 +147,13 @@ let restored_context ~base_path ~open_db ~child:_ =
       else S.Refused "not an answer" in
     let ready = stored (S.change db ~now:3. r result) in
     stored (S.change db ~now:4. ready (Acknowledge (Option.get (S.receipt ready)))) in
-  let receive (r:S.row) =
+  let receive ?(basis=Some "episode-1") (r:S.row) =
     let current = load (open_db ()) r.id in
     let receipt = Option.get (S.receipt current) in
     let stimulus = require (Join.stimulus current ~receipt) in
     let completion = Option.get (Q.fork_completion stimulus) in
     require (Join.restore current ~keeper ~trace ~post_id:stimulus.post_id
-               ~basis:(Some "episode-2") completion) in
+               ~basis completion) in
   let slow = submit "slow" in
   let fast = finish (submit "fast") in
   let prior = finish (submit "third") in
@@ -174,7 +174,16 @@ let restored_context ~base_path ~open_db ~child:_ =
     (J.member "result" known |> J.member "answer" |> J.member "text" = `String prior.id);
   check "no transitive nesting, original context or persona"
     (List.for_all (fun key -> J.member key known = `Null) ["previous_proposal";"context";"persona"]);
-  check "old work stays historical" (J.member "basis" known = `String "historical");
+  check "fresh evidence" (J.member "basis" known = `String "current");
+  List.iter (fun basis ->
+    let link = J.member "previous_proposal" (receive ~basis last) in
+    check "historical evidence has a reference without the stale subject or value"
+      (J.member "basis" link = `String "historical" && J.member "fork_id" link = `String prior.id
+       && J.member "subject" link = `Null && J.member "result" link = `Null))
+    [Some "episode-2";None];
+  let changed = finish (submit ~task:"edit" "new-task") in
+  check "a changed task cannot inherit old answers"
+    (J.member "result" (previous changed) = `Null && J.member "basis" (previous changed) = `String "historical");
   let sql stmt =
     let file = Filename.concat (Filename.concat base_path ".masc") "keeper-forks.sqlite3" in
     let h = Sqlite3.db_open file in

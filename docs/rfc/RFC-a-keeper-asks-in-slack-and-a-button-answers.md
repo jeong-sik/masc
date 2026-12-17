@@ -72,7 +72,8 @@ Slack 문서(2026-12-17 읽음):
 - `masc_ask` 는 도구를 부른 턴의 `continuation` 을 질문 기록의 `continuation` 에 적는다.
   - Slack 대화 턴이면 그 Slack 스레드다.
   - 일정·답으로 깬 턴이면 그 턴의 origin 이다(`Keeper_wake_reply_delivery` 가 쓰는 값).
-  - 대시보드 턴과 origin 이 없는 턴은 지금처럼 `Keeper` 다.
+  - 그 origin 이 Slack 대화일 때만 적는다. 다른 커넥터의 답은 채널 없는 일과 한 턴에 묶일 수 있고, 그러면 깬 턴이 돌아갈 대화를 잃는다.
+  - 대시보드 턴, Slack 이 아닌 커넥터 턴, 다른 Keeper 가 맡긴 턴, origin 이 없는 턴은 지금처럼 물은 `Keeper` 다.
 - 턴의 `continuation` 은 이미 넘기는 `source_turn_ref` 와 같은 길로 `masc_ask` 에 넘긴다.
 - 그러면 답으로 깬 턴의 `[Reply delivery]` 가 Slack 스레드를 가리킨다. Keeper 는 `keeper_surface_post` 로 그 스레드에 이어 말한다. 대시보드에서 답해도 같다.
 

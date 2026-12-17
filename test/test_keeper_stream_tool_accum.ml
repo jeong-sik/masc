@@ -1241,11 +1241,11 @@ let test_producer_and_keeper_reject_ambiguous_tool_inputs_together () =
     fixtures
 ;;
 
-let test_max_tokens_keeps_live_and_durable_tools_aligned () =
+let test_non_executable_stop_reasons_keep_live_and_durable_tools_aligned () =
   let module B = Masc.Keeper_chat_agent_core_stream_bridge in
   let module E = Masc.Keeper_chat_events in
   List.iter
-    (fun (label, arguments, close_tool) ->
+    (fun (label, stop_reason, arguments, close_tool) ->
       let keeper = A.create () in
       let bridge = ref (B.empty_state ()) in
       let project event =
@@ -1282,8 +1282,7 @@ let test_max_tokens_keeps_live_and_durable_tools_aligned () =
         ; json_delta ~index:2 arguments
         ]
         @ (if close_tool then [ stop ~index:2 ] else [])
-        @ [ Agent_core.Types.MessageDelta
-              { stop_reason = Some Agent_core.Types.MaxTokens; usage = None }
+        @ [ Agent_core.Types.MessageDelta { stop_reason = Some stop_reason; usage = None }
           ; Agent_core.Types.MessageStop
           ]
       in
@@ -1296,12 +1295,35 @@ let test_max_tokens_keeps_live_and_durable_tools_aligned () =
              | Agent_core.Types.Stream_event_rejected _ -> fail (label ^ ": rejected fixture"))
           events
       in
-      (match S.finalize_stream_acc producer with
-       | Ok { content = [ Agent_core.Llm_provider.Types.Text "report draft" ];
-              stop_reason = Agent_core.Types.MaxTokens; _ } -> ()
-       | Ok _ -> fail (label ^ ": cut tool entered canonical response")
-       | Error _ -> fail (label ^ ": producer lost surviving text"));
-      seal_turn ~turn:1 keeper [];
+      let response =
+        match S.finalize_stream_acc producer with
+        | Ok response ->
+          check bool (label ^ ": terminal reason survives") true
+            (response.stop_reason = stop_reason);
+          (if stop_reason = Agent_core.Types.MaxTokens then
+             match response.content with
+             | [ Agent_core.Llm_provider.Types.Text "report draft" ] -> ()
+             | _ -> fail (label ^ ": cut tool entered canonical response"));
+          response
+        | Error _ -> fail (label ^ ": producer lost surviving text")
+      in
+      let delegate_tool =
+        Agent_core.Tool.create ~name:"masc_keeper_delegate" ~description:"admission fixture"
+          ~parameters:[]
+          (fun _ -> Ok { Agent_core.Types.content = "not executed"; content_blocks = None; _meta = None })
+      in
+      let admission =
+        Agent_core.Agent_tools.admit_tool_use_names
+          ~stop_reason:response.stop_reason
+          ~unreadable_tool_uses:response.unreadable_tool_uses
+          (Agent_core.Agent_tools.build_index [ delegate_tool ])
+          response.content
+      in
+      check int (label ^ ": admission retains no tool inventory") 0
+        admission.tool_source_map.source_tool_use_count;
+      (match A.seal_turn keeper ~turn:1 ~tool_source_map:admission.tool_source_map with
+       | Ok _ -> ()
+       | Error detail -> fail (label ^ ": " ^ detail));
       check (list string) (label ^ ": only prior execution persists") [ "prior-call" ]
         (List.map (fun (call : Masc.Keeper_chat_store.tool_call) -> call.call_id)
            (A.to_tool_calls keeper));
@@ -1332,8 +1354,89 @@ let test_max_tokens_keeps_live_and_durable_tools_aligned () =
         [ "prior-call"; "next-call" ]
         (List.map (fun (call : Masc.Keeper_chat_store.tool_call) -> call.call_id)
            (A.to_tool_calls keeper)))
-    [ "closed parseable tool", {|{"prompt":"handoff"}|}, true
-    ; "open partial tool", {|{"prompt":"handoff|}, false
+    [ "MaxTokens with closed parseable tool", Agent_core.Types.MaxTokens, {|{"prompt":"handoff"}|}, true
+    ; "MaxTokens with open partial tool", Agent_core.Types.MaxTokens, {|{"prompt":"handoff|}, false
+    ; "StopSequence", Agent_core.Types.StopSequence, {|{"prompt":"handoff"}|}, true
+    ; "Refusal", Agent_core.Types.Refusal, {|{"prompt":"handoff"}|}, true
+    ; "ContentFilter", Agent_core.Types.ContentFilter, {|{"prompt":"handoff"}|}, true
+    ; "RepetitionTruncation", Agent_core.Types.RepetitionTruncation, {|{"prompt":"handoff"}|}, true
+    ; "PauseTurn", Agent_core.Types.PauseTurn, {|{"prompt":"handoff"}|}, true
+    ; "Compaction", Agent_core.Types.Compaction, {|{"prompt":"handoff"}|}, true
+    ; "ContextWindowExceeded", Agent_core.Types.ContextWindowExceeded, {|{"prompt":"handoff"}|}, true
+    ; "Unknown", Agent_core.Types.Unknown "provider_terminal", {|{"prompt":"handoff"}|}, true
+    ]
+;;
+
+let test_reconcilable_stop_reasons_keep_tool_blocks () =
+  let module B = Masc.Keeper_chat_agent_core_stream_bridge in
+  let module E = Masc.Keeper_chat_events in
+  List.iter
+    (fun (label, stop_reason) ->
+      let keeper = A.create () in
+      let bridge = ref (B.empty_state ()) in
+      let producer = S.create_stream_acc () in
+      let events =
+        [ message_start "reconciled"
+        ; start ~index:0 ~tool_id:(Some "reconciled-call")
+            ~tool_name:(Some "masc_keeper_delegate")
+        ; json_snapshot ~index:0 {|{"prompt":"handoff"}|}
+        ; stop ~index:0
+        ; Agent_core.Types.MessageDelta { stop_reason = Some stop_reason; usage = None }
+        ; Agent_core.Types.MessageStop
+        ]
+      in
+      let emitted =
+        List.concat_map
+          (fun event ->
+             match S.resolve_event producer event with
+             | Agent_core.Types.Stream_event_accepted canonical ->
+               A.on_event keeper canonical;
+               let translated =
+                 B.translate ~redact_text:Fun.id
+                   ~base_dir:(Filename.get_temp_dir_name ())
+                   ~stream_scope:(A.current_stream_scope keeper) !bridge canonical
+               in
+               bridge := translated.bridge_state;
+               translated.chat_events
+             | Agent_core.Types.Stream_event_suppressed -> []
+             | Agent_core.Types.Stream_event_rejected _ -> fail (label ^ ": rejected fixture"))
+          events
+      in
+      let response =
+        match S.finalize_stream_acc producer with
+        | Ok response -> response
+        | Error _ -> fail (label ^ ": producer rejected reconcilable tool call")
+      in
+      check bool (label ^ ": reconciles to tool execution") true
+        (response.stop_reason = Agent_core.Types.StopToolUse);
+      let delegate_tool =
+        Agent_core.Tool.create ~name:"masc_keeper_delegate" ~description:"admission fixture"
+          ~parameters:[]
+          (fun _ -> Ok { Agent_core.Types.content = "not executed"; content_blocks = None; _meta = None })
+      in
+      let admission =
+        Agent_core.Agent_tools.admit_tool_use_names
+          ~stop_reason:response.stop_reason
+          ~unreadable_tool_uses:response.unreadable_tool_uses
+          (Agent_core.Agent_tools.build_index [ delegate_tool ])
+          response.content
+      in
+      check int (label ^ ": admission keeps one tool") 1
+        admission.tool_source_map.source_tool_use_count;
+      (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
+       | Ok _ -> ()
+       | Error detail -> fail (label ^ ": " ^ detail));
+      check (list string) (label ^ ": durable tool remains") [ "reconciled-call" ]
+        (List.map (fun (call : Masc.Keeper_chat_store.tool_call) -> call.call_id)
+           (A.to_tool_calls keeper));
+      let quarantines = List.filter_map
+        (function E.Agent_core_stream_protocol_error error -> Some error | _ -> None)
+        emitted
+      in
+      check int (label ^ ": bridge does not cut a reconcilable tool") 0
+        (List.length quarantines))
+    [ "EndTurn", Agent_core.Types.EndTurn
+    ; "UnmatchedToolCalls", Agent_core.Types.UnmatchedToolCalls
     ]
 ;;
 
@@ -1778,8 +1881,10 @@ let () =
             test_input_delta_after_stop_quarantines_the_call
         ; test_case "producer and keeper reject ambiguous inputs together" `Quick
             test_producer_and_keeper_reject_ambiguous_tool_inputs_together
-        ; test_case "MaxTokens preserves text and prior tools across continuation" `Quick
-            test_max_tokens_keeps_live_and_durable_tools_aligned
+        ; test_case "non-executable stops preserve text and prior tools across continuation" `Quick
+            test_non_executable_stop_reasons_keep_live_and_durable_tools_aligned
+        ; test_case "reconcilable stops retain executable tool blocks" `Quick
+            test_reconcilable_stop_reasons_keep_tool_blocks
         ] )
     ; ( "execution identity"
       , [ test_case "recovered admission emits exact source and persists registered name" `Quick

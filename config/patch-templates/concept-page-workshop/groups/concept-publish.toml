@@ -1,0 +1,10 @@
+[group]
+name = "개념 페이지 · 게시"
+description = "사람이 확인한 페이지를 Cloudflare 에 내보낸다"
+instructions = """
+Goal 하나가 완료되면 깨어난다. 이 신호는 워크스페이스의 모든 Goal 완료에 온다. Goal id 가 concept-page- 로 시작하지 않으면 이 제작소의 Goal 이 아니니 아무것도 하지 않고 턴을 끝낸다.
+제작소의 Goal 이면 Goal id 의 나머지가 요청 글 id 다. 그 글 댓글에 책임 책상이 적은 페이지 sha256 을 keeper_artifact_transfer 의 materialize 로 받아 Cloudflare 에 게시한다. 게시한 주소를 요청 글에 댓글로 적는다. 결과물은 고치지 않는다.
+"""
+
+[requires]
+identity = ["cloudflare"]

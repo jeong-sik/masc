@@ -23,10 +23,21 @@
  (modules test_keeper_fork_pressure)
  (libraries masc.keeper_fork masc.keeper_scheduling_laws alcotest eio eio_main unix))
 
+(library
+ (name keeper_fork_workload)
+ (modules keeper_fork_workload)
+ (libraries masc masc.keeper_runtime masc.keeper_fork masc.keeper_scheduling_laws masc.fs_compat eio eio_main eio.unix unix mtime mtime.clock))
+
 (executable
  (name bench_keeper_fork)
  (modules bench_keeper_fork)
- (libraries masc masc.keeper_runtime masc.keeper_fork masc.keeper_scheduling_laws masc.fs_compat eio eio_main eio.unix unix mtime mtime.clock))
+ (libraries keeper_fork_workload eio eio_main))
+
+(executable
+ (name test_keeper_fork_loopback)
+ (modules test_keeper_fork_loopback)
+ (libraries keeper_fork_workload masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws
+  masc.masc_core masc.runtime masc.keeper_runtime eio eio_main eio.unix))
 
 (test
  (name test_keeper_fork_report)

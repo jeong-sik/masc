@@ -1,0 +1,191 @@
+---
+rfc: "a-keeper-uses-any-mcp-server-through-masc"
+title: "Keeper 가 어떤 MCP 서버든 masc 를 거쳐 Hermes·OpenClaw 만큼 쓴다"
+status: Draft
+created: 2026-12-18
+updated: 2026-12-18
+author: claude
+related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accounts-of-one-service"]
+---
+
+# RFC: Keeper 가 어떤 MCP 서버든 masc 를 거쳐 Hermes·OpenClaw 만큼 쓴다
+
+## 요약
+
+- **[사실]** Keeper 리더 Vin 이 Slack 채널을 못 읽었다(12-18). Slack 공식 MCP 를 붙이는 길을 찾다가, masc 가 이미 MCP 클라이언트라는 것을 다시 확인했다.
+  - 서비스 선언 94개가 `config/identity/` 에 있다. Slack·Figma 도 있다.
+  - 로그인은 DCR, CIMD, 손으로 등록한 앱, PKCE(S256), 갱신, 계정 여러 개를 다룬다.
+  - 도구는 masc 도구로 올라가 Agent Core·Codex·Claude Code·ACP 턴에 모두 간다(`lib/keeper/keeper_tools_agent_core_bundle.ml:978-1030`).
+  - 모든 호출이 Gate 의 외부 서비스 줄을 지난다(`lib/keeper/keeper_identity_gate.ml:154-185`).
+- **[사실]** 지금 Slack·Figma 를 붙인 Keeper 는 없다. Slack 앱도 등록되지 않았다(`~/.masc/identity/apps/` 에 google 만 있다).
+- **[사실]** 이 작업 공간의 외부 서비스 Gate 는 `always_allow` 다(2026-10-29, `gate/external-mode.json`). 도구를 줄이는 일은 `tools.attached_allow` 만 한다.
+- **[결정]** masc 가 직접 붙는다. 공식 클라이언트에 URL 을 넘기는 길(#59757)은 Figma 처럼 목록에 든 클라이언트만 받는 서버에만 쓴다(사용자, 12-18).
+- **[결정]** Hermes·OpenClaw 가 하는 만큼은 구현한다(사용자, 12-18).
+- **[결정]** 다른 클라이언트 이름으로 등록하지 않는다. Figma 원격 서버는 catalog 에 오른 클라이언트만 받고, 새 클라이언트는 대기 명단에 신청하라고 쓴다. masc 는 데스크톱 서버(L1a)로 붙고, 원격 서버는 대기 명단을 거친다.
+- **[제안]** 여섯 층으로 채운다(§3). L1a 는 Figma 데스크톱 서버를 연다. Slack 은 코드 없이 붙는다(§5).
+
+## 1. 무엇과 비교했나
+
+두 프레임워크 모두 에이전트 자신이 MCP 클라이언트다. 모델 CLI 에 설정을 넘기지 않는다.
+
+| 항목 | Hermes Agent | OpenClaw |
+|---|---|---|
+| 선언 | `mcp_servers.<name>`: `command`/`args`/`env`(stdio) 또는 `url`·`headers`, `enabled`, `timeout`, `connect_timeout` | `mcp.servers.<name>`: `url`·`transport`, `enabled`, `connectionTimeoutMs`, `requestTimeoutMs` |
+| 로그인 | `auth: oauth`, MCP SDK 의 OAuth 2.1 PKCE. 첫 접속 때 브라우저. `oauth.client_id` 를 주면 처음 로그인한 인가 서버에 묶는다 | `auth: "oauth"` 와 `oauth` 칸. `openclaw mcp login`, 설정 화면, 대화 안 로그인 링크 |
+| 토큰 | 에이전트 프로필마다 `mcp-tokens/`. 여러 에이전트가 나눠 쓰지 않는다 | Gateway 가 들고, 에이전트끼리 나눠 쓴다. 갱신은 한 번에 하나만 한다 |
+| 도구 고르기 | `tools.include`/`exclude`(원래 도구 이름), `resources`/`prompts` 켜기 | `toolFilter.include`/`exclude`, `read_*` 같은 패턴 |
+| 점검 | 확인 못 함 | `mcp status --verbose`, `mcp probe`, `mcp doctor --probe` |
+| 승인 | 확인 못 함 | 서버마다 `approve`/`prompt`/`auto`, 도구마다 「항상 허용」 |
+| CLI 런타임 | 해당 없음 | Gateway 가 연결을 들고 claude-cli 턴에 `<server>__<tool>` 로 넘긴다 |
+
+출처는 §7 에 둔다.
+
+## 2. 간극표
+
+「지금」은 main `0fba91cd458` 기준이다.
+
+| 항목 | 지금 | 층 |
+|---|---|---|
+| 서버 주소 | 서비스마다 `mcp_url`. `https://` 만 받는다(`lib/keeper_identity/keeper_oauth_provider.ml:174-178`) | L1a |
+| 자격 없이 붙기 | 없다. 자격은 `Oauth_exchange` 와 `Github_cli` 뿐이다. `Mcp_client.connect` 는 토큰을 꼭 받는다(`lib/mcp_client/mcp_client.mli:175`) | L1a |
+| 고정 헤더·환경변수 bearer | 없다 | L1b |
+| 켜고 끄기 | Keeper 마다 `identity/disabled.json` 만 있다. 선언에는 없다 | L1b |
+| 서비스별 시간 제한 | 전역 값만 있다(`config/runtime.toml` `[keeper_oauth]`) | L1b |
+| 로그인 입구 | 대시보드와 TUI 뿐이다. `Server_keeper_oauth.start` 를 부르는 곳은 대시보드 경로 하나다(`lib/server/server_dashboard_http_keeper_api_post.ml:226`) | L2 |
+| 붙이기 전 검사·CLI | 붙인 뒤 검사(`/oauth/check-tools`)만 있다. CLI 가 없다 | L3 |
+| 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3 |
+| 도구 단위 상시 허가 | 저장한 규칙은 입력 전체가 같을 때만 맞는다 | L4 |
+| resources·prompts | 없다. `list_tools`·`call_tool` 만 있다 | L5 |
+| 도구 고르기 | `tools.attached_allow` 가 정확한 이름으로 고른다. 정적 선택은 OpenClaw·Hermes 를 보고 정했다(`lib/keeper/keeper_identity_tool_allow.mli`) | 유지 |
+| 토큰 보관 | Keeper 마다 따로 둔다 | 유지(Hermes 와 같다) |
+| 런타임 전달 | 모든 런타임에 간다 | 유지 |
+| 갱신 동시성 | 같은 로그인의 갱신은 한 번만 한다(`lib/keeper/keeper_identity_tools.ml:1376-1420`) | 유지 |
+
+## 3. 층
+
+### L1 — 선언을 넓힌다
+
+자격을 얻는 방법(`credential_source`)에 둘을 더한다. 닫힌 합타입이라 컴파일러가 빠진 갈래를 잡는다. 둘은 따로 낸다.
+
+```text
+credential_source =
+  | Oauth_exchange
+  | Github_cli of { hostname }
+  | No_credential                      (* L1a *)
+  | Bearer_secret of { env : string }  (* L1b: Keeper 비밀 폴더의 값 *)
+```
+
+#### L1a — 자격 없이 붙는다
+
+- 선언에 `credential_source = "no_credential"` 을 쓴다. `[oauth]` 표가 있으면 선언을 읽지 않는다. 아무도 로그인하지 않는 서버에 등록 설정이 있으면 일어나지 않을 로그인으로 읽힌다.
+- 주소는 `https://` 면 어디든 받는다. `http://` 는 authority 가 `127.0.0.1`·`localhost`·`[::1]` 이거나 거기에 포트만 붙었을 때 받는다.
+  - 토큰이 없어도 평문 http 응답은 오는 길에 바뀔 수 있다. loopback 만 그 길이 없다.
+  - authority 는 직접 읽는다. ocaml-uri 의 `Uri.host` 는 `http://127.0.0.1.example.com/` 을 호스트 `127.0.0.1` 로 읽는다(12-18 확인). 그대로 믿으면 다른 호스트가 loopback 으로 통과한다.
+  - userinfo 가 붙은 주소(`http://a@127.0.0.1/`)도 거절한다.
+  - OAuth 와 `github_cli` 는 지금처럼 `https://` 만 받는다. loopback 예외는 `no_credential` 에만 있다.
+- `Mcp_client.connect_anonymous` 를 더한다. 요청 어디에도 `Authorization` 을 보내지 않는다.
+  - `Mcp_client` 의 인가 갈래는 원래 닫힌 합타입이다(`Bearer`·`By_transport`). 여기에 `Anonymous` 를 더하고, 기존 `connect_authorized_by_transport` 처럼 입구를 하나 더 둔다. `connect` 의 토큰을 `option` 으로 바꾸지 않는다. `None` 이 「토큰을 잃었다」와 「원래 없다」를 같이 뜻하게 되기 때문이다.
+- Keeper 가 내미는 자격(`presented`)에도 `Anonymous` 를 더한다. 다음처럼 다룬다.
+  - 갱신: 할 것이 없다. 401 이 오면 다시 붙이라고 답한다. 선언에 없는 자격을 서버가 원한다는 뜻이라 갱신으로 풀리지 않는다.
+  - 붙이기(`Server_keeper_oauth.start`): `Github_cli` 처럼 브라우저 단계를 건너뛰고, 도구 목록을 한 번 받아 저장한다. 서버가 꺼져 있으면 그 자리에서 실패하고 이유를 말한다. 대시보드는 `attached: true` 응답을 이미 다룬다(`dashboard/src/core/keeper-oauth-flow.ts:311`).
+  - 떼기: 낸 자격이 없으니 폐기 요청을 보내지 않는다.
+  - 계정: 하나만 받는다. 로그인이 없으니 나눠 둘 계정도 없다.
+  - 「복사해 쓸 공개 주소」(`public_mcp_url`): loopback http 주소는 내놓지 않는다. 그 호스트만 가리키는 주소다.
+- 도구 목록이 바뀌었다는 알림은 L1a 에서 보지 않는다. 지금 알림 구독은 bearer 지문으로 묶여 있다. 목록은 붙일 때와 새로 고칠 때 다시 읽는다.
+- 선언은 토큰·만료·refresh token 자리를 여전히 적는다. `github_cli` 와 같고, 비어 있다. OAuth 에만 쓰는 칸을 갈래 안으로 옮기는 일은 따로 한다.
+- 새 선언 `config/identity/figmadesktop.toml`: `mcp_url = "http://127.0.0.1:3845/mcp"`, `no_credential`.
+  - id 에 `-` 를 넣지 않는다. 선언 94개가 모두 붙여 쓰고(`googlecalendar`), 모델이 보는 도구 이름이 `<id>_<원래 이름>` 이다.
+  - Figma 문서는 「다른 클라이언트는 이 주소를 넣으라」고 쓴다.
+  - Figma 데스크톱 앱이 켜져 있고 서버를 켜 둔 동안만 붙는다. 읽기만 된다. 유료 플랜의 Dev·Full seat 가 필요하다.
+  - masc 서버가 도는 기계에서 `127.0.0.1` 로 닿는다. 데스크톱 앱이 같은 기계에 있어야 한다.
+
+확인:
+
+- 선언 파서: loopback http 세 가지를 받는다. 외부 http·`127.0.0.1.example.com`·userinfo·빈 포트·다른 scheme·scheme 없음을 거절한다. https 는 어디든 받는다. `[oauth]` 가 있으면 거절한다. OAuth 선언은 loopback http 를 여전히 거절한다. 두 번째 계정을 거절한다(`test/test_keeper_oauth_identity.ml`).
+- `Mcp_client`: 자격 없이 연 세션의 어느 요청에도 `Authorization` 이 없다(`test/test_mcp_client.ml`).
+- 붙이기: 내장 Figma Desktop 선언이 discovery·등록·토큰 교환 없이 붙고, 도구 수를 돌려준다(`test/test_server_keeper_oauth_disconnect.ml`).
+
+#### L1b — 비밀 bearer, 켜고 끄기, 시간 제한
+
+- `Bearer_secret` 은 값을 선언에 적지 않는다. 운영자가 그 Keeper 의 비밀 폴더에 넣은 값을 읽는다.
+- 선언에 `enabled`(기본 `true`)와 `request_timeout_sec`(없으면 전역 값)를 더한다.
+
+### L2 — Keeper 가 대화 안에서 로그인 링크를 준다
+
+OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크를 돌려준다.
+
+- 새 도구가 선언됐지만 아직 붙지 않은 서비스를 보여 주고, 고른 서비스의 `authorize_url` 을 돌려준다. 안에서는 `Server_keeper_oauth.start` 를 부른다.
+- 주인 턴에서만 준다. 손님 턴·검증 턴·진단 턴에는 주지 않는다.
+  - 링크를 연 사람의 계정이 그 Keeper 에 붙는다. 손님이 자기 계정을 붙이면 그 뒤 모든 턴이 손님 권한으로 돈다.
+- 로그인이 끝나면 다음 턴부터 도구가 보인다. 지금 흐름과 같다.
+
+### L3 — 붙이기 전 검사, CLI, 오류 안내
+
+- 붙이기 전 검사: 토큰 없이 `initialize` 를 보내고 결과를 닫힌 판정으로 돌려준다. 판정은 닿지 않음, 로그인 필요(401 과 메타데이터 주소), 붙을 수 있음, 이상한 응답이다.
+- CLI: `masc identity status`(선언과 붙은 Keeper), `masc identity probe <id>`, `masc identity login <keeper> <id>`(링크를 찍는다).
+- 오류 안내는 오류 코드로만 가른다. 메시지 문자열은 보지 않는다.
+  - 붙인 뒤 첫 호출이 JSON-RPC `-32600` 이면, 선언의 `client_setup` 단계를 같이 보여 준다. Slack 의 「MCP 스위치를 켜라」가 여기에 이미 적혀 있다.
+- 서버가 보낸 HTTP 본문은 오류 값·로그·모델 입력에 넣기 전에 길이를 자른다. 4 KiB 를 제안한다.
+
+### L4 — 도구 단위 상시 허가
+
+OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달라도 통과시킨다. masc 의 저장 규칙은 입력 전체가 같을 때만 맞는다.
+
+- 규칙에 「서비스·계정·도구 이름」만 보는 종류를 더한다. 운영자가 승인 화면에서 고른다.
+- 서버의 `readOnlyHint` 로는 여전히 통과시키지 않는다. 지금 계약(`keeper_identity_gate.mli`)을 그대로 둔다.
+- 작업 공간 Gate 가 `manual` 일 때 Slack 읽기가 호출마다 사람을 기다리지 않게 하는 층이다.
+
+### L5 — resources 와 prompts
+
+- `Mcp_client` 에 `resources/list`·`resources/read`·`prompts/list`·`prompts/get` 을 더한다.
+- 서버가 그 기능을 알린 때만 Keeper 도구로 올린다. Hermes 도 서버가 알린 때만 올린다.
+- Figma 는 사용 안내서를 resource 로 준다.
+
+### L6 — 목록에 든 클라이언트만 받는 서버를 Codex 에도 넘긴다
+
+- `[keeper.tools.mcp_servers]`(#59757)를 Codex 턴에도 넘긴다. Codex 는 `mcp_servers.<name>.url`·`enabled_tools`·`oauth.client_id` 와 `codex mcp login` 을 지원한다.
+- 이 길의 호출은 Gate 를 지나지 않는다. #59757 이 정한 대로다. 그래서 Figma 원격 서버처럼 masc 가 직접 붙을 수 없는 서버에만 쓴다.
+
+## 4. 하지 않는 것
+
+| 하지 않는 것 | 이유 |
+|---|---|
+| stdio 서버 | masc 호스트에서 명령을 실행한다. Keeper 는 샌드박스 안에서 일하고, 호스트 명령은 그 밖이다 |
+| 옛 HTTP+SSE 전송 | MCP 2025-03-26 판이 Streamable HTTP 로 바꿨다. Slack·Figma 모두 Streamable HTTP 다 |
+| 다른 클라이언트 이름으로 등록 | 서비스가 건 출입 제한을 속여 넘는 일이다. `config/identity/figma.toml`·`config/runtime.toml` 경고와 같다 |
+| `readOnlyHint` 로 Gate 통과 | 서버가 스스로 단 표시다. 권한의 근거가 아니다 |
+| Keeper 끼리 로그인 나눠 쓰기 | 붙인 계정이 Keeper 마다 달라야 손님·주인 경계가 남는다. Hermes 도 나누지 않는다 |
+| 패턴으로 도구 고르기 | 서버가 나중에 더한 도구가 말없이 들어온다. 정확한 이름 목록을 유지한다 |
+
+## 5. Slack 을 붙이는 순서 (코드 없음)
+
+`config/identity/slack.toml` 에 적힌 대로다. 2026-08-27 에 끝까지 시험해서 도구 11개를 받았다.
+
+1. Slack 앱을 OAuth 클라이언트로 정한다(§6 질문 1).
+2. 앱 설정에서 Agents & AI Apps 의 Model Context Protocol 스위치를 켠다.
+3. 사용자 권한은 읽는 데 필요한 것만 넣는다. 예: `search:read.public`, `channels:history`, `channels:read`, `users:read`.
+4. Redirect URL 에 masc 콜백 주소를 넣는다.
+5. client ID·secret 을 `POST /api/v1/keepers/oauth/client` 로 등록한다.
+6. 대시보드에서 `kidsnote-slack-reader` 를 Slack 에 연결한다.
+7. `tools.attached_allow` 에 읽기 도구 이름만 적는다. 이 작업 공간의 Gate 는 `always_allow` 라 글쓰기 도구를 막는 것은 이 목록뿐이다.
+
+## 6. 열린 질문
+
+1. Slack OAuth 클라이언트로 Vin 앱을 쓰나, 읽기 전용 앱을 새로 만드나.
+   - Vin 앱: 12-15 에 정한 「사용자 권한 0」을 뒤집는다.
+   - 새 앱: 키즈노트 관리자 승인을 한 번 더 받는다.
+2. Slack 은 Real-time Search 결과를 저장하지 말라고 한다. Slack MCP 의 검색 도구도 같은 규칙을 받는지 확인해야 한다. 받는다면 masc 가 그 도구 결과를 턴 기록에 남기는 것과 부딪힌다. 「Keeper 가 Slack 을 끝까지 쓴다」 RFC §3.8 이 같은 이유로 W2 를 미뤘다.
+3. L2 링크를 Slack DM 같은 바깥 대화에서 줄 때, 주인 확인을 무엇으로 하나. 지금 주인 판정(`Authz_slack_guest_event.subject`)을 그대로 쓰는 것을 제안한다.
+
+## 7. 출처
+
+확인 시각은 2026-12-18 이다.
+
+- Hermes MCP Config Reference — https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference
+- OpenClaw MCP — https://docs.openclaw.ai/tools/mcp.md
+- Slack MCP server — https://docs.slack.dev/ai/slack-mcp-server/
+- Slack `assistant.search.context` — https://docs.slack.dev/reference/methods/assistant.search.context
+- Figma 원격 서버 — https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
+- Figma 데스크톱 서버 — https://developers.figma.com/docs/figma-mcp-server/local-server-installation/
+- Codex MCP — https://developers.openai.com/codex/mcp
+- Claude Code MCP — https://code.claude.com/docs/en/mcp

@@ -42,6 +42,7 @@ import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environme
 import { resourceCache } from '../../core/resource-cache'
 import { mapWikiSource } from '../../api/wiki'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
+import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
 import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
 import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { wikiTabSaveMutation } from './wiki-relay'
@@ -72,7 +73,7 @@ import {
 } from './types'
 import { isImeComposing } from '../../lib/keyboard'
 import { ErrorBoundary } from '../../components/common/error-boundary'
-import { WikiLintPanel } from './wiki-lint-panel'
+import { WikiLintPanel, wikiTabLintQuery } from './wiki-lint-panel'
 import {
   DEFAULT_WIKI_PAGE_FILTERS,
   useWikiPageList,
@@ -575,14 +576,24 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
       body: draft.body,
       note: draft.note.trim() || 'dashboard edit',
-      expectedSha256: wasCreatingNew ? null : useSha,
-      expectedRevision: wasCreatingNew ? null : useRev,
+      expectedSha256: wasCreatingNew && overrideCas === undefined ? null : useSha,
+      expectedRevision: wasCreatingNew && overrideCas === undefined ? null : useRev,
     }
 
     try {
       const response = await new Promise<WikiTabSaveMutation$data>((resolve, reject) => {
         saveCtrl = commitSave({
           variables: { input },
+          updater: (store) => {
+            const result = store.getRootField('saveWikiPage')
+            if (!result) return
+            const typename = result.getValue('__typename')
+            if (typename !== 'SaveWikiPageSuccess' && typename !== 'SaveWikiPageConflict') return
+            const page = result.getLinkedRecord('page')
+            const slug = page?.getValue('slug')
+            if (!page || typeof slug !== 'string') return
+            store.getRoot().setLinkedRecord(page, 'wikiPage', { slug })
+          },
           onCompleted: resolve,
           onError: reject,
         })
@@ -607,11 +618,11 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             message: result.message || '다른 작성자가 페이지를 먼저 수정했습니다.',
           }
           if (wasCreatingNew) {
-            setNewPageDraft((prev) => (prev ? { ...prev, casConflict: conflict } : prev))
+            setNewPageDraft((prev) => (prev === draft ? { ...prev, casConflict: conflict } : prev))
           } else if (draftSlugKey) {
             setDraftsBySlug((prev) => {
               const current = prev.get(draftSlugKey)
-              if (!current) return prev
+              if (current !== draft) return prev
               const next = new Map(prev)
               next.set(draftSlugKey, { ...current, casConflict: conflict })
               return next
@@ -627,17 +638,20 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           const savedPage = wikiPageDetailData(
             readInlineData<WikiPageDetail_inline$key>(wikiPageDetailInlineFragment, result.savedPage),
           )
-          const stillOnThisDraft = wasCreatingNew
+          const submittedDraftIsCurrent = wasCreatingNew
+            ? newPageDraftRef.current === draft
+            : (draftSlugKey !== null && draftsBySlugRef.current.get(draftSlugKey) === draft)
+          const stillOnThisDraft = submittedDraftIsCurrent && (wasCreatingNew
             ? creatingNewRef.current
-            : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey)
+            : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey))
           if (stillOnThisDraft) {
             preserveFeedbackSlugRef.current = savedPage.slug
             resetUploadUi()
             setSaveFeedback(null)
           }
           if (wasCreatingNew) {
-            setNewPageDraft(null)
-            if (creatingNewRef.current) {
+            setNewPageDraft((prev) => (prev === draft ? null : prev))
+            if (stillOnThisDraft) {
               setCreatingNew(false)
               setSelectedSlug(savedPage.slug)
             } else {
@@ -645,7 +659,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             }
           } else if (draftSlugKey) {
             setDraftsBySlug((prev) => {
-              if (!prev.has(draftSlugKey)) return prev
+              if (prev.get(draftSlugKey) !== draft) return prev
               const next = new Map(prev)
               next.delete(draftSlugKey)
               return next
@@ -658,6 +672,9 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           )
           resourceCache.invalidateTopic('wiki')
           await props.refreshIndex()
+          if (leftView === 'lint') {
+            await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {})
+          }
           return
         }
         default:
@@ -892,10 +909,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                   className="kn-btn-warn"
                   disabled=${saving || mediaComposer.uploading}
                   onClick=${() => {
-                    updateActiveDraft({
-                      expectedSha: casConflict.serverPage.sha256,
-                      expectedRev: casConflict.serverPage.frontmatter.revision,
-                    })
                     void submitSave({
                       sha256: casConflict.serverPage.sha256,
                       revision: casConflict.serverPage.frontmatter.revision,
@@ -1297,12 +1310,13 @@ function WikiTabLoader(props: WorkspaceViewProps) {
   const refreshIndex = useCallback((): Promise<boolean> => {
     if (inFlightRef.current) return inFlightRef.current
     const startEpoch = currentSessionEpoch()
+    const requestVariables = variablesRef.current
     setRefreshing(true)
     setRefreshError(null)
     const flight = (async () => {
       const result = await fetchRelayQuery<WikiTabIndexQuery>(
         wikiTabIndexQuery,
-        variablesRef.current,
+        requestVariables,
       )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return false
       setRefreshing(false)
@@ -1310,7 +1324,9 @@ function WikiTabLoader(props: WorkspaceViewProps) {
         setRefreshError(result.error.message)
         return false
       }
-      loadQuery(variablesRef.current, { fetchPolicy: 'store-only' })
+      if (variablesRef.current === requestVariables) {
+        loadQuery(requestVariables, { fetchPolicy: 'store-only' })
+      }
       markViewSynced()
       return true
     })()

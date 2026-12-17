@@ -1,15 +1,16 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useState, Suspense } from 'react'
+import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { graphql } from 'relay-runtime'
 import { usePreloadedQuery, useQueryLoader, useFragment, type PreloadedQuery } from 'react-relay'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
 import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
 import type { WikiLintPanel_lint$data, WikiLintPanel_lint$key } from '../../__generated__/WikiLintPanel_lint.graphql'
 import { wikiLintCountLabel, wikiLintCountTone, wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
 import type { WikiLintFinding } from './types'
 
-const wikiTabLintQuery = graphql`
+export const wikiTabLintQuery = graphql`
   query WikiTabLintQuery {
     wikiIndex {
       lint {
@@ -144,20 +145,43 @@ export function WikiLintPanel(props: { readonly onSelectPage: (slug: string) => 
   const [queryRef, loadQuery, disposeQuery] = useQueryLoader<WikiTabLintQuery>(wikiTabLintQuery)
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const [retryVersion, setRetryVersion] = useState(0)
-  const refresh = useCallback(async (): Promise<boolean> => {
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null)
+  const refresh = useCallback((): Promise<boolean> => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current
     setRefreshError(null)
-    const result = await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {})
-    if (!result.ok) {
-      setRefreshError(result.error.message)
-      disposeQuery()
-      return false
-    }
-    loadQuery({}, { fetchPolicy: 'store-only' })
-    return true
+    const flight = (async () => {
+      const result = await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {})
+      if (!result.ok) {
+        setRefreshError(result.error.message)
+        disposeQuery()
+        return false
+      }
+      loadQuery({}, { fetchPolicy: 'store-only' })
+      return true
+    })()
+    refreshInFlightRef.current = flight
+    void flight.finally(() => {
+      if (refreshInFlightRef.current === flight) refreshInFlightRef.current = null
+    })
+    return flight
   }, [loadQuery, disposeQuery])
   useEffect(() => {
     loadQuery({}, { fetchPolicy: 'store-or-network' })
   }, [loadQuery])
+
+  useEffect(() => {
+    const unsubscribeFrames = subscribeObserverFrames((frame) => {
+      const topics = extractObserverTopics(frame)
+      if (topics.includes('wiki') || topics.includes('wiki_updated')) void refresh()
+    })
+    const unsubscribeResync = subscribeObserverResync(() => {
+      void refresh()
+    })
+    return () => {
+      unsubscribeFrames()
+      unsubscribeResync()
+    }
+  }, [refresh])
 
   return html`
     <div className="kn-detail-pad kn-scroll-pad">

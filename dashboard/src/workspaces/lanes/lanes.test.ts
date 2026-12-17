@@ -783,7 +783,7 @@ function relayPatch(
 
 function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], over: {
   readonly groups?: readonly unknown[]
-  readonly templates?: readonly { templateId: string; patch: ReturnType<typeof relayPatch> }[]
+  readonly templates?: readonly { templateId: string; patch: ReturnType<typeof relayPatch>; card?: unknown }[]
   readonly configuredKeeperNames?: readonly string[]
 } = {}): Response {
   return jsonResponse({
@@ -794,7 +794,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         unresolvedKeepers: [],
         patches,
         refusedPatches: [],
-        templates: (over.templates ?? []).map((template) => ({ groups: [], ...template })),
+        templates: (over.templates ?? []).map((template) => ({ groups: [], card: null, ...template })),
         refusedTemplates: [],
         availableTools: [],
         availableAddons: [],
@@ -1975,13 +1975,16 @@ describe('WorkflowsTab DOM integration', () => {
       { from: 'tool:masc_board_post.out.succeeded', to: 'addon:telemetry/metrics-probe.in.refresh', route: [0, 1] },
     ] })
     let supplied = true
+    const card = { order: 8, category: 'PIPELINE', shortLabel: 'IT 개발·배포', summary: '작업 제출을 리뷰 그룹에 전달합니다.', outputBinding: null }
     stubServer({ patchbay: () => patchbayResponse([relayPatch(id)], {
-      templates: supplied ? [{ templateId: id, patch: template }] : [],
+      templates: supplied ? [{ templateId: id, patch: template, card }] : [],
     }) })
     navigate(patchbayPracticePath('it-studio'))
     await mount()
     const source = () => q('pb-jack-domain:tasks.out.task_cancelled')
     await waitFor(() => expect(source()).not.toBeNull())
+    // The lesson explains the wiring with the summary on the template's own card.
+    expect(container.textContent).toContain(card.summary)
     expect(q('pb-jack-group:triage.in.dispatch_one')).not.toBeNull()
     expect(q('pb-jack-group:triage.out.task_submitted')).not.toBeNull()
     expect(q('pb-jack-keeper:coordinator.in.inbox')).not.toBeNull()

@@ -3323,7 +3323,7 @@ describe('PatchbayRack DOM integration', () => {
       }],
       layout: { bays: [], cables: [] },
     }
-    return { templateId: 'make-and-review', patch, groups: [] }
+    return { templateId: 'make-and-review', patch, groups: [], card: null }
   }
   const openPresetMenu = async () => {
     await act(async () => {
@@ -3381,7 +3381,7 @@ describe('PatchbayRack DOM integration', () => {
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
       ],
     }
-    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [] }],
+    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }],
       outJacks: [{ jack: 'fusion:workshop.out.settled', produced: true }, { jack: 'fusion:workshop.out.degraded', produced: true }],
     }, { savedCalls })
     const click = async (selector: string) => {
@@ -4502,7 +4502,12 @@ describe('PatchbayRack DOM integration', () => {
     const templateId = 'preset-it-studio'
     const snapshot = (toJack: string) => ({
       ...base,
-      templates: [{ templateId, patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] }, groups: [] }],
+      templates: [{
+        templateId,
+        patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] },
+        groups: [],
+        card: findPatchbayPreset(templateId)!,
+      }],
     })
     const before = 'group:triage.in.dispatch_one'
     const after = 'group:escalation.in.dispatch_one'
@@ -6000,6 +6005,7 @@ describe('PatchbayRack DOM integration', () => {
         templateId: 'handoff-template',
         patch: { ...handoff, id: 'handoff-template', name: 'WKBL 넘겨주기 틀' },
         groups: [],
+        card: null,
       }
       await mountRack({ ...snap, templates: [template, ...shippedPresetTemplates] })
       // Every step starts in 보기, so each 편집 below comes from the patch shown, not from the last mode.
@@ -7010,34 +7016,24 @@ describe('PatchbayRack DOM integration', () => {
 })
 
 describe('patchbay-presets cartridge invariants', () => {
-  it('resolves only server-provided templates and preserves role metadata', () => {
+  it('lists the server templates that carry a card, in card order and then by id, with their roles', () => {
     expect(resolvePatchbayPresets([])).toEqual([])
     const template = shippedPresetTemplates[0]!
-    const [resolved] = resolvePatchbayPresets([template])
-    expect(resolved?.patch).toBe(template.patch)
-    expect(resolved?.groups).toBe(template.groups)
-    expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
+    const withCard = (templateId: string, order: number): PatchbayTemplate =>
+      ({ ...template, templateId, card: { ...template.card!, order } })
+    const presets = resolvePatchbayPresets([
+      withCard('c', 2),
+      { ...template, templateId: 'plain', card: null },
+      withCard('b', 1),
+      withCard('a', 2),
+    ])
+    expect(presets.map((preset) => [preset.id, preset.order])).toEqual([['b', 1], ['a', 2], ['c', 2]])
+    expect(presets[0]?.patch).toBe(template.patch)
+    expect(presets[0]?.groups).toBe(template.groups)
+    expect(presets[0]?.shortLabel).toBe(template.card!.shortLabel)
   })
 
-  it('validates all 15 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
-    expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
-      ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
-      ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
-      ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
-      ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
-      ['05', 'preset-addon-bidirectional', 'tools_addons', 'Add-on · 양방향 관측'],
-      ['06', 'preset-goal-campaign', 'operations', '검증 보고 · 승인 알림'],
-      ['07', 'preset-watch-radar', 'operations', '보드 순찰 · 유휴 갱신'],
-      ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
-      ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
-      ['10', 'preset-music-studio', 'pipeline', '음악 제작'],
-      ['11', 'preset-broadcast-station', 'pipeline', '방송국 운영'],
-      ['12', 'preset-radio-studio', 'pipeline', '비공개 청음실'],
-      ['13', 'preset-trpg-table', 'pipeline', 'TRPG 탁자'],
-      ['14', 'concept-page-workshop', 'pipeline', '개념 페이지 제작소'],
-      ['15', 'op-ed-desk', 'pipeline', '기고문 편집국'],
-    ])
-
+  it('validates every shipped preset: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     const seenArchetypes = new Set<string>()
     const seenCovers = new Set<string>()
 
@@ -7433,6 +7429,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     ],
                   },
                   groups: [],
+                  card: {
+                    order: 3,
+                    category: 'TOOLS_ADDONS',
+                    shortLabel: '만들고 검수하기',
+                    summary: '일꾼이 만든 것을 조정자가 검수합니다.',
+                    outputBinding: 'RADIO_STUDIO',
+                  },
                 },
               ],
               refusedTemplates: [{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: '' }],
@@ -7577,6 +7580,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.templates?.[0]?.patch.cables.map((c) => [c.fromJack, c.toJack])).toEqual([
       ['group:workers.out.verdict_approved', 'keeper:coordinator.in.inbox'],
     ])
+    expect(res.value.templates?.[0]?.card).toEqual({
+      order: 3,
+      category: 'tools_addons',
+      shortLabel: '만들고 검수하기',
+      summary: '일꾼이 만든 것을 조정자가 검수합니다.',
+      outputBinding: 'radio-studio',
+    })
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')

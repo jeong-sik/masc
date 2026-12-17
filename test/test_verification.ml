@@ -1955,7 +1955,7 @@ let test_rejected_verdict_audit_preserves_reason () =
            (Masc_domain.System_llm_agent { agent_run_id = "system-audit-agent" })
          ~verdict:
            (Masc_domain.Verdict_rejected
-              { reason = "required deployment evidence is missing" })
+              { reason = "required deployment evidence is missing"; flaws = None })
          ~task_id:"task-001"
          ~verification_id:"vrf-audit-rejected"
          ()

@@ -851,7 +851,7 @@ let same_waiter a b =
   && Int64.equal a.revision b.revision && a.phase = Waiting && b.phase = Waiting
 ;;
 
-let reserve t ~keeper ~trace ~slots ~now ~blocked ~limit ~eligible =
+let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
     write t (fun db ->
@@ -863,7 +863,7 @@ let reserve t ~keeper ~trace ~slots ~now ~blocked ~limit ~eligible =
           let busy = if Laws.occupied r.phase then key :: busy else busy in
           let holds = if held r then key :: holds else holds in
           match r.phase with
-          | Waiting when String.equal r.input.trace trace && not (Resources.mem seen key) ->
+          | Waiting when Fork.owned ~trace ~uid r.input && not (Resources.mem seen key) ->
             (* A later ticket cannot inherit a missing preflight. *)
             Resources.add seen key ();
             busy, holds, (if eligible r then (key,r) :: reverse else reverse)
@@ -883,14 +883,14 @@ let reserve t ~keeper ~trace ~slots ~now ~blocked ~limit ~eligible =
       else Laws.reserve Fork.same_resource limit slots busy holds (List.rev reverse) |> commit [])
 ;;
 
-let claim_pass t ~keeper ~trace ~slots ~now ~blocked ~prepared =
+let claim_pass ?uid t ~keeper ~trace ~slots ~now ~blocked ~prepared =
   let by_id = Hashtbl.create (List.length prepared) in
   List.iter (fun row -> Hashtbl.replace by_id row.id row) prepared;
   let eligible row = Laws.prepared same_waiter row (Hashtbl.find_opt by_id row.id) in
-  reserve t ~keeper ~trace ~slots ~now ~blocked ~limit:slots ~eligible
+  reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit:slots ~eligible
 ;;
 
-let claim ?(blocked=[]) t ~keeper ~trace ~slots ~now =
-  reserve t ~keeper ~trace ~slots ~now ~blocked ~limit:1 ~eligible:(fun _ -> true)
+let claim ?uid ?(blocked=[]) t ~keeper ~trace ~slots ~now =
+  reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit:1 ~eligible:(fun _ -> true)
   |> Result.map (function [] -> None | row :: _ -> Some row)
 ;;

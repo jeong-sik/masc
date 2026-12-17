@@ -717,3 +717,26 @@ let may_claim_turn eq_id target outstanding =
      | Some active -> negb (existsb (same_conversation eq_id k) active)
      | None -> false)
   | None -> true
+
+(** val same_dialogue_owner :
+    ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> bool **)
+
+let same_dialogue_owner eq_id trace_equal expected = function
+| Some actual -> (&&) trace_equal (eq_id expected actual)
+| None -> false
+
+(** val room_predecessor : bool -> ('a1, 'a2, 'a3) phase -> bool **)
+
+let room_predecessor same s =
+  (||) ((||) same (occupied s)) (quarantined s Unresolved)
+
+(** val writer_left_room :
+    ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) phase -> bool **)
+
+let writer_left_room s next =
+  (&&) (occupied s) (negb (room_predecessor false next))
+
+(** val retry_observation : bool -> bool -> bool -> bool -> bool **)
+
+let retry_observation missing due changed ready =
+  (||) ((||) ((||) missing due) changed) ready

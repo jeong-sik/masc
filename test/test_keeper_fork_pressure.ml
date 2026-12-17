@@ -76,7 +76,7 @@ let batch db =
 
 let hooks ~slots ~deliver : R.hooks =
   let prepare (row : S.row) = proposal row.id in
-  { now=Unix.gettimeofday;slots=(fun ~keeper:_ -> slots);active_owner=(fun ~keeper:_ -> Some {trace;current=(fun () -> true)})
+  { now=Unix.gettimeofday;slots=(fun ~keeper:_ -> slots);active_owner=(fun ~keeper:_ -> Some {trace;uid=None;current=(fun () -> true)})
   ; io={run=(fun f -> f ())};prepare=(fun ~owner:_ -> prepare);panel=(fun ~owner:_ ~same_station:_ _ -> Prepared prepare)
   ; capture=(fun _ -> failwith "unexpected source");deliver;observe=(fun _ -> None)
   ; error=(fun ~keeper:_ detail -> Format.eprintf "%s@." detail) }
@@ -190,7 +190,7 @@ let paused_read ~combined db =
   let active = ref true and seq = ref 0 and reads = ref 0 and entered = ref [] in
   let active_owner ~keeper:_ =
     let initial = !seq in
-    if !active then Some R.{trace;current=(fun () -> !active && initial = !seq)} else (ignore (P.try_resolve observed () : bool);None) in
+    if !active then Some R.{trace;uid=None;current=(fun () -> !active && initial = !seq)} else (ignore (P.try_resolve observed () : bool);None) in
   let panel ~owner:_ ~same_station:_ _ =
     incr reads;
     let attempt = !reads in
@@ -232,7 +232,7 @@ let replaced_during_grant ~after db =
   let done_,finish = P.create () and calls = ref [] and epoch = ref 0 in
   let running_reads = ref 0 and preflights = ref 0 in
   let active_owner ~keeper:_ =
-    let initial = !epoch in Some R.{trace;current=(fun () -> !epoch = initial)} in
+    let initial = !epoch in Some R.{trace;uid=None;current=(fun () -> !epoch = initial)} in
   let run f =
     let result = f () in
     let row = Option.get (ok (S.get db ~keeper ~id:ticket.id)) in
@@ -363,7 +363,7 @@ let final_admission outcome db =
   let entered = ref 0 and changed = ref false and merged = ref 0 in
   let finished,finish = P.create () and runner = ref None in
   let active_owner ~keeper:_ =
-    let initial = !changed in Some R.{trace;current=(fun () -> initial = !changed)} in
+    let initial = !changed in Some R.{trace;uid=None;current=(fun () -> initial = !changed)} in
   let panel ~(owner:R.owner) ~same_station _ =
     R.Prepared (fun r ->
         incr entered;

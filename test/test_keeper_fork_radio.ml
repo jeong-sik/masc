@@ -143,7 +143,7 @@ let test_effect review_required model reply expected db =
   let deliver (row : S.row) ~receipt = Eio.Promise.resolve resolve row; Ok receipt in
   let hooks : R.hooks = {
     now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 2);
-    active_owner=(fun ~keeper:_ -> Some {trace="life";current=(fun () -> true)}); capture=(fun _ -> fail "unexpected capture");
+    active_owner=(fun ~keeper:_ -> Some {trace="life";uid=None;current=(fun () -> true)}); capture=(fun _ -> fail "unexpected capture");
     panel=(fun ~owner:_ ~same_station:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare); deliver;
     observe=(fun _ -> None); error=(fun ~keeper:_ detail -> fail detail)} in
   let completed = Eio_main.run (fun env ->

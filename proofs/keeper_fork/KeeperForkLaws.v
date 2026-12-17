@@ -1538,3 +1538,58 @@ Proof.
     pose proof ((proj1 (claim_respects_all_rooms k active)) M a I). congruence.
 Qed.
 End RoomOrder.
+
+(** A previous lifetime cannot start another turn or deliver its private
+    result to a new owner. It may still have an external writer or an
+    unresolved send. An unobservable room set needs a fresh observation. *)
+Definition same_dialogue_owner {id : Type} (eq_id : id -> id -> bool)
+    (trace_equal : bool) (expected : id) (live : option id) :=
+  match live with Some actual => trace_equal && eq_id expected actual | None => false end.
+
+Theorem same_dialogue_owner_iff {id : Type} eq_id t (expected : id) live :
+  same_dialogue_owner eq_id t expected live = true <->
+    t = true /\ exists actual, live = Some actual /\ eq_id expected actual = true.
+Proof.
+  destruct live as [a|]; simpl.
+  - rewrite andb_true_iff. split.
+    + intros [-> H]. split; [reflexivity|exists a;auto].
+    + intros [-> [b [E H]]]. inversion E; subst. auto.
+  - split; [discriminate|intros [_ [a [E _]]]; discriminate].
+Qed.
+
+Section Earlier.
+Context {D R P : Type}.
+Local Notation state := (phase D R P).
+Definition room_predecessor (same : bool) (s : state) :=
+  same || occupied s || quarantined s Unresolved.
+
+Theorem previous_only_effects (s : state) :
+  room_predecessor false s = true <->
+    occupied s = true \/ quarantined s Unresolved = true.
+Proof. simpl. apply orb_true_iff. Qed.
+
+Theorem retired_wait_cannot_block :
+  room_predecessor false Waiting = false /\
+  room_predecessor false (Ready Cancelled) = false.
+Proof. split; reflexivity. Qed.
+
+Theorem older_unknown_holds d p :
+  room_predecessor false (Dispatching d) = true /\
+  room_predecessor false (Joined (Uncertain d p)) = true.
+Proof. split; reflexivity. Qed.
+
+Definition writer_left_room (s next : state) :=
+  occupied s && negb (room_predecessor false next).
+
+Theorem retirement_wake s next :
+  occupied s = true -> room_predecessor false next = false ->
+  writer_left_room s next = true.
+Proof. unfold writer_left_room. intros -> ->. reflexivity. Qed.
+End Earlier.
+
+Definition retry_observation (missing due changed ready : bool) :=
+  missing || due || changed || ready.
+
+Theorem unreadable_reobserved due changed ready :
+  retry_observation true due changed ready = true.
+Proof. reflexivity. Qed.

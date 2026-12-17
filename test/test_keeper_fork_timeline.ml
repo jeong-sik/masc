@@ -75,7 +75,7 @@ let pocket db (e:State.pending_selection) =
 let run db ~prepare ~deliver f =
   let hooks : R.hooks =
     { now=Unix.gettimeofday; slots=(fun ~keeper:_ -> 2); io={run=(fun f -> f ())};
-      active_owner=(fun ~keeper:_ -> Some {trace;current=(fun () -> true)});
+      active_owner=(fun ~keeper:_ -> Some {trace;uid=None;current=(fun () -> true)});
       panel=(fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "not a panel");
       capture=(fun _ -> Alcotest.fail "not an invitation");
       prepare=(fun ~owner:_ -> prepare); deliver; observe=(fun _ -> None);
@@ -392,7 +392,7 @@ let station ~base_path ~open_db ~child:_ =
   let failed, report = P.create () in
   let hooks : R.hooks =
     { now=Unix.gettimeofday; slots=(fun ~keeper:_ -> 2); io={run=(fun f -> f ())};
-      active_owner=(fun ~keeper:_ -> Some {trace;current=(fun () -> true)});
+      active_owner=(fun ~keeper:_ -> Some {trace;uid=None;current=(fun () -> true)});
       prepare=(fun ~owner:_ -> prepare); panel; capture; deliver;
       observe=(fun row ->
         check "only a lost station reply needs evidence" (lose_ack && S.held row);

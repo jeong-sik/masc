@@ -95,13 +95,13 @@ val inspect :
     [None] means there is no journal. Does not initialize, recover or
     issue work. Use a new [next_before] for the next older page. *)
 
-val claim : ?blocked:Fork.resource list -> t -> keeper:string -> trace:string -> slots:int -> now:float -> (row option, error) result
+val claim : ?uid:string -> ?blocked:Fork.resource list -> t -> keeper:string -> trace:string -> slots:int -> now:float -> (row option, error) result
 (** The sole path to [Running]. Only the active lifetime supplies new
-    candidates. Occupied resources and unresolved effects span lifetimes.
+    candidates. A channel also requires the exact [uid]. Occupied resources and unresolved effects span lifetimes.
     [blocked] holds keys awaiting an external readiness notification. *)
 
 val claim_pass :
-  t -> keeper:string -> trace:string -> slots:int -> now:float ->
+  ?uid:string -> t -> keeper:string -> trace:string -> slots:int -> now:float ->
   blocked:Fork.resource list -> prepared:row list -> (row list, error) result
 (** Reserve the free slots in one transaction. Only an exact waiting
     revision in [prepared] can run. An earlier unprepared ticket still

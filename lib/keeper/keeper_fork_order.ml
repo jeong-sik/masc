@@ -17,9 +17,18 @@ let room (operation:Keeper_chat_operation.t) =
     | Imessage _ | Telegram _ -> None
 ;;
 
-let active ~base_path ~keeper =
+let lifetime (m:Keeper_meta_contract.keeper_meta) =
+  Keeper_id.Trace_id.to_string m.runtime.trace_id, Option.map Keeper_id.Uid.to_string m.keeper_id
+;;
+
+let lifetime_changed a b = Option.map lifetime a <> Option.map lifetime b
+
+let active ~base_path ~keeper ~meta ~unavailable =
+  let lifetime = Option.map lifetime meta in
   let extract (r:Store.row) = match r.input.source with
-    | Dialogue d -> Some (Keeper_fork_dialogue.key d.address)
+    | Dialogue d ->
+      let same = Option.for_all (fun (trace,uid) -> Keeper_fork.owned ~trace ~uid r.input) lifetime in
+      if Laws.room_predecessor same r.phase then Some (Keeper_fork_dialogue.key d.address) else None
     | Panel _ | Panel_delivery _ | Thought _ -> None in
   let rows = match Keeper_fork_installation.find ~base_path with
     | Some runner -> Store.pending_for (Keeper_fork_runner.store runner) ~keeper
@@ -29,13 +38,14 @@ let active ~base_path ~keeper =
       |> Result.map (function None -> [] | Some state -> state.Store.outstanding) in
   match rows with
   | Error reason ->
+    unavailable ();
     Log.Keeper.warn ~keeper_name:keeper "channel ordering unavailable: %s" (Store.describe reason);
     None
   | Ok rows -> Some (List.filter_map extract rows)
 ;;
 
-let may_start ~base_path ~keeper =
-  let rooms = lazy (active ~base_path ~keeper) in
+let may_start ~base_path ~keeper ~meta ~unavailable =
+  let rooms = lazy (active ~base_path ~keeper ~meta ~unavailable) in
   fun op ->
     let target = room op in
     let busy = match target with Some _ -> Lazy.force rooms | None -> None in

@@ -36,9 +36,16 @@ val items : t -> flaw Failure_progress_laws.items
 val id : flaw -> string
 val ids : t -> string list
 
+(** [t] with each flaw that [by] names again carrying [by]'s description. The
+    ids and their order stay [t]'s. *)
+val redescribe : t -> by:t -> t
+
 (** A JSON list of objects with exactly [id] and [description]. The reader
     refuses any other shape, and a list {!of_list} refuses. *)
 val to_yojson : t -> Yojson.Safe.t
+
+(** One flaw as {!to_yojson} writes it. *)
+val flaw_to_yojson : flaw -> Yojson.Safe.t
 
 val of_yojson : Yojson.Safe.t -> (t, string) result
 val pp : Format.formatter -> t -> unit

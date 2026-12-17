@@ -31,7 +31,7 @@ let request : AR.review_request =
   {task_title="T";task_description="D";completion_notes="N";agent_name=producer;
    task_id;evidence_refs=[];evidence_images=[image]}
 let question : AR.verdict_question =
-  {completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""}
+  {completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
 
 let with_workspace_runtime f =
   let base_path = Filename.temp_dir "verifier-worker-" "" in
@@ -501,6 +501,102 @@ let test_wrapped_cancellation_closes_actual_host_run () =
         (List.exists
            (function P.Execution_observed (P.Outcome_unknown _) -> true | _ -> false)
            (P.events (O.progress saved)))))
+;;
+
+(* A Task rejected with flaws a and b, then with a and c, which did not
+   shrink: the review site asks the next review to confirm the baseline a, b,
+   with a in its newest words, and the new flaw c. The retained question and
+   the prompt the reviewer is sent both carry them. *)
+let test_the_review_site_asks_to_confirm_the_task_flaws () =
+  with_workspace_runtime (fun config store clock ->
+    Eio.Switch.run (fun sw ->
+      ignore (prepare_domain config);
+      let flaws named =
+        match
+          Rejection_flaws.of_list
+            (List.map (fun (id, description) -> { Rejection_flaws.id; description }) named)
+        with
+        | Ok flaws -> flaws
+        | Error refusal -> Alcotest.fail (Rejection_flaws.refusal_to_string refusal)
+      in
+      let reject rows verification_id named =
+        fst
+          (get
+             (Flaw_rejection_chain.append rows ~verification_id
+                ~authority:(Masc_domain.System_llm_agent { agent_run_id = Host.authority_actor })
+                ~flaws:(flaws named) ~rejected_at:"2026-12-17T00:00:00Z"))
+      in
+      let rows =
+        reject
+          (reject [] "vrf-earlier-1"
+             [ "a", "the title covers the figure"; "b", "the table has no source" ])
+          "vrf-earlier-2"
+          [ "a", "the title still covers the figure"; "c", "a number has no unit" ]
+      in
+      let backlog = get (Workspace_backlog.read_backlog_r config) in
+      Workspace_core.write_backlog config
+        { backlog with
+          tasks =
+            List.map
+              (fun (task : Masc_domain.task) -> { task with flaw_rejections = rows })
+              backlog.tasks
+        };
+      let task = task_in_backlog config in
+      let output =
+        `Assoc
+          [ "completion_note", `String "confirmation fixture"
+          ; "evidence_refs", `List []
+          ; "required_artifacts", `List []
+          ; ( "submitted_evidence"
+            , `List
+                [ Store.submitted_evidence_item_to_yojson
+                    (Store.Evidence_note "fixture evidence") ] )
+          ]
+      in
+      ignore (get (Verification.create_request ~base_path:config.base_path ~task_id
+        ~worker:producer ~request_id:verification_id ~criteria:[] ~output ()));
+      let registry =
+        R.replay (Filename.concat (Workspace_core.masc_dir config) "confirmation-runs.jsonl")
+      in
+      let prompts = ref [] in
+      with_reviewer
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt
+             ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+             ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+           prompts := prompt :: !prompts;
+           Ok { AR.selected_runtime_id = "fixture-reviewer"; evaluator_execution = None;
+                verdict = Some (AR.Approve "checked") })
+        (fun () ->
+           get (Host.process_original_once ~registry ~config ~sw ~clock ~task
+             ~assignee:producer ~verification_id));
+      let expected_baseline =
+        [ "a", "the title still covers the figure"; "b", "the table has no source" ]
+      in
+      let expected_new = [ "c", "a number has no unit" ] in
+      let named flaws =
+        List.map (fun (flaw : Rejection_flaws.flaw) -> flaw.id, flaw.description) flaws
+      in
+      let saved = loaded (O.load_retained ~store ~verification_id ~attempt:0
+        ~installation_id:host_installation ~package_id:host_package) in
+      (match (V.question (O.original saved)).confirmation with
+       | None -> Alcotest.fail "the review site asked nothing to confirm"
+       | Some { Flaw_rejection_chain.baseline; new_flaws } ->
+         Alcotest.(check (list (pair string string))) "the baseline" expected_baseline
+           (named (Rejection_flaws.to_list baseline));
+         Alcotest.(check (list (pair string string))) "the new flaws" expected_new
+           (named new_flaws));
+      match !prompts with
+      | [ prompt ] ->
+        List.iter
+          (fun (id, description) ->
+             let line =
+               Yojson.Safe.to_string
+                 (Rejection_flaws.flaw_to_yojson { Rejection_flaws.id; description })
+             in
+             Alcotest.(check bool) ("the reviewer reads flaw " ^ id) true
+               (Astring.String.is_infix ~affix:line prompt))
+          (expected_baseline @ expected_new)
+      | prompts -> Alcotest.failf "the reviewer was asked %d times" (List.length prompts)))
 ;;
 
 let test_actual_host_commit_restart () = with_workspace_runtime (fun config store clock ->
@@ -1661,6 +1757,8 @@ let () =
     Alcotest.test_case "unknown and cancellation never redispatch" `Quick test_unknown_and_cancelled_never_redispatch;
     Alcotest.test_case "wrapped cancellation closes the actual host run" `Quick
       test_wrapped_cancellation_closes_actual_host_run;
+    Alcotest.test_case "the review site asks to confirm the Task's flaws" `Quick
+      test_the_review_site_asks_to_confirm_the_task_flaws;
     Alcotest.test_case "actual host commit and restart" `Quick test_actual_host_commit_restart;
     Alcotest.test_case "rejection commit is confirmed by its relation after a producer handoff edit" `Quick test_reject_commit_is_confirmed_by_its_relation;
     Alcotest.test_case "actual host recovers cancellation after domain write" `Quick test_actual_host_commit_cancel_after_domain_write;

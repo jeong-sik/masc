@@ -54,7 +54,7 @@ let review_with (req : AR.review_request) () =
       { AR.completion_contract = None
       ; required_evidence = []
       ; evidence_posture = AR.Note_only
-      ; few_shot_block = ""
+      ; few_shot_block = ""; confirmation = None
       }
     ~lookup
     ~lookup_root
@@ -662,7 +662,7 @@ let test_explicit_override_never_consults_the_lane () =
              { AR.completion_contract = None
              ; required_evidence = []
              ; evidence_posture = AR.Note_only
-             ; few_shot_block = ""
+             ; few_shot_block = ""; confirmation = None
              }
            ~base_path:(Filename.get_temp_dir_name ())
            request

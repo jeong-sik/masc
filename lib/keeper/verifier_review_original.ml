@@ -318,18 +318,58 @@ let evidence_posture_of_json (json : Yojson.Safe.t) : (AR.evidence_posture, stri
   | _ -> Error "evidence_posture must be note_only or usable_artifacts with a non-negative count"
 ;;
 
+let confirmation_field = "confirmation"
+let baseline_field = "baseline"
+let new_flaws_field = "new_flaws"
+
+let confirmation_to_json ({ baseline; new_flaws } : Flaw_rejection_chain.confirmation) =
+  `Assoc
+    [ baseline_field, Rejection_flaws.to_yojson baseline
+    ; new_flaws_field, `List (List.map Rejection_flaws.flaw_to_yojson new_flaws)
+    ]
+;;
+
+let confirmation_of_json = function
+  | `Assoc fields ->
+    let* () =
+      require_fields
+        ~what:"verdict_question confirmation"
+        ~expected:[ baseline_field; new_flaws_field ]
+        fields
+    in
+    let* baseline = Result.bind (field baseline_field fields) Rejection_flaws.of_yojson in
+    let* new_flaws =
+      let* value = field new_flaws_field fields in
+      match value with
+      | `List [] -> Ok []
+      | `List (_ :: _) -> Result.map Rejection_flaws.to_list (Rejection_flaws.of_yojson value)
+      | _ -> Error "verdict_question confirmation new_flaws must be a list"
+    in
+    Flaw_rejection_chain.confirmation_of ~baseline ~new_flaws
+    |> Result.map_error (fun detail -> "verdict_question confirmation: " ^ detail)
+  | _ -> Error "verdict_question confirmation must be an object"
+;;
+
 let verdict_question_to_json (question : AR.verdict_question) : Yojson.Safe.t =
   let completion_contract =
     match question.completion_contract with
     | None -> `Null
     | Some lines -> `List (List.map (fun line -> `String line) lines)
   in
+  (* A question with nothing to confirm carries no [confirmation] field, and
+     the reader takes a missing field as [None]. *)
+  let confirmation =
+    match question.confirmation with
+    | None -> []
+    | Some confirmation -> [ confirmation_field, confirmation_to_json confirmation ]
+  in
   `Assoc
-    [ "completion_contract", completion_contract
-    ; "required_evidence", `List (List.map (fun line -> `String line) question.required_evidence)
-    ; "evidence_posture", evidence_posture_to_json question.evidence_posture
-    ; "few_shot_block", `String question.few_shot_block
-    ]
+    ([ "completion_contract", completion_contract
+     ; "required_evidence", `List (List.map (fun line -> `String line) question.required_evidence)
+     ; "evidence_posture", evidence_posture_to_json question.evidence_posture
+     ; "few_shot_block", `String question.few_shot_block
+     ]
+     @ confirmation)
 ;;
 
 let verdict_question_of_json (json : Yojson.Safe.t) : (AR.verdict_question, string) result =
@@ -347,9 +387,15 @@ let verdict_question_of_json (json : Yojson.Safe.t) : (AR.verdict_question, stri
   in
   match json with
   | `Assoc fields ->
+    let question_fields =
+      [ "completion_contract"; "required_evidence"; "evidence_posture"; "few_shot_block" ]
+    in
     let* () =
       require_fields ~what:"verdict_question"
-        ~expected:[ "completion_contract"; "required_evidence"; "evidence_posture"; "few_shot_block" ]
+        ~expected:
+          (if List.mem_assoc confirmation_field fields
+           then confirmation_field :: question_fields
+           else question_fields)
         fields
     in
     let* completion_contract =
@@ -370,7 +416,12 @@ let verdict_question_of_json (json : Yojson.Safe.t) : (AR.verdict_question, stri
       | `String value -> Ok value
       | _ -> Error "verdict_question few_shot_block must be text"
     in
-    Ok AR.{ completion_contract; required_evidence; evidence_posture; few_shot_block }
+    let* confirmation =
+      match List.assoc_opt confirmation_field fields with
+      | None -> Ok None
+      | Some value -> Result.map Option.some (confirmation_of_json value)
+    in
+    Ok AR.{ completion_contract; required_evidence; evidence_posture; few_shot_block; confirmation }
   | _ -> Error "verdict_question must be an object"
 ;;
 

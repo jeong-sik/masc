@@ -43,6 +43,15 @@ let items t = t
 let id flaw = flaw.id
 let ids t = List.map id (to_list t)
 
+let redescribe (Laws.Items (first, rest) : t) ~by =
+  let newest flaw =
+    match List.find_opt (fun named -> String.equal named.id flaw.id) (to_list by) with
+    | Some named -> { flaw with description = named.description }
+    | None -> flaw
+  in
+  Laws.Items (newest first, List.map newest rest)
+;;
+
 (* An id as JSON writes it: [%S] would turn every byte of Korean text into
    [\ddd]. *)
 let quoted text = Yojson.Safe.to_string (`String text)

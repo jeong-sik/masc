@@ -192,9 +192,9 @@ let numbered items =
         |> String.concat "\n"
 ;;
 
-let render key vars =
-  match Prompt_registry.render_prompt_template key vars with
-  | Ok text -> Ok ("\n" ^ String.trim text ^ "\n")
+let render ?required_variables key vars =
+  match Prompt_registry.resolve_and_render_prompt_template ?required_variables key vars with
+  | Ok (_resolution, text) -> Ok ("\n" ^ String.trim text ^ "\n")
   | Error detail -> Error (sprintf "prompt %s: %s" key detail)
 ;;
 
@@ -218,12 +218,47 @@ type verdict_question =
   ; few_shot_block : string
         (** Operator disagreements returned to the judge as examples, filled
             at the review site where the calibration ledger is read. *)
+  ; confirmation : Flaw_rejection_chain.confirmation option
   }
 
 let contract_section = function
   | None | Some [] -> Ok ""
   | Some items ->
     render Prompt_names.verification_contract [ "contract_items", numbered items ]
+;;
+
+(* One flaw a line, as the JSON object an item of the verdict tool's [flaws]
+   is: an id holding a space or a colon keeps its edges, and a description
+   holding a newline stays on its line. *)
+let flaw_lines flaws =
+  flaws
+  |> List.map (fun flaw -> Yojson.Safe.to_string (Rejection_flaws.flaw_to_yojson flaw))
+  |> String.concat "\n"
+;;
+
+(* The ids these slots show are the ones the next rejection is compared with.
+   A slot override that leaves out one of the variables does not render, so
+   the review stops with its prompt unavailable instead of asking without
+   them. *)
+let render_every key vars = render ~required_variables:(List.map fst vars) key vars
+
+let confirmation_section = function
+  | None -> Ok ""
+  | Some { Flaw_rejection_chain.baseline; new_flaws } ->
+    let ( let* ) = Result.bind in
+    let* new_flaws_section =
+      match new_flaws with
+      | [] -> Ok ""
+      | _ :: _ ->
+        render_every
+          Prompt_names.verification_confirmation_new_flaws
+          [ "new_flaws", flaw_lines new_flaws ]
+    in
+    render_every
+      Prompt_names.verification_confirmation
+      [ "baseline_flaws", flaw_lines (Rejection_flaws.to_list baseline)
+      ; "new_flaws_section", new_flaws_section
+      ]
 ;;
 
 (* required_evidence items are requirements from the task contract, not
@@ -377,6 +412,9 @@ let image_evidence_section (req : review_request) =
       [ "image_evidence_lines", lines ]
 ;;
 
+(* The variable a review with flaws to confirm needs its template to place. *)
+let confirmation_section_variable = "confirmation_section"
+
 let build_prompt
       ~(question : verdict_question)
       ~(lookup : lookup_surface)
@@ -384,13 +422,14 @@ let build_prompt
       (req : review_request) : (string, string) result =
   let open Result.Syntax in
   let* lookup_section = lookup_section ~lookup ~lookup_root in
-  let { completion_contract; required_evidence; evidence_posture; few_shot_block } =
+  let { completion_contract; required_evidence; evidence_posture; few_shot_block; confirmation } =
     question
   in
   let calibration_section =
     if few_shot_block = "" then "" else "\n" ^ few_shot_block ^ "\n"
   in
   let* verification_contract_section = contract_section completion_contract in
+  let* confirmation_section = confirmation_section confirmation in
   let* required_evidence_section = evidence_section ~required_evidence in
   let* evidence_posture_section = posture_section evidence_posture in
   let* image_evidence_section = image_evidence_section req in
@@ -399,13 +438,25 @@ let build_prompt
     |> List.map (fun reference -> `String reference)
     |> fun values -> Yojson.Safe.to_string (`List values)
   in
-  Prompt_registry.render_prompt_template
+  (* An operator override of this prompt written before it placed the
+     confirmation still applies. Through it the reviewer would not see the
+     baseline, would name ids the progress laws do not know, and the rejection
+     would read as not shrinking. A review with flaws to confirm does not
+     render through such a template; it stops with its prompt unavailable. *)
+  let required_variables =
+    match confirmation with
+    | None -> []
+    | Some _ -> [ confirmation_section_variable ]
+  in
+  Prompt_registry.resolve_and_render_prompt_template
+    ~required_variables
     Prompt_names.verification
     [ "task_title", req.task_title
     ; "task_description", req.task_description
     ; "agent_name", req.agent_name
     ; "completion_notes", req.completion_notes
     ; "verification_contract_section", verification_contract_section
+    ; confirmation_section_variable, confirmation_section
     ; "evidence_section", required_evidence_section
     ; "evidence_posture_section", evidence_posture_section
     ; "image_evidence_section", image_evidence_section
@@ -413,6 +464,7 @@ let build_prompt
     ; "lookup_section", lookup_section
     ; "calibration_section", calibration_section
     ]
+  |> Result.map snd
 ;;
 
 (* ================================================================ *)

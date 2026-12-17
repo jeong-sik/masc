@@ -40,7 +40,7 @@ let current_lookup () = Ok fixture_lookup
 
 let make_original () =
   V.prepare ~generator_runtime:None ~verification_id ~attempt:0
-    ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""}
+    ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
     ~lookup:fixture_lookup
     {AR.task_title="T";task_description="D";completion_notes="N";agent_name="producer";
       task_id="task-001";evidence_refs=[];evidence_images=[]} |> get

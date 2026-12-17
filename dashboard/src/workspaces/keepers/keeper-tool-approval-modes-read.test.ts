@@ -48,16 +48,19 @@ describe('the tool approval modes read', () => {
   })
 
   it('reads once on a mode notice, and not on a waits or queue notice', async () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
     await loadKeeperToolApprovalModes('mount')
     expect(asked()).toBe(1)
     const stop = followKeeperToolApprovalModes()
     try {
       send(notice('tool_approval_waits', ['keeper', 'k1']))
       send(notice('gate_queue', ['workspace']))
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await settle()
       expect(asked()).toBe(1)
       send(notice('tool_approval_mode', ['keeper', 'k1']))
       await vi.waitFor(() => expect(asked()).toBe(2))
+      await settle()
+      expect(asked()).toBe(2)
     } finally {
       stop()
     }

@@ -91,10 +91,13 @@ let test_sender_identity_topics_partial_failure () = with_token(fun clock ->
     ~message_thread_id:(Some 7) ~direct_messages_topic_id:None ~reply_to_message_id:(Some 8) ~html:false ~messages:["hello"] () with
    | Error(Api_failure _) -> () | _ -> fail "wrong bot sent a reply");
   check int "wrong bot performs no sends" 0 (List.length !sends);
+  let posted = ref [] in
   (match Channel_gate_telegram_state.send_message ~post ~clock ~bot_user_id:777L ~chat_id:(-1001234567890L)
-    ~message_thread_id:(Some 7) ~direct_messages_topic_id:None ~reply_to_message_id:(Some 8) ~html:false ~messages:[String.make 4096 'a';String.make 904 'a'] () with
+    ~message_thread_id:(Some 7) ~direct_messages_topic_id:None ~reply_to_message_id:(Some 8) ~html:false ~messages:[String.make 4096 'a';String.make 904 'a']
+    ~on_posted:(fun text -> posted := text :: !posted) () with
    | Error(Partial_delivery {sent_messages=[chat,99];cause=Api.Transport_failed}) -> check int64 "partial receipt conserved" (-1001234567890L) chat
    | _ -> fail "partial delivery falsely completed");
+  check (list string) "the caller heard the part that arrived" [String.make 4096 'a'] !posted;
   check int "uncertain transport not retried" 2 (List.length !sends);
   List.iter(fun body -> check bool "topic conserved" true (Yojson.Safe.Util.member "message_thread_id" body=`Int 7);
     check bool "native reply coordinate conserved" true (Yojson.Safe.Util.member "reply_parameters" body=`Assoc["message_id",`Int 8])) !sends)

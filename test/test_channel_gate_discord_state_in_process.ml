@@ -97,8 +97,9 @@ let chunk content = { State.For_testing.content; allowed_user_mentions = [] }
 let rest_error reason =
   State.Rest_error (Discord_rest_client.Other { request_id = ""; reason; body_bytes = 0 })
 
-(* Stand-in senders that record each send; text ids count from text-0. *)
-let post_sequence ?text_fails_at ?(voice_fails = false) chunks =
+(* Stand-in senders that record each send; text ids count from text-0.
+   [?on_posted] hears about each chunk that was created. *)
+let post_sequence ?text_fails_at ?(voice_fails = false) ?(on_posted = ignore) chunks =
   let sent = ref [] in
   let send_text ~first (message : State.For_testing.outbound_message) =
     let index = List.length !sent in
@@ -110,7 +111,7 @@ let post_sequence ?text_fails_at ?(voice_fails = false) chunks =
     sent := "voice" :: !sent;
     if voice_fails then Error (rest_error "voice refused") else Ok "voice-0"
   in
-  let result = State.For_testing.post_text_then_voice ~send_text ~send_voice chunks in
+  let result = State.For_testing.post_text_then_voice ~on_posted ~send_text ~send_voice chunks in
   (List.rev !sent, result)
 
 let test_voice_goes_after_the_text () =
@@ -129,13 +130,17 @@ let test_voice_failure_after_the_text_names_the_text () =
   | _, Ok _ -> fail "a failed voice message returned Ok"
 
 let test_text_failure_sends_no_voice () =
-  let sent, result = post_sequence ~text_fails_at:1 [ chunk "a"; chunk "b" ] in
+  let posted = ref [] in
+  let sent, result =
+    post_sequence ~text_fails_at:1 ~on_posted:(fun text -> posted := text :: !posted)
+      [ chunk "a"; chunk "b" ]
+  in
   check (list string) "the voice message is not sent" [ "text a first=true"; "text b first=false" ]
     sent;
+  check (list string) "the caller heard the text of the posted chunk only" [ "a" ] !posted;
   match result with
   | Error (State.Send_failed (State.Partially_posted { posted = first, []; _ })) ->
-    check string "the posted chunk's id" "text-0" first.State.message_id;
-    check string "the posted chunk's text" "a" first.State.content
+    check string "the posted chunk's id" "text-0" first
   | Error (State.Send_failed _) -> fail "the first chunk was posted, but the error does not say so"
   | Error (State.Voice_failed_after_text _) -> fail "a failed text chunk claimed the text was posted"
   | Ok _ -> fail "a failed text chunk returned Ok"

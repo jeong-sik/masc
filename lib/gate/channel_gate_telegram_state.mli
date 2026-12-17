@@ -21,8 +21,12 @@ val pp_send_error : Format.formatter -> send_error -> unit
 val send_message :
   ?post:Telegram_rest_client.post -> clock:[> float Eio.Time.clock_ty] Eio.Resource.t ->
   bot_user_id:int64 -> chat_id:int64 -> message_thread_id:int option -> direct_messages_topic_id:int64 option ->
-  reply_to_message_id:int option -> html:bool -> messages:string list -> unit -> (unit, send_error) result
+  reply_to_message_id:int option -> html:bool -> messages:string list ->
+  ?on_posted:(string -> unit) -> unit -> (unit, send_error) result
 (** Resolve the current credential and verify getMe against the persisted bot
     route before any send. [messages] are prepared chunks with complete formatting;
-    an empty list is refused. Partial successes retain their message IDs. Retry only typed API refusal with retry_after; a
+    an empty list is refused. Partial successes retain their message IDs.
+    [on_posted] gets each message's text once Telegram has placed it at the route
+    asked for and before the next one is sent; a message placed elsewhere is only
+    in the error. Retry only typed API refusal with retry_after; a
     transport uncertainty is returned, never blindly sent again. *)

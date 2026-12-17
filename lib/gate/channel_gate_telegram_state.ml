@@ -182,7 +182,7 @@ let max_rate_limit_retries = 5
 let min_retry_after_sec = 1.0
 let max_retry_after_sec = 60.0
 
-let send_message ?post ~clock ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id ~html ~messages () =
+let send_message ?post ~clock ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id ~html ~messages ?(on_posted = ignore) () =
   let result =
     let* token=match Env_config_telegram.bot_token_opt () with Some token -> Ok token | None -> Error(Api.Invalid_request "TELEGRAM_BOT_TOKEN missing") in
     let* client=Api.create ~token in
@@ -212,5 +212,5 @@ let send_message ?post ~clock ~bot_user_id ~chat_id ~message_thread_id ~direct_m
         let sent=(delivered.chat_id,delivered.message_id)::sent in
         if delivered.chat_id<>chat_id || delivered.message_thread_id<>message_thread_id || delivered.direct_messages_topic_id<>direct_messages_topic_id || delivered.message_id<=0
         then failed sent (Api.Invalid_response "reply destination/message identity differs from continuation")
-        else send sent rest in
+        else (on_posted text; send sent rest) in
   send [] parts

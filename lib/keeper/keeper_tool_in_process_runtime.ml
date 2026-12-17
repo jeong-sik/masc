@@ -1652,13 +1652,12 @@ let replay_connector_post_with_senders
         (External_activity.Post outcome)
   in
   (* A turn already stopped sends nothing. One stopped during the send may
-     have sent the message, and the timeline says so instead of showing
-     nothing. *)
-  let sending ~(observe : ?row:string -> External_activity.outcome -> unit) send =
+     have sent the message, so [stopped] records what is known of it. *)
+  let sending ~stopped send =
     Eio.Fiber.check ();
     try send () with
     | Eio.Cancel.Cancelled _ as exn ->
-      Eio.Cancel.protect (fun () -> observe Unconfirmed);
+      Eio.Cancel.protect stopped;
       raise exn
   in
   (* The message is in the channel by now. A stop waits for the Keeper's
@@ -1668,6 +1667,16 @@ let replay_connector_post_with_senders
       let row = append () in
       observe ?row:(Result.to_option row) outcome;
       Result.map ignore row)
+  in
+  (* A long message goes out in parts. Those in the channel when it fails or
+     is stopped go into the conversation, or the Keeper posts them again.
+     [parts] is newest first. *)
+  let record_unfinished ~(observe : ?row:string -> External_activity.outcome -> unit)
+      ~between ~append parts =
+    match List.rev parts with
+    | [] -> observe Unconfirmed; Ok ()
+    | parts ->
+      record_sent ~observe Unconfirmed (fun () -> append (String.concat between parts))
   in
   (* [effect_disposition] decides whether the keeper may correct and retry
      inside the same provider turn ({!Keeper_runtime_failure_route}: a proven
@@ -1706,30 +1715,47 @@ let replay_connector_post_with_senders
       ?gate_context ?gate_grant ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
-    let observe = post (match Keeper_native_origin_reply.protocol route with
-      | `Telegram -> Telegram | `Imessage -> Imessage) in
+    let observe =
+      let observe = post (match Keeper_native_origin_reply.protocol route with
+        | `Telegram -> Telegram | `Imessage -> Imessage) in
+      (* The timeline reads no text for these two services. *)
+      fun ?row:_ outcome -> observe outcome in
+    let connector = Keeper_native_origin_reply.connector route in
     (match Keeper_native_origin_reply.check_binding ~keeper_name:meta.name route with
-     | Error detail -> observe Not_sent; fail (Keeper_native_origin_reply.connector route)
+     | Error detail -> observe Not_sent; fail connector
          ~effect_disposition:Tool_result.Proven_pre_effect detail
      | Ok () ->
        match Eio_context.get_clock_opt () with
-       | None -> observe Not_sent; fail (Keeper_native_origin_reply.connector route)
+       | None -> observe Not_sent; fail connector
            ~effect_disposition:Tool_result.Proven_pre_effect "native reply requires the runtime clock"
        | Some clock ->
-         match sending ~observe (fun () ->
-           Keeper_native_origin_reply.send ~clock route ~content) with
-         | Error detail -> observe Unconfirmed; fail (Keeper_native_origin_reply.connector route)
-             ~effect_disposition:Tool_result.Effect_outcome_unknown detail
-         | Ok () ->
-           Eio.Cancel.protect @@ fun () ->
-           observe Confirmed;
-           match Keeper_chat_store.append_assistant_message_result
+         let append content =
+           Keeper_chat_store.append_assistant_message_result
              ~base_dir:config.Workspace.base_path ~keeper_name:meta.name ~content
              ~conversation_id:(Keeper_native_origin_reply.conversation_id route)
-             ~surface:(Keeper_native_origin_reply.surface route) ?turn_ref () with
-           | Error detail -> fail_after_effect (Keeper_native_origin_reply.connector route)
+             ~surface:(Keeper_native_origin_reply.surface route) ?turn_ref () in
+         let parts = ref [] in
+         let record_unfinished () = record_unfinished ~observe ~between:"" ~append !parts in
+         match
+           sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
+             (fun () ->
+               Keeper_native_origin_reply.send ~clock route ~content
+                 ~on_posted:(fun text -> parts := text :: !parts))
+         with
+         | Error detail ->
+           (match record_unfinished (), !parts with
+            | Error persist_detail, _ ->
+              fail_partial connector
+                (detail ^ "; local chat persistence of the posted part also failed: "
+                 ^ persist_detail)
+            | Ok (), _ :: _ -> fail_partial connector detail
+            | Ok (), [] ->
+              fail connector ~effect_disposition:Tool_result.Effect_outcome_unknown detail)
+         | Ok () ->
+           match record_sent ~observe Confirmed (fun () -> append content) with
+           | Error detail -> fail_after_effect connector
                ("message sent, but local chat persistence failed: " ^ detail)
-           | Ok _ -> succeed (Keeper_native_origin_reply.connector route) ())
+           | Ok () -> succeed connector ())
   | Replay_discord_post
       { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
     with_connector_post_gate_execution
@@ -1752,26 +1778,6 @@ let replay_connector_post_with_senders
       fail Keeper_surface_post.discord_label
         ~effect_disposition:Tool_result.Proven_pre_effect detail
     | Ok attachments ->
-    let send_result =
-      sending ~observe @@ fun () ->
-      match discord_send, attachments with
-      | Some send, _ ->
-        send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
-      | None, None ->
-        Channel_gate_discord_state.send_message
-          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-          ?reply_to_message_id ~mention_user_ids ()
-        |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-      | None, Some (Channel_gate_discord_state.Uploads (first, rest)) ->
-        Channel_gate_discord_state.send_files
-          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-          ?reply_to_message_id ~mention_user_ids ~files:(first, rest) ()
-        |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-      | None, Some (Channel_gate_discord_state.Voice clip) ->
-        Channel_gate_discord_state.send_voice_message
-          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-          ?reply_to_message_id ~mention_user_ids ~clip ()
-    in
     (* The text in the channel goes into the Keeper's conversation, with the
        files when the whole message went out. *)
     let record_posted_text ?blocks content =
@@ -1793,6 +1799,33 @@ let replay_connector_post_with_senders
         ?blocks
         ()
     in
+    let parts = ref [] in
+    let on_posted text = parts := text :: !parts in
+    let record_unfinished () =
+      record_unfinished ~observe ~between:"\n" ~append:(fun text -> record_posted_text text)
+        !parts
+    in
+    let send_result =
+      sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
+      @@ fun () ->
+      match discord_send, attachments with
+      | Some send, _ ->
+        send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
+      | None, None ->
+        Channel_gate_discord_state.send_message
+          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
+          ?reply_to_message_id ~mention_user_ids ~on_posted ()
+        |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
+      | None, Some (Channel_gate_discord_state.Uploads (first, rest)) ->
+        Channel_gate_discord_state.send_files
+          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
+          ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) ()
+        |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
+      | None, Some (Channel_gate_discord_state.Voice clip) ->
+        Channel_gate_discord_state.send_voice_message
+          ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
+          ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
+    in
     (match send_result with
      | Error (Channel_gate_discord_state.Send_failed send_error) ->
        let detail =
@@ -1813,15 +1846,8 @@ let replay_connector_post_with_senders
             (if Discord_rest_client.rejected_before_effect error
              then Tool_result.Proven_pre_effect
              else Tool_result.Effect_outcome_unknown)
-        | Channel_gate_discord_state.Partially_posted { posted = first, rest; _ } ->
-          let posted_text =
-            String.concat
-              "\n"
-              (List.map
-                 (fun (chunk : Channel_gate_discord_state.posted_chunk) -> chunk.content)
-                 (first :: rest))
-          in
-          (match record_sent ~observe Unconfirmed (fun () -> record_posted_text posted_text) with
+        | Channel_gate_discord_state.Partially_posted _ ->
+          (match record_unfinished () with
            | Error persist_detail ->
              fail_partial Keeper_surface_post.discord_label
                (detail ^ "; local chat persistence of the posted part also failed: "
@@ -1947,7 +1973,7 @@ let replay_connector_post_with_senders
                       selection; refusing to send with a mismatched bot token"
              in
              let send_result =
-               sending ~observe @@ fun () ->
+               sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
                match prepared_files with
                | [] ->
                  (match slack_send with

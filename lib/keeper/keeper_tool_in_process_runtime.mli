@@ -559,6 +559,7 @@ module For_testing : sig
        reply_to_message_id:string option ->
        mention_user_ids:string list ->
        attachments:Channel_gate_discord_state.post_attachments option ->
+       on_posted:(string -> unit) ->
        (string, Channel_gate_discord_state.post_error) result) ->
     ?slack_send:
       (thread_ts:string option ->

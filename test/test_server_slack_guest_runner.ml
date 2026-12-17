@@ -182,6 +182,26 @@ let test_a_later_wake_neither_sweeps_nor_starts_again () =
     check_walked "walked once" rig [ "guest 1" ])
 ;;
 
+(* Files sit beside the Keepers' runtime folders, such as
+   [<keeper>.json]. A file is no Keeper folder: no guest folder is looked
+   for under it, so it is neither woken nor reported unreadable. *)
+let test_a_file_beside_the_keeper_folders_is_no_keeper () =
+  with_base_path (fun _env base_path ->
+    receive base_path (message (thread_key (message_ts 1)) 1);
+    let keepers_dir = Common.keepers_runtime_dir_of_base ~base_path in
+    Fs_compat.mkdir_p (Filename.concat keepers_dir "luna");
+    List.iter
+      (fun name ->
+         Out_channel.with_open_bin (Filename.concat keepers_dir name) (fun oc ->
+           output_string oc "{}"))
+      [ engine_name ^ ".json"; "luna.decisions.jsonl" ];
+    match Runner.guest_folders ~base_path with
+    | Error detail -> fail detail
+    | Ok { Runner.with_guests; unreadable } ->
+      check (list string) "only the Keeper with a guest folder" [ engine_name ] with_guests;
+      check (list (pair string string)) "no file is an unreadable folder" [] unreadable)
+;;
+
 let () =
   run
     "server_slack_guest_runner"
@@ -211,6 +231,10 @@ let () =
             "a later wake neither sweeps nor starts again"
             `Quick
             test_a_later_wake_neither_sweeps_nor_starts_again
+        ; test_case
+            "a file beside the Keeper folders is no Keeper"
+            `Quick
+            test_a_file_beside_the_keeper_folders_is_no_keeper
         ] )
     ]
 ;;

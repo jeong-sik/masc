@@ -10,7 +10,7 @@ type OpenResult = KeeperAsksOpenQuery['response']['keeperAsks']
 type ResolutionResult = KeeperAskResolutionQuery['response']['keeperAsks']
 
 describe('keeper-asks-read Relay mappers', () => {
-  it('maps KeeperAsksList open rows, skips answered/withdrawn/unknown resolution, and drops unknown mode questions', () => {
+  it('maps KeeperAsksList open rows, skips answered/withdrawn, and drops unknown mode questions', () => {
     const payload: OpenResult = {
       __typename: 'KeeperAsksList',
       asks: [
@@ -66,15 +66,6 @@ describe('keeper-asks-read Relay mappers', () => {
           questions: [],
           resolution: { __typename: 'KeeperAskWithdrawn', withdrawnAt: 1_796_960_020 },
         },
-        {
-          askId: 'ask-other',
-          keeper: 'sangsu',
-          askedAt: 1_796_960_003,
-          context: null,
-          returnsTo: 'KEEPER',
-          questions: [],
-          resolution: { __typename: '%other' },
-        },
       ],
     }
 
@@ -112,6 +103,25 @@ describe('keeper-asks-read Relay mappers', () => {
       ],
       revision: 'a-1796960000',
     })
+  })
+
+  it('refuses the list when a question is in a state this build does not know', () => {
+    const res = mapRelayOpenKeeperAsksResult({
+      __typename: 'KeeperAsksList',
+      asks: [{
+        askId: 'ask-later-state',
+        keeper: 'sangsu',
+        askedAt: 1_796_960_003,
+        context: null,
+        returnsTo: 'KEEPER',
+        questions: [],
+        resolution: { __typename: '%other' },
+      }],
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error).toMatchObject({ kind: 'decode', code: 'unknown_keeper_ask_resolution', retryable: false })
+    }
   })
 
   it('maps KeeperAsksNotFound, KeeperAsksUnavailable, %other, and null fail-closed', () => {

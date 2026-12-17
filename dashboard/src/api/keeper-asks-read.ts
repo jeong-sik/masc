@@ -147,7 +147,8 @@ type RelayOpenAskRow = Extract<
   { readonly __typename: 'KeeperAsksList' }
 >['asks'][number]
 
-function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean {
+/** Whether the question still waits, or `null` for a state this build does not know. */
+function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean | null {
   switch (resolution.__typename) {
     case 'KeeperAskOpen':
       return true
@@ -157,7 +158,7 @@ function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean
     default: {
       const unnamed: '%other' = resolution.__typename
       void unnamed
-      return false
+      return null
     }
   }
 }
@@ -187,7 +188,19 @@ export function mapRelayOpenKeeperAsksResult(
       }
       const asks: OpenKeeperAsk[] = []
       for (const row of result.asks) {
-        if (!isOpenAskResolution(row.resolution)) continue
+        const open = isOpenAskResolution(row.resolution)
+        // A state added on the server after this build may still wait on a person, so the list is not
+        // given without it.
+        if (open === null) {
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'unknown_keeper_ask_resolution',
+            message: '이 화면이 모르는 Keeper 질문 상태가 있습니다. 페이지를 다시 불러오세요.',
+            retryable: false,
+          })
+        }
+        if (!open) continue
         const askId = asNonEmptyString(row.askId)
         const keeper = asNonEmptyString(row.keeper)
         if (!askId || !keeper) continue

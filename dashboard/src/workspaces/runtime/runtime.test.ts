@@ -2004,7 +2004,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons/slice?')) {
         sliceReads.push(url)
-        return jsonResponse({ complete: true, coverage: [], rows: [{
+        return jsonResponse({ instance_id: id, observation_seq: 1, complete: true, coverage: [], rows: [{
           id: `${id}/1/line-1`, lane_id: `${id}/trpg/screen`, observed_at: 1, fields: { line: 1, text: 'TRPG 탁자  ·  라운드 1', ink: 'cyan' },
         }] })
       }
@@ -2037,7 +2037,7 @@ describe('workspaces/runtime', () => {
       expect(refresh).toBeDefined()
       await act(() => refresh!.click())
       await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-screen"]')?.getAttribute('data-state')).toBe('live'))
-      expect(sliceReads).toEqual(['/api/v1/lane-addons/slice?run_id=trpg-table&lane_id=table-worker%2Ftrpg%2Fscreen'])
+      expect(sliceReads).toEqual(['/api/v1/lane-addons/slice?run_id=trpg-table&lane_id=table-worker%2Ftrpg%2Fscreen&instance_id=table-worker&latest=true'])
       expect(container.querySelector('[data-testid="addon-screen-text"]')?.textContent).toBe('TRPG 탁자  ·  라운드 1')
       expect(Array.from(container.querySelectorAll('button')).some((entry) => entry.textContent?.trim() === '실시간 관전')).toBe(true)
     } finally {

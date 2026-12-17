@@ -760,6 +760,32 @@ let test_retained_record_is_released_only_by_its_recorded_engine () =
     check string "the release names the engine" "engine-a" (member "engine" release |> text "id");
     check string "the release names the container" container (text "container_id" release))
 
+let test_latest_slice_reads_only_the_named_committed_observation () =
+  with_fixture (fun env _sw config dir _state ->
+    let clock = Eio.Stdenv.clock env in
+    let id = attach config dir "good" in
+    await clock (fun () -> int "observation_seq" (instance config id) = 1);
+    ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String id]));
+    await clock (fun () -> int "observation_seq" (instance config id) = 2);
+    let committed = int "observation_seq" (instance config id) in
+    let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    write (Filename.concat root "bindings" (Store.digest "broken-sibling" ^ ".json")) "{broken sibling";
+    let latest = unwrap (dispatch config Runtime.Slice
+      ["instance_id", `String id; "latest", `Bool true]) in
+    check string "the host names the selected instance" id (text "instance_id" latest);
+    check int "the host names the committed observation" committed (int "observation_seq" latest);
+    check bool "an unrelated damaged binding cannot veto the selected observation" true
+      (member "complete" latest |> Yojson.Safe.Util.to_bool);
+    let prefix = Printf.sprintf "%s/%d/" id committed in
+    let rows = member "rows" latest |> Yojson.Safe.Util.to_list in
+    check bool "only rows from the committed observation remain" true
+      (rows <> [] && List.for_all (fun row -> String.starts_with ~prefix (text "id" row)) rows);
+    let coverage_sources = member "coverage" latest |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
+    check bool "runtime observation status is not a screen coverage veto" false (List.mem id coverage_sources);
+    let whole = unwrap (dispatch config Runtime.Slice []) in
+    check bool "the whole historical slice still reports the damaged sibling" false
+      (member "complete" whole |> Yojson.Safe.Util.to_bool))
+
 let test_request_refusals_preserve_runtime_failure_distinction () =
   with_fixture (fun _env _sw config dir _state ->
     let dispatch operation fields = Lane_addon_runtime.dispatch
@@ -788,6 +814,7 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
       ~config ~operation:Runtime.Act (`Assoc action_fields));
     rejected "invalid slice timestamp" (dispatch Runtime.Slice ["since", `String "bad"]);
     rejected "reversed slice range" (dispatch Runtime.Slice ["since", `Int 2; "until", `Int 1]);
+    rejected "latest slice requires an instance" (dispatch Runtime.Slice ["latest", `Bool true]);
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     Fs_compat.mkdir_p root;
     write (Filename.concat root "bindings") "a file cannot be a binding directory";
@@ -2839,6 +2866,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;
+  test_case "latest slice reads only the named committed observation" `Quick
+    test_latest_slice_reads_only_the_named_committed_observation;
   test_case "MCP attribution never authorizes private Lane reads" `Quick
     test_mcp_attribution_does_not_authorize_private_lane;
   test_case "Fleet service isolates blocked recipients, later admissions and cancellation" `Quick

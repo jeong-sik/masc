@@ -34,15 +34,20 @@ let readonly_parameters_preserve_identity () =
   | Ok _ -> fail "request object changed"
 
 let query_boundaries () =
-  let accepted = Routes.decode_slice_query ["run_id", "run/alpha"; "lane_id", "foreign.layer"; "since", "0"; "until", "2.5"] in
-  check bool "epoch zero is a real boundary" true
+  let accepted = Routes.decode_slice_query
+    ["run_id", "run/alpha"; "lane_id", "foreign.layer"; "instance_id", "worker";
+     "latest", "true"; "since", "0"; "until", "2.5"] in
+  check bool "epoch zero and the latest committed instance are real boundaries" true
     (match accepted with
      | Ok (`Assoc fields) -> List.assoc_opt "since" fields = Some (`Float 0.)
+       && List.assoc_opt "instance_id" fields = Some (`String "worker")
+       && List.assoc_opt "latest" fields = Some (`Bool true)
      | _ -> false);
   List.iter (fun fields -> check bool "invalid query rejected" true
     (Result.is_error (Routes.decode_slice_query fields)))
     [["since", "nan"]; ["until", "infinity"]; ["since", "2"; "until", "1"];
-     ["lane_id", "a"; "lane_id", "b"]; ["run_id", ""]; ["guessed_target", "production"]];
+     ["lane_id", "a"; "lane_id", "b"]; ["run_id", ""]; ["instance_id", ""];
+     ["latest", "yes"]; ["guessed_target", "production"]];
   check bool "duplicate inspect target rejected" true
     (Result.is_error (Routes.decode_inspect_query ["instance_id", "first"; "instance_id", "second"]));
   check bool "duplicate body identity rejected" true

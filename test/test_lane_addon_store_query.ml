@@ -27,8 +27,8 @@ let source seq detail : Types.coverage = {
 let append ?(coverage = []) store seq payload =
   unwrap (append_observation store ~instance_id ~seq ~sources:(`List [])
     { rows = [row seq payload]; coverage })
-let query store ~expected_seq ~max_bytes ?since ?until ?lane_id () =
-  unwrap (Store.query_observations store ~instance_id ~expected_seq ~max_bytes ~since ~until ~lane_id)
+let query store ~expected_seq ~max_bytes ?since ?until ?lane_id ?from_seq () =
+  unwrap (Store.query_observations store ~instance_id ~expected_seq ~max_bytes ~since ~until ~lane_id ?from_seq)
 let complete output = List.for_all (fun (coverage : Types.coverage) -> coverage.complete) output.Types.coverage
 let receipt output = List.find (fun (coverage : Types.coverage) ->
   coverage.source_id = "retained:" ^ instance_id) output.Types.coverage
@@ -51,6 +51,20 @@ let bounded_history () = with_store (fun _root store ->
   let late = query store ~expected_seq:24 ~max_bytes ~since:24. () in
   check int "window selection does not retain earlier bodies" 1 (List.length late.rows);
   check bool "complete filtered scan" true (complete late))
+let latest_generation_survives_a_full_history_envelope () = with_store (fun root store ->
+  for seq = 1 to 24 do append store seq (String.make 1000 'x') done;
+  let max_bytes = 4096 in
+  let history = query store ~expected_seq:24 ~max_bytes () in
+  check bool "the old prefix scan is already incomplete" false (complete history);
+  write (record root 1) "{broken earlier observation";
+  let latest = query store ~expected_seq:24 ~max_bytes ~from_seq:24 () in
+  check (list string) "the committed generation crosses the full history envelope"
+    [(row 24 "").id] (List.map (fun (row : Types.row) -> row.id) latest.rows);
+  check bool "an earlier corrupt record cannot veto the committed generation" true (complete latest);
+  check_bound max_bytes latest;
+  let empty = query store ~expected_seq:0 ~max_bytes ~from_seq:1 () in
+  check int "an uncommitted binding has an empty latest generation" 0 (List.length empty.rows);
+  check bool "the empty committed range is complete" true (complete empty))
 let covered_history ~count ~detail () = with_store (fun _root store ->
   for seq = 1 to count do append ~coverage:[source seq detail] store seq "observation" done;
   let max_bytes = 4096 in
@@ -444,6 +458,7 @@ let () = run "bounded Lane history" ["queries", [
   test_case "typed sequence graph crosses Keeper evidence boundary intact" `Quick
     sequence_graph_is_published_and_rejects_nonlocal_or_broken_links;
   test_case "history growth and explicit window" `Quick bounded_history;
+  test_case "latest generation survives a full history envelope" `Quick latest_generation_survives_a_full_history_envelope;
   test_case "recent window crosses a long covered history" `Quick (covered_history ~count:40 ~detail:None);
   test_case "selected coverage precedes deferred coverage within one reply" `Quick
     (covered_history ~count:3 ~detail:(Some (String.make 1100 'x')));

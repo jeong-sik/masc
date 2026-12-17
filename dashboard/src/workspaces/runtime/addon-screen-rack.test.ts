@@ -47,7 +47,7 @@ function addonsPayload() {
 
 function slicePayload() {
   return {
-    complete: true, coverage: [],
+    instance_id: 'table-worker', observation_seq: 1, complete: true, coverage: [],
     rows: [{
       id: 'table-worker/1/line-1', lane_id: 'table-worker/trpg/screen', observed_at: 1,
       fields: { line: 1, text: 'TRPG table', ink: 'cyan' },

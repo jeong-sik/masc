@@ -4,12 +4,12 @@ import {
   decodeScreenLines, screenLane, screenSize, screenSlicePath,
 } from './addon-screen-facts'
 
-function row(line: unknown, text: unknown, ink: unknown = null, observedAt: unknown = 1, generation = 1): Record<string, unknown> {
-  return { id: `inst-1/${generation}/r-${String(line)}`, lane_id: 'inst-1/trpg/screen', fields: { campaign: 'c-1', line, text, ink }, observed_at: observedAt }
+function row(line: unknown, text: unknown, ink: unknown = null, observedAt: unknown = 1): Record<string, unknown> {
+  return { id: `host-row-${String(line)}`, lane_id: 'inst-1/trpg/screen', fields: { campaign: 'c-1', line, text, ink }, observed_at: observedAt }
 }
 
-function decode(rows: unknown[], coverage: unknown[] = [], complete = true): ReturnType<typeof decodeScreenLines> {
-  return decodeScreenLines({ complete, coverage, rows }, 'inst-1')
+function decode(rows: unknown[], coverage: unknown[] = [], complete = true, observationSeq = 1): ReturnType<typeof decodeScreenLines> {
+  return decodeScreenLines({ instance_id: 'inst-1', observation_seq: observationSeq, complete, coverage, rows }, 'inst-1')
 }
 
 function coverage(sourceId: string, incarnation: string, cursor: string): Record<string, unknown> {
@@ -25,16 +25,16 @@ describe('screenLane', () => {
     expect(screenLane(presentation({ lane: 'trpg/screen' }))).toBe('trpg/screen')
     expect(screenLane(presentation(null))).toBeNull()
     expect(screenLane(presentation({ lane: ' ' }))).toBeNull()
-    expect(screenLane({ package: { presentation: { description: null, readings: [] } } })).toBeNull()
+    expect(screenLane(presentation({ package: { presentation: { description: null, readings: [] } } }))).toBeNull()
     expect(screenLane({ package: {} })).toBeNull()
     expect(screenLane({})).toBeNull()
   })
 })
 
 describe('screenSlicePath', () => {
-  it('reads the lane under the instance that recorded it', () => {
+  it('reads only the latest committed observation under the instance that recorded it', () => {
     expect(screenSlicePath('inst-1', 'trpg-table', 'trpg/screen'))
-      .toBe('/api/v1/lane-addons/slice?run_id=trpg-table&lane_id=inst-1%2Ftrpg%2Fscreen')
+      .toBe('/api/v1/lane-addons/slice?run_id=trpg-table&lane_id=inst-1%2Ftrpg%2Fscreen&instance_id=inst-1&latest=true')
   })
 })
 
@@ -50,39 +50,42 @@ describe('decodeScreenLines', () => {
     expect(decode([])).toEqual([])
   })
 
-  it('without a retained cursor, keeps only the newest row generation when the screen shrinks', () => {
-    expect(decode([
-      row(1, '라운드 1', null, 10, 1), row(2, '이전 장면', null, 10, 1), row(3, '이전 꼬리', null, 10, 1),
-      row(1, '라운드 2', null, 20, 2), row(2, '새 닫는 규칙', null, 20, 2),
-    ])).toEqual([{ line: 1, text: '라운드 2', ink: null }, { line: 2, text: '새 닫는 규칙', ink: null }])
-  })
-
-  it('clears the old lines when retained coverage names a newest observation with no screen rows', () => {
+  it('uses the host committed generation instead of reconstructing one from row ids or cursors', () => {
+    const current = row(1, '현재 화면', null, 20)
+    current.id = 'inst-1/1/an-old-looking-row'
     expect(decode(
-      [row(1, '이전 화면', null, 10, 1)],
-      [coverage('inst-1', 'inst-1', '2'), coverage('retained:inst-1', 'inst-1', 'scanned:2/of:2')],
-    )).toEqual([])
+      [current], [coverage('retained:inst-1', 'inst-1', 'scanned:1/of:1')], true, 2,
+    )).toEqual([{ line: 1, text: '현재 화면', ink: null }])
   })
 
-  it('takes the generation only from this instance retained query coverage', () => {
-    expect(decode(
-      [row(1, 'seq 1', null, 10, 1), row(1, 'seq 2', null, 20, 2)],
-      [
-        coverage('inst-1', 'inst-1', '3'),
-        coverage('retained:other', 'other', 'scanned:3/of:3'),
-        coverage('retained:inst-1', 'inst-1', 'scanned:2/of:2'),
-      ],
-    )).toEqual([{ line: 1, text: 'seq 2', ink: null }])
+  it('clears the old lines when the committed observation has no screen rows', () => {
+    expect(decode([], [], true, 0)).toEqual([])
   })
 
-  it('refuses duplicate retained identities instead of trusting package coverage as the host receipt', () => {
-    expect(() => decode(
-      [row(1, '이전 화면', null, 10, 1), row(1, '새 화면', null, 20, 2)],
-      [
-        coverage('retained:inst-1', 'inst-1', 'scanned:1/of:1'),
-        coverage('retained:inst-1', 'inst-1', 'scanned:2/of:2'),
-      ],
-    )).toThrow('화면 행을 읽을 수 없습니다.')
+  it('refuses rows when the host says no observation has committed', () => {
+    expect(() => decode([row(1, '과거 화면')], [], true, 0)).toThrow('화면 행을 읽을 수 없습니다.')
+  })
+
+  it('does not let unrelated runtime or binding coverage veto a complete committed screen', () => {
+    const unrelated = [
+      { source_id: 'inst-1', incarnation: 'inst-1', cursor: '2', complete: false, detail: 'observing' },
+      { source_id: 'unreadable-retained-bindings', incarnation: 'unreadable-retained-bindings', cursor: null, complete: false, detail: 'other binding' },
+    ]
+    expect(decode([row(1, '현재 화면')], unrelated, true, 2))
+      .toEqual([{ line: 1, text: '현재 화면', ink: null }])
+  })
+
+  it('refuses a missing or mismatched host generation', () => {
+    const answer = { instance_id: 'inst-1', observation_seq: 2, complete: true, coverage: [], rows: [] }
+    for (const value of [
+      { ...answer, instance_id: 'other' },
+      { ...answer, observation_seq: -1 },
+      { ...answer, observation_seq: 1.5 },
+      { ...answer, observation_seq: '2' },
+      { complete: true, coverage: [], rows: [] },
+    ]) {
+      expect(() => decodeScreenLines(value, 'inst-1')).toThrow('화면 행을 읽을 수 없습니다.')
+    }
   })
 
   it('leaves out what is not a line, and keeps a line that names an ink this console does not know', () => {

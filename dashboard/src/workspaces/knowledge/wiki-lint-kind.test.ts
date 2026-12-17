@@ -16,6 +16,8 @@ describe('wiki lint names', () => {
 
   it('classifies informational diagnostics and candidates separately from warnings', () => {
     expect(wikiLintKindTone('unsupported_link')).toBe('info')
+    expect(wikiLintKindTone('orphan_unconfirmed')).toBe('info')
+    expect(wikiLintCountTone('orphan_unconfirmed')).toBe('info')
     expect(wikiLintCountTone('duplicate_title_candidates')).toBe('info')
     expect(wikiLintKindTone('broken_link')).toBe('warn')
     expect(wikiLintCountTone('orphan')).toBe('warn')

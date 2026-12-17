@@ -233,10 +233,10 @@ function mapWikiSearchTier(tier: RelayWikiSearchTier): 'whole_query' | 'every_te
 function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
   const warningCounts = new Map<string, number>()
   let warningCount = 0
-  let unfollowedLinkCount = 0
+  let informationalCount = 0
   for (const finding of findings) {
-    if (finding.kind === 'unsupported_link') {
-      unfollowedLinkCount += 1
+    if (wikiLintKindTone(finding.kind) === 'info') {
+      informationalCount += 1
       continue
     }
     warningCount += 1
@@ -246,7 +246,7 @@ function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
     warningCount,
     warningLabels: [...warningCounts].map(([kind, count]) =>
       `${wikiLintKindLabel(kind)}${count > 1 ? ` ${count}건` : ''}`),
-    unfollowedLinkCount,
+    informationalCount,
   }
 }
 
@@ -1827,9 +1827,9 @@ export function WikiTab(props: WorkspaceViewProps) {
                 ${pageLintSummary.warningLabels.join(', ')}
               </div>
             `}
-            ${pageLintSummary.unfollowedLinkCount > 0 && html`
+            ${pageLintSummary.informationalCount > 0 && html`
               <div className="kn-notice kn-notice--info">
-                Lint가 따라가지 않는 링크 ${pageLintSummary.unfollowedLinkCount}건은 전체 Lint에서 확인할 수 있습니다.
+                정보성 Lint 진단 ${pageLintSummary.informationalCount}건은 전체 Lint에서 확인할 수 있습니다.
               </div>
             `}
 

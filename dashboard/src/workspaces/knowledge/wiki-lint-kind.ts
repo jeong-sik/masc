@@ -34,7 +34,7 @@ export function wikiLintKindLabel(kind: string): string {
 }
 
 export function wikiLintKindTone(kind: string): 'info' | 'warn' {
-  return kind === 'unsupported_link' ? 'info' : 'warn'
+  return kind === 'unsupported_link' || kind === 'orphan_unconfirmed' ? 'info' : 'warn'
 }
 
 const DUPLICATE_TITLE_COUNT_KEY = 'duplicate_title_candidates'

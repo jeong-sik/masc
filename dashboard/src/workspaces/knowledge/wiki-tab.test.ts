@@ -219,7 +219,17 @@ describe('WikiTab body links', () => {
     const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
     const information = container.querySelector('.md-detail .kn-notice--info')?.textContent?.replace(/\s+/g, ' ').trim()
     expect(warning).toBe('이 페이지에 Lint 경고 1건이 있습니다: 출처 없음')
-    expect(information).toBe('Lint가 따라가지 않는 링크 72건은 전체 Lint에서 확인할 수 있습니다.')
+    expect(information).toBe('정보성 Lint 진단 72건은 전체 Lint에서 확인할 수 있습니다.')
+  })
+
+  it('keeps unconfirmed orphan candidates out of page warnings and summarizes them as information', async () => {
+    await openWikiWithPageA(pageALinks, pageABody, [
+      { kind: 'ORPHAN_UNCONFIRMED', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null },
+    ])
+
+    const information = container.querySelector('.md-detail .kn-notice--info')?.textContent?.replace(/\s+/g, ' ').trim()
+    expect(container.querySelector('.md-detail .kn-notice--warn')).toBeNull()
+    expect(information).toBe('정보성 Lint 진단 1건은 전체 Lint에서 확인할 수 있습니다.')
   })
 
   it('counts repeated warning kinds once instead of repeating their labels', async () => {

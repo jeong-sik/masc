@@ -157,8 +157,11 @@ let hand_back ~uid ~base_path ~database =
   check "a wrong receipt queues nothing" (Result.is_error (deliver failed "wrong") && queued ()=None);
   check "hand-back returns the original identity" (require (deliver failed receipt)=receipt);
   let operation = Option.get (queued ()) in
+  (* The queue stores canonical JSON, so compare canonical forms. *)
+  let canonical json = Keeper_chat_operation.canonical_json_string json |> require in
   check "the queue has the original message"
-    (operation.source=source && operation.input=Some operation_input);
+    (canonical operation.source = canonical source
+     && Option.map canonical operation.input = Some (canonical operation_input));
   check "a repeated hand-back after a lost acknowledgement" (require (deliver failed receipt)=receipt);
   let redelivered = Registry.submit_connector_operation ~base_path ~keeper_name:keeper
       ~operation_id ~source ~input:operation_input ~offer:None

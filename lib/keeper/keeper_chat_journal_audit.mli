@@ -22,7 +22,9 @@ type mismatch_kind =
           A settled outcome with a matching typed surface-post effect event
           instead requires its assistant post row
           on the exact original turn and surface, without terminal delivery
-          provenance; its body is independent of the suppressed model reply. *)
+          provenance; its body is independent of the suppressed model reply.
+          A turn that ends without an answer row may still have posted a
+          question to Slack; that post is not compared. *)
   | Tool_rows
       (** A [Tool_result_ready] [execution_id] has no joined tool row, or a
           joined tool row has no [Tool_result_ready]. *)

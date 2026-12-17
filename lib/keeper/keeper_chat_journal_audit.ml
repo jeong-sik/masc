@@ -156,6 +156,24 @@ let terminal_result_row rows =
      | [] -> None)
 ;;
 
+(* A message the Keeper sent while its turn ran: a surface post, or a question
+   shown in Slack. A turn's own answer is stored under its delivery key; these
+   rows carry no provenance. *)
+let is_sent_during_turn (row : Store.chat_message) =
+  Store.Role.equal row.role Store.Role.Assistant
+  && Option.is_none row.delivery_provenance
+;;
+
+(* The endings that store no answer row. A question posted to Slack leaves its
+   turn running, so a turn can end this way with that post as its only
+   assistant row, and the post is not the answer. Every other ending owes an
+   answer row or a settled effect, so there a lone post is a divergence. *)
+let ends_without_answer_row : Keeper_turn_outcome.t -> bool = function
+  | No_visible_reply | Input_restart -> true
+  | Visible_reply | Continuation_checkpoint | Terminal_effect_settled
+  | Awaiting_gate_approval -> false
+;;
+
 (* Rule 2: the journal's terminal event and the terminal row's durable
    lifecycle and row type must agree on how the turn ended. *)
 let terminal_outcome_mismatch ~terminal rows =
@@ -269,10 +287,14 @@ let assistant_text_mismatch ~entries ~reply_details rows =
           entries
       else []
     in
-    (match terminal_result_row rows, settled_effect_targets with
+    let answer_rows =
+      if ends_without_answer_row details.turn_outcome
+      then List.filter (fun row -> not (is_sent_during_turn row)) rows
+      else rows
+    in
+    (match terminal_result_row answer_rows, settled_effect_targets with
      | Some row, _ :: _ ->
-         not (Store.Role.equal row.role Store.Role.Assistant
-           && row.delivery_provenance = None
+         not (is_sent_during_turn row
            && Option.exists (Ids.Turn_ref.equal details.turn_ref) row.turn_ref
            && List.exists
                 (fun target -> surface_matches_delivery_target target row.surface)

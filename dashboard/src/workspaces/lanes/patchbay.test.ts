@@ -7003,7 +7003,7 @@ describe('patchbay-presets cartridge invariants', () => {
     expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
   })
 
-  it('validates all 13 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+  it('validates all 14 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
       ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
       ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
@@ -7018,6 +7018,7 @@ describe('patchbay-presets cartridge invariants', () => {
       ['11', 'preset-broadcast-station', 'pipeline', '방송국 운영'],
       ['12', 'preset-radio-studio', 'pipeline', '비공개 청음실'],
       ['13', 'preset-trpg-table', 'pipeline', 'TRPG 탁자'],
+      ['14', 'concept-page-workshop', 'pipeline', '개념 페이지 제작소'],
     ])
 
     const seenArchetypes = new Set<string>()
@@ -7947,6 +7948,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       ['preset-broadcast-station', 'pipeline', 'goal-campaign'],
       ['preset-radio-studio', 'pipeline', 'music-studio'],
       ['preset-trpg-table', 'pipeline', 'knowledge-archive'],
+      ['concept-page-workshop', 'pipeline', 'design-atelier'],
     ])
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
@@ -8294,7 +8296,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(13)
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(14)
     expect(container.querySelector('[data-testid="pb-preset-cat-starter"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-tools_addons"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-operations"]')).not.toBeNull()

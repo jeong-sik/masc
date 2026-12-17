@@ -163,8 +163,6 @@ val masc_http_base_url_result : unit -> (string, string) result
 
 (** {1 Host pressure integration} *)
 
-val host_fd_pressure_state_file_env_key : string
-val host_fd_pressure_state_file_path_opt : unit -> string option
 val host_fd_pressure_poller_disabled_env_key : string
 val host_fd_pressure_poller_disabled : unit -> bool
 

@@ -6,31 +6,12 @@
    - Missing files are normal absence. Parse failures are throttled warnings —
      during normal operation the file is *absent* most of the time. *)
 
-type state_file_source =
-  | Canonical_env
-  | Default
-
-type state_file_resolution =
-  { path : string
-  ; source : state_file_source
-  }
-
-let state_file_source_to_string = function
-  | Canonical_env -> Env_config_core.host_fd_pressure_state_file_env_key
-  | Default -> "default"
-
 let state_filename = "masc-host-pressure.state"
 
-let default_state_file_path ~base_path =
+let state_file_path ~base_path =
   Filename.concat
     (Common.masc_dir_from_base_path ~base_path)
     state_filename
-;;
-
-let resolve_state_file_path ~base_path () =
-  match Env_config_core.host_fd_pressure_state_file_path_opt () with
-  | Some path -> { path; source = Canonical_env }
-  | None -> { path = default_state_file_path ~base_path; source = Default }
 ;;
 
 let poll_interval_sec = Env_config_runtime_services.Host_pressure.fd_poll_interval_sec
@@ -169,13 +150,11 @@ let one_tick path =
 
 let start ~sw ~clock ~base_path =
   Eio.Fiber.fork ~sw (fun () ->
-    let resolution = resolve_state_file_path ~base_path () in
-    let path = resolution.path in
+    let path = state_file_path ~base_path in
     let interval = poll_interval_sec () in
     Log.Server.info
-      "host_fd_pressure_poller: started path=%s source=%s interval=%.1fs"
+      "host_fd_pressure_poller: started path=%s interval=%.1fs"
       path
-      (state_file_source_to_string resolution.source)
       interval;
     let rec loop () =
       Eio.Time.sleep clock interval;

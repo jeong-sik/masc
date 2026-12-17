@@ -386,7 +386,8 @@ Slack-specific setup (`features.agent_view`):
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
 3. **OAuth & Permissions** → Bot Token Scopes: `assistant:write`, `chat:write`,
    `app_mentions:read`, `im:history`, `im:read`, `channels:history`,
-   `channels:read`, `groups:history`, `groups:read`, `reactions:read`,
+   `channels:read`, `groups:history`, `groups:read`, `mpim:history`,
+   `mpim:read`, `reactions:read`,
    `reactions:write`, `emoji:read`, `users:read`, `files:read`, `files:write` → install →
    `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
    channels it was not invited to; add `im:write` only if the Keeper should open
@@ -409,10 +410,13 @@ Slack-specific setup (`features.agent_view`):
    authorizes downloading inbound Slack image attachments, and `files:write`
    authorizes uploading outbound media and files via Slack's external upload API.
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`,
-   `message.im`, `message.channels`, `message.groups`, `reaction_added`,
+   `message.im`, `message.channels`, `message.groups`, `message.mpim`,
+   `reaction_added`,
    `agent_session_stopped`, `app_home_opened`, `app_context_changed`,
    `agent_session_title_changed`. (`message.channels` and `message.groups` are
-   required for joined-thread replies and ambient channel messages.)
+   required for joined-thread replies and ambient channel messages.
+   `message.mpim` carries group DM messages, which follow the same policy as a
+   channel's.)
 5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is
    needed. Both feedback button clicks and interactive tool-approval Approve /
    Deny button clicks arrive as `interactive` (`block_actions`) envelopes.

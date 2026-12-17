@@ -525,6 +525,9 @@ describe('SlackConnectorSection', () => {
     expect(parsed.oauth_config.scopes.bot).toContain('files:read')
     expect(parsed.oauth_config.scopes.bot).toContain('files:write')
     expect(parsed.oauth_config.scopes.bot).toContain('emoji:read')
+    expect(parsed.oauth_config.scopes.bot).toContain('mpim:history')
+    expect(parsed.oauth_config.scopes.bot).toContain('mpim:read')
+    expect(parsed.settings.event_subscriptions.bot_events).toContain('message.mpim')
     expect(view.getByTestId('slack-setup-guide').textContent).toContain(
       `${parsed.oauth_config.scopes.bot.length}개 Bot Scope·${parsed.settings.event_subscriptions.bot_events.length}개 이벤트`,
     )

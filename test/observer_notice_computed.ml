@@ -1,0 +1,436 @@
+(** The steps that change state, done for real (RFC
+    a-notice-names-the-read-that-changed §5.2).
+
+    A step's [change] names an action. This module does it in a test workspace
+    and compares what the server made with what the script says:
+
+    - the raw events, the hook inputs and the direct commits, with the step's
+      inputs. The notices need no second look: the name test derives them from
+      those inputs.
+    - the computed reads whose answer is different afterwards, with the step's
+      [reads]. Each read is asked with the query text the Dashboard sends.
+
+    Every mismatch of every script is reported at once.
+
+    Of the observers the server installs at boot ([Server_runtime_bootstrap]),
+    only the event queue's is here. What the health snapshot and the Patchbay
+    runtime announce on their own is not seen. *)
+
+open Alcotest
+open Masc
+open Observer_notice_steps
+
+type workspace = {
+  sw : Eio.Switch.t;
+  clock : float Eio.Time.clock_ty Eio.Resource.t;
+  config : Workspace.config;
+  owners : (string * Keeper_owner.t) list;
+}
+
+let ok what to_string = function
+  | Ok value -> value
+  | Error error -> failf "%s: %s" what (to_string error)
+
+(* {2 What a change does} *)
+
+let plain_line () : Keeper_event_queue.stimulus =
+  { post_id = "plain-line"
+  ; urgency = Keeper_event_queue.Normal
+  ; arrived_at = Time_compat.now ()
+  ; payload = Bootstrap
+  }
+
+let enqueue_plain_line { config; _ } keeper =
+  Keeper_registry_event_queue.enqueue_durable_result ~base_path:config.base_path keeper
+    (plain_line ())
+  |> ok (keeper ^ "'s queue") Fun.id
+
+let cancel_plain_line { config; _ } keeper =
+  let base_path = config.base_path in
+  match
+    Keeper_registry_event_queue.pending_selections_result ~base_path keeper
+    |> ok (keeper ^ "'s queue") Fun.id
+  with
+  | [ line ] ->
+      let cancellation : Keeper_registry_event_queue.accepted_cancellation =
+        { source = line.source
+        ; source_incarnation = line.admitted_revision
+        ; operator_operation_id = "cancel-plain-line"
+        ; reason = "the operator cancels the line"
+        }
+      in
+      (match
+         Keeper_registry_event_queue.cancel_pending_accepted_result ~base_path keeper
+           ~applied_at:(Time_compat.now ()) ~cancellation
+         |> ok (keeper ^ "'s cancel") Fun.id
+       with
+       | Keeper_registry_event_queue.Transition_applied _ -> ()
+       | Transition_already_applied _ | Transition_committed_followup_failed _ ->
+           failf "%s's line was not cancelled" keeper)
+  | lines -> failf "%s holds %d lines, not one to cancel" keeper (List.length lines)
+
+let call_id keeper = "call-" ^ keeper
+let approval_id keeper = "approval-" ^ keeper
+
+(* The turn that asks blocks until the answer, so the wait runs beside the
+   steps. One that is never settled ends with the workspace. *)
+let open_approval_wait { sw; clock; config; _ } keeper =
+  let listed, set_listed = Eio.Promise.create () in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      ignore
+        (Keeper_tool_approval_registry.await ~base_path:config.base_path
+           (Keeper_tool_approval_registry.shared ())
+           ~clock ~on_registered:(Eio.Promise.resolve set_listed) ~keeper_name:keeper
+           ~tool_call_id:(call_id keeper) ~approval_id:(approval_id keeper)
+           ~tool_name:"Execute" ~args:"{}" ~question:"Run Execute?"
+           ~because:"the step asks" ~timeout_sec:600.
+          : Keeper_tool_approval_registry.outcome);
+      `Stop_daemon);
+  Eio.Promise.await listed
+
+let settle_approval_wait { config; _ } keeper =
+  if
+    not
+      (Keeper_tool_approval_registry.settle ~base_path:config.base_path
+         (Keeper_tool_approval_registry.shared ())
+         ~keeper_name:keeper ~tool_call_id:(call_id keeper)
+         ~approval_id:(approval_id keeper) Keeper_tool_approval_registry.Approve)
+  then failf "%s has no approval wait to settle" keeper
+
+let submit_gate_request { config; _ } keeper =
+  ignore
+    (Keeper_approval_queue.submit_pending ~keeper_name:keeper ~tool_name:"Execute"
+       ~input:(`Assoc []) ~call_summary:None ~base_path:config.base_path
+       ~origin:Keeper_approval_origin.unavailable ()
+     |> ok (keeper ^ "'s Gate request") Keeper_approval_queue_result.storage_error_to_string
+      : Keeper_approval_queue_result.pending_submission)
+
+let resolve_gate_request { config; _ } keeper =
+  let base_path = config.base_path in
+  match
+    Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
+    |> ok "the Gate queue" Keeper_approval_queue_result.storage_error_to_string
+  with
+  | [ request ] when String.equal request.keeper_name keeper ->
+      ignore
+        (Keeper_approval_queue.resolve_with_policy ~base_path ~id:request.id
+           ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+           ~source:Keeper_approval_queue_rules_types.Human_operator ()
+         |> ok (keeper ^ "'s Gate decision") Keeper_approval_queue.resolve_error_to_string
+          : Keeper_approval_queue_result.resolution_result)
+  | requests -> failf "the Gate holds %d requests, not one of %s" (List.length requests) keeper
+
+let change_phase { config; _ } keeper ~from ~into =
+  let event =
+    match into with
+    | "paused" -> Keeper_state_machine.Operator_pause
+    | "running" -> Keeper_state_machine.Operator_resume
+    | other -> failf "no operator command takes %s to %s" keeper other
+  in
+  let moved =
+    Keeper_registry.dispatch_event ~base_path:config.base_path keeper event
+    |> ok (keeper ^ "'s phase") Keeper_state_machine.transition_error_to_string
+  in
+  check (pair string string) (keeper ^ "'s phase moves as the step says") (from, into)
+    ( Keeper_state_machine.phase_to_string moved.prev_phase
+    , Keeper_state_machine.phase_to_string moved.new_phase )
+
+(* One scheduled turn that succeeds. The Owner holds the slot and the registry
+   opens and closes the turn. The last three calls are the heartbeat cycle's
+   own, repeated here ([record_pulse], then the cycle report): the cycle itself
+   would call a model. *)
+let run_turn { config; owners; _ } keeper =
+  let base_path = config.base_path in
+  let turn () =
+    let observation_token = Keeper_turn_observation_token.fresh () in
+    Keeper_registry.mark_turn_started ~observation_token ~base_path
+      ~wake:Keeper_registry_types.Proactive_tick ~turn_id:1 keeper;
+    Keeper_registry.mark_turn_finished ~observation_token ~base_path keeper;
+    Keeper_turn_pulse.record ~base_path ~keeper_name:keeper ~at:(Time_compat.now ())
+      ~cause:Keeper_turn_pulse.Scheduled Keeper_turn_pulse.Turn_ok;
+    Keeper_row_broadcast.changed ~keeper_name:keeper;
+    Keeper_turn_broadcast.succeeded ~keeper_name:keeper ~elapsed_ms:1200
+  in
+  match
+    Keeper_owner.run_autonomous_turn (List.assoc keeper owners) turn
+    |> ok (keeper ^ "'s turn") Keeper_owner.error_to_string
+  with
+  | `Ran () -> ()
+  | `Busy _ | `Interrupted -> failf "%s's turn did not run" keeper
+
+let change_of step = Json.member "change" step
+
+let perform workspace step =
+  let change = change_of step in
+  let keeper = field_text change "keeper" in
+  match field_text change "do" with
+  | "queue_enqueue_plain" -> enqueue_plain_line workspace keeper
+  | "queue_cancel_by_operator" -> cancel_plain_line workspace keeper
+  | "tool_approval_await" -> open_approval_wait workspace keeper
+  | "tool_approval_settle" -> settle_approval_wait workspace keeper
+  | "gate_submit" -> submit_gate_request workspace keeper
+  | "gate_resolve" -> resolve_gate_request workspace keeper
+  | "phase" ->
+      change_phase workspace keeper ~from:(field_text change "from")
+        ~into:(field_text change "to")
+  | "turn" -> run_turn workspace keeper
+  | other -> failf "%s: no change %s in this test" (step_id step) other
+
+(* {2 What came out} *)
+
+let commit_notice = function
+  | Dashboard_observation_commit.Workspace { payload; _ } -> notice_json payload
+  | Dashboard_observation_commit.Process topic ->
+      notice_json { Sse_event.Types.topic; scope = `Workspace }
+
+(* The inputs the server takes in while [act] runs. The queue's own event comes
+   from a daemon that waits for the write ([Server_keeper_event_queue_broadcast]),
+   so it gets one turn of the scheduler before the count ends. *)
+let inputs_during ~base_path act =
+  let raw = ref [] and inputs = ref [] and commits = ref [] in
+  let add seen item = seen := item :: !seen in
+  Eio.Switch.run (fun sw ->
+      Eio.Switch.on_release sw
+        (Sse.subscribe_publication_inputs (fun event -> add raw event.Sse.ext_payload));
+      Input.subscribe ~sw ~base_path (add inputs);
+      Eio.Switch.on_release sw (Dashboard_observation_commit.subscribe (add commits));
+      act ();
+      Eio.Fiber.yield ());
+  let parsed = List.filter_map (fun event -> Input.of_event (external_event event)) !raw in
+  { parsed
+  ; hooked = List.filter (fun input -> not (List.mem input parsed)) !inputs
+  ; commits = List.map commit_notice !commits
+  ; raw = !raw
+  }
+
+(* A read this test asks before and after a change. [clock_fields] move with the
+   clock alone (RFC §2.2). *)
+type read = {
+  name : string;
+  operation : string;
+  variables : Yojson.Safe.t;
+  clock_fields : string list;
+}
+
+let computed_reads =
+  [ { name = "tool_approvals"
+    ; operation = "KeeperToolApprovalsQuery"
+    ; variables = `Assoc []
+    ; clock_fields = []
+    }
+  ; { name = "gate_queue"
+    ; operation = "DashboardGateQueueQuery"
+    ; variables = `Assoc []
+    ; clock_fields = [ "waitingSec" ]
+    }
+  ; { name = "pulse_keepers"
+    ; operation = "PulseDataKeepersQuery"
+    ; variables = `Assoc [ "fresh", `Bool true ]
+    ; clock_fields = [ "runtimePathRest"; "candleBalanceMilli" ]
+    }
+  ]
+
+(* Relay writes an operation's document on one line, as a member of the artifact's
+   object: ["text": "query Name {\n  field\n}\n"]. *)
+let query_text operation =
+  let file = Filename.concat "../dashboard/src/__generated__" (operation ^ ".graphql.ts") in
+  let lines = In_channel.with_open_bin file In_channel.input_lines |> List.map String.trim in
+  match List.filter (String.starts_with ~prefix:"\"text\": ") lines with
+  | [ line ] ->
+      let member =
+        if String.ends_with ~suffix:"," line then String.sub line 0 (String.length line - 1)
+        else line
+      in
+      Yojson.Safe.from_string ("{" ^ member ^ "}") |> Json.member "text" |> Json.to_string
+  | lines -> failf "%s has %d \"text\" lines" file (List.length lines)
+
+let rec without fields = function
+  | `Assoc members ->
+      `Assoc
+        (List.filter_map
+           (fun (name, value) ->
+             if List.mem name fields then None else Some (name, without fields value))
+           members)
+  | `List items -> `List (List.map (without fields) items)
+  | json -> json
+
+let answer config read =
+  let response =
+    Graphql_api.handle_query ~config
+      ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper:(fun _ -> true)
+      ~allow_mutations:false ~variables_json:read.variables
+      ~query:(query_text read.operation) ()
+  in
+  let body = Yojson.Safe.from_string response.body in
+  match response.status, Json.member "errors" body with
+  | `OK, `Null -> without read.clock_fields (Json.member "data" body)
+  | _ -> failf "%s: %s" read.operation response.body
+
+(* {2 Against the script} *)
+
+(* What only the server made, and what only the script says. *)
+let differences ~step ~what ~text ~same ~scripted ~seen =
+  let unscripted =
+    List.filter (fun item -> not (List.exists (fun said -> same said item) scripted)) seen
+  in
+  let unseen = List.filter (fun said -> not (List.exists (same said) seen)) scripted in
+  List.map (fun item -> Printf.sprintf "%s: the script leaves out the %s %s" step what (text item))
+    unscripted
+  @ List.map
+      (fun said -> Printf.sprintf "%s: the change does not make the %s %s" step what (text said))
+      unseen
+
+(* A script writes the fields its readers look at, and a time of its own. *)
+let rec is_written_as said made =
+  match said, made with
+  | `Assoc fields, `Assoc _ ->
+      List.for_all
+        (fun (name, value) ->
+          String.equal name "ts_unix" || is_written_as value (Json.member name made))
+        fields
+  | _ -> Yojson.Safe.equal said made
+
+let hook_notices input =
+  Server_dashboard_observation_broadcast.observations input
+  |> List.map notice_json |> String.concat " "
+
+let marked_computed step =
+  Json.member "reads" step |> Json.to_assoc
+  |> List.filter_map (fun (name, basis) -> if basis = `String "computed" then Some name else None)
+
+(* Without a change nothing computes a read, so the step may only declare it. *)
+let never_computed step =
+  List.map
+    (fun name ->
+      Printf.sprintf "%s: %s is marked computed, but the step has no change" (step_id step) name)
+    (marked_computed step)
+
+let mismatches workspace step =
+  let answers () =
+    List.map (fun read -> read.name, answer workspace.config read) computed_reads
+  in
+  let before = answers () in
+  let made =
+    inputs_during ~base_path:workspace.config.base_path (fun () -> perform workspace step)
+  in
+  let changed =
+    List.filter
+      (fun (name, answer) -> not (Yojson.Safe.equal answer (List.assoc name before)))
+      (answers ())
+    |> List.map fst
+  in
+  let said = inputs_of step in
+  let step_name = step_id step in
+  differences ~step:step_name ~what:"raw event" ~text:Yojson.Safe.to_string ~same:is_written_as
+    ~scripted:said.raw ~seen:made.raw
+  @ differences ~step:step_name ~what:"hook input that makes" ~text:hook_notices ~same:( = )
+      ~scripted:said.hooked ~seen:made.hooked
+  @ differences ~step:step_name ~what:"direct commit" ~text:Fun.id ~same:String.equal
+      ~scripted:said.commits ~seen:made.commits
+  @ differences ~step:step_name ~what:"changed answer of" ~text:Fun.id ~same:String.equal
+      ~scripted:(marked_computed step) ~seen:changed
+
+(* {2 The workspace} *)
+
+(* A Keeper row resolves its runtime, which fails when no catalog is loaded. *)
+let runtime_toml =
+  {|
+[runtime]
+default = "test_provider.test_model"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[models.test_model]
+api-name = "test-model"
+max-context = 8192
+tools-support = true
+streaming = true
+
+[test_provider.test_model]
+is-default = true
+max-concurrent = 1
+|}
+
+(* A manual Keeper starts no turn by itself, so its row moves only with the
+   steps. *)
+let keeper_toml =
+  {|
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "docker"
+sandbox_image = "base"
+instructions = "Test keeper."
+|}
+
+let write_file path text =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun out -> output_string out text)
+
+(* A declared and running Keeper with its own Owner. *)
+let start_keeper ~sw ~(config : Workspace.config) name =
+  let base_path = config.base_path in
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name) keeper_toml;
+  let meta =
+    Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ])
+    |> ok (name ^ "'s meta") Fun.id
+  in
+  Keeper_meta_store.replace_snapshot config meta |> ok (name ^ "'s snapshot") Fun.id;
+  ignore
+    (Keeper_registry.For_testing.register ~base_path name meta
+      : Keeper_registry.registry_entry);
+  let owner =
+    Keeper_owner.start ~sw ~base_path
+      ~store:{ Keeper_owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      ~operation_store_path:(Filename.concat base_path (name ^ "-operations.sqlite3"))
+      ~session_root:(Filename.concat base_path "traces") ~now:Time_compat.now
+      ~operation_runner:None ~keeper_name:name ~initial_meta:(Some meta)
+    |> ok (name ^ "'s Owner") Keeper_owner.error_to_string
+  in
+  name, owner
+
+let with_workspace ~keepers f =
+  let base_path = Unix.realpath (Masc_test_deps.setup_test_workspace ()) in
+  Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let runtime_path = Filename.concat base_path "runtime.toml" in
+  write_file runtime_path runtime_toml;
+  Runtime.init_default ~config_path:runtime_path |> ok "the runtime catalog" Fun.id;
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None : string);
+  ignore
+    (Keeper_approval_queue.install_persistence ~base_path
+     |> ok "the Gate store" Keeper_approval_queue_result.install_error_to_string
+      : Keeper_approval_queue_result.install_report);
+  Eio.Switch.run @@ fun sw ->
+  Server_keeper_event_queue_broadcast.install ~sw;
+  Eio.Switch.on_release sw (fun () ->
+      Keeper_event_queue_persistence.install_state_change_observer
+        (fun ~base_path:_ ~keeper_name:_ -> ());
+      Keeper_reaction_ledger.install_state_change_observer
+        (fun ~base_path:_ ~keeper_name:_ _ -> ()));
+  let owners = List.map (start_keeper ~sw ~config) keepers in
+  f { sw; clock = Eio.Stdenv.clock env; config; owners }
+
+let play (script, steps) =
+  let changes, others =
+    List.filter (fun step -> not (is_disruption step)) steps
+    |> List.partition (fun step -> change_of step <> `Null)
+  in
+  let keepers =
+    List.map (fun step -> field_text (change_of step) "keeper") changes
+    |> List.sort_uniq String.compare
+  in
+  List.concat_map never_computed others
+  @ with_workspace ~keepers (fun workspace -> List.concat_map (mismatches workspace) changes)
+  |> List.map (fun mismatch -> script ^ " " ^ mismatch)
+
+let test_every_change_makes_what_its_step_says () =
+  check (list string) "mismatches" [] (List.concat_map play (scripts ()))

@@ -22,7 +22,8 @@ export const READ_OPERATION: Readonly<Record<ReadName, string>> = {
 }
 
 /**
- * `computed`: a server test can run the step and compare the read's answers before and after (RFC §5.2).
+ * `computed`: the server test makes the step's change and compares the read's answers before and after
+ * (RFC §5.2).
  * `declared`: review keeps it.
  */
 export type ReadBasis = 'computed' | 'declared'

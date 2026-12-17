@@ -4,17 +4,18 @@
 #   group:op-ed-editors     편집. 제안을 읽고 Goal 과 초고 Task 를 만듭니다. 승인된 초고를 사람 확인으로 올리고,
 #                           멈춘 검사와 줄지 않는 반려를 사람에게 묻습니다.
 #   group:op-ed-writers     필자. 초고를 쓰고 facts 검사를 통과한 뒤 제출합니다. 편집 판정은 판정 권한이 합니다.
-#   group:op-ed-publishers  게재. 사람이 Goal 을 확인하면 Substack 에 냅니다. Substack 연결이 자격입니다.
+#   group:op-ed-publishers  게재. 사람이 Goal 을 확인하면 GitHub 의 블로그 저장소에 올립니다. GitHub 연결이 자격입니다.
 #
 # 개념 설명 페이지 제작소와 같은 낱말(게시판 입구, 책상, 검사, 판정, Goal, 자격)만 씁니다.
 # 반려는 케이블 없이 masc 가 제출한 Keeper 에게 돌려보냅니다.
 # 검사 정의는 상자(runner)와 하네스(harness_sha256) 없이 실립니다. 운영자가 그룹 파일이나 saveKeeperGroup 으로 채웁니다.
 # domain:goals 는 워크스페이스의 모든 Goal 완료에 울립니다. 게재 책상의 지시문이 이 편집국의 Goal 인지 가립니다.
 # 책상 사이 파일은 keeper_artifact_transfer 의 export 가 준 sha256 으로 넘깁니다. Keeper 의 작업 폴더는 서로 보이지 않습니다.
+# 게재 책상은 사람이 확인한 Goal 증거의 초고 Task 완료 메모에서 sha256 을 읽습니다. 제안 글 댓글은 누구나 덧붙일 수 있습니다.
 
 [patch]
 name = "기고문 편집국"
-description = "게시판에 올라온 기고 제안을 편집 책상이 받아 Goal과 초고 Task를 만듭니다. 필자 책상은 사실 확인 검사를 통과한 뒤 초고를 제출하고, 편집 판정이 승인하면 편집 책상이 사람 확인을 요청합니다. 멈춘 검사와 줄지 않는 반려도 편집 책상이 사람에게 묻습니다. 사람이 Goal을 확인하면 게재 책상이 Substack에 냅니다."
+description = "게시판에 올라온 기고 제안을 편집 책상이 받아 Goal과 초고 Task를 만듭니다. 필자 책상은 사실 확인 검사를 통과한 뒤 초고를 제출하고, 편집 판정이 승인하면 편집 책상이 사람 확인을 요청합니다. 멈춘 검사와 줄지 않는 반려도 편집 책상이 사람에게 묻습니다. 사람이 Goal을 확인하면 게재 책상이 GitHub의 블로그 저장소에 올립니다."
 enabled = false
 operator_authority = false
 archetype = "pipeline"

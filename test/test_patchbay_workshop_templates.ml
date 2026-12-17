@@ -337,7 +337,10 @@ let test_op_ed_walk () =
       ( "a fact check that prints no verdict",
         facts ~run_id:"run-4" (Not_judged "the last line is not JSON"),
         editor "facts-invalid-to-editors" );
-      ("the draft passes", facts ~run_id:"run-5" (Judged Passed), []);
+      ( "a fact check that runs past its limit",
+        facts ~run_id:"run-5" (Timed_out { limit_sec = 300 }),
+        editor "facts-invalid-to-editors" );
+      ("the draft passes", facts ~run_id:"run-6" (Judged Passed), []);
       ( "the editorial review rejects it with flaws",
         judged ~flaw_progress:S.Flaw_progress.First ~producer:"writer" ~task_id:"draft-1"
           ~verification_id:"vrf-1" S.Verdict_rejected,
@@ -356,17 +359,31 @@ let test_op_ed_walk () =
         [ ("publisher", "confirmed-to-publishers") ] );
     ]
 
-(* The editors hand work out and take it back: their own approved Task, a
-   Task the publishers make, and another Board wake no desk. *)
+(* A cable hears one jack of one source. The pitch Board rings for posts, so
+   the comments the editors and the publishers leave there wake no desk, and
+   the writers' check cables hear only the writers' own checks. The editors'
+   and the publishers' outputs carry no cable at all. *)
 let test_op_ed_ignores_what_is_not_its_own () =
   let doc = template op_ed in
   let goal = "op-ed-four-day-week" in
-  let created = created ~goal and judged = judged ~goal in
+  let created = created ~goal and judged = judged ~goal and checked = checked ~goal in
   let none label event =
     Alcotest.(check (list (pair string string)))
       label [] (wakes doc ~rosters:op_ed_rosters event)
   in
   none "a post on the concept page Board" (posted ~board:"concept-requests" ~post_id:"p-2");
+  none "a comment on the pitch Board"
+    (P.Board_moved
+       {
+         event_id = "comment-1";
+         board = Some (slug "op-ed-pitches");
+         post_id = "p-1";
+         move = P.Comment_published { comment_id = "c-1" };
+         actor = Some "editor";
+       });
+  none "another group's fact check that stops"
+    (checked ~group:"other-desk" ~check:"facts" ~keeper:"writer" ~task_id:"draft-1"
+       ~run_id:"run-o1" (Judged (Stopped (By_check "a quote has no source"))));
   none "a Task the publishers create" (created ~actor:"publisher" "release-1");
   none "an approval of the editors' own Task"
     (judged ~producer:"editor" ~task_id:"desk-1" ~verification_id:"vrf-e1"
@@ -377,7 +394,7 @@ let test_op_ed_desks_carry_their_seat_and_checks () =
     "desks"
     [
       ("op-ed-editors", [], []);
-      ("op-ed-publishers", [ "substack" ], []);
+      ("op-ed-publishers", [ "github" ], []);
       ("op-ed-writers", [], [ ("facts", true, [ "citations"; "quotes"; "numbers" ]) ]);
     ]
     (desks op_ed)

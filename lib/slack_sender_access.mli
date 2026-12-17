@@ -99,6 +99,17 @@ type place =
       ; channel_id : string
       }
 
+(** The Slack account a link or a grant of a person holds: [None] for a
+    workspace that is [None] and for ids outside Slack's alphabet. *)
+val account :
+  sender_team_id:string option ->
+  sender_user_id:string ->
+  (Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) option
+
+(** The channel a grant of a channel names: [None] for a direct message, a
+    workspace that is [None] and ids outside Slack's alphabet. *)
+val granted_channel : place -> Authz_slack_guest.channel option
+
 (** [decide environment ~keeper ~sender_team_id ~sender_user_id ~place]
     judges the sender of one Slack event for the Keeper of engine name
     [keeper]. [sender_team_id] is the sender's own workspace as the event

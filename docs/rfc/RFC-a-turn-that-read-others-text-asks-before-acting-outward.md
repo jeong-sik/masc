@@ -172,12 +172,14 @@ type standing =
 - 신원이 주인공과 같으면 처지가 없다.
   - `Masc_person p` 와 `Person p` 는 같다. `Slack_account` 는 살아 있고 쓸 수 있는 연결이 가리키는 사람이 `p` 면 같다.
   - `Operator_console` 과 `Operator` 는 같다.
+  - 주인공이 `Person` 이면 `Operator_console` 은 `Linked_person` 이다. 콘솔은 계정 없이 도는 설치에서만 쓰여서, 한 설치 안에서는 이 짝이 생기지 않는다. 계정을 켠 뒤에 옛 줄의 콘솔 글을 읽으면 생긴다. 그 글은 확인된 운영자가 썼지만, 지금 주인공과 같은 사람이라는 사실은 없다.
   - `Nobody` 와 같은 신원은 없다. 모든 신원이 처지를 가진다.
 - Slack 계정
   - 살아 있는 연결이 계정을 가리킨다(`Authz_slack_link.owner`, `lib/auth/authz_slack_link.mli:85`). 그 사람이 쓸 수 있으면 `Linked_person`, 연결 해제나 철회가 걸렸거나 꺼져 있으면 `Stranger`.
   - 연결이 없고 손님 허락이 받아들이면 `Guest`(`Authz_slack_guest.admits`, `lib/auth/authz_slack_guest.mli:88`).
   - 그 밖은 `Stranger`. `team = None` 이면 연결과 허락을 찾을 수 없으니 `Unknown`.
   - zone 을 읽지 못했거나, 접근 환경이 없거나, 설치가 계정 없이 돌면 `Unknown`.
+- 판정은 `Outside_text_writer` 가 한다. 결과의 `writer` 칸 값은 `principal` 이나 처지의 snake case 이름이다.
 - 처지는 「누가 썼나」다. 「이 Keeper 에게 시킬 수 있나」가 아니다. 그래서 `Slack_sender_access.decide` 의 결과를 쓰지 않는다. `decide` 는 다른 사람의 개인 Keeper 앞에서 연결된 동료를 `Guest_refused` 로 낸다.
 - Discord 계정: masc 에 Discord 연결이 없다. 늘 `Stranger`.
 - 그 밖: `Masc_person` 은 `Linked_person`, `Operator_console` 은 `Linked_person`, `Bot` 은 `Bot`, `Web_domain` 은 `Web`, `Addon_output` 은 `Addon_outside`, `Workspace` 는 `Workspace_file`, `Unknown` 은 `Unknown`.

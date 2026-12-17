@@ -645,9 +645,9 @@ let test_producer_evidence_uses_the_keeper_declaration () =
   let check_read label expected =
     let open Yojson.Safe.Util in
     let snapshot =
-      Workspace_verification_store.snapshot_submitted_evidence_json
+      Workspace_verification_store.snapshot_submitted_evidence
         ~base_path:config.base_path ~worker:producer [ "artifact:evidence.txt" ]
-      |> to_list
+      |> List.map Workspace_verification_store.submitted_evidence_item_to_yojson
     in
     (match snapshot with
      | [ item ] ->

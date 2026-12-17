@@ -133,6 +133,7 @@ let image_media_type_of_binary_format = function
   | Bmp_gif -> Some "image/gif"
   | Bmp_webp -> Some "image/webp"
   | Bmp_pdf | Bmp_wav | Bmp_mp3 | Bmp_ogg | Bmp_flac | Bmp_mp4 | Bmp_zip
+  | Bmp_avif | Bmp_ico | Bmp_woff | Bmp_woff2 | Bmp_ttf | Bmp_otf | Bmp_webm
   | Bmp_raw _ ->
       None
 
@@ -210,11 +211,15 @@ type reference_form =
   | Artifact_reference of string
   | Note_reference of string
   | Collaboration_reference of collaboration_kind * string
+  | Check_reference of string
   | Unresolvable_reference
 
 let classify_evidence_reference reference =
   match collaboration_reference reference with
   | Some (kind, id) -> Collaboration_reference (kind, id)
+  | None ->
+  match check_reference reference with
+  | Some run_id -> Check_reference run_id
   | None -> match strip_prefix ~prefix:artifact_reference_prefix reference with
   | Some relative_path -> Artifact_reference relative_path
   | None ->
@@ -232,6 +237,8 @@ let note_reference_form = note_reference_prefix ^ "<text>"
 let resolvable_reference_forms =
   [ artifact_reference_form; note_reference_form ]
   @ List.map collaboration_reference_form all_collaboration_kinds
+
+let submission_reference_forms = resolvable_reference_forms @ [ check_reference_form ]
 
 let valid_producer_relative_path path =
   Filename.is_relative path
@@ -371,7 +378,7 @@ let filed_body_path relative =
          && String.ends_with ~suffix:".bin" file -> true
   | _ -> false
 
-let read_binary_body_base64_at_limit ~max_bytes ~base_path (item : submitted_evidence_item) =
+let read_binary_body_at_limit ~max_bytes ~base_path (item : submitted_evidence_item) =
   match item with
   | Evidence_artifact_binary { body = Some relative; bytes = expected_bytes; sha256 = expected_sha256; _ } ->
     if not (filed_body_path relative)
@@ -393,9 +400,10 @@ let read_binary_body_base64_at_limit ~max_bytes ~base_path (item : submitted_evi
        if actual_bytes <> expected_bytes || not (String.equal actual_sha256 expected_sha256)
        then Error (Body_identity_mismatch
          { expected_bytes; actual_bytes; expected_sha256; actual_sha256 })
-       else Ok (Base64.encode_string body.content))
+       else Ok body.content)
   | Evidence_artifact_binary { body = None; _ } -> Error Body_not_filed
   | Evidence_collaboration _ -> Error Not_binary
+  | Evidence_check _ -> Error Not_binary
   | Evidence_note _ -> Error Not_binary
   | Evidence_artifact _ -> Error Not_binary
   | Evidence_artifact_body _ -> Error Not_binary
@@ -403,21 +411,82 @@ let read_binary_body_base64_at_limit ~max_bytes ~base_path (item : submitted_evi
   | Evidence_artifact_unreadable _ -> Error Not_binary
 
 let read_binary_body_base64 ~base_path item =
-  read_binary_body_base64_at_limit ~max_bytes:verification_evidence_max_bytes ~base_path item
+  read_binary_body_at_limit ~max_bytes:verification_evidence_max_bytes ~base_path item
+  |> Result.map Base64.encode_string
 
-let read_binary_body_for_operator_base64 ~base_path item =
+(* The whole filed body, bounded by the size its item records. *)
+let read_whole_binary_body ~base_path item =
   match item with
   | Evidence_artifact_binary { bytes; _ } when bytes >= 0 ->
-    (match read_binary_body_base64_at_limit ~max_bytes:bytes ~base_path item with
+    (match read_binary_body_at_limit ~max_bytes:bytes ~base_path item with
      | Error (Over_delivery_ceiling _) ->
        Error (Body_unreadable "filed body exceeds its recorded size")
      | Error ((Not_binary | Body_not_filed | Body_unreadable _
               | Body_identity_mismatch _) as error) -> Error error
      | Ok body -> Ok body)
   | Evidence_artifact_binary _ -> Error (Body_unreadable "negative recorded file size")
-  | Evidence_collaboration _ | Evidence_note _ | Evidence_artifact _
+  | Evidence_collaboration _ | Evidence_check _ | Evidence_note _ | Evidence_artifact _
   | Evidence_artifact_body _
   | Evidence_invalid_reference | Evidence_artifact_unreadable _ -> Error Not_binary
+
+let read_binary_body_for_operator_base64 ~base_path item =
+  read_whole_binary_body ~base_path item |> Result.map Base64.encode_string
+
+(* A copy taken at submission, read back from where the capture put it: the
+   record, the blob store or the evidence directory. *)
+type captured_copy =
+  { bytes : int
+  ; read : unit -> (string, string) result
+  }
+
+type captured_file =
+  { reference : string
+  ; path : string
+  ; copy : (captured_copy, string) result
+  }
+
+let stored_text ~base_path blob =
+  match
+    Tool_blob_store.fetch (Tool_blob_store.create ~base_path)
+      ~sha256:blob.Tool_output.sha256
+  with
+  | Ok (Some body) when String.length body = blob.Tool_output.bytes -> Ok body
+  | Ok (Some _) -> Error "the stored text is not the size the submission recorded"
+  | Ok None -> Error "the stored text is no longer in the blob store"
+  | Error error -> Error (Tool_blob_store.fetch_error_to_string error)
+
+let filed_body ~base_path item =
+  match read_whole_binary_body ~base_path item with
+  | Ok body -> Ok body
+  | Error Not_binary -> Error "the item is not a binary file"
+  | Error Body_not_filed -> Error "no copy of the file was filed"
+  | Error (Body_unreadable detail) -> Error ("the filed copy does not read: " ^ detail)
+  | Error (Body_identity_mismatch _) ->
+    Error "the filed copy is not the size or SHA-256 the submission recorded"
+  | Error (Over_delivery_ceiling _) -> Error "the filed copy exceeds its recorded size"
+
+let captured_files ~base_path items =
+  List.filter_map
+    (fun (item : submitted_evidence_item) ->
+      let file reference copy =
+        match classify_evidence_reference reference with
+        | Artifact_reference path -> Some { reference; path; copy }
+        | Note_reference _ | Collaboration_reference _ | Check_reference _
+        | Unresolvable_reference -> None
+      in
+      match item with
+      | Evidence_artifact { reference; content; bytes } ->
+        file reference (Ok { bytes; read = (fun () -> Ok content) })
+      | Evidence_artifact_body { reference; blob } ->
+        file reference
+          (Ok { bytes = blob.Tool_output.bytes; read = (fun () -> stored_text ~base_path blob) })
+      | Evidence_artifact_binary { reference; bytes; _ } ->
+        file reference (Ok { bytes; read = (fun () -> filed_body ~base_path item) })
+      | Evidence_artifact_unreadable { reference; reason } ->
+        file reference (Error (evidence_read_failure_code reason))
+      | Evidence_collaboration _ | Evidence_check _ | Evidence_note _
+      | Evidence_invalid_reference -> None)
+    items
 
 (* Where a text artifact goes. Up to the inline cap it is written into the
    record. Above it the whole text goes to the content-addressed blob store
@@ -508,24 +577,20 @@ let snapshot_submitted_evidence_item ?artifact_read ?request_id ?index ~base_pat
       ~reference
       relative_path
   | Note_reference note -> Evidence_note note
-  | Collaboration_reference _ | Unresolvable_reference -> Evidence_invalid_reference
+  | Collaboration_reference _ | Check_reference _ | Unresolvable_reference ->
+    Evidence_invalid_reference
 
-let snapshot_submitted_evidence_json ?artifact_read ?request_id ?(collaboration = [])
-    ~base_path ~worker references =
-  `List
-    (List.mapi
-       (fun index reference ->
-         snapshot_submitted_evidence_item
-           ?artifact_read
-           ?request_id
-           ~index
-           ~base_path
-           ~worker
-           reference
-         |> submitted_evidence_item_to_yojson)
-       references
-     @ List.map submitted_evidence_item_to_yojson collaboration)
-
+let snapshot_submitted_evidence ?artifact_read ?request_id ~base_path ~worker references =
+  List.mapi
+    (fun index reference ->
+      snapshot_submitted_evidence_item
+        ?artifact_read
+        ?request_id
+        ~index
+        ~base_path
+        ~worker
+        reference)
+    references
 
 let submission_receipt ~base_path ~request_id ~task_id ~worker =
   let open Result.Syntax in
@@ -538,6 +603,10 @@ let submission_receipt ~base_path ~request_id ~task_id ~worker =
     let diagnostics = List.filter_map (function
       | (Evidence_artifact_unreadable _ | Evidence_invalid_reference) as item ->
         Some (submitted_evidence_item_to_yojson item)
+      | Evidence_check
+          { files = Partly_checked _ | Differs_from_checked | Not_compared _; _ } as item ->
+        Some (submitted_evidence_item_metadata_to_yojson item)
+      | Evidence_check { files = Same_as_checked; _ }
       | Evidence_artifact _
       | Evidence_artifact_body _
       | Evidence_artifact_binary _ | Evidence_note _ | Evidence_collaboration _ -> None)

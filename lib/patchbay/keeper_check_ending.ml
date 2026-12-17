@@ -82,7 +82,8 @@ let failed_steps_of_yojson = function
          | [] -> Error "no failed step is named"
          | step :: rest -> Ok (Failure_progress_laws.Items (step, rest)))
       | `String step :: _ when List.mem step seen ->
-        Error (Printf.sprintf "step %S is named twice" step)
+        (* Not [%S]: it would write every byte of Korean text as [\ddd]. *)
+        Error (Printf.sprintf "step %s is named twice" (Yojson.Safe.to_string (`String step)))
       | `String step :: rest -> collect (step :: seen) rest
       | _ :: _ -> Error "a failed step is not a string"
     in

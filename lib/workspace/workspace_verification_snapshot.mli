@@ -44,6 +44,13 @@ type binary_format =
   | Bmp_flac
   | Bmp_mp4
   | Bmp_zip
+  | Bmp_avif
+  | Bmp_ico
+  | Bmp_woff
+  | Bmp_woff2
+  | Bmp_ttf
+  | Bmp_otf
+  | Bmp_webm
   | Bmp_raw of string
       (** A persisted format word this build does not adopt as binary.
           Carried losslessly so an unknown word never becomes a known
@@ -57,8 +64,35 @@ val binary_format_of_string : string -> binary_format option
 val binary_format_of_word : string -> binary_format
 (** Total persisted-word decode: a known word, or [Bmp_raw] otherwise. *)
 
+(** Submitted files a check run did not see, named as submitted,
+    [artifact:<path>]. There is at least one. *)
+type unchecked = Unchecked of string * string list
+
+val unchecked_files : unchecked -> string list
+
+(** Whether the files a check run saw are submitted as it saw them. masc packs
+    the captured copies of those files as the check packed them and compares the
+    two content addresses. *)
+type checked_files =
+  | Same_as_checked  (** They are, and no other file is submitted. *)
+  | Partly_checked of { unchecked : unchecked }
+      (** They are, and the submission has other files, which the run did not
+          see. *)
+  | Differs_from_checked
+      (** One of them was left out, or changed after the check read it. *)
+  | Not_compared of { reference : string; reason : string }
+      (** Each of them is named, but the submission holds no bytes for
+          [reference], so the address is unknown. *)
+
 type submitted_evidence_item =
   | Evidence_collaboration of { reference : string; content : string; sha256 : string }
+  | Evidence_check of
+      { reference : string
+      ; run : (string * Yojson.Safe.t) list
+      (** The members of one JSON object: the check run's record as it stood
+          at submission. *)
+      ; files : checked_files
+      }
   | Evidence_note of string
   | Evidence_artifact of
       { reference : string
@@ -137,6 +171,12 @@ val evidence_access_failure_to_string :
   request_id:string -> evidence_access_failure -> string
 
 val collaboration_reference : string -> (collaboration_kind * string) option
+
+val check_reference : string -> string option
+(** The run id of a [check:<run-id>] reference. *)
+
+val check_reference_of_run_id : string -> string
+val check_reference_form : string
 
 val all_collaboration_kinds : collaboration_kind list
 

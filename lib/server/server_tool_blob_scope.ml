@@ -351,6 +351,7 @@ let scope =
              | Workspace_verification_store.Evidence_artifact_body { blob; _ } ->
                Some blob
              | Evidence_collaboration _
+             | Evidence_check _
              | Evidence_note _
              | Evidence_artifact _
              | Evidence_invalid_reference

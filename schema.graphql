@@ -8387,6 +8387,14 @@ type VerificationEvidenceBinary {
   body: String
 }
 
+type VerificationEvidenceCheck {
+  reference: String!
+  run: String!
+  submittedFiles: VerificationSubmittedFilesState!
+  uncheckedFiles: [String!]!
+  uncomparedFile: VerificationUncomparedFile
+}
+
 type VerificationEvidenceCollaboration {
   reference: String!
   content: String!
@@ -8397,7 +8405,7 @@ type VerificationEvidenceInvalidReference {
   invalidReference: Boolean!
 }
 
-union VerificationEvidenceItem = VerificationEvidenceArtifact | VerificationEvidenceBinary | VerificationEvidenceCollaboration | VerificationEvidenceInvalidReference | VerificationEvidenceNote | VerificationEvidenceStoredBody | VerificationEvidenceUnreadable
+union VerificationEvidenceItem = VerificationEvidenceArtifact | VerificationEvidenceBinary | VerificationEvidenceCheck | VerificationEvidenceCollaboration | VerificationEvidenceInvalidReference | VerificationEvidenceNote | VerificationEvidenceStoredBody | VerificationEvidenceUnreadable
 
 type VerificationEvidenceNote {
   content: String!
@@ -8627,6 +8635,13 @@ type VerificationRunsUnavailable {
   detail: String!
 }
 
+enum VerificationSubmittedFilesState {
+  SAME_AS_CHECKED
+  PARTLY_CHECKED
+  DIFFERS_FROM_CHECKED
+  NOT_COMPARED
+}
+
 type VerificationSummary {
   generatedAt: String!
   total: Int!
@@ -8654,6 +8669,11 @@ type VerificationToolObservation {
   outputTruncated: Boolean!
   durationMs: Float!
   finishedAt: Float!
+}
+
+type VerificationUncomparedFile {
+  reference: String!
+  reason: String!
 }
 
 type VerificationUnreadableRequest {

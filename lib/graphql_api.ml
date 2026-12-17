@@ -2464,6 +2464,7 @@ let classify_evidence_reference reference =
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Task_source, task_id) ->
       Ok (Evidence_task (target task_id))
+  | Workspace_verification_store.Check_reference _
   | Workspace_verification_store.Unresolvable_reference -> unresolvable ()
 
 let evidence_reference_typ : (ctx, [ `EvidenceReference ]) Schema.abstract_typ =
@@ -5185,6 +5186,91 @@ let verification_evidence_binary_typ =
           ~resolve:(fun _ (_reference, _bytes, _sha256, _format, body) -> body)
       ]
 
+(* How a submission's files stand against the ones a check run saw. The enum
+   carries no payload, so the files a state is about are fields beside it. *)
+type verification_submitted_files_state =
+  | Vsf_same_as_checked
+  | Vsf_partly_checked
+  | Vsf_differs_from_checked
+  | Vsf_not_compared
+[@@deriving enumerate]
+
+let verification_submitted_files_state_name = function
+  | Vsf_same_as_checked -> "SAME_AS_CHECKED"
+  | Vsf_partly_checked -> "PARTLY_CHECKED"
+  | Vsf_differs_from_checked -> "DIFFERS_FROM_CHECKED"
+  | Vsf_not_compared -> "NOT_COMPARED"
+
+let verification_submitted_files_state_of :
+    Workspace_verification_store.checked_files ->
+    verification_submitted_files_state = function
+  | Workspace_verification_store.Same_as_checked -> Vsf_same_as_checked
+  | Partly_checked _ -> Vsf_partly_checked
+  | Differs_from_checked -> Vsf_differs_from_checked
+  | Not_compared _ -> Vsf_not_compared
+
+let verification_submitted_files_state_typ =
+  Schema.enum "VerificationSubmittedFilesState"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_submitted_files_state_name v) ~value:v)
+         all_of_verification_submitted_files_state)
+
+let verification_uncompared_file_typ =
+  Schema.obj "VerificationUncomparedFile"
+    ~doc:"A file that the submission names and holds no bytes for."
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _reason) -> reference)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, reason) -> reason)
+      ]
+
+let verification_evidence_check_typ =
+  Schema.obj "VerificationEvidenceCheck"
+    ~doc:"A group check's run, copied when the work was submitted."
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reference, _run, _files) -> reference)
+      ; Schema.field "run"
+          ~doc:"The run's record at submission, as a JSON object."
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, run, _files) ->
+            Yojson.Safe.to_string (`Assoc run))
+      ; Schema.field "submittedFiles"
+          ~doc:"Whether the files the run saw are submitted as it saw them."
+          ~typ:(Schema.non_null verification_submitted_files_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _run, files) ->
+            verification_submitted_files_state_of files)
+      ; Schema.field "uncheckedFiles"
+          ~doc:"[PARTLY_CHECKED]: the submitted files the run did not see."
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _run, files) ->
+            match (files : Workspace_verification_store.checked_files) with
+            | Workspace_verification_store.Partly_checked { unchecked } ->
+              Workspace_verification_store.unchecked_files unchecked
+            | Same_as_checked | Differs_from_checked | Not_compared _ -> [])
+      ; Schema.field "uncomparedFile"
+          ~doc:"[NOT_COMPARED]: the file that left the question open."
+          ~typ:verification_uncompared_file_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, _run, files) ->
+            match (files : Workspace_verification_store.checked_files) with
+            | Workspace_verification_store.Not_compared { reference; reason } ->
+                Some (reference, reason)
+            | Same_as_checked | Partly_checked _ | Differs_from_checked -> None)
+      ]
+
 let verification_evidence_collaboration_typ =
   Schema.obj "VerificationEvidenceCollaboration"
     ~fields:
@@ -5260,6 +5346,9 @@ let verification_evidence_as_stored_body =
 let verification_evidence_as_binary =
   Schema.add_type verification_evidence_item_typ verification_evidence_binary_typ
 
+let verification_evidence_as_check =
+  Schema.add_type verification_evidence_item_typ verification_evidence_check_typ
+
 let verification_evidence_as_collaboration =
   Schema.add_type verification_evidence_item_typ
     verification_evidence_collaboration_typ
@@ -5293,6 +5382,8 @@ let wrap_verification_evidence_item
         , body )
   | Evidence_collaboration { reference; content; sha256 } ->
       verification_evidence_as_collaboration (reference, content, sha256)
+  | Evidence_check { reference; run; files } ->
+      verification_evidence_as_check (reference, run, files)
   | Evidence_artifact_unreadable { reference; reason } ->
       verification_evidence_as_unreadable
         (verification_evidence_unreadable_of ~reference reason)

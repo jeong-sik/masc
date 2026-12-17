@@ -8414,6 +8414,12 @@ let test_check_harness_and_cancel_mutations () =
     | Ok slug -> slug
     | Error reason -> Alcotest.fail reason
   in
+  let page = "<h1>hi</h1>" in
+  let deliverable_sha256 =
+    match Masc.Keeper_check_deliverable.pack [ "index.html", page ] with
+    | Ok archive -> Agent_core_sha256.(digest_string archive |> to_hex)
+    | Error error -> Alcotest.fail (Masc.Keeper_check_deliverable.error_to_string error)
+  in
   let register ~group started_at =
     let run_id = Masc.Keeper_check_box_run.fresh_run_id () in
     written
@@ -8427,7 +8433,7 @@ let test_check_harness_and_cancel_mutations () =
          ; timeout_sec = 10
          ; task = "task-1"
          ; artifacts = [ "index.html" ]
-         ; deliverable_sha256 = String.make 64 'c'
+         ; deliverable_sha256
          ; channel
          });
     Masc.Keeper_check_box_run.run_id_to_string run_id
@@ -8497,7 +8503,7 @@ let test_check_harness_and_cancel_mutations () =
          ; notice = Queued
          ; signal = Routed
          }));
-  match gql_list (gql_member "runs" (check_runs ())) with
+  (match gql_list (gql_member "runs" (check_runs ())) with
   | [ run ] ->
       Alcotest.(check string) "the check's last ended run" running
         (gql_string (gql_member "id" run));
@@ -8509,7 +8515,85 @@ let test_check_harness_and_cancel_mutations () =
         (List.map gql_string (gql_list (gql_member "failedSteps" status)));
       Alcotest.(check string) "its progress" "NOT_SHRINKING"
         (gql_string (gql_member "progress" status))
-  | runs -> Alcotest.failf "expected one run, got %d" (List.length runs)
+  | runs -> Alcotest.failf "expected one run, got %d" (List.length runs));
+  (* Submissions that name the run. It saw [index.html]. *)
+  Masc_test_deps.declare_fixture_keeper ~base_path
+    ~sandbox_profile:(Some Masc.Keeper_types_profile.Docker) ~sandbox_image:"base" "keeper-a";
+  let task =
+    let id =
+      match
+        Workspace.add_task_with_result config ~title:"the page" ~priority:2 ~description:""
+      with
+      | Ok created -> created.Workspace.task_id
+      | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
+    in
+    List.find
+      (fun (task : Masc_domain.task) -> String.equal task.id id)
+      (Workspace.get_tasks_safe config)
+  in
+  let submitted verification_id artifacts =
+    written
+      (Masc.Verification_protocol.create_submit_request ~config ~task ~assignee:"keeper-a"
+         ~verification_id
+         ~claim:
+           (Masc_domain.Completion_evidence { evidence_refs = ("check:" ^ ended) :: artifacts }));
+    let items =
+      exec_ok ~config ~caller:admin
+        (Printf.sprintf
+           {|{ verificationEvidence(taskId: "%s", verificationId: "%s") { access {
+                __typename
+                ... on VerificationEvidenceAvailable { items {
+                  __typename
+                  ... on VerificationEvidenceCheck {
+                    reference run submittedFiles uncheckedFiles
+                    uncomparedFile { reference reason } } } } } } }|}
+           task.id verification_id)
+      |> gql_member "data" |> gql_member "verificationEvidence" |> gql_member "access"
+      |> gql_member "items" |> gql_list
+    in
+    match
+      List.filter
+        (fun item ->
+          String.equal (gql_string (gql_member "__typename" item)) "VerificationEvidenceCheck")
+        items
+    with
+    | [ item ] -> item
+    | found -> Alcotest.failf "expected one check run, got %d" (List.length found)
+  in
+  let unchecked item = List.map gql_string (gql_list (gql_member "uncheckedFiles" item)) in
+  let without_the_file = submitted "vrf-1" [ "artifact:index.html" ] in
+  Alcotest.(check string) "the run the submission names" ("check:" ^ ended)
+    (gql_string (gql_member "reference" without_the_file));
+  Alcotest.(check string) "its record, as a JSON object" ended
+    (Yojson.Safe.from_string (gql_string (gql_member "run" without_the_file))
+     |> gql_member "run_id" |> gql_string);
+  Alcotest.(check string) "the producer has no such file: not known to be the same" "NOT_COMPARED"
+    (gql_string (gql_member "submittedFiles" without_the_file));
+  let uncompared = gql_member "uncomparedFile" without_the_file in
+  Alcotest.(check (pair string string)) "the file that left it open"
+    ("artifact:index.html", "missing")
+    ( gql_string (gql_member "reference" uncompared)
+    , gql_string (gql_member "reason" uncompared) );
+  Alcotest.(check (list string)) "no other file is named" [] (unchecked without_the_file);
+  let producer_root =
+    match Masc.Verification_producer.resolve ~config ~producer:"keeper-a" with
+    | Ok (Masc.Verification_producer.Host (host, _)) ->
+        Workspace_verification_store.bound_host_root host
+    | Ok (Masc.Verification_producer.Endpoint _) ->
+        Alcotest.fail "a Docker Keeper's files are on the host"
+    | Error error -> Alcotest.fail error
+  in
+  Fs_compat.mkdir_p producer_root;
+  List.iter
+    (fun (name, content) -> Fs_compat.save_file (Filename.concat producer_root name) content)
+    [ "index.html", page; "notes.txt", "what changed" ];
+  let with_another = submitted "vrf-2" [ "artifact:index.html"; "artifact:notes.txt" ] in
+  Alcotest.(check string) "the file the run saw, and one it did not" "PARTLY_CHECKED"
+    (gql_string (gql_member "submittedFiles" with_another));
+  Alcotest.(check (list string)) "the file it did not see" [ "artifact:notes.txt" ]
+    (unchecked with_another);
+  Alcotest.(check bool) "no file is left uncompared" true
+    (gql_member "uncomparedFile" with_another = `Null)
 
 (* 16b. RFC keeper-group-is-a-config-file-that-names-its-goals D4: saving a
         group refuses a goal id the Goal store does not hold. A refused save

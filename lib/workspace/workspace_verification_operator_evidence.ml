@@ -93,6 +93,7 @@ let previewed ~base_path items =
            in
            remaining, (item, Some preview) :: acc
          | Store.Evidence_collaboration _
+         | Store.Evidence_check _
          | Store.Evidence_note _
          | Store.Evidence_artifact _
          | Store.Evidence_artifact_body _
@@ -135,7 +136,8 @@ let file_to_yojson ~base_path ~index = function
       | Store.Artifact_reference relative when Store.valid_producer_relative_path relative ->
         Ok (Filename.basename relative)
       | Store.Artifact_reference _ | Store.Note_reference _
-      | Store.Collaboration_reference _ | Store.Unresolvable_reference ->
+      | Store.Collaboration_reference _ | Store.Check_reference _
+      | Store.Unresolvable_reference ->
         Error "The artifact does not name a valid producer-relative file" in
     let* name, body_base64, bytes, sha256 =
       match if index < 0 then None else List.nth_opt items index with
@@ -145,6 +147,8 @@ let file_to_yojson ~base_path ~index = function
         if not (String.equal sha256 Agent_core_sha256.(to_hex (digest_string content)))
         then Error "The collaboration snapshot does not match its submitted SHA-256"
         else text ~name:"source.json" content
+      | Some (Store.Evidence_check _ as item) ->
+        text ~name:"check.json" (Yojson.Safe.to_string (Store.submitted_evidence_item_to_yojson item))
       | Some (Store.Evidence_artifact_body { reference; blob }) ->
         (* A text too large for the record was stored whole in the blob
            store. It is served as captured, after its bytes are checked

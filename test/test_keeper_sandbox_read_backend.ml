@@ -866,11 +866,11 @@ remote_endpoint = "fixture"
         ~config ~meta () with
       | Some reader -> reader | None -> Alcotest.fail "expected endpoint reader" in
     let artifact_read = Some reader in
-    let snapshot = Store.snapshot_submitted_evidence_json ?artifact_read
+    let snapshot = Store.snapshot_submitted_evidence ?artifact_read
         ~request_id:"vrf-endpoint-image" ~base_path:base ~worker:meta.name
         ["artifact:render.PNG"] in
     let open Yojson.Safe.Util in
-    let item = snapshot |> to_list |> List.hd in
+    let item = List.hd snapshot |> Store.submitted_evidence_item_to_yojson in
     Alcotest.(check string) "endpoint image is binary" "artifact_binary"
       (item |> member "kind" |> to_string);
     Alcotest.(check string) "canonical endpoint format" "png"

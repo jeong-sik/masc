@@ -38,6 +38,7 @@ let source_tools submitted_evidence =
        | Some (Workspace_verification_store.Task_source, _) -> true
        | Some ((Workspace_verification_store.Board_source | Workspace_verification_store.Fusion_source), _) | None -> false)
     | Evidence_note _ | Evidence_artifact _ | Evidence_artifact_body _
+    | Evidence_check _
     | Evidence_invalid_reference
     | Evidence_artifact_unreadable _ | Evidence_artifact_binary _ -> false) submitted_evidence in
   [Board_source; Fusion_source]
@@ -306,6 +307,9 @@ let review_surface ~config ~producer ~submitted_evidence =
   let classify = function
     | Workspace_verification_store.Evidence_note _ -> E.Note
     | Evidence_collaboration _ -> E.Collaboration
+    (* A shared record the submission keeps whole, as a collaboration source
+       is: reading it needs no producer tree. *)
+    | Evidence_check _ -> E.Collaboration
     | Evidence_invalid_reference -> E.Invalid_reference
     | Evidence_artifact _ | Evidence_artifact_body _
     | Evidence_artifact_unreadable _ | Evidence_artifact_binary _ -> E.File_item in
@@ -673,6 +677,7 @@ let submitted_body_sha256 submitted_evidence =
          : Workspace_verification_store.submitted_evidence_item) ->
         Some blob.Tool_output.sha256
       | Workspace_verification_store.Evidence_collaboration _
+      | Workspace_verification_store.Evidence_check _
       | Workspace_verification_store.Evidence_note _
       | Workspace_verification_store.Evidence_artifact _
       | Workspace_verification_store.Evidence_invalid_reference

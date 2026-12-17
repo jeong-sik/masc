@@ -335,6 +335,10 @@ let evidence_posture_of_snapshot
                 size, and the filed body are the facts the verdict can rest
                 on. *)
              true
+           | Workspace_verification_store.Evidence_check _ ->
+             (* The judge has the run's whole record, and whether it speaks
+                about these files. *)
+             true
            | Workspace_verification_store.Evidence_invalid_reference
            | Workspace_verification_store.Evidence_note _
            | Workspace_verification_store.Evidence_artifact_unreadable _ -> false)
@@ -388,6 +392,7 @@ let evidence_images_of_snapshot ~base_path
                     :: images
                   , unread )))
            | Store.Evidence_collaboration _ -> images, unread
+           | Store.Evidence_check _ -> images, unread
            | Store.Evidence_note _ -> images, unread
            | Store.Evidence_artifact _ -> images, unread
            | Store.Evidence_artifact_body _ -> images, unread

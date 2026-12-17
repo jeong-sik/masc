@@ -6599,6 +6599,10 @@ let verification_dive_tab_lines ~width (m : Model.t)
                             (fun b ->
                               push_all (wrap_prefixed_lines ~width:w ~prefix:"  " b))
                             body
+                      | Wire_work.Verif_ev_check { reference; run; files } ->
+                          push_kv ~tone:Line_accent ~prefix:"[check] "
+                            (Printf.sprintf "%s · %s" reference files);
+                          push_all (wrap_prefixed_lines ~width:w ~prefix:"  " run)
                       | Wire_work.Verif_ev_collab { reference; content; sha256 } ->
                           push_kv ~tone:Line_accent ~prefix:"[collab] "
                             (Printf.sprintf "%s (sha=%s)" reference sha256);

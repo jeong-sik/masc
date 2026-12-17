@@ -19,7 +19,14 @@ val create_submit_request :
     [Error _] when persistence fails, and when an [artifact:] reference is
     submitted without a trustworthy producer tree. A declared endpoint
     needs a current snapshot belonging to the assignee. Host reads bind
-    one root before capture. Notes need no artifact reader. *)
+    one root before capture. Notes need no artifact reader.
+
+    A [check:] reference is captured with masc's own comparison of the
+    submitted files with the ones that run saw: the same, the same with files
+    the run did not see, different, or not compared
+    ({!Verification_check_evidence}). One whose run the record does not hold
+    with its end also returns [Error _], and so does one whose end may be in a
+    row of the record that did not read; what the run said never does. *)
 
 val delete_verification_request :
   config:Workspace.config ->

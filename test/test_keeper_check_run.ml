@@ -54,7 +54,20 @@ let test_the_last_line_is_the_verdict () =
     ; "a blank reason", "{\"result\":\"stopped\",\"reason\":\"  \"}\n"
     ; "a field the result does not take", "{\"result\":\"passed\",\"steps\":[\"render\"]}\n"
     ; "a field given twice", "{\"result\":\"passed\",\"result\":\"passed\"}\n"
-    ]
+    ];
+  (match Verdict.of_output ~steps "{\"result\":\"통과\"}\n" with
+   | Error reason ->
+     check string "the check's own words stay readable" "result \"통과\" is not a verdict" reason
+   | Ok (_ : Verdict.t) -> fail "an unknown result was read as a verdict");
+  (* The record and the judge's request keep the line's words whole. *)
+  let stopped_in bytes =
+    let line reason = Printf.sprintf "{\"result\":\"stopped\",\"reason\":\"%s\"}" reason in
+    line (String.make (bytes - String.length (line "")) 'x')
+  in
+  check bool "the longest line a verdict may have" true
+    (Result.is_ok (Verdict.of_output ~steps (stopped_in Verdict.line_max_bytes)));
+  check string "a line one byte longer" "not a verdict"
+    (read (stopped_in (Verdict.line_max_bytes + 1)))
 ;;
 
 let definition ?(name = "page") ?(runner = Some "web-checker") ?harness_sha256

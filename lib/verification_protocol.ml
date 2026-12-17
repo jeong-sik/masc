@@ -122,14 +122,20 @@ let create_submit_request ~(config : Workspace.config)
   warn_contract_gap task ~verification_id
     ~submitted_reference_count:(List.length spec.submitted_evidence);
   let open Result.Syntax in
-  let collaboration_refs, other_refs = List.partition (fun reference ->
-    Option.is_some (Workspace_verification_store.collaboration_reference reference)) spec.submitted_evidence in
-  let* artifact_read =
-    let artifacts = List.filter (fun reference ->
+  (* Shared records and check runs are captured here; the store captures the
+     producer's files and notes. *)
+  let collaboration_refs, check_run_ids, artifacts, other_refs =
+    List.fold_right
+      (fun reference (collaboration, checks, artifacts, others) ->
         match Workspace_verification_store.classify_evidence_reference reference with
-        | Artifact_reference _ -> true
-        | Note_reference _ | Collaboration_reference _ | Unresolvable_reference -> false)
-        other_refs in
+        | Collaboration_reference _ -> reference :: collaboration, checks, artifacts, others
+        | Check_reference run_id -> collaboration, run_id :: checks, artifacts, others
+        | Artifact_reference _ -> collaboration, checks, reference :: artifacts, reference :: others
+        | Note_reference _ | Unresolvable_reference ->
+          collaboration, checks, artifacts, reference :: others)
+      spec.submitted_evidence ([], [], [], [])
+  in
+  let* artifact_read =
     match artifacts with
     | [] -> Ok None
     | _ :: _ ->
@@ -146,10 +152,23 @@ let create_submit_request ~(config : Workspace.config)
   let* collaboration = Verification_collaboration_evidence.capture ~config
     ~authority:(Verification_collaboration_evidence.Task_producer assignee)
     ~references:collaboration_refs |> Result.map_error Verification_collaboration_evidence.error_to_string in
+  (* Before any file is stored: a run that cannot be evidence refuses the
+     submission. *)
+  let* check_runs =
+    Verification_check_evidence.ended_runs
+      (Option.map Keeper_check_run_service.record (Keeper_check_run_service.global ()))
+      ~run_ids:check_run_ids
+    |> Result.map_error Verification_check_evidence.refusal_to_string
+  in
+  let files =
+    Workspace_verification_store.snapshot_submitted_evidence
+      ?artifact_read ~request_id:verification_id ~base_path ~worker:assignee other_refs
+  in
+  let checks = Verification_check_evidence.evidence ~base_path ~files check_runs in
   let evidence_snapshot =
-    Workspace_verification_store.snapshot_submitted_evidence_json
-      ?artifact_read ~request_id:verification_id ~collaboration ~base_path
-      ~worker:assignee other_refs
+    `List
+      (List.map Workspace_verification_store.submitted_evidence_item_to_yojson
+         (files @ collaboration @ checks))
   in
   let output =
     match spec.output with

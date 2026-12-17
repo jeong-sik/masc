@@ -10,6 +10,7 @@ module Record = Keeper_check_run_record
 module Service = Keeper_check_run_service
 module Tool = Keeper_check_run_tool
 module Deliverable = Keeper_check_deliverable
+module Store = Workspace_verification_store
 
 let deep_path = "site/" ^ String.make 110 'd' ^ "/note.txt"
 
@@ -80,6 +81,20 @@ let page_check ~harness_sha256 argv =
   | Error error -> fail error
 ;;
 
+(* The folder [keeper-d]'s own files are in, on this host. *)
+let producer_root config =
+  match Verification_producer.resolve ~config ~producer:"keeper-d" with
+  | Ok (Verification_producer.Host (host, _)) -> Store.bound_host_root host
+  | Ok (Verification_producer.Endpoint _) -> fail "a Docker Keeper's files are on the host"
+  | Error error -> fail error
+;;
+
+let save_produced config (path, content) =
+  let file = Filename.concat (producer_root config) path in
+  Fs_compat.mkdir_p (Filename.dirname file);
+  save file content
+;;
+
 (* [keeper-d] is a Docker Keeper in group [pages], whose check [page] runs
    [argv]; its files are on the host. [keeper-a], the fixture's remote
    Keeper, is in no group. The backlog holds one Task, whose id comes last. *)
@@ -119,18 +134,7 @@ let setup argv =
     | Ok created -> created.Workspace.task_id
     | Error error -> fail (Workspace.add_task_error_to_string error)
   in
-  let root =
-    match Verification_producer.resolve ~config ~producer:"keeper-d" with
-    | Ok (Verification_producer.Host (host, _)) -> Workspace_verification_store.bound_host_root host
-    | Ok (Verification_producer.Endpoint _) -> fail "a Docker Keeper's files are on the host"
-    | Error error -> fail error
-  in
-  List.iter
-    (fun (path, content) ->
-       let file = Filename.concat root path in
-       Fs_compat.mkdir_p (Filename.dirname file);
-       save file content)
-    files;
+  List.iter (save_produced config) files;
   let record =
     Record.replay
       (Filename.concat (Common.masc_dir_from_base_path ~base_path) Record.storage_filename)
@@ -311,6 +315,134 @@ let test_a_start_is_refused_before_anything_runs () =
   check int "nothing ran" 0 (List.length (Record.runs (Service.record service)))
 ;;
 
+(* A Task submission that names a run keeps what the run's record said, with
+   masc's own comparison of the submitted files with the ones the run saw.
+   What the answer is never refuses the submission; a run the record cannot
+   show does, before anything is stored. *)
+let test_a_submission_keeps_the_run_it_names () =
+  with_eio_env
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let config, service, task_id = setup check_argv in
+  let base_path = config.Workspace.base_path in
+  let run_id =
+    string_member "run_id"
+      (answer
+         (call service ~sw ~config ~keeper:"keeper-d" "keeper_check_start"
+            (start_args ~task:task_id artifacts)))
+  in
+  let (_ : Record.run), completion = until_ended env service run_id in
+  let checked = "check:" ^ run_id in
+  let task =
+    List.find
+      (fun (task : Masc_domain.task) -> String.equal task.id task_id)
+      (Workspace.get_tasks_safe config)
+  in
+  let submit verification_id evidence_refs =
+    Verification_protocol.create_submit_request ~config ~task ~assignee:"keeper-d"
+      ~verification_id
+      ~claim:(Masc_domain.Completion_evidence { evidence_refs })
+  in
+  let not_submitted what expected verification_id evidence_refs =
+    check (result unit string) what (Error expected) (submit verification_id evidence_refs);
+    check bool (what ^ ": no request is stored") true
+      (Verification.load_request_opt base_path verification_id = Ok None)
+  in
+  not_submitted "a server that keeps no record of checks" Service.not_installed "vrf-unkept"
+    (checked :: artifacts);
+  (* A process installs the service once; no other test here does. It reads
+     the record that the run above was written to. *)
+  (match
+     Service.boot ~base_path ~on_change:ignore
+       ~publish_end:(fun ~happened_at:(_ : float) (_ : Patchbay_producer.check_finish) -> Ok ())
+   with
+   | Ok (_ : Service.t) -> ()
+   | Error `Already_installed -> fail "a service of check runs was already installed");
+  not_submitted "a run no one started"
+    "check_evidence_unknown_run: the record has no check run \"run-no-one-started\""
+    "vrf-unknown"
+    ("check:run-no-one-started" :: artifacts);
+  let submitted verification_id evidence_refs =
+    (match submit verification_id evidence_refs with
+     | Ok () -> ()
+     | Error detail -> failf "%s was refused: %s" verification_id detail);
+    let items =
+      match Verification.load_request base_path verification_id with
+      | Error detail -> fail detail
+      | Ok request ->
+        (match Yojson.Safe.Util.member "submitted_evidence" request.output with
+         | `List items -> items
+         | _ -> fail "the request has no submitted evidence")
+    in
+    match
+      List.filter_map
+        (fun item ->
+           match Store.submitted_evidence_item_of_yojson item with
+           | Error detail -> fail detail
+           | Ok (Evidence_check { reference; run; files }) -> Some (reference, run, files)
+           | Ok
+               ( Evidence_collaboration _ | Evidence_note _ | Evidence_artifact _
+               | Evidence_artifact_body _ | Evidence_invalid_reference
+               | Evidence_artifact_unreadable _ | Evidence_artifact_binary _ ) -> None)
+        items
+    with
+    | [ item ] -> item
+    | found -> failf "%s keeps %d check runs" verification_id (List.length found)
+  in
+  let diagnostics verification_id =
+    match
+      Store.submission_receipt ~base_path ~request_id:verification_id ~task_id
+        ~worker:"keeper-d"
+    with
+    | Ok receipt ->
+      Yojson.Safe.Util.(receipt |> member "diagnostics" |> to_list)
+      |> List.filter (fun item -> Yojson.Safe.Util.member "kind" item = `String "check")
+    | Error failure ->
+      fail (Store.evidence_access_failure_to_string ~request_id:verification_id failure)
+  in
+  let compared what expected verification_id evidence_refs =
+    let reference, (_ : (string * Yojson.Safe.t) list), files =
+      submitted verification_id evidence_refs
+    in
+    check string (what ^ ": the run it names") checked reference;
+    check bool what true (files = expected);
+    check (list string) (what ^ ": the producer is told unless they are the same")
+      (match expected with
+       | Store.Same_as_checked -> []
+       | Store.Partly_checked _ | Store.Differs_from_checked | Store.Not_compared _ ->
+         [ Yojson.Safe.to_string
+             (Store.submitted_evidence_item_metadata_to_yojson
+                (Evidence_check { reference = checked; run = []; files = expected }))
+         ])
+      (List.map Yojson.Safe.to_string (diagnostics verification_id))
+  in
+  compared "the files the run saw" Same_as_checked "vrf-same" (checked :: artifacts);
+  save_produced config ("notes.txt", "what changed\n");
+  compared "a file the run did not see beside them"
+    (Partly_checked { unchecked = Store.Unchecked ("artifact:notes.txt", []) })
+    "vrf-more"
+    (checked :: "artifact:notes.txt" :: artifacts);
+  compared "one of them left out" Differs_from_checked "vrf-fewer"
+    (checked :: List.tl artifacts);
+  save_produced config ("site/a.css", "body{color:red}\n");
+  compared "one of them changed since" Differs_from_checked "vrf-changed"
+    (checked :: artifacts);
+  Sys.remove (Filename.concat (producer_root config) "site/a.css");
+  compared "one of them gone since"
+    (Not_compared
+       { reference = "artifact:site/a.css"
+       ; reason = Store.evidence_read_failure_code Evidence_missing
+       })
+    "vrf-gone" (checked :: artifacts);
+  let (_ : string), run, (_ : Store.checked_files) =
+    submitted "vrf-run" (checked :: artifacts)
+  in
+  check bool "the copy has the run's Task and how it ended" true
+    (List.assoc_opt "task" run = Some (`String task_id)
+     && List.assoc_opt "outcome" run = Some (Record.outcome_to_yojson completion.outcome))
+;;
+
 let () =
   if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--box-stub"
   then box_stub_main ()
@@ -326,6 +458,10 @@ let () =
               test_a_running_run_is_its_starters
           ; test_case "a start is refused before anything runs" `Quick
               test_a_start_is_refused_before_anything_runs
+          ] )
+      ; ( "evidence"
+        , [ test_case "a submission keeps the run it names" `Quick
+              test_a_submission_keeps_the_run_it_names
           ] )
       ]
 ;;

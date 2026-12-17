@@ -10,6 +10,13 @@ module W = Workspace_core
 module VP = Masc.Verification_protocol
 module CA = Masc.Completion_authority_agent
 
+(* The submission's own items as its stored request writes them. *)
+let captured_evidence_json ?artifact_read ?request_id ~base_path ~worker references =
+  `List
+    (List.map VS.submitted_evidence_item_to_yojson
+       (VS.snapshot_submitted_evidence ?artifact_read ?request_id ~base_path ~worker
+          references))
+
 (* Completion publication uses the same replayed durable registry as server
    bootstrap. The process-global default is deliberately volatile. *)
 let verification_registry_path =
@@ -2423,7 +2430,7 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
    | VS.Evidence_available {items; _} ->
      (match List.filter_map (function
         | VS.Evidence_artifact item -> Some item.content
-        | VS.Evidence_collaboration _ | VS.Evidence_note _
+        | VS.Evidence_collaboration _ | VS.Evidence_check _ | VS.Evidence_note _
         | VS.Evidence_invalid_reference | VS.Evidence_artifact_unreadable _
         | VS.Evidence_artifact_body _ | VS.Evidence_artifact_binary _ -> None) items with
       | [body] -> body
@@ -2788,7 +2795,7 @@ let create_evidence_request ~base_path ~request_id ~artifact_path =
       [ "artifact:../outside-worker-playground"; "note:producer summary" ]
   in
   let evidence_snapshot =
-    VS.snapshot_submitted_evidence_json
+    captured_evidence_json
       ~base_path
       ~worker:"omega"
       submitted_evidence
@@ -3181,7 +3188,7 @@ let test_submit_snapshot_rejects_bare_and_absolute_references () =
     Fs_compat.save_file absolute_path "must-not-be-read";
     let request_id = "vrf-explicit-reference-hard-cut" in
     let snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path
         ~worker:"omega"
         [ "artifacts/bare.txt"; absolute_path ]
@@ -3386,7 +3393,7 @@ let test_transport_projection_keeps_the_most_items_it_can () =
       sizes;
     let request_id = "vrf-transport-most-items" in
     let evidence_snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path
         ~worker:"omega"
         (List.map (fun (name, _) -> "artifact:" ^ name ^ "-proof.json") sizes)
@@ -3473,7 +3480,7 @@ let test_transport_projection_bounds_the_evidence_total () =
       names;
     let request_id = "vrf-transport-total" in
     let evidence_snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path
         ~worker:"omega"
         (List.map (fun name -> "artifact:" ^ name ^ "-proof.json") names)
@@ -3498,7 +3505,8 @@ let test_transport_projection_bounds_the_evidence_total () =
           | VS.Evidence_artifact _ -> ()
           | VS.Evidence_note _ | VS.Evidence_invalid_reference
           | VS.Evidence_artifact_unreadable _ | VS.Evidence_artifact_binary _
-          | VS.Evidence_artifact_body _ | VS.Evidence_collaboration _ ->
+          | VS.Evidence_artifact_body _ | VS.Evidence_collaboration _
+          | VS.Evidence_check _ ->
             Alcotest.fail "each artifact here is under the inline cap on its own")
         items;
       Alcotest.(check bool)
@@ -3664,7 +3672,7 @@ let test_transport_projection_omits_a_stored_body () =
       "small readable proof";
     let request_id = "vrf-transport-projection" in
     let evidence_snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path
         ~worker:"omega"
         [ "artifact:large-proof.json"
@@ -3899,7 +3907,7 @@ let test_submitted_evidence_requires_exact_task_assignment_identity () =
           ~output:
             (`Assoc
                 [ ( "submitted_evidence"
-                  , VS.snapshot_submitted_evidence_json
+                  , captured_evidence_json
                       ~base_path
                       ~worker:"omega"
                       [ "artifact:assignment.txt" ] )
@@ -4135,7 +4143,7 @@ let test_injected_artifact_read_answers_the_snapshot () =
              else Error (VS.Evidence_read_error "backend: not found"))
       in
       let json =
-        VS.snapshot_submitted_evidence_json
+        captured_evidence_json
           ?artifact_read
           ~base_path
           ~worker:"endpoint-worker"
@@ -4177,7 +4185,7 @@ let test_an_injected_reader_answers_under_the_text_line () =
              else Error (VS.Evidence_read_error "backend: not found"))
       in
       let json =
-        VS.snapshot_submitted_evidence_json
+        captured_evidence_json
           ?artifact_read
           ~base_path
           ~worker:"endpoint-worker"
@@ -4208,7 +4216,7 @@ let test_an_injected_reader_answers_too_large () =
              Error ((VS.Too_large { cap = 100; at_least = 101 }) : VS.evidence_read_failure))
       in
       let json =
-        VS.snapshot_submitted_evidence_json
+        captured_evidence_json
           ?artifact_read
           ~base_path
           ~worker:"endpoint-worker"
@@ -4401,7 +4409,7 @@ let test_complete_large_binary_snapshots () =
       let name = "complete." ^ extension in
       let source = Filename.concat root name in
       Fs_compat.save_file source bytes;
-      let snapshot = VS.snapshot_submitted_evidence_json
+      let snapshot = captured_evidence_json
           ~request_id:("large-" ^ string_of_int index) ~base_path ~worker
           ["artifact:" ^ name] in
       let open Yojson.Safe.Util in
@@ -4435,7 +4443,7 @@ let test_a_binary_payload_is_adopted_and_filed () =
              else Error (VS.Evidence_read_error "backend: not found"))
       in
       let filed =
-        VS.snapshot_submitted_evidence_json
+        captured_evidence_json
           ?artifact_read
           ~request_id:"vrf-binary-test"
           ~base_path
@@ -4457,7 +4465,7 @@ let test_a_binary_payload_is_adopted_and_filed () =
       let filed_bytes = Fs_compat.load_file (Filename.concat masc_dir body_path) in
       Alcotest.(check string) "the filed bytes are the read bytes" png_bytes filed_bytes;
       let unfiled =
-        VS.snapshot_submitted_evidence_json
+        captured_evidence_json
           ?artifact_read
           ~base_path
           ~worker:"endpoint-worker"
@@ -4757,7 +4765,7 @@ let test_checkout_relative_artifact_is_not_guessed () =
     write "repos/masc/lib/proof.ml" "content from repos checkout";
     write "masc/lib/proof.ml" "content from top-level checkout";
     let item reference =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path:config.base_path
         ~worker:"checkout-worker"
         [ reference ]
@@ -4825,7 +4833,7 @@ let test_server_masc_state_is_not_captured_as_evidence () =
     Fs_compat.mkdir_p (Filename.dirname runtime);
     Fs_compat.save_file runtime "server_side_keys_live_here = true\n";
     let snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path:config.base_path
         ~worker:"fallback-worker"
         [ "artifact:.masc/config/runtime.toml" ]
@@ -4900,7 +4908,7 @@ let test_a_sibling_playground_is_not_captured_as_evidence () =
     in
     let reference = "artifact:" ^ Filename.concat prefix "secret.txt" in
     let snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path:config.base_path
         ~worker:"fallback-worker"
         [ reference ]
@@ -4933,7 +4941,7 @@ let test_a_repo_relative_path_stays_a_typed_miss () =
     Fs_compat.mkdir_p (Filename.dirname server_copy);
     Fs_compat.save_file server_copy "the server checkout's copy\n";
     let snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path:config.base_path
         ~worker:"fallback-worker"
         [ "artifact:lib/proof.ml" ]
@@ -4951,7 +4959,7 @@ let test_a_repo_relative_path_stays_a_typed_miss () =
 let test_undeclared_producer_artifact_is_typed_missing () =
   with_eio_temp_dir (fun base_path ->
     let snapshot =
-      VS.snapshot_submitted_evidence_json
+      captured_evidence_json
         ~base_path
         ~worker:"mcp-client"
         [ "artifact:proof.txt"; "note:summary" ]

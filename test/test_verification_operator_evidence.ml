@@ -198,11 +198,16 @@ let test_other_kinds_have_no_preview_and_json_is_the_persisted_json () =
           { reference = "artifact:gone"; reason = Store.Evidence_missing }
       ; Store.Evidence_collaboration
           { reference = "board:p1"; content = "{}"; sha256 = sha256_of "{}" }
+      ; Store.Evidence_check
+          { reference = "check:run-1"
+          ; run = [ "run_id", `String "run-1" ]
+          ; files = Store.Differs_from_checked
+          }
       ]
     in
     let items = binary :: others in
     Alcotest.(check (list bool)) "only the binary item has a preview"
-      [ true; false; false; false; false; false ]
+      [ true; false; false; false; false; false; false ]
       (List.map Option.is_some (Operator.previews ~base_path items));
     let request : Store.request_header =
       { id = "vr-f"; task_id = "task-1"; worker = "w"; created_at = 1.0 }
@@ -228,7 +233,17 @@ let test_other_kinds_have_no_preview_and_json_is_the_persisted_json () =
       (items_of persisted) (items_of operator);
     Alcotest.(check string) "the request header is the persisted one"
       (Yojson.Safe.to_string Yojson.Safe.Util.(persisted |> member "request"))
-      (Yojson.Safe.to_string Yojson.Safe.Util.(operator |> member "request")))
+      (Yojson.Safe.to_string Yojson.Safe.Util.(operator |> member "request"));
+    let last = List.length items - 1 in
+    match Operator.file_to_yojson ~base_path ~index:last access with
+    | Error detail -> Alcotest.fail detail
+    | Ok file ->
+      let field name = Yojson.Safe.Util.(file |> member name |> to_string) in
+      Alcotest.(check string) "a check run downloads under its own name" "check.json"
+        (field "name");
+      Alcotest.(check string) "with the persisted item in it"
+        (Yojson.Safe.to_string (List.nth (items_of persisted) last))
+        (Base64.decode_exn (field "body_base64")))
 
 let test_an_unavailable_access_is_the_persisted_json () =
   with_base_path (fun base_path ->

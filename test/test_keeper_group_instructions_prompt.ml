@@ -118,7 +118,7 @@ let test_a_groups_checks_are_named () =
   check bool "the block names the start tool" true
     (contains ~needle:"`keeper_check_start`" rendered);
   check bool "the block closes after the line" true
-    (contains ~needle:"`keeper_check_status`를 되풀이해 부르지 않는다.\n</group>" rendered)
+    (contains ~needle:"masc가 그 이름을 따로 적는다.\n</group>" rendered)
 
 let test_group_name_is_escaped () =
   with_repo_prompt_config @@ fun () ->

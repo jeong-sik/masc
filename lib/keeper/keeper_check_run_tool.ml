@@ -89,6 +89,7 @@ let relative_paths references =
     | Evidence.Artifact_reference _
     | Evidence.Note_reference _
     | Evidence.Collaboration_reference _
+    | Evidence.Check_reference _
     | Evidence.Unresolvable_reference ->
       Error
         (Printf.sprintf "%S is not artifact:<path relative to your files' root>" reference)

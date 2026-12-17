@@ -43,6 +43,9 @@ let measurement_evidence_reference value =
       else refused ()
   | Workspace_verification_store.Note_reference _
   | Workspace_verification_store.Collaboration_reference _ -> Ok reference
+  (* A check run speaks about the files of a Task submission. A measurement
+     has none. *)
+  | Workspace_verification_store.Check_reference _
   | Workspace_verification_store.Unresolvable_reference -> refused ()
 
 let caller_id = function Person id | Keeper id | Service id -> id

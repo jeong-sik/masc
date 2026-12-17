@@ -100,9 +100,11 @@ val resolve_stored_group :
   config_root:string -> string -> (Patchbay_first_class.slug, stored_group_error) result
 (** The write-side counterpart of {!resolve_membership}. [raw] is the
     [keeper.group] text a write is about to store. It resolves only when it is
-    a valid id whose group file exists and reads, so no write can store a
-    membership that reads back as [Missing_group], [Invalid_group_reference]
-    or [Unreadable_group]. *)
+    a valid id whose group file exists and reads when the check runs, so the
+    text a write stores from it never reads back as [Invalid_group_reference].
+    A group file deleted or damaged after the check, or a Keeper file edited
+    outside the server, still reads back as [Missing_group] or
+    [Unreadable_group]. *)
 
 type directory_scan = {
   groups : (Patchbay_first_class.slug * (t, read_error) result) list;

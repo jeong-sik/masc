@@ -218,9 +218,10 @@ val config_patch_lock_path : base_path:string -> string
     a Keeper or group file, and the GraphQL group save, group delete and
     group assignment, hold this one lock from reading a file through writing
     it back. All take the path from here, so none of them writes over a
-    change another made after its read. keeper_up, preset restore and Keeper
-    removal write Keeper files under the Keeper manifest lock instead; the
-    group assignment takes that lock too, after this one. *)
+    change another made after its read. Writers outside this list do not
+    take it. Some of them, for example keeper_up, preset restore and Keeper
+    removal, write a Keeper file under the Keeper manifest lock; the group
+    assignment takes that lock too, after this one. *)
 
 val packages_dir : base_path:string -> string
 (** [<base_path>/.masc/packages/]. Installed Lane Add-on package folders: the

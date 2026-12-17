@@ -213,6 +213,13 @@ val tmp_dir : base_path:string -> string
 val locks_dir : base_path:string -> string
 (** [<base_path>/.masc/locks/]. Process and build lock files. *)
 
+val config_patch_lock_path : base_path:string -> string
+(** [<base_path>/.masc/locks/config-patch.lock]. A dashboard config patch of
+    a Keeper or group file and a GraphQL group save hold this one lock from
+    reading the file through writing it back. Both take the path from here,
+    so neither can write back the other's old lists. The lock orders only
+    these two writers; other writers of the same files do not take it. *)
+
 val packages_dir : base_path:string -> string
 (** [<base_path>/.masc/packages/]. Installed Lane Add-on package folders: the
     browser package [masc browser-lane-setup] writes and the Exact worker

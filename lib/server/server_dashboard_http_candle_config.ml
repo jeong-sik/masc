@@ -2186,15 +2186,14 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                    Env.Store_unavailable
                    ("runtime config lock failed: " ^ detail)))
          | Target_keeper _ | Target_keeper_create | Target_group _ ->
-           let lock_dir = Config_dir_resolver.locks_dir ~base_path in
-           (match Fs_compat.mkdir_p lock_dir with
+           let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
+           (match Fs_compat.mkdir_p (Filename.dirname lock_path) with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
             | exception exn ->
               error_result
                 Env.Store_unavailable
                 ("lock directory error: " ^ Printexc.to_string exn)
             | () ->
-              let lock_path = Filename.concat lock_dir "config-patch.lock" in
               (match File_lock_eio.with_durable_lock ~lock_path run_patch with
                | Ok res -> res
                | Error err ->

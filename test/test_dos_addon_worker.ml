@@ -11,6 +11,25 @@ let max_reply_bytes = 4194304
 let data result = Option.value ~default:`Null result.S.structured_content
 let member name result = Yojson.Safe.Util.member name (data result)
 
+let machine_events (result : S.tool_result) =
+  let events =
+    match result.S._meta with
+    | Some (`Assoc fields) -> (
+        match List.assoc_opt "io.github.jeong-sik/masc.machine.events" fields with
+        | Some (`List events) -> events
+        | Some _ -> fail "machine events are not a list"
+        | None -> fail "machine events are missing")
+    | None | Some _ -> fail "machine event metadata is missing"
+  in
+  List.map
+    (function
+      | `Assoc fields -> (
+          match (List.assoc_opt "author" fields, List.assoc_opt "content" fields) with
+          | Some (`String author), Some (`String content) -> author, content
+          | _ -> fail "machine event has no author and content")
+      | _ -> fail "machine event is not an object")
+    events
+
 let live_observation result =
   let open Yojson.Safe.Util in
   let packet = data result in
@@ -397,6 +416,68 @@ let worker_call client =
 
 let free = {C.observed_holder=None; release=None; handoff_target=None}
 
+let test_only_directed_handoffs_emit_board_events () =
+  let base_path = Filename.temp_dir "dos-addon-worker-events-" "" in
+  let setup () =
+    let programs = Filename.concat (dos_of ~base_path) "programs" in
+    mkdir_p programs;
+    write_file (Filename.concat programs "hello.com") hello_com;
+    write_file (Filename.concat programs "fault.com") unimplemented
+  in
+  with_worker_after ~base_path setup (fun client () ->
+    let call, _snapshot = worker_call client in
+    let admission ?release ?handoff_target observed_holder =
+      {C.observed_holder; release; handoff_target}
+    in
+    let succeeded label answer =
+      check bool (label ^ " succeeds") false (answer.S.is_error = Some true);
+      answer
+    in
+    let no_board_event label answer =
+      ignore (succeeded label answer);
+      check (list (pair string string)) (label ^ " emits no Board event") []
+        (machine_events answer)
+    in
+    no_board_event "load"
+      (call ~controller:free "masc_dos_load" (`Assoc ["program", `String "hello.com"]));
+    let holder = admission (Some "fixture") in
+    no_board_event "restore"
+      (call ~controller:holder "masc_dos_restore" (`Assoc ["slot", `String "autosave"]));
+    let handed_off =
+      succeeded "directed handoff"
+        (call ~controller:(admission ~handoff_target:"next" (Some "fixture"))
+           "masc_dos_pass" (`Assoc ["to", `String "next"]))
+    in
+    check (list (pair string string)) "a directed handoff keeps its mention"
+      ["fixture", "@next 님 차례예요. fixture 님이 DOS 조종권을 넘겼습니다"]
+      (machine_events handed_off);
+    no_board_event "holder recovery"
+      (call ~controller:(admission ~release:C.Keeper_stopped (Some "next"))
+         "masc_dos_step" (`Assoc ["steps", `Int 1]));
+    no_board_event "controller release"
+      (call ~controller:holder "masc_dos_pass" (`Assoc []));
+    no_board_event "controller reacquisition"
+      (call ~controller:free "masc_dos_step" (`Assoc ["steps", `Int 1]));
+    let released =
+      unwrap
+        (Client.call_tool client ~name:C.release_tool
+           ~arguments:
+             (Lane_addon_call_context.to_json_with_controller
+                ~controller:(Some (admission ~release:C.No_credential (Some "fixture")))
+                ~principal:(Lane_addon_call_context.Host_actor "operator")
+                ~tool:C.release_tool ~arguments:(`Assoc []))
+           ())
+    in
+    no_board_event "credential release" released;
+    no_board_event "eject" (call ~controller:free "masc_dos_eject" (`Assoc []));
+    let faulted_load =
+      call ~controller:free "masc_dos_load" (`Assoc ["program", `String "fault.com"])
+    in
+    no_board_event "boot fault load" faulted_load;
+    check string "the load reports its boot fault" "faulted"
+      (Yojson.Safe.Util.to_string
+         (Yojson.Safe.Util.member "status" (Yojson.Safe.Util.member "boot" (data faulted_load)))))
+
 (* A worker that replaces another one, after a server restart or an image
    upgrade, resumes the autosave before its first call. Guests are not left
    with a no_machine refusal only a controller holder could answer: the screen
@@ -408,7 +489,7 @@ let test_a_worker_start_resumes_the_autosave () =
     let call, snapshot = worker_call client in
     let screen = call "masc_dos_screen" (`Assoc ["include_frame", `Bool false]) in
     check bool "the first call finds a machine" false (screen.is_error = Some true);
-    check bool "read-only screen call does not drain startup announcements" true
+    check bool "read-only screen call emits no Board event" true
       (match screen._meta with
        | Some (`Assoc fields) ->
          List.assoc_opt "io.github.jeong-sik/masc.machine.events" fields = Some (`List [])
@@ -606,6 +687,8 @@ let test_the_input_tools_list_include_frame () =
 
 let () = run "DOS standalone Add-on worker"
   ["stdio", [test_case "host admission, handoff, recovery and PNG" `Quick test_stdio_controller;
+             test_case "only directed handoffs emit Board events" `Quick
+               test_only_directed_handoffs_emit_board_events;
              test_case "the listing declares the reads" `Quick test_the_listing_declares_the_reads;
              test_case "an input call returns the screen only when asked" `Quick
                test_an_input_call_returns_the_screen_only_when_asked;

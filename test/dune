@@ -2813,6 +2813,7 @@
 (include stanzas/test_graphql_patchbay_jack_parts.inc)
 (include stanzas/test_patchbay_templates.inc)
 (include stanzas/test_patchbay_scenarios_walk.inc)
+(include stanzas/test_patchbay_workshop_templates.inc)
 (include stanzas/test_patchbay_reseat.inc)
 (include stanzas/test_patchbay_goal_source.inc)
 (include stanzas/test_patchbay_goal_producer.inc)

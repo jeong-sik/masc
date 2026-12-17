@@ -1016,18 +1016,26 @@ else
 fi
 step_done "browser Add-on"
 
-# The masc just installed writes the Exact worker packages it carries into
-# the workspace and builds their images, so a declaration that names one with
-# package = "<name>" finds this build's copy. It writes no declaration. A
-# package it cannot install, for one when Docker is absent, is reported and
-# does not fail the install: the server reports that package as not installed.
-if [ "$workspace_kind" = directory ]; then
-  "$prefix/masc" exact-addon-setup --base-path "$workspace_root" ||
-    echo "install-local-build: an Exact worker package of $workspace_root is not installed; the lines above say which, and masc exact-addon-setup --base-path $workspace_root tries again" >&2
-else
-  echo "install-local-build: the Exact worker packages are not installed: workspace $workspace_root does not exist yet; run masc exact-addon-setup --base-path $workspace_root once it does"
+# The masc just installed writes the Lane Add-on packages it carries into the
+# workspace and builds the images of those that run in a container, so a
+# declaration that names one with package = "<name>" finds this build's copy.
+# The DOS and MSX packages run on the host, and their workers are found beside
+# masc: --host-packages writes them only when this run put those workers
+# there, so a new package never meets a worker of an older build. It writes no
+# declaration. A package it cannot install, for one when Docker is absent, is
+# reported and does not fail the install: the server reports that package as
+# not installed.
+carried_setup=("$prefix/masc" carried-addon-setup --base-path "$workspace_root")
+if [ "$machine_workers" = true ]; then
+  carried_setup+=(--host-packages)
 fi
-step_done "Exact worker packages"
+if [ "$workspace_kind" = directory ]; then
+  "${carried_setup[@]}" ||
+    echo "install-local-build: a carried Add-on package of $workspace_root is not installed; the lines above say which, and ${carried_setup[*]} tries again" >&2
+else
+  echo "install-local-build: the carried Add-on packages are not installed: workspace $workspace_root does not exist yet; run ${carried_setup[*]} once it does"
+fi
+step_done "carried Add-on packages"
 echo "install-local-build: finished the steps above in ${SECONDS}s"
 
 if [ "$addon_failed" = true ]; then

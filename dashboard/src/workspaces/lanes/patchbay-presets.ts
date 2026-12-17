@@ -21,13 +21,17 @@ export interface PatchbayPresetCategoryMeta {
   readonly label: string
 }
 
-export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = [
-  { id: 'starter', label: '입문 · 1~2선 기본 패치' },
-  { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
-  { id: 'operations', label: '운영 · 검증 보고 · 보드 순찰' },
+// Every category the server can send has a section, in the order written here; a category the
+// union gains fails to compile until it has one.
+const CATEGORY_SECTIONS: { readonly [K in PatchbayTemplateCategory]: { readonly id: K; readonly label: string } } = {
+  starter: { id: 'starter', label: '입문 · 1~2선 기본 패치' },
+  tools_addons: { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
+  operations: { id: 'operations', label: '운영 · 검증 보고 · 보드 순찰' },
   // A category named after a kind uses that kind's one name.
-  { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화)` },
-] as const
+  pipeline: { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화)` },
+}
+
+export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = Object.values(CATEGORY_SECTIONS)
 
 /** A server template with a card, as the menu lists it. */
 export interface PatchbayPreset extends PatchbayTemplateCard {

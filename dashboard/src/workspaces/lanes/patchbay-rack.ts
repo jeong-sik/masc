@@ -155,7 +155,7 @@ import {
   SILENT_JACK_WORD,
 } from './patchbay-model'
 import { usePresetOutputs } from './patchbay-preset-outputs'
-import { IT_STUDIO_LESSON, PatchbayPracticeBar } from './patchbay-practice'
+import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import {
   buildPresetPreviewGroups,
   findPatchbayPreset,
@@ -773,7 +773,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The patch that was being edited when the rack was last left, read once per mount.
   const [restored] = useState(() => practice === null ? unsavedPatch() : undefined)
   const [activePresetId, setActivePresetId] = useState<string | null>(
-    practice === 'it-studio' ? IT_STUDIO_LESSON.templateId : null,
+    practice === 'it-studio' ? IT_STUDIO_TEMPLATE_ID : null,
   )
   const serverTemplates = snapshot?.templates ?? []
   const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
@@ -5334,7 +5334,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       practice=${practice}
       cableCount=${cables.length}
       ready=${practiceReady}
-      lessonSummary=${practice === 'it-studio' && activePreset !== null ? activePreset.summary : null}
+      lessonCard=${practice === 'it-studio' ? activePreset : null}
     />
   `
   if (practice !== null && !practiceReady) {
@@ -5343,7 +5343,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         ${practiceBar}
         ${loading ? html`<p role="status">실습을 불러오는 중입니다.</p>` : html`
           <p className="pb-alert" role="alert" data-testid="patchbay-error">
-            ${loadError ?? `이 서버에서 ${IT_STUDIO_LESSON.label} 프리셋을 제공하지 않습니다.`}
+            ${loadError ?? `이 서버의 템플릿 메뉴에 ${IT_STUDIO_TEMPLATE_ID}가 없습니다.`}
           </p>
         `}
       </section>

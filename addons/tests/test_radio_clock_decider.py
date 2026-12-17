@@ -11,6 +11,9 @@ from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, 
                          names_line, same_names)
 
 
+TIMEOUT = 5
+
+
 def world(**changes) -> World:
     values = dict(regime=Regime.LIVE, occurrence=None, slot=Slot.HOSTED, head=Head.NONE, turn=False,
                   panel=Panel.NONE, air=Air.NOTHING, left=600, opening=None, song=180, news=None, report=None,
@@ -62,41 +65,41 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
                "    print('{\"action\":\"song\"}', flush=True)")
 
     async def test_the_answer_comes_back_after_the_names(self):
-        decider = Decider(self.program(self.ANSWERS), timeout=5)
-        self.assertIs(await decider.ask(Request(0, world())), Unanswered.STARTING)
+        decider = Decider(self.program(self.ANSWERS))
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
         await decider.start()
-        self.assertIs(await decider.ask(Request(0, world())), Action.SONG)
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
         await decider.close()
 
     async def test_a_late_answer_is_missing_and_the_program_starts_again(self):
         late = self.program("print(NAMES, flush=True)\nfor line in sys.stdin:\n    time.sleep(5)")
-        decider = Decider(late, timeout=0.1)
+        decider = Decider(late)
         await decider.start()
-        self.assertIs(await decider.ask(Request(0, world())), Unanswered.LATE)
-        self.assertIs(await decider.ask(Request(0, world())), Unanswered.STARTING)
+        self.assertIs(await decider.ask(Request(0, world()), 0.1), Unanswered.LATE)
+        self.assertIs(await decider.ask(Request(0, world()), 0.1), Unanswered.STARTING)
         await decider.close()
 
     async def test_a_program_that_exits_after_naming_starts_again(self):
         once = self.program("print(NAMES, flush=True)\nsys.stdin.readline()")
-        decider = Decider(once, timeout=5)
+        decider = Decider(once)
         await decider.start()
-        self.assertIs(await decider.ask(Request(0, world())), Unanswered.EXITED)
-        self.assertIs(await decider.ask(Request(0, world())), Unanswered.STARTING)
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
         await decider.close()
 
     async def test_other_names_are_never_asked(self):
         other = self.program("print(NAMES.replace('listener', 'listeners'), flush=True)\nsys.stdin.read()")
-        decider = Decider(other, timeout=5)
+        decider = Decider(other)
         await decider.start()
         for _ in range(2):
-            self.assertIs(await decider.ask(Request(0, world())), Unanswered.OTHER_NAMES)
+            self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.OTHER_NAMES)
 
     async def test_a_program_that_cannot_run_or_names_nothing_is_never_asked(self):
         for program in (str(self.dir / "missing"), self.program("pass")):
             with self.subTest(program=program):
-                decider = Decider(program, timeout=5)
+                decider = Decider(program)
                 await decider.start()
-                self.assertIs(await decider.ask(Request(0, world())), Unanswered.NOT_RUNNABLE)
+                self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.NOT_RUNNABLE)
 
 
 if __name__ == "__main__":

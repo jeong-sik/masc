@@ -26,15 +26,14 @@ class Unanswered(StrEnum):
 
 
 class Decider:
-    def __init__(self, program: str, timeout: float) -> None:
+    def __init__(self, program: str) -> None:
         self.program = program
-        self.timeout = timeout
         self._process: asyncio.subprocess.Process | None = None
         self._starting: asyncio.Task[None] | None = None
         # Set once and kept: another version or a missing program will not change by retrying.
         self._refused: Unanswered | None = None
 
-    async def ask(self, request: Request) -> Action | Refusal | Unanswered:
+    async def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
         if self._refused is not None:
             return self._refused
         process = self._process
@@ -44,10 +43,10 @@ class Decider:
             return Unanswered.STARTING
         try:
             process.stdin.write((request.line() + "\n").encode())
-            await asyncio.wait_for(process.stdin.drain(), self.timeout)
-            line = await asyncio.wait_for(process.stdout.readline(), self.timeout)
+            await asyncio.wait_for(process.stdin.drain(), timeout)
+            line = await asyncio.wait_for(process.stdout.readline(), timeout)
         except TimeoutError:
-            LOG.warning("masc-radio-decide did not answer within %.3fs. Starting it again.", self.timeout)
+            LOG.warning("masc-radio-decide did not answer within %.3fs. Starting it again.", timeout)
             await self._stop()
             return Unanswered.LATE
         except (BrokenPipeError, ConnectionResetError):

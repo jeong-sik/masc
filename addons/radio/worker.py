@@ -31,6 +31,8 @@ if not (HERE / "protocol.py").is_file():
 import airplay
 import report_excerpt
 from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
+from clock_decider import Decider
+from clock_shadow import ClockShadow
 from editorial import desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
@@ -4006,6 +4008,8 @@ async def run_station(args, sock):
         await air.music.refresh()
         revision = await reload_station_breaks(air, args.data_dir, None)
         reading_revision = await reload_readings(air, args.data_dir, None)
+        if decide := getattr(args, "decide", None):
+            air.shadow = ClockShadow(Decider(decide), args.state_dir)
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
         air.reconcile_on_boot()
@@ -4094,6 +4098,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio folder allowed for Keeper vault registration")
     parser.add_argument("--mode", choices=("live", "rehearsal", "off"), default=None)
     parser.add_argument("--ffmpeg", type=str)
+    parser.add_argument("--decide", type=str,
+                        help="masc-radio-decide. The clock records the model's choice beside its own (RFC #60381 stage 1)")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--dialogue-chime", action="store_true",
                         help="Use station chimes for late guest replies and notices too long for a show change")

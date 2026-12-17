@@ -2377,6 +2377,20 @@ class RadioStore:
             (channel, since),
         ).fetchone() is not None
 
+    def station_play(self, segment_id: str) -> tuple[str, float | None, PlayPurpose] | None:
+        """The category, hourly slot and purpose recorded when the station started this segment."""
+        row = self.db.execute(
+            "SELECT category, slot, purpose FROM station_plays WHERE segment_id=?", (segment_id,),
+        ).fetchone()
+        return (row["category"], row["slot"], PlayPurpose(row["purpose"])) if row else None
+
+    def intro_of(self, track_segment_id: str) -> str | None:
+        """The spoken introduction recorded for a song, if it had one."""
+        row = self.db.execute(
+            "SELECT intro_segment_id FROM track_intros WHERE track_segment_id=?", (track_segment_id,),
+        ).fetchone()
+        return row[0] if row else None
+
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),

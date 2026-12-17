@@ -33,7 +33,8 @@ type start =
   }
 
 val start
-  :  keeper_name:string
+  :  ?reduce_previous:(unit -> bool)
+  -> keeper_name:string
   -> driver:Runtime_acp_client.driver
   -> carrier:Keeper_client_tool_outbox.carrier
   -> use_meta_append:bool
@@ -47,7 +48,9 @@ val start
 (** The messages include the exact carrier rendered in [prompt]. A system
     prompt sent on the separate metadata channel does not count towards the
     message limit. If the whole range still does not fit, [project_within]
-    supplies shorter histories, excluding the carrier. Only a start that
+    supplies shorter histories, excluding the carrier. A successful
+    [reduce_previous] returns [Over] before trying smaller histories, so
+    the caller can reassemble this range once. Only a start that
     passes the measured host limit is returned. An error after a successful
     switch leaves this candidate's carrier by address. A discarded plan
     must not determine the form of another candidate. *)

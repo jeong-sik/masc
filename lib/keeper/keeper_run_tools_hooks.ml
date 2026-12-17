@@ -44,6 +44,8 @@ type agent_setup =
   ; hooks : Agent_core.Hooks.hooks
   ; on_runtime_attempt : Keeper_turn_driver.runtime_attempt -> unit
   ; on_memory_capacity_refusal : Keeper_memory_delivery_reprojection.t
+  ; fork_history : Keeper_request_tool_access.fork_history
+  ; observe_tool_round : unit -> unit
   ; model_input_projection : Keeper_history_projection.t
   ; media_readers : Keeper_media_reading.source_readers
   ; stage_skill_delivery_on_wire :
@@ -1206,6 +1208,8 @@ let assemble_hooks
       ; hooks
       ; on_runtime_attempt
       ; on_memory_capacity_refusal
+      ; fork_history
+      ; observe_tool_round = (fun () -> Request_round.restored position)
       ; model_input_projection
       ; media_readers = ctx.media_readers
       ; stage_skill_delivery_on_wire

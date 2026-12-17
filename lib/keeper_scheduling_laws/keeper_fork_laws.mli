@@ -186,3 +186,16 @@ val tool_followup : round_position -> bool -> bool
 val unique_goal : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 val seal_evidence : bool -> bool -> 'a1 option -> 'a1 option
+
+type body_stage =
+| Local_limit
+| Provider_413
+
+type body_action =
+| Fit_locally
+| Refused_body
+| Fence_response
+
+val body_decision : body_stage -> bool -> body_action
+
+val local_retry : bool -> bool -> bool -> bool

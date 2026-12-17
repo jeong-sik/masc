@@ -409,6 +409,17 @@ let classify_context_overflow
 ;;
 
 let classify_prompt_error ~is_gate_continuation ~activity_observed = function
+  | ( Acp.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
+    | Acp.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
+    ) as err ->
+    (match Keeper_fork_laws.body_decision Provider_413 activity_observed with
+     | Refused_body -> recovery_failure_of_acp_error err, acp_error_to_core_error err
+     | Fence_response | Fit_locally ->
+       Session_store.Input_rejected Session_store.Effect_fenced,
+       Agent_core.Error.Provider
+         (Llm_provider.Error.ProviderReportedError
+            { provider="acp"; error_type=Some "body_refused_after_activity"
+            ; detail="ACP returned a body refusal after observed activity" }))
   | Acp.Rpc_error
       { method_name
       ; code
@@ -459,8 +470,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
         { refusal =
             ( None
             | Some
-                ( Llm_provider.Retry.Signal_request_body_too_large _
-                | Llm_provider.Retry.Signal_hard_quota _
+                ( Llm_provider.Retry.Signal_hard_quota _
                 | Llm_provider.Retry.Signal_rate_limited _
                 | Llm_provider.Retry.Signal_auth_error _
                 | Llm_provider.Retry.Signal_authorization_error _
@@ -471,8 +481,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
         { refusal =
             ( None
             | Some
-                ( Llm_provider.Retry.Signal_request_body_too_large _
-                | Llm_provider.Retry.Signal_hard_quota _
+                ( Llm_provider.Retry.Signal_hard_quota _
                 | Llm_provider.Retry.Signal_rate_limited _
                 | Llm_provider.Retry.Signal_auth_error _
                 | Llm_provider.Retry.Signal_authorization_error _
@@ -2588,7 +2597,17 @@ let native_posture_note ~driver = function
   | Runtime_native_tools.Native_full -> Ok []
 ;;
 
+(* A local framing limit is discovered before the prompt is sent. The
+   owner of this attempt can reassemble only after the unsent claim has
+   been released and the host mutex has been returned. *)
+type local_fit =
+  { reduce : unit -> bool
+  ; mutable reduced : bool
+  ; mutable released : bool
+  }
+
 let run_without_lifecycle
+      ~local_fit
       ~response_clock
       ~continuation_channel
       ~on_guidance_prepared
@@ -3154,6 +3173,13 @@ let run_without_lifecycle
               { mime_type = img.media_type; base64_data = img.base64_data })
          goal_images
   in
+  let reduce_previous () =
+    if not local_fit.reduced
+       && Keeper_fork_laws.body_decision Local_limit (has_effect_attempted ()) = Fit_locally
+       && local_fit.reduce ()
+    then (local_fit.reduced <- true; true)
+    else false
+  in
   let fitted_start ~use_meta_append ~goal ~prefer_handoff ~whole =
     let* messages =
       match whole with
@@ -3169,7 +3195,7 @@ let run_without_lifecycle
         else Keeper_acp_start_fit.Compose_failed error)
     in
     match
-      Keeper_acp_prompt.start ~keeper_name ~driver:config.driver ~carrier
+      Keeper_acp_prompt.start ~reduce_previous ~keeper_name ~driver:config.driver ~carrier
         ~use_meta_append ~started_at:(Time_compat.now ()) ~goal ~project_within
         { prepared with Host.messages }
     with
@@ -3456,6 +3482,7 @@ let run_without_lifecycle
           config.driver
           ~message_bytes:(Acp.prompt_text_bytes prompt_blocks)
         |> Result.map_error (fun over ->
+          ignore (reduce_previous () : bool);
           let err = Acp.Message_over_client_limit over in
           recovery_failure := recovery_failure_of_acp_error err;
           acp_error_to_core_error err)
@@ -4221,7 +4248,10 @@ let run_without_lifecycle
     let original_detail = Agent_core.Error.to_string original_error in
     let final_error =
       match Eio.Cancel.protect (fun () -> settle_failed_claim original_detail) with
-      | Ok () -> original_error
+      | Ok () ->
+        if local_fit.reduced && !recovery_failure = Session_store.Pre_dispatch_failed
+        then local_fit.released <- true;
+        original_error
       | Error recovery_detail ->
         internal_error
           (Printf.sprintf
@@ -4316,6 +4346,7 @@ let run
       ~media_store
       ?argument_source
       ?on_memory_capacity_refusal
+      ?fork_history
       ?official_task_reference
       ?composed_context
       ~accepts_image_input
@@ -4400,6 +4431,16 @@ let run
          Keeper_official_client_attempt.Effect_cell.read effect_cell
          = Keeper_provider_attempt_effect.Effect_attempted
        in
+       let same_run_retry_authorized () =
+           if Option.is_some official_client_continuation
+           then false
+           else (
+             match input_source with
+             | Keeper_request_source.Sessionless _ -> false
+             | Keeper_request_source.Keeper_history _ ->
+               Keeper_official_client_attempt.Effect_cell.read effect_cell
+               = Keeper_provider_attempt_effect.No_effect_observed)
+       in
        Keeper_context_overflow.retry
          ?on_memory_capacity_refusal
          ~on_memory_retry:(fun () ->
@@ -4411,15 +4452,7 @@ let run
              Keeper_context_overflow.default_shrink_capacity
                ~capacity:sent
            | Some _ | None -> default_capacity)
-         ~same_run_retry_authorized:(fun () ->
-           if Option.is_some official_client_continuation
-           then false
-           else (
-             match input_source with
-             | Keeper_request_source.Sessionless _ -> false
-             | Keeper_request_source.Keeper_history _ ->
-               Keeper_official_client_attempt.Effect_cell.read effect_cell
-               = Keeper_provider_attempt_effect.No_effect_observed))
+         ~same_run_retry_authorized
          ~shrink_admits_history:(fun ~capacity -> capacity > min_reserve_bytes)
          ~on_shrink_retry:
            (fun ~shrink_attempt ~previous_capacity ~capacity ->
@@ -4445,9 +4478,11 @@ let run
                 previous_capacity
                 capacity)
          ~attempt:(fun ~capacity:capacity_bytes ->
-           sent_start_bytes := None;
-           Keeper_official_client_attempt.Response_clock.restart response_clock;
-           run_without_lifecycle
+           let send local_fit =
+             sent_start_bytes := None;
+             Keeper_official_client_attempt.Response_clock.restart response_clock;
+             run_without_lifecycle
+             ~local_fit
              ~response_clock
              ~continuation_channel
              ~on_guidance_prepared
@@ -4509,7 +4544,18 @@ let run
              ~observe_effect_unavailable
              ~observe_effect_quiet
              ~has_effect_attempted
-             ~config)
+             ~config
+           in
+           let reduce () =
+             same_run_retry_authorized ()
+             && Option.exists Keeper_request_tool_access.omit_previous fork_history
+           in
+           let fit = {reduce; reduced=false; released=false} in
+           match send fit with
+           | Error _ when Keeper_fork_laws.local_retry
+               (same_run_retry_authorized ()) fit.reduced fit.released ->
+             send {reduce=(fun () -> false); reduced=false; released=false}
+           | (Ok _ | Error _) as outcome -> outcome)
          ())
 ;;
 

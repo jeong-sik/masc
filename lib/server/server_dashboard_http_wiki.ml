@@ -12,7 +12,6 @@ let error_result ?field ?extra code message =
   Error (Env.error_status code, Env.error_json ?field ?extra ~code message)
 ;;
 
-(* The answer of every wiki search that has no words. *)
 let search_without_words =
   ( Env.error_status Env.Invalid_param
   , Env.error_json ~field:"q" ~code:Env.Invalid_param "query parameter q is required" )
@@ -33,8 +32,7 @@ let log_json ?now ?limit ?before_idx ?page ~base_path () =
 let search_json ?now ?limit ~base_path ~query () =
   match Wiki_search.search ?limit ~base_path ~query () with
   | Error Wiki_search.Blank_query -> Error search_without_words
-  | Error (Wiki_search.Pages_unavailable msg) ->
-    error_result Env.Store_unavailable msg
+  | Error (Wiki_search.Pages_unavailable msg) -> error_result Env.Store_unavailable msg
   | Ok found -> Ok (Env.ok ?now (Wiki_search.to_json found))
 ;;
 
@@ -56,50 +54,6 @@ let get_page_json ?now ~base_path ~slug () =
   | Ok page -> Ok (Env.ok ?now (Wiki_detail_page.to_json page))
 ;;
 
-let today_line now =
-  let tm = Unix.localtime now in
-  Wiki_page.Line.of_calendar_date
-    ~year:(tm.tm_year + 1900)
-    ~month:(tm.tm_mon + 1)
-    ~day:tm.tm_mday
-;;
-
-let parse_line_field ~field value =
-  Wiki_page.Line.of_string value
-  |> Result.map_error (function
-       | Wiki_page.Line.Blank -> field, Printf.sprintf "%s must not be blank" field
-       | Wiki_page.Line.Spans_lines ->
-         field, Printf.sprintf "%s must be a single line" field
-       | Wiki_page.Line.Outer_whitespace ->
-         field, Printf.sprintf "%s must not start or end with whitespace" field)
-;;
-
-let parse_tags_field fields =
-  match List.assoc_opt "tags" fields with
-  | None -> Ok None
-  | Some (`List items) ->
-    let rec loop acc = function
-      | [] -> Ok (Some (List.rev acc))
-      | `String raw :: rest ->
-        (match Wiki_page.Tag.of_string raw with
-         | Ok tag -> loop (tag :: acc) rest
-         | Error problem ->
-           let reason =
-             match problem with
-             | Wiki_page.Tag.Not_a_line Wiki_page.Line.Blank -> "must not be blank"
-             | Wiki_page.Tag.Not_a_line Wiki_page.Line.Spans_lines ->
-               "must not span lines"
-             | Wiki_page.Tag.Not_a_line Wiki_page.Line.Outer_whitespace ->
-               "must not have outer whitespace"
-             | Wiki_page.Tag.Has_comma -> "must not contain a comma"
-           in
-           Error ("tags", Printf.sprintf "invalid tag %S: %s" raw reason))
-      | _ :: _ -> Error ("tags", "tags must be a list of strings")
-    in
-    loop [] items
-  | Some _ -> Error ("tags", "tags must be a list of strings")
-;;
-
 let string_field_opt fields name =
   match List.assoc_opt name fields with
   | None | Some `Null -> Ok None
@@ -114,398 +68,108 @@ let int_field_opt fields name =
   | Some _ -> Error (name, Printf.sprintf "%s must be an integer" name)
 ;;
 
+let request_of_fields fields =
+  let open Result.Syntax in
+  let* expected_sha256 = string_field_opt fields "expected_sha256" in
+  let* expected_revision = int_field_opt fields "expected_revision" in
+  let* title = string_field_opt fields "title" in
+  let* summary = string_field_opt fields "summary" in
+  let* raw_source = string_field_opt fields "source" in
+  let* source =
+    match raw_source with
+    | None -> Ok None
+    | Some raw ->
+      (match Wiki_page.source_of_string_opt raw with
+       | Some source -> Ok (Some source)
+       | None ->
+         Error
+           ( "source"
+           , Printf.sprintf "invalid source %S; expected one of: %s" raw
+               (String.concat ", " Wiki_page.valid_source_strings) ))
+  in
+  let* body =
+    match string_field_opt fields "body" with
+    | Ok (Some value) -> Ok value
+    | Ok None ->
+      (match string_field_opt fields "body_markdown" with
+       | Ok (Some value) -> Ok value
+       | Ok None -> Ok ""
+       | Error _ as error -> error)
+    | Error _ as error -> error
+  in
+  let* note = string_field_opt fields "note" in
+  let* tags =
+    match List.assoc_opt "tags" fields with
+    | None -> Ok None
+    | Some (`List items) ->
+      let rec loop acc = function
+        | [] -> Ok (Some (List.rev acc))
+        | `String raw :: rest -> loop (raw :: acc) rest
+        | _ -> Error ("tags", "tags must be a list of strings")
+      in
+      loop [] items
+    | Some _ -> Error ("tags", "tags must be a list of strings")
+  in
+  Ok { Wiki_page_save.expected_sha256; expected_revision; title; summary; source; tags; body; note }
+;;
+
+let saved_json ~now (saved : Wiki_page_save.saved) =
+  let action =
+    match saved.action with
+    | Wiki_page_save.Created -> "created"
+    | Wiki_page_save.Updated -> "updated"
+  in
+  let missing_media_field =
+    match saved.missing_media_refs with
+    | [] -> []
+    | missing -> [ "missing_media_refs", `List (List.map (fun value -> `String value) missing) ]
+  in
+  Env.ok ~now
+    (`Assoc
+      ([ "action", `String action
+       ; "slug", `String saved.slug
+       ; "revision", `Int saved.revision
+       ; "sha256", `String saved.sha256
+       ; ( "frontmatter"
+         , Wiki_detail_page.frontmatter_to_json
+             ~updated:(saved.updated :> string) saved.frontmatter )
+       ; "media_refs", `List (List.map (fun value -> `String value) saved.media_refs)
+       ; "warnings", `List (List.map (fun value -> `String value) saved.warnings)
+       ]
+       @ missing_media_field))
+;;
+
 let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () =
-  let base_path = config.Workspace.base_path in
   match Wiki_page_name.validate_page_name slug with
   | Error err ->
-    error_result
-      ~field:"slug"
-      Env.Invalid_param
+    error_result ~field:"slug" Env.Invalid_param
       (Wiki_page_name.page_name_error_to_string slug err)
   | Ok valid_slug ->
     (match Yojson.Safe.from_string body_str with
      | exception Yojson.Json_error msg ->
        error_result Env.Invalid_param ("invalid JSON: " ^ msg)
-     | (`Assoc fields) ->
-       let parsed =
-         let open Result.Syntax in
-         let* expected_sha256 = string_field_opt fields "expected_sha256" in
-         let* expected_revision = int_field_opt fields "expected_revision" in
-         let* raw_title = string_field_opt fields "title" in
-         let* raw_summary = string_field_opt fields "summary" in
-         let* raw_source = string_field_opt fields "source" in
-         let* raw_body =
-           match string_field_opt fields "body" with
-           | Ok (Some b) -> Ok (Some b)
-           | Ok None -> string_field_opt fields "body_markdown"
-           | Error _ as err -> err
-         in
-         let* raw_note = string_field_opt fields "note" in
-         let* tags = parse_tags_field fields in
-         let* author_line =
-           let actor_clean = String.trim actor in
-           let actor_str = if String.equal actor_clean "" then "operator" else actor_clean in
-           parse_line_field ~field:"actor" actor_str
-         in
-         let* title_line =
-           match raw_title with
-           | None -> Ok None
-           | Some s -> Result.map Option.some (parse_line_field ~field:"title" s)
-         in
-         let* summary_line =
-           match raw_summary with
-           | None -> Ok None
-           | Some s -> Result.map Option.some (parse_line_field ~field:"summary" s)
-         in
-         let* note_line =
-           match raw_note with
-           | None -> parse_line_field ~field:"note" "updated via HTTP API"
-           | Some s -> parse_line_field ~field:"note" s
-         in
-         let* source_opt =
-           match raw_source with
-           | None -> Ok None
-           | Some raw ->
-             (match Wiki_page.source_of_string_opt raw with
-              | Some src -> Ok (Some src)
-              | None ->
-                Error
-                  ( "source"
-                  , Printf.sprintf
-                      "invalid source %S; expected one of: %s"
-                      raw
-                      (String.concat ", " Wiki_page.valid_source_strings) ))
-         in
-         let* body =
-           match raw_body with
-           | Some b when not (String.equal b "") -> Ok b
-           | Some _ | None -> Error ("body", "body is required and must not be empty")
-         in
-         Ok
-           ( expected_sha256
-           , expected_revision
-           , title_line
-           , summary_line
-           , source_opt
-           , tags
-           , body
-           , note_line
-           , author_line )
-       in
-       (match parsed with
-        | Error (field, msg) -> error_result ~field Env.Validation_failed msg
-        | Ok
-            ( expected_sha256
-            , expected_revision
-            , title_line
-            , summary_line
-            , source_opt
-            , tags
-            , body
-            , note_line
-            , author_line ) ->
-          let root = Tool_wiki.wiki_root ~base_path in
-          (match Fs_compat.mkdir_p root with
-           | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-           | exception exn ->
-             error_result
-               Env.Store_unavailable
-               ("wiki directory error: " ^ Printexc.to_string exn)
-           | () ->
-             let lock_path = Filename.concat root ".wiki.lock" in
-             (match
-                File_lock_eio.with_durable_lock ~lock_path (fun () ->
-                  let path = Tool_wiki.page_path ~base_path valid_slug in
-                  let exists = Sys.file_exists path in
-                  if exists
-                  then (
-                    match Wiki_pages.read_file_safe path with
-                    | Error msg -> error_result Env.Store_unavailable msg
-                    | Ok current_raw ->
-                      let current_sha = Env.sha256_hex current_raw in
-                      (match Wiki_page.parse_frontmatter current_raw with
-                       | Error err ->
-                         error_result
-                           Env.Store_unavailable
-                           ("existing page frontmatter is unreadable: "
-                            ^ Wiki_page.frontmatter_error_to_string err)
-                       | Ok current_fm ->
-                         let cas_provided =
-                           Option.is_some expected_sha256 || Option.is_some expected_revision
-                         in
-                         let cas_ok =
-                           if not cas_provided
-                           then false
-                           else (
-                             let sha_ok =
-                               match expected_sha256 with
-                               | None -> true
-                               | Some exp ->
-                                 String.equal (String.lowercase_ascii exp) current_sha
-                             in
-                             let rev_ok =
-                               match expected_revision with
-                               | None -> true
-                               | Some exp -> exp = current_fm.revision
-                             in
-                             sha_ok && rev_ok)
-                         in
-                         if not cas_ok
-                         then
-                           error_result
-                             Env.Conflict_cas
-                             ~extra:
-                               [ "current_sha256", `String current_sha
-                               ; "current_revision", `Int current_fm.revision
-                               ]
-                             (if cas_provided
-                              then "wiki page changed since last read"
-                              else
-                                "expected_sha256 or expected_revision is required when updating an existing wiki page")
-                         else (
-                           match source_opt with
-                           | Some src when src <> current_fm.source ->
-                             error_result
-                               ~field:"source"
-                               Env.Validation_failed
-                               "source cannot change on update"
-                           | Some _ | None ->
-                             let next_rev = current_fm.revision + 1 in
-                             let updated_day = today_line now in
-                             let next_fm =
-                               { current_fm with
-                                 title = Option.value title_line ~default:current_fm.title
-                               ; summary =
-                                   Option.value summary_line ~default:current_fm.summary
-                               ; revision = next_rev
-                               ; tags = Option.value tags ~default:current_fm.tags
-                               }
-                             in
-                             let rendered =
-                               Wiki_page.render_page next_fm ~updated:updated_day ~body
-                             in
-                             (match Fs_compat.save_file_atomic path rendered with
-                              | Error msg ->
-                                error_result
-                                  Env.Store_unavailable
-                                  ("atomic write failed: " ^ msg)
-                              | Ok () ->
-                                let log_line =
-                                  Wiki_journal.log_line
-                                    ~time:(Unix.localtime now)
-                                    ~action:Wiki_journal.Updated
-                                    ~revision:next_rev
-                                    ~page:valid_slug
-                                    ~author:(author_line :> string)
-                                    ~note:(note_line :> string)
-                                in
-                                let log_warning =
-                                  match Wiki_journal.append_log ~wiki_root:root log_line with
-                                  | Ok () -> None
-                                  | Error msg -> Some ("log.md append failed: " ^ msg)
-                                in
-                                let index_warning =
-                                  match Tool_wiki.read_index_entries ~base_path with
-                                  | Error msg -> Some ("index scan failed: " ^ msg)
-                                  | Ok entries ->
-                                    (match Wiki_journal.write_index ~wiki_root:root entries with
-                                     | Ok () -> None
-                                     | Error msg -> Some ("index.md write failed: " ^ msg))
-                                in
-                                let new_sha = Env.sha256_hex rendered in
-                                Audit_log.log_action
-                                  config
-                                  ~agent_id:(author_line :> string)
-                                  ~action:(Audit_log.Custom "wiki_update")
-                                  ~details:
-                                    (`Assoc
-                                      [ "slug", `String valid_slug
-                                      ; "revision", `Int next_rev
-                                      ; "before_sha256", `String current_sha
-                                      ; "after_sha256", `String new_sha
-                                      ])
-                                  ~outcome:Audit_log.Success
-                                  ();
-                                Env.announce_v2_dataset
-                                  ~dataset:"wiki"
-                                  ~extra:
-                                    [ "slug", `String valid_slug
-                                    ; "revision", `Int next_rev
-                                    ]
-                                  ();
-                                let media_refs, missing_media_refs =
-                                  Wiki_link.page_media_references body
-                                  |> Workspace_media.check_references ~base_path
-                                in
-                                let media_warning =
-                                  match missing_media_refs with
-                                  | [] -> None
-                                  | missing ->
-                                    Some
-                                      ("referenced workspace media not found in store: "
-                                       ^ String.concat ", " missing)
-                                in
-                                let warnings =
-                                  List.filter_map
-                                    Fun.id
-                                    [ log_warning; index_warning; media_warning ]
-                                in
-                                let missing_media_field =
-                                  match missing_media_refs with
-                                  | [] -> []
-                                  | missing ->
-                                    [ ( "missing_media_refs"
-                                      , `List (List.map (fun s -> `String s) missing) )
-                                    ]
-                                in
-                                Ok
-                                  (Env.ok
-                                     ~now
-                                     (`Assoc
-                                       ([ "action", `String "updated"
-                                        ; "slug", `String valid_slug
-                                        ; "revision", `Int next_rev
-                                        ; "sha256", `String new_sha
-                                        ; ( "frontmatter"
-                                          , Wiki_detail_page.frontmatter_to_json
-                                              ~updated:(updated_day :> string)
-                                              next_fm )
-                                        ; ( "media_refs"
-                                          , `List (List.map (fun s -> `String s) media_refs) )
-                                        ; ( "warnings"
-                                          , `List
-                                              (List.map (fun w -> `String w) warnings) )
-                                        ]
-                                        @ missing_media_field)))))))
-                  else (
-                    (* Creating a new wiki page *)
-                    match expected_sha256, expected_revision with
-                    | Some _, _ | _, Some _ ->
-                      error_result
-                        Env.Conflict_cas
-                        "cannot supply expected_sha256 or expected_revision when creating a new page"
-                    | None, None ->
-                      (match title_line, summary_line, source_opt with
-                       | None, _, _ ->
-                         error_result
-                           ~field:"title"
-                           Env.Validation_failed
-                           "title is required when creating a new page"
-                       | _, None, _ ->
-                         error_result
-                           ~field:"summary"
-                           Env.Validation_failed
-                           "summary is required when creating a new page"
-                       | _, _, None ->
-                         error_result
-                           ~field:"source"
-                           Env.Validation_failed
-                           "source is required when creating a new page"
-                       | Some title, Some summary, Some source ->
-                         let day = today_line now in
-                         let fm =
-                           { Wiki_page.title
-                           ; summary
-                           ; source
-                           ; author = author_line
-                           ; created = day
-                           ; revision = 1
-                           ; tags = Option.value tags ~default:[]
-                           }
-                         in
-                         let rendered = Wiki_page.render_page fm ~updated:day ~body in
-                         (match Fs_compat.save_file_atomic path rendered with
-                          | Error msg ->
-                            error_result
-                              Env.Store_unavailable
-                              ("atomic write failed: " ^ msg)
-                          | Ok () ->
-                            let log_line =
-                              Wiki_journal.log_line
-                                ~time:(Unix.localtime now)
-                                ~action:Wiki_journal.Created
-                                ~revision:1
-                                ~page:valid_slug
-                                ~author:(author_line :> string)
-                                ~note:(summary :> string)
-                            in
-                            let log_warning =
-                              match Wiki_journal.append_log ~wiki_root:root log_line with
-                              | Ok () -> None
-                              | Error msg -> Some ("log.md append failed: " ^ msg)
-                            in
-                            let index_warning =
-                              match Tool_wiki.read_index_entries ~base_path with
-                              | Error msg -> Some ("index scan failed: " ^ msg)
-                              | Ok entries ->
-                                (match Wiki_journal.write_index ~wiki_root:root entries with
-                                 | Ok () -> None
-                                 | Error msg -> Some ("index.md write failed: " ^ msg))
-                            in
-                            let new_sha = Env.sha256_hex rendered in
-                            Audit_log.log_action
-                              config
-                              ~agent_id:(author_line :> string)
-                              ~action:(Audit_log.Custom "wiki_create")
-                              ~details:
-                                (`Assoc
-                                  [ "slug", `String valid_slug
-                                  ; "revision", `Int 1
-                                  ; "after_sha256", `String new_sha
-                                  ])
-                              ~outcome:Audit_log.Success
-                              ();
-                            Env.announce_v2_dataset
-                              ~dataset:"wiki"
-                              ~extra:[ "slug", `String valid_slug; "revision", `Int 1 ]
-                              ();
-                            let media_refs, missing_media_refs =
-                              Wiki_link.page_media_references body
-                              |> Workspace_media.check_references ~base_path
-                            in
-                            let media_warning =
-                              match missing_media_refs with
-                              | [] -> None
-                              | missing ->
-                                Some
-                                  ("referenced workspace media not found in store: "
-                                   ^ String.concat ", " missing)
-                            in
-                            let warnings =
-                              List.filter_map
-                                Fun.id
-                                [ log_warning; index_warning; media_warning ]
-                            in
-                            let missing_media_field =
-                              match missing_media_refs with
-                              | [] -> []
-                              | missing ->
-                                [ ( "missing_media_refs"
-                                  , `List (List.map (fun s -> `String s) missing) )
-                                ]
-                            in
-                            Ok
-                              (Env.ok
-                                 ~now
-                                 (`Assoc
-                                   ([ "action", `String "created"
-                                    ; "slug", `String valid_slug
-                                    ; "revision", `Int 1
-                                    ; "sha256", `String new_sha
-                                    ; ( "frontmatter"
-                                      , Wiki_detail_page.frontmatter_to_json ~updated:(day :> string) fm )
-                                    ; ( "media_refs"
-                                      , `List (List.map (fun s -> `String s) media_refs) )
-                                    ; ( "warnings"
-                                      , `List (List.map (fun w -> `String w) warnings) )
-                                    ]
-                                    @ missing_media_field)))))))
-              with
-              | Ok res -> res
-              | Error err ->
-                error_result
-                  Env.Store_unavailable
-                  ("wiki lock failed: " ^ File_lock_eio.durable_lock_error_to_string err))))
+     | `Assoc fields ->
+       (match request_of_fields fields with
+        | Error (field, message) -> error_result ~field Env.Validation_failed message
+        | Ok request ->
+          (match Wiki_page_save.save ~now ~config ~actor ~slug:valid_slug request with
+           | Wiki_page_save.Saved saved -> Ok (saved_json ~now saved)
+           | Wiki_page_save.Conflict_cas conflict ->
+             let extra =
+               List.filter_map Fun.id
+                 [ Option.map (fun value -> "current_sha256", `String value) conflict.current_sha256
+                 ; Option.map (fun value -> "current_revision", `Int value) conflict.current_revision
+                 ]
+             in
+             error_result Env.Conflict_cas ~extra conflict.message
+           | Wiki_page_save.Validation_failed { kind; field; message } ->
+             let code =
+               match kind with
+               | Wiki_page_save.Invalid_param -> Env.Invalid_param
+               | Wiki_page_save.Validation_failed -> Env.Validation_failed
+             in
+             error_result ?field code message
+           | Wiki_page_save.Unavailable message -> error_result Env.Store_unavailable message))
      | _ -> error_result Env.Invalid_param "request body must be a JSON object")
 ;;
 

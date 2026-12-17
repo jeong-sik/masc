@@ -4892,6 +4892,7 @@ type Mutation {
   removeSharedStorage(expectedRevision: String!, storage: String!): SharedStorageRemoveOutcome!
   registerSharedStorageS3(accessKeyId: String!, bucket: String!, endpoint: String!, name: String!, pathStyle: Boolean, prefix: String, provider: SharedStorageS3Provider!, region: String!, secretAccessKey: String!): SharedStorageS3ConnectResult!
   testSharedStorageS3(storage: String!): SharedStorageS3ProbeResult!
+  saveWikiPage(input: SaveWikiPageInput!): SaveWikiPageResult!
 }
 
 interface Node {
@@ -7209,6 +7210,44 @@ type SavePatchSuccess {
   patch: PatchbayPatch!
 }
 
+type SaveWikiPageConflict {
+  message: String!
+  page: WikiPage
+}
+
+input SaveWikiPageInput {
+  slug: String!
+  title: String
+  summary: String
+  source: WikiSource
+  tags: [String!]
+  body: String!
+  note: String
+  expectedSha256: String
+  expectedRevision: Int
+}
+
+union SaveWikiPageResult = SaveWikiPageConflict | SaveWikiPageSuccess | SaveWikiPageUnavailable | SaveWikiPageValidationFailure
+
+type SaveWikiPageSuccess {
+  action: WikiSaveAction!
+  slug: String!
+  revision: Int!
+  sha256: String!
+  warnings: [String!]!
+  missingMediaRefs: [String!]!
+  page: WikiPage!
+}
+
+type SaveWikiPageUnavailable {
+  message: String!
+}
+
+type SaveWikiPageValidationFailure {
+  field: String
+  message: String!
+}
+
 type ScheduleActor {
   actorId: String!
   kind: ScheduleActorKind!
@@ -8895,6 +8934,11 @@ enum WikiPageSort {
   TITLE
   UPDATED
   RANK
+}
+
+enum WikiSaveAction {
+  CREATED
+  UPDATED
 }
 
 type WikiSearch {

@@ -331,4 +331,486 @@ describe('WikiTab Relay index', () => {
     await settle()
     expect(indexCalls).toBe(2)
   })
+
+  it('does not apply an older index refresh to newer filter variables', async () => {
+    let indexCalls = 0
+    let filteredCalls = 0
+    let completeRefresh!: () => void
+    let completeFiltered!: () => void
+    const unfiltered = wikiPage(1, { title: 'Alpha unfiltered' })
+    const research = wikiPage(76, { source: 'RESEARCH', title: 'Research filtered' })
+    const refreshResponse = new Promise<Response>((resolve) => {
+      completeRefresh = () => resolve(jsonResponse({
+        data: { wikiIndex: indexPayload([unfiltered], false) },
+      }))
+    })
+    const filteredResponse = new Promise<Response>((resolve) => {
+      completeFiltered = () => resolve(jsonResponse({
+        data: { wikiIndex: indexPayload([research], false) },
+      }))
+    })
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        indexCalls += 1
+        if (indexCalls === 2) return refreshResponse
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: indexPayload([unfiltered], false) },
+        }))
+      }
+      if (call?.op === 'WikiPageListPaginationQuery') {
+        filteredCalls += 1
+        return filteredResponse
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        const slug = String(call.variables.slug)
+        return Promise.resolve(jsonResponse({
+          data: { wikiPage: wikiDetail(slug, slug === 'page-076' ? research : unfiltered) },
+        }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    expect(container.textContent).toContain('Alpha unfiltered')
+    const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="Wiki 목록 새로고침"]')!
+    act(() => refresh.click())
+    await settle(2)
+    expect(indexCalls).toBe(2)
+
+    const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
+    act(() => {
+      source.value = 'research'
+      source.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle(2)
+    expect(filteredCalls).toBe(1)
+
+    completeRefresh()
+    await settle()
+    expect(container.textContent).toContain('Alpha unfiltered')
+    expect(container.textContent).not.toContain('Wiki 인덱스 조회 실패')
+
+    completeFiltered()
+    await settle()
+    expect(container.textContent).toContain('Research filtered')
+    expect(container.textContent).not.toContain('Wiki 인덱스 조회 실패')
+  })
+
+  it('revalidates the mounted Lint and Log once for coalesced Wiki frames', async () => {
+    let lintCalls = 0
+    let logCalls = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: indexPayload([wikiPage(1)], false) },
+        }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
+      }
+      if (call?.op === 'WikiTabLintQuery') {
+        lintCalls += 1
+        return Promise.resolve(jsonResponse({
+          data: {
+            wikiIndex: {
+              __typename: 'WikiIndex',
+              lint: {
+                __typename: 'WikiLint',
+                totalFindings: 0,
+                counts: [],
+                duplicateTitleCandidates: [],
+                findings: [],
+              },
+            },
+          },
+        }))
+      }
+      if (call?.op === 'WikiLogPanelQuery') {
+        logCalls += 1
+        return Promise.resolve(jsonResponse({
+          data: {
+            wikiLog: {
+              __typename: 'WikiLog',
+              totalLines: 0,
+              unknownAction: 0,
+              unreadableLine: 0,
+              limit: 100,
+              entries: [],
+            },
+          },
+        }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    const emitWikiFrames = async () => {
+      const encoder = new TextEncoder()
+      let events!: ReadableStreamDefaultController<Uint8Array>
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          events = controller
+        },
+      })
+      const running = startObserverStream({
+        fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+        autoReconnect: false,
+      })
+      await act(async () => {
+        events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki"}\n\n'))
+        events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki_updated"}\n\n'))
+        events.close()
+        await running
+      })
+      await settle()
+    }
+
+    await mount()
+    const view = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')!
+    act(() => {
+      view.value = 'lint'
+      view.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(lintCalls).toBe(1)
+    await emitWikiFrames()
+    expect(lintCalls).toBe(2)
+
+    act(() => {
+      view.value = 'log'
+      view.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(logCalls).toBe(1)
+    await emitWikiFrames()
+    expect(logCalls).toBe(2)
+    expect(lintCalls).toBe(2)
+  })
+
+  it('preserves edits made while a save is in flight', async () => {
+    let saveCalls = 0
+    let completeSave!: () => void
+    const saveResponse = new Promise<Response>((resolve) => {
+      completeSave = () => resolve(jsonResponse({
+        data: {
+          saveWikiPage: {
+            __typename: 'SaveWikiPageSuccess',
+            action: 'UPDATED',
+            slug: 'page-001',
+            revision: 2,
+            sha256: 'sha-page-001-2',
+            warnings: [],
+            missingMediaRefs: [],
+            savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
+          },
+        },
+      }))
+    })
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: indexPayload([wikiPage(1)], false) },
+        }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
+      }
+      if (call?.op === 'WikiTabSaveMutation') {
+        saveCalls += 1
+        return saveResponse
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 편집'))!
+    act(() => edit.click())
+    await settle()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    act(() => {
+      textarea.value = 'First submitted body'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 저장'))!
+    act(() => save.click())
+    await settle()
+    expect(saveCalls).toBe(1)
+
+    act(() => {
+      textarea.value = 'Follow-up edit not yet saved'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    completeSave()
+    await settle()
+
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
+      .toBe('Follow-up edit not yet saved')
+  })
+
+  it('preserves a draft recreated for the same slug while an earlier save is in flight', async () => {
+    let completeSave!: () => void
+    const saveResponse = new Promise<Response>((resolve) => {
+      completeSave = () => resolve(jsonResponse({
+        data: {
+          saveWikiPage: {
+            __typename: 'SaveWikiPageSuccess',
+            action: 'UPDATED',
+            slug: 'page-001',
+            revision: 2,
+            sha256: 'sha-page-001-2',
+            warnings: [],
+            missingMediaRefs: [],
+            savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
+          },
+        },
+      }))
+    })
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: indexPayload([wikiPage(1)], false) },
+        }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
+      }
+      if (call?.op === 'WikiTabSaveMutation') return saveResponse
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    const editButton = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 편집'))!
+    act(() => editButton().click())
+    await settle()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    act(() => {
+      textarea.value = 'First submitted body'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 저장'))!
+    act(() => save.click())
+    await settle()
+
+    const cancel = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '취소')!
+    act(() => cancel.click())
+    await settle()
+    act(() => editButton().click())
+    await settle()
+    const recreated = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    act(() => {
+      recreated.value = 'Recreated draft must survive'
+      recreated.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    completeSave()
+    await settle()
+
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
+      .toBe('Recreated draft must survive')
+  })
+
+  it('retries a create conflict as an update with the returned CAS revision and SHA', async () => {
+    const saveInputs: Fixture[] = []
+    let detailCalls = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload([], false) } }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        detailCalls += 1
+        return Promise.resolve(jsonResponse({
+          data: { wikiPage: wikiDetail('page-001', { revision: 4, sha256: 'sha-local-4' }) },
+        }))
+      }
+      if (call?.op === 'WikiTabSaveMutation') {
+        const saveInput = call.variables.input as Fixture
+        saveInputs.push(saveInput)
+        if (saveInputs.length === 1) {
+          return Promise.resolve(jsonResponse({
+            data: {
+              saveWikiPage: {
+                __typename: 'SaveWikiPageConflict',
+                message: 'another writer created this slug',
+                currentPage: wikiDetail('page-001', { revision: 3, sha256: 'sha-server-3' }),
+              },
+            },
+          }))
+        }
+        return Promise.resolve(jsonResponse({
+          data: {
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'page-001',
+              revision: 4,
+              sha256: 'sha-local-4',
+              warnings: [],
+              missingMediaRefs: [],
+              savedPage: wikiDetail('page-001', { revision: 4, sha256: 'sha-local-4' }),
+            },
+          },
+        }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    const create = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('+ 새 페이지'))!
+    act(() => create.click())
+    await settle()
+    const slug = container.querySelector<HTMLInputElement>('#wiki-slug')!
+    const title = container.querySelector<HTMLInputElement>('#wiki-title')!
+    const summary = container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')!
+    const body = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    act(() => {
+      slug.value = 'page-001'
+      slug.dispatchEvent(new Event('input', { bubbles: true }))
+      title.value = 'Created locally'
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+      summary.value = 'Local summary'
+      summary.dispatchEvent(new Event('input', { bubbles: true }))
+      body.value = 'Local body'
+      body.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 저장'))!
+    act(() => save.click())
+    await settle()
+    expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
+    expect(saveInputs[0]).toMatchObject({ expectedSha256: null, expectedRevision: null })
+
+    const retry = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Rebase & Retry'))!
+    act(() => retry.click())
+    await settle()
+
+    expect(saveInputs).toHaveLength(2)
+    expect(saveInputs[1]).toMatchObject({ expectedSha256: 'sha-server-3', expectedRevision: 3 })
+    expect(detailCalls).toBe(0)
+    expect(container.querySelector('textarea[aria-label="Markdown 본문 편집기"]')).toBeNull()
+  })
+
+  it('refreshes an open Lint report once after saving without detail or search reads', async () => {
+    let indexCalls = 0
+    let lintCalls = 0
+    let detailCalls = 0
+    let searchCalls = 0
+    let saveCalls = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (!call) return Promise.resolve(jsonResponse({}))
+      if (call.op === 'WikiTabIndexQuery') {
+        indexCalls += 1
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: indexPayload([wikiPage(1)], false) },
+        }))
+      }
+      if (call.op === 'WikiPageDetailQuery') {
+        detailCalls += 1
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
+      }
+      if (call.op === 'WikiTabLintQuery') {
+        lintCalls += 1
+        const hasFinding = lintCalls === 1
+        return Promise.resolve(jsonResponse({
+          data: {
+            wikiIndex: {
+              __typename: 'WikiIndex',
+              lint: {
+                __typename: 'WikiLint',
+                totalFindings: hasFinding ? 1 : 0,
+                counts: hasFinding
+                  ? [{ __typename: 'WikiLintCount', kind: 'UNSUPPORTED_LINK', count: 1 }]
+                  : [],
+                duplicateTitleCandidates: [],
+                findings: hasFinding
+                  ? [{
+                      __typename: 'WikiLintFinding',
+                      kind: 'UNSUPPORTED_LINK',
+                      subject: 'page-001',
+                      page: 'page-001',
+                      file: 'page-001.md',
+                      line: 1,
+                      target: 'raw:before-save',
+                      form: 'link',
+                      reason: 'before-save unsupported link',
+                    }]
+                  : [],
+              },
+            },
+          },
+        }))
+      }
+      if (call.op === 'WikiTabSaveMutation') {
+        saveCalls += 1
+        return Promise.resolve(jsonResponse({
+          data: {
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'page-001',
+              revision: 2,
+              sha256: 'sha-page-001-2',
+              warnings: [],
+              missingMediaRefs: [],
+              savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
+            },
+          },
+        }))
+      }
+      if (call.op === 'WikiSearchQuery') {
+        searchCalls += 1
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    const view = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')!
+    act(() => {
+      view.value = 'lint'
+      view.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(lintCalls).toBe(1)
+    expect(container.textContent).toContain('before-save unsupported link')
+
+    const detailReadsBeforeSave = detailCalls
+    const searchReadsBeforeSave = searchCalls
+    const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 편집'))!
+    act(() => edit.click())
+    await settle()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    act(() => {
+      textarea.value = 'Saved body'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('CAS 저장'))!
+    act(() => save.click())
+    await settle()
+
+    expect(saveCalls).toBe(1)
+    expect(indexCalls).toBe(2)
+    expect(lintCalls).toBe(2)
+    expect(detailCalls).toBe(detailReadsBeforeSave)
+    expect(searchCalls).toBe(searchReadsBeforeSave)
+    expect(container.textContent).not.toContain('before-save unsupported link')
+    expect(container.textContent).toContain('Lint 경고가 없습니다 (0).')
+  })
 })

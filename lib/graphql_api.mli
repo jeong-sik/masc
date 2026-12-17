@@ -13,7 +13,7 @@
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
-    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
+    ([saveWikiPage], [savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
     [setKeeperGroup], [changeSharedStorageGrant], [changeSharedStorageAddonGrant],
     [registerSharedStoragePreset], [removeSharedStorage]), built with closed-sum enums and unions (no
     payload-carrying enum types, no flat status strings). Mutations are

@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { Suspense, useCallback, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { graphql } from 'relay-runtime'
 import { useFragment, usePreloadedQuery, useQueryLoader, type PreloadedQuery } from 'react-relay'
 import type { WikiLogPanelQuery } from '../../__generated__/WikiLogPanelQuery.graphql'
@@ -8,6 +8,7 @@ import { ErrorBoundary } from '../../components/common/error-boundary'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
 import { formatRelativeTime } from '../../lib/format-time'
 
 const wikiLogPanelQuery = graphql`
@@ -70,21 +71,44 @@ export function WikiLogPanel(props: { readonly onSelectPage: (slug: string) => v
   const [queryRef, loadQuery, disposeQuery] = useQueryLoader<WikiLogPanelQuery>(wikiLogPanelQuery)
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const [retryVersion, setRetryVersion] = useState(0)
-  const refresh = useCallback(async (): Promise<boolean> => {
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null)
+  const refresh = useCallback((): Promise<boolean> => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current
     setRefreshError(null)
-    const result = await fetchRelayQuery<WikiLogPanelQuery>(wikiLogPanelQuery, { limit: 100 })
-    if (!result.ok) {
-      setRefreshError(result.error.message)
-      return false
-    }
-    loadQuery({ limit: 100 }, { fetchPolicy: 'store-only' })
-    return true
+    const flight = (async () => {
+      const result = await fetchRelayQuery<WikiLogPanelQuery>(wikiLogPanelQuery, { limit: 100 })
+      if (!result.ok) {
+        setRefreshError(result.error.message)
+        return false
+      }
+      loadQuery({ limit: 100 }, { fetchPolicy: 'store-only' })
+      return true
+    })()
+    refreshInFlightRef.current = flight
+    void flight.finally(() => {
+      if (refreshInFlightRef.current === flight) refreshInFlightRef.current = null
+    })
+    return flight
   }, [loadQuery])
 
   useEffect(() => {
     loadQuery({ limit: 100 }, { fetchPolicy: 'store-or-network' })
     return () => disposeQuery()
   }, [loadQuery, disposeQuery])
+
+  useEffect(() => {
+    const unsubscribeFrames = subscribeObserverFrames((frame) => {
+      const topics = extractObserverTopics(frame)
+      if (topics.includes('wiki') || topics.includes('wiki_updated')) void refresh()
+    })
+    const unsubscribeResync = subscribeObserverResync(() => {
+      void refresh()
+    })
+    return () => {
+      unsubscribeFrames()
+      unsubscribeResync()
+    }
+  }, [refresh])
 
   return html`
     <div className="kn-detail-pad kn-scroll-pad">

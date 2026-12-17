@@ -1,5 +1,4 @@
 import type { PortraitSlot } from '../../lib/keeper-portrait'
-import { readInstantMs } from '../../lib/format-time'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
 import { isStringArray } from '../../lib/type-guards'
@@ -18,7 +17,7 @@ import { isStringArray } from '../../lib/type-guards'
  *   all milli parsers distinguish absent (`"없음"`) from zero (`"0.000"`).
  */
 
-import { parseStoredHandoff, type StoredHandoff } from '../../store-normalizers'
+import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
   GateDecisionSource,
@@ -821,9 +820,8 @@ export type TaskFlawRejections =
   /** The answer carries a list this dashboard does not read. */
   | { readonly kind: 'unreadable' }
 
-/** The server's words for whether a rejection reached its producer's queue. */
-const REJECTION_DELIVERIES = ['awaiting_delivery', 'delivered'] as const
-export type RejectionDelivery = (typeof REJECTION_DELIVERIES)[number]
+/** Whether a rejection reached its producer's queue. */
+export type RejectionDelivery = 'awaiting_delivery' | 'delivered'
 
 /** A rejection the backlog still holds for a Task. It holds one from the
  *  verdict until the Task is submitted again, completed, cancelled, deleted
@@ -839,85 +837,6 @@ export type UnansweredRejection =
     }
   /** The row carries a rejection whose time or delivery did not read. */
   | { readonly kind: 'unreadable' }
-
-/** The row's `unanswered_rejection`. Null when the row carries none: the
- *  server writes null for a Task without one, and the planning rows do not
- *  carry the field. Only the two values the row shows are read, so one that
- *  does not read is still a rejection, and the row says it could not time it. */
-export function decodeUnansweredRejection(raw: unknown): UnansweredRejection | null {
-  if (raw === null || raw === undefined) return null
-  if (!isRecord(raw)) return { kind: 'unreadable' }
-  const committedAtMs = readInstantMs(asNonEmptyString(raw.committed_at))
-  const delivery = REJECTION_DELIVERIES.find((word) => word === raw.delivery)
-  if (committedAtMs === null || delivery === undefined) return { kind: 'unreadable' }
-  return { kind: 'read', committedAtMs, delivery }
-}
-
-// The server calls a value blank when OCaml's String.trim leaves nothing, and
-// that trims only ' ', '\t', '\n', '\r' and '\f'. A value the server keeps,
-// such as one ideographic space, reads here as it is.
-const SERVER_BLANK = /^[ \t\n\r\f]*$/
-
-function storedText(raw: unknown): string | null {
-  return typeof raw === 'string' && !SERVER_BLANK.test(raw) ? raw : null
-}
-
-function decodeTaskFlaws(raw: unknown): readonly TaskFlaw[] | null {
-  if (!Array.isArray(raw) || raw.length === 0) return null
-  const flaws: TaskFlaw[] = []
-  for (const item of raw) {
-    if (!isRecord(item)) return null
-    const id = storedText(item.id)
-    const description = storedText(item.description)
-    if (id === null || description === null) return null
-    flaws.push({ id, description })
-  }
-  return flaws
-}
-
-function decodeTaskFlawProgress(raw: unknown): TaskFlawProgress | null {
-  if (!isRecord(raw)) return null
-  switch (raw.kind) {
-    case 'first': return { kind: 'first' }
-    case 'shrunk': return { kind: 'shrunk' }
-    case 'not_shrinking': {
-      const previous = decodeTaskFlaws(raw.previous)
-      return previous === null ? null : { kind: 'not_shrinking', previous }
-    }
-    default: return null
-  }
-}
-
-function decodeTaskFlawRejection(raw: unknown): TaskFlawRejection | null {
-  if (!isRecord(raw)) return null
-  const verificationId = storedText(raw.verification_id)
-  const rejectedAt = storedText(raw.rejected_at)
-  const authority = isRecord(raw.authority) ? raw.authority : null
-  const authorityKind = COMPLETION_AUTHORITY_KINDS.find((kind) => kind === authority?.kind)
-  const authorityActor = storedText(authority?.actor)
-  const flaws = decodeTaskFlaws(raw.flaws)
-  const progress = decodeTaskFlawProgress(raw.progress)
-  if (
-    verificationId === null || rejectedAt === null || authorityKind === undefined
-    || authorityActor === null || flaws === null || progress === null
-  ) return null
-  return { verificationId, authorityKind, authorityActor, flaws, progress, rejectedAt }
-}
-
-/** The row's `flaw_rejections`. The server leaves the key out while no
- *  rejection named flaws. A list with a row that does not read is not cut
- *  short: the whole list says it could not be read. */
-function decodeTaskFlawRejections(raw: unknown): TaskFlawRejections {
-  if (raw === undefined) return { kind: 'read', rows: [] }
-  if (!Array.isArray(raw)) return { kind: 'unreadable' }
-  const rows: TaskFlawRejection[] = []
-  for (const item of raw) {
-    const row = decodeTaskFlawRejection(item)
-    if (row === null) return { kind: 'unreadable' }
-    rows.push(row)
-  }
-  return { kind: 'read', rows }
-}
 
 export function parseTaskStatus(raw: unknown): TaskStatus | null {
   if (typeof raw === 'string') {
@@ -940,40 +859,6 @@ export function parseTaskStatus(raw: unknown): TaskStatus | null {
     return kind ? parseTaskStatus(kind) : null
   }
   return null
-}
-
-export function decodeTaskItem(raw: unknown): TaskItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const title = asNonEmptyString(raw.title)
-  const status = parseTaskStatus(raw.status)
-  if (!id || !title || !status) return null
-  const statusObj = isRecord(raw.status) ? raw.status : null
-  const assignee = asNonEmptyString(raw.assignee) ?? (statusObj ? asNonEmptyString(statusObj.assignee) : null)
-  const verificationId =
-    asNonEmptyString(raw.verification_id) ?? (statusObj ? asNonEmptyString(statusObj.verification_id) : null)
-  const cancelledBy =
-    asNonEmptyString(raw.cancelled_by) ?? (statusObj ? asNonEmptyString(statusObj.cancelled_by) : null)
-  const cancelReason =
-    asNonEmptyString(raw.reason) ?? (statusObj ? asNonEmptyString(statusObj.reason) : null)
-
-  return {
-    id,
-    title,
-    description: asNonEmptyString(raw.description),
-    priority: asSafeInt(raw.priority) ?? 2,
-    status,
-    assignee,
-    goalId: asNonEmptyString(raw.goal_id),
-    verificationId,
-    createdAt: asNonEmptyString(raw.created_at),
-    updatedAt: asNonEmptyString(raw.updated_at),
-    cancelledBy,
-    cancelReason,
-    unansweredRejection: decodeUnansweredRejection(raw.unanswered_rejection),
-    flawRejections: decodeTaskFlawRejections(raw.flaw_rejections),
-    handoff: parseStoredHandoff(raw.handoff_context),
-  }
 }
 
 export interface TaskFilterCounts {

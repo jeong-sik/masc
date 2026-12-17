@@ -17,6 +17,7 @@ import type { StoredHandoff } from '../../store-normalizers'
 import type { TaskSourcesExecutionQuery } from '../../__generated__/TaskSourcesExecutionQuery.graphql'
 import type { TaskSourcesGoal_goal$key } from '../../__generated__/TaskSourcesGoal_goal.graphql'
 import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPlanningQuery.graphql'
+import type { TaskSourcesTask_task$data, TaskSourcesTask_task$key } from '../../__generated__/TaskSourcesTask_task.graphql'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
 import {
   asNonEmptyString, asSafeInt, isRecord,
@@ -30,6 +31,87 @@ const taskSourcesGoalFragment = graphql`
     title
     phase {
       kind
+    }
+  }
+`
+
+/** The Task fields a `TaskItem` reads. The list and the lookup of a Task the
+ *  list does not show both spread it, so a linked Task reads like a listed one. */
+const taskSourcesTaskFragment = graphql`
+  fragment TaskSourcesTask_task on Task @inline {
+    taskId
+    title
+    description
+    priority
+    createdAt
+    lastTransitionAt
+    goalId
+    lifecycle {
+      __typename
+      ... on TaskTodo {
+        todo
+      }
+      ... on TaskClaimed {
+        assignee
+      }
+      ... on TaskInProgress {
+        assignee
+      }
+      ... on TaskAwaitingVerification {
+        assignee
+        verificationId
+      }
+      ... on TaskDone {
+        assignee
+      }
+      ... on TaskCancelled {
+        cancelledBy
+        reason
+      }
+    }
+    unansweredRejection {
+      committedAt
+      delivery
+    }
+    flawRejections {
+      verificationId
+      authorityKind
+      authorityActor
+      flaws {
+        flawId
+        description
+      }
+      progress {
+        __typename
+        ... on TaskFlawProgressFirst {
+          first
+        }
+        ... on TaskFlawProgressShrunk {
+          shrunk
+        }
+        ... on TaskFlawProgressNotShrinking {
+          previous {
+            flawId
+            description
+          }
+        }
+      }
+      rejectedAt
+    }
+    handoff {
+      __typename
+      ... on TaskHandoffDecoded {
+        summary
+        reason
+        nextStep
+        failureMode
+        evidenceRefs
+        updatedAt
+        updatedBy
+      }
+      ... on TaskHandoffUnreadable {
+        detail
+      }
     }
   }
 `
@@ -63,81 +145,7 @@ const taskSourcesExecutionQuery = graphql`
       __typename
       ... on TasksSnapshot {
         currentTasks {
-          id
-          taskId
-          title
-          description
-          priority
-          createdAt
-          lastTransitionAt
-          goalId
-          lifecycle {
-            __typename
-            ... on TaskTodo {
-              todo
-            }
-            ... on TaskClaimed {
-              assignee
-            }
-            ... on TaskInProgress {
-              assignee
-            }
-            ... on TaskAwaitingVerification {
-              assignee
-              verificationId
-            }
-            ... on TaskDone {
-              assignee
-            }
-            ... on TaskCancelled {
-              cancelledBy
-              reason
-            }
-          }
-          unansweredRejection {
-            committedAt
-            delivery
-          }
-          flawRejections {
-            verificationId
-            authorityKind
-            authorityActor
-            flaws {
-              flawId
-              description
-            }
-            progress {
-              __typename
-              ... on TaskFlawProgressFirst {
-                first
-              }
-              ... on TaskFlawProgressShrunk {
-                shrunk
-              }
-              ... on TaskFlawProgressNotShrinking {
-                previous {
-                  flawId
-                  description
-                }
-              }
-            }
-            rejectedAt
-          }
-          handoff {
-            __typename
-            ... on TaskHandoffDecoded {
-              summary
-              reason
-              nextStep
-              failureMode
-              evidenceRefs
-              updatedAt
-              updatedBy
-            }
-            ... on TaskHandoffUnreadable {
-              detail
-            }
-          }
+          ...TaskSourcesTask_task
         }
         backlog {
           todo
@@ -155,8 +163,7 @@ const taskSourcesExecutionQuery = graphql`
   }
 `
 
-type RelayTasksSnapshot = Extract<TaskSourcesExecutionQuery['response']['tasks'], { readonly __typename: 'TasksSnapshot' }>
-type RelayTask = RelayTasksSnapshot['currentTasks'][number]
+type RelayTask = TaskSourcesTask_task$data
 
 export interface PlanningTasks {
   readonly tasks: readonly TaskItem[]
@@ -364,6 +371,11 @@ function mapRelayTask(raw: RelayTask): TaskItem | null {
   }
 }
 
+/** The row a Task's shared fields make, or null when they do not read as one. */
+export function readTaskItem(ref: TaskSourcesTask_task$key): TaskItem | null {
+  return mapRelayTask(readInlineData<TaskSourcesTask_task$key>(taskSourcesTaskFragment, ref))
+}
+
 async function fetchPlanningTasks(signal: AbortSignal): Promise<Result<PlanningTasks, ApiError>> {
   const res = await fetchRelayQuery<TaskSourcesPlanningQuery>(taskSourcesPlanningQuery, {}, { signal })
   if (!res.ok) return res
@@ -450,7 +462,7 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
       }
       const tasks: TaskItem[] = []
       for (const row of tasksResult.currentTasks) {
-        const task = mapRelayTask(row)
+        const task = readTaskItem(row)
         if (task) tasks.push(task)
       }
       const backlog = tasksResult.backlog

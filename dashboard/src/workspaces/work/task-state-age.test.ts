@@ -3,7 +3,7 @@ import { act, cleanup, render } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { orderByLongestInState, orderTasksForChip, TaskRejectionBadge, TaskStateAge, taskStateAgeText, taskStateSinceMs } from './task-state-age'
-import { computeTaskFilterCounts, decodeTaskItem, decodeUnansweredRejection, filterTasksByChip } from './types'
+import { computeTaskFilterCounts, filterTasksByChip } from './types'
 import type { TaskFilterChip, TaskItem, TaskStatus } from './types'
 
 const NOW_MS = Date.parse('2026-12-04T12:00:00Z')
@@ -139,57 +139,6 @@ describe('workspaces/work task state age', () => {
   it('reads a time ahead of this clock as no wait, not a negative one', () => {
     const ahead = new Date(NOW_MS + MINUTE_MS).toISOString()
     expect(taskStateAgeText({ status: 'AwaitingVerification', updatedAt: ahead, unansweredRejection: null }, NOW_MS)).toBe('0초째 검증 대기')
-  })
-})
-
-describe('a Task row\'s unanswered rejection', () => {
-  const wire = {
-    verification_id: 'vrf-1',
-    authority: { kind: 'system_llm_agent', actor: 'run-1' },
-    committed_at: '2026-12-04T10:00:00Z',
-    delivery: 'delivered',
-  }
-  const row = (unanswered_rejection: unknown): unknown => ({
-    id: 'task-1',
-    title: 'Task',
-    status: 'in_progress',
-    updated_at: '2026-12-03T10:00:00Z',
-    unanswered_rejection,
-  })
-
-  const COMMITTED_MS = Date.parse(wire.committed_at)
-
-  it('reads the rejection the server writes on the row', () => {
-    expect(decodeTaskItem(row(wire))?.unansweredRejection)
-      .toEqual({ kind: 'read', committedAtMs: COMMITTED_MS, delivery: 'delivered' })
-    expect(decodeUnansweredRejection({ ...wire, delivery: 'awaiting_delivery' }))
-      .toEqual({ kind: 'read', committedAtMs: COMMITTED_MS, delivery: 'awaiting_delivery' })
-  })
-
-  it('reads only the time and the delivery, so an authority this screen does not know still reads', () => {
-    expect(decodeUnansweredRejection({ committed_at: wire.committed_at, delivery: 'delivered', authority: { kind: 'another_authority' } }))
-      .toEqual({ kind: 'read', committedAtMs: COMMITTED_MS, delivery: 'delivered' })
-  })
-
-  it('reads a Task with none, and a row that carries no such field, as no rejection', () => {
-    expect(decodeTaskItem(row(null))?.unansweredRejection).toBeNull()
-    expect(decodeTaskItem({ id: 'task-1', title: 'Task', status: 'in_progress' })?.unansweredRejection).toBeNull()
-  })
-
-  it('keeps a rejection whose time or delivery does not read as a rejection, and does not time it', () => {
-    const shapes: readonly unknown[] = [
-      'delivered',
-      true,
-      [],
-      {},
-      { ...wire, delivery: 'read' },
-      { ...wire, delivery: undefined },
-      { ...wire, committed_at: '' },
-      { ...wire, committed_at: 'not a time' },
-      { ...wire, committed_at: 1795253000 },
-    ]
-    for (const shape of shapes) expect(decodeUnansweredRejection(shape)).toEqual({ kind: 'unreadable' })
-    expect(decodeTaskItem(row({ ...wire, delivery: 'read' }))?.unansweredRejection).toEqual({ kind: 'unreadable' })
   })
 })
 

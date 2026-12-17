@@ -26,6 +26,18 @@ val initial_messages
   :  Keeper_slack_guest_conversation.exchange list
   -> Agent_core.Types.message list
 
+(** What a walk a patch names is given of a guest's message (RFC
+    a-patch-cable-runs-a-named-keeper-walk §3.9): the message between
+    [<guest_message>] tags, after the [earlier] exchanges of the same
+    conversation, oldest first, between [<earlier_messages>] tags, each as a
+    [<guest>] text and the [<you>] text that answered it. A conversation with
+    no earlier exchange has only the message. Every text is escaped
+    ({!String_util.escape_xml}), so no text a guest writes ends a tag. *)
+val event_text
+  :  earlier:Keeper_slack_guest_conversation.exchange list
+  -> Keeper_slack_guest_conversation.turn
+  -> string
+
 (** The person's Keeper that answers as [engine_name], by its owner and id
     ({!Runtime_account_access.person_keeper_of_engine_name}), so the engine
     name a walk carries is the one recorded for that owner and Keeper. *)

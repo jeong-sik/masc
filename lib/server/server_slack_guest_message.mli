@@ -2,8 +2,9 @@
     the row that closes it (RFC a-keeper-answers-its-slack-guests §3.2
     「한 말의 처리 순서」, §3.6).
 
-    {!process} judges the guest again, runs one guest walk
-    ({!Keeper_slack_guest_walk}) as the host Keeper, judges again, writes
+    {!process} judges the guest again, runs one walk as the host Keeper, the
+    one a patch names for its guests or else the guest walk
+    ({!Keeper_slack_guest_walk}), judges again, writes
     [answering], sends the answer to the thread with the app that received
     the message, appends the exchange to the guest conversation and writes
     [answered]. Every walk failure maps to one row in one exhaustive match.
@@ -68,10 +69,29 @@ type walk_run =
   ; cleanup : (unit, Keeper_slack_guest_walk.cleanup_failure) result
   }
 
+(** One run of the walk a patch names for a Keeper's guests (RFC
+    a-patch-cable-runs-a-named-keeper-walk §3.9). *)
+type patch_run =
+  { answer : (string, string) result
+      (** The answer its review passed, or why there is none, for the log
+          only. *)
+  ; stopped_at : Conversation.bad_row option
+  }
+
+type patch_walk = Line.received -> guest:Conversation.turn -> patch_run
+
 (** What a message needs outside the inbox and the conversation. The
     runner's [start] gives the real ones; a test gives fakes. *)
 type deps =
   { recheck : Line.received -> recheck
+  ; patch_walk : engine_name:string -> (patch_walk option, string) result
+        (** The walk the enabled patches name for this operator Keeper's
+            guests, asked for each message. With one, its run answers in
+            place of [walk]: a run without an answer is [failed]
+            ([Walk_failed]) and the guest is told the Keeper cannot answer.
+            [None] when no patch names one, and [walk] answers. [Error] when
+            the patches do not say: the message is closed as a run without
+            an answer is. Not asked for a person's Keeper. *)
   ; resolve_host : engine_name:string -> (host, host_failure) result
   ; walk :
       host:host -> key:Conversation.key -> guest:Conversation.turn -> walk_id:string -> walk_run

@@ -213,6 +213,7 @@ let start ~sw ~env ~state =
   let clock = Eio.Stdenv.clock env in
   let deps =
     { Message.recheck = Server_slack_guest_host.recheck
+    ; patch_walk = (fun ~engine_name:(_ : string) -> Ok None)
     ; resolve_host = Server_slack_guest_host.resolve_host ~state
     ; walk =
         (fun ~host ~key ~guest ~walk_id ->

@@ -104,6 +104,43 @@ val dispatch_run :
     - [Not_delivered No_pointer]: the event carries no pointer. [ground] is
       not asked. *)
 
+val reviewed_answer :
+  ground:(unit -> (ground, string) result) ->
+  config:Workspace.config ->
+  exits:exits ->
+  patch_id:string ->
+  walk:Patchbay_walks.walk ->
+  reviewer:Patchbay_walks.reviewer ->
+  event_id:string ->
+  event:string ->
+  (string, string) result
+(** Runs [walk] on the text of [event] in the caller's fiber and gives the
+    answer its review passed, for a caller that keeps its own record of the
+    event and sends the answer itself: a Slack guest's message, which its
+    guest inbox claims, answers and takes up after a restart (RFC
+    a-patch-cable-runs-a-named-keeper-walk §3.9). No receipt is written and
+    no answer is stored, so the same event given twice runs twice.
+
+    [Error] says why there is no such answer, for the log. A walk that names
+    no reviewer is one: its answer is never given. A blocked draft is not in
+    the reason.
+
+    A walk that was blocked, failed or raised also sends its end on the patch's
+    [out.blocked] or [out.failed] cables, as the patch stands when the walk
+    ends. That is tried once: an end a receiver could not take then is
+    logged and lost. The event sent carries the same id for the same
+    [event_id], so a receiver that took it from an earlier run finds it
+    again. When no walk ran, because [ground] gave none or a memory could
+    not be read, no cable rings.
+
+    A walk cancelled with the caller's fiber has no end: what it raised, be it
+    [Cancelled] or an exception of its own, is raised on and no cable rings.
+    The caller then runs the event again.
+
+    Each tool call is written to [calls.jsonl] as {!dispatch_run} writes it,
+    in the folder the patch, the walk and [event_id] name. {!prune} removes
+    that folder [retention_days] after it last changed. *)
+
 val publish_owed :
   ground:(unit -> (ground, string) result) ->
   config:Workspace.config ->

@@ -183,12 +183,14 @@ let answering_walk rig ~host:(_ : Message.host) ~key:(_ : Conversation.key) ~(gu
 let deps
       ?(recheck = fun (_ : Line.received) -> Message.Still_admitted)
       ?(resolve_host = fun ~engine_name:(_ : string) -> Ok host)
+      ?(patch_walk = fun ~engine_name:(_ : string) -> Ok None)
       ?walk
       ?send
       ?send_ephemeral
       rig
   =
   { Message.recheck
+  ; patch_walk
   ; resolve_host
   ; walk = Option.value walk ~default:(answering_walk rig)
   ; send = Option.value send ~default:(recording_send rig)

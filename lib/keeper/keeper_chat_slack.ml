@@ -228,26 +228,6 @@ let escaped_angle = "&lt;"
 
 let mention_of_user_id = Printf.sprintf "<@%s>"
 
-let escape_markdown_mentions text =
-  let length = String.length text in
-  let buffer = Buffer.create length in
-  let rec copy index =
-    if index < length then
-      if
-        text.[index] = '<'
-        && index + 1 < length
-        && (text.[index + 1] = '@' || text.[index + 1] = '!')
-      then (
-        Buffer.add_string buffer escaped_angle;
-        copy (index + 1)
-      ) else (
-        Buffer.add_char buffer text.[index];
-        copy (index + 1)
-      )
-  in
-  copy 0;
-  Buffer.contents buffer
-
 (* [text] with [escape] applied to all of it but the people it may mention.
    [mentionable] holds their Slack user ids. Only the bare [<@ID>] is kept: it
    has no whitespace, so a live flush never carries half of one. *)
@@ -279,7 +259,7 @@ let escape_keeping_mentions ~mentionable ~escape text =
   Buffer.contents buffer
 
 let markdown_of_text ~mentionable text =
-  redact text |> escape_keeping_mentions ~mentionable ~escape:escape_markdown_mentions
+  redact text |> escape_keeping_mentions ~mentionable ~escape:Slack_wire_text.without_mentions
 
 let markdown_wire ~mentionable text =
   truncate_to_limit (markdown_of_text ~mentionable text) slack_markdown_limit

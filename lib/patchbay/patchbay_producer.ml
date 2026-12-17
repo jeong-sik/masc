@@ -552,7 +552,7 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
   | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
   | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
-  | FC.Out_check_stopped | FC.Out_check_invalid ->
+  | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_guest_message ->
       None
 
 (* One end of each kind for the walk. The patch is not asked about: the
@@ -795,7 +795,8 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ?utilities ?walks jack)
   &&
   match jack.port with
-  | FC.Out_utility_fire | FC.Out_switch_branch _ -> true
+  (* The guest inbox reads the cable: no event of a producer rings it. *)
+  | FC.Out_utility_fire | FC.Out_switch_branch _ | FC.Out_guest_message -> true
   | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
   | FC.Out_approval_approved | FC.Out_approval_rejected | FC.Out_task_submitted
   | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started

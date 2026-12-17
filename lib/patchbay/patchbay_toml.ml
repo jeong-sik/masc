@@ -881,7 +881,7 @@ let needs_operator_authority (doc : patch_doc) =
   declares_operator_parts ~walks:doc.walks ~cables:doc.cables
 
 let operator_parts =
-  "[[walks]] or in.act:<action_id>, in.deliberate or in.run cables"
+  "[[walks]] or in.act:<action_id>, in.deliberate, in.run or in.guest_reply cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -1805,8 +1805,10 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
                                            (Patchbay_loop.loop_to_string steps))
                                 in
                                 (* The walk laws over the same patches. Only
-                                   a refusal naming a walk of this patch
-                                   refuses the save. *)
+                                   a refusal about this patch refuses the
+                                   save. This patch goes last: a Keeper whose
+                                   guests a peer already answers is refused
+                                   in the later of the two. *)
                                 let walk_laws () =
                                   match
                                     List.filter
@@ -1818,7 +1820,7 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
                                          (List.map
                                             (fun (p : patch_doc) ->
                                               (p.id, p.walks, p.cables))
-                                            (normalized :: peer_enabled)))
+                                            (peer_enabled @ [ normalized ])))
                                   with
                                   | [] -> Ok ()
                                   | _ :: _ as refusals ->

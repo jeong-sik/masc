@@ -106,9 +106,13 @@ let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
      [markdown_text] field preserves the authored document without a local,
      incomplete Markdown-to-mrkdwn heuristic. Slack rejects combining this
      field with [text] or [blocks], so this builder emits exactly one content
-     representation. *)
+     representation.
+
+     Slack reads [<@U…>] in Markdown as a mention. What goes out here answers
+     a Slack guest, who can ask the Keeper to write one, so it calls nobody. *)
   let fields =
-    [ ("channel", `String channel_id); ("markdown_text", `String text) ]
+    [ ("channel", `String channel_id)
+    ; ("markdown_text", `String (Slack_wire_text.without_mentions text)) ]
     @ no_unfurl_fields
   in
   let fields =

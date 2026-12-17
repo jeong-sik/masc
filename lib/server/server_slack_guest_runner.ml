@@ -208,12 +208,16 @@ let wake_existing t =
 (* ---------------------------------------------------------------- *)
 
 let start ~sw ~env ~state =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  let config = Mcp_server.workspace_config state in
+  let base_path = config.Workspace.base_path in
   let config_dir = Env_config_core.masc_config_dir_opt () in
   let clock = Eio.Stdenv.clock env in
   let deps =
     { Message.recheck = Server_slack_guest_host.recheck
-    ; patch_walk = (fun ~engine_name:(_ : string) -> Ok None)
+    ; patch_walk =
+        Server_slack_guest_patch_walk.find
+          ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+          ~config
     ; resolve_host = Server_slack_guest_host.resolve_host ~state
     ; walk =
         (fun ~host ~key ~guest ~walk_id ->

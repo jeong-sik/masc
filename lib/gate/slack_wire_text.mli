@@ -48,6 +48,11 @@ val escape : string -> string
     changed, so it holds no escape. [render ~user (escape s) = s] for every
     [s]. *)
 
+val without_mentions : string -> string
+(** Markdown a Keeper wrote, with every [<@] and [<!] opened as [&lt;]: no
+    person, group or channel is called by it. The rest of the text, links and
+    channel names included, is as written. *)
+
 val pieces : string -> piece list
 (** The text cut into pieces, in order. A [<] that does not open a
     well-formed escape is plain text: a user mention needs an id of at least

@@ -4521,6 +4521,106 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a peer's refused walk does not refuse this save" true
         (save ~id:"third" (walk "imp") = []))
 
+(* The two cables that let a patch answer a Keeper's Slack guests (§3.9), and
+   each way to wire them that a save refuses, with what the operator reads. *)
+let test_saving_holds_guest_cables_to_the_laws () =
+  with_temp_dir (fun config_root ->
+      let save ~id text =
+        let doc =
+          must_parse_patch ~id
+            ("[patch]\nname = \"guests\"\nenabled = true\noperator_authority = true\n"
+            ^ text)
+        in
+        match
+          Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+            ~existing:None
+            ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
+            ~is_operator_keeper:(fun name -> List.mem name [ "imp"; "ana" ])
+            doc
+        with
+        | Ok () -> []
+        | Error (Patchbay_toml.Save_walk_refused refusals) ->
+            List.map Patchbay_walks.refusal_to_string refusals
+        | Error other ->
+            Alcotest.failf "%s: expected a save or a walk refusal, got %s" id
+              (save_error_text other)
+      in
+      let walks ?(review = "review = \"check\"\n") keeper =
+        Printf.sprintf
+          "[[walks]]\nid = \"answer\"\nkeeper = %S\n%s[[walks]]\nid = \"check\"\nkeeper = %S\n"
+          keeper review keeper
+      in
+      let cable id from to_ =
+        Printf.sprintf "[[cables]]\nid = %S\nfrom = %S\nto = %S\n" id from to_
+      in
+      let asks = cable "asks" "keeper:imp.out.guest_message" "walk:answer.in.run" in
+      let replies =
+        cable "replies" "walk:answer.out.answered" "keeper:imp.in.guest_reply"
+      in
+      let check_save label expected ~id text =
+        Alcotest.(check (list string)) label expected (save ~id text)
+      in
+      check_save "an answer no cable takes to the guest"
+        [ "walk:answer of patch 'mute' answers Slack guests, and no cable takes \
+           its out.answered to the Keeper's in.guest_reply" ]
+        ~id:"mute" (walks "imp" ^ asks);
+      check_save "an answer nobody reviews"
+        [ "walk:answer of patch 'unread' answers Slack guests and names no reviewer" ]
+        ~id:"unread" (walks ~review:"" "imp" ^ asks ^ replies);
+      check_save "a guest message into an inbox"
+        [ "keeper:imp in patch 'turns': out.guest_message goes only to the in.run \
+           of a walk this patch declares with keeper = \"imp\"" ]
+        ~id:"turns"
+        (cable "asks" "keeper:imp.out.guest_message" "keeper:imp.in.inbox");
+      check_save "a guest message into another Keeper's walk"
+        [ "keeper:imp in patch 'voice': out.guest_message goes only to the in.run \
+           of a walk this patch declares with keeper = \"imp\"" ]
+        ~id:"voice" (walks "ana" ^ asks);
+      check_save "a reply from something other than the guest walk"
+        [ "keeper:imp in patch 'shout': in.guest_reply takes only the out.answered \
+           of the walk that this Keeper's out.guest_message runs" ]
+        ~id:"shout"
+        (cable "says" "keeper:imp.out.turn_closed" "keeper:imp.in.guest_reply");
+      check_save "the two cables" [] ~id:"guests" (walks "imp" ^ asks ^ replies);
+      (* Refused in the patch being saved, whichever name sorts first. *)
+      List.iter
+        (fun id ->
+          check_save "a second patch for the same Keeper's guests"
+            [ Printf.sprintf
+                "keeper:imp in patch '%s': out.guest_message already starts a \
+                 cable in an enabled patch, and one Keeper's guests are answered \
+                 by one walk"
+                id ]
+            ~id (walks "imp" ^ asks ^ replies))
+        [ "again"; "zagain" ];
+      let for_ana =
+        walks "ana"
+        ^ cable "asks" "keeper:ana.out.guest_message" "walk:answer.in.run"
+        ^ cable "replies" "walk:answer.out.answered" "keeper:ana.in.guest_reply"
+      in
+      check_save "another Keeper's guests" [] ~id:"ana-guests" for_ana;
+      (* The guest inbox reads no filter and no gate, so neither is taken. *)
+      let conditional line =
+        match
+          Patchbay_toml.parse_toml ~id:"maybe"
+            ("[patch]\nname = \"maybe\"\noperator_authority = true\n" ^ walks "imp"
+           ^ asks ^ line ^ replies)
+        with
+        | Error (Patchbay_toml.Invalid_graph errors) ->
+            List.map Patchbay_signal.validation_error_to_string errors
+        | Error ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_schema _) as other)
+          ->
+            Alcotest.failf "%s: %s" line (Patchbay_toml.parse_error_to_string other)
+        | Ok (_ : Patchbay_toml.patch_doc) -> Alcotest.failf "%s was read" line
+      in
+      let refused =
+        "cable 'asks' carries a Slack guest's message or its reply, so it takes no \
+         filter and no gate"
+      in
+      Alcotest.(check (list string)) "a gate" [ refused ] (conditional "gate = \"false\"\n");
+      Alcotest.(check bool) "a filter" true
+        (List.mem refused (conditional "when = \"verdict:approved\"\n")))
+
 (* A patch file put in the folder by hand never went through a save, so the
    scan holds it to the walk laws a file can break. Who hosts a walk is not
    written in the file, so the scan refuses nothing on it. *)
@@ -4559,9 +4659,25 @@ let test_scanning_runs_the_walk_laws () =
       write "checked"
         (reviewed ^ "[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n");
       write "unchecked" reviewed;
+      (* Two patches for the guests of one Keeper, where the one that sorts
+         first has no reviewer: it is out on its own, and the other stands. *)
+      let answers_guests ~review =
+        Printf.sprintf
+          "%s%s[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n\
+           [[cables]]\nid = \"asks\"\nfrom = \"keeper:imp.out.guest_message\"\n\
+           to = \"walk:imp-guest.in.run\"\n\
+           [[cables]]\nid = \"replies\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:imp.in.guest_reply\"\n"
+          (walk "imp")
+          (if review then "review = \"check\"\n" else "")
+      in
+      write "guests-draft" (answers_guests ~review:false);
+      write "guests-sound" (answers_guests ~review:true);
+      (* Of two sound ones, the one whose id sorts first stands. *)
+      write "guests-too" (answers_guests ~review:true);
       let scan = Patchbay_toml.scan_dir ~config_root in
       Alcotest.(check (list string)) "the patches the laws leave"
-        [ "borrowed"; "checked"; "off"; "once"; "recalls" ]
+        [ "borrowed"; "checked"; "guests-sound"; "off"; "once"; "recalls" ]
         (List.map
            (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
            scan.active_patches);
@@ -4571,6 +4687,11 @@ let test_scanning_runs_the_walk_laws () =
       Alcotest.(check (list (triple string string string)))
         "each patch with a walk the laws refuse is set aside, with the law"
         [
+          refused "guests-draft"
+            (Patch_walk_laws.Guest_walk_unreviewed ("guests-draft", guest));
+          refused "guests-too"
+            (Patch_walk_laws.Guest_message_twice
+               { Patchbay_walks.guests_of = "imp"; patch_id = "guests-too" });
           refused "leaks" (Patch_walk_laws.Digest_sends_outside ("leaks", guest));
           refused "tells" (Patch_walk_laws.Digest_answer_elsewhere ("tells", guest));
           refused "twice" (Patch_walk_laws.Duplicate_walk ("twice", guest));
@@ -4944,6 +5065,8 @@ let () =
             test_scanning_runs_the_walk_laws;
           Alcotest.test_case "saving runs the walk laws" `Quick
             test_saving_runs_the_walk_laws;
+          Alcotest.test_case "saving holds guest cables to the laws" `Quick
+            test_saving_holds_guest_cables_to_the_laws;
           Alcotest.test_case "a patch with walks is an Operator's" `Quick
             test_a_patch_with_walks_is_an_operators;
           Alcotest.test_case "a cable as the walk law reads it" `Quick

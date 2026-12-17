@@ -1,6 +1,7 @@
 (** The runner that answers a Keeper's Slack guests from its guest inbox (RFC
     a-keeper-answers-its-slack-guests §3.2): one message from its claim to
-    its closing row ({!Slack_guest_message_cases}); here, one message at a
+    its closing row ({!Slack_guest_message_cases}); the walk a saved patch
+    names, answering it ({!Slack_guest_patch_walk_cases}); here, one message at a
     time per conversation, walks of several conversations up to the slots,
     a drain that outlives a message that raised, and what a start of a new
     run closes, tells and runs again, once per run. The judgment, the host,
@@ -186,6 +187,7 @@ let () =
     "server_slack_guest_runner"
     [ "one message", Slack_guest_message_cases.one_message
     ; "exit rows", Slack_guest_message_cases.exit_rows
+    ; "a patch's walk", Slack_guest_patch_walk_cases.cases
     ; ( "order and slots"
       , [ test_case
             "one conversation is answered in order"

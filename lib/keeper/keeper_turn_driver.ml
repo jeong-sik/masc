@@ -2605,10 +2605,10 @@ let run_named
     masc_enabled
     &&
     match walk_owner with
-    (* A guest walk starts with no tools. This gate empties both [tools] and
-       [agent_core_tools], so the tools an operator gives the guests of its
-       Keeper (RFC guest walk §3.7) must change the [Operator_host] arm
-       here. *)
+    (* A guest walk has no tools: this gate empties both [tools] and
+       [agent_core_tools]. Tools for the guests of an operator Keeper come
+       with a patch's walk, which runs as a [Patch_walk] (RFC guest walk
+       §3.7). *)
     | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) -> false
     (* A patch walk's tools are the closures [run_patch_walk] builds from its
        walk's declaration, the only way a [Patch_walk] owner is made. *)

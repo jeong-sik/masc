@@ -158,7 +158,7 @@ PR #60317(가지 `feat/slack-llm-posts-do-not-unfurl`).
 남는 것:
 
 - 파일을 올릴 때 Keeper 글은 `files.completeUploadExternal` 의 `initial_comment` 로 간다. 이 메서드에는 펼침을 끄는 인자가 없다. 리치 RFC 층 2 가 글을 블록으로 옮기면 함께 닫힌다.
-- 손님 walk 답(`Slack_rest_client.build_post_message_request`)은 Keeper 글의 `<@`·`<!` 를 막지 않는다. 다른 답 길은 `&lt;` 로 막는다(`keeper_chat_slack.ml` `escape_markdown_mentions`). `markdown_text` 가 `<!channel>` 을 실제 방송으로 읽는지는 확인 필요다. 막는 함수를 `lib/gate` 로 옮겨 두 길이 같이 쓰게 한다.
+- 손님에게 가는 답(`Slack_rest_client.build_post_message_request`)은 `<@`·`<!` 를 `&lt;` 로 바꿔 아무도 부르지 않는다(`Slack_wire_text.without_mentions`). Slack 은 `markdown` 블록의 `<@U…>` 를 멘션으로 그린다(2026-12-17, Keeper 앱 DM 실측). 손님은 Keeper 에게 멘션을 쓰라고 시킬 수 있다. `markdown_text` 가 `<!channel>` 을 방송으로 읽는지는 재지 않았다.
 
 ### 3.2 E1 — 턴 상태를 반응으로 보인다
 

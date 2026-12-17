@@ -135,7 +135,9 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   (* A check runs because a Keeper asked for it during a turn, and not because
      a cable delivered something. *)
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
-  | FC.Out_check_invalid ->
+  | FC.Out_check_invalid
+  (* A person writes it, and no delivery of a cable does. *)
+  | FC.Out_guest_message ->
       (Laws.OP_Other, None)
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       (Laws.OP_Walk_end, None)
@@ -177,6 +179,8 @@ let started_by (cable : Patchbay_signal.cable) =
   | FC.In_fusion_deliberate -> Laws.starts Laws.IP_Fusion_deliberate wake
   (* A Gate or a Switch starts no work: it passes the event on ([ways_in]). *)
   | FC.In_utility_trigger -> Laws.S_Nothing
+  (* The reply goes to the guest and opens no turn of the Keeper. *)
+  | FC.In_guest_reply -> Laws.S_Nothing
   | FC.In_walk_run -> Laws.starts Laws.IP_Walk_run wake
 
 (* The work a delivery of [cable] can start. A group's jack reaches each of
@@ -195,7 +199,8 @@ let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
       | FC.In_keeper_inbox | FC.In_group_dispatch_one
       | FC.In_group_route_owner | FC.In_group_broadcast
       | FC.In_group_quorum (_ : int) | FC.In_addon_refresh
-      | FC.In_fusion_deliberate | FC.In_utility_trigger | FC.In_walk_run ->
+      | FC.In_fusion_deliberate | FC.In_utility_trigger | FC.In_walk_run
+      | FC.In_guest_reply ->
           [])
   | Laws.S_Refresh, FC.Mod_addon { run_id; installation_id } ->
       [ Refresh { run_id; installation_id } ]
@@ -431,7 +436,7 @@ let build ~members patches =
             | _, (FC.In_keeper_inbox | FC.In_group_broadcast | FC.In_group_dispatch_one
                  | FC.In_group_route_owner | FC.In_addon_act _ | FC.In_addon_refresh
                  | FC.In_fusion_deliberate | FC.In_utility_trigger
-                 | FC.In_walk_run) -> true
+                 | FC.In_walk_run | FC.In_guest_reply) -> true
           in
           Laws.Recipients.targets admit continues enough w.w_work
           |> List.map (fun next -> w, next))

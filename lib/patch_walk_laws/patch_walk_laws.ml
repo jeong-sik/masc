@@ -164,6 +164,7 @@ type ('w, 'a) refusal =
 | Guest_walk_unreviewed of 'w
 | Guest_walk_other_input of 'w
 | Guest_answer_twice of 'w
+| Guest_walk_unanswered of 'w
 | Guest_answer_elsewhere of 'w
 | Reply_not_from_guest_walk of 'a
 
@@ -181,7 +182,7 @@ type wiring_rule =
 | Rule_guest_target
 | Rule_answer
 | Rule_reply
-| Rule_unique_guest_apps
+| Rule_unique_guest_keepers
 
 (** val all_rules : wiring_rule -> bool **)
 
@@ -364,9 +365,14 @@ let guest_one_input_rule w_eqb cs d =
     'a2) refusal list **)
 
 let guest_one_answer_rule w_eqb cs d =
-  if (&&) (is_guest_walk w_eqb cs d.wd_id)
-       (two_or_more (answers_from w_eqb d.wd_id) false cs)
-  then (Guest_answer_twice d.wd_id) :: []
+  if is_guest_walk w_eqb cs d.wd_id
+  then app
+         (if two_or_more (answers_from w_eqb d.wd_id) false cs
+          then (Guest_answer_twice d.wd_id) :: []
+          else [])
+         (if existsb (answers_from w_eqb d.wd_id) cs
+          then []
+          else (Guest_walk_unanswered d.wd_id) :: [])
   else []
 
 (** val endpoint_rule :
@@ -446,9 +452,9 @@ let reply_rule w_eqb a_eqb cs c =
   | To_host_inbox -> []
   | To_other -> []
 
-(** val guest_apps : ('a1, 'a2) cable list -> 'a2 list **)
+(** val guest_keepers : ('a1, 'a2) cable list -> 'a2 list **)
 
-let guest_apps cs =
+let guest_keepers cs =
   flat_map (fun c ->
     match c.cable_from with
     | From_walk (_, _) -> []
@@ -502,9 +508,9 @@ let check_with w_eqb a_eqb on ws cs =
         (repeated w_eqb [] (map (fun w -> w.wd_id) ws))))
     (app (flat_map (walk_refusals_with w_eqb on ws cs) ws)
       (app (flat_map (cable_refusals_with w_eqb a_eqb on ws cs) cs)
-        (gate on Rule_unique_guest_apps
+        (gate on Rule_unique_guest_keepers
           (map (fun x -> Guest_message_twice x)
-            (repeated a_eqb [] (guest_apps cs))))))
+            (repeated a_eqb [] (guest_keepers cs))))))
 
 (** val check :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 walk_decl list ->

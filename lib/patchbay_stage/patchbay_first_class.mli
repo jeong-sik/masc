@@ -75,6 +75,10 @@ type utility_kind =
 type out_port =
   | Out_all
   | Out_turn_closed
+  | Out_guest_message
+      (** A Slack guest wrote to this Keeper. The guest inbox reads the cable
+          and runs the walk it names; no event is routed for it (RFC
+          a-patch-cable-runs-a-named-keeper-walk §3.9). *)
   | Out_approval_requested
   | Out_approval_approved
   | Out_approval_rejected
@@ -183,6 +187,9 @@ type in_port =
   | In_addon_act of string
   | In_utility_trigger
   | In_walk_run
+  | In_guest_reply
+      (** The answer of the walk this Keeper's guest messages run, sent to
+          the guest's thread by the guest inbox. *)
 
 val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool

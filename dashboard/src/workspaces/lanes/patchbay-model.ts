@@ -1863,6 +1863,10 @@ export function shortPortLabel(port: string): string {
       return '실패'
     case 'inbox':
       return '받은함'
+    case 'guest_message':
+      return '손님 메시지'
+    case 'guest_reply':
+      return '손님에게 답장'
     case 'dispatch_one':
       return '구성원 1명'
     case 'route_owner':

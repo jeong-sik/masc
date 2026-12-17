@@ -102,7 +102,8 @@ val build_post_message_request :
   unit ->
   string * (string * string) list * string
 (** Pure request builder for [chat.postMessage], exposed for unit tests. The
-    authored Markdown is sent unchanged as [markdown_text]; [text] and
+    authored Markdown is sent as [markdown_text], unchanged but for its
+    mentions ({!Slack_wire_text.without_mentions}); [text] and
     [blocks] are intentionally absent because Slack rejects combining them.
     Links are not unfurled ({!no_unfurl_fields}). *)
 

@@ -308,6 +308,7 @@ type utility_kind =
 type out_port =
   | Out_all
   | Out_turn_closed
+  | Out_guest_message
   | Out_approval_requested
   | Out_approval_approved
   | Out_approval_rejected
@@ -354,6 +355,7 @@ type out_port =
 let out_port_to_string = function
   | Out_all -> "all"
   | Out_turn_closed -> "turn_closed"
+  | Out_guest_message -> "guest_message"
   | Out_approval_requested -> "approval_requested"
   | Out_approval_approved -> "approval_approved"
   | Out_approval_rejected -> "approval_rejected"
@@ -442,6 +444,7 @@ let out_port_sort_key = function
   | Out_check_failed -> "47"
   | Out_check_stopped -> "48"
   | Out_check_invalid -> "49"
+  | Out_guest_message -> "50"
 
 let compare_out_port a b =
   String.compare (out_port_sort_key a) (out_port_sort_key b)
@@ -556,6 +559,9 @@ let produced_ref_kinds = function
      a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
   | Out_walk_answered -> [ Walk_result_ref ]
   | Out_walk_blocked | Out_walk_failed -> []
+  (* The walk it starts is given the guest's conversation, which is no stored
+     revision a pointer could name ({!validate_cable_payload_refs}). *)
+  | Out_guest_message -> []
   (* Every end points at its run in the record of check runs. A deliberation
      reads the run there. *)
   | Out_check_passed | Out_check_failed | Out_check_stopped
@@ -589,6 +595,7 @@ type in_port =
   | In_addon_act of string
   | In_utility_trigger
   | In_walk_run
+  | In_guest_reply
 
 let in_port_to_string = function
   | In_keeper_inbox -> "inbox"
@@ -601,6 +608,7 @@ let in_port_to_string = function
   | In_addon_act id -> "act:" ^ id
   | In_utility_trigger -> "trigger"
   | In_walk_run -> "run"
+  | In_guest_reply -> "guest_reply"
 
 let in_port_sort_key = function
   | In_keeper_inbox -> "01"
@@ -613,6 +621,7 @@ let in_port_sort_key = function
   | In_addon_act id -> "08:" ^ len_prefix id
   | In_utility_trigger -> "10"
   | In_walk_run -> "11"
+  | In_guest_reply -> "12"
 
 let compare_in_port a b =
   String.compare (in_port_sort_key a) (in_port_sort_key b)
@@ -622,8 +631,9 @@ let equal_in_port a b = Int.equal (compare_in_port a b) 0
 let requires_operator_authority_in_port = function
   (* A walk runs a Keeper's persona and runtime on the event, as an add-on
      action or a deliberation acts on it (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.10). *)
-  | In_addon_act _ | In_fusion_deliberate | In_walk_run -> true
+     a-patch-cable-runs-a-named-keeper-walk §3.10). A guest reply speaks for
+     the Keeper to a person outside masc (§3.9). *)
+  | In_addon_act _ | In_fusion_deliberate | In_walk_run | In_guest_reply -> true
   | In_keeper_inbox
   | In_group_dispatch_one
   | In_group_route_owner
@@ -643,7 +653,8 @@ let required_refs_of_in_port = function
   | In_group_quorum _
   | In_addon_refresh
   | In_addon_act _
-  | In_utility_trigger ->
+  | In_utility_trigger
+  | In_guest_reply ->
       Req_any
 
 type wake_mode =
@@ -724,6 +735,7 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "turn_closed" -> Ok Out_turn_closed
+        | "guest_message" -> Ok Out_guest_message
         | "approval_requested" -> Ok Out_approval_requested
         | "approval_approved" -> Ok Out_approval_approved
         | "approval_rejected" -> Ok Out_approval_rejected
@@ -866,9 +878,12 @@ let parse_in_port_for_target target port_raw =
     | Mod_keeper _ -> (
         match port_raw with
         | "inbox" -> Ok In_keeper_inbox
+        | "guest_reply" -> Ok In_guest_reply
         | other ->
             Error
-              (Printf.sprintf "keeper only exposes in.inbox, got in.%s" other))
+              (Printf.sprintf
+                 "keeper only exposes in.inbox and in.guest_reply, got in.%s"
+                 other))
     | Mod_group _ -> (
         match port_raw with
         | "dispatch_one" -> Ok In_group_dispatch_one
@@ -1056,6 +1071,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         match j.port with
         | Out_all
         | Out_turn_closed
+        | Out_guest_message
         | Out_approval_requested
         | Out_approval_approved
         | Out_approval_rejected
@@ -1146,6 +1162,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "group does not expose out.%s" port_s))
     | Mod_goal _ -> (
@@ -1190,6 +1207,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1238,6 +1256,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1285,6 +1304,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1331,6 +1351,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1379,6 +1400,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1425,6 +1447,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1490,6 +1513,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1534,6 +1558,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_switch_branch _
         | Out_walk_answered
         | Out_walk_blocked
+        | Out_guest_message
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1584,6 +1609,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_tool_failed
             | Out_walk_answered
             | Out_walk_blocked
+            | Out_guest_message
             | Out_walk_failed
             | Out_check_passed
             | Out_check_failed
@@ -1635,6 +1661,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_switch_branch _
                 | Out_walk_answered
                 | Out_walk_blocked
+                | Out_guest_message
                 | Out_walk_failed
                 | Out_check_passed
                 | Out_check_failed
@@ -1694,6 +1721,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_utility_fire
                 | Out_walk_answered
                 | Out_walk_blocked
+                | Out_guest_message
                 | Out_walk_failed
                 | Out_check_passed
                 | Out_check_failed
@@ -1708,6 +1736,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered | Out_walk_blocked | Out_walk_failed -> []
         | Out_all
         | Out_turn_closed
+        | Out_guest_message
         | Out_approval_requested
         | Out_approval_approved
         | Out_approval_rejected
@@ -1764,7 +1793,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
     match j.target with
     | Mod_keeper _ -> (
         match j.port with
-        | In_keeper_inbox -> []
+        | In_keeper_inbox | In_guest_reply -> []
         | In_group_dispatch_one
         | In_group_route_owner
         | In_group_broadcast
@@ -1775,7 +1804,9 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_utility_trigger
         | In_walk_run ->
             incompat j.target
-              (Printf.sprintf "keeper only exposes in.inbox, got in.%s" port_s))
+              (Printf.sprintf
+                 "keeper only exposes in.inbox and in.guest_reply, got in.%s"
+                 port_s))
     | Mod_group _ -> (
         match j.port with
         | In_group_dispatch_one | In_group_route_owner | In_group_broadcast ->
@@ -1787,6 +1818,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_addon_refresh
         | In_addon_act _
         | In_utility_trigger
+        | In_guest_reply
         | In_walk_run ->
             incompat j.target
               (Printf.sprintf "group does not expose in.%s" port_s))
@@ -1801,6 +1833,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_addon_refresh
         | In_addon_act _
         | In_utility_trigger
+        | In_guest_reply
         | In_walk_run ->
             incompat j.target
               (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
@@ -1817,6 +1850,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_group_quorum _
         | In_fusion_deliberate
         | In_utility_trigger
+        | In_guest_reply
         | In_walk_run ->
             incompat j.target
               (Printf.sprintf
@@ -1835,6 +1869,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
             | In_fusion_deliberate
             | In_addon_refresh
             | In_addon_act _
+            | In_guest_reply
             | In_walk_run ->
                 incompat j.target
                   (Printf.sprintf "utility does not expose in.%s" port_s))
@@ -1852,6 +1887,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
                 | In_fusion_deliberate
                 | In_addon_refresh
                 | In_addon_act _
+                | In_guest_reply
                 | In_walk_run ->
                     incompat j.target
                       (Printf.sprintf
@@ -1868,7 +1904,8 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_fusion_deliberate
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_trigger ->
+        | In_utility_trigger
+        | In_guest_reply ->
             incompat j.target
               (Printf.sprintf "walk only exposes in.run, got in.%s" port_s))
         @ undeclared_walk walks wid
@@ -1922,13 +1959,19 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_tool_failed | Out_utility_fire | Out_switch_branch _
   | Out_walk_answered | Out_walk_blocked | Out_walk_failed
   | Out_check_passed | Out_check_failed | Out_check_stopped
-  | Out_check_invalid -> false
+  | Out_check_invalid | Out_guest_message -> false
 
 let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
   if requires_keeper_inbox from_jack && not (is_keeper_inbox to_jack) then
     Error (Incompatible_module_port
       { module_addr = module_addr_to_string from_jack.owner;
         detail = "connect a schedule output directly to its Keeper's inbox" })
+  else if
+    (* The guest inbox gives the walk the conversation itself, so this one
+       cable into [in.run] needs no pointer. *)
+    equal_out_port from_jack.port Out_guest_message
+    && equal_in_port to_jack.port In_walk_run
+  then Ok ()
   else
   let produced = produced_ref_kinds from_jack.port in
   let has_kind k = List.exists (equal_payload_ref_kind k) produced in

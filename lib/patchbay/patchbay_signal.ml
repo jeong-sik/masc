@@ -614,6 +614,7 @@ type validation_error =
       source_tool : string;
       filter_tool : string;
     }
+  | Conditional_guest_cable of { cable_id : string }
   | Turnless_cycle of FC.cycle_error
 
 let validation_error_to_string = function
@@ -643,6 +644,11 @@ let validation_error_to_string = function
       Printf.sprintf
         "cable '%s' originates at tool '%s' but filters for tool '%s'"
         cable_id source_tool filter_tool
+  | Conditional_guest_cable { cable_id } ->
+      Printf.sprintf
+        "cable '%s' carries a Slack guest's message or its reply, so it takes \
+         no filter and no gate"
+        cable_id
   | Turnless_cycle error -> FC.cycle_error_to_string error
 
 let is_blank s = String.equal (String.trim s) ""
@@ -705,6 +711,25 @@ let validate_tool_filter (cable : cable) =
       | Filter_has_ref _ ) ) ->
       []
 
+(* The guest inbox reads which walk a guest cable names, not whether a
+   condition on it holds, so a condition written there would be ignored. *)
+let validate_guest_cable (cable : cable) =
+  let carries_guest =
+    FC.equal_out_port cable.from_jack.port FC.Out_guest_message
+    || FC.equal_in_port cable.to_jack.port FC.In_guest_reply
+  in
+  let conditional =
+    match (cable.filter, cable.gate) with
+    | Filter_any, None -> false
+    | Filter_any, Some (_ : gate_condition)
+    | ( (Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _),
+        (None | Some (_ : gate_condition)) ) ->
+        true
+  in
+  if carries_guest && conditional then
+    [ Conditional_guest_cable { cable_id = cable.id } ]
+  else []
+
 let validate_cable ~utilities ~walks (cable : cable) =
   let jack_errors = function
     | Ok () -> []
@@ -721,6 +746,7 @@ let validate_cable ~utilities ~walks (cable : cable) =
   @ payload_errors
   @ validate_filter_refs cable
   @ validate_tool_filter cable
+  @ validate_guest_cable cable
   @ (if FC.equal_wake_mode cable.wake FC.Wake_steer
         && not (FC.allows_steer cable.from_jack cable.to_jack)
      then [Invalid_steer_route cable.id]

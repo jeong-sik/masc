@@ -64,6 +64,15 @@ let test_escape_round_trips () =
     [ ""; "a <@U1ALICE> &lt; b"; "<!channel> & <https://x|y>"; "#general @here" ];
   check (list string) "escaped text mentions nobody" [] (W.user_ids (W.escape "<@U1ALICE>"))
 
+let test_text_without_mentions_calls_nobody () =
+  check string "people, groups and broadcasts open as text"
+    "&lt;@U1ALICE|al> &lt;!subteam^S1> &lt;!here> &lt;!channel>"
+    (W.without_mentions "<@U1ALICE|al> <!subteam^S1> <!here> <!channel>");
+  let untouched = "a < b <https://x.example|x> <#C1|general> &lt;@U1 ends with <" in
+  check string "the rest is as written" untouched (W.without_mentions untouched);
+  check string "a doubled bracket opens nothing" "<&lt;@U1ALICE>"
+    (W.without_mentions "<<@U1ALICE>")
+
 let test_malformed_brackets_are_text () =
   check string "unterminated escape" "tail <@U123" (render "tail <@U123");
   check string "spaced brackets" "plain @text < unrelated >" (render "plain @text < unrelated >");
@@ -82,6 +91,7 @@ let () =
         ; test_case "dates and unknown specials" `Quick test_dates_and_unknown_specials
         ; test_case "user mentions" `Quick test_user_mentions
         ; test_case "escape round trips" `Quick test_escape_round_trips
+        ; test_case "text without mentions" `Quick test_text_without_mentions_calls_nobody
         ; test_case "malformed brackets" `Quick test_malformed_brackets_are_text
         ] )
     ]

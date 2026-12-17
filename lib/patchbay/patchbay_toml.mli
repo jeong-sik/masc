@@ -66,7 +66,7 @@ val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
     [[[walks]]] table, or any cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
-    ([in.act:<action_id>], [in.deliberate] or [in.run]). *)
+    ([in.act:<action_id>], [in.deliberate], [in.run] or [in.guest_reply]). *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
@@ -136,7 +136,8 @@ type refused_reason =
   | Refused_invalid_schema
   | Refused_invalid_graph
   | Refused_walk_law
-      (** {!Patchbay_walks.check_written} refuses a walk of the patch. *)
+      (** {!Patchbay_walks.check_written} refuses a walk or a guest cable of the
+          patch. *)
   | Refused_duplicate_id
       (** Two add-on declaration files name the same installation id
           ([Lane_addon_config.Duplicate_id]); the snapshot refuses both. *)
@@ -172,8 +173,8 @@ val scan_dir : config_root:string -> scan_result
     The [enabled] patches that are left are then held to the walk laws a
     file can break by what is written in it
     ({!Patchbay_walks.check_written}): a file put in the folder by hand never
-    went through {!save_atomic}. A patch with a walk those laws refuse is
-    quarantined with [Refused_walk_law] and the refusals, cables that touch
+    went through {!save_atomic}. A patch with a walk or a guest cable those
+    laws refuse is quarantined with [Refused_walk_law] and the refusals, cables that touch
     no walk included. *)
 
 (** A cable whose source jack has no runtime producer or engine source. *)
@@ -207,7 +208,7 @@ type save_error =
   | Save_walk_refused of Patchbay_walks.refusal list
       (** The walk laws refuse one or more walks or cables of the patch
           ({!Patchbay_walks.check}). Each refusal names a walk of this
-          patch. *)
+          patch, or the Keeper of one of its guest cables. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -242,6 +243,8 @@ val save_atomic :
 
     Last, an enabled patch is refused with [Save_walk_refused] when
     {!Patchbay_walks.check}, run over the patch and the same enabled peers,
-    refuses a walk of the patch. [is_operator_keeper k] holds when [k] is a
+    refuses a walk or a guest cable of the patch. A peer {!scan_dir} refuses
+    counts here too: once it is mended, two patches would answer one Keeper's
+    guests. [is_operator_keeper k] holds when [k] is a
     registered Operator Keeper; a walk that borrows any other Keeper is
     refused. *)

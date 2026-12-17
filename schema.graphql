@@ -5278,6 +5278,7 @@ enum PatchbayInPort {
   ADDON_ACT
   UTILITY_TRIGGER
   WALK_RUN
+  GUEST_REPLY
 }
 
 enum PatchbayLaneArchetype {
@@ -5392,6 +5393,7 @@ enum PatchbayOutPort {
   CHECK_FAILED
   CHECK_STOPPED
   CHECK_INVALID
+  GUEST_MESSAGE
 }
 
 enum PatchbayPassageOutcome {

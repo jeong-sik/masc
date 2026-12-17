@@ -206,7 +206,7 @@ let transition t from (line : Line.t) =
   (* Only a claim is given back. After [acting] the executor writes
      [failed] instead (steps 4 and the exit rule). *)
   | Some (Received | Released _ | Acting _ | Answering _ | Answered | Failed), Line.Released _ -> None
-  (* Bundle B: the walk is about to have its first tool effect. *)
+  (* The walk is about to have its first tool effect. *)
   | Some (Claimed claim), Line.Acting _ -> Some (Acting claim)
   (* Only the first effect is written, and only by a running walk. *)
   | Some (Received | Released _ | Acting _ | Answering _ | Answered | Failed), Line.Acting _ -> None

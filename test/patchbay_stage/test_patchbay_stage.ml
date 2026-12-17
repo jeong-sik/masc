@@ -1053,6 +1053,17 @@ let test_walk_jacks () =
   (match FC.validate_cable_payload_refs (out_exn "group:g.out.all_idle") run with
   | Error (FC.Disjoint_payload_refs _) -> ()
   | Ok () | Error _ -> Alcotest.fail "all_idle -> walk in.run must be refused");
+  (* A guest message carries no pointer: the guest inbox gives the walk the
+     conversation. *)
+  (match
+     FC.validate_cable_payload_refs (out_exn "keeper:k.out.guest_message") run
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "guest_message -> walk in.run: %s" (FC.jack_error_to_string err));
+  Alcotest.(check bool)
+    "in.guest_reply requires operator authority" true
+    (FC.requires_operator_authority_in_port FC.In_guest_reply);
   (* A walk runs no Keeper turn the patch can see, so a cycle through walks
      alone fires with no turn in between. *)
   (match FC.cycle_boundary_of_addr (FC.Mod_walk imp) with

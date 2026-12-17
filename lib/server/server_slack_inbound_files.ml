@@ -195,9 +195,10 @@ let resolve ~token ~download ~store ~created_by (files : Payload.slack_file list
             | Some _ | None ->
               (match download ~token ~url ~max_bytes:left with
                | Error failure -> fail failure
-               | Ok { Slack_rest_client.content_type; _ } when is_web_page content_type ->
+               | Ok ({ content_type; _ } : Slack_rest_client.downloaded_file)
+                 when is_web_page content_type ->
                  fail Login_page
-               | Ok { Slack_rest_client.bytes; _ } ->
+               | Ok ({ bytes; _ } : Slack_rest_client.downloaded_file) ->
                  (match readable_bytes budget bytes with
                   | Error failure -> fail failure
                   | Ok held ->

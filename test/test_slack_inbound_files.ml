@@ -3,6 +3,7 @@
    on the way a dashboard upload arrives. *)
 
 open Alcotest
+open Masc
 module Files = Server_slack_inbound_files
 module Payload = Keeper_chat_operation_payload
 
@@ -55,7 +56,8 @@ let downloads answers =
   let download ~token ~url ~max_bytes =
     requests := (token, url, max_bytes) :: !requests;
     match List.assoc_opt url answers with
-    | Some (bytes, content_type) -> Ok { Slack_rest_client.bytes; content_type }
+    | Some (bytes, content_type) ->
+      Ok ({ bytes; content_type } : Slack_rest_client.downloaded_file)
     | None -> Error (Files.Download_failed "http 404")
   in
   requests, download

@@ -34,6 +34,7 @@ val with_web_fetch_http_get_for_test :
 (** The context carries the exact schema projection visible to the caller. *)
 val dispatch :
   ?ask_source_turn_ref:Ids.Turn_ref.t ->
+  ?ask_continuation_channel:Keeper_continuation_channel.t ->
   ?lane_access:Lane_addon_sources.access ->
   ?browser_principal:Lane_addon_call_context.principal ->
   ?keeper_caller:Keeper_access.caller ->
@@ -45,6 +46,8 @@ val dispatch :
     [context.agent_name] remains attribution for unrelated tools.
     [ask_source_turn_ref] is frozen host provenance, never a Tool argument;
     omission records an unobserved source. It grants no effect authority.
+    [ask_continuation_channel] is the channel of the asking turn, from the same
+    host provenance; the answer to a [masc_ask] asked in Slack goes back there.
     [browser_principal] is verified by the caller; omission is anonymous and
     cannot execute a browser Add-on command.
     Successful Lane Evidence results attach the complete typed-result artifact

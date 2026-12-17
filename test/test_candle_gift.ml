@@ -316,6 +316,7 @@ let register_keeper config name =
 let call config name tool args =
   Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome
     ~source_context:None
+    ~continuation_channel:None
     ~config
     ~meta:(meta name)
     ~name:tool

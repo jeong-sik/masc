@@ -442,6 +442,95 @@ let answer_as_the_route ~base_path ~keeper_name ~ask_id ~now =
   Wake.answer ~base_path ~keeper_name ~ask_id ~submissions:deploy_answer ~responder ~now
 ;;
 
+(* One question from a running turn: the real tool handler records it, the
+   answer route commits the pointer, and the turn that pointer wakes reads its
+   channel from the pointer alone. *)
+let ask_in_turn ~config ~keeper_name ?continuation_channel () =
+  let publication_recovery : Keeper_publication_recovery_availability.turn_context =
+    { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name } in
+  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+      ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
+      ~config ~meta ~publication_recovery
+      ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"Ask channel fixture")
+      ~keeper_turn_id:(fun () -> Some 1)
+      ?continuation_channel () in
+  let result = handler (`Assoc
+      [ "questions", `List [ `Assoc
+          [ "header", `String "deploy"; "prompt", `String "Deploy now?"; "mode", `String "single"
+          ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
+          ] ] ]) in
+  check bool "the question is recorded" true (Tool_result.is_success result);
+  Tool_result.message result |> Yojson.Safe.from_string
+  |> Yojson.Safe.Util.member "ask_id" |> Yojson.Safe.Util.to_string
+;;
+
+let channel_after_answer ~base_path ~keeper_name ~ask_id =
+  (match Wake.answer ~base_path ~keeper_name ~ask_id ~submissions:deploy_answer ~responder ~now:200. with
+   | Ok _ -> () | Error failure -> fail (refusal_text failure));
+  match List.filter (fun (_, (payload : Keeper_event_queue.ask_answered)) ->
+      String.equal payload.ask_id ask_id) (pending_asks ~base_path ~keeper_name) with
+  | [ source, _ ] ->
+    Keeper_unified_turn.continuation_channel_of_wake (Keeper_registry.Woken [ source.payload ])
+  | _ -> fail "the recorded answer has no single pointer"
+;;
+
+let test_an_answer_returns_to_the_slack_conversation_that_asked () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  let thread = Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some "T1")
+      ~direct_messages_team_id:"T1" ~team_id:(Some "T1") ~channel_id:"D1"
+      ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok in
+  let ask_id = ask_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:thread () in
+  let status = Mcp_tool_runtime_ask.handle_ask_status ~tool_name:"masc_ask_status"
+      ~start_time:(Tool_timing.start ())
+      { Mcp_tool_runtime_ask.config; agent_name = "alpha"; arguments = `Assoc [ "ask_id", `String ask_id ] }
+    |> Option.get |> Tool_result.message |> Yojson.Safe.from_string in
+  check bool "the status names the Slack thread" true
+    (match Yojson.Safe.Util.(status |> member "asks" |> to_list) with
+     | [ row ] -> Yojson.Safe.equal (Yojson.Safe.Util.member "continuation" row)
+                    (Keeper_continuation_channel.to_yojson thread)
+     | _ -> false);
+  match channel_after_answer ~base_path ~keeper_name:"alpha" ~ask_id with
+  | None -> fail "the woken turn has no channel"
+  | Some channel ->
+    check bool "the woken turn is in the Slack thread that asked" true
+      (Keeper_continuation_channel.same_route channel thread);
+    check bool "and hears how to post there" true
+      (String_util.contains_substring
+         (Keeper_wake_reply_delivery.render ~origin_channel:(Some channel))
+         "keeper_surface_post with surface slack")
+;;
+
+(* Only a Slack answer gets a turn of its conversation alone, so only a Slack
+   conversation is recorded; these answers come back as the Keeper's own
+   work, the delegated turn's to the Keeper that asked and not its caller. *)
+let test_an_answer_from_elsewhere_returns_to_the_keeper () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  let own = Keeper_continuation_channel.keeper ~keeper_name:"alpha" |> Result.get_ok in
+  List.iter (fun (asked_from, continuation_channel) ->
+      let ask_id = ask_in_turn ~config ~keeper_name:"alpha" ?continuation_channel () in
+      check bool asked_from true
+        (match channel_after_answer ~base_path ~keeper_name:"alpha" ~ask_id with
+         | Some channel -> Keeper_continuation_channel.same_route channel own
+         | None -> false))
+    [ "a turn with no channel", None
+    ; "a dashboard turn"
+      , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
+    ; "a Discord turn"
+      , Some (Keeper_continuation_channel.discord ~guild_id:(Some "1") ~channel_id:"2"
+                ~parent_channel_id:None ~thread_id:None ~user_id:"3" () |> Result.get_ok)
+    ; "a turn another Keeper delegated"
+      , Some (Keeper_continuation_channel.keeper ~keeper_name:"beta" |> Result.get_ok)
+    ; "an unrouted turn", Some (Keeper_continuation_channel.unrouted "no originating connector")
+    ]
+;;
+
 let queue_snapshot_path ~base_path ~keeper_name =
   Filename.concat
     (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
@@ -1062,6 +1151,10 @@ let () =
             test_a_recorded_answer_is_a_success
         ; test_case "an answer commits its pointer with it" `Quick
             test_an_answer_commits_its_pointer_with_it
+        ; test_case "an answer returns to the Slack conversation that asked" `Quick
+            test_an_answer_returns_to_the_slack_conversation_that_asked
+        ; test_case "an answer from elsewhere returns to the Keeper" `Quick
+            test_an_answer_from_elsewhere_returns_to_the_keeper
         ; test_case "a shutdown hold records no answer" `Quick
             test_a_shutdown_hold_records_no_answer
         ; test_case "a queue failure records no answer" `Quick

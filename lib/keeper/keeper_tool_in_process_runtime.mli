@@ -341,10 +341,14 @@ val handle_masc_workspace_with_outcome
     [masc_web_search] / [masc_web_fetch].
     Constructs a [Tool_misc.context] from [config + meta.name] and calls
     [Tool_misc.dispatch]. [source_context] is the frozen invocation snapshot;
-    missing original execution remains unobserved rather than using [meta]. *)
+    missing original execution remains unobserved rather than using [meta].
+    [continuation_channel] is the channel of the running turn; a question
+    asked with [masc_ask] in a Slack conversation records it as the place its
+    answer returns to. *)
 val handle_masc_misc_with_outcome
   : config:Workspace.config -> meta:keeper_meta
   -> source_context:Keeper_tool_call_log_context.turn_context option
+  -> continuation_channel:Keeper_continuation_channel.t option
   -> name:string -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
 

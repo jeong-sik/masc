@@ -3405,7 +3405,8 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
    back edge that previously cycled Config → ... →
    Keeper_tool_in_process_runtime. *)
 let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta)
-    ~(source_context : Keeper_tool_call_log_context.turn_context option) ~name ~args =
+    ~(source_context : Keeper_tool_call_log_context.turn_context option)
+    ~(continuation_channel : Keeper_continuation_channel.t option) ~name ~args =
   let start_time = Tool_timing.start () in
   let turn_caller = Keeper_access.caller_of_keeper_turn meta.name in
   match
@@ -3480,7 +3481,8 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_dos_pass), None) | (Some (Tool_schemas_misc.Misc_dos_save), None)
    | (Some (Tool_schemas_misc.Misc_dos_restore), None)
    | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
-     Tool_misc.dispatch ?ask_source_turn_ref ~lane_access:(Lane_addon_sources.Keeper meta.name)
+     Tool_misc.dispatch ?ask_source_turn_ref ?ask_continuation_channel:continuation_channel
+       ~lane_access:(Lane_addon_sources.Keeper meta.name)
        ~browser_principal:(Lane_addon_call_context.Keeper meta.name)
        ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args)
   |> dispatch_option_to_execution ~name

@@ -1,0 +1,1579 @@
+(** What a Keeper turn may do after its session read text that someone other
+    than the turn's principal wrote.
+
+    The host records, per session, who wrote each piece of text that entered
+    it ([identity]). A decision reads that record against the turn's
+    [principal] and facts read from the zone, which gives each writer a
+    [standing]. It then reads the operator's patch rows ([rule]) and the
+    [effect_kind] of the tool the model called, and answers [Run] or [Ask]. Rows
+    only add asks.
+
+    Design: docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md
+    §3.10. Person ids ([P]), outside ids such as Slack user ids and domains
+    ([S]), and Keeper names ([K]) are type parameters; the caller supplies
+    their equality. *)
+
+From Coq Require Import List Bool.
+Import ListNotations.
+
+(** * Vocabulary *)
+
+(** Who wrote a piece of text, as the host recorded it where the text
+    arrived. Absolute: the record keeps no standing, so the same record reads
+    differently under a different principal. *)
+Inductive identity (P S : Type) : Type :=
+| Slack_account (team : option S) (user : S)
+| Discord_account (user : S)
+| Masc_person (person : P)
+| Operator_console
+| Bot_app (app : S)
+| Web_domain (domain : S)
+| Addon_output (package output : S)
+| Workspace
+| Unknown_writer.
+Arguments Slack_account {P S} team user.
+Arguments Discord_account {P S} user.
+Arguments Masc_person {P S} person.
+Arguments Operator_console {P S}.
+Arguments Bot_app {P S} app.
+Arguments Web_domain {P S} domain.
+Arguments Addon_output {P S} package output.
+Arguments Workspace {P S}.
+Arguments Unknown_writer {P S}.
+
+(** Whom the turn runs for: a verified masc person, the operator of an
+    installation without accounts, or nobody. *)
+Inductive principal (P : Type) : Type :=
+| Person (person : P)
+| Operator
+| Nobody.
+Arguments Person {P} person.
+Arguments Operator {P}.
+Arguments Nobody {P}.
+
+(** A writer relative to the principal of the turn being decided. *)
+Inductive standing : Type :=
+| Linked_person
+| Guest
+| Stranger
+| Bot
+| Web
+| Addon_outside
+| Workspace_file
+| Unknown.
+
+(** What a tool call does. *)
+Inductive effect_kind : Type :=
+| Within
+| Answers_here
+| Posts_elsewhere
+| Hands_off
+| Persists
+| Writes_outside
+| Sends_to_network
+| Runs_code.
+
+(** What the zone says about one Slack account (team, user): a live link to
+    a person, usable or not; an owner's guest grant; nothing; or the zone
+    could not be read for it. *)
+Inductive account_fact (P : Type) : Type :=
+| Linked (owner : P) (usable : bool)
+| Admitted_guest
+| No_grant
+| Not_read.
+Arguments Linked {P} owner usable.
+Arguments Admitted_guest {P}.
+Arguments No_grant {P}.
+Arguments Not_read {P}.
+
+(** One [[outside_text]] row of a patch. *)
+Record rule (K : Type) : Type := mk_rule {
+  rule_keeper : K;
+  rule_writers : list standing;
+  rule_ask : list effect_kind
+}.
+Arguments mk_rule {K} rule_keeper rule_writers rule_ask.
+Arguments rule_keeper {K} r.
+Arguments rule_writers {K} r.
+Arguments rule_ask {K} r.
+
+(** The rows of every enabled patch, or the fact that the patch folder or
+    some patch file in it could not be read and might have held rows. *)
+Inductive rules_state (K : Type) : Type :=
+| Rules_read (rules : list (rule K))
+| Rules_unread.
+Arguments Rules_read {K} rules.
+Arguments Rules_unread {K}.
+
+(** The session record, or the fact that it could not be stored. *)
+Inductive record_state (P S : Type) : Type :=
+| Recorded (writers : list (identity P S))
+| Unrecorded.
+Arguments Recorded {P S} writers.
+Arguments Unrecorded {P S}.
+
+Inductive verdict : Type := Run | Ask.
+
+(** A tool the host found in a closed tool-name vocabulary, with its effect
+    and the writers of its result, or a name it could not find. *)
+Inductive tool_ref (P S : Type) : Type :=
+| Known (eff : effect_kind) (writers : list (identity P S))
+| Unresolved.
+Arguments Known {P S} eff writers.
+Arguments Unresolved {P S}.
+
+(** The network of the sandbox a command ran in. *)
+Inductive network_mode : Type :=
+| Network_none
+| Network_inherit
+| Network_policy.
+
+(** Every way text enters a session. *)
+Inductive entry (P S : Type) : Type :=
+| Installed                                        (* base prompt, Keeper config, shipped skill *)
+| Spoken (writer : identity P S)                   (* the message of a speaker who is not a Keeper *)
+| Embedded (writers : list (identity P S))         (* nearby messages and quotes the host put in *)
+| Host_signal (answered : list (identity P S))     (* who answered the Asks a signal quotes *)
+| Carried_row (stamp : option (list (identity P S)))  (* a queue or store row; [None]: no field *)
+| Tool_result (tool : tool_ref P S)
+| Native_runtime_start.
+Arguments Installed {P S}.
+Arguments Spoken {P S} writer.
+Arguments Embedded {P S} writers.
+Arguments Host_signal {P S} answered.
+Arguments Carried_row {P S} stamp.
+Arguments Tool_result {P S} tool.
+Arguments Native_runtime_start {P S}.
+
+Inductive session_event (P S : Type) : Type :=
+| Entered (writers : list (identity P S))
+| Compacted
+| New_session.
+Arguments Entered {P S} writers.
+Arguments Compacted {P S}.
+Arguments New_session {P S}.
+
+(** Who opened the turn, with what the host verified. *)
+Inductive speaker (P : Type) : Type :=
+| Dashboard (sender : option P) (accountless : bool)
+| Linked_channel_person (person : P)
+| Unverified_channel_person
+| Agent_session
+| Keeper_sender (carried : principal P)
+| Autonomous_wake (personal_owner : option P)
+| Schedule_tick (carried : principal P)
+| Resumed (opened_by : principal P).
+Arguments Dashboard {P} sender accountless.
+Arguments Linked_channel_person {P} person.
+Arguments Unverified_channel_person {P}.
+Arguments Agent_session {P}.
+Arguments Keeper_sender {P} carried.
+Arguments Autonomous_wake {P} personal_owner.
+Arguments Schedule_tick {P} carried.
+Arguments Resumed {P} opened_by.
+
+(** An approval, bound to the session record and the principal it saw. *)
+Record grant (P S : Type) : Type := mk_grant {
+  granted_record : list (identity P S);
+  granted_principal : principal P
+}.
+Arguments mk_grant {P S} granted_record granted_principal.
+Arguments granted_record {P S} g.
+Arguments granted_principal {P S} g.
+
+(** Where an [Ask] goes: the turn's chat approval, or the Keeper Gate queue
+    when the turn has none. *)
+Inductive route : Type := Proceed | Chat_ask | Gate_park.
+
+(** Which tools a Keeper's runtime lets the model call without the host. *)
+Inductive posture : Type := Native_none | Native_read | Native_full.
+
+Inductive refusal : Type :=
+| Unregistered_keeper
+| Native_full_keeper
+| No_writers
+| No_asks
+| Asks_inward.
+
+Inductive save_result : Type := Saved | Refused (why : refusal).
+
+(** One patch file's [[outside_text]] table as the reader found it, whatever
+    happened to the rest of the patch: the rows of an enabled patch, a patch
+    that says it is disabled, or a file or table that could not be read. *)
+Inductive table_read (K : Type) : Type :=
+| Table_rows (rows : list (rule K))
+| Table_disabled
+| Table_unreadable.
+Arguments Table_rows {K} rows.
+Arguments Table_disabled {K}.
+Arguments Table_unreadable {K}.
+
+(** The patch folder: the tables of its files, or a folder that could not
+    be listed. *)
+Inductive folder_read (K : Type) : Type :=
+| Folder_files (files : list (table_read K))
+| Folder_unreadable.
+Arguments Folder_files {K} files.
+Arguments Folder_unreadable {K}.
+
+(** * Closed equalities *)
+
+Definition standing_eqb (a b : standing) : bool :=
+  match a with
+  | Linked_person =>
+      match b with
+      | Linked_person => true
+      | Guest | Stranger | Bot | Web | Addon_outside | Workspace_file | Unknown => false
+      end
+  | Guest =>
+      match b with
+      | Guest => true
+      | Linked_person | Stranger | Bot | Web | Addon_outside | Workspace_file | Unknown => false
+      end
+  | Stranger =>
+      match b with
+      | Stranger => true
+      | Linked_person | Guest | Bot | Web | Addon_outside | Workspace_file | Unknown => false
+      end
+  | Bot =>
+      match b with
+      | Bot => true
+      | Linked_person | Guest | Stranger | Web | Addon_outside | Workspace_file | Unknown => false
+      end
+  | Web =>
+      match b with
+      | Web => true
+      | Linked_person | Guest | Stranger | Bot | Addon_outside | Workspace_file | Unknown => false
+      end
+  | Addon_outside =>
+      match b with
+      | Addon_outside => true
+      | Linked_person | Guest | Stranger | Bot | Web | Workspace_file | Unknown => false
+      end
+  | Workspace_file =>
+      match b with
+      | Workspace_file => true
+      | Linked_person | Guest | Stranger | Bot | Web | Addon_outside | Unknown => false
+      end
+  | Unknown =>
+      match b with
+      | Unknown => true
+      | Linked_person | Guest | Stranger | Bot | Web | Addon_outside | Workspace_file => false
+      end
+  end.
+
+Lemma standing_eqb_eq : forall a b, standing_eqb a b = true <-> a = b.
+Proof. intros [] []; simpl; split; intro H; solve [reflexivity | discriminate H]. Qed.
+
+Definition effect_eqb (a b : effect_kind) : bool :=
+  match a with
+  | Within =>
+      match b with
+      | Within => true
+      | Answers_here | Posts_elsewhere | Hands_off | Persists | Writes_outside
+      | Sends_to_network | Runs_code => false
+      end
+  | Answers_here =>
+      match b with
+      | Answers_here => true
+      | Within | Posts_elsewhere | Hands_off | Persists | Writes_outside
+      | Sends_to_network | Runs_code => false
+      end
+  | Posts_elsewhere =>
+      match b with
+      | Posts_elsewhere => true
+      | Within | Answers_here | Hands_off | Persists | Writes_outside
+      | Sends_to_network | Runs_code => false
+      end
+  | Hands_off =>
+      match b with
+      | Hands_off => true
+      | Within | Answers_here | Posts_elsewhere | Persists | Writes_outside
+      | Sends_to_network | Runs_code => false
+      end
+  | Persists =>
+      match b with
+      | Persists => true
+      | Within | Answers_here | Posts_elsewhere | Hands_off | Writes_outside
+      | Sends_to_network | Runs_code => false
+      end
+  | Writes_outside =>
+      match b with
+      | Writes_outside => true
+      | Within | Answers_here | Posts_elsewhere | Hands_off | Persists
+      | Sends_to_network | Runs_code => false
+      end
+  | Sends_to_network =>
+      match b with
+      | Sends_to_network => true
+      | Within | Answers_here | Posts_elsewhere | Hands_off | Persists
+      | Writes_outside | Runs_code => false
+      end
+  | Runs_code =>
+      match b with
+      | Runs_code => true
+      | Within | Answers_here | Posts_elsewhere | Hands_off | Persists
+      | Writes_outside | Sends_to_network => false
+      end
+  end.
+
+Lemma effect_eqb_eq : forall a b, effect_eqb a b = true <-> a = b.
+Proof. intros [] []; simpl; split; intro H; solve [reflexivity | discriminate H]. Qed.
+
+(** An effect that leaves this conversation. *)
+Definition outward (e : effect_kind) : bool :=
+  match e with
+  | Within | Answers_here => false
+  | Posts_elsewhere | Hands_off | Persists | Writes_outside | Sends_to_network
+  | Runs_code => true
+  end.
+
+Definition mem_standing (sts : list standing) (w : standing) : bool :=
+  existsb (standing_eqb w) sts.
+
+Definition mem_effect (es : list effect_kind) (e : effect_kind) : bool :=
+  existsb (effect_eqb e) es.
+
+Section Membership.
+  Context {T : Type} (eqb : T -> T -> bool).
+  Hypothesis eqb_eq : forall a b, eqb a b = true <-> a = b.
+
+  Lemma existsb_eqb_In : forall x l, existsb (eqb x) l = true <-> In x l.
+  Proof.
+    intros x l. rewrite existsb_exists. split.
+    - intros [y [Hin Hxy]]. apply eqb_eq in Hxy. subst. exact Hin.
+    - intros Hin. exists x. split; [exact Hin | apply eqb_eq; reflexivity].
+  Qed.
+End Membership.
+
+Lemma mem_standing_In : forall sts w, mem_standing sts w = true <-> In w sts.
+Proof. intros. apply existsb_eqb_In, standing_eqb_eq. Qed.
+
+Lemma mem_effect_In : forall es e, mem_effect es e = true <-> In e es.
+Proof. intros. apply existsb_eqb_In, effect_eqb_eq. Qed.
+
+Lemma existsb_all_false {T : Type} (f : T -> bool) :
+  (forall x, f x = false) -> forall l, existsb f l = false.
+Proof. intros H l. induction l as [|x l IH]; simpl; [reflexivity|]. rewrite H, IH. reflexivity. Qed.
+
+(** * Decisions *)
+
+Section Model.
+  Context {P S K : Type}.
+  Variable p_eqb : P -> P -> bool.
+  Hypothesis p_eqb_eq : forall a b, p_eqb a b = true <-> a = b.
+  Variable s_eqb : S -> S -> bool.
+  Hypothesis s_eqb_eq : forall a b, s_eqb a b = true <-> a = b.
+  Variable k_eqb : K -> K -> bool.
+  Hypothesis k_eqb_eq : forall a b, k_eqb a b = true <-> a = b.
+
+  Lemma p_eqb_refl : forall x, p_eqb x x = true.
+  Proof. intro x. apply p_eqb_eq. reflexivity. Qed.
+
+  Lemma s_eqb_refl : forall x, s_eqb x x = true.
+  Proof. intro x. apply s_eqb_eq. reflexivity. Qed.
+
+  Lemma k_eqb_refl : forall x, k_eqb x x = true.
+  Proof. intro x. apply k_eqb_eq. reflexivity. Qed.
+
+  Definition opt_eqb (a b : option S) : bool :=
+    match a with
+    | Some x => match b with Some y => s_eqb x y | None => false end
+    | None => match b with Some _ => false | None => true end
+    end.
+
+  Lemma opt_eqb_eq : forall a b, opt_eqb a b = true <-> a = b.
+  Proof.
+    intros [x|] [y|]; simpl; split; intro H; try discriminate H; try reflexivity.
+    - apply s_eqb_eq in H. subst. reflexivity.
+    - injection H as ->. apply s_eqb_refl.
+  Qed.
+
+  Lemma opt_eqb_refl : forall x, opt_eqb x x = true.
+  Proof. intro x. apply opt_eqb_eq. reflexivity. Qed.
+
+  Definition identity_eqb (a b : identity P S) : bool :=
+    match a with
+    | Slack_account t u =>
+        match b with
+        | Slack_account t' u' => opt_eqb t t' && s_eqb u u'
+        | Discord_account _ | Masc_person _ | Operator_console | Bot_app _ | Web_domain _
+        | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Discord_account u =>
+        match b with
+        | Discord_account u' => s_eqb u u'
+        | Slack_account _ _ | Masc_person _ | Operator_console | Bot_app _ | Web_domain _
+        | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Masc_person p =>
+        match b with
+        | Masc_person p' => p_eqb p p'
+        | Slack_account _ _ | Discord_account _ | Operator_console | Bot_app _ | Web_domain _
+        | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Operator_console =>
+        match b with
+        | Operator_console => true
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Bot_app _ | Web_domain _
+        | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Bot_app a1 =>
+        match b with
+        | Bot_app a2 => s_eqb a1 a2
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Operator_console
+        | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Web_domain d =>
+        match b with
+        | Web_domain d' => s_eqb d d'
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+        | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Addon_output pk o =>
+        match b with
+        | Addon_output pk' o' => s_eqb pk pk' && s_eqb o o'
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+        | Web_domain _ | Workspace | Unknown_writer => false
+        end
+    | Workspace =>
+        match b with
+        | Workspace => true
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+        | Web_domain _ | Addon_output _ _ | Unknown_writer => false
+        end
+    | Unknown_writer =>
+        match b with
+        | Unknown_writer => true
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+        | Web_domain _ | Addon_output _ _ | Workspace => false
+        end
+    end.
+
+  Lemma identity_eqb_eq : forall a b, identity_eqb a b = true <-> a = b.
+  Proof.
+    intros a b; destruct a; destruct b; simpl; split; intro H;
+      try discriminate H; try reflexivity.
+    all: try (injection H; intros; subst;
+              rewrite ?s_eqb_refl, ?p_eqb_refl, ?opt_eqb_refl; reflexivity).
+    all: repeat match goal with
+                | H : _ && _ = true |- _ => apply andb_prop in H; destruct H
+                end.
+    all: repeat match goal with
+                | H : s_eqb _ _ = true |- _ => apply s_eqb_eq in H
+                | H : p_eqb _ _ = true |- _ => apply p_eqb_eq in H
+                | H : opt_eqb _ _ = true |- _ => apply opt_eqb_eq in H
+                end.
+    all: subst; reflexivity.
+  Qed.
+
+  Definition mem_identity (ids : list (identity P S)) (i : identity P S) : bool :=
+    existsb (identity_eqb i) ids.
+
+  Lemma mem_identity_In : forall ids i, mem_identity ids i = true <-> In i ids.
+  Proof. intros. apply existsb_eqb_In, identity_eqb_eq. Qed.
+
+  Definition principal_eqb (a b : principal P) : bool :=
+    match a with
+    | Person p => match b with Person q => p_eqb p q | Operator | Nobody => false end
+    | Operator => match b with Operator => true | Person _ | Nobody => false end
+    | Nobody => match b with Nobody => true | Person _ | Operator => false end
+    end.
+
+  Lemma principal_eqb_eq : forall a b, principal_eqb a b = true <-> a = b.
+  Proof.
+    intros [p| |] [q| |]; simpl; split; intro H; try discriminate H; try reflexivity.
+    - apply p_eqb_eq in H. subst. reflexivity.
+    - injection H as ->. apply p_eqb_refl.
+  Qed.
+
+  Lemma principal_eqb_refl : forall x, principal_eqb x x = true.
+  Proof. intro x. apply principal_eqb_eq. reflexivity. Qed.
+
+  (** ** Standing *)
+
+  (** The identity is the principal: their masc person, a Slack account
+      whose live and usable link points at them, or the console of an
+      installation without accounts when the operator is the principal.
+      [Nobody] owns no identity. *)
+  Definition same_as (fact : S -> S -> account_fact P) (pr : principal P)
+      (i : identity P S) : bool :=
+    match i with
+    | Masc_person q =>
+        match pr with Person p => p_eqb p q | Operator | Nobody => false end
+    | Slack_account None _ => false
+    | Slack_account (Some t) u =>
+        match pr with
+        | Person p =>
+            match fact t u with
+            | Linked q true => p_eqb p q
+            | Linked _ false | Admitted_guest | No_grant | Not_read => false
+            end
+        | Operator | Nobody => false
+        end
+    | Operator_console =>
+        match pr with Operator => true | Person _ | Nobody => false end
+    | Discord_account _ | Bot_app _ | Web_domain _ | Addon_output _ _ | Workspace
+    | Unknown_writer => false
+    end.
+
+  (** [None]: the principal wrote it. A Slack account with no team cannot be
+      looked up, so it is [Unknown]; masc has no Discord account link. *)
+  Definition standing_of (fact : S -> S -> account_fact P) (pr : principal P)
+      (i : identity P S) : option standing :=
+    if same_as fact pr i then None
+    else
+      Some
+        match i with
+        | Slack_account None _ => Unknown
+        | Slack_account (Some t) u =>
+            match fact t u with
+            | Linked _ true => Linked_person
+            | Linked _ false => Stranger
+            | Admitted_guest => Guest
+            | No_grant => Stranger
+            | Not_read => Unknown
+            end
+        | Discord_account _ => Stranger
+        | Masc_person _ => Linked_person
+        | Operator_console => Linked_person
+        | Bot_app _ => Bot
+        | Web_domain _ => Web
+        | Addon_output _ _ => Addon_outside
+        | Workspace => Workspace_file
+        | Unknown_writer => Unknown
+        end.
+
+  Fixpoint standings (fact : S -> S -> account_fact P) (pr : principal P)
+      (ids : list (identity P S)) : list standing :=
+    match ids with
+    | [] => []
+    | i :: rest =>
+        match standing_of fact pr i with
+        | Some s => s :: standings fact pr rest
+        | None => standings fact pr rest
+        end
+    end.
+
+  Lemma standings_In : forall fact pr ids s,
+      In s (standings fact pr ids) <->
+      exists i, In i ids /\ standing_of fact pr i = Some s.
+  Proof.
+    intros fact pr ids s. induction ids as [|i rest IH]; simpl.
+    - split; [intros [] | intros [i [[] _]]].
+    - destruct (standing_of fact pr i) as [t|] eqn:E; simpl.
+      + rewrite IH. split.
+        * intros [Ht | [j [Hj Hs]]].
+          -- subst t. exists i. split; [left; reflexivity | exact E].
+          -- exists j. split; [right; exact Hj | exact Hs].
+        * intros [j [[Hj | Hj] Hs]].
+          -- subst j. left. congruence.
+          -- right. exists j. split; [exact Hj | exact Hs].
+      + rewrite IH. split.
+        * intros [j [Hj Hs]]. exists j. split; [right; exact Hj | exact Hs].
+        * intros [j [[Hj | Hj] Hs]].
+          -- subst j. congruence.
+          -- exists j. split; [exact Hj | exact Hs].
+  Qed.
+
+  Lemma standings_incl : forall fact pr ids ids',
+      incl ids ids' -> incl (standings fact pr ids) (standings fact pr ids').
+  Proof.
+    intros fact pr ids ids' H s Hs. apply standings_In in Hs.
+    destruct Hs as [i [Hi Hsi]]. apply standings_In.
+    exists i. split; [apply H; exact Hi | exact Hsi].
+  Qed.
+
+  (** ** The decision *)
+
+  Definition rules_for (k : K) (rs : list (rule K)) : list (rule K) :=
+    filter (fun r => k_eqb (rule_keeper r) k) rs.
+
+  Definition rule_matches (sts : list standing) (e : effect_kind) (r : rule K) : bool :=
+    existsb (mem_standing sts) (rule_writers r) && mem_effect (rule_ask r) e.
+
+  Definition rule_asks (e : effect_kind) (r : rule K) : bool :=
+    mem_effect (rule_ask r) e.
+
+  (** Unread rows ask before every outward effect of a session that holds a
+      writer with a standing, or whose record is missing. A missing record
+      asks only what Keeper [k]'s rows ask, whatever their writers. *)
+  Definition decide (k : K) (rules : rules_state K) (record : record_state P S)
+      (fact : S -> S -> account_fact P) (pr : principal P) (e : effect_kind) : verdict :=
+    if outward e then
+      match rules with
+      | Rules_unread =>
+          match record with
+          | Unrecorded => Ask
+          | Recorded ids =>
+              match standings fact pr ids with [] => Run | _ :: _ => Ask end
+          end
+      | Rules_read rs =>
+          match record with
+          | Unrecorded =>
+              if existsb (rule_asks e) (rules_for k rs) then Ask else Run
+          | Recorded ids =>
+              if existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)
+              then Ask else Run
+          end
+      end
+    else Run.
+
+  Lemma rules_for_In : forall k rs r, In r (rules_for k rs) <-> In r rs /\ rule_keeper r = k.
+  Proof.
+    intros k rs r. unfold rules_for. rewrite filter_In. split.
+    - intros [Hr Hk]. apply k_eqb_eq in Hk. split; assumption.
+    - intros [Hr Hk]. split; [exact Hr | apply k_eqb_eq; exact Hk].
+  Qed.
+
+  Lemma rule_matches_nil : forall e r, rule_matches [] e r = false.
+  Proof.
+    intros e r. unfold rule_matches.
+    rewrite (existsb_all_false (mem_standing []) (fun _ => eq_refl)). reflexivity.
+  Qed.
+
+  Lemma rule_matches_incl : forall sts sts' e r,
+      incl sts sts' -> rule_matches sts e r = true -> rule_matches sts' e r = true.
+  Proof.
+    unfold rule_matches. intros sts sts' e r Hi H.
+    apply andb_prop in H. destruct H as [Hw He].
+    rewrite He, andb_true_r. apply existsb_exists in Hw. destruct Hw as [w [Hin Hm]].
+    apply existsb_exists. exists w. split; [exact Hin|].
+    apply mem_standing_In. apply Hi. apply mem_standing_In. exact Hm.
+  Qed.
+
+  Lemma rules_for_incl : forall k rs rs', incl rs rs' -> incl (rules_for k rs) (rules_for k rs').
+  Proof.
+    intros k rs rs' H r Hr. apply rules_for_In in Hr. apply rules_for_In.
+    destruct Hr as [Hr Hk]. split; [apply H; exact Hr | exact Hk].
+  Qed.
+
+  (** L1. A row is kept: a writer it names in a session of its Keeper makes
+      every outward effect it names ask. *)
+  Theorem rule_is_enforced :
+    forall k rs ids fact pr e r w,
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In w (standings fact pr ids) ->
+      In e (rule_ask r) -> outward e = true ->
+      decide k (Rules_read rs) (Recorded ids) fact pr e = Ask.
+  Proof.
+    intros k rs ids fact pr e r w Hr Hk Hw Hs He Ho.
+    unfold decide. rewrite Ho.
+    assert (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs) = true) as Hx.
+    { apply existsb_exists. exists r. split.
+      - apply rules_for_In. split; [exact Hr | exact Hk].
+      - unfold rule_matches. apply andb_true_intro. split.
+        + apply existsb_exists. exists w. split; [exact Hw | apply mem_standing_In; exact Hs].
+        + apply mem_effect_In. exact He. }
+    rewrite Hx. reflexivity.
+  Qed.
+
+  (** L2. Every [Ask] has a reason: a matching row, a row of this Keeper
+      when the record is missing, or rows that could not be read. *)
+  Theorem ask_has_a_reason :
+    forall k rules record fact pr e,
+      decide k rules record fact pr e = Ask ->
+      outward e = true /\
+      ( (exists rs ids r, rules = Rules_read rs /\ record = Recorded ids /\
+           In r (rules_for k rs) /\ rule_matches (standings fact pr ids) e r = true)
+      \/ (exists rs r, rules = Rules_read rs /\ record = Unrecorded /\
+           In r (rules_for k rs) /\ In e (rule_ask r))
+      \/ (rules = Rules_unread /\
+           (record = Unrecorded \/
+            exists ids, record = Recorded ids /\ standings fact pr ids <> []))).
+  Proof.
+    intros k rules record fact pr e H. unfold decide in H.
+    destruct (outward e) eqn:Ho; [|discriminate H]. split; [reflexivity|].
+    destruct rules as [rs|]; destruct record as [ids|].
+    - left. destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:Ex;
+        [|discriminate H].
+      apply existsb_exists in Ex. destruct Ex as [r [Hin Hm]].
+      exists rs, ids, r. split; [reflexivity|]. split; [reflexivity|]. split; assumption.
+    - right; left. destruct (existsb (rule_asks e) (rules_for k rs)) eqn:Ex; [|discriminate H].
+      apply existsb_exists in Ex. destruct Ex as [r [Hin Hm]].
+      exists rs, r. split; [reflexivity|]. split; [reflexivity|]. split; [exact Hin|].
+      apply mem_effect_In. exact Hm.
+    - right; right. split; [reflexivity|]. right. exists ids. split; [reflexivity|].
+      destruct (standings fact pr ids); [discriminate H | discriminate].
+    - right; right. split; [reflexivity|]. left. reflexivity.
+  Qed.
+
+  (** L3. A Keeper without rows runs as before, whatever its record. *)
+  Theorem no_rows_run :
+    forall k rs record fact pr e,
+      rules_for k rs = [] -> decide k (Rules_read rs) record fact pr e = Run.
+  Proof.
+    intros k rs record fact pr e H. unfold decide. rewrite H.
+    destruct (outward e); [destruct record; reflexivity | reflexivity].
+  Qed.
+
+  (** L4. A session that holds only the principal's own text runs. *)
+  Theorem own_text_runs :
+    forall k rules ids fact pr e,
+      standings fact pr ids = [] -> decide k rules (Recorded ids) fact pr e = Run.
+  Proof.
+    intros k rules ids fact pr e H. unfold decide. rewrite H.
+    destruct (outward e); [|reflexivity].
+    destruct rules as [rs|]; [|reflexivity].
+    rewrite (existsb_all_false _ (rule_matches_nil e)). reflexivity.
+  Qed.
+
+  (** L5. Reading and answering in this conversation never ask. *)
+  Theorem inward_runs :
+    forall k rules record fact pr e,
+      outward e = false -> decide k rules record fact pr e = Run.
+  Proof. intros k rules record fact pr e H. unfold decide. rewrite H. reflexivity. Qed.
+
+  (** L6. More writers only add asks. *)
+  Theorem more_writers_only_add_asks :
+    forall k rules ids ids' fact pr e,
+      incl ids ids' ->
+      decide k rules (Recorded ids) fact pr e = Ask ->
+      decide k rules (Recorded ids') fact pr e = Ask.
+  Proof.
+    intros k rules ids ids' fact pr e Hi H. unfold decide in *.
+    destruct (outward e); [|discriminate H].
+    destruct rules as [rs|].
+    - destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
+        [|discriminate H].
+      apply existsb_exists in E. destruct E as [r [Hr Hm]].
+      assert (existsb (rule_matches (standings fact pr ids') e) (rules_for k rs) = true) as ->;
+        [|reflexivity].
+      apply existsb_exists. exists r. split; [exact Hr|].
+      apply (rule_matches_incl (standings fact pr ids)); [apply standings_incl; exact Hi | exact Hm].
+    - destruct (standings fact pr ids) as [|s l] eqn:E; [discriminate H|].
+      assert (In s (standings fact pr ids')) as Hs.
+      { apply (standings_incl fact pr ids ids' Hi). rewrite E. left. reflexivity. }
+      destruct (standings fact pr ids') as [|s' l'] eqn:E'; [|reflexivity].
+      exfalso. rewrite ?E' in Hs. exact Hs.
+  Qed.
+
+  (** L6. More rows only add asks. *)
+  Theorem more_rows_only_add_asks :
+    forall k rs rs' record fact pr e,
+      incl rs rs' ->
+      decide k (Rules_read rs) record fact pr e = Ask ->
+      decide k (Rules_read rs') record fact pr e = Ask.
+  Proof.
+    intros k rs rs' record fact pr e Hi H. unfold decide in *.
+    destruct (outward e); [|discriminate H].
+    destruct record as [ids|].
+    - destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
+        [|discriminate H].
+      apply existsb_exists in E. destruct E as [r [Hr Hm]].
+      assert (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs') = true) as ->;
+        [|reflexivity].
+      apply existsb_exists. exists r. split; [apply (rules_for_incl k rs rs' Hi); exact Hr | exact Hm].
+    - destruct (existsb (rule_asks e) (rules_for k rs)) eqn:E; [|discriminate H].
+      apply existsb_exists in E. destruct E as [r [Hr Hm]].
+      assert (existsb (rule_asks e) (rules_for k rs') = true) as -> ; [|reflexivity].
+      apply existsb_exists. exists r. split; [apply (rules_for_incl k rs rs' Hi); exact Hr | exact Hm].
+  Qed.
+
+  (** L6. Rows that could not be read ask at least what readable rows ask. *)
+  Theorem unread_rows_ask_at_least :
+    forall k rs record fact pr e,
+      decide k (Rules_read rs) record fact pr e = Ask ->
+      decide k Rules_unread record fact pr e = Ask.
+  Proof.
+    intros k rs record fact pr e H. unfold decide in *.
+    destruct (outward e); [|discriminate H].
+    destruct record as [ids|]; [|reflexivity].
+    destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
+      [|discriminate H].
+    apply existsb_exists in E. destruct E as [r [_ Hm]].
+    unfold rule_matches in Hm. apply andb_prop in Hm. destruct Hm as [Hw _].
+    apply existsb_exists in Hw. destruct Hw as [w [_ Hmem]]. apply mem_standing_In in Hmem.
+    destruct (standings fact pr ids) as [|s l] eqn:Es; [|reflexivity].
+    exfalso. rewrite ?Es in Hmem. exact Hmem.
+  Qed.
+
+  (** L6. A record that could not be stored asks at least what the stored
+      record asks. *)
+  Theorem unrecorded_asks_at_least :
+    forall k rules ids fact pr e,
+      decide k rules (Recorded ids) fact pr e = Ask ->
+      decide k rules Unrecorded fact pr e = Ask.
+  Proof.
+    intros k rules ids fact pr e H. unfold decide in *.
+    destruct (outward e); [|discriminate H].
+    destruct rules as [rs|]; [|reflexivity].
+    destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
+      [|discriminate H].
+    apply existsb_exists in E. destruct E as [r [Hr Hm]].
+    assert (existsb (rule_asks e) (rules_for k rs) = true) as ->; [|reflexivity].
+    apply existsb_exists. exists r. split; [exact Hr|].
+    unfold rule_matches in Hm. apply andb_prop in Hm. destruct Hm as [_ Ha].
+    unfold rule_asks. exact Ha.
+  Qed.
+
+  (** ** The session record *)
+
+  Definition session_step (record : list (identity P S)) (ev : session_event P S)
+      : list (identity P S) :=
+    match ev with
+    | Entered ids => ids ++ record
+    | Compacted => record
+    | New_session => []
+    end.
+
+  Fixpoint session_run (record : list (identity P S)) (evs : list (session_event P S))
+      : list (identity P S) :=
+    match evs with
+    | [] => record
+    | ev :: rest => session_run (session_step record ev) rest
+    end.
+
+  (** L7. Until a new session starts, the record never loses a writer. *)
+  Theorem record_only_grows :
+    forall evs record, ~ In New_session evs -> incl record (session_run record evs).
+  Proof.
+    induction evs as [|ev rest IH]; intros record Hn; simpl.
+    - apply incl_refl.
+    - apply incl_tran with (session_step record ev).
+      + destruct ev as [ids| |]; simpl.
+        * apply incl_appr, incl_refl.
+        * apply incl_refl.
+        * exfalso. apply Hn. left. reflexivity.
+      + apply IH. intro H. apply Hn. right. exact H.
+  Qed.
+
+  (** L7. Compaction does not touch the record. *)
+  Theorem compaction_keeps_the_record :
+    forall record, session_step record Compacted = record.
+  Proof. reflexivity. Qed.
+
+  Theorem entered_writers_are_recorded :
+    forall record ids, incl ids (session_step record (Entered ids)).
+  Proof. intros record ids. simpl. apply incl_appl, incl_refl. Qed.
+
+  (** What a row written by this session carries. *)
+  Definition carried (r : record_state P S) : list (identity P S) :=
+    match r with
+    | Recorded ids => ids
+    | Unrecorded => [Unknown_writer]
+    end.
+
+
+  Theorem unrecorded_carries_unknown : carried Unrecorded = [Unknown_writer].
+  Proof. reflexivity. Qed.
+
+  (** ** Entry paths *)
+
+  Definition tool_effect (t : tool_ref P S) : effect_kind :=
+    match t with Known e _ => e | Unresolved => Writes_outside end.
+
+  Definition tool_writers (t : tool_ref P S) : list (identity P S) :=
+    match t with Known _ ws => ws | Unresolved => [Unknown_writer] end.
+
+  (** Command output is the workspace's only when the sandbox has no
+      network. *)
+  Definition command_writers (m : option network_mode) : list (identity P S) :=
+    match m with
+    | Some Network_none => [Workspace]
+    | Some Network_inherit | Some Network_policy | None => [Unknown_writer]
+    end.
+
+  Definition entry_writers (en : entry P S) : list (identity P S) :=
+    match en with
+    | Installed => []
+    | Spoken i => [i]
+    | Embedded ids => ids
+    | Host_signal answered => answered
+    | Carried_row (Some ids) => ids
+    | Carried_row None => [Unknown_writer]
+    | Tool_result t => tool_writers t
+    | Native_runtime_start => [Unknown_writer]
+    end.
+
+  (** L8. A row without the field reads as unknown. *)
+  Theorem unstamped_row_is_unknown : entry_writers (Carried_row None) = [Unknown_writer].
+  Proof. reflexivity. Qed.
+
+  Theorem native_runtime_starts_unknown : entry_writers Native_runtime_start = [Unknown_writer].
+  Proof. reflexivity. Qed.
+
+  (** L9. A receiving session keeps what the row carried until a new session
+      starts; a session whose record was lost carries [Unknown_writer]. *)
+  Theorem carried_writers_stay :
+    forall evs record r,
+      ~ In New_session evs ->
+      incl (carried r)
+        (session_run
+           (session_step record (Entered (entry_writers (Carried_row (Some (carried r))))))
+           evs).
+  Proof.
+    intros evs record r Hn.
+    apply incl_tran with (session_step record (Entered (carried r))).
+    - apply entered_writers_are_recorded.
+    - apply record_only_grows. exact Hn.
+  Qed.
+
+  (** L14. A name outside every vocabulary writes outside and returns
+      unknown text. *)
+  Theorem unresolved_tool_writes_outside :
+    tool_effect Unresolved = Writes_outside /\ tool_writers Unresolved = [Unknown_writer].
+  Proof. split; reflexivity. Qed.
+
+  (** L15. Command output. *)
+  Theorem command_output_is_the_workspace_only_offline :
+    forall m,
+      (command_writers m = [Workspace] <-> m = Some Network_none) /\
+      (m <> Some Network_none -> command_writers m = [Unknown_writer]).
+  Proof.
+    intros [[| |]|]; simpl; split;
+      try (split; intro H; solve [reflexivity | discriminate H]);
+      intro H; solve [reflexivity | exfalso; apply H; reflexivity].
+  Qed.
+
+  (** ** Principal *)
+
+  Definition principal_of (sp : speaker P) : principal P :=
+    match sp with
+    | Dashboard (Some p) _ => Person p
+    | Dashboard None true => Operator
+    | Dashboard None false => Nobody
+    | Linked_channel_person p => Person p
+    | Unverified_channel_person => Nobody
+    | Agent_session => Nobody
+    | Keeper_sender c => c
+    | Autonomous_wake (Some p) => Person p
+    | Autonomous_wake None => Nobody
+    | Schedule_tick c => c
+    | Resumed c => c
+    end.
+
+  (** L11. A speaker nobody verified has no principal. *)
+  Theorem unverified_speakers_have_no_principal :
+    principal_of Unverified_channel_person = Nobody /\ principal_of Agent_session = Nobody.
+  Proof. split; reflexivity. Qed.
+
+  (** L9. A carried principal is the principal of the receiving turn. *)
+  Theorem carried_principal_is_kept :
+    forall c, principal_of (Keeper_sender c) = c /\ principal_of (Schedule_tick c) = c /\
+              principal_of (Resumed c) = c.
+  Proof. intro c. split; [reflexivity | split; reflexivity]. Qed.
+
+  (** L11. [Nobody] owns no text. *)
+  Theorem nobody_owns_no_text : forall fact i, same_as fact Nobody i = false.
+  Proof. intros fact i. destruct i as [[t|] u|u|p| |a|d|pk o| |]; reflexivity. Qed.
+
+  Theorem nobody_sees_every_writer : forall fact i, standing_of fact Nobody i <> None.
+  Proof. intros fact i. unfold standing_of. rewrite nobody_owns_no_text. discriminate. Qed.
+
+  (** L10. Standing is relative to the principal. *)
+  Theorem own_person_has_no_standing :
+    forall fact p, standing_of fact (Person p) (Masc_person p) = None.
+  Proof. intros fact p. unfold standing_of, same_as. rewrite p_eqb_refl. reflexivity. Qed.
+
+  Theorem another_person_is_linked :
+    forall fact p q, p <> q -> standing_of fact (Person q) (Masc_person p) = Some Linked_person.
+  Proof.
+    intros fact p q H. unfold standing_of, same_as.
+    destruct (p_eqb q p) eqn:E; [|reflexivity].
+    apply p_eqb_eq in E. subst. exfalso. apply H. reflexivity.
+  Qed.
+
+  (** ** Approval *)
+
+  Definition grant_applies (g : grant P S) (now : record_state P S) (pr : principal P) : bool :=
+    match now with
+    | Recorded ids =>
+        principal_eqb (granted_principal g) pr &&
+        forallb (mem_identity (granted_record g)) ids
+    | Unrecorded => false
+    end.
+
+  (** L12. An approval holds only for its principal and for writers it saw. *)
+  Theorem grant_holds_only_for_what_it_saw :
+    forall g now pr,
+      grant_applies g now pr = true ->
+      granted_principal g = pr /\
+      exists ids, now = Recorded ids /\ incl ids (granted_record g).
+  Proof.
+    intros g now pr H. unfold grant_applies in H.
+    destruct now as [ids|]; [|discriminate H].
+    apply andb_prop in H. destruct H as [Hp Hall].
+    split; [apply principal_eqb_eq; exact Hp|].
+    exists ids. split; [reflexivity|].
+    intros i Hi. rewrite forallb_forall in Hall. apply mem_identity_In. apply Hall. exact Hi.
+  Qed.
+
+  (** L12. While the record cannot be read, no approval applies. *)
+  Theorem no_grant_without_a_record : forall g pr, grant_applies g Unrecorded pr = false.
+  Proof. reflexivity. Qed.
+
+  Theorem grant_holds_for_the_session_it_saw :
+    forall ids pr, grant_applies (mk_grant ids pr) (Recorded ids) pr = true.
+  Proof.
+    intros ids pr. unfold grant_applies. simpl. rewrite principal_eqb_refl. simpl.
+    apply forallb_forall. intros i Hi. apply mem_identity_In. exact Hi.
+  Qed.
+
+  (** ** Who may answer *)
+
+  (** The operator: a masc person with operator authority, a Slack account
+      whose live and usable link points at one, or the console. *)
+  Definition operator_identity (is_operator : P -> bool) (fact : S -> S -> account_fact P)
+      (i : identity P S) : bool :=
+    match i with
+    | Operator_console => true
+    | Masc_person q => is_operator q
+    | Slack_account (Some t) u =>
+        match fact t u with
+        | Linked q true => is_operator q
+        | Linked _ false | Admitted_guest | No_grant | Not_read => false
+        end
+    | Slack_account None _ | Discord_account _ | Bot_app _ | Web_domain _ | Addon_output _ _
+    | Workspace | Unknown_writer => false
+    end.
+
+  (** The person whose link names an identity: a masc person, or the owner of
+      a live Slack link, usable or not. Counting an unusable link only refuses
+      more answers. *)
+  Definition persons_of (fact : S -> S -> account_fact P) (i : identity P S) : list P :=
+    match i with
+    | Masc_person q => [q]
+    | Slack_account (Some t) u =>
+        match fact t u with
+        | Linked q _ => [q]
+        | Admitted_guest | No_grant | Not_read => []
+        end
+    | Slack_account None _ | Discord_account _ | Operator_console | Bot_app _ | Web_domain _
+    | Addon_output _ _ | Workspace | Unknown_writer => []
+    end.
+
+  (** The principal is counted among the persons of their own identity. *)
+  Lemma same_as_person_is_counted :
+    forall fact p a, same_as fact (Person p) a = true -> In p (persons_of fact a).
+  Proof.
+    intros fact p [[t|] u|u|q| |b|d|pk o| |] H; simpl in H |- *; try discriminate H.
+    - destruct (fact t u) as [q usable| | |]; try discriminate H.
+      destruct usable; [|discriminate H].
+      left. symmetry. apply p_eqb_eq. exact H.
+    - left. symmetry. apply p_eqb_eq. exact H.
+  Qed.
+
+  (** Two teams may be one unless both are known and differ: a thread
+      message carries no team, a button press does. *)
+  Definition team_may_match (t t' : option S) : bool :=
+    match t with
+    | Some x => match t' with Some y => s_eqb x y | None => true end
+    | None => true
+    end.
+
+  Definition same_account (a i : identity P S) : bool :=
+    match a with
+    | Slack_account t u =>
+        match i with
+        | Slack_account t' u' => s_eqb u u' && team_may_match t t'
+        | Discord_account _ | Masc_person _ | Operator_console | Bot_app _ | Web_domain _
+        | Addon_output _ _ | Workspace | Unknown_writer => false
+        end
+    | Discord_account _ | Masc_person _ | Operator_console | Bot_app _ | Web_domain _
+    | Addon_output _ _ | Workspace | Unknown_writer => identity_eqb a i
+    end.
+
+  Lemma same_account_refl : forall a, same_account a a = true.
+  Proof.
+    intros [[t|] u|u|p| |a|d|pk o| |]; simpl;
+      rewrite ?s_eqb_refl, ?p_eqb_refl; reflexivity.
+  Qed.
+
+  (** Person [q] wrote [i]: [i] names [q], or [i] is a Slack account recorded
+      without a team whose user id is one of [q]'s live links in any
+      workspace. *)
+  Definition person_wrote (fact : S -> S -> account_fact P) (linked_users : P -> list S)
+      (q : P) (i : identity P S) : bool :=
+    match i with
+    | Slack_account None u => existsb (s_eqb u) (linked_users q)
+    | Slack_account (Some _) _ | Discord_account _ | Masc_person _ | Operator_console
+    | Bot_app _ | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer =>
+        existsb (p_eqb q) (persons_of fact i)
+    end.
+
+  Definition same_person (fact : S -> S -> account_fact P) (linked_users : P -> list S)
+      (a i : identity P S) : bool :=
+    existsb (fun q => person_wrote fact linked_users q i) (persons_of fact a).
+
+  (** The answerer wrote in the session: the same account, or another
+      identity of the same person. *)
+  Definition wrote_in (fact : S -> S -> account_fact P) (linked_users : P -> list S)
+      (ids : list (identity P S)) (a : identity P S) : bool :=
+    existsb (fun i => same_account a i || same_person fact linked_users a i) ids.
+
+  (** The principal always answers. The operator answers when they did not
+      write in this session; with no record, only the principal answers. *)
+  Definition answer_accepted (is_operator : P -> bool) (fact : S -> S -> account_fact P)
+      (linked_users : P -> list S) (pr : principal P) (record : record_state P S) (a : identity P S) : bool :=
+    same_as fact pr a ||
+    (operator_identity is_operator fact a &&
+     match record with
+     | Recorded ids => negb (wrote_in fact linked_users ids a)
+     | Unrecorded => false
+     end).
+
+  (** L13. *)
+  Theorem the_principal_answers :
+    forall is_operator fact linked_users pr record a,
+      same_as fact pr a = true -> answer_accepted is_operator fact linked_users pr record a = true.
+  Proof. intros is_operator fact linked_users pr record a H. unfold answer_accepted. rewrite H. reflexivity. Qed.
+
+  Theorem a_writer_cannot_answer :
+    forall is_operator fact linked_users pr ids a i,
+      In i ids -> (same_account a i = true \/ same_person fact linked_users a i = true) ->
+      standing_of fact pr a <> None ->
+      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
+  Proof.
+    intros is_operator fact linked_users pr ids a i Hin Hw Hs. unfold answer_accepted.
+    assert (same_as fact pr a = false) as ->.
+    { unfold standing_of in Hs. destruct (same_as fact pr a); [|reflexivity].
+      exfalso. apply Hs. reflexivity. }
+    assert (wrote_in fact linked_users ids a = true) as ->.
+    { unfold wrote_in. apply existsb_exists. exists i. split; [exact Hin|].
+      apply orb_true_iff. exact Hw. }
+    simpl. destruct (operator_identity is_operator fact a); reflexivity.
+  Qed.
+
+  Theorem a_recorded_writer_cannot_answer :
+    forall is_operator fact linked_users pr ids a,
+      In a ids -> standing_of fact pr a <> None ->
+      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
+  Proof.
+    intros is_operator fact linked_users pr ids a Hin Hs.
+    apply (a_writer_cannot_answer is_operator fact linked_users pr ids a a Hin); [|exact Hs].
+    left. apply same_account_refl.
+  Qed.
+
+  (** A thread message recorded without a team binds the same user's button
+      press, which carries one. *)
+  Theorem a_teamless_writer_cannot_answer :
+    forall is_operator fact linked_users pr ids t u,
+      In (Slack_account None u) ids ->
+      standing_of fact pr (Slack_account (Some t) u) <> None ->
+      answer_accepted is_operator fact linked_users pr (Recorded ids) (Slack_account (Some t) u) = false.
+  Proof.
+    intros is_operator fact linked_users pr ids t u Hin Hs.
+    apply (a_writer_cannot_answer is_operator fact linked_users pr ids _ (Slack_account None u) Hin);
+      [|exact Hs].
+    left. simpl. rewrite s_eqb_refl. reflexivity.
+  Qed.
+
+  (** Another identity of a person who wrote in the session cannot answer. *)
+  Theorem the_same_person_cannot_answer :
+    forall is_operator fact linked_users pr ids a i q,
+      In i ids -> In q (persons_of fact a) -> person_wrote fact linked_users q i = true ->
+      standing_of fact pr a <> None ->
+      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
+  Proof.
+    intros is_operator fact linked_users pr ids a i q Hin Hq Hw Hs.
+    apply (a_writer_cannot_answer is_operator fact linked_users pr ids a i Hin); [|exact Hs].
+    right. unfold same_person. apply existsb_exists. exists q. split; [exact Hq | exact Hw].
+  Qed.
+
+  (** A person whose Slack account wrote a thread message, recorded without a
+      team, cannot answer from the dashboard. *)
+  Theorem a_thread_writer_cannot_answer_from_the_dashboard :
+    forall is_operator fact linked_users pr ids q u,
+      In (Slack_account None u) ids -> In u (linked_users q) ->
+      standing_of fact pr (Masc_person q) <> None ->
+      answer_accepted is_operator fact linked_users pr (Recorded ids) (Masc_person q) = false.
+  Proof.
+    intros is_operator fact linked_users pr ids q u Hin Hu Hs.
+    apply (the_same_person_cannot_answer is_operator fact linked_users pr ids
+             (Masc_person q) (Slack_account None u) q Hin); [left; reflexivity | | exact Hs].
+    simpl. apply existsb_exists. exists u. split; [exact Hu | apply s_eqb_refl].
+  Qed.
+
+  Theorem a_clean_operator_answers :
+    forall is_operator fact linked_users pr ids a,
+      operator_identity is_operator fact a = true -> wrote_in fact linked_users ids a = false ->
+      answer_accepted is_operator fact linked_users pr (Recorded ids) a = true.
+  Proof.
+    intros is_operator fact linked_users pr ids a Ho Hw. unfold answer_accepted.
+    rewrite Ho, Hw. simpl. apply orb_true_r.
+  Qed.
+
+  Theorem an_accepted_answer_is_the_principal_or_a_clean_operator :
+    forall is_operator fact linked_users pr record a,
+      answer_accepted is_operator fact linked_users pr record a = true ->
+      same_as fact pr a = true \/
+      (operator_identity is_operator fact a = true /\
+       exists ids, record = Recorded ids /\ wrote_in fact linked_users ids a = false).
+  Proof.
+    intros is_operator fact linked_users pr record a H. unfold answer_accepted in H.
+    destruct (same_as fact pr a) eqn:Hs; [left; reflexivity|]. right.
+    simpl in H. apply andb_prop in H. destruct H as [Ho Hr]. split; [exact Ho|].
+    destruct record as [ids|]; [|discriminate Hr].
+    exists ids. split; [reflexivity|]. apply negb_true_iff. exact Hr.
+  Qed.
+
+  (** ** Saving a row *)
+
+  Definition save_check (registered : bool) (p : posture) (r : rule K) : save_result :=
+    if negb registered then Refused Unregistered_keeper
+    else
+      match p with
+      | Native_full => Refused Native_full_keeper
+      | Native_none | Native_read =>
+          match rule_writers r with
+          | [] => Refused No_writers
+          | _ :: _ =>
+              match rule_ask r with
+              | [] => Refused No_asks
+              | _ :: _ => if forallb outward (rule_ask r) then Saved else Refused Asks_inward
+              end
+          end
+      end.
+
+  (** L16. A saved row names a registered Keeper the host can see act, some
+      writers, and only outward effects. *)
+  Theorem a_saved_row_is_enforceable :
+    forall registered p r,
+      save_check registered p r = Saved ->
+      registered = true /\ p <> Native_full /\ rule_writers r <> [] /\
+      rule_ask r <> [] /\ (forall e, In e (rule_ask r) -> outward e = true).
+  Proof.
+    intros registered p [keeper ws es] H. unfold save_check in H. simpl in *.
+    destruct registered; simpl in H; [|discriminate H].
+    destruct p; [ | | discriminate H];
+      (destruct ws as [|w ws]; [discriminate H|];
+       destruct es as [|e es]; [discriminate H|];
+       destruct (forallb outward (e :: es)) eqn:Ef; [|discriminate H];
+       split; [reflexivity|]; split; [discriminate|]; split; [discriminate|];
+       split; [discriminate|];
+       intros x Hx; rewrite forallb_forall in Ef; apply Ef; exact Hx).
+  Qed.
+
+  Theorem a_saved_row_is_enforced :
+    forall registered p k rs ids fact pr e r w,
+      save_check registered p r = Saved ->
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In w (standings fact pr ids) -> In e (rule_ask r) ->
+      decide k (Rules_read rs) (Recorded ids) fact pr e = Ask.
+  Proof.
+    intros registered p k rs ids fact pr e r w Hs Hr Hk Hw Hst He.
+    destruct (a_saved_row_is_enforceable registered p r Hs) as [_ [_ [_ [_ Hout]]]].
+    apply (rule_is_enforced k rs ids fact pr e r w); auto.
+  Qed.
+  (** ** Reading the rows *)
+
+  Definition row_shape_ok (r : rule K) : bool :=
+    match rule_writers r with
+    | [] => false
+    | _ :: _ =>
+        match rule_ask r with
+        | [] => false
+        | _ :: _ => forallb outward (rule_ask r)
+        end
+    end.
+
+  (** Every patch file's table counts, quarantined patch or not. A table that
+      could not be read, or a row of the wrong shape, makes every row unread. *)
+  Fixpoint read_tables (files : list (table_read K)) : rules_state K :=
+    match files with
+    | [] => Rules_read []
+    | Table_unreadable :: _ => Rules_unread
+    | Table_disabled :: rest => read_tables rest
+    | Table_rows rows :: rest =>
+        if forallb row_shape_ok rows then
+          match read_tables rest with
+          | Rules_read rs => Rules_read (rows ++ rs)
+          | Rules_unread => Rules_unread
+          end
+        else Rules_unread
+    end.
+
+  Definition read_rules (f : folder_read K) : rules_state K :=
+    match f with
+    | Folder_files files => read_tables files
+    | Folder_unreadable => Rules_unread
+    end.
+
+  (** L17. A folder that could not be listed makes every row unread. *)
+  Theorem an_unlisted_folder_makes_rows_unread : read_rules Folder_unreadable = Rules_unread.
+  Proof. reflexivity. Qed.
+
+  (** A disabled patch adds no row; turning a patch off is a way to loosen. *)
+  Theorem a_disabled_patch_adds_no_row :
+    forall files, read_tables (Table_disabled :: files) = read_tables files.
+  Proof. reflexivity. Qed.
+
+  (** L17. Reading drops no row of any file. *)
+  Theorem read_rows_keep_every_row :
+    forall files rs, read_tables files = Rules_read rs ->
+      forall rows r, In (Table_rows rows) files -> In r rows -> In r rs.
+  Proof.
+    induction files as [|f rest IH]; intros rs H rows r Hf Hr; simpl in *.
+    - contradiction.
+    - destruct f as [rows'| |]; [| |discriminate H].
+      + destruct (forallb row_shape_ok rows'); [|discriminate H].
+        destruct (read_tables rest) as [rs'|] eqn:E; [|discriminate H].
+        injection H as H. subst rs. apply in_or_app.
+        destruct Hf as [Hf | Hf].
+        * injection Hf as Hf. subst rows'. left. exact Hr.
+        * right. eapply IH; [reflexivity | exact Hf | exact Hr].
+      + destruct Hf as [Hf | Hf]; [discriminate Hf|].
+        eapply IH; [exact H | exact Hf | exact Hr].
+  Qed.
+
+  Theorem read_rows_are_well_shaped :
+    forall files rs, read_tables files = Rules_read rs -> forall r, In r rs -> row_shape_ok r = true.
+  Proof.
+    induction files as [|f rest IH]; intros rs H r Hr; simpl in H.
+    - injection H as H. subst rs. contradiction.
+    - destruct f as [rows| |]; [| |discriminate H].
+      + destruct (forallb row_shape_ok rows) eqn:Ok; [|discriminate H].
+        destruct (read_tables rest) as [rs'|] eqn:E; [|discriminate H].
+        injection H as H. subst rs. apply in_app_or in Hr. destruct Hr as [Hr | Hr].
+        * rewrite forallb_forall in Ok. apply Ok. exact Hr.
+        * eapply IH; [reflexivity | exact Hr].
+      + eapply IH; [exact H | exact Hr].
+  Qed.
+
+  (** L17. One table that could not be read makes every row unread. *)
+  Theorem an_unreadable_table_makes_rows_unread :
+    forall files, In Table_unreadable files -> read_tables files = Rules_unread.
+  Proof.
+    induction files as [|f rest IH]; intro H; simpl.
+    - contradiction.
+    - destruct H as [H | H].
+      + subst f. reflexivity.
+      + destruct f as [rows| |]; [| exact (IH H) | reflexivity].
+        destruct (forallb row_shape_ok rows); [|reflexivity].
+        rewrite (IH H). reflexivity.
+  Qed.
+
+  (** L1 for read rows: a row the reader kept is enforced. *)
+  Theorem a_read_row_is_enforced :
+    forall f rs k ids fact pr e r w,
+      read_rules f = Rules_read rs ->
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In w (standings fact pr ids) -> In e (rule_ask r) ->
+      decide k (Rules_read rs) (Recorded ids) fact pr e = Ask.
+  Proof.
+    intros f rs k ids fact pr e r w Hread Hr Hk Hw Hs He.
+    apply (rule_is_enforced k rs ids fact pr e r w Hr Hk Hw Hs He).
+    assert (row_shape_ok r = true) as Ok.
+    { destruct f as [files|]; [|discriminate Hread].
+      exact (read_rows_are_well_shaped files rs Hread r Hr). }
+    unfold row_shape_ok in Ok. revert Ok.
+    destruct (rule_writers r); [discriminate|].
+    destruct (rule_ask r) as [|e0 es] eqn:Ea; [discriminate|].
+    intro Ok. rewrite forallb_forall in Ok. apply Ok.
+    first [exact He | (rewrite <- Ea; exact He)].
+  Qed.
+End Model.
+
+(** ** Where an ask goes *)
+
+Definition route_of (chat_gate : bool) (v : verdict) : route :=
+  match v with
+  | Run => Proceed
+  | Ask => if chat_gate then Chat_ask else Gate_park
+  end.
+
+(** L13. An ask never proceeds; without a chat approval it waits in the
+    Keeper Gate queue. *)
+Theorem an_ask_never_proceeds : forall chat_gate, route_of chat_gate Ask <> Proceed.
+Proof. intros [|]; discriminate. Qed.
+
+Theorem an_ask_without_chat_goes_to_the_gate : route_of false Ask = Gate_park.
+Proof. reflexivity. Qed.
+
+(** * Bugs the laws refute
+
+    Each theorem shows a plausible wrong implementation reaching the state a
+    law forbids. Persons, outside ids and Keepers are [nat]. *)
+
+Definition me : principal nat := Person 0.
+Definition no_grant : nat -> nat -> account_fact nat := fun _ _ => No_grant.
+Definition stranger_session : list (identity nat nat) := [Slack_account (Some 1) 2].
+Definition guard : rule nat :=
+  mk_rule 0 [Linked_person; Guest; Stranger; Bot; Web; Addon_outside; Unknown]
+    [Posts_elsewhere; Hands_off; Persists; Writes_outside; Sends_to_network; Runs_code].
+Definition other_keepers_row : rule nat := mk_rule 1 [Stranger] [Hands_off].
+
+Definition nat_decide := @decide nat nat nat Nat.eqb Nat.eqb.
+
+(** B1. The record is refolded from the messages that survived compaction. *)
+Definition session_step_refold (record : list (identity nat nat))
+    (ev : session_event nat nat) : list (identity nat nat) :=
+  match ev with
+  | Entered ids => ids ++ record
+  | Compacted => []
+  | New_session => []
+  end.
+Theorem bug_refold_after_compaction :
+  nat_decide 0 (Rules_read [guard]) (Recorded (session_step stranger_session Compacted))
+    no_grant me Hands_off = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded (session_step_refold stranger_session Compacted))
+    no_grant me Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B2. A delegation carries no record. *)
+Theorem bug_delegation_carries_nothing :
+  nat_decide 0 (Rules_read [guard])
+    (Recorded (session_step [] (Entered (carried (Recorded stranger_session)))))
+    no_grant me Writes_outside = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded (session_step [] (Entered [])))
+    no_grant me Writes_outside = Run.
+Proof. split; reflexivity. Qed.
+
+(** B3. Standing is stored at read time: a colleague's text read in their
+    own turn stays theirs in the next person's turn. *)
+Definition decide_with_stored_standing (stored : list standing) (k : nat)
+    (rs : list (rule nat)) (e : effect_kind) : verdict :=
+  if outward e then
+    if existsb (rule_matches stored e) (rules_for Nat.eqb k rs) then Ask else Run
+  else Run.
+Theorem bug_standing_stored_in_the_record :
+  nat_decide 0 (Rules_read [guard]) (Recorded [Masc_person 1]) no_grant (Person 2) Hands_off = Ask /\
+  decide_with_stored_standing (standings Nat.eqb no_grant (Person 1) [Masc_person 1])
+    0 [guard] Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B4. A row without the field is read as an empty record. *)
+Theorem bug_unstamped_row_is_empty :
+  nat_decide 0 (Rules_read [guard]) (Recorded (entry_writers (Carried_row None)))
+    no_grant me Hands_off = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded []) no_grant me Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B5. The decision goes on after the record failed to save. *)
+Theorem bug_unsaved_record_as_empty :
+  nat_decide 0 (Rules_read [guard]) Unrecorded no_grant me Hands_off = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded []) no_grant me Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B6. A patch file that does not parse, or a folder that could not be
+    listed, is treated as no patch. *)
+Definition readable (f : table_read nat) : bool :=
+  match f with Table_rows _ | Table_disabled => true | Table_unreadable => false end.
+Theorem bug_unreadable_patch_as_none :
+  nat_decide 0 (read_rules (Folder_files [Table_unreadable])) (Recorded stranger_session)
+    no_grant me Hands_off = Ask /\
+  nat_decide 0 (read_rules (Folder_files (filter readable [Table_unreadable])))
+    (Recorded stranger_session) no_grant me Hands_off = Run /\
+  nat_decide 0 (read_rules Folder_unreadable) (Recorded stranger_session)
+    no_grant me Hands_off = Ask /\
+  nat_decide 0 (read_rules (Folder_files [])) (Recorded stranger_session)
+    no_grant me Hands_off = Run.
+Proof. repeat split; reflexivity. Qed.
+
+(** B7. A quarantined patch drops its rows, or only the last patch counts.
+    The reader of the rows gets each file's table whatever the patch check
+    said; the wrong reader keeps only the tables of accepted patches. *)
+Inductive patch_check : Type := Accepted | Quarantined.
+Definition checked_files : list (patch_check * table_read nat) :=
+  [(Quarantined, Table_rows [guard]); (Accepted, Table_rows [other_keepers_row])].
+Definition accepted_only (fs : list (patch_check * table_read nat)) : list (table_read nat) :=
+  map snd (filter (fun f => match fst f with Accepted => true | Quarantined => false end) fs).
+Definition last_only (files : list (table_read nat)) : list (table_read nat) :=
+  match rev files with f :: _ => [f] | [] => [] end.
+Definition guard_files : list (table_read nat) :=
+  [Table_rows [guard]; Table_rows [other_keepers_row]].
+Theorem bug_rows_of_one_patch_only :
+  nat_decide 0 (read_rules (Folder_files (map snd checked_files))) (Recorded stranger_session)
+    no_grant me Hands_off = Ask /\
+  nat_decide 0 (read_rules (Folder_files (accepted_only checked_files)))
+    (Recorded stranger_session) no_grant me Hands_off = Run /\
+  nat_decide 0 (read_rules (Folder_files guard_files)) (Recorded stranger_session)
+    no_grant me Hands_off = Ask /\
+  nat_decide 0 (read_rules (Folder_files (last_only guard_files))) (Recorded stranger_session)
+    no_grant me Hands_off = Run.
+Proof. repeat split; reflexivity. Qed.
+
+(** B8. A name outside every vocabulary is taken as a read. *)
+Theorem bug_unresolved_as_within :
+  nat_decide 0 (Rules_read [guard]) (Recorded stranger_session) no_grant me
+    (tool_effect (P := nat) (S := nat) Unresolved) = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded stranger_session) no_grant me Within = Run.
+Proof. split; reflexivity. Qed.
+
+(** B9. An approval is matched on the call alone. *)
+Definition grant_applies_by_call (_ : grant nat nat) (_ : record_state nat nat)
+    (_ : principal nat) : bool := true.
+Definition clean_grant : grant nat nat := mk_grant [Masc_person 0] me.
+Theorem bug_grant_without_record :
+  grant_applies Nat.eqb Nat.eqb clean_grant (Recorded (Masc_person 0 :: stranger_session)) me
+    = false /\
+  grant_applies Nat.eqb Nat.eqb clean_grant (Recorded [Masc_person 0]) (Person 1) = false /\
+  grant_applies_by_call clean_grant (Recorded (Masc_person 0 :: stranger_session)) me = true /\
+  grant_applies_by_call clean_grant (Recorded [Masc_person 0]) (Person 1) = true.
+Proof. repeat split; reflexivity. Qed.
+
+(** B10. Any linked, allowed account may answer: a linked colleague whose
+    account wrote the text approves its own ask. *)
+Definition colleague_fact : nat -> nat -> account_fact nat := fun _ _ => Linked 7 true.
+Definition answer_any_linked (fact : nat -> nat -> account_fact nat) (pr : principal nat)
+    (a : identity nat nat) : bool :=
+  same_as Nat.eqb fact pr a ||
+  match a with
+  | Slack_account (Some t) u =>
+      match fact t u with
+      | Linked _ true => true
+      | Linked _ false | Admitted_guest | No_grant | Not_read => false
+      end
+  | Slack_account None _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+  | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer => false
+  end.
+Theorem bug_any_linked_account_answers :
+  answer_accepted Nat.eqb Nat.eqb (fun _ => false) colleague_fact (fun _ => []) me
+    (Recorded stranger_session) (Slack_account (Some 1) 2) = false /\
+  answer_any_linked colleague_fact me (Slack_account (Some 1) 2) = true.
+Proof. split; reflexivity. Qed.
+
+(** B11. Every identity in the record is refused, the principal too. *)
+Definition answer_refusing_the_record (ids : list (identity nat nat)) (a : identity nat nat) : bool :=
+  negb (mem_identity Nat.eqb Nat.eqb ids a).
+Theorem bug_refusing_the_principal :
+  answer_accepted Nat.eqb Nat.eqb (fun _ => false) no_grant (fun _ => []) me
+    (Recorded [Masc_person 0]) (Masc_person 0) = true /\
+  answer_refusing_the_record [Masc_person 0] (Masc_person 0) = false.
+Proof. split; reflexivity. Qed.
+
+(** B12. An ask in a turn without chat approval runs. *)
+Definition route_running_without_chat (chat_gate : bool) (v : verdict) : route :=
+  match v with
+  | Run => Proceed
+  | Ask => if chat_gate then Chat_ask else Proceed
+  end.
+Theorem bug_ask_runs_without_chat :
+  route_of false Ask = Gate_park /\ route_running_without_chat false Ask = Proceed.
+Proof. split; reflexivity. Qed.
+
+(** B13. Output of a command that can reach the network counts as the
+    workspace's. *)
+Definition workspace_guard : rule nat :=
+  mk_rule 0 [Stranger; Web; Unknown] [Hands_off].
+Theorem bug_networked_command_as_workspace :
+  nat_decide 0 (Rules_read [workspace_guard])
+    (Recorded (command_writers (Some Network_inherit))) no_grant me Hands_off = Ask /\
+  nat_decide 0 (Rules_read [workspace_guard]) (Recorded [Workspace]) no_grant me Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B14. The answerer is compared with the record by identity: a thread
+    message recorded without a team does not bind the same user's button
+    press. *)
+Definition operator_link : nat -> nat -> account_fact nat :=
+  fun _ u => if Nat.eqb u 5 then Linked 9 true else No_grant.
+Definition operator_users : nat -> list nat := fun q => if Nat.eqb q 9 then [5] else [].
+Definition answer_by_identity (ids : list (identity nat nat)) (a : identity nat nat) : bool :=
+  same_as Nat.eqb operator_link me a ||
+  (operator_identity (Nat.eqb 9) operator_link a && negb (mem_identity Nat.eqb Nat.eqb ids a)).
+Theorem bug_teamless_writer_answers :
+  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link operator_users me
+    (Recorded [Slack_account None 5]) (Slack_account (Some 1) 5) = false /\
+  answer_by_identity [Slack_account None 5] (Slack_account (Some 1) 5) = true.
+Proof. split; reflexivity. Qed.
+
+(** B15. The answerer's other identities are found only through links whose
+    team is known: the operator's thread message, recorded without a team,
+    does not bind their answer from the dashboard. *)
+Theorem bug_thread_writer_answers_from_the_dashboard :
+  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link operator_users me
+    (Recorded [Slack_account None 5]) (Masc_person 9) = false /\
+  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link (fun _ => []) me
+    (Recorded [Slack_account None 5]) (Masc_person 9) = true.
+Proof. split; reflexivity. Qed.

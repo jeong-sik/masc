@@ -1,0 +1,65 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascOutsideText Require Import OutsideTextLaws.
+
+Print Assumptions rule_is_enforced.
+Print Assumptions ask_has_a_reason.
+Print Assumptions no_rows_run.
+Print Assumptions own_text_runs.
+Print Assumptions inward_runs.
+Print Assumptions more_writers_only_add_asks.
+Print Assumptions more_rows_only_add_asks.
+Print Assumptions unread_rows_ask_at_least.
+Print Assumptions unrecorded_asks_at_least.
+Print Assumptions record_only_grows.
+Print Assumptions compaction_keeps_the_record.
+Print Assumptions entered_writers_are_recorded.
+Print Assumptions unrecorded_carries_unknown.
+Print Assumptions unstamped_row_is_unknown.
+Print Assumptions native_runtime_starts_unknown.
+Print Assumptions carried_writers_stay.
+Print Assumptions unresolved_tool_writes_outside.
+Print Assumptions command_output_is_the_workspace_only_offline.
+Print Assumptions unverified_speakers_have_no_principal.
+Print Assumptions carried_principal_is_kept.
+Print Assumptions nobody_owns_no_text.
+Print Assumptions nobody_sees_every_writer.
+Print Assumptions own_person_has_no_standing.
+Print Assumptions another_person_is_linked.
+Print Assumptions grant_holds_only_for_what_it_saw.
+Print Assumptions no_grant_without_a_record.
+Print Assumptions grant_holds_for_the_session_it_saw.
+Print Assumptions the_principal_answers.
+Print Assumptions a_writer_cannot_answer.
+Print Assumptions a_recorded_writer_cannot_answer.
+Print Assumptions a_teamless_writer_cannot_answer.
+Print Assumptions the_same_person_cannot_answer.
+Print Assumptions a_thread_writer_cannot_answer_from_the_dashboard.
+Print Assumptions a_clean_operator_answers.
+Print Assumptions an_accepted_answer_is_the_principal_or_a_clean_operator.
+Print Assumptions a_saved_row_is_enforceable.
+Print Assumptions a_saved_row_is_enforced.
+Print Assumptions an_unlisted_folder_makes_rows_unread.
+Print Assumptions a_disabled_patch_adds_no_row.
+Print Assumptions read_rows_keep_every_row.
+Print Assumptions read_rows_are_well_shaped.
+Print Assumptions an_unreadable_table_makes_rows_unread.
+Print Assumptions a_read_row_is_enforced.
+Print Assumptions an_ask_never_proceeds.
+Print Assumptions an_ask_without_chat_goes_to_the_gate.
+Print Assumptions bug_refold_after_compaction.
+Print Assumptions bug_delegation_carries_nothing.
+Print Assumptions bug_standing_stored_in_the_record.
+Print Assumptions bug_unstamped_row_is_empty.
+Print Assumptions bug_unsaved_record_as_empty.
+Print Assumptions bug_unreadable_patch_as_none.
+Print Assumptions bug_rows_of_one_patch_only.
+Print Assumptions bug_unresolved_as_within.
+Print Assumptions bug_grant_without_record.
+Print Assumptions bug_any_linked_account_answers.
+Print Assumptions bug_refusing_the_principal.
+Print Assumptions bug_ask_runs_without_chat.
+Print Assumptions bug_networked_command_as_workspace.
+Print Assumptions bug_teamless_writer_answers.
+Print Assumptions bug_thread_writer_answers_from_the_dashboard.

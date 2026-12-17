@@ -110,7 +110,8 @@ const reading = new Map()
 let paints = 0
 /**
  * The frame on the canvas, or the one whose roll draws over it next. No frame
- * is -1: the frames were dropped, or nothing is drawn yet.
+ * is -1: the frames were dropped, nothing is drawn yet, or the last draw
+ * failed.
  */
 let shown = -1
 /**
@@ -125,6 +126,12 @@ let problem = null
  * @type {string | null}
  */
 let misread = null
+/**
+ * Why the canvas does not hold what the page last drew on it: the draw failed.
+ * The next draw that works clears it.
+ * @type {string | null}
+ */
+let undrawn = null
 let connected = true
 /**
  * The stream the page follows. A tab no one sees follows none.
@@ -402,7 +409,10 @@ function drawTray(context, dice, theme, { width, linesBottom, rowHeight }, tumbl
   })
 }
 
-/** Draws a picture; the dice in [tumbling] are mid-roll. */
+/**
+ * Draws a picture; the dice in [tumbling] are mid-roll. Throws when the browser
+ * gives the page no canvas, or the picture holds what the page cannot draw.
+ */
 function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
   const { theme, lines, dice } = picture
   paints += 1
@@ -416,7 +426,7 @@ function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typ
     canvas.height = pixels.height
   }
   const context = canvas.getContext('2d')
-  if (context === null) return
+  if (context === null) throw new Error('the browser gives this page no canvas to draw on')
   context.setTransform(ratio, 0, 0, ratio, 0, 0)
   context.globalAlpha = 1
   // The paper covers the whole canvas, so nothing of the draw before shows through.
@@ -452,21 +462,45 @@ function pictureOf(/** @type {Layout} */ laid, /** @type {Theme} */ theme, /** @
 }
 
 /**
+ * Draws [picture] and answers whether the canvas took it. A draw that fails
+ * leaves no frame on the canvas and says why under the deck, so the next move
+ * draws the frame again. The console keeps the error whole.
+ * @param {Picture} picture @param {Map<Die, ReturnType<typeof face>>} tumbling
+ */
+function drew(picture, tumbling) {
+  try {
+    draw(picture, tumbling)
+  } catch (error) {
+    console.error(error)
+    shown = -1
+    undrawn = error instanceof Error ? error.message : String(error)
+    render()
+    return false
+  }
+  if (undrawn !== null) {
+    undrawn = null
+    render()
+  }
+  return true
+}
+
+/**
  * Takes what is of a dropped log off the canvas. A page that has not read the
  * layout and the themes has drawn nothing yet.
  */
 function blank() {
   if (layout !== null && themes !== null) {
-    draw(pictureOf(layout, themeOf(themes, themes.default), [], []), new Map())
+    drew(pictureOf(layout, themeOf(themes, themes.default), [], []), new Map())
   }
 }
 
 /**
  * Shows frame [seq]. Moving one frame forward rolls the dice that frame's line
  * rolled. The frame counts as shown once the page holds it and knows its theme
- * and its inks. A read that fails or answers for another edition, and a theme
- * or an ink the page does not know, leave the canvas as it was, or blank when
- * the frame on it is of a dropped edition; the next move shows the frame again.
+ * and its inks, until a draw of it fails. A read that fails or answers for
+ * another edition, and a theme or an ink the page does not know, leave the
+ * canvas as it was, or blank when the frame on it is of a dropped edition; the
+ * next move shows the frame again.
  */
 async function show(/** @type {number} */ seq) {
   const previous = shown
@@ -512,7 +546,7 @@ async function show(/** @type {number} */ seq) {
   const before = previous > 0 && rolls(previous, seq) ? frames.get(previous) ?? null : null
   const fresh = before === null || frame === null || still.matches ? [] : rolled(before, frame)
   if (fresh.length === 0) {
-    draw(picture, new Map())
+    drew(picture, new Map())
     return
   }
   const duration = ROLL_MS / state.speed
@@ -523,13 +557,13 @@ async function show(/** @type {number} */ seq) {
     // A newer show() stops the roll. While nothing else is drawn, the dice show what the log says.
     if (!current()) {
       if (paints !== painted) return
-      draw(picture, new Map())
       // The frame is on the canvas now, unless it is of a log the page dropped: that is no frame of the page's.
-      if (shown !== -1) shown = seq
+      if (drew(picture, new Map()) && shown !== -1) shown = seq
       return
     }
     const elapsed = now - started
-    draw(picture, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
+    // A draw that fails ends the roll; the next move draws the frame with its dice landed.
+    if (!drew(picture, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))) return
     shown = seq
     painted = paints
     if (elapsed < duration) requestAnimationFrame(roll)
@@ -578,8 +612,9 @@ function render() {
   status.textContent = problem !== null ? problem
     : !connected ? said.reconnecting
       : misread !== null ? misread
-        : empty ? said.waiting
-          : state.mode === 'live' ? '' : said.replay
+        : undrawn !== null ? undrawn
+          : empty ? said.waiting
+            : state.mode === 'live' ? '' : said.replay
 }
 
 /** Moves the deck, shows the frame it holds and keeps a playing replay beating. */
@@ -666,6 +701,11 @@ function followWhileSeen() {
   } else if (source === null) follow()
 }
 
+// A browser that restores a canvas it lost gives it back blank: the frame the deck is on is drawn again.
+canvas.addEventListener('contextrestored', () => {
+  shown = -1
+  move(state)
+})
 speed.append(...SPEEDS.map((times) => new Option(`${times}×`, String(times))))
 buttons.first.addEventListener('click', () => move(seek(state, 1)))
 buttons.back.addEventListener('click', () => move(step(state, -1)))

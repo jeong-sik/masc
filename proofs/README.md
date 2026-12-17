@@ -96,7 +96,7 @@ the product.
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
-| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` scopes walk outputs by patch | 67 |
+| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result | 75 |
 | `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 35 |
 
 ### Keeper fork
@@ -1030,6 +1030,58 @@ different first edge does not justify withholding this delivery.
 The graph tests supply parsed jacks to the reader directly. This
 checks possible work. Execution admission, provider calls, persisting
 a walk receipt and actual delivery are separate operations.
+
+The end of a walk raises the same question for the router. Two patches can
+declare a walk of one name, and the event's source is `walk:<id>` and names no
+patch. [The walk's host](../lib/patchbay_walk_host.ml) takes the patch id from
+the walk's receipt. The receipt settles when the walk ends, or later if the
+patches did not read then or the server stopped first. A settled receipt also
+keeps the ids of the cables that the result goes out on
+(`Patchbay_engine.walk_end_cables`) and a hash of the patch, both from the
+patch as it is when the receipt settles. If the patch is gone, disabled or
+refused at that time, the receipt keeps no id and the result goes nowhere.
+Each pass that sends the result reads the patch again and asks `decide_send`
+about every kept id. An id is allowed only while the hash is the same. The
+runtime then reads the patches once more and gives the ids to send to
+`Patchbay_engine.step_walk_end`. That step keeps the one patch with
+`Patch_walk_laws.Fanout.on_patch`, and
+`Patchbay_heard_at_laws.heard_decide` says where the event is heard.
+
+- [WalkEnd.started_iff](patch_walk/Composition.v) gives the cables that a
+  step starts: the ones with the given ids that leave a walk of that name, by
+  a port that takes the event, in the patch the step names. The ordinary step
+  starts none. Filters, gates and the delivery come after the start.
+- `WalkEnd.every_recorded_cable_starts` shows that no waiting cable is
+  skipped. While the patch is as it was when the receipt settled and the
+  router keeps it, each cable whose id is pending starts. The router leaves
+  out patches that share an id and the patches of a turnless cycle. A waiting
+  cable of such a patch becomes undeliverable.
+- `WalkEnd.no_later_receiver` shows that nothing else starts when the router
+  reads the patch that the host compared. Each cable that the result starts
+  then has a pending id and leads where it led when the receipt settled. The
+  runtime does not ensure this condition. `publish_settled` in
+  [the host](../lib/patchbay_walk_host.ml) compares the hash, then
+  `walk_exits` in [the runtime](../lib/patchbay_runtime.ml) reads the patches
+  again. No lock and no second comparison joins the two readings.
+- `WalkEnd.edited_patch_gets_nothing` is for a pass in which the host finds
+  the patch edited, gone, disabled or refused. The host sends nothing, every
+  pending id becomes undeliverable, and the receipt can emit.
+- `WalkEnd.reader_follows` shows, given the same patches, that the loop reader
+  steps from that walk to every receiver that its own rules accept for a
+  started cable. A `carry` cable into a Keeper or a group gives no step,
+  because its row opens no turn.
+- `WalkEnd.neither_check_alone` shows two mistakes. Hearing and the ids alone
+  start the other patch's cable of the same id. The patch and the ids alone
+  start a cable that was rewired away from the walk after its id was recorded.
+- `WalkEnd.a_save_between_the_readings` shows what that gap allows. The host
+  compares one reading and the router acts on the next. When a patch saved
+  between the two leads a pending cable to another receiver, the result goes
+  there.
+
+The model assumes that two different patches never have the same hash.
+`test_a_walks_end_leaves_only_by_its_own_patch` runs the router on two patches
+that declare a walk of one name. `test_only_waiting_cables_are_sent_again`
+runs the host through a receipt that settles late and then through an edit.
 
 ### Failure progress
 

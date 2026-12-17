@@ -113,7 +113,12 @@ of the broadcast.
 | Station decision | The worker verifies the original guest, event, question and revision. The host validates a closed decision shape. After recording intent it checks authority again inside the worker dispatch boundary. Only the original station can confirm the outcome. |
 | Join | The parent receives a reference with a fork ID, receipt and destination. The original owner and trace must match. The result includes the subject, original task reference when known, settlement sequence, provenance and outcome. |
 
-A fork checks permission again when a client or provider has waited. Claude
+A fork checks permission again when a client or provider has waited.
+For a guest this includes a fresh station read of the same event and
+question revision. A temporary station outage returns the slot and waits
+for a station or maintenance signal. A withdrawal after the last successful
+check can race a model send. The station checks again before committing
+the reply. Claude
 Code checks before spawn with its system guidance and again after encoding
 the user message. ACP checks at the writer lock for a new session and for
 the prompt. Agent Core checks at the HTTP POST boundary, including token
@@ -247,7 +252,7 @@ python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_f
 The same Keeper has two slots. The test holds its first private proposal
 until a panel result is readable in the parent queue. It checks the
 invitation body, model input, MCP calls, recording, review, refusal,
-withdrawal, missing or denied consent and a lost station acknowledgement. It then
+withdrawal before and after preflight, missing or denied consent and a lost station acknowledgement. It then
 reopens both stores and verifies the two results in reverse ticket order.
 For accepted answers it advances the test station from music through the
 host's question to the guest's actual segment. A lost acknowledgement

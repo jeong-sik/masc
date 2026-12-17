@@ -253,16 +253,20 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
     | Error (Refused why | Unknown why) -> Runner.Prepared (fun _ -> Runner.Failed (Rejected why))
     | Ok payload ->
       Runner.Prepared (fun running ->
-        (* A preflight may have waited behind another branch. Rebind
-           its authority after the disposable workspace exists and before
-           any question leaves for the model. This is a local check. *)
+        (* The worker can withdraw an invitation without changing its
+           exports. This callback runs outside the worker mutex, including
+           after provider waits. Never call inbox from an RPC recheck. *)
         let authorize () =
-          let* current = restore ~config running in
-          let visible = (exports ~config ~keeper current).exports in
-          let* () = check (current.origin = d.origin
-                            && List.exists ((==) reader) visible && List.exists ((==) writer) visible)
-              "invitation authority changed before model dispatch" in
-          same_host ~base_path:config.base_path original running in
+          let* fresh = inbox ~config ~keeper ~owner:(Some (original,running)) ~tools reader d
+            |> Result.map_error (function
+              | Unready -> Runner.Station_unavailable
+              | Refused why | Unknown why -> Runner.Rejected why) in
+          let* () = Radio.revalidate d.wire running fresh
+            |> Result.map_error (fun why -> Runner.Rejected why) in
+          (* inbox has already rechecked delivery, reader and host. *)
+          if List.exists ((==) writer) (exports ~config ~keeper d).exports
+          then Ok ()
+          else Error (Runner.Rejected "station writer changed before model dispatch") in
         Radio.prepare d.wire running ~read:(fun () -> Ok payload)
           ~compute:(fun () -> compute ~running ~authorize) ~send)
 ;;

@@ -15,11 +15,13 @@ type capture =
 
 type failure =
   | Revalidate_before_model
+  | Station_unavailable
   | Reservation_released
   | Reservation_unavailable of string
   | Rejected of string
 (** Preserve the exact decision at admission. A changed owner or station
-    requires a fresh check. Recovery from a journal read failure can
+    requires a fresh check. A transient station outage releases the slot
+    and waits for a station or maintenance signal. Recovery from a journal read failure can
     reopen a ticket once between maintenance pulses. A model refusal,
     missing consent or cleanup failure stays final. *)
 

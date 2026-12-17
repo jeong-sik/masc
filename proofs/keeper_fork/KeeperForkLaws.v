@@ -702,6 +702,44 @@ Proof.
   destruct (model_admission reserved owner station); simpl; intuition discriminate.
 Qed.
 
+(** A panel question is sealed once. A worker read can become obsolete
+    during admission. Only a fresh open question for the same invitation
+    and revision can release the sealed material to a provider. *)
+Section Invitation.
+Context {question : Type}.
+Variable same : question -> question -> bool.
+Variable sealed : question.
+
+Definition question_guard (fresh : option question) : option clearance :=
+  match fresh with
+  | None => Some Revoked
+  | Some live => if same sealed live then None else Some Stale
+  end.
+
+Theorem question_release_iff previous fresh :
+  before_request previous (fun _ => question_guard fresh) = None <->
+    previous = None /\ exists live, fresh = Some live /\ same sealed live = true.
+Proof.
+  rewrite before_request_iff.
+  destruct fresh as [live|]; simpl.
+  - destruct (same sealed live) eqn:H; split.
+    + intros [P _]. split; eauto.
+    + intuition.
+    + intuition discriminate.
+    + intros [_ [other [E H']]]. inversion E; subst. congruence.
+  - split.
+    + intuition discriminate.
+    + intros [_ [other [E _]]]. discriminate.
+Qed.
+
+Theorem withdrawal_blocks_retries previous retries :
+  fold_left before_request retries
+    (before_request previous (fun _ => question_guard None)) <> None.
+Proof.
+  destruct previous; simpl; rewrite refusal_persists; discriminate.
+Qed.
+End Invitation.
+
 (** A successfully validated question lost the last seat. Remember
     only its revision and a finite opportunity for the next check.
     [elapsed] counts complete monotonic intervals starting immediately

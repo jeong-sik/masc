@@ -14,6 +14,7 @@ type capture =
 
 type failure =
   | Revalidate_before_model
+  | Station_unavailable
   | Reservation_released
   | Reservation_unavailable of string
   | Rejected of string
@@ -249,6 +250,11 @@ let compute t live ~owner ~same_station run (r : Store.row) stopped =
        reconciler cannot signal itself. *)
     true
   in
+  (* A station notification arriving while the last read is blocked is
+     already grounds to retry. Take its generation before yielding. *)
+  let station_generation = match r.input.source with
+    | Panel p -> Some (generation t p.installation)
+    | Panel_delivery _ | Thought _ -> None in
   let prepare () =
     match run r with
     | plan -> Some plan
@@ -271,6 +277,12 @@ let compute t live ~owner ~same_station run (r : Store.row) stopped =
   | None -> true
   | Some (Failed Reservation_released) -> true
   | Some (Failed (Reservation_unavailable detail)) -> unavailable detail
+  | Some (Failed Station_unavailable) ->
+    (match station_generation with
+     | Some at_start ->
+       defer live at_start r;
+       finish t r (Writer_exited "station unavailable at model admission")
+     | None -> finish t r (Refused "no station for this reservation"))
   | Some (Failed Revalidate_before_model) ->
     finish t r (Writer_exited "owner or station changed at model admission")
   | Some (Failed (Rejected reason)) -> finish t r (Refused reason)

@@ -22,7 +22,7 @@ class Station(CopyTests):
     timeline: Path
 
     async def exercise(self, *, review=False, decline=False, withdraw=False, lose_ack=False,
-                       consent=True):
+                       consent=True, withdraw_after_preflight=False):
         guest = "guest-c"
         if review or decline:
             self.air.wired_outputs.add("return-guest-c")
@@ -96,6 +96,12 @@ class Station(CopyTests):
                     )
                     message = rpc["result"]
                     self.assertFalse(message["isError"], message)
+                    if withdraw_after_preflight and calls == 2:
+                        # The second read was open, but the host withdraws
+                        # while the provider is still awaiting admission.
+                        self.assertEqual(frame["tool"], "radio_inbox")
+                        self.assertEqual(message["structuredContent"]["state"], "open")
+                        await self.call("host-a", "radio_panel_withdraw", ask_id=ask["ask_id"])
                     if not captured:
                         self.assertEqual(frame["tool"], "radio_inbox")
                         self.assertEqual(message["structuredContent"]["ask_id"], ask["ask_id"])
@@ -111,6 +117,7 @@ class Station(CopyTests):
                 await process.wait()
 
         self.assertTrue(captured)
+        withdraw = withdraw or withdraw_after_preflight
         self.assertEqual(frame["model_calls"], 0 if withdraw else 1)
         rejected = withdraw or not consent
         self.assertEqual(len(replies), 0 if rejected else 1)
@@ -177,6 +184,9 @@ class Station(CopyTests):
 
     async def test_withdrawn_after_capture(self):
         await self.exercise(withdraw=True)
+
+    async def test_withdrawal_during_provider_wait(self):
+        await self.exercise(withdraw_after_preflight=True)
 
     async def test_missing_consent(self):
         await self.exercise(consent=None)

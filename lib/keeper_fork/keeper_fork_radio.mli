@@ -23,6 +23,11 @@ val snapshot : wire -> Yojson.Safe.t -> (snapshot, string) result
 (** Requires the exact recipient, an open invitation and the worker's
     whole question. A pending script is not a fresh invitation. *)
 
+val revalidate : wire -> Keeper_fork_store.row -> Yojson.Safe.t -> (unit, string) result
+(** Pass the worker's fresh inbox observation at the model release boundary.
+    A preflight response cannot authorize a send after a wait. The worker
+    owns question revisions across ordinary changes of the on-air clock. *)
+
 type rejection = Before_effect of string | Unknown of string
 
 val prepare :

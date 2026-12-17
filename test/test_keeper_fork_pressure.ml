@@ -397,6 +397,30 @@ let final_admission outcome db =
     (!merged = 1 && !entered = (if outcome = `Recheck then 2 else 1))
 ;;
 
+let unavailable_at_release db =
+  let ticket = add db (question "busy-station") in
+  let entered, enter = P.create () and done_, finish = P.create () in
+  let resumed, resume = P.create () in
+  let attempts = ref 0 in
+  let panel ~owner:_ ~same_station:_ _ =
+    R.Prepared (fun row ->
+      incr attempts;
+      if !attempts = 1 then (P.resolve enter (); R.Failed Station_unavailable)
+      else proposal row.id) in
+  let deliver (r:S.row) ~receipt =
+    P.resolve (if r.id = ticket.id then resume else finish) ();
+    Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel} (fun runner ->
+    P.await entered;
+    ignore (ok (R.submit runner (thought "parallel")));
+    P.await done_;
+    let row = Option.get (ok (S.get db ~keeper ~id:ticket.id)) in
+    require "an unrelated wake did not retry the station" (!attempts = 1 && row.phase = Waiting);
+    R.pulse runner;
+    P.await resumed);
+  require "the invitation was retried on recovery" (!attempts = 2)
+;;
+
 type outage = Brief | Repeated | Across_station | While_stopping
 
 let unavailable_store ~panel_request outage db =
@@ -619,6 +643,7 @@ let () =
                       case "consent refusal survives inventory change" (final_admission `Refusal);
                       case "cancel before provider" (final_admission `Released);
                       case "read exception releases preference" failed_preference;
+                      case "station busy at model admission" unavailable_at_release;
                       case "brief journal outage" (unavailable_store ~panel_request:true Brief);
                       case "repeated outage for personal work" (unavailable_store ~panel_request:false Repeated);
                       case "repeated outage for a question" (unavailable_store ~panel_request:true Repeated);

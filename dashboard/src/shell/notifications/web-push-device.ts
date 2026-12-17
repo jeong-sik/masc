@@ -188,8 +188,8 @@ export async function forgetDroppedSubscription(): Promise<void> {
 export async function receiveOnThisDevice(key: string): Promise<Result<string, string>> {
   const permission = await requestPushPermission()
   if (permission !== 'granted') return err('브라우저 알림 권한이 없습니다. 사이트 설정에서 허용하세요.')
-  const applicationServerKey = keyBytes(key)
   try {
+    const applicationServerKey = keyBytes(key)
     const registration = await navigator.serviceWorker.register(DASHBOARD_WORKER_URL, { scope: DASHBOARD_WORKER_SCOPE })
     await whenActive(registration)
     let subscription = await registration.pushManager.getSubscription()

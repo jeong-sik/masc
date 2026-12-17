@@ -47,14 +47,27 @@ function subscription(endpoint: string, key: Uint8Array) {
   }
 }
 
+/** A worker still installing; `settle` moves it on. */
+function installingWorker() {
+  const worker = new EventTarget() as EventTarget & { state: string }
+  worker.state = 'installing'
+  return {
+    worker,
+    settle(state: 'activated' | 'redundant') {
+      worker.state = state
+      worker.dispatchEvent(new Event('statechange'))
+    },
+  }
+}
+
 /** The dashboard's worker registered in this browser, holding `held`. */
-function stubWorker(held: ReturnType<typeof subscription> | null) {
+function stubWorker(held: ReturnType<typeof subscription> | null, installing: EventTarget | null = null) {
   const made = subscription(ENDPOINT, KEY_BYTES)
   const pushManager = {
     getSubscription: vi.fn(async () => held),
     subscribe: vi.fn(async (_options: PushSubscriptionOptionsInit) => made),
   }
-  const registration = { active: {}, installing: null, waiting: null, pushManager }
+  const registration = { active: installing === null ? {} : null, installing, waiting: null, pushManager }
   const container = {
     getRegistration: vi.fn(async () => registration),
     register: vi.fn(async () => registration),
@@ -104,13 +117,16 @@ describe('this browser and the server\'s list', () => {
     expect(operations).toEqual([])
   })
 
-  it('tells a server without the list from a read that failed', async () => {
+  it('tells a server without the list from a read that failed, and lets go of nothing', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
     stubServer(() => ({ status: 404, body: {} }))
     expect(await loadPushDevices()).toEqual({ ok: false, error: { kind: 'absent' } })
     resetRelayEnvironmentForTest()
     stubServer(() => ({ body: { errors: [{ message: 'forbidden: CanAdmin' }] } }))
     const failed = await loadPushDevices()
     expect(!failed.ok && failed.error.kind).toBe('failed')
+    expect(held.unsubscribe).not.toHaveBeenCalled()
   })
 })
 
@@ -160,6 +176,34 @@ describe('the button', () => {
     expect(await receiveOnThisDevice(KEY)).toEqual({ ok: false, error: 'a subscription is saved by a person' })
   })
 
+  it('waits for a worker still installing, and says when it never installs', async () => {
+    stubPermission('granted')
+    stubServer(() => ({ body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }))
+    const first = installingWorker()
+    const worker = stubWorker(null, first.worker)
+    const saved = receiveOnThisDevice(KEY)
+    await vi.waitFor(() => expect(worker.container.register).toHaveBeenCalled())
+    expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
+    first.settle('activated')
+    expect(await saved).toEqual({ ok: true, value: 'new-id' })
+
+    const second = installingWorker()
+    const failing = stubWorker(null, second.worker)
+    const refused = receiveOnThisDevice(KEY)
+    await vi.waitFor(() => expect(failing.container.register).toHaveBeenCalled())
+    second.settle('redundant')
+    expect((await refused).ok).toBe(false)
+    expect(failing.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('answers a key it cannot read instead of throwing', async () => {
+    stubPermission('granted')
+    const worker = stubWorker(null)
+    const result = await receiveOnThisDevice('not base64url ***')
+    expect(result.ok).toBe(false)
+    expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
   it('subscribes nothing without permission', async () => {
     stubPermission('denied')
     const worker = stubWorker(null)
@@ -175,5 +219,14 @@ describe('the button', () => {
     expect(await stopReceiving(device('b', ENDPOINT), true)).toEqual({ ok: true, value: true })
     expect(held.unsubscribe).toHaveBeenCalledOnce()
     expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'b' } }])
+  })
+
+  it('removes another browser on the server and keeps this one subscribed', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
+    expect(await stopReceiving(device('a', 'https://push.example/other'), false)).toEqual({ ok: true, value: true })
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'a' } }])
   })
 })

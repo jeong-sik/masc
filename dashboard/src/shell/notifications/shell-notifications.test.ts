@@ -207,6 +207,36 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(container.querySelector('[data-testid="notifications-filter-board"]')).not.toBeNull()
   })
 
+  it('checks this browser\'s push subscription once an Admin is signed in, also on a reload', async () => {
+    const getRegistration = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })
+    authSession.value = { kind: 'probing' }
+    const stop = installShellNotifications()
+    try {
+      expect(getRegistration).not.toHaveBeenCalled()
+      // A reload: probing to signed in moves no epoch.
+      authSession.value = makeSignedInSession()
+      await vi.waitFor(() => expect(getRegistration).toHaveBeenCalledOnce())
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      authSession.value = makeSignedInSession()
+      await Promise.resolve()
+      expect(getRegistration).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+
+  it('checks no push subscription for a session that is not an Admin', () => {
+    const getRegistration = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const stop = installShellNotifications()
+    stop()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    expect(getRegistration).not.toHaveBeenCalled()
+  })
+
   it('keeps history on refresh and removes only Runtime when the same account loses Admin', async () => {
     authSession.value = { kind: 'probing' }
     const stop = installShellNotifications()

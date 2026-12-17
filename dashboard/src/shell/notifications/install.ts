@@ -4,7 +4,8 @@
  * and "opened" mean for a notification.
  *
  * The engine (feed reads and diffs) is loaded on first use, so the shell's
- * first-load chunk carries only this schedule, the store and the push adapter.
+ * first-load chunk carries only this schedule, the store, the push adapter and
+ * the check of this browser's push subscription.
  */
 
 import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
@@ -104,14 +105,15 @@ export function installShellNotifications(): () => void {
   const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
   // The server drops a subscription without telling the browser; once an Admin
-  // is signed in, this browser lets go of one the server no longer has.
+  // is signed in, this browser lets go of one the server no longer has. The
+  // session itself is followed: a reload goes from probing to signed in without
+  // a new epoch.
   let devicesChecked = false
-  const checkDevices = (): void => {
-    if (devicesChecked || !canAccessAdmin(authSession.peek())) return
+  const unsubscribeDevices = authSession.subscribe((session) => {
+    if (devicesChecked || !canAccessAdmin(session)) return
     devicesChecked = true
     void forgetDroppedSubscription()
-  }
-  checkDevices()
+  })
 
   let debounce: ReturnType<typeof setTimeout> | null = null
   const pendingFeeds = new Set<NotificationFeedKey>()
@@ -122,7 +124,6 @@ export function installShellNotifications(): () => void {
   // same one keeps the panel and still tells what began to wait meanwhile.
   let previousIdentity = notificationScopeIdentity()
   const unsubscribeEpoch = sessionEpoch.subscribe(() => {
-    checkDevices()
     if (debounce !== null) {
       clearTimeout(debounce)
       debounce = null
@@ -177,6 +178,7 @@ export function installShellNotifications(): () => void {
   return () => {
     stopWorkerOpens()
     stopLead()
+    unsubscribeDevices()
     waiting.stop()
     unsubscribeEpoch()
     unsubscribeFrames()

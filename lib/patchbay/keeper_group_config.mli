@@ -124,9 +124,12 @@ val with_group_config_lock :
     group save, delete and assignment, the dashboard config patch, keeper_up
     and the Keeper declaration commit. A group a write checked with
     {!resolve_stored_group} therefore still has its file when the write lands,
-    and a delete that found no member leaves none behind.
-    [proofs/group_membership] models this and shows a check outside the lock
-    letting a Keeper store a group whose file is gone.
+    and a delete that found no member leaves none behind. Startup recovery
+    writes a pending journal's Keeper file back without this lock, so the
+    GraphQL delete also refuses while a journal is pending.
+    [proofs/group_membership] models this. It shows that a check outside the
+    lock, or a delete that ignores a pending journal, can leave a Keeper
+    naming a group whose file is gone.
 
     Lock order: a Keeper's intake fence, then this lock, then the Keeper
     manifest lock, then the runtime config lock. No path takes this lock

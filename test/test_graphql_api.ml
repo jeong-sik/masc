@@ -9381,6 +9381,72 @@ let test_patchbay_group_membership_waits_for_locks () =
   Alcotest.(check (option string)) "the write made meanwhile is kept"
     (Some "Changed meanwhile") (declared_instructions ())
 
+(* 18c. deleteKeeperGroup refuses while a Keeper config journal awaits
+        recovery. Recovery writes the journal's before-image back on
+        restart, and that file names the group although no Keeper file does
+        now. Once the journal is cleared, the same delete goes through. *)
+let test_delete_keeper_group_waits_for_config_recovery () =
+  with_workspace @@ fun ~base_path ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p groups_dir;
+  mkdir_p keepers_dir;
+  let group_path = Filename.concat groups_dir "builders.toml" in
+  write_raw group_path
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
+  write_raw keeper_path "[keeper]\nname = \"dev-one\"\ninstructions = \"after\"\n";
+  let record =
+    { Keeper_config_journal.tx_id = "tx-group-delete-fixture"
+    ; keeper_name = "dev-one"
+    ; manifest_before =
+        Keeper_config_journal.Manifest_bytes
+          "[keeper]\nname = \"dev-one\"\ngroup = \"builders\"\ninstructions = \"before\"\n"
+    ; runtime_before = None
+    ; manifest_path = keeper_path
+    ; runtime_path = None
+    ; started_at_unix = 0.0
+    ; phase = Keeper_config_journal.Manifest_committed
+    }
+  in
+  (match Keeper_config_journal.stage ~base_path record with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let delete_group () =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "builders") ])
+      {|mutation($id: String!) {
+          deleteKeeperGroup(id: $id) {
+            __typename
+            ... on KeeperGroupValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deleteKeeperGroup"
+  in
+  let refused = delete_group () in
+  Alcotest.(check string) "a pending journal refuses the delete"
+    "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" refused));
+  Alcotest.(check bool) "the refusal names the pending journal" true
+    (Astring.String.is_infix ~affix:"awaits recovery (tx=tx-group-delete-fixture"
+       (gql_string (gql_member "reason" refused)));
+  Alcotest.(check bool) "the group file stays" true (Sys.file_exists group_path);
+  (match
+     Keeper_config_journal.clear
+       ~journal_path:(Keeper_config_journal.journal_path_for_base_path ~base_path)
+   with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  Alcotest.(check string) "the delete goes through once the journal is cleared"
+    "DeleteKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" (delete_group ())));
+  Alcotest.(check bool) "the group file is gone" false
+    (Sys.file_exists group_path)
+
 let test_patchbay_archetype_and_cover_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -12492,6 +12558,8 @@ let () =
             `Quick test_patchbay_configured_keepers_and_set_keeper_group
         ; test_case "setKeeperGroup and deleteKeeperGroup wait for group and Keeper locks"
             `Quick test_patchbay_group_membership_waits_for_locks
+        ; test_case "deleteKeeperGroup refuses while a config journal awaits recovery"
+            `Quick test_delete_keeper_group_waits_for_config_recovery
         ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
             `Quick test_patchbay_archetype_and_cover_roundtrip
         ; test_case "patch mounted, pinned bays and stage layout"

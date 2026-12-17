@@ -11,6 +11,7 @@ import sys
 import unicodedata
 from typing import Mapping
 
+from exports import OPEN
 from rules import DIE, Ability
 from table import Table
 from themes import Ink
@@ -42,25 +43,24 @@ class Words:
     ended: str
     success: str
     failure: str
-    held: str
     waiting_for: str
     abilities: Mapping[str, str]
 
 
 KO = Words(
-    title="TRPG 탁자", round="라운드", no_campaign="캠페인이 열려 있지 않습니다. 겜마가 trpg_open 으로 엽니다.",
+    title="TRPG 탁자", round="라운드", no_campaign=f"캠페인이 열려 있지 않습니다. 겜마가 {OPEN} 으로 엽니다.",
     situation="상황", question="질문", difficulty="난이도", party="파티", down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
-    success="성공", failure="실패", held="참고 있다", waiting_for="선언을 기다리는 자리",
+    success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
     abilities={"str": "힘", "dex": "민", "con": "체", "int": "지", "wis": "지혜", "cha": "매력"})
 EN = Words(
-    title="TRPG table", round="round", no_campaign="No campaign is open. The game master opens one with trpg_open.",
+    title="TRPG table", round="round", no_campaign=f"No campaign is open. The game master opens one with {OPEN}.",
     situation="Situation", question="Question", difficulty="DC", party="Party", down="down", operator="operator",
     items="Items", declarations="Declarations and dice", history="Earlier scenes",
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", ended="ended", success="success",
-    failure="failure", held="holds back", waiting_for="Still to declare",
+    failure="failure", waiting_for="Still to declare",
     abilities={"str": "STR", "dex": "DEX", "con": "CON", "int": "INT", "wis": "WIS", "cha": "CHA"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
 
@@ -214,7 +214,7 @@ def lines(table: Table | None) -> list[Line]:
             out.append(said(f"        d{DIE} {roll.die:>2} {signed:>3} = {roll.total:>3}   {words.difficulty} {roll.dc}"
                             f"   {words.success if roll.success else words.failure}",
                             Ink.GREEN if roll.success else Ink.RED))
-    owing = sorted(set(table.expected_seats()) - table.declared_seats())
+    owing = table.undeclared()
     if owing:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
     if table.ended is not None:

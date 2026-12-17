@@ -68,13 +68,31 @@ let agent_name_for_channel_actor ~channel ~channel_workspace_id ~channel_user_id
    (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). The words live in
    config/prompts/keeper.md. An unrendered section is logged and shows its key
    and why in its place, as the admitted request source does. *)
-let reply_delivery_paragraph () =
-  let key = Prompt_names.keeper_context_reply_delivery in
+let context_paragraph key =
   match Prompt_registry.render_prompt_template key [] with
   | Ok text -> String.trim text
   | Error detail ->
     Log.Keeper.warn "keeper context prompt %s did not render: %s" key detail;
     key ^ ": " ^ detail
+
+let reply_delivery_paragraph () =
+  context_paragraph Prompt_names.keeper_context_reply_delivery
+
+(* What the surface draws beyond text. Only Slack has a paragraph: it names
+   the Block Kit blocks and the slack-keeper Skill, and a Keeper that answered
+   Slack without them sent section lists until a person asked for a table
+   twice (docs/rfc/RFC-a-keeper-uses-slack-to-the-full.md §3.9). *)
+let surface_paragraphs ~channel =
+  match Keeper_continuation_channel.kind_of_channel_word channel with
+  | Keeper_continuation_channel.Kind_slack ->
+    [ ""; context_paragraph Prompt_names.keeper_context_slack_drawing ]
+  | Keeper_continuation_channel.Kind_dashboard
+  | Keeper_continuation_channel.Kind_discord
+  | Keeper_continuation_channel.Kind_telegram
+  | Keeper_continuation_channel.Kind_imessage
+  | Keeper_continuation_channel.Kind_keeper
+  | Keeper_continuation_channel.Kind_gate_label _
+  | Keeper_continuation_channel.Kind_blank -> []
 
 let contextualize_message ~channel ~channel_user_id ~channel_user_name
     ~channel_workspace_id ~metadata ~quoted ~content =
@@ -113,7 +131,9 @@ let contextualize_message ~channel ~channel_user_id ~channel_user_name
     (context_lines
      @ metadata_block
      @ quoted_block
-     @ [ ""; reply_delivery_paragraph (); ""; "[User message]"; content ])
+     @ [ ""; reply_delivery_paragraph () ]
+     @ surface_paragraphs ~channel
+     @ [ ""; "[User message]"; content ])
 
 let metadata_value key metadata =
   match List.assoc_opt key metadata with

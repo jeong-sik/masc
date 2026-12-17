@@ -185,6 +185,8 @@ val runtime_verification_challenge : string
 val keeper_fleet_diagnose : string
 val keeper_context_direct_input_source : string
 val keeper_context_reply_delivery : string
+val keeper_context_slack_drawing : string
+val keeper_context_wake_slack_drawing : string
 val keeper_context_wake_reply_delivery_operator_view : string
 val keeper_context_wake_reply_delivery_posts_to_origin : string
 val keeper_context_wake_reply_delivery_names_origin : string

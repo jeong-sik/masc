@@ -128,9 +128,9 @@ let check_evidence ?input (row : evidence) =
         && List.for_all (fun key -> get key = Some `Null || trimmed key)
              ["goal_id"; "predecessor_task_id"]
         && Revision.task_created_revision_digest ~task_id:row.task = row.revision in
-      let decision ?(flaws = []) producer verdict extra =
+      let decision ?(extra_keys = []) producer verdict extra =
         only ([ "task_id"; "producer"; "authority_kind"; "authority_actor"; "verification_id";
-                "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] @ flaws) &&
+                "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] @ extra_keys) &&
         text producer && field "task_id" row.task && field "producer" producer
         && field "verification_id" row.occurrence && field "verdict" verdict
         && row.revision = row.occurrence && status "authority_actor"
@@ -144,7 +144,7 @@ let check_evidence ?input (row : evidence) =
             (get "notes" = None || trimmed "notes")
         | Rejected producer -> decision producer "rejected" "reason" && status "reason"
         | Rejected_with_flaws { producer; progress } ->
-            decision ~flaws:[flaw_progress_key] producer "rejected" "reason" && status "reason"
+            decision ~extra_keys:[flaw_progress_key] producer "rejected" "reason" && status "reason"
             && field flaw_progress_key (Flaw_progress.to_string progress)
         | Submitted | Completed | Claimed | Started | Cancelled | Released ->
             status "from_status" && status "to_status"

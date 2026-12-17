@@ -12,7 +12,7 @@
 |---|---|---|
 | `group:G.out.task_submitted` | G 의 Keeper 가 일을 제출해 검증을 요청했다. task 를 만든 것이 아니다. | `patchbay_task_input.ml` `move` |
 | `group:G.out.verdict_approved` `verdict_rejected` | G 의 Keeper 가 제출한 task 에 판정 권한이 판정을 냈다. 판정을 낸 쪽이 아니라 제출한 쪽의 그룹에서 울린다. | `workspace_task_lifecycle_laws.ml` `vd_producer = assignee` |
-| `group:G.out.verdict_stopped` | 결함을 적은 반려가 앞 반려보다 결함을 줄이지 못했다. 같은 반려에 `verdict_rejected` 도 울린다. | `flaw_rejection_chain.ml` `append`, `patchbay_signal.ml` `out_ports_of_fact` |
+| `group:G.out.verdict_stopped` | 결함을 적은 반려가 기준 반려(줄지 않은 반려를 뺀 가장 최근 결함 반려)보다 결함을 줄이지 못했다. 같은 반려에 `verdict_rejected` 도 울린다. | `flaw_rejection_chain.ml` `append`, `patchbay_signal.ml` `out_ports_of_fact` |
 | `group:G.out.check_passed` `check_failed` `check_stopped` `check_invalid` | G 의 검사 하나가 끝났다. 통과, 고치면 나아질 실패, 더 고쳐도 소용없는 멈춤, 판정이 아닌 끝(마지막 줄이 판정이 아니거나 한도를 넘김)이다. 검사를 시작한 Keeper 의 `keeper:K.out.check_*` 도 같이 울린다. 끊은 실행과 검사 상자가 실패한 실행은 울리지 않는다. | `keeper_check_run_record.ml` `ending`, `patchbay_producer.ml` `Check_finished` |
 | `…in.dispatch_one` | 구성원 한 명에게 바로 전한다. 쉬는 구성원이 먼저고, 없으면 바쁜 구성원, 그것도 없으면 멈춘 구성원이다. 같은 무리 안에서는 사건 id 로 한 명을 정한다. 그 사건을 이미 받은 구성원이 있으면 그 구성원에게 간다. 그룹은 사건을 쌓아 두지 않는다. | `patchbay_engine.ml` `chosen_member` |
 | `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |

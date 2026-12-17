@@ -581,7 +581,7 @@ let test_a_rejection_whose_flaws_did_not_shrink_rings_verdict_stopped () =
       carry_cable ~id:"c-rejected" ~from:"domain:verifier.out.verdict_rejected"
         ~to_:"keeper:lead.in.inbox";
       carry_cable ~id:"c-stopped" ~from:"domain:verifier.out.verdict_stopped"
-        ~to_:"keeper:boss.in.inbox";
+        ~to_:"keeper:auditor.in.inbox";
     ];
   let reject ~task_id ~verification_id ids =
     let flaws =
@@ -637,7 +637,7 @@ let test_a_rejection_whose_flaws_did_not_shrink_rings_verdict_stopped () =
         (queued_events ~config "lead");
       check_rows "verdict_stopped hears only the one whose flaws did not shrink"
         [ did_not_shrink stopped ]
-        (queued_events ~config "boss")
+        (queued_events ~config "auditor")
   | _ -> Alcotest.fail "four verifications were opened"
 
 (* The Board's signal hook into the patchbay, as the server sets it. A post,

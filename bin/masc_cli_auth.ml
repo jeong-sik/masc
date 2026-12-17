@@ -99,28 +99,16 @@ let invite_held ~base_path ~lock_path owner =
       shared
 ;;
 
-(* What a server started from this shell would read. A server started from
-   another environment reads its own. *)
-let anonymous_mutations () =
-  Result.map
-    Server_auth_config.allow_anonymous_mutations
-    (Result.map_error
-       Server_auth_config.resolve_error_to_string
-       (Server_auth_config.resolve (Server_auth_config.read_env ())))
-;;
-
-(* Both are read before anything is written, so a link that could not be
-   printed, or a setting a server would refuse, writes nothing. *)
+(* The address is read before anything is written, so a link that could not
+   be printed writes nothing. *)
 let under_lease ~held ~base_path write =
   with_lease ~held ~base_path (fun base_path ->
     let* base_url = public_base_url ~base_path in
-    let* anonymous_mutations = anonymous_mutations () in
     let* written =
       Eio_main.run (fun _env ->
         write
           ~base_path
           ~config_dir:(Env_config_core.masc_config_dir_opt ())
-          ~anonymous_mutations
           ~now_ms)
     in
     Ok (base_url, written))
@@ -249,11 +237,11 @@ let written_before_the_refusal { path; placement } =
 (* Every check of the activation comes before the placement: a command that
    a check refuses has made no file and no directory for runtime.toml. *)
 let bootstrap ~base_path ~external_store =
-  let activate ~base_path ~config_dir ~anonymous_mutations ~now_ms =
+  let activate ~base_path ~config_dir ~now_ms =
     let* prepared =
       Result.map_error
         A.error_to_string
-        (A.prepare ~base_path ~config_dir ~external_store ~anonymous_mutations ~now_ms)
+        (A.prepare ~base_path ~config_dir ~external_store ~now_ms)
     in
     let* declaration = declare_connections ~base_path in
     match A.complete prepared with
@@ -286,10 +274,10 @@ let bootstrap ~base_path ~external_store =
 ;;
 
 let invite ~base_path =
-  let invite ~base_path ~config_dir ~anonymous_mutations ~now_ms =
+  let invite ~base_path ~config_dir ~now_ms =
     Result.map_error
       A.invite_error_to_string
-      (A.invite ~base_path ~config_dir ~anonymous_mutations ~now_ms)
+      (A.invite ~base_path ~config_dir ~now_ms)
   in
   match under_lease ~held:invite_held ~base_path invite with
   | Error reason -> refused "invite" reason
@@ -318,25 +306,22 @@ let invite ~base_path =
 module H = Authz_service_credential_host
 
 (* The calls open the writer zone under the lease of the base path, as an
-   invitation does. The setting of anonymous mutations is read first, so a
-   setting a server would refuse writes nothing. *)
+   invitation does. *)
 let under_lease_only ~base_path call =
   with_lease ~held:T.base_path_contention_message ~base_path (fun base_path ->
-    let* anonymous_mutations = anonymous_mutations () in
     Eio_main.run (fun _env ->
       Result.map_error
         H.error_to_string
         (call
            ~base_path
            ~config_dir:(Env_config_core.masc_config_dir_opt ())
-           ~anonymous_mutations
            ~now_ms)))
 ;;
 
 let service_credential_issue ~base_path ~service =
   match
-    under_lease_only ~base_path (fun ~base_path ~config_dir ~anonymous_mutations ~now_ms ->
-      H.issue ~base_path ~config_dir ~anonymous_mutations ~now_ms ~service)
+    under_lease_only ~base_path (fun ~base_path ~config_dir ~now_ms ->
+      H.issue ~base_path ~config_dir ~now_ms ~service)
   with
   | Error reason -> refused "service-credential issue" reason
   | Ok token ->
@@ -373,8 +358,8 @@ let service_credential_issue ~base_path ~service =
 
 let service_credential_revoke ~base_path ~credential =
   match
-    under_lease_only ~base_path (fun ~base_path ~config_dir ~anonymous_mutations ~now_ms ->
-      H.revoke ~base_path ~config_dir ~anonymous_mutations ~now_ms ~credential)
+    under_lease_only ~base_path (fun ~base_path ~config_dir ~now_ms ->
+      H.revoke ~base_path ~config_dir ~now_ms ~credential)
   with
   | Error reason -> refused "service-credential revoke" reason
   | Ok () ->
@@ -434,13 +419,11 @@ let register_operator_keepers ~base_path ~names =
   in
   let register base_path =
     let* names = parse [] names in
-    let* anonymous_mutations = anonymous_mutations () in
     Eio_main.run (fun _env ->
       let* store_path =
         Result.map_error
           A.invite_error_to_string
-          (A.active_store ~base_path ~config_dir:(Env_config_core.masc_config_dir_opt ())
-             ~anonymous_mutations)
+          (A.active_store ~base_path ~config_dir:(Env_config_core.masc_config_dir_opt ()))
       in
       let* zone =
         Result.map_error
@@ -605,14 +588,12 @@ let preview ~select_dashboard ~base_path ~port ~github_client_id =
   let run =
     let* github = github in
     with_lease ~held:T.base_path_contention_message ~base_path (fun base_path ->
-      let* anonymous_mutations = anonymous_mutations () in
       let* store =
         Result.map_error
           A.invite_error_to_string
           (A.active_store
              ~base_path
-             ~config_dir:(Env_config_core.masc_config_dir_opt ())
-             ~anonymous_mutations)
+             ~config_dir:(Env_config_core.masc_config_dir_opt ()))
       in
       (* As masc start does once it holds the lease: the account server serves
          the dashboard bundle this selects. *)

@@ -1022,6 +1022,69 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
    | [ Some _; None ] -> ()
    | _ -> fail "only the public channel should supply a fork candidate")
 
+(* A fork answers in a channel thread. A group DM, the app's Home tab and a
+   message whose channel_type is absent stay ordinary turns; an app_mention,
+   which Slack never sends for a DM, is a channel. *)
+let test_only_a_channel_message_is_a_slack_fork_candidate () =
+  with_temp_base @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let base = Env_config_core.base_path () in
+  let channels = [ "C910"; "G911"; "G912"; "D913"; "D914"; "C915"; "C916" ] in
+  List.iter
+    (fun id ->
+       Keeper_connector_names.remember ~base_dir:base ~connector:State.channel
+         ~scope:Keeper_connector_names.Channel ~id ~name:id ())
+    channels;
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let candidates = ref [] in
+  let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery) ~channel
+      ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name ~idempotency_key
+      ~metadata:_ ~content:_ =
+    let channel_id =
+      match delivery.surface with
+      | Surface_ref.Slack { channel_id; _ } -> channel_id
+      | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+      | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
+        fail "a Slack event got another connector's surface"
+    in
+    candidates := (channel_id, Option.is_some delivery.fork_candidate) :: !candidates;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let app = G.Keeper_gateway { keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
+  let submit event =
+    G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+      ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base event
+    |> expect_ingress
+  in
+  let message ~channel_id ~conversation ~ts =
+    Slack_gateway_state.Message_create
+      { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
+      ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
+      ; mentions_bot = true; bot_id = None; files = []; conversation
+      ; team_id = Some "TAPP"; sender_team_id = None; context_entities = [] }
+  in
+  submit (message ~channel_id:"C910" ~conversation:(Some Slack_gateway_state.Public_channel)
+            ~ts:"1710000910.000001");
+  submit (message ~channel_id:"G911" ~conversation:(Some Slack_gateway_state.Private_channel)
+            ~ts:"1710000911.000001");
+  submit (message ~channel_id:"G912" ~conversation:(Some Slack_gateway_state.Group_direct_message)
+            ~ts:"1710000912.000001");
+  submit (message ~channel_id:"D913" ~conversation:(Some Slack_gateway_state.App_home_messages)
+            ~ts:"1710000913.000001");
+  submit (message ~channel_id:"D914" ~conversation:(Some Slack_gateway_state.Direct_message)
+            ~ts:"1710000914.000001");
+  submit (message ~channel_id:"C915" ~conversation:None ~ts:"1710000915.000001");
+  submit
+    (Slack_gateway_state.App_mention
+       { channel_id = "C916"; thread_ts = None; user_id = "U123"; text = "<@BAPP> wake"
+       ; ts = "1710000916.000001"; files = []; team_id = Some "TAPP"; sender_team_id = None });
+  check (list (pair string bool)) "a fork candidate only from a channel or an app mention"
+    [ ("C910", true); ("G911", true); ("G912", false); ("D913", false); ("D914", false)
+    ; ("C915", false); ("C916", true) ]
+    (List.rev !candidates)
+
 (* RFC a-keeper-has-its-own-slack-app §3.4: a shared-app row an operator
    wrote by hand for a Keeper that has its own app is ACKed and dropped, on
    the triggered lane and the ambient lane alike. *)
@@ -2895,6 +2958,8 @@ let () =
             test_an_opening_call_retries_only_what_may_pass
         ; test_case "a Keeper app event reaches its Keeper without rows" `Quick
             test_a_keeper_app_event_reaches_its_keeper_without_rows
+        ; test_case "only a channel message is a Slack fork candidate" `Quick
+            test_only_a_channel_message_is_a_slack_fork_candidate
         ; test_case "a shared row for an own-app Keeper is dropped" `Quick
             test_a_shared_row_for_an_own_app_keeper_is_dropped
         ; test_case "stdio settles discovery without a socket" `Quick

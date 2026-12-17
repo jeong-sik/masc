@@ -260,16 +260,30 @@ let slack_continuation ~matched ~conversation ~team_id ~channel_id ~thread_ts ~u
     | None ->
       channel ())
 
-let slack_delivery ~app ~bot_user_id ~matched ~conversation ~team_id ~channel_id ~channel_name
-    ~reply_to_thread_ts ~user_id ~sender_team_id ~ts ~source_has_attachments ~attachments
+(* A fork answers in a channel thread, so only a channel message is a
+   candidate. A direct-messages row's DM, a DM, a group DM and the app's Home
+   tab stay ordinary turns. [None] is a channel only for an [app_mention]: the
+   event carries no [channel_type], and Slack does not send it for a DM
+   (docs.slack.dev/reference/events/app_mention). A message event whose
+   [channel_type] is absent or unnamed is not known to be a channel. *)
+let fork_conversation ~matched ~conversation ~is_app_mention =
+  match matched, conversation, is_app_mention with
+  | State.Direct_messages_binding _, _, _ -> false
+  | (State.Channel_binding _ | State.Keeper_app_binding _),
+    Some (Gw.Public_channel | Gw.Private_channel), _ -> true
+  | (State.Channel_binding _ | State.Keeper_app_binding _),
+    Some (Gw.Direct_message | Gw.Group_direct_message | Gw.App_home_messages), _ -> false
+  | (State.Channel_binding _ | State.Keeper_app_binding _), None, true -> true
+  | (State.Channel_binding _ | State.Keeper_app_binding _), None, false -> false
+
+let slack_delivery ~app ~bot_user_id ~matched ~conversation ~is_app_mention ~team_id ~channel_id
+    ~channel_name ~reply_to_thread_ts ~user_id ~sender_team_id ~ts ~source_has_attachments
+    ~attachments
   : (Gate_keeper_backend.connector_delivery, string) result
   =
   let open Result.Syntax in
   let eligible =
-    (match matched, conversation with
-     | State.Direct_messages_binding _, _ -> false
-     | (State.Channel_binding _ | State.Keeper_app_binding _), Some Gw.Direct_message -> false
-     | (State.Channel_binding _ | State.Keeper_app_binding _), _ -> true)
+    fork_conversation ~matched ~conversation ~is_app_mention
     && not source_has_attachments && attachments = []
   in
   let* fork_candidate =
@@ -916,7 +930,7 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
                  ~user_id:stored_user ~download_file files
              in
              match slack_delivery ~app ~bot_user_id ~matched:resolution.State.matched ~conversation
-               ~team_id:stored_team ~channel_id:stored_channel
+               ~is_app_mention ~team_id:stored_team ~channel_id:stored_channel
                ~channel_name:stored_channel_name ~reply_to_thread_ts
                ~user_id:stored_user ~sender_team_id ~ts:stored_message
                ~source_has_attachments:(files <> []) ~attachments with

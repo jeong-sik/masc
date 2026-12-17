@@ -7,6 +7,7 @@
  * type-checked with the WebWorker library (tsconfig.sw.json).
  */
 
+import { closeWaitNotices } from '../shell/notifications/wait-notice'
 import { clickPlan, pushNoticePlan, readPushedWait } from './push-notice'
 
 declare const self: ServiceWorkerGlobalScope
@@ -32,6 +33,7 @@ async function windowClients(): Promise<readonly WindowClient[]> {
 async function showPush(text: string | null): Promise<void> {
   const windows = await windowClients()
   const plan = pushNoticePlan(readPushedWait(text), windows.map((client) => client.url))
+  if (plan.closeFirst !== null) await closeWaitNotices(self.registration, plan.closeFirst)
   await self.registration.showNotification(plan.title, plan.options)
 }
 

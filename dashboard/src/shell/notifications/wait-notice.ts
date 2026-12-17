@@ -80,3 +80,25 @@ export function readOpenWaitMessage(value: unknown): OpenWaitMessage | null {
   const path = readWaitPath(field(value, 'path'))
   return path === null ? null : openWaitMessage(path)
 }
+
+/** The notices one service worker registration shows, as the browser lists them. */
+export interface NoticeList {
+  getNotifications(): Promise<readonly { readonly data: unknown; close(): void }[]>
+}
+
+/**
+ * Closes the notices of the wait at `path`, so the one shown next is new and
+ * sounds on every browser: Safari keeps both notices of one tag, and only
+ * Chromium reads `renotify`. A list the browser cannot give closes nothing.
+ */
+export async function closeWaitNotices(list: NoticeList, path: string): Promise<void> {
+  let shown: readonly { readonly data: unknown; close(): void }[]
+  try {
+    shown = await list.getNotifications()
+  } catch {
+    return
+  }
+  for (const notice of shown) {
+    if (readWaitNoticeData(notice.data)?.path === path) notice.close()
+  }
+}

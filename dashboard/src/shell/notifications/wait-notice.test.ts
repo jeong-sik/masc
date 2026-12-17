@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  closeWaitNotices,
   openWaitMessage,
   readOpenWaitMessage,
   readWaitNoticeData,
@@ -32,6 +33,16 @@ describe('wait notice', () => {
     for (const path of ['/work/inbox', '/work/inbox/a', '/work/inbox?source=tool_approval']) {
       expect(readWaitNoticeData(waitNoticeData('asks', path))?.path).toBe(path)
     }
+  })
+
+  it('closes the notices of one wait and leaves the rest', async () => {
+    const notice = (data: unknown) => ({ data, close: vi.fn() })
+    const same = [notice(waitNoticeData('asks', '/work/inbox/a')), notice(waitNoticeData('gate', '/work/inbox/a'))]
+    const others = [notice(waitNoticeData('asks', '/work/inbox/b')), notice({ kind: 'shell', path: '/work/inbox/a' }), notice(undefined)]
+    await closeWaitNotices({ getNotifications: async () => [...same, ...others] }, '/work/inbox/a')
+    for (const item of same) expect(item.close).toHaveBeenCalledOnce()
+    for (const item of others) expect(item.close).not.toHaveBeenCalled()
+    await expect(closeWaitNotices({ getNotifications: () => Promise.reject(new Error('no list')) }, '/work/inbox/a')).resolves.toBeUndefined()
   })
 
   it('reads the message a clicked notice sends', () => {

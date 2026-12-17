@@ -65,10 +65,15 @@ describe('pushNoticePlan', () => {
     expect(plan.options.data).toEqual({ kind: 'wait', source: 'asks', path: '/work/inbox/ask-1' })
   })
 
-  it('sounds again only when no dashboard window will', () => {
-    expect(pushNoticePlan(wait, []).options.renotify).toBe(true)
-    expect(pushNoticePlan(wait, ['https://masc.example/other']).options.renotify).toBe(true)
-    expect(pushNoticePlan(wait, [dashboard]).options.renotify).toBe(false)
+  it('sounds again only when no dashboard window will, closing the wait\'s notices first', () => {
+    for (const windows of [[], ['https://masc.example/other']]) {
+      const plan = pushNoticePlan(wait, windows)
+      expect(plan.options.renotify).toBe(true)
+      expect(plan.closeFirst).toBe('/work/inbox/ask-1')
+    }
+    const quiet = pushNoticePlan(wait, [dashboard])
+    expect(quiet.options.renotify).toBe(false)
+    expect(quiet.closeFirst).toBeNull()
   })
 
   it('still shows a notice for a push it cannot read', () => {
@@ -76,6 +81,7 @@ describe('pushNoticePlan', () => {
     expect(plan.title).toBe(UNREADABLE_PUSH_TITLE)
     expect(plan.options.body).toBe(UNREADABLE_PUSH_BODY)
     expect(plan.options.data).toBeUndefined()
+    expect(plan.closeFirst).toBeNull()
   })
 })
 

@@ -39,6 +39,9 @@ export interface NoticeOptions {
 export interface NoticePlan {
   readonly title: string
   readonly options: NoticeOptions
+  /** The wait whose notices are closed first, so this one sounds; null when
+   *  it replaces them quietly by its tag. */
+  readonly closeFirst: string | null
 }
 
 /** Both kinds carry the URL to open: a window that cannot be focused falls
@@ -94,26 +97,31 @@ export function isDashboardWindow(url: string): boolean {
 
 /**
  * The notice for a push. With a dashboard window open, that window tells a
- * wait that begins or begins again, so the push replaces its notice quietly.
- * With none, a wait that waits again sounds again though its ended notice is
- * still there. Either way a wait with no notice yet gets a new one.
+ * wait that begins or begins again, so the push replaces its notice quietly by
+ * the tag (Safari, which ignores tags, then shows both). With none, the
+ * notices of the wait are closed first: a wait that waits again sounds again
+ * though its ended notice is still there. Either way a wait with no notice yet
+ * gets a new one.
  */
 export function pushNoticePlan(wait: PushedWait | null, windowUrls: readonly string[]): NoticePlan {
   if (wait === null) {
     return {
       title: UNREADABLE_PUSH_TITLE,
       options: { body: UNREADABLE_PUSH_BODY, tag: UNREADABLE_PUSH_TAG, icon: WAIT_NOTICE_ICON, renotify: true },
+      closeFirst: null,
     }
   }
+  const sounds = !windowUrls.some(isDashboardWindow)
   return {
     title: wait.title,
     options: {
       body: wait.body,
       tag: waitNoticeTag(wait.data.path),
       icon: WAIT_NOTICE_ICON,
-      renotify: !windowUrls.some(isDashboardWindow),
+      renotify: sounds,
       data: wait.data,
     },
+    closeFirst: sounds ? wait.data.path : null,
   }
 }
 

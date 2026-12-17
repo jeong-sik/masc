@@ -393,11 +393,11 @@ let test_parse_conversations_replies_page () =
       check (option string) "next_cursor" (Some "abc=") page.R.next_cursor;
       (match page.R.messages with
        | [ root; reply ] ->
-           check string "root ts" "1700000000.000100" root.R.ts;
-           check (option string) "reply author" (Some "U2") reply.R.user_id;
+           check string "root ts" "1700000000.000100" root.R.message.R.ts;
+           check (option string) "reply author" (Some "U2") reply.R.message.R.user_id;
            check (option string) "reply thread_ts" (Some "1700000000.000100")
-             reply.R.thread_ts;
-           check string "reply text" "reply" reply.R.text
+             reply.R.message.R.thread_ts;
+           check string "reply text" "reply" reply.R.message.R.text
        | messages -> failf "expected two messages, got %d" (List.length messages))
 
 let test_replies_page_continuation () =

@@ -478,14 +478,30 @@ type history_message = {
   text : string;
 }
 
-type conversations_history_ok = {
-  messages : history_message list;
+type 'message messages_page = {
+  messages : 'message list;
   (* The order Slack returns, which the type does not enforce.
      conversations.history is newest first. Slack's conversations.replies
      example shows the thread root first and the replies oldest first. *)
   has_more : bool;
   next_cursor : string option;      (* response_metadata.next_cursor. *)
 }
+
+type conversations_history_ok = history_message messages_page
+
+type message_reaction = {
+  reaction : string;
+  count : int;
+  users : string list;
+}
+
+type thread_message = {
+  message : history_message;
+  files : Slack_file_object.t list;
+  reactions : message_reaction list;
+}
+
+type conversations_replies_ok = thread_message messages_page
 
 let build_conversations_history_request ~token ~channel_id ?oldest ?latest ?limit ?cursor () =
   let url = "https://slack.com/api/conversations.history" in
@@ -519,6 +535,35 @@ let yojson_string_field name = function
   | _ -> None
 ;;
 
+let yojson_list_field name = function
+  | `Assoc fields ->
+    (match List.assoc_opt name fields with
+     | Some (`List items) -> items
+     | Some _ | None -> [])
+  | _ -> []
+;;
+
+(* Slack names the emoji and counts everyone who added it; an entry without
+   either says nothing a reader can use. *)
+let message_reaction_of_item item =
+  match yojson_string_field "name" item, Json_util.assoc_member_opt "count" item with
+  | Some reaction, Some (`Int count) ->
+    let users =
+      List.filter_map
+        (function `String user -> Some user | _ -> None)
+        (yojson_list_field "users" item)
+    in
+    Some { reaction; count; users }
+  | Some _, (Some _ | None) | None, (Some _ | None) -> None
+;;
+
+let thread_message_of_item item message =
+  { message
+  ; files = List.filter_map Slack_file_object.decode (yojson_list_field "files" item)
+  ; reactions = List.filter_map message_reaction_of_item (yojson_list_field "reactions" item)
+  }
+;;
+
 type messages_method = History | Replies
 
 (* The history poller uses time boundaries. A thread caller can only
@@ -547,7 +592,7 @@ let messages_page method_ fields messages =
        | (None | Some `Null), Some (`Bool false) -> page false None
        | _ -> Error (Other "invalid thread continuation"))
 
-let parse_messages_page method_ ~status ~body =
+let parse_messages_page method_ ~decode ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
@@ -579,7 +624,7 @@ let parse_messages_page method_ ~status ~body =
                          Option.value ~default:"" (yojson_string_field "text" item)
                      }
                    in
-                   loop (msg :: acc) rest
+                   loop (decode item msg :: acc) rest
                  | None -> Error (Other "message without ts"))
             in
             loop [] items
@@ -593,7 +638,7 @@ let parse_messages_page method_ ~status ~body =
         | _ -> Error (Other "ok=true but response is not an object")
 
 let parse_conversations_history_response ~status ~body =
-  parse_messages_page History ~status ~body
+  parse_messages_page History ~decode:(fun _item message -> message) ~status ~body
 
 let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?oldest ?latest ?limit ?cursor () =
@@ -611,8 +656,6 @@ let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
    rules. The bot token needs the history scope of the conversation kind
    ([channels:history], [groups:history], [im:history], [mpim:history]). *)
 
-type conversations_replies_ok = conversations_history_ok
-
 let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor () =
   let url = "https://slack.com/api/conversations.replies" in
   let headers =
@@ -629,7 +672,7 @@ let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cu
   (url, headers, form_encode params)
 
 let parse_conversations_replies_response ~status ~body =
-  parse_messages_page Replies ~status ~body
+  parse_messages_page Replies ~decode:thread_message_of_item ~status ~body
 
 let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~thread_ts ?limit ?cursor () =

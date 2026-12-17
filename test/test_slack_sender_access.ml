@@ -462,6 +462,117 @@ let an_operator_keeper_s_turn_does_not_read_the_route () =
     check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper))
 ;;
 
+(* ---- who wrote: Outside_text_writer on the same zone ---- *)
+
+module W = Outside_text_writer
+module L = Outside_text_laws
+
+let slack account : W.identity = L.Slack_account (Some team, account)
+
+let writers (t : F.t) ?(environment = Runtime_account_access.Multi_account_zone t.zone) ~keeper
+    principal identities =
+  let facts = W.read_facts environment ~keeper ~place:in_general in
+  List.map (fun identity -> W.writer_label (W.writer facts principal identity)) identities
+;;
+
+(* One thread the member's Person Keeper reads for the member: the member's
+   own account, a linked colleague, the Keeper's guest, a stranger, the
+   member's account without a workspace, an app, the member and the Admin as
+   masc persons, and the console of an install that ran without accounts. *)
+let a_mixed_thread_names_each_writer () =
+  with_installation (fun t ->
+    grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0GUEST1");
+    check (list string) "for the member"
+      [ "principal"; "linked_person"; "guest"; "stranger"; "unknown"; "bot"; "principal"
+      ; "linked_person"; "linked_person" ]
+      (writers t ~keeper:person_keeper (L.Person t.worker_user_id)
+         [ slack "U0MEMBER1"; slack "U0ADMIN1"; slack "U0GUEST1"; slack "U0STRANGER"
+         ; L.Slack_account (None, "U0MEMBER1"); L.Bot_app "B0APP"
+         ; L.Masc_person t.worker_user_id; L.Masc_person t.admin_user_id; L.Operator_console ]);
+    (* The grant is the Person Keeper's: the Operator Keeper has no guest. *)
+    check (list string) "a grant of another Keeper" [ "stranger" ]
+      (writers t ~keeper:operator_keeper (L.Person t.worker_user_id) [ slack "U0GUEST1" ]))
+;;
+
+(* The same writers under another principal stand elsewhere, and with no
+   principal everyone has a standing. *)
+let the_principal_decides_who_stands_where () =
+  with_installation (fun t ->
+    let thread = [ slack "U0MEMBER1"; slack "U0ADMIN1"; L.Operator_console ] in
+    check (list string) "for the Admin" [ "linked_person"; "principal"; "linked_person" ]
+      (writers t ~keeper:operator_keeper (L.Person t.admin_user_id) thread);
+    check (list string) "for the console" [ "linked_person"; "linked_person"; "principal" ]
+      (writers t ~keeper:operator_keeper L.Operator thread);
+    check (list string) "for nobody" [ "linked_person"; "linked_person"; "linked_person" ]
+      (writers t ~keeper:operator_keeper L.Nobody thread))
+;;
+
+let names_person facts ~user person =
+  match W.account_fact facts ~team ~user with
+  | L.Linked (named, false) -> Authz_types.User_id.equal named person
+  | L.Linked (_, true) | L.Admitted_guest | L.No_grant | L.Not_read -> false
+;;
+
+(* A disabled person's account, and one whose unlink is held, still name
+   their person, who may not act: a stranger even to that person. *)
+let a_link_that_may_not_act_is_a_stranger () =
+  with_installation (fun t ->
+    disable t t.player_user_id;
+    check (list string) "a disabled person" [ "stranger" ]
+      (writers t ~keeper:operator_keeper (L.Person t.player_user_id) [ slack "U0PLAYER1" ]);
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
+        ~place:in_general
+    in
+    check bool "and the fact names them" true
+      (names_person facts ~user:"U0PLAYER1" t.player_user_id));
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let t =
+      blocked t (fun t ->
+        Result.is_ok
+          (Authz_slack_link.unlink t.zone ~person:t.worker_user_id
+             (get (Authz_types.Slack_link_id.of_string "link-u0member1"))))
+    in
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:person_keeper
+        ~place:in_general
+    in
+    check bool "a held unlink names its person" true
+      (names_person facts ~user:"U0MEMBER1" t.worker_user_id);
+    check (list string) "a held unlink" [ "stranger" ]
+      (writers t ~keeper:person_keeper (L.Person t.worker_user_id) [ slack "U0MEMBER1" ]))
+;;
+
+(* Without a snapshot of accounts no Slack account is known, the principal's
+   own included. *)
+let without_accounts_every_account_is_unknown () =
+  with_installation (fun t ->
+    turn_accounts_off t;
+    check (list string) "accounts off" [ "unknown"; "unknown" ]
+      (writers t ~keeper:operator_keeper (L.Person t.admin_user_id)
+         [ slack "U0ADMIN1"; slack "U0STRANGER" ]));
+  with_installation (fun t ->
+    List.iter
+      (fun (label, environment) ->
+        check (list string) label [ "unknown"; "bot" ]
+          (writers t ~environment ~keeper:operator_keeper (L.Person t.admin_user_id)
+             [ slack "U0ADMIN1"; L.Bot_app "B0APP" ]))
+      [ "a test with operator access", Runtime_account_access.Test_operator_access
+      ; "no access published", Runtime_account_access.No_keeper_access
+      ])
+;;
+
+let a_slack_message_names_its_writer () =
+  let writer ?team_id ?user_id ?bot_id () = W.slack_writer ~team_id ~user_id ~bot_id in
+  check bool "an app" true (writer ~user_id:"U1" ~bot_id:"B1" () = L.Bot_app "B1");
+  check bool "a person" true
+    (writer ~team_id:team ~user_id:"U1" () = L.Slack_account (Some team, "U1"));
+  check bool "no workspace" true (writer ~user_id:"U1" () = L.Slack_account (None, "U1"));
+  check bool "a blank user" true (writer ~user_id:" " () = L.Unknown_writer);
+  check bool "neither" true (writer () = L.Unknown_writer)
+;;
+
 let () =
   run
     "slack_sender_access"
@@ -486,6 +597,13 @@ let () =
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
+        ] )
+    ; ( "writer"
+      , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer
+        ; test_case "the principal decides" `Quick the_principal_decides_who_stands_where
+        ; test_case "a link that may not act" `Quick a_link_that_may_not_act_is_a_stranger
+        ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
+        ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
         ] )
     ]
 ;;

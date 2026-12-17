@@ -38,3 +38,9 @@
  (modules test_keeper_fork_timeline)
  (libraries masc masc.keeper_runtime masc.keeper_fork masc.keeper_scheduling_laws masc.fs_compat
   alcotest eio eio_main unix yojson))
+
+(test
+ (name test_keeper_fork_observation)
+ (modules test_keeper_fork_observation)
+ (libraries masc masc.masc_types masc.keeper_fork masc.keeper_scheduling_laws
+  masc.fs_compat alcotest unix yojson))

@@ -229,6 +229,57 @@ let test_only_an_admin_token_reads () =
     ]
 ;;
 
+let test_forks_are_operator_only () =
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  let path = "/api/v1/keepers/" ^ keeper_name ^ "/forks" in
+  List.iter (fun (headers,suffix,expected) ->
+    let status,raw = get ~router ~headers (path ^ suffix) in
+    check int "operator gate, workspace and cursor" expected status;
+    check bool "no report on refusal" false (contains ~needle:"configured_slots" raw))
+    [ [],"",401
+    ; worker,"",403
+    ; Masc_test_rbac_fixture.pat_headers fx.admin_pat,"",403
+    ; admin,"?expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere",409
+    ; (Sse_wire.instance_header,"retired") :: admin,"",409
+    ; admin,"?view=private",400
+    ; admin,"?before=0",400
+    ; admin,"?before=1&before=2",400 ];
+  let status,raw = get ~router ~headers:admin (path ^ "?view=outstanding&before=9223372036854775807") in
+  check int "administrator reads an empty journal" 200 status;
+  check bool "no shared or retained response" true
+    (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  let body = json_body raw in
+  check bool "no invented work" true
+    (Yojson.Safe.Util.member "rows" body = `List [] &&
+     Yojson.Safe.Util.member "journal" body = `String "absent");
+  let module Store = Keeper_fork_store in
+  let directory = Common.masc_dir_from_base_path ~base_path in
+  let db = Store.open_store ~directory |> require_ok Store.describe in
+  let input : Keeper_fork.input =
+    { keeper=keeper_name; trace="fork-lifetime"; parent="turn"; task=None; basis=None;
+      persona="keeper-private"; route="fixture"; subject="private-question";
+      context="private-context"; source=Thought {turn="turn";call="one";resource=None;channel=None} } in
+  ignore (Store.submit db ~now:1. input |> require_ok Store.describe);
+  let status,raw = get ~router ~headers:admin path in
+  check int "admin can inspect work" 200 status;
+  check bool "reports the actual waiting row" true (contains ~needle:(Keeper_fork.id input) raw);
+  check bool "omits inputs" false (contains ~needle:"private-question" raw);
+  let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+  let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list admin) `GET path in
+  let reauthorize () =
+    let allowed = Server_auth_gate_wrappers.decide_keeper_subpath
+        ~scope:Server_auth_context.Operator_admin ~keeper:keeper_name request in
+    (match Mcp_server.set_workspace_config state (Mcp_server.workspace_config state) with
+     | Ok () -> () | Error _ -> fail "workspace replacement failed");
+    allowed in
+  let status,raw = exchange ~handler:(fun raw ->
+      Server_dashboard_http_keeper_forks.handle_get ~reauthorize state ~keeper:keeper_name
+        request (Http_reqd.of_httpun raw))
+      ("GET " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n") in
+  check int "same-path replacement while reading" 409 status;
+  check bool "no previous rows" false (contains ~needle:(Keeper_fork.id input) raw)
+;;
+
 let test_another_workspace_is_refused () =
   with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw =
@@ -2197,6 +2248,7 @@ let () =
         ; test_case "foreign retraction after checkpoint" `Quick (test_disconnected_retraction ~checkpoint:true)
         ; test_case "a damaged journal without a cold archive" `Quick test_damaged_journal_without_archive
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
+        ; test_case "fork timeline requires the operator session" `Quick test_forks_are_operator_only
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused

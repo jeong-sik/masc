@@ -511,11 +511,8 @@ type snapshot =
   ; next_before : int64 option
   }
 
-let inspect ~directory ~keeper ~before ~limit =
-  if limit <= 0 || limit = max_int then Error (Invalid "invalid page size")
-  else if Option.exists (fun n -> Int64.compare n 0L <= 0) before
-  then Error (Invalid "invalid ticket cursor")
-  else guard (fun () ->
+let inspect_with ~directory ~keeper history =
+  guard (fun () ->
     let path = store_path directory in
     match Unix.lstat path with
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
@@ -524,13 +521,24 @@ let inspect ~directory ~keeper ~before ~limit =
       read t (fun db ->
         let* () = check_schema db in
         let* outstanding = partition t db ~keeper in
-        let* rows = page t db ~keeper ~before ~limit:(limit+1) in
-        let recent,next_before =
-          if List.length rows <= limit then rows,None
-          else
-            let recent = List.take limit rows in
-            recent,Some (List.nth recent (limit-1)).ticket in
+        let* recent,next_before = history t db in
         Ok (Some {outstanding;recent;next_before})))
+;;
+
+let inspect_active ~directory ~keeper =
+  inspect_with ~directory ~keeper (fun _ _ -> Ok ([],None))
+;;
+
+let inspect ~directory ~keeper ~before ~limit =
+  if limit <= 0 || limit = max_int then Error (Invalid "invalid page size")
+  else if Option.exists (fun n -> Int64.compare n 0L <= 0) before
+  then Error (Invalid "invalid ticket cursor")
+  else inspect_with ~directory ~keeper (fun t db ->
+    let* rows = page t db ~keeper ~before ~limit:(limit+1) in
+    if List.length rows <= limit then Ok (rows,None)
+    else
+      let recent = List.take limit rows in
+      Ok (recent,Some (List.nth recent (limit-1)).ticket))
 ;;
 
 let submit t ~now i =

@@ -63,6 +63,7 @@ module Stations = Map.Make (String)
 type t =
   { store : Store.t
   ; hooks : hooks
+  ; changed : keeper:string -> unit
   ; requested : bool Atomic.t
   ; sleep : float -> unit
   ; monotonic_ns : unit -> int64
@@ -98,21 +99,34 @@ let station_changed t ~installation =
 let inventory t installation = version (Atomic.get t.stations) installation
 let generation t installation = Atomic.get t.maintenance,inventory t installation
 
+let notify t ~keeper =
+  match t.changed ~keeper with
+  | () -> ()
+  | exception _ ->
+    (try t.hooks.error ~keeper:(Some keeper) "fork observer failed" with _ -> ())
+;;
+
+let committed t = function
+  | Error _ as result -> result
+  | Ok (row : Store.row) as result -> notify t ~keeper:row.input.keeper; result
+;;
+
 let submit t input =
   let now = t.hooks.now () in
   let result = t.hooks.io.run (fun () -> Store.submit t.store ~now input) in
+  (match result with Ok (Created _) -> notify t ~keeper:input.keeper | Ok (Existing _) | Error _ -> ());
   signal t;
   result
 ;;
 
 let change t row c =
   let now = t.hooks.now () in
-  t.hooks.io.run (fun () -> Store.change t.store ~now row c)
+  t.hooks.io.run (fun () -> Store.change t.store ~now row c) |> committed t
 ;;
 
 let cancel t row =
   let now = t.hooks.now () in
-  let result = t.hooks.io.run (fun () -> Store.request_cancel t.store ~now row) in
+  let result = t.hooks.io.run (fun () -> Store.request_cancel t.store ~now row) |> committed t in
   signal t;
   result
 ;;
@@ -319,7 +333,7 @@ let deliver t (r : Store.row) =
     (match result with
      | Ok proof when String.equal receipt proof ->
        let now = t.hooks.now () in
-       (match t.hooks.io.run (fun () -> Store.accept_receipt t.store ~now r proof) with
+       (match t.hooks.io.run (fun () -> Store.accept_receipt t.store ~now r proof) |> committed t with
         | Ok _ -> true
         | Error error -> write_error t r error)
      | Ok _ | Error _ ->
@@ -339,7 +353,7 @@ let observe t (r : Store.row) =
   | None -> false
   | Some evidence ->
     let now = t.hooks.now () in
-    match t.hooks.io.run (fun () -> Store.confirm_closed t.store ~now r evidence) with
+    match t.hooks.io.run (fun () -> Store.confirm_closed t.store ~now r evidence) |> committed t with
     | Ok _ -> true
     | Error error -> write_error t r error
 ;;
@@ -391,6 +405,7 @@ let fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots ~blocked candidate
     List.iter (fun (r:Store.row) -> Hashtbl.remove live.prepared r.id) mine;
     report t ~keeper (Store.describe error)
   | Ok claimed ->
+    if not (List.is_empty claimed) then notify t ~keeper;
     (* A preflight is single use. A ready question displaced by an
        earlier ticket must be re-read when there is room. *)
     if List.length claimed >= room then lose_capacity live window mine;
@@ -609,8 +624,8 @@ let discover t ~sw live =
     retain (fun k _ -> Hashtbl.mem traces k) live.windows
 ;;
 
-let start ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw store hooks =
-  let t = { store; hooks; sleep; monotonic_ns; requested = Atomic.make false; maintenance = Atomic.make 0;
+let start ?(changed=fun ~keeper:_ -> ()) ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw store hooks =
+  let t = { store; hooks; changed; sleep; monotonic_ns; requested = Atomic.make false; maintenance = Atomic.make 0;
             stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in
   Eio.Switch.check sw;

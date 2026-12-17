@@ -11,7 +11,7 @@ type panel =
   }
 
 val start :
-  sw:Eio.Switch.t -> base_path:string -> panel:panel ->
+  sw:Eio.Switch.t -> base_path:string -> instance:(unit -> string option) -> panel:panel ->
   (Keeper_fork_runner.t, string) result
 (** Call on the server's root switch under its exclusive BasePath lease,
     before allowing admissions. The engine periodically pulses this

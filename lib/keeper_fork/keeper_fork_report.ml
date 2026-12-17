@@ -39,7 +39,7 @@ let station_state invitation receipt =
   | None -> `Null
 ;;
 
-let row (r : S.row) =
+let row_fields (r : S.row) =
   let outcome = L.settled r.phase in
   let kind,installation,ask,station =
     match r.input.source with
@@ -63,7 +63,7 @@ let row (r : S.row) =
     | None -> None,None,0
     | Some c -> Some c.first,Some c.last,c.count in
   let settled = Option.map snd r.settled in
-  `Assoc [
+  [
     "ticket",serial r.ticket; "fork_id",text r.id;
     "kind",text kind; "task_id",option text r.input.task;
     "installation",installation; "ask_id",ask;
@@ -80,21 +80,99 @@ let row (r : S.row) =
   ]
 ;;
 
-let inspect ~directory ~keeper ~enrollment ~before ~limit =
+let overview keeper enrollment snapshot =
   let configured,slots = match enrollment with
     | Unconfigured -> "absent",`Int 0
     | Configured n -> (if n = 0 then "paused" else "enabled"),`Int n
     | Unbound n -> "unbound",`Int n
     | Unreadable -> "unreadable",`Null in
+  let journal, pending, recent, next = match snapshot with
+    | None -> "absent", [], [], None
+    | Some page -> "present", page.S.outstanding, page.recent, page.next_before in
+  let fields = [
+    "keeper",text keeper; "enrollment",text configured; "configured_slots",slots;
+    "journal",text journal; "outstanding",outstanding pending ] in
+  fields, pending, recent, next
+;;
+
+let inspect ~directory ~keeper ~enrollment ~before ~limit =
   S.inspect ~directory ~keeper ~before ~limit
   |> Result.map (fun snapshot ->
-    let journal,pending,recent,next = match snapshot with
-      | None -> "absent",[],[],None
-      | Some page -> "present",page.S.outstanding,page.recent,page.next_before in
-    `Assoc [
-      "schema",text "masc.keeper-forks.v1"; "keeper",text keeper;
-      "enrollment",text configured; "configured_slots",slots;
-      "journal",text journal; "outstanding",outstanding pending;
-      "rows",`List (List.map row recent); "next_before",option serial next
-    ])
+    let fields, _, recent, next = overview keeper enrollment snapshot in
+    `Assoc (("schema",text "masc.keeper-forks.v1") :: fields @ [
+      "rows",`List (List.map (fun r -> `Assoc (row_fields r)) recent);
+      "next_before",option serial next ]))
+;;
+
+type view = Recent | Outstanding
+
+type opening = { fork:string; receipt:string; trace:string; turn:int; at:float }
+type evidence =
+  | Unavailable
+  | Sample of { from_start:bool; partial:bool; openings:opening list }
+
+let pending_page pending before limit =
+  (* The store returns the complete active set in ascending ticket order.
+     Filter in the same snapshot so rows omitted by the recent page remain
+     reachable, even if they settled long ago but still hold a destination. *)
+  let rows = List.fold_left (fun acc (r:S.row) ->
+    if Option.for_all (fun ticket -> r.ticket < ticket) before then r :: acc else acc) [] pending in
+  match List.drop limit rows with
+  | [] -> rows, None
+  | _ :: _ ->
+    let page = List.take limit rows in
+    page, Some (List.nth page (limit - 1)).S.ticket
+;;
+
+let turn_index rows read =
+  let index = Hashtbl.create (List.length rows) in
+  let scope =
+    if not (List.exists (fun (r:S.row) -> Option.is_some r.settled) rows)
+    then "not_needed"
+    else match read () with
+    | Unavailable -> "unavailable"
+    | Sample {from_start; partial; openings} ->
+      List.iter (fun o ->
+        let key = o.fork,o.trace,o.receipt in
+        let turns = Option.value ~default:[] (Hashtbl.find_opt index key) in
+        Hashtbl.replace index key ((o.turn,o.at) :: turns)) openings;
+      if partial then "partial" else if from_start then "complete" else "tail"
+  in
+  let matches (r:S.row) =
+    match S.receipt r with
+    | None -> []
+    | Some proof ->
+      Hashtbl.find_opt index (r.id,r.input.trace,proof) |> Option.value ~default:[]
+      |> List.sort_uniq (fun (a,_) (b,_) -> Int.compare b a) in
+  scope, matches
+;;
+
+let dashboard ~directory ~keeper ~enrollment ~before ~limit ~view ~trace ~evidence ~now =
+  (match view with
+   | Recent -> S.inspect ~directory ~keeper ~before ~limit
+   | Outstanding when limit <= 0 || Option.exists (fun n -> n <= 0L) before ->
+     Error (S.Invalid "invalid fork page")
+   | Outstanding -> S.inspect_active ~directory ~keeper)
+  |> Result.map (fun snapshot ->
+    let fields, pending, recent, next = overview keeper enrollment snapshot in
+    let view_name, (rows, next) = match view with
+      | Recent -> "recent", (recent, next)
+      | Outstanding -> "outstanding", pending_page pending before limit in
+    let coverage, matches = turn_index rows evidence in
+    let describe (r:S.row) =
+      let turns = matches r in
+      let latest = match turns with
+        | [] -> `Null
+        | (turn,at) :: _ -> `Assoc ["turn",text (string_of_int turn); "at",`Float at] in
+      let current = option (fun t -> `Bool (String.equal r.input.trace t)) trace in
+      `Assoc (("current_trace",current) :: ("latest_opening",latest) ::
+        ("observed_turns",`Int (List.length turns)) :: row_fields r) in
+    let first_waiting = List.find_opt (fun (r:S.row) ->
+      match r.phase with
+      | Awaiting_snapshot | Waiting -> true
+      | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> false) pending in
+    `Assoc (("schema",text "masc.keeper-forks.dashboard.v1") :: fields @ [
+      "view",text view_name; "sampled_at",`Float (now ()); "turn_log",text coverage;
+      "first_waiting_at",timestamp (Option.map (fun (r:S.row) -> r.created) first_waiting);
+      "rows",`List (List.map describe rows); "next_before",option serial next ]))
 ;;

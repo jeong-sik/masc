@@ -135,6 +135,23 @@ let recovered directory =
   check "elapsed includes time since recovery" (J.member "last_claim_to_settlement_s" row = `Float 11.)
 ;;
 
+let broken_history directory =
+  let db = ok (S.open_store ~directory) in
+  let archived = submit db (admission "done") in
+  let settled = change db 3. archived Cancel in
+  ignore (change db 4. settled (Acknowledge (Option.get (S.receipt settled))));
+  let active = submit db (admission "active") in
+  let handle = Sqlite3.db_open (Filename.concat directory "keeper-forks.sqlite3") in
+  Sqlite3.Rc.check (Sqlite3.exec handle "UPDATE forks SET input='broken' WHERE pending=0");
+  check "one damaged ticket" (Sqlite3.changes handle = 1 && Sqlite3.db_close handle);
+  check "history refuses a corrupt row"
+    (Result.is_error (S.inspect ~directory ~keeper ~before:None ~limit:10));
+  match ok (S.inspect_active ~directory ~keeper) with
+  | Some {outstanding=[row];recent=[];next_before=None} ->
+    check "the pending set is independently readable" (row.id = active.id)
+  | _ -> Alcotest.fail "lost live ticket"
+;;
+
 let missing_table directory =
   ignore (ok (S.open_store ~directory));
   let handle = Sqlite3.db_open (Filename.concat directory "keeper-forks.sqlite3") in
@@ -168,6 +185,7 @@ let () =
        ; Alcotest.test_case "isolated cursor and completion order" `Quick (with_directory page)
        ; Alcotest.test_case "held across intake and clock reversal" `Quick (with_directory uncertainty)
        ; Alcotest.test_case "recovery and cancellation" `Quick (with_directory recovered)
+       ; Alcotest.test_case "active set survives damaged history" `Quick (with_directory broken_history)
        ; Alcotest.test_case "missing event table" `Quick (with_directory missing_table)
        ; Alcotest.test_case "exact disposition" `Quick receipts
        ]]

@@ -196,6 +196,28 @@ let hooks ~slots ~prepare ~deliver : Runner.hooks =
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
 ;;
 
+let observer_is_not_an_owner db _ _ =
+  let row = input "observer" in
+  let history = ref [] and deliveries = ref 0 in
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let done_, finish = Promise.create () in
+  let changed ~keeper:name =
+    let current = find db (F.id row) in
+    history := (name, F.phase_name current.phase) :: !history;
+    if current.joined <> None then Promise.resolve finish ();
+    failwith "observer unavailable" in
+  let prepare _ = Runner.Proposal (draft "ready") in
+  let deliver _ ~receipt = incr deliveries; Ok receipt in
+  let runner = Runner.start ~changed ~sw db
+      { (hooks ~slots:1 ~prepare ~deliver) with error=(fun ~keeper:_ _ -> ()) } in
+  ignore (ok (Runner.submit runner row));
+  Promise.await done_;
+  check "observer sees only committed changes for the exact Keeper"
+    (List.rev !history = List.map (fun phase -> keeper,phase) ["waiting";"running";"ready";"joined"]);
+  check "observer failure cannot replay a delivery" (!deliveries = 1)
+;;
+
 let retired_waiter db _ _ =
   let older = create db { (input "old") with trace="retired" } in
   let live = create db (input "current") in
@@ -902,7 +924,8 @@ let () =
     "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
                   Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];
-    "isolation", [case "damaged live partition and healthy owner" damaged_partition;
+    "isolation", [case "observer failure cannot own a write" observer_is_not_an_owner;
+                  case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
                   case "priority survives a failed scan" (transient_partition ~defer:false);
                   case "lost journal returns before write" (journal_disappears ~missing:1);

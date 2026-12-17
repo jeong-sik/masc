@@ -39,3 +39,10 @@ Print Assumptions after_the_definitions_steps_none_has_shrunk.
 Print Assumptions Composition.a_pass_ends_the_chain.
 Print Assumptions Composition.the_rows_need_no_pass.
 Print Assumptions Composition.counted_rejections_within_the_first.
+Print Assumptions Composition.FixLoop.fix_loop_bound.
+Print Assumptions Composition.FixLoop.group_hears_each_failure.
+Print Assumptions Composition.FixLoop.then_stopped.
+Print Assumptions Composition.FixLoop.three_rounds.
+Print Assumptions Composition.FixLoop.unread_never_stops.
+Print Assumptions Composition.FixLoop.walk_bound.
+Print Assumptions Composition.FixLoop.repeated_send_takes_one_walk.

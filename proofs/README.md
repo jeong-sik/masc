@@ -97,7 +97,7 @@ the product.
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result | 75 |
-| `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 35 |
+| `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 42 |
 
 ### Keeper fork
 
@@ -1117,7 +1117,59 @@ it. [`counted_rejections_within_the_first`](failure_progress/Composition.v)
 bounds the counted rejections over the Task's whole life by the flaws that the
 first of them names. A release and a new claim keep the chain.
 
-The model cannot see whether its caller does the following:
+The end of a group check also rings a jack. A patch can wire `check_failed`
+to a Keeper that mends the work, and the check then runs again. A check runs
+because a Keeper asked for it, so the
+[loop reader](#which-group-can-wake-a-keeper) follows no cable out of a check
+jack. By design, such a round is no ground to refuse a save or to hold a
+delivery back. That is the loop rule in
+[RFC D3](../docs/rfc/RFC-a-production-template-brings-qualified-desks-and-typed-checks.md),
+and no theorem here covers it. The chain's rule bounds how often the cable
+starts:
+
+- [FixLoop.fix_loop_bound](failure_progress/Composition.v) joins
+  `progress_of` with `heard_decide` and the loop reader. While the record
+  reads, a cable at `check_failed` starts at most as many times as the
+  definition has steps before the check passes. A pass starts the count over.
+- `FixLoop.group_hears_each_failure` shows that the bound does not come from
+  lost signals. When every run belongs to one group, a cable at that group's
+  jack starts on every failure that counts and on every unread one.
+- `FixLoop.then_stopped` shows what comes after the bound. Until a pass, a
+  later failure whose record reads rings `check_stopped`, and the group and
+  the Keeper that started the run hear it.
+- `FixLoop.three_rounds` reaches the bound with three steps. The last failure
+  then comes back four times and rings `check_stopped` each time, so the
+  bound is not for that jack.
+- `FixLoop.unread_never_stops` is outside the bound too. While the record
+  does not read, a check with one step starts the cable every round.
+- `FixLoop.walk_bound` is for a patch that wires `check_failed` to a walk,
+  which calls models. [The walk's host](../lib/patchbay_walk_host.ml) keeps
+  one receipt for each patch, walk and event. When the same event comes again,
+  it does not start that walk again. When only `check_failed` cables lead to a
+  walk, the host starts it at most as often as one cable may start, no matter
+  how many such cables there are. A cable at `check_stopped` or `out.all` into
+  the same walk also starts it on other ends. Each walk has its own count. The
+  bound holds whatever receipts the store already has. A walk that a restart
+  runs again is counted once.
+- `FixLoop.repeated_send_takes_one_walk` shows that this bound comes from the
+  receipt. An event that is sent many times asks for the walk each time and
+  gets it once.
+
+Each bound is for one chain. `fix_loop_bound` is for one cable at
+`check_failed`, and `walk_bound` for one walk of one patch. Another Task,
+definition or set of file paths is another chain. A cable at `out.all` starts
+on every end that sends an event. In the same way, a Task's rejection rings
+`verdict_rejected` whether or not its flaws have shrunk. No bound here is for
+these two jacks. Only the starts of a cable and the walks that a receipt lets
+start are counted. Filters, gates and the delivery come after a cable's start.
+The count is of ends:
+[the service](../lib/keeper/keeper_check_run_service.ml) repeats a failed send
+under the same event id. masc also
+[wakes the Keeper](../lib/keeper/keeper_check_run_wake.ml) that started a run
+at every end, with or without a cable. Nothing here bounds that: after
+`check_stopped` a Keeper can start the check again.
+
+`progress_of` cannot see whether its caller does the following:
 
 - The record already holds every earlier ending of the chain, and no other
   ending is written between reading it and writing this failure's row. Two

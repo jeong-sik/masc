@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f98802e129111ddd30dd8e525749edab>>
+ * @generated SignedSource<<8e83ee6739645d730d8a294d9b743af4>>
  * @lightSyntaxTransform
  */
 
@@ -26,7 +26,6 @@ export type KeeperAsksOpenQuery$data = {
           readonly label: string;
         }>;
         readonly freeText: {
-          readonly allowed: boolean;
           readonly hint: string | null | undefined;
         };
         readonly header: string;
@@ -193,13 +192,6 @@ v2 = [
                         "alias": null,
                         "args": null,
                         "kind": "ScalarField",
-                        "name": "allowed",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
                         "name": "hint",
                         "storageKey": null
                       }
@@ -347,16 +339,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "66a4483507c849a176c496641e0f4e65",
+    "cacheID": "e56a68bab986d9b61f20102421a550bf",
     "id": null,
     "metadata": {},
     "name": "KeeperAsksOpenQuery",
     "operationKind": "query",
-    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "dba7a2d623b8ba52bf81af0dfe73c5a5";
+(node as any).hash = "18fba53d024247a57a58d647c81c64b7";
 
 export default node;

@@ -241,6 +241,7 @@ let () =
     ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases
     ; "link code", Slack_link_code_gateway_cases.cases
+    ; "writer's workspace", Slack_sender_team_lookup_cases.cases
     ; "guest reply token", Slack_guest_gateway_cases.reply_token_cases
     ; ( "ambient"
       , [ test_case "kept only when admitted" `Quick ambient_writers_are_kept_only_when_admitted ] )

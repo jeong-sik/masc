@@ -169,6 +169,17 @@ val send_ephemeral :
     [received] row names. *)
 
 module For_testing : sig
+  val with_sender_team :
+    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+    ?user_directory:Slack_user_directory.t ->
+    Slack_gateway_state.slack_event ->
+    (Slack_gateway_state.slack_event, Slack_gateway_state.ingress_refusal) result
+  (** A person's message or mention that names no writer's workspace gets
+      the one [users.info] names (#60466). Every socket event passes it
+      before its path. A failed or late answer is a retryable refusal; a
+      bot, an answer without the workspace and an absent directory leave
+      the event as it came. *)
+
   val submit_event :
     app:gateway_app ->
     ?deliver:(unit -> unit) ->

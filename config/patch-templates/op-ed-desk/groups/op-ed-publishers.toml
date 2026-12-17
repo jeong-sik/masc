@@ -1,0 +1,10 @@
+[group]
+name = "기고문 · 게재"
+description = "사람이 확인한 기고문을 Substack 에 낸다"
+instructions = """
+Goal 하나가 완료되면 깨어난다. 이 신호는 워크스페이스의 모든 Goal 완료에 온다. Goal id 가 op-ed- 로 시작하지 않으면 이 편집국의 Goal 이 아니니 아무것도 하지 않고 턴을 끝낸다.
+편집국의 Goal 이면 그 Goal 에 이은 승인된 초고 Task 의 초고를 Substack 에 낸다. 낸 주소를 제안 글에 댓글로 적는다. 초고는 고치지 않는다.
+"""
+
+[requires]
+identity = ["substack"]

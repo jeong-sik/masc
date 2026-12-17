@@ -696,11 +696,18 @@ describe('patchbay-model', () => {
       operatorAuthority: false,
       toml: '',
       utilities: [],
-      walks: [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], instructions: 'Answer "briefly"' }],
+      walks: [
+        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'none', instructions: 'Answer "briefly"' },
+        { id: 'recalls', keeper: 'imp', tools: [], memory: 'digest', instructions: '' },
+      ],
       cables: [],
     }
     expect(renderPatchToml(patch)).toContain(
-      '\n[[walks]]\nid = "imp-guest"\nkeeper = "imp"\ntools = ["masc_web_search"]\ninstructions = "Answer \\"briefly\\""\n',
+      '\n[[walks]]\nid = "imp-guest"\nkeeper = "imp"\ntools = ["masc_web_search"]\nmemory = "none"\ninstructions = "Answer \\"briefly\\""\n',
+    )
+    // A save from the editor keeps a walk's memory: without the line the server reads `none`.
+    expect(renderPatchToml(patch)).toContain(
+      '\n[[walks]]\nid = "recalls"\nkeeper = "imp"\ntools = []\nmemory = "digest"\ninstructions = ""\n',
     )
     expect(renderPatchToml({ ...patch, walks: [] })).not.toContain('[[walks]]')
   })
@@ -7315,7 +7322,15 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
                   ],
-                  walks: [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], instructions: 'Answer briefly' }],
+                  walks: [
+                    {
+                      id: 'imp-guest',
+                      keeper: 'imp',
+                      tools: ['masc_web_search'],
+                      memory: 'digest',
+                      instructions: 'Answer briefly',
+                    },
+                  ],
                   cables: [
                     {
                       id: 'shared-c',
@@ -7459,7 +7474,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     ])
     // The editor does not edit walks either; it reads them to write them back.
     expect(res.value.patches.map((p) => p.walks)).toEqual([
-      [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], instructions: 'Answer briefly' }],
+      [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'digest', instructions: 'Answer briefly' }],
       [],
     ])
     expect(res.value.patches[0]?.layout).toEqual({

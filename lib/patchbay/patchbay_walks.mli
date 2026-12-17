@@ -29,6 +29,10 @@ val walk_tool_of_name : string -> Patch_walk_laws.walk_tool option
 (** [Patch_walk_names.walk_tool_of_name]: the tool {!walk_tool_name} gives
     this name; [None] for every other name. *)
 
+val memory_name : Patch_walk_laws.memory_mode -> string
+(** The value the [memory] key takes for this mode: ["none"] or
+    ["digest"]. *)
+
 (** Why one [[[walks]]] table was refused. *)
 type parse_error =
   | Unknown_key of string

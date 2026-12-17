@@ -4114,6 +4114,14 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (w : Patchbay_walks.walk) ->
               List.map Patchbay_walks.walk_tool_name w.tools)
+        ; Schema.field "memory"
+            ~doc:
+              "The value of the walk's memory key: none or digest. A client \
+               that writes the patch back writes it as read."
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) ->
+              Patchbay_walks.memory_name w.memory)
         ; Schema.field "instructions"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

@@ -300,6 +300,8 @@ export interface PatchbayWalk {
   readonly keeper: string
   /** Tool names, in the order declared. */
   readonly tools: readonly string[]
+  /** The value of the walk's `memory` key as the server read it: `none` or `digest`. */
+  readonly memory: string
   readonly instructions: string
 }
 
@@ -1500,6 +1502,7 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`id = ${quoteTomlString(walk.id)}`)
     lines.push(`keeper = ${quoteTomlString(walk.keeper)}`)
     lines.push(`tools = ${renderTomlStringArray(walk.tools)}`)
+    lines.push(`memory = ${quoteTomlString(walk.memory)}`)
     lines.push(`instructions = ${quoteTomlString(walk.instructions)}`)
   }
 

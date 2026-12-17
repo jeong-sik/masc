@@ -20,7 +20,7 @@ for template_id, path in sorted(files):
         utilities.append(dict(id=utility['id'], kind=utility['kind'].upper(),
             gate=utility.get('gate'), branches=utility.get('branches', [])))
     walks = [dict(id=w['id'], keeper=w['keeper'], tools=w.get('tools', []),
-        instructions=w.get('instructions', '')) for w in data.get('walks', [])]
+        memory=w.get('memory', 'none'), instructions=w.get('instructions', '')) for w in data.get('walks', [])]
     cables = [dict(id=c['id'], fromJack=c['from'], toJack=c['to'],
         wake=c.get('wake','now').upper(), whenFilter=c.get('when','any'),
         excludeActor=c.get('exclude_actor',False), gate=c.get('gate'))

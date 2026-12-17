@@ -50,6 +50,31 @@ let a_linked_allowed_writer_reaches_a_turn () =
   named rig "U0ADMIN1"
 ;;
 
+(* Channel admission keeps a Slack turn under the name its workspace, channel
+   and timestamp give it. The request carries that same name, so the receipt
+   the gateway holds finds the turn when it takes its 👀 back. *)
+let a_turn_is_asked_for_under_the_name_admission_keeps () =
+  Rig.with_rig @@ fun rig ->
+  check string "admitted" "durable"
+    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0ADMIN1" ~ts:"1710000000.000007" ())));
+  rig.drain ();
+  match !(rig.asked) with
+  | [ { Rig.operation_id; delivery; _ } ] ->
+    (match delivery.Gate_keeper_backend.continuation_channel, delivery.external_message_id with
+     | Keeper_continuation_channel.Slack { team_id = Some team; channel_id; _ }, Some message ->
+       check string "the turn's own name"
+         (Keeper_fork_dialogue.slack_operation ~team ~channel:channel_id ~message)
+         operation_id
+     | Keeper_continuation_channel.Slack { team_id = None; _ }, (Some _ | None)
+     | Keeper_continuation_channel.Slack { team_id = Some _; _ }, None ->
+       fail "the Slack turn names no workspace or no message"
+     | ( Keeper_continuation_channel.Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _
+       | Keeper _ | Unrouted _ ),
+       (Some _ | None) ->
+       fail "not a Slack turn")
+  | [] | _ :: _ :: _ -> fail "expected one turn"
+;;
+
 let a_linked_writer_who_may_not_talk_is_told_so () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_allowed"
@@ -232,6 +257,8 @@ let () =
     ; ( "turn"
       , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_link_and_no_turn_runs
         ; test_case "a linked allowed writer" `Quick a_linked_allowed_writer_reaches_a_turn
+        ; test_case "named as admission keeps it" `Quick
+            a_turn_is_asked_for_under_the_name_admission_keeps
         ; test_case "a linked writer not allowed" `Quick a_linked_writer_who_may_not_talk_is_told_so
         ; test_case "the writer's own workspace" `Quick
             a_mention_is_judged_by_the_writers_own_workspace

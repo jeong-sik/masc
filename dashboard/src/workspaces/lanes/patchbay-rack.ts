@@ -6376,7 +6376,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       data-testid=${props.canWrite && missingGroupIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
                     >
                       ${practice === 'course-1'
-                        ? '「신호 다시 보기」로 경로를 확인하거나 「IT 개발·배포」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
+                        ? '「신호 다시 보기」로 경로를 확인하거나 「서버 템플릿」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
                         : props.canWrite
                         ? missingGroupIds.length > 0
                           ? walkthroughKeepBlockedCopy(missingGroupIds, props.isAdmin)

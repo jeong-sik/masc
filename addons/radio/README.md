@@ -2125,8 +2125,8 @@ writes to the programme queue.
    and an updated running worker. An empty studio table adds no outputs. An installed output
    may have no cable.
 3. As admin, open **Patchbay → Presets → 12 비공개 청음실 → Apply** and pick your station under **설치**.
-   The list names every running installation, and the sheet every output the picked one rings, so
-   connect only the studio outputs. The preset suggests groups for `floor`, `discuss` and `check`.
+   The list names every running installation that rings an output, and the sheet every output the
+   picked one rings, so connect only the studio outputs. The preset suggests groups for `floor`, `discuss` and `check`.
    Map your own installed outputs to any of those groups or leave them disconnected. Only selected
    groups are used. Existing groups keep their configuration and members. Assigning a Keeper moves
    it out of its previous group.

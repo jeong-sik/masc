@@ -125,6 +125,8 @@ let seal ~salt:(Salt salt) ~sender keys (Plaintext text) =
     (Dh.key_exchange sender.secret keys.p256dh)
 ;;
 
+let exchange_error_to_string error = Format.asprintf "%a" Mirage_crypto_ec.pp_error error
+
 let encrypt keys plaintext =
   Crypto_rng.ensure_default ();
   let secret, public = Dh.gen_key () in

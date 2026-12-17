@@ -194,6 +194,7 @@
   dated_jsonl
   dated_jsonl_kept_days
   masc_http_client
+  masc.web_push
   masc_log
   masc_types
   masc_core

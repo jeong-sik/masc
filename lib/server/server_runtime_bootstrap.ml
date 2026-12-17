@@ -1764,8 +1764,15 @@ let activate_owner_state
   boot_stage "gate_persistence.begin";
   install_keeper_gate_persistence state;
   boot_stage "gate_persistence.end";
-  Server_operator_waiting.install ~sw ~config:(Mcp_server.workspace_config state)
-    ~tell_operator:Server_operator_waiting.tell_operator;
+  (let config = Mcp_server.workspace_config state in
+   let web_push =
+     Server_web_push.teller
+       ~dir:(Filename.concat (Workspace.masc_dir config) Web_push_file.dir_name)
+       ~post:(Server_web_push.http_post ~net ~clock) ~admin_of:Server_web_push.zone_admin_of
+       ~now:Time_compat.now
+   in
+   Server_operator_waiting.install ~sw ~config
+     ~tellers:[ Server_operator_waiting.tell_operator; web_push ]);
   boot_stage "mcp_sessions.begin";
   Server_mcp_transport_http_session.load_sessions_from_file
     ~base_path:(Mcp_server.workspace_config state).base_path ();

@@ -48,16 +48,36 @@ type change =
   | Began of item  (** a read holds a wait the read before did not *)
   | Ended of item  (** the read before held a wait this read does not *)
 
+val source_of_item : item -> source
+
+val dashboard_source : source -> string
+(** The dashboard's name for the list: [asks], [approvals], [gate] or
+    [planning]. *)
+
+(** What a notice of one wait says, wherever it is shown. *)
+type notice =
+  { path : string  (** the item's address in the dashboard, after [#] *)
+  ; title : string
+  ; body : string
+  ; topic : string
+        (** The MD5 of [path], 32 lowercase hex characters: one notice slot per
+            wait, so a later notice of it replaces an earlier one. *)
+  }
+
+val notice : item -> notice
+
 val tell_operator : change -> unit
 (** [Began] posts a notice through {!Notify.notify_operator} whose click opens
     the item in the dashboard's Inbox. [Ended] takes that notice off the
     desktop: it was answered, decided, withdrawn or timed out. *)
 
 val install :
-  sw:Eio.Switch.t -> config:Workspace.config -> tell_operator:(change -> unit) -> unit
+  sw:Eio.Switch.t -> config:Workspace.config -> tellers:(change -> unit) list -> unit
 (** Reads every list once, then reads a list again each time the server
-    announces a change to it, and passes each {!change} to [tell_operator] in
-    order from a fiber of its own on [sw].
+    announces a change to it, and passes each {!change} to every teller in
+    order. Each teller takes its changes from a queue and a fiber of its own
+    on [sw]: a teller that is slow or raises holds back neither the reads nor
+    another teller.
 
     The first read tells nothing: what waits when a server starts was told when
     it began to wait. A held tool call does not outlive its server, so the notice

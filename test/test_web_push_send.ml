@@ -1,0 +1,287 @@
+(* Web Push stage 2b of
+   docs/rfc/RFC-a-wait-reaches-the-operator-with-the-dashboard-closed.md: what
+   the teller sends when a wait begins, to whom, and what each answer of the
+   push service does to the subscription. The push service is a function that
+   records the request; the subscription is RFC 8291 Appendix A's browser, so
+   a test can decrypt what was sent. *)
+
+module Waiting = Server_operator_waiting
+module Store = Web_push_subscription_store
+module Dh = Mirage_crypto_ec.P256.Dh
+
+let ok_or_fail to_string = function
+  | Ok value -> value
+  | Error error -> Alcotest.fail (to_string error)
+;;
+
+let octets text = ok_or_fail Fun.id (Web_push_base64url.decode text)
+
+(* RFC 8291 Appendix A: the browser's key pair and auth secret. *)
+let ua_public = octets "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+let ua_private = octets "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94"
+let auth_secret = octets "BTBZMqHH6r4Tts7J_aSIgg"
+
+let keys () =
+  ok_or_fail Web_push_encryption.subscription_key_error_to_string
+    (Web_push_encryption.subscription_keys ~p256dh:ua_public ~auth:auth_secret)
+;;
+
+let hmac ~key message = Digestif.SHA256.(to_raw_string (hmac_string ~key message))
+
+(* The browser's side of RFC 8291 section 3.4, written out again here so the
+   check does not lean on the code it checks. *)
+let decrypt body =
+  let salt = String.sub body 0 16 in
+  let key_id_length = Char.code body.[20] in
+  let as_public = String.sub body 21 key_id_length in
+  let record_at = 21 + key_id_length in
+  let record = String.sub body record_at (String.length body - record_at) in
+  let secret, (_ : string) = ok_or_fail (Format.asprintf "%a" Mirage_crypto_ec.pp_error) (Dh.secret_of_octets ua_private) in
+  let ecdh = ok_or_fail (Format.asprintf "%a" Mirage_crypto_ec.pp_error) (Dh.key_exchange secret as_public) in
+  let prk_key = hmac ~key:auth_secret ecdh in
+  let ikm = hmac ~key:prk_key ("WebPush: info\000" ^ ua_public ^ as_public ^ "\001") in
+  let prk = hmac ~key:salt ikm in
+  let cek = String.sub (hmac ~key:prk "Content-Encoding: aes128gcm\000\001") 0 16 in
+  let nonce = String.sub (hmac ~key:prk "Content-Encoding: nonce\000\001") 0 12 in
+  match
+    Mirage_crypto.AES.GCM.authenticate_decrypt ~key:(Mirage_crypto.AES.GCM.of_secret cek) ~nonce record
+  with
+  | None -> Alcotest.fail "the body does not decrypt with the subscription's keys"
+  | Some padded ->
+    let length = String.length padded in
+    Alcotest.(check char) "last record delimiter" '\002' padded.[length - 1];
+    String.sub padded 0 (length - 1)
+;;
+
+let rec remove_tree path =
+  if Sys.is_directory path
+  then (
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Sys.rmdir path)
+  else Sys.remove path
+;;
+
+(* Each case runs in a fresh folder under its own event loop: the teller sends
+   from fibers. *)
+let in_dir run =
+  let dir = Filename.temp_dir "masc-web-push-send" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      try remove_tree dir with
+      | Sys_error detail -> prerr_endline ("test_web_push_send: temp dir left behind: " ^ detail))
+    (fun () -> Eio_main.run @@ fun env -> run ~env dir)
+;;
+
+let fcm_endpoint = "https://fcm.googleapis.com/fcm/send/abc"
+let admin_account = "admin-1"
+
+let current_key_id dir =
+  Web_push_vapid.key_id (ok_or_fail Web_push_key_store.error_to_string (Web_push_key_store.load_or_create ~dir))
+;;
+
+let save ~dir ?(endpoint = fcm_endpoint) ?(account = admin_account) ?key_id () =
+  let key_id = match key_id with Some key_id -> key_id | None -> current_key_id dir in
+  ok_or_fail Store.error_to_string
+    (Store.save ~dir
+       (ok_or_fail Web_push_vapid.audience_error_to_string (Web_push_subscription.endpoint_of_string endpoint))
+       (keys ()) ~account ~key_id ~saved_at:0.)
+;;
+
+let listed_ids dir =
+  List.map
+    (fun (subscription : Web_push_subscription.t) -> subscription.id)
+    (ok_or_fail Store.error_to_string (Store.list ~dir))
+;;
+
+type request =
+  { endpoint : string
+  ; headers : (string * string) list
+  ; body : string
+  }
+
+let recording ?(answer = fun (_ : string) -> Server_web_push.Status 201) () =
+  let requests = ref [] in
+  let post ~endpoint ~headers ~body =
+    let endpoint = Web_push_subscription.endpoint_to_string endpoint in
+    requests := { endpoint; headers; body } :: !requests;
+    answer endpoint
+  in
+  requests, post
+;;
+
+let admins_only account = if String.equal account admin_account then Server_web_push.Admin else Server_web_push.Not_admin
+let fixed_now = 1_766_000_000.
+let question = Waiting.Question { ask_id = "ask-1"; keeper_name = "keeper-a"; prompts = [ "Which way?" ] }
+
+let teller ?(admin_of = admins_only) ?(now = fun () -> fixed_now) ~dir post =
+  Server_web_push.teller ~dir ~post ~admin_of ~now
+;;
+
+let header name (request : request) =
+  match List.assoc_opt name request.headers with
+  | Some value -> value
+  | None -> Alcotest.failf "no %s header" name
+;;
+
+let test_a_began_wait_is_one_readable_request () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let (_ : Web_push_subscription.t) = save ~dir () in
+  let requests, post = recording () in
+  teller ~dir post (Waiting.Began question);
+  match !requests with
+  | [ request ] ->
+    Alcotest.(check string) "endpoint" fcm_endpoint request.endpoint;
+    Alcotest.(check string) "TTL" "86400" (header "TTL" request);
+    Alcotest.(check string) "Urgency" "high" (header "Urgency" request);
+    Alcotest.(check string) "Topic" (Waiting.notice question).topic (header "Topic" request);
+    Alcotest.(check int) "Topic fits Apple's 32" 32 (String.length (header "Topic" request));
+    Alcotest.(check string) "Content-Encoding" "aes128gcm" (header "Content-Encoding" request);
+    let key = ok_or_fail Web_push_key_store.error_to_string (Web_push_key_store.load_or_create ~dir) in
+    let authorization = header "Authorization" request in
+    Alcotest.(check bool) "vapid scheme with the server key" true
+      (String.starts_with ~prefix:"vapid t=" authorization
+       && String.ends_with ~suffix:(", k=" ^ Web_push_vapid.application_server_key key) authorization);
+    let json = Yojson.Safe.from_string (decrypt request.body) in
+    let field name = Yojson.Safe.Util.(to_string (member name json)) in
+    Alcotest.(check string) "source" "asks" (field "source");
+    Alcotest.(check string) "path" "/work/inbox/ask-1" (field "path");
+    Alcotest.(check string) "title" "Question from keeper-a" (field "title");
+    Alcotest.(check string) "body" "Which way?" (field "body")
+  | sent -> Alcotest.failf "%d requests, not 1" (List.length sent)
+;;
+
+let test_an_ended_wait_sends_nothing () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let (_ : Web_push_subscription.t) = save ~dir () in
+  let requests, post = recording () in
+  teller ~dir post (Waiting.Ended question);
+  Alcotest.(check int) "requests" 0 (List.length !requests)
+;;
+
+let test_each_answer_keeps_or_removes () =
+  List.iter
+    (fun (answer, kept) ->
+      in_dir
+      @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+      let saved = save ~dir () in
+      let (_ : request list ref), post = recording ~answer:(fun (_ : string) -> answer) () in
+      teller ~dir post (Waiting.Began question);
+      let label =
+        match answer with
+        | Server_web_push.Status status -> string_of_int status
+        | Server_web_push.No_response detail -> detail
+        | Server_web_push.Refused_host refusal ->
+          Masc.Outbound_address.host_refusal_to_string refusal
+      in
+      Alcotest.(check (list string)) label (if kept then [ saved.id ] else []) (listed_ids dir))
+    Server_web_push.
+      [ Status 404, false
+      ; Status 410, false
+      ; Status 401, true
+      ; Status 403, true
+      ; Status 500, true
+      ; No_response "no answer", true
+      ]
+;;
+
+let test_only_current_administrators_are_sent_to () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let admin = save ~dir ~endpoint:"https://fcm.googleapis.com/fcm/send/admin" () in
+  let (_ : Web_push_subscription.t) =
+    save ~dir ~endpoint:"https://fcm.googleapis.com/fcm/send/worker" ~account:"worker-1" ()
+  in
+  let (_ : Web_push_subscription.t) =
+    save ~dir ~endpoint:"https://fcm.googleapis.com/fcm/send/old-key" ~key_id:"an-old-key" ()
+  in
+  let unknown = save ~dir ~endpoint:"https://fcm.googleapis.com/fcm/send/unknown" ~account:"unread-1" () in
+  let admin_of account =
+    if String.equal account "unread-1" then Server_web_push.Unknown "zone not read" else admins_only account
+  in
+  let requests, post = recording () in
+  teller ~admin_of ~dir post (Waiting.Began question);
+  Alcotest.(check (list string)) "sent to"
+    [ "https://fcm.googleapis.com/fcm/send/admin" ]
+    (List.map (fun request -> request.endpoint) !requests);
+  Alcotest.(check (list string)) "kept" [ admin.id; unknown.id ] (listed_ids dir)
+;;
+
+let test_a_token_is_reused_until_an_hour_is_left () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let (_ : Web_push_subscription.t) = save ~dir () in
+  let at = ref fixed_now in
+  let requests, post = recording () in
+  let tell = teller ~now:(fun () -> !at) ~dir post in
+  let authorization_after seconds =
+    at := fixed_now +. seconds;
+    tell (Waiting.Began question);
+    header "Authorization" (List.hd !requests)
+  in
+  let first = authorization_after 0. in
+  Alcotest.(check string) "an hour later, the same token" first (authorization_after 3600.);
+  Alcotest.(check bool) "with less than an hour left, a new one" false
+    (String.equal first (authorization_after ((11. *. 3600.) +. 1.)))
+;;
+
+let test_a_long_body_is_cut_on_a_character () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let (_ : Web_push_subscription.t) = save ~dir () in
+  (* Three octets a character: 6000 octets, over one push. *)
+  let prompt = String.concat "" (List.init 2000 (fun (_ : int) -> "가")) in
+  let long = Waiting.Question { ask_id = "ask-2"; keeper_name = "keeper-a"; prompts = [ prompt ] } in
+  let requests, post = recording () in
+  teller ~dir post (Waiting.Began long);
+  let text = decrypt (List.hd !requests).body in
+  Alcotest.(check bool) "fits one push" true (String.length text <= Web_push_encryption.max_plaintext_bytes);
+  (* A cut lands at most two octets short: the rest of a three-octet character. *)
+  Alcotest.(check bool) "cut no shorter than it must be" true
+    (String.length text >= Web_push_encryption.max_plaintext_bytes - 2);
+  let body = Yojson.Safe.Util.(to_string (member "body" (Yojson.Safe.from_string text))) in
+  Alcotest.(check bool) "valid UTF-8" true (String.is_valid_utf_8 body);
+  Alcotest.(check bool) "a prefix of the question" true (String.starts_with ~prefix:body prompt);
+  Alcotest.(check bool) "cut" true (String.length body < String.length prompt)
+;;
+
+let test_a_local_endpoint_is_never_connected () =
+  in_dir
+  @@ fun ~env (_ : string) ->
+  let post = Server_web_push.http_post ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) in
+  List.iter
+    (fun endpoint ->
+      match
+        post
+          ~endpoint:
+            (ok_or_fail Web_push_vapid.audience_error_to_string
+               (Web_push_subscription.endpoint_of_string endpoint))
+          ~headers:[] ~body:""
+      with
+      | Server_web_push.Refused_host (_ : Masc.Outbound_address.host_refusal) -> ()
+      | Server_web_push.No_response detail -> Alcotest.failf "%s was tried: %s" endpoint detail
+      | Server_web_push.Status status -> Alcotest.failf "%s answered %d" endpoint status)
+    [ "https://127.0.0.1/push"; "https://localhost/push"; "https://[::1]/push"; "https://10.0.0.1/push" ]
+;;
+
+let () =
+  Alcotest.run "web_push_send"
+    [ ( "teller"
+      , [ Alcotest.test_case "a began wait is one readable request" `Quick
+            test_a_began_wait_is_one_readable_request
+        ; Alcotest.test_case "an ended wait sends nothing" `Quick test_an_ended_wait_sends_nothing
+        ; Alcotest.test_case "each answer keeps or removes" `Quick test_each_answer_keeps_or_removes
+        ; Alcotest.test_case "only current administrators are sent to" `Quick
+            test_only_current_administrators_are_sent_to
+        ; Alcotest.test_case "a token is reused until an hour is left" `Quick
+            test_a_token_is_reused_until_an_hour_is_left
+        ; Alcotest.test_case "a long body is cut on a character" `Quick
+            test_a_long_body_is_cut_on_a_character
+        ] )
+    ; ( "http"
+      , [ Alcotest.test_case "a local endpoint is never connected" `Quick
+            test_a_local_endpoint_is_never_connected
+        ] )
+    ]
+;;

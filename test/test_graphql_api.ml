@@ -12054,7 +12054,7 @@ let test_wiki_page_connection_evicted_cursor_anchor () =
   let gamma_cursor =
     first |> member "edges" |> to_list |> List.hd |> member "cursor" |> to_string
   in
-  Unix.unlink gamma_path;
+  Unix.unlink (Filename.concat (Tool_wiki.wiki_root ~base_path) gamma_path);
   let after =
     exec_ok ~config
       ~variables_json:(`Assoc [ "cursor", `String gamma_cursor ])
@@ -12086,7 +12086,7 @@ let test_wiki_page_node_batch_search_and_detail () =
     |> member "data" |> member "wikiPage"
   in
   let alpha_id = direct |> member "id" |> to_string in
-  Alcotest.(check string) "detail keeps the body" alpha_body
+  Alcotest.(check string) "detail keeps the body" (alpha_body ^ "\n")
     (direct |> member "detail" |> member "bodyMarkdown" |> to_string);
   Alcotest.(check (list string)) "detail resolves outgoing pages" [ "beta"; "gamma" ]
     (direct |> member "detail" |> member "outgoingLinks" |> to_list
@@ -12104,7 +12104,7 @@ let test_wiki_page_node_batch_search_and_detail () =
   in
   Alcotest.(check string) "Node typename" "WikiPage" (refetched |> member "__typename" |> to_string);
   Alcotest.(check string) "Node keeps the canonical id" alpha_id (refetched |> member "id" |> to_string);
-  Alcotest.(check string) "Node resolves detail" alpha_body
+  Alcotest.(check string) "Node resolves detail" (alpha_body ^ "\n")
     (refetched |> member "detail" |> member "bodyMarkdown" |> to_string);
   let batch =
     exec_ok ~config

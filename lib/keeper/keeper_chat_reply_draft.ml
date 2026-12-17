@@ -10,7 +10,7 @@ type preview =
 
 type t =
   { preview : preview
-  ; settled : Keeper_chat_blocks.connector_projection option
+  ; settled : (Keeper_chat_blocks.connector_projection * Ids.Turn_ref.t) option
   }
 
 let empty = { preview = Nothing_open; settled = None }
@@ -45,8 +45,9 @@ let settle t (details : Keeper_chat_events.reply_details) =
   { t with
     settled =
       Some
-        (Keeper_chat_blocks.connector_projection
-           ~turn_outcome:details.turn_outcome ~reply:(Some details.reply))
+        ( Keeper_chat_blocks.connector_projection
+            ~turn_outcome:details.turn_outcome ~reply:(Some details.reply)
+        , details.turn_ref )
   }
 
 let preview t =
@@ -56,10 +57,20 @@ let preview t =
 
 let final t =
   match t.settled, t.preview with
-  | Some projection, (Nothing_open | Writing _) -> Some projection
+  | Some (projection, _), (Nothing_open | Writing _) -> Some projection
   | None, Writing { response = Keeper_chat_events.Server_text; text } ->
       if String.equal (String.trim text) "" then None
       else Some (Keeper_chat_blocks.Connector_text text)
   | None, Writing { response = Keeper_chat_events.Observed_response _; text = _ }
   | None, Nothing_open ->
+      None
+
+let answer_turn t =
+  match t.settled with
+  | Some (Keeper_chat_blocks.Connector_text _, turn) -> Some turn
+  | Some
+      ( ( Keeper_chat_blocks.Connector_status _
+        | Keeper_chat_blocks.Connector_no_visible_reply ),
+        _ )
+  | None ->
       None

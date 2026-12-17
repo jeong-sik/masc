@@ -6,7 +6,7 @@
     appends the user row and the tool rows of a turn that reached no assistant
     terminal, and [append_tool_calls_result] appends tool rows alone.
     [append_assistant_message_result] appends one assistant row that has no
-    user turn to pair with.
+    user turn to pair with and returns that row's id.
     [user_line_mentions] derives the mentions of a user line from the content
     that is stored and adds the [extra_mentions] that a connector supplies.
     [Keeper_chat_store] includes this module. *)
@@ -71,4 +71,4 @@ val append_assistant_message_result :
   ?turn_ref:Ids.Turn_ref.t ->
   ?stream_lifecycle:stream_lifecycle_event list ->
   unit ->
-  (unit, string) result
+  (string, string) result

@@ -156,12 +156,12 @@ let append_tool_calls_result ~base_dir ~keeper_name ~(tool_calls : tool_call lis
 
    [append_assistant_message_result] surfaces a write failure as [Error msg] so
    a caller bound by a no-silent-loss contract (e.g. {!Fusion_sink.emit}) can
-   propagate it. The failure is still counted + warn-logged here so callers that
+   propagate it, and returns the new row's id so a caller can name that row. The failure is still counted + warn-logged here so callers that
    use the unit wrapper below keep the existing swallow-and-count telemetry. *)
 let append_assistant_message_result ~base_dir ~keeper_name ~(content : string)
     ?(tool_calls = []) ?surface ?conversation_id ?audio
     ?blocks ?turn_ref ?stream_lifecycle
-    () : (unit, string) result =
+    () : (string, string) result =
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
@@ -174,8 +174,9 @@ let append_assistant_message_result ~base_dir ~keeper_name ~(content : string)
     let tool_lines =
       encode_tool_lines ~ts ?surface ?conversation_id ?turn_ref tool_calls
     in
+    let row_id = mint_message_id ~ts in
     let line =
-      encode_line ~role:Role.Assistant ~content ~ts ?surface ?conversation_id
+      encode_line ~role:Role.Assistant ~content ~ts ~message_id:row_id ?surface ?conversation_id
         ?audio ?blocks ?turn_ref ?stream_lifecycle ()
     in
     let payload =
@@ -183,7 +184,7 @@ let append_assistant_message_result ~base_dir ~keeper_name ~(content : string)
     in
     append_chat_payload_durable path payload;
     announce_appended ~base_dir ~keeper_name ?surface ?audio ();
-    Ok ()
+    Ok row_id
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

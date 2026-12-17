@@ -1250,7 +1250,7 @@ let adapter_loop_with_transport
     ?base_path
     ?upload_file
     ?base_url
-    ?(on_visible_reply = fun _ -> ()) ?(on_send_result = fun _ -> ()) () =
+    ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
   let cards = ref (Keeper_chat_slack_cards.create ()) in
   let initial_stream =
@@ -2482,7 +2482,15 @@ let adapter_loop_with_transport
                discard_streams (), false)
         in
         on_send_result result;
-        if visible then on_visible_reply result;
+        (* Only text the channel received in full names the answer; a failed
+           or partial send reports its result without it. *)
+        (if visible then
+           let answer =
+             match result with
+             | Ok () -> Keeper_chat_reply_draft.answer_turn !draft
+             | Error _ -> None
+           in
+           on_visible_reply ~answer result);
         end_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
@@ -2494,7 +2502,7 @@ let adapter_loop_with_transport
         clear_approval_waits ~outcome_label:"오류로 취소됨" ();
         let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
         on_send_result result;
-        on_visible_reply result;
+        on_visible_reply ~answer:None result;
         end_activity ();
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->

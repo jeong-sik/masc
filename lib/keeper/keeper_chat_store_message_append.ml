@@ -265,7 +265,7 @@ let append_assistant_message ~base_dir ~keeper_name ~(content : string)
   ignore
     (append_assistant_message_result ~base_dir ~keeper_name ~content ?tool_calls
        ?surface ?conversation_id ?audio ?blocks ?turn_ref ?stream_lifecycle ()
-      : (unit, string) result)
+      : (string, string) result)
 
 (* Inbound user line recorded at delivery time, before (and
    independent of) any turn. A single user line — the assistant reply,

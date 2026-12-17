@@ -117,9 +117,9 @@ let decision ~base_path ~keeper ~approval_id ~tool =
         { base_path; owner; key = approval_id; at; receipt_id = None; detail = None;
           event = Settlement { tool; asked_at; outcome } })) owner
 
-let chat ~base_path ~keeper ?room ?key ?source channel =
+let chat ~base_path ~keeper ?room ?key channel =
   let owner = owner_of keeper in
-  fun interaction ->
+  fun ?source interaction ->
     Option.iter (fun owner ->
       observe (fun () ->
         let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in

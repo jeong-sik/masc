@@ -10,6 +10,11 @@ val prepare :
     attachment that is absent, unreadable, refused as an upload, or, for a voice
     message, not audio MASC can transcode. Nothing is sent. *)
 
+val sent_files :
+  Channel_gate_discord_state.post_attachments -> Discord_rest_client.upload list
+(** The files the post uploads, in order, as Discord receives them: a voice
+    message is its transcoded Ogg file. *)
+
 val held :
   base_path:string ->
   keeper:string ->

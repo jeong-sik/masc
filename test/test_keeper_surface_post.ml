@@ -533,6 +533,38 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          (file_result.disposition = Tool_result.Completed ());
        check (option (list string)) "stored files sent by name, in order"
          (Some [ "cat.png"; "riff.mid" ]) !sent_names;
+       (* The conversation row keeps what went out beside the text, so the
+          activity timeline can list the files with the post. *)
+       let post_blocks =
+         match
+           Masc.Keeper_chat_store.load_all_result ~base_dir:base_path
+             ~keeper_name:"replay-keeper"
+         with
+         | Error _ -> fail "the conversation is unreadable"
+         | Ok rows ->
+           (match
+              List.find_opt (fun (row : Masc.Keeper_chat_store.chat_message) ->
+                String.equal row.content "악보와 그림이에요") rows
+            with
+            | Some row -> Option.value row.blocks ~default:[]
+            | None -> fail "the post row is missing")
+       in
+       check bool "the post keeps its text ahead of the files" true
+         (match post_blocks with Masc.Keeper_chat_blocks.Text _ :: _ -> true | _ -> false);
+       let recorded =
+         List.filter_map (fun block ->
+           match block with
+           | Masc.Keeper_chat_blocks.Attach attach ->
+             Some (attach.name, attach.mime_type, attach.size_bytes, attach.src)
+           | _ -> None)
+           post_blocks
+       in
+       check (list (pair (pair string (option string)) (pair (option int) (option string))))
+         "the post row lists the sent files"
+         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), None))
+         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), None))
+         ]
+         (List.map (fun (name, mime, size, src) -> ((name, mime), (size, src))) recorded);
        (* A voice message that fails after its text: the text is in the
           channel, so the Keeper is told its id and the conversation records
           it. The seam stands in for Discord once the clip is made, and making

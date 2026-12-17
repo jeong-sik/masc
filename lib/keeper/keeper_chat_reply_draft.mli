@@ -53,3 +53,7 @@ val final : t -> Keeper_chat_blocks.connector_projection option
     the reply: the server writes such text only as a terminal message, as
     when a run ends needing reconciliation. Otherwise [None]: the run ended
     without an answer, such as a cancelled stream. *)
+
+val answer_turn : t -> Ids.Turn_ref.t option
+(** The turn whose answer text {!final} leaves. [None] for a status, a turn
+    without an answer, and text the server wrote without {!settle}. *)

@@ -90,7 +90,8 @@ module Window =
       (fun previous ->
       if (&&)
            ((&&) ((&&) item.linked ((=) item.number s.head))
-             item.delta.placed) ((<=) item.delta.revision s.ceiling)
+             item.delta.placed)
+           ((<=) item.delta.revision s.ceiling)
       then (match before_count cap s.count item.delta with
             | Some prior ->
               Some { head = previous; ceiling = item.delta.revision; count =
@@ -260,7 +261,8 @@ module Hour =
           | None ->
             if (&&)
                  ((&&) ((=) e.serial (Stdlib.Int.succ 0))
-                   ((=) e.version (Stdlib.Int.succ 0))) (negb e.unchanged)
+                   ((=) e.version (Stdlib.Int.succ 0)))
+                 (negb e.unchanged)
             then Genesis
             else Cut)
 
@@ -533,7 +535,8 @@ module Direct =
             | Replacement _ -> false
             | Retraction ok -> ok
             | Support_lost -> false
-            | Other -> false))) (Stdlib.List.for_all support more)
+            | Other -> false)))
+      (Stdlib.List.for_all support more)
 
   (** val consistent :
       ('a1 -> 'a1 -> bool) -> 'a1 request -> 'a1 list -> 'a1 list ->

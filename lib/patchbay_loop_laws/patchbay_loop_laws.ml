@@ -18,12 +18,24 @@ module Nat =
  struct
  end
 
+(** val firstn : int -> 'a1 list -> 'a1 list **)
+
+let firstn n =
+  let rec firstn0 n0 l =
+    (fun z s n -> if n <= 0 then z () else s (n - 1))
+      (fun _ -> [])
+      (fun n1 -> match l with
+                 | [] -> []
+                 | a :: l0 -> a :: (firstn0 n1 l0))
+      n0
+  in firstn0 n
+
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
 
 let flat_map f =
   let rec flat_map0 = function
   | [] -> []
-  | x :: t -> app (f x) (flat_map0 t)
+  | x :: l0 -> app (f x) (flat_map0 l0)
   in flat_map0
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
@@ -49,18 +61,6 @@ let filter f =
   | [] -> []
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
-
-(** val firstn : int -> 'a1 list -> 'a1 list **)
-
-let firstn n =
-  let rec firstn0 n0 l =
-    (fun z s n -> if n <= 0 then z () else s (n - 1))
-      (fun _ -> [])
-      (fun n1 -> match l with
-                 | [] -> []
-                 | a :: l0 -> a :: (firstn0 n1 l0))
-      n0
-  in firstn0 n
 
 type owner_kind =
 | OK_Keeper

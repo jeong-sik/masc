@@ -12,7 +12,7 @@ let negb = function
 let map f =
   let rec map0 = function
   | [] -> []
-  | a :: t -> (f a) :: (map0 t)
+  | a :: l0 -> (f a) :: (map0 l0)
   in map0
 
 (** val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1 **)
@@ -21,7 +21,7 @@ let fold_left f =
   let rec fold_left0 l a0 =
     match l with
     | [] -> a0
-    | b :: t -> fold_left0 t (f a0 b)
+    | b :: l0 -> fold_left0 l0 (f a0 b)
   in fold_left0
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)

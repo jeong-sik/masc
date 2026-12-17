@@ -77,7 +77,7 @@ Qed.
 Theorem no_entry_offers_all m :
   next m = All <-> unit_ranges m = [] /\ item_ranges m = [].
 Proof.
-  destruct m as [[|u us] [|i is]]; cbn; intuition discriminate.
+  destruct m as [[|u us] [|i items]]; cbn; intuition discriminate.
 Qed.
 
 Theorem no_progress m :
@@ -263,7 +263,7 @@ Theorem refusal_preserves_order m q :
 Proof.
   intros [U I] F W. apply breadth_exact in W.
   unfold ordered, refused. cbn [unit_ranges item_ranges].
-  destruct m as [[|u us] [|i is]]; cbn [unit_ranges item_ranges next fits] in *;
+  destruct m as [[|u us] [|i items]]; cbn [unit_ranges item_ranges next fits] in *;
     destruct (units q =? 1) eqn:E;
     apply Nat.eqb_eq in E || apply Nat.eqb_neq in E; try lia; split; try assumption;
     apply nested_push; try assumption; try lia;
@@ -310,7 +310,7 @@ Definition positive w :=
 
 Theorem next_positive m : ordered m -> positive (next m).
 Proof.
-  destruct m as [[|u us] [|i is]]; intros [U I];
+  destruct m as [[|u us] [|i items]]; intros [U I];
     cbn [next positive unit_ranges item_ranges] in *; try tauto.
   all: first [exact (proj1 (proj1 (limit_bounds (nested_valid i I (or_introl eq_refl))))) |
               exact (proj1 (proj1 (limit_bounds (nested_valid u U (or_introl eq_refl)))))].
@@ -345,7 +345,7 @@ Definition bounded m q :=
 Theorem never_passes_refused_end m q :
   ordered m -> fits (next m) q -> bounded m q.
 Proof.
-  destruct m as [us [|i is]]; intros [U I] F;
+  destruct m as [us [|i items]]; intros [U I] F;
     unfold bounded; cbn [next unit_ranges item_ranges fits] in *.
   - split; [|contradiction]. destruct us as [|u us].
     + intros e K. contradiction.
@@ -548,10 +548,10 @@ Qed.
     It charges the full count to every overlapping range, deleting an
     entry exactly when truncated subtraction leaves zero. *)
 Definition reference_push g w q :=
-  let us := unit_ranges g in let is := item_ranges g in
+  let us := unit_ranges g in let items := item_ranges g in
   Memory (match w with Items _ => us | _ => once (Range (units q) (units q) :: us) end)
-         (if 2 <=? units q then is
-          else once (Range (head_items q) (head_items q) :: is)).
+         (if 2 <=? units q then items
+          else once (Range (head_items q) (head_items q) :: items)).
 
 Definition reference_sub rs n :=
   filter (fun e => 0 <? remaining e)

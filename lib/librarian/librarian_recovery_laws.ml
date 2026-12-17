@@ -32,7 +32,7 @@ let fold_left f =
   let rec fold_left0 l a0 =
     match l with
     | [] -> a0
-    | b :: t -> fold_left0 t (f a0 b)
+    | b :: l0 -> fold_left0 l0 (f a0 b)
   in fold_left0
 
 type 'd image = int * 'd

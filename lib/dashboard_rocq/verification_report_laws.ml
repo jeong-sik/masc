@@ -45,7 +45,8 @@ let agrees same x y =
         ((&&) (same x.suite_name y.suite_name)
           (same x.logical_name y.logical_name))
         (same x.proof_path y.proof_path))
-      (same x.extraction_path y.extraction_path)) ((=) x.listed y.listed)
+      (same x.extraction_path y.extraction_path))
+    ((=) x.listed y.listed)
 
 type 'text row = 'text descriptor * int
 

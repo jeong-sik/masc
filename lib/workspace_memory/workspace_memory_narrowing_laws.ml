@@ -26,8 +26,10 @@ module Nat =
 let map f =
   let rec map0 = function
   | [] -> []
-  | a :: t -> (f a) :: (map0 t)
+  | a :: l0 -> (f a) :: (map0 l0)
   in map0
+
+
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
@@ -52,8 +54,6 @@ let filter f =
   | [] -> []
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
-
-
 
 type wake =
 | Commit

@@ -16605,12 +16605,6 @@ type save_wiki_validation = {
   message : string;
 }
 
-type save_wiki_page_result =
-  | Save_wiki_success of Wiki_page_save.saved * wiki_page_view option
-  | Save_wiki_conflict of Wiki_page_save.conflict * wiki_page_view option
-  | Save_wiki_validation of save_wiki_validation
-  | Save_wiki_unavailable of string
-
 let save_wiki_page_success_typ =
   Schema.obj "SaveWikiPageSuccess"
     ~fields:

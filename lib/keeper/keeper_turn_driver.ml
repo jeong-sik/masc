@@ -3846,6 +3846,7 @@ let run_named
               ~host
               ~configured_reasoning_effort:runtime.model.reasoning_effort
               ?argument_source:official_argument_source
+              ?on_memory_capacity_refusal
               ?on_tool_execution
               ?composed_context:official_client_composed_context
               ~accepts_image_input

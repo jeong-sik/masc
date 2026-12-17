@@ -4315,6 +4315,7 @@ let run
       ~on_history_ready
       ~media_store
       ?argument_source
+      ?on_memory_capacity_refusal
       ?official_task_reference
       ?composed_context
       ~accepts_image_input
@@ -4400,6 +4401,9 @@ let run
          = Keeper_provider_attempt_effect.Effect_attempted
        in
        Keeper_context_overflow.retry
+         ?on_memory_capacity_refusal
+         ~on_memory_retry:(fun () ->
+           resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ())
          ~starting_capacity:unbounded_start_capacity_bytes
          ~shrink_capacity:(fun ~capacity ~default_capacity ->
            match !sent_start_bytes with

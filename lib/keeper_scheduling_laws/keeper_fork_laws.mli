@@ -169,3 +169,16 @@ val read_proposal : bool -> bool -> ('a1, 'a2, 'a3) phase -> 'a1 option
 val retained_basis :
   ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> 'a2 option -> 'a2
   option
+
+type round_observation =
+| Preparing
+| Received
+| Restored
+
+type round_position =
+| Before_response
+| After_response
+
+val observe_round : round_position -> round_observation -> round_position
+
+val tool_followup : round_position -> bool -> bool

@@ -1102,3 +1102,34 @@ Theorem unreadable_task_forgets continuous expected source :
   retained_basis continuous expected None source = None.
 Proof. reflexivity. Qed.
 End ScopeBasis.
+
+(** Preparing a request is not a model response. A provider refusal,
+    including a retry of the same first prompt, cannot turn the previous
+    turn's trailing Tool message into a result of this turn. *)
+Inductive round_observation := Preparing | Received | Restored.
+Inductive round_position := Before_response | After_response.
+
+Definition observe_round (p : round_position) (e : round_observation) :=
+  match e with
+  | Preparing => p
+  | Received | Restored => After_response
+  end.
+
+Definition tool_followup (p : round_position) (ends_in_tool : bool) :=
+  match p with Before_response => false | After_response => ends_in_tool end.
+
+Theorem retry_keeps_context p tail :
+  tool_followup (observe_round p Preparing) tail = tool_followup p tail.
+Proof. reflexivity. Qed.
+
+Theorem first_request_keeps_context n tail :
+  tool_followup (Nat.iter n (fun p => observe_round p Preparing) Before_response) tail = false.
+Proof. induction n; simpl; auto. Qed.
+
+Theorem post_tool_requires_answer p tail :
+  tool_followup p tail = true <-> p = After_response /\ tail = true.
+Proof. destruct p, tail; simpl; intuition discriminate. Qed.
+
+Theorem response_advances p e :
+  e <> Preparing -> observe_round p e = After_response.
+Proof. destruct e; simpl; congruence. Qed.

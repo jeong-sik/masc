@@ -2262,6 +2262,21 @@ let test_first_round_survives_a_replayed_tool_tail () =
   let assistant = message Agent_core.Types.Assistant "plan" in
   let tool = message Agent_core.Types.Tool "result" in
   let replayed = [ user; assistant; tool ] in
+  let module Round = Masc.Keeper_run_tools_hooks.Request_round in
+  List.iter (fun response ->
+    let position = Round.start () in
+    for _attempt = 1 to 3 do
+      check bool "preparing again after refusal keeps the world" false
+        (Round.post_tool position replayed)
+    done;
+    response position;
+    check bool "a fresh user message keeps the world" false
+      (Round.post_tool position [user]);
+    check bool "a response followed by tool results suppresses repeats" true
+      (Round.post_tool position replayed);
+    check bool "retrying a follow-up stays a follow-up" true
+      (Round.post_tool position replayed))
+    [Round.received; Round.restored];
   check
     bool
     "a first round is not a later round, whatever the history ends with"

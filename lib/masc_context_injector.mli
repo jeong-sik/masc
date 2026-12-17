@@ -19,8 +19,8 @@
         → append to extra_system_context in before_turn_params hook
     ]}
     The hook renders it on every provider round and drops it when
-    {!Keeper_run_prompt.is_later_round_of_this_turn} holds -- something was
-    already injected this keeper turn and the conversation ends with tool
+    {!Keeper_run_prompt.is_later_round_of_this_turn} holds -- this keeper turn
+    has already received a response and the conversation ends with tool
     results -- because {!Prompt_block_id.injected_on_post_tool_round} is
     [false] for it. A round that follows this turn's tool results therefore
     carries no clock.

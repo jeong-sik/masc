@@ -88,15 +88,6 @@ val assemble_request_context :
     conversation-history write. *)
 
 val ends_with_tool_results : Agent_core.Types.message list -> bool
-
-val is_later_round_of_this_turn :
-  injected_this_turn:bool -> Agent_core.Types.message list -> bool
-(** Whether this dispatch is a later round of a turn already under way — what
-    the per-round block filter asks. {!ends_with_tool_results} alone answers a
-    question about the replayed history: a keeper whose previous turn ended on
-    a tool result replays that shape into the first round of its next turn, so
-    the filter fired on turns that had injected nothing yet.
-    [injected_this_turn] carries the half the history cannot. *)
 (** Whether the conversation's last message is a Tool-role message — i.e. the
     next provider round immediately continues a tool loop.
 
@@ -109,6 +100,16 @@ val is_later_round_of_this_turn :
     The
     first round of a turn ends with the user's message; only rounds that
     follow tool execution end with the Tool message. *)
+
+val is_later_round_of_this_turn :
+  injected_this_turn:bool -> Agent_core.Types.message list -> bool
+(** Whether this dispatch is a later round of a turn already under way — what
+    the per-round block filter asks. {!ends_with_tool_results} alone answers a
+    question about the replayed history: a keeper whose previous turn ended on
+    a tool result replays that shape into the first round of its next turn, so
+    the filter fired on turns that had injected nothing yet.
+    [injected_this_turn] is true only after a response was accepted or
+    restored for this turn. Repeated request preparation does not count. *)
 
 val build_turn_context
   :  ctx:Keeper_run_context.run_context

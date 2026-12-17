@@ -14,14 +14,8 @@ type walk = {
 let walk_tool_name = Patch_walk_names.walk_tool_name
 let walk_tool_of_name = Patch_walk_names.walk_tool_of_name
 
-let memory_name = function
-  | Laws.Memory_none -> "none"
-  | Laws.Memory_digest -> "digest"
-
-let memory_of_name = function
-  | "none" -> Some Laws.Memory_none
-  | "digest" -> Some Laws.Memory_digest
-  | (_ : string) -> None
+let memory_name = Patch_walk_names.memory_name
+let memory_of_name = Patch_walk_names.memory_of_name
 
 type parse_error =
   | Unknown_key of string
@@ -53,7 +47,7 @@ let parse_error_to_string = function
   | Unknown_memory name ->
       Printf.sprintf "memory: unknown value '%s' (expected one of: %s)" name
         (String.concat ", "
-           (List.map memory_name [ Laws.Memory_none; Laws.Memory_digest ]))
+           (List.map memory_name Patch_walk_names.all_memory_modes))
 
 let value_kind = function
   | Otoml.TomlString _ -> "string"

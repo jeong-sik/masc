@@ -237,11 +237,27 @@ let test_the_memory_block_is_bounded () =
   check bool "some facts are shown and some are not" true (shown > 0 && shown < total);
   check bool "the block stays inside the bound" true
     (String.length memory.text <= Keeper_memory_digest.default_max_rendered_bytes);
-  let last = List.nth (String.split_on_char '\n' memory.text) (shown + 1) in
-  check bool
-    (Printf.sprintf "the last line counts the %d facts left out: %s" (total - shown) last)
-    true
-    (String_util.contains_substring last (string_of_int (total - shown)))
+  (* The wording config/prompts ships, so a line a missing section leaves
+     is not taken for it. *)
+  let shipped key values =
+    match
+      Keeper_memory_os_render.resolved_fragment_line
+        (Keeper_memory_os_render.resolve_fragment ~variables:(List.map fst values) key)
+        values
+    with
+    | Ok line -> line
+    | Error failure -> failf "the shipped wording did not resolve: %s" failure
+  in
+  let lines = String.split_on_char '\n' memory.text in
+  check string "the first line is the shipped header"
+    (shipped Prompt_names.keeper_patch_walk_memory_header
+       [ "fact_count", string_of_int total ])
+    (List.hd lines);
+  check string "the last line counts the facts left out, in the shipped wording"
+    (shipped Prompt_names.keeper_patch_walk_memory_more
+       [ "omitted", string_of_int (total - shown) ])
+    (List.nth lines (shown + 1));
+  check int "and nothing follows it" (shown + 2) (List.length lines)
 ;;
 
 (* The walk's instructions come first, then the host's persona, then the

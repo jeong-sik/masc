@@ -22,7 +22,9 @@ type t = private
 
 val render : facts:Keeper_memory_os_types.fact list -> t
 (** The block for these facts, in the order a digest lists them. The same
-    facts give the same block and [rev]. *)
+    facts under the same wording of the [patch_walk_memory] prompt sections
+    give the same block and [rev]; [rev] is of the text the model is given,
+    so a change of that wording changes it as a change of the facts does. *)
 
 val read : config:Workspace.config -> keeper:string -> (t, string) result
 (** The block for the current snapshot of [keeper]'s ordinary memory, read

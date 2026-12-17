@@ -22,12 +22,21 @@ let line_text = function
    overflow line keeps room for itself while a later fact is left: the
    longest it can be is with every fact counted. *)
 let lines ~max_bytes ~header claims =
-  let more omitted =
-    More
-      (fragment Prompt_names.keeper_patch_walk_memory_more
-         [ "omitted", string_of_int omitted ])
+  let values omitted = [ "omitted", string_of_int omitted ] in
+  let wording =
+    Keeper_memory_os_render.resolve_fragment
+      ~required_variables:[ "omitted" ]
+      ~variables:(List.map fst (values 0))
+      Prompt_names.keeper_patch_walk_memory_more
   in
-  let reserve = 1 + String.length (line_text (more (List.length claims))) in
+  (* Only measured: this line may never be sent, so nothing is logged. *)
+  let longest =
+    match
+      Keeper_memory_os_render.resolved_fragment_line wording (values (List.length claims))
+    with
+    | Ok line | Error line -> line
+  in
+  let reserve = 1 + String.length longest in
   let rec loop acc used = function
     | [] -> List.rev acc
     | claim :: rest ->
@@ -35,7 +44,13 @@ let lines ~max_bytes ~header claims =
       let needed = if rest = [] then 0 else reserve in
       if next + needed <= max_bytes
       then loop (Fact claim :: acc) next rest
-      else List.rev (more (1 + List.length rest) :: acc)
+      else
+        List.rev
+          (More
+             (Keeper_memory_os_render.render_resolved_fragment
+                wording
+                (values (1 + List.length rest)))
+           :: acc)
   in
   loop [] (String.length header) claims
 ;;

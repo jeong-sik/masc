@@ -1,0 +1,319 @@
+{
+  "duration_ms": 60000,
+  "steps": [
+    {
+      "id": "s1.approval_wait_open",
+      "at_ms": 2000,
+      "change": {"do": "tool_approval_await", "keeper": "k1"},
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_tool_approval_waits_changed", "name": "k1"}}],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_tool_approval_waits_changed", "name": "k1"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {"tool_approvals": "computed"}
+    },
+    {
+      "id": "s1.approval_wait_settle",
+      "at_ms": 6000,
+      "change": {"do": "tool_approval_settle", "keeper": "k1"},
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_tool_approval_waits_changed", "name": "k1"}}],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_tool_approval_waits_changed", "name": "k1"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {"tool_approvals": "computed"}
+    },
+    {
+      "id": "s1.gate_submit",
+      "at_ms": 10000,
+      "change": {"do": "gate_submit", "keeper": "k1"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "approval:pending", "payload": {"keeper_name": "k1"}}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "input", "input": {"tag": "Keeper_approval_audit", "keeper": "k1", "event": "Pending"}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "approval:pending", "payload": {"keeper_name": "k1"}}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "gate_tool_events"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "tools", "via": "tools"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"gate_queue": "computed"}
+    },
+    {
+      "id": "s1.gate_resolve",
+      "at_ms": 14000,
+      "change": {"do": "gate_resolve", "keeper": "k1"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "approval:resolved", "payload": {"keeper_name": "k1"}}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "input", "input": {"tag": "Keeper_approval_audit", "keeper": "k1", "event": "Resolved"}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "approval:resolved", "payload": {"keeper_name": "k1"}}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "gate_tool_events"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "tools", "via": "tools"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"gate_queue": "computed"}
+    },
+    {
+      "id": "s1.disk_step",
+      "at_ms": 18000,
+      "change": null,
+      "note": "The disk reading crosses a 0.5% step.",
+      "inputs": [{"kind": "direct_commit", "producer": "host_disk_observer", "topic": "host_disk"}],
+      "frames": [
+        {"kind": "notice", "topic": "host_disk"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"}
+      ],
+      "reads": {"host_disk": "declared"}
+    },
+    {
+      "id": "s1.member_lamp_pause",
+      "at_ms": 22000,
+      "change": {"do": "phase", "keeper": "k1", "from": "running", "to": "paused"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "running", "new_phase": "paused", "ts_unix": 1797000022}},
+        {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000022}},
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000022}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "running", "new_phase": "paused", "ts_unix": 1797000022}},
+        {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000022}},
+        {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000022}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k1"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
+      "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
+    },
+    {
+      "id": "s1.member_lamp_resume",
+      "at_ms": 26000,
+      "change": {"do": "phase", "keeper": "k1", "from": "paused", "to": "running"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "paused", "new_phase": "running", "ts_unix": 1797000026}},
+        {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000026}},
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000026}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "paused", "new_phase": "running", "ts_unix": 1797000026}},
+        {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000026}},
+        {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000026}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k1"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
+      "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
+    },
+    {
+      "id": "s1.cable_line_in",
+      "at_ms": 30000,
+      "change": null,
+      "note": "A cable puts a line on k2's event queue. Routing announces the patchbay dataset.",
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "workspace_dataset_changed", "dataset": "patchbay"}},
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+      ],
+      "frames": [
+        {"kind": "dataset", "dataset": "patchbay"},
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {"patchbay": "declared"}
+    },
+    {
+      "id": "s1.k2_turn_takes_line",
+      "at_ms": 34000,
+      "change": null,
+      "note": "A k2 turn opens, takes the cable line and closes. A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771).",
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_turn_changed", "name": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k2", "ts_unix": 1797000034}},
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k2", "ts_unix": 1797000034}},
+        {"kind": "raw_event", "event": {"type": "keeper_turn_succeeded", "name": "k2", "ts_unix": 1797000034, "elapsed_ms": 1200}},
+        {"kind": "direct_commit", "producer": "keeper_registry_turn", "topic": "telemetry"},
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_turn_changed", "name": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k2", "ts_unix": 1797000034}},
+        {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k2", "ts_unix": 1797000034}},
+        {"kind": "raw", "event": {"type": "keeper_turn_succeeded", "name": "k2", "ts_unix": 1797000034, "elapsed_ms": 1200}},
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
+        {"kind": "notice", "topic": "keeper_turns", "keeper": "k2"},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k2"},
+        {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k2"},
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "tools", "via": "tools"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"patchbay": "declared", "pulse_keepers": "declared"}
+    },
+    {
+      "id": "s1.cable_line_in_again",
+      "at_ms": 38000,
+      "change": null,
+      "note": "The cable puts one more line on k2's event queue.",
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "workspace_dataset_changed", "dataset": "patchbay"}},
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+      ],
+      "frames": [
+        {"kind": "dataset", "dataset": "patchbay"},
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {"patchbay": "declared"}
+    },
+    {
+      "id": "s1.operator_cancels_cable_line",
+      "at_ms": 42000,
+      "change": null,
+      "note": "The operator cancels that cable line without a turn. Routing announces nothing.",
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {"patchbay": "declared"}
+    },
+    {
+      "id": "s1.bystander_turn_1",
+      "at_ms": 46000,
+      "change": {"do": "turn", "keeper": "k3"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_turn_changed", "name": "k3"}},
+        {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k3", "ts_unix": 1797000046}},
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k3", "ts_unix": 1797000046}},
+        {"kind": "raw_event", "event": {"type": "keeper_turn_succeeded", "name": "k3", "ts_unix": 1797000046, "elapsed_ms": 1200}},
+        {"kind": "direct_commit", "producer": "keeper_registry_turn", "topic": "telemetry"}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_turn_changed", "name": "k3"}},
+        {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k3", "ts_unix": 1797000046}},
+        {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k3", "ts_unix": 1797000046}},
+        {"kind": "raw", "event": {"type": "keeper_turn_succeeded", "name": "k3", "ts_unix": 1797000046, "elapsed_ms": 1200}},
+        {"kind": "notice", "topic": "keeper_turns", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"pulse_keepers": "computed"},
+      "note": "A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771)."
+    },
+    {
+      "id": "s1.bystander_turn_2",
+      "at_ms": 50000,
+      "change": {"do": "turn", "keeper": "k3"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_turn_changed", "name": "k3"}},
+        {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k3", "ts_unix": 1797000050}},
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k3", "ts_unix": 1797000050}},
+        {"kind": "raw_event", "event": {"type": "keeper_turn_succeeded", "name": "k3", "ts_unix": 1797000050, "elapsed_ms": 1200}},
+        {"kind": "direct_commit", "producer": "keeper_registry_turn", "topic": "telemetry"}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_turn_changed", "name": "k3"}},
+        {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k3", "ts_unix": 1797000050}},
+        {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k3", "ts_unix": 1797000050}},
+        {"kind": "raw", "event": {"type": "keeper_turn_succeeded", "name": "k3", "ts_unix": 1797000050, "elapsed_ms": 1200}},
+        {"kind": "notice", "topic": "keeper_turns", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"pulse_keepers": "computed"},
+      "note": "A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771)."
+    },
+    {
+      "id": "s1.bystander_turn_3",
+      "at_ms": 54000,
+      "change": {"do": "turn", "keeper": "k3"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_turn_changed", "name": "k3"}},
+        {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k3", "ts_unix": 1797000054}},
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k3", "ts_unix": 1797000054}},
+        {"kind": "raw_event", "event": {"type": "keeper_turn_succeeded", "name": "k3", "ts_unix": 1797000054, "elapsed_ms": 1200}},
+        {"kind": "direct_commit", "producer": "keeper_registry_turn", "topic": "telemetry"}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_turn_changed", "name": "k3"}},
+        {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k3", "ts_unix": 1797000054}},
+        {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k3", "ts_unix": 1797000054}},
+        {"kind": "raw", "event": {"type": "keeper_turn_succeeded", "name": "k3", "ts_unix": 1797000054, "elapsed_ms": 1200}},
+        {"kind": "notice", "topic": "keeper_turns", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k3"},
+        {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {"pulse_keepers": "computed"},
+      "note": "A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771)."
+    },
+    {
+      "id": "s1.shell_changed_body",
+      "at_ms": 58000,
+      "change": null,
+      "note": "The Shell is rebuilt and its body changes outside diskObservation.",
+      "inputs": [{"kind": "input", "input": {"tag": "Workspace_agent_signal", "agent": "a1"}}],
+      "frames": [
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"}
+      ],
+      "reads": {}
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "base": "S1",
+  "inserts": [
+    {
+      "after": "s1.member_lamp_resume",
+      "steps": [
+        {
+          "id": "s2.transport_loss",
+          "at_ms": 28000,
+          "disruption": "transport_loss"
+        }
+      ]
+    },
+    {
+      "after": "s1.k2_turn_takes_line",
+      "steps": [
+        {
+          "id": "s2.gap_open",
+          "at_ms": 35500,
+          "disruption": "replay_gap_open"
+        },
+        {
+          "id": "s2.k2_turn_during_gap",
+          "at_ms": 36000,
+          "change": null,
+          "note": "While the stream is down, a k2 turn takes another cable line. Its frames fall in the replay gap. A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771).",
+          "during_gap": true,
+          "inputs": [
+            {"kind": "raw_event", "event": {"type": "keeper_turn_changed", "name": "k2"}},
+            {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k2", "ts_unix": 1797000036}},
+            {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k2", "ts_unix": 1797000036}},
+            {"kind": "raw_event", "event": {"type": "keeper_turn_succeeded", "name": "k2", "ts_unix": 1797000036, "elapsed_ms": 1200}},
+            {"kind": "direct_commit", "producer": "keeper_registry_turn", "topic": "telemetry"},
+            {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+            {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+          ],
+          "frames": [],
+          "reads": {"patchbay": "declared", "pulse_keepers": "declared"}
+        },
+        {
+          "id": "s2.gap_close",
+          "at_ms": 36500,
+          "disruption": "replay_gap_close"
+        }
+      ]
+    }
+  ]
+}

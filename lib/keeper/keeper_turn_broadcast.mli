@@ -17,5 +17,8 @@ val changed_event : string
 
 val changed : keeper_name:string -> unit
 
+val succeeded_event : string
+(** The type of the event {!succeeded} sends. *)
+
 val succeeded : keeper_name:string -> elapsed_ms:int -> unit
 (** Reports the measured duration of a successful run to the observers. *)

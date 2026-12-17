@@ -3145,6 +3145,7 @@
 (include stanzas/test_server_observation_input.inc)
 (include stanzas/test_server_observation_refresh.inc)
 (include stanzas/test_dashboard_observation_broadcast.inc)
+(include stanzas/test_observer_notice_script.inc)
 (include stanzas/test_dashboard_snapshot_sources.inc)
 (include stanzas/test_server_dashboard_operator_digest_observation.inc)
 (include stanzas/test_server_dashboard_operator_snapshot_observation.inc)

@@ -1,19 +1,17 @@
 import { html } from '../../lib/html'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { graphql, readInlineData } from 'relay-runtime'
+import { graphql } from 'relay-runtime'
 import { useFragment, usePreloadedQuery, useQueryLoader, type PreloadedQuery } from 'react-relay'
 import type { WikiPageDetailQuery } from '../../__generated__/WikiPageDetailQuery.graphql'
 import type { WikiTabLinkedPageQuery } from '../../__generated__/WikiTabLinkedPageQuery.graphql'
 import type { WikiPageDetail_page$data, WikiPageDetail_page$key } from '../../__generated__/WikiPageDetail_page.graphql'
-import type { WikiPageDetail_inline$data, WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
+import type { WikiPageDetail_inline$data } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent } from '../../components/primitives/master-detail'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import type { ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
 import { formatRelativeTime } from '../../lib/format-time'
 import { navigate, resolveRoute } from '../../routes/router'
 import { ROUTE, entityPath } from '../../routes/paths'
@@ -129,16 +127,6 @@ export const wikiPageDetailInlineFragment = graphql`
 
 type RelayWikiLinkKind = WikiPageDetail_inline$data['detail']['outgoingLinks'][number]['kind']
 
-function relayDecodeError(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-  }
-}
-
 function isWikiLinkKind(value: string): value is WikiLinkKind {
   return (WIKI_LINK_KINDS as readonly string[]).includes(value)
 }
@@ -201,18 +189,6 @@ export function wikiPageDetailData(page: WikiPageDetail_page$data | WikiPageDeta
     })),
     backlinks: page.detail.backlinks,
     lint_findings: page.detail.lintFindings.map(mapWikiLintFinding),
-  }
-}
-
-export async function readWikiPage(slug: string, signal?: AbortSignal): Promise<Result<WikiPageData, ApiError>> {
-  const result = await fetchRelayQuery<WikiPageDetailQuery>(wikiPageDetailQuery, { slug }, { signal })
-  if (!result.ok) return result
-  try {
-    if (!result.value.wikiPage) return err(relayDecodeError('Wiki 페이지 응답 형식이 올바르지 않습니다.'))
-    const page = readInlineData<WikiPageDetail_inline$key>(wikiPageDetailInlineFragment, result.value.wikiPage)
-    return ok(wikiPageDetailData(page))
-  } catch (cause) {
-    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 페이지 응답 해석 실패'))
   }
 }
 

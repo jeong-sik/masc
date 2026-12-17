@@ -121,7 +121,7 @@ let no_answer ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None
 
 (* A reviewer's model run that sends [input] to the verdict tool it was
    given, once. *)
-let judges input ~workspace:_ ~system_prompt:_ ~goal:_ ~tools ~run_failed:_ =
+let judges input ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
   match
     List.find_opt
       (fun (tool : Agent_core.Tool.t) ->
@@ -133,7 +133,7 @@ let judges input ~workspace:_ ~system_prompt:_ ~goal:_ ~tools ~run_failed:_ =
       ignore (Agent_core.Tool.execute tool input : Agent_core.Types.tool_result);
       Ok Masc.Keeper_patch_walk_ending.Turn_ended
 
-let no_review ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ ~run_failed:_ =
+let no_review ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
   Alcotest.fail "no reviewer is asked"
 
 (* The server's run with [runs] for its model runs. It keeps the texts it

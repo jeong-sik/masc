@@ -4586,8 +4586,7 @@ type patch_walk_failure =
   ; held : Keeper_runtime_walk_evidence.held list
   }
 
-let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_prompt ~goal ~tools
-    ~on_attempt_failed =
+let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_prompt ~goal ~tools =
   let module Walk = Keeper_isolated_walk in
   (* A candidate that cannot carry the declared lookups is passed over: the
      walk never runs with them missing. *)
@@ -4607,8 +4606,7 @@ let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_promp
       ~system_prompt ~cache_system_prompt:true ~tools ~agent_core_tools:tools ~tool_requirement
       ~required_native_posture:Runtime_native_tools.Native_none
       ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ error ->
-        attempt_errors := error :: !attempt_errors;
-        on_attempt_failed ())
+        attempt_errors := error :: !attempt_errors)
       ~on_runtime_lane_terminal_error:(fun (terminal : lane_terminal_error) -> held := terminal.held)
       ~initial_messages:[] ~raw_trace:None ~sw ())
   |> Result.map_error (fun error ->

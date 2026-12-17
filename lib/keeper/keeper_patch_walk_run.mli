@@ -92,11 +92,11 @@ val run :
       verdict the tool recorded, so exactly one [Pass] is
       [Answered_reviewed], one [Block] is [Blocked], none is
       [Failed Review_no_verdict] and more than one is
-      [Failed Review_many_verdicts].
-    - A lane candidate that recorded a verdict and then failed cut the
-      review ({!Keeper_patch_walk_verdict.run_failed}): [Review_crashed],
-      whatever the candidate after it recorded or ended as. A candidate that
-      failed before any verdict leaves the review to the next.
+      [Failed Review_many_verdicts]. They are all the verdicts of the
+      candidate that ended the turn: a lane candidate that recorded one and
+      then failed ends the lane, since {!Keeper_turn_driver.run_patch_walk}
+      gives a run to its next candidate only before any candidate's first
+      assistant turn, so that review is [Review_crashed] below.
     - A reviewer host that is not an operator Keeper or has no runtime, and
       a lane whose every candidate refused: [Review_refused], decided as
       [Failed Review_runtime_refused].
@@ -130,7 +130,6 @@ module For_testing : sig
        system_prompt:string ->
        goal:string ->
        tools:Agent_core.Tool.t list ->
-       run_failed:(unit -> unit) ->
        (Keeper_patch_walk_ending.review_turn, Keeper_turn_driver.patch_walk_failure) result) ->
     ?memory:Keeper_patch_walk_memory.t ->
     ?reviewer:reviewer ->
@@ -148,8 +147,7 @@ module For_testing : sig
       the run has its slot, and [drive], when given, in place of the model
       run. [drive] answers [Ok (Some text)] for a complete visible answer and
       [Ok None] for a run that ended without one. [review_drive] stands in
-      for the reviewer's model run the same way, calling [run_failed] where
-      a lane candidate's attempt would have failed, and [reviewer_host] for
+      for the reviewer's model run the same way, and [reviewer_host] for
       reading the reviewer's Keeper; without it the reviewer runs on
       [host]. *)
 end

@@ -840,7 +840,6 @@ val run_patch_walk :
   patch_id:string -> walk_id:Patchbay_first_class.slug -> host:string ->
   runtime_id:string -> system_prompt:string -> goal:string ->
   tools:Agent_core.Tool.t list ->
-  on_attempt_failed:(unit -> unit) ->
   (named_run_result, patch_walk_failure) result
 (** One patch walk: a fresh session under the disposable name derived from
     [workspace], on [workspace] as its base path, with owner [Patch_walk] and
@@ -850,14 +849,7 @@ val run_patch_walk :
     that cannot carry them ({!Keeper_required_tools.Required}), so it never
     answers without the lookups it declares. The system prompt is cached
     ([~cache_system_prompt:true]): the walk's runs share it. No history,
-    checkpoint or continuation.
-
-    [on_attempt_failed] is called each time a candidate's attempt fails,
-    before the lane moves to another candidate or ends. The lane hands the
-    input to the next candidate even when the failed one had called
-    [tools]: an Agent Core attempt reports no effect for a tool it ran. A
-    caller whose tools record something learns here that what was recorded
-    so far came from a run that did not end. *)
+    checkpoint or continuation. *)
 
 module For_testing : sig
   val model_retry_same_account : Runtime_instance.t -> Runtime_instance.t -> bool

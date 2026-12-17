@@ -148,21 +148,14 @@ let read_files ~base_path ~config_dir =
   { store; log_mode; high_water }
 ;;
 
-let input_and_members_of_files
-      ~base_path
-      ~anonymous_mutations
-      { store = _; log_mode; high_water }
-  =
+let input_and_members_of_files ~base_path { store = _; log_mode; high_water } =
   let config, members = read_config_and_members ~base_path in
-  { B.config; log_mode; high_water; anonymous_mutations }, members
+  { B.config; log_mode; high_water }, members
 ;;
 
-let input ~base_path ~config_dir ~anonymous_mutations =
+let input ~base_path ~config_dir =
   let input, (_ : members) =
-    input_and_members_of_files
-      ~base_path
-      ~anonymous_mutations
-      (read_files ~base_path ~config_dir)
+    input_and_members_of_files ~base_path (read_files ~base_path ~config_dir)
   in
   input
 ;;
@@ -245,11 +238,9 @@ type boot_state =
       }
   | Multi_account of multi_account
 
-let boot ~base_path ~config_dir ~anonymous_mutations =
+let boot ~base_path ~config_dir =
   let files = read_files ~base_path ~config_dir in
-  let input, members =
-    input_and_members_of_files ~base_path ~anonymous_mutations files
-  in
+  let input, members = input_and_members_of_files ~base_path files in
   match decide input, files.store with
   | Boot_auto_bootstrap, (Store_unreadable _ | No_store | Store_read _) ->
     Ok (Needs_auto_bootstrap { base_path; login_clients = members.login_clients })
@@ -276,7 +267,6 @@ let tool ~base_path ~config_dir =
       { B.config = read_config ~base_path
       ; log_mode = B.No_mode_event
       ; high_water = B.Judged H.Absent
-      ; anonymous_mutations = false
       }
     in
     (match decide input with

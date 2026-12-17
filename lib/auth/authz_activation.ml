@@ -71,8 +71,8 @@ let error_to_string = function
     ^ invitation_error_to_string error
 ;;
 
-let asked ~base_path ~config_dir ~anonymous_mutations =
-  let input = M.input ~base_path ~config_dir ~anonymous_mutations in
+let asked ~base_path ~config_dir =
+  let input = M.input ~base_path ~config_dir in
   match M.decide input with
   | M.Boot_auto_bootstrap -> Ok ()
   | M.Boot_multi_account -> Error Already_active
@@ -125,8 +125,8 @@ type prepared =
   ; now_ms : unit -> int
   }
 
-let prepare ~base_path ~config_dir ~external_store ~anonymous_mutations ~now_ms =
-  let* () = asked ~base_path ~config_dir ~anonymous_mutations in
+let prepare ~base_path ~config_dir ~external_store ~now_ms =
+  let* () = asked ~base_path ~config_dir in
   let* workspace_id =
     Result.map_error
       (fun error -> Workspace_id_not_built error)
@@ -153,8 +153,8 @@ let complete { bootstrap; workspace_id; base_path; external_store; now_ms } =
   Ok { workspace_id; invitation }
 ;;
 
-let activate ~base_path ~config_dir ~external_store ~anonymous_mutations ~now_ms =
-  let* prepared = prepare ~base_path ~config_dir ~external_store ~anonymous_mutations ~now_ms in
+let activate ~base_path ~config_dir ~external_store ~now_ms =
+  let* prepared = prepare ~base_path ~config_dir ~external_store ~now_ms in
   complete prepared
 ;;
 
@@ -177,8 +177,8 @@ let invite_error_to_string = function
 
 (* Design 5.1: an installation that a boot finds in Multi_account, with an
    external store that matches the log. *)
-let active ~base_path ~config_dir ~anonymous_mutations =
-  let input = M.input ~base_path ~config_dir ~anonymous_mutations in
+let active ~base_path ~config_dir =
+  let input = M.input ~base_path ~config_dir in
   match M.decide input with
   | M.Boot_multi_account -> Ok ()
   | M.Boot_auto_bootstrap -> Error Not_activated
@@ -200,13 +200,13 @@ let located_store ~config_dir ~base_path =
      | Ok (Some store) -> Ok (store : I.Store_path.t :> string))
 ;;
 
-let active_store ~base_path ~config_dir ~anonymous_mutations =
-  let* () = active ~base_path ~config_dir ~anonymous_mutations in
+let active_store ~base_path ~config_dir =
+  let* () = active ~base_path ~config_dir in
   located_store ~config_dir ~base_path
 ;;
 
-let invite ~base_path ~config_dir ~anonymous_mutations ~now_ms =
-  let* external_store = active_store ~base_path ~config_dir ~anonymous_mutations in
+let invite ~base_path ~config_dir ~now_ms =
+  let* external_store = active_store ~base_path ~config_dir in
   Result.map_error
     (fun error -> Invite_not_written error)
     (write_invitation ~base_path ~external_store ~now_ms)
@@ -295,10 +295,10 @@ let auto_bootstrap_error_to_string = function
 ;;
 
 (* Auto-bootstrap triggers ONLY on [No_mode_event + Authz_high_water.Absent]
-   with a config.json that decodes and no anonymous mutations. Every other
+   with a config.json that decodes. Every other
    state fails closed before writing any byte. *)
-let check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations =
-  let input = M.input ~base_path ~config_dir ~anonymous_mutations in
+let check_auto_bootstrap_ready ~base_path ~config_dir =
+  let input = M.input ~base_path ~config_dir in
   let* () =
     match input.B.log_mode with
     | B.No_mode_event -> Ok ()
@@ -318,11 +318,6 @@ let check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations =
             ^ String.concat "; " (List.map Authz_high_water.reason_to_string (first :: rest))))
     | B.Store_unreadable detail ->
       Error (Auto_refused ("external store unreadable: " ^ detail))
-  in
-  let* () =
-    if input.B.anonymous_mutations
-    then Error (Auto_refused "MASC_ALLOW_ANONYMOUS_MUTATIONS cannot be enabled")
-    else Ok ()
   in
   match input.B.config with
   | B.Decoded -> Ok ()
@@ -348,12 +343,11 @@ let auto_bootstrap
       ~config_dir
       ~external_store
       ~operator_keepers
-      ~anonymous_mutations
       ~now_ms
   =
   let operator_error detail = Auto_refused detail in
   let fresh () =
-    let* () = check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations in
+    let* () = check_auto_bootstrap_ready ~base_path ~config_dir in
     let* store_path = resolve_auto_store_path ~base_path ~config_dir ~external_store in
     let* plan, key, cookie =
       Result.map_error
@@ -419,7 +413,7 @@ let auto_bootstrap
   in
   (* Validate the fresh installation before creating its private lock directory;
      then recheck freshness while holding the process and file lock. *)
-  let* () = check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations in
+  let* () = check_auto_bootstrap_ready ~base_path ~config_dir in
   let* locked =
     Result.map_error
       operator_error

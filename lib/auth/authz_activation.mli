@@ -11,9 +11,8 @@
     {!prepare} checks:
     + It reads what a boot reads ({!Authz_boot_mode_read.input}) and goes on
       only on a fresh workspace that is ready for activation: [config.json]
-      decodes, anonymous mutations are off,
-      the log holds no mode event, and the external store has no high-water
-      mark. Every other row is refused before anything is written: an
+      decodes, the log holds no mode event, and the external store has no
+      high-water mark. Every other row is refused before anything is written: an
       installation that a boot reads as activated with {!Already_active},
       and a boot that stops for another reason with the lines it prints
       ({!Boot_stops}).
@@ -98,7 +97,6 @@ val prepare
   :  base_path:string
   -> config_dir:string option
   -> external_store:string
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> (prepared, error) result
 
@@ -110,7 +108,6 @@ val activate
   :  base_path:string
   -> config_dir:string option
   -> external_store:string
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> (activated, error) result
 
@@ -140,7 +137,6 @@ val invite_error_to_string : invite_error -> string
 val active_store
   :  base_path:string
   -> config_dir:string option
-  -> anonymous_mutations:bool
   -> (string, invite_error) result
 
 (** [masc auth invite]: one more Admin invitation, written by the host-local
@@ -155,7 +151,6 @@ val active_store
 val invite
   :  base_path:string
   -> config_dir:string option
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> (invitation, invite_error) result
 
@@ -216,7 +211,6 @@ val auto_bootstrap
   -> config_dir:string option
   -> external_store:string option
   -> operator_keepers:Authz_types.Engine_name.t list
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> (auto_bootstrapped, auto_bootstrap_error) result
 

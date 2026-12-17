@@ -492,6 +492,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const logData = logObs.kind === 'value' ? logObs.data : null
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   // Filters & Live Search
   const [tagFilter, setTagFilter] = useState('')
@@ -745,6 +746,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       return
     }
     const q = qRaw.trim()
+    setSearchError(null)
     if (!q) {
       setSearchResult(null)
       setSearching(false)
@@ -763,11 +765,11 @@ export function WikiTab(props: WorkspaceViewProps) {
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     setSearching(false)
     if (res.ok) {
-      setLoadError(null)
+      setSearchError(null)
       setSearchResult(res.value)
     } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       if (res.error.kind === 'decode') setSearchResult(null)
-      setLoadError(`위키 검색 실패: ${res.error.message}`)
+      setSearchError(`위키 검색 실패: ${res.error.message}`)
     }
   }, [])
 
@@ -1193,7 +1195,7 @@ export function WikiTab(props: WorkspaceViewProps) {
           </details>
         </div>
 
-        ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+        ${(loadError ?? searchError) && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError ?? searchError}</div>`}
 
         ${searchResult
           ? html`

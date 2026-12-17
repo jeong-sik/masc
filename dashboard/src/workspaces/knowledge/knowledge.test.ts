@@ -971,6 +971,71 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('Lint 보고서 불러오는 중…')
   })
 
+  it('keeps a valid Lint report when an earlier Pages search fails late', async () => {
+    let finishSearch!: (response: Response) => void
+    const searchResponse = new Promise<Response>((resolve) => { finishSearch = resolve })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSearchQuery') return searchResponse
+      if (gql?.op === 'WikiTabIndexQuery') return gqlWikiIndex([])
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    search.value = 'late'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi(2)
+    search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushUi(2)
+
+    selectWikiView(container, 'lint')
+    await flushUi()
+    expect(container.textContent).toContain('Lint 경고가 없습니다')
+    finishSearch(jsonResponse({ error: 'search unavailable' }, 503))
+    await flushUi()
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Lint 경고가 없습니다')
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+    expect(container.textContent).not.toContain('Lint 보고서 조회 실패')
+    expect(container.textContent).not.toContain('위키 검색 실패')
+  })
+
+  it('keeps an index absence visible when an earlier Pages search succeeds late', async () => {
+    let finishSearch!: (response: Response) => void
+    const searchResponse = new Promise<Response>((resolve) => { finishSearch = resolve })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSearchQuery') return searchResponse
+      if (gql?.op === 'WikiTabIndexQuery') return jsonResponse({ error: 'wiki index unavailable' }, 404)
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    search.value = 'late'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi(2)
+    search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushUi(2)
+
+    selectWikiView(container, 'lint')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index unavailable')
+    })
+    finishSearch(gqlWikiSearch([]))
+    await flushUi()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index unavailable')
+      expect(container.textContent).not.toContain('Lint 보고서 불러오는 중…')
+    })
+  })
+
   const duplicateTitleCandidates = [
     { pageA: 'study-ai', titleA: '스터디 — AI 트랙 진도표', pageB: 'study-ml', titleB: '스터디 — ML 트랙 진도표', reason: 'near_duplicate_title' },
     { pageA: 'study-ai', titleA: '스터디 — AI 트랙 진도표', pageB: 'study-rocq', titleB: '스터디 — Rocq 트랙 진도표', reason: 'near_duplicate_title' },

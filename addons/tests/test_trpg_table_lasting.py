@@ -18,14 +18,16 @@ from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
-from rules import Ability, Abilities, Check, Effect, Member, character  # noqa: E402
+from rules import Abilities, Check, Effect, Member, character  # noqa: E402
+from rulesets import RULESETS  # noqa: E402
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
+BASIC = RULESETS["basic"]
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
-SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
@@ -81,7 +83,7 @@ class Harness:
     def narrate(self, output: object) -> None:
         assert self.flow.deliver(self.listed("exact_output")["request_id"], answered("x", output), 2.0)
 
-    def declare(self, seat: str, ability: Ability = Ability.STR, intent: str = "문을 찬다") -> e.Declared | Refused:
+    def declare(self, seat: str, ability: str = "str", intent: str = "문을 찬다") -> e.Declared | Refused:
         outcome = self.flow.declare(seat, intent, ability, 4.0)
         if isinstance(outcome, Refused):
             return outcome
@@ -146,7 +148,7 @@ class Lasting(unittest.TestCase):
                          [3, 2, 1])
 
     def test_a_log_written_before_themes_reads_as_the_default_theme(self):
-        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (character("brin", "브린", False, SCORES),), 1.0),
+        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
                   e.NarrationRequested("narrate-c-1-1-1", 1, 2.0)]
         table = fold(opened)
         assert table is not None
@@ -157,6 +159,23 @@ class Lasting(unittest.TestCase):
         # The log keeps only a theme the package knows, so a restarted worker reads what it wrote.
         with self.assertRaises(LogError):
             e.event_of_json({"kind": "theme_chosen", "theme": "garden", "at": 3.0})
+
+    def test_a_log_whose_seats_or_declarations_the_ruleset_cannot_play_is_refused(self):
+        brin = character(BASIC, "brin", "브린", False, SCORES)
+        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (brin,), 1.0),
+                  e.SceneNarrated(1, "낭독", "상황", 12, "질문", (), False, 2.0)]
+        self.assertIsNotNone(fold(opened))
+        lucky = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, luck=13))
+        for broken, message in (
+            ([e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, lucky),), 1.0)],
+             "brin: the scores name con, dex, int, luck, str, wis; basic scores str, dex, con, int, wis, cha"),
+            ([*opened, e.SeatJoined(1, "kiri", "kiri", False, Abilities.of({**SCORES.to_json(), "str": 19}), 3.0)],
+             "kiri: str is outside 3..18"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", "luck", Check(die=10, modifier=0, dc=12), 3.0)],
+             "brin declared with luck, which basic does not score"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
+                fold(broken)
 
     def test_a_log_that_does_not_open_a_campaign_is_an_error(self):
         (self.state / "trpg-table").mkdir()
@@ -222,7 +241,7 @@ class Codec(unittest.TestCase):
 
     def facts(self) -> list[e.Event]:
         roll = Check(die=10, modifier=2, dc=12)
-        return [e.CampaignOpened("c-1", "premise", "ko", 7, (character("brin", "브린", False, SCORES),), 1.0),
+        return [e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
                 e.NarrationRequested("narrate-c-1-1-1", 1, 2.0),
                 e.SceneNarrated(1, "낭독", "상황", 12, "질문", (Effect("brin", -2, "rope"), Effect("kiri", 0, None)),
                                 False, 3.0),
@@ -230,7 +249,7 @@ class Codec(unittest.TestCase):
                 e.DecisionAsked("decision-narrate-c-1-1-1", "narrate-c-1-1-1", 5.0),
                 e.DecisionAnswered("decision-narrate-c-1-1-1", True, {"name": "operator"}, 6.0),
                 e.DecisionWritten("decision-narrate-c-1-1-1", "더 짧게 써 주세요", {"name": "operator"}, 6.5),
-                e.Declared(1, "brin", "문을 찬다", Ability.DEX, roll, 7.0),
+                e.Declared(1, "brin", "문을 찬다", "dex", roll, 7.0),
                 e.Declared(1, "me", SKIPPED, None, None, 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),

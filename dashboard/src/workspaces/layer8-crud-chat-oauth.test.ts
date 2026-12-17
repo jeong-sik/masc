@@ -38,6 +38,7 @@ import { RuntimeWorkspace } from './runtime/index'
 import { patchRuntimeRouting, saveRuntimeSetupCredential } from '../api/dashboard-runtime'
 import { shellToasts } from '../shell/shell-state'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
+import { RoutedScreen } from '../test-support/routed-screen'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import {
@@ -323,7 +324,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const toggle = await vi.waitFor(() => {
       const el = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
       expect(el).not.toBeNull()
@@ -422,7 +423,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const laneConfigToggle = await vi.waitFor(() => {
@@ -581,7 +582,7 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(50)
@@ -666,7 +667,7 @@ candidates = ["safe.model"]
       respond(valid())
       await vi.waitFor(() => expect(diff()).not.toBeNull())
     }
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(editor)
     await vi.waitFor(() => expect(button('Diff 미리보기')).toBeTruthy())
     await finishCurrentPreview()
@@ -778,7 +779,7 @@ candidates = ["safe.model"]
     const quota = document.createElement('div')
     document.body.appendChild(quota)
     try {
-      render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container: quota })
       await vi.waitFor(() => expect(reads).toContain(originalRevision))
       await vi.waitFor(() => expect(container.querySelector('[data-testid="lane-config-toggle"]')).not.toBeNull())
@@ -892,7 +893,7 @@ candidates = ["safe.model"]
       if (op === 'LanesTabRuntimeProbeQuery') return jsonResponse(emptyProbeGql())
       return jsonResponse({})
     })
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const toggle = await vi.waitFor(() => {
       const button = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
       expect(button).not.toBeNull()
@@ -1596,7 +1597,7 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(40)
@@ -1666,7 +1667,7 @@ candidates = ["safe.model"]
 
     // KeeperConfigTab also exposes guided OAuth App drawer WITH copyable Callback URL
     render(null, { container })
-    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
     expect((await ui.findByRole('form', { name: 'Slack 앱 설정' })).textContent).toContain(
       'http://127.0.0.1:8935/oauth/callback',
@@ -1721,7 +1722,7 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
       if (!tab) throw new Error('OAuth tab not ready')
@@ -1744,7 +1745,7 @@ candidates = ["safe.model"]
     }
     await checkCallbackPrecedence()
     render(null, { container })
-    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     await checkCallbackPrecedence()
   })
 
@@ -1804,7 +1805,7 @@ candidates = ["safe.model"]
         { provider: 'workspace' }, { provider: 'workspace', oauth: { client_name: 'MASC Work' } }, { provider: 'linear' },
       ]))
     }
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const tab = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Keeper OAuth'))
       if (!tab) throw new Error('OAuth tab not ready')
@@ -1812,7 +1813,7 @@ candidates = ["safe.model"]
     })
     await connect()
     render(null, { container })
-    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     await connect()
   })
 
@@ -1856,7 +1857,7 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
       if (!tab) throw new Error('OAuth tab not ready')
@@ -1898,7 +1899,7 @@ candidates = ["safe.model"]
     }
     await checkGuides()
     render(null, { container })
-    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     await checkGuides()
   })
 
@@ -1925,9 +1926,9 @@ candidates = ["safe.model"]
     }) as typeof fetch
     const ui = within(container)
     if (screen === 'Keeper') {
-      render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     } else {
-      render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       fireEvent.click(await ui.findByRole('tab', { name: 'Keeper OAuth' }))
     }
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
@@ -2008,7 +2009,7 @@ candidates = ["safe.model"]
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const ui = within(container)
     fireEvent.click(await ui.findByText('Keeper OAuth'))
     expect((await ui.findByText('service unavailable')).closest('[role="alert"]')).not.toBeNull()
@@ -2040,7 +2041,7 @@ candidates = ["safe.model"]
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const ui = within(container)
     fireEvent.click(await ui.findByText('Keeper OAuth'))
     // Held only under work: connected, with the service's switch, and no login for default.
@@ -2076,7 +2077,7 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
     // Keep the same workspace instance so its own epoch handling is exercised.
-    const show = () => render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const show = () => render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     show()
     const ui = within(container)
     fireEvent.click(await ui.findByText('Keeper OAuth'))
@@ -2108,7 +2109,7 @@ candidates = ["safe.model"]
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const ui = within(container)
     fireEvent.click(await ui.findByText('Keeper OAuth'))
     const target = { name: 'OAuth 대상 Keeper' }
@@ -2194,7 +2195,7 @@ candidates = ["safe.model"]
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const ui = within(container)
     fireEvent.click(await ui.findByText('Keeper OAuth'))
     const field = await ui.findByRole('textbox', { name: 'OAuth 대상 Keeper' })
@@ -2240,7 +2241,7 @@ candidates = ["safe.model"]
       if (!found) throw new Error(`Missing button: ${text}`)
       found.click()
     }
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
       if (!tab) throw new Error('OAuth tab not ready')
@@ -2317,7 +2318,7 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(40)

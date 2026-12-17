@@ -9,6 +9,7 @@ import { createPreloadableLazy } from '../../lib/lazy-component'
 import { resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 import { resourceCache } from '../../core/resource-cache'
 import type { GoalsTabProps } from './goals-tab-reads'
 import { workTabs } from './subroutes'
@@ -92,7 +93,7 @@ it.each(['GoalsTab', 'WorkWorkspace'] as const)('can mount a cold %s on its own'
   auth.authSession.value = makeSignedInSession()
   answerReads()
   const module = await import('./index')
-  const view = render(h(module[entry], props))
+  const view = render(routed(module[entry], props))
 
   expect((await view.findByRole('status')).textContent).toBe('워크스페이스 불러오는 중…')
   chunk.release(ready)

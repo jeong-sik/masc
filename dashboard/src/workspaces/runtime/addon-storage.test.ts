@@ -6,6 +6,7 @@ import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonsTab } from './addons-tab'
 
 afterEach(() => {
@@ -76,7 +77,7 @@ it('refreshes the selected installation after a start or stop at the same revisi
     if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     return Response.json({})
   })
-  render(html`<${AddonsTab} subroute="addons" entityId="studio" onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(html`<${RoutedScreen} screen=${AddonsTab} subroute="addons" entityId="studio" onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
   const connect = () => screen.queryByRole('button', { name: 'audio 폴더 연결' })
   await screen.findByText('/test/audio')
   expect(connect()).toBeNull()
@@ -123,7 +124,7 @@ it('keeps grants off a fallback selection and lets an operator revoke a stopped 
     if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     return Response.json({})
   })
-  const view = render(html`<${AddonsTab} subroute="addons" entityId="gone" onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} subroute="addons" entityId="gone" onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
   await screen.findByTestId('addon-address-missing')
   const panel = () => screen.queryByRole('region', { name: '공유 폴더와 권한' })
   expect(panel()).toBeNull()

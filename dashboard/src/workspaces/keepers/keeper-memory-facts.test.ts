@@ -14,6 +14,7 @@ import {
   keeperMemoryJournalFromLegacy,
   keeperMemoryKeeper,
 } from '../../test-support/keeper-memory-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { resourceCache } from '../../core/resource-cache'
 import { FactSeen, digestHead } from './keeper-memory-fact-cells'
 import { KeeperMemoryTab } from './keeper-memory-tab'
@@ -97,7 +98,7 @@ function layOutClaims() {
 }
 
 async function openTab(section: 'Ordinary Memory Facts' | 'Source-Bound Memory Facts') {
-  const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
+  const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
   fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
   const table = await waitFor(() => {
     const found = view.container.querySelector(`[aria-label="${section}"] table`)
@@ -143,7 +144,7 @@ describe('Keeper memory fact tables', () => {
         path: ['keeperMemoryOsInternals', 'compaction', 'observationsCount'],
       }],
     })
-    const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
 
     expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*observationsCount/)).toBeTruthy()
@@ -281,7 +282,7 @@ describe('Keeper memory fact tables', () => {
     await waitFor(() => expect(table.querySelector('.kp-mem-claim[data-open="true"]')).toBeTruthy())
 
     // The other keeper holds a fact of the same content, so of the same id.
-    view.rerender(html`<${KeeperMemoryTab} keeperName="another-keeper" ownership=${{ kind: 'operator' }} />`)
+    view.rerender(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="another-keeper" ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
 
     await waitFor(() => {

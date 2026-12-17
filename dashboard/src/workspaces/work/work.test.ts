@@ -60,6 +60,7 @@ import {
   parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
@@ -403,7 +404,7 @@ describe('workspaces/work', () => {
 
   async function openWorkTab(subroute: 'tasks' | 'schedules') {
     navigate('/work/' + subroute)
-    render(html`<${WorkWorkspace} subroute=${subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute=${subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
   }
 
@@ -719,7 +720,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="goals" onNavigate=${onNavigate} onInspect=${onInspect} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${onNavigate} onInspect=${onInspect} />`,
       { container },
     )
     await flushUi()
@@ -815,7 +816,7 @@ describe('workspaces/work', () => {
     })
 
     function openTab() {
-      render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     }
 
     // The button's text changes while a read is out; its label attribute does not.
@@ -1264,7 +1265,7 @@ describe('workspaces/work', () => {
 
     function mount() {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-      render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       expect(reads).toEqual({ goals: 1, verification: 1 })
     }
 
@@ -1372,7 +1373,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const panel = container.querySelector('[aria-label="연결 Task 검증 판정"]')!
     const refresh = [...panel.querySelectorAll('button')]
@@ -1445,7 +1446,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${WorkWorkspace} subroute="goals" entityId="goal-selected" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-selected" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const transition = container.querySelector('[aria-label="목표 단계 전환"]')!
     const pause = [...transition.querySelectorAll('button')].find((button) => button.textContent?.trim() === '일시정지')!
@@ -1490,7 +1491,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -1508,7 +1509,7 @@ describe('workspaces/work', () => {
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
     render(
-      html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -1554,7 +1555,7 @@ describe('workspaces/work', () => {
         return jsonResponse({ error: 'unsupported_route' }, 404)
       }) as typeof fetch
 
-      render(html`<${WorkWorkspace} subroute="goals" entityId="goal-relayed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-relayed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(container.textContent).toContain('Observed Goal')
       expect(container.textContent).not.toContain('+ 새 목표')
@@ -1563,7 +1564,7 @@ describe('workspaces/work', () => {
       expect(container.querySelector('[aria-label="목표 최종 완료 확인"]')).toBeNull()
 
       render(null, { container })
-      render(html`<${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(container.textContent).toContain('Observed Task')
       expect(container.textContent).not.toContain('+ 새 Task')
@@ -1615,7 +1616,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const filterLabel = () => container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')!.selectedOptions[0]?.textContent
@@ -1702,7 +1703,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -1773,7 +1774,7 @@ describe('workspaces/work', () => {
     try {
       await flushUi()
       expect(observerConnected.value).toBe(true)
-      render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(approvalReads).toBe(1)
       expect(askReads).toBe(1)
@@ -1891,7 +1892,7 @@ describe('workspaces/work', () => {
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     const row = [...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
@@ -1944,7 +1945,7 @@ describe('workspaces/work', () => {
       return jsonResponse({ goals: [] })
     })
     const openInbox = async (entityId?: string) => {
-      render(html`<${WorkWorkspace} subroute="inbox" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
     }
     const target = () => container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')
@@ -1988,7 +1989,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(
-      html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const chip = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
@@ -2120,7 +2121,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(
-      html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -2186,7 +2187,7 @@ describe('workspaces/work', () => {
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const select = async (tool: string) => {
       const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
@@ -2234,7 +2235,7 @@ describe('workspaces/work', () => {
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     for (const { tool, expected } of cases) {
       const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
@@ -2340,7 +2341,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -2465,7 +2466,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -2486,7 +2487,7 @@ describe('workspaces/work', () => {
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
     render(
-      html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -2505,7 +2506,7 @@ describe('workspaces/work', () => {
       isCandleTabLedgerRead(input, init)
         ? jsonResponse({ data: gqlCandleLedgerReady({ balances }) })
         : jsonResponse({})) as typeof fetch
-    render(html`<${WorkWorkspace} subroute="candle" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="candle" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const table = container.querySelector('[aria-label="Keeper Candle 리더보드"] table')!
     const heads = [...table.querySelectorAll('th')]
@@ -2635,7 +2636,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="candle" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="candle" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi()
@@ -2770,7 +2771,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -2835,7 +2836,7 @@ describe('workspaces/work', () => {
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({ tasks: [], requests: [], events: [], next_cursor: null })
     })
-    render(html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     await pickTasksFilter('all')
     expect(container.textContent).toContain('First Workspace Task')
@@ -2897,7 +2898,7 @@ describe('workspaces/work', () => {
       return Promise.resolve(jsonResponse({}))
     })
 
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     ;[...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
       .find((element) => element.textContent?.trim().startsWith('24h Decisions'))!.click()
@@ -2953,7 +2954,7 @@ describe('workspaces/work', () => {
       return Promise.resolve(jsonResponse({}))
     })
 
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(scheduleReads).toEqual(['/api/v1/dashboard/scheduled-automation/failures'])
@@ -3008,7 +3009,7 @@ describe('workspaces/work', () => {
     try {
       await flushUi()
       expect(observerConnected.value).toBe(true)
-      render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(scheduleReads).toBe(1)
       expect(container.textContent).not.toContain('scheduled-turn')
@@ -3069,7 +3070,7 @@ describe('workspaces/work', () => {
       return Promise.resolve(jsonResponse({}))
     })
 
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     const rows = [...container.querySelectorAll<HTMLElement>('.wk-row-btn')]
@@ -3110,7 +3111,7 @@ describe('workspaces/work', () => {
       return Promise.resolve(jsonResponse({}))
     })
 
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     const syncSlot = () => container.querySelector('[data-testid="inbox-queue-sync-slot"]')
@@ -3205,7 +3206,7 @@ describe('workspaces/work', () => {
       return Promise.resolve(jsonResponse({}))
     })
 
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(container.textContent).toContain('Persistent confirmation evidence body')
@@ -3291,7 +3292,7 @@ describe('workspaces/work', () => {
       { id: 'goal-done', title: 'Finished goal', phase: 'COMPLETED' },
       { id: 'goal-open', title: 'Goal under way', phase: 'EXECUTING' },
     ])
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
 
     const list = container.querySelector('[aria-label="목표 목록"]')!.textContent
@@ -3304,7 +3305,7 @@ describe('workspaces/work', () => {
 
   it('Goals says the filter left none when Goals were read, and that there are none when none were', async () => {
     globalThis.fetch = goalsFetch([{ id: 'goal-done', title: 'Finished goal', phase: 'COMPLETED' }])
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
 
     expect(container.textContent).toContain('읽은 목표 1건 중 조건에 맞는 것이 없습니다.')
@@ -3318,7 +3319,7 @@ describe('workspaces/work', () => {
     render(null, { container })
     resourceCache.clearAll()
     globalThis.fetch = goalsFetch([])
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
     expect(container.textContent).toContain('표시할 목표가 없습니다.')
     expect(container.textContent).not.toContain('조건에 맞는 것이 없습니다.')
@@ -3359,7 +3360,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${onNavigate} onInspect=${onInspect} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${onNavigate} onInspect=${onInspect} />`, { container })
     await flushUi(3)
 
     // Phase filter uses PopoverMenu with menuitemradio options
@@ -3383,7 +3384,7 @@ describe('workspaces/work', () => {
     // 0-hold Candle diagnostics defaults collapsed
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${WorkWorkspace} subroute="candle" onNavigate=${onNavigate} onInspect=${onInspect} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="candle" onNavigate=${onNavigate} onInspect=${onInspect} />`, { container })
     await flushUi(3)
     const diagDisclosure = container.querySelector<HTMLDetailsElement>('[data-testid="candle-diagnostics-disclosure"]')
     expect(diagDisclosure).not.toBeNull()
@@ -3520,7 +3521,7 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
 
     // The tab opens on the Goals not finished yet: the Completed one is out of
@@ -3628,7 +3629,7 @@ describe('workspaces/work', () => {
         fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
       })
       const renderTasks = () => render(
-        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
       try {
@@ -3763,7 +3764,7 @@ describe('workspaces/work', () => {
       try {
         await flushUi()
         expect(observerConnected.value).toBe(stream === 'connected')
-        render(html`<${WorkWorkspace} subroute=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
         await flushUi(4)
 
         // The tab's lists are still out and no entry is selected.
@@ -3800,7 +3801,7 @@ describe('workspaces/work', () => {
       try {
         await flushUi()
         expect(observerConnected.value).toBe(true)
-        render(html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
         // The workspace asked for the read module with the stream up. The
         // stream drops before the module arrives, so no read starts early.
         stopObserverStream()
@@ -3842,7 +3843,7 @@ describe('workspaces/work', () => {
         expect(reads.goalListReads()).toBe(1)
         expect(reads.materialsReads()).toBe(early)
 
-        render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
         reads.releaseLists()
         await flushUi(8)
         expect(container.querySelector('.md-detail')!.textContent).toContain('First goal')
@@ -3893,7 +3894,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -3934,7 +3935,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -3971,7 +3972,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -4029,7 +4030,7 @@ describe('workspaces/work', () => {
     navigate('/work/tasks?view=rejected')
     try {
       render(
-        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
       await flushUi(4)
@@ -4075,7 +4076,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -4117,7 +4118,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-2" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-2" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -4152,7 +4153,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-2" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-2" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -4183,7 +4184,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="goals" entityId="goal-2" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-2" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -4230,7 +4231,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4265,7 +4266,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4302,7 +4303,7 @@ describe('workspaces/work', () => {
     const claimed = { id: 'task-old', title: 'Old task', status: 'claimed', assignee: 'sangsu', priority: 2, goal_id: null }
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', { task: claimed })) as typeof fetch
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4317,7 +4318,7 @@ describe('workspaces/work', () => {
     resourceCache.clearAll()
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'backlog', { task: claimed })) as typeof fetch
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4347,7 +4348,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4377,7 +4378,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(8)
@@ -4401,7 +4402,7 @@ describe('workspaces/work', () => {
       task: { id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goal_id: null },
     })) as typeof fetch
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4438,7 +4439,7 @@ describe('workspaces/work', () => {
     })) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4457,7 +4458,7 @@ describe('workspaces/work', () => {
     })) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-deleted" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-deleted" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4478,7 +4479,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -4502,7 +4503,7 @@ describe('workspaces/work', () => {
     const onNavigate = vi.fn()
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-77', 'not_observed')) as typeof fetch
 
-    render(html`<${WorkWorkspace} subroute="tasks" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
     // An empty list with nothing typed has no id to look up.
     await pickTasksFilter('cancelled')
@@ -4543,7 +4544,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="goals" entityId="goal-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -4655,7 +4656,7 @@ describe('workspaces/work', () => {
 
     // 2. Worker on Goals & Candle skips CanAdmin endpoints and hides Admin-only controls
     seenUrls.length = 0
-    render(html`<${WorkWorkspace} subroute="goals" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => u.includes('/api/v1/goals/confirmation'))).toBe(false)
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('최종 완료 확정'))).toBe(false)
@@ -4663,7 +4664,7 @@ describe('workspaces/work', () => {
     seenUrls.length = 0
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => isGoalCandleObservationRead(u))).toBe(false)
     expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
@@ -4747,7 +4748,7 @@ describe('workspaces/work', () => {
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(container.querySelector('[data-testid="inbox-admin-locked"]')).toBeNull()
 
@@ -4850,7 +4851,7 @@ describe('workspaces/work', () => {
       }) as typeof fetch
 
       render(
-        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
       await flushUi(3)
@@ -4921,7 +4922,7 @@ describe('workspaces/work', () => {
       }) as typeof fetch
 
       render(
-        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
       await flushUi(3)
@@ -4973,7 +4974,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
 
     render(
-      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(3)
@@ -5022,7 +5023,7 @@ describe('workspaces/work', () => {
     authSession.value = makePlayerSession()
 
     // Tasks: mount + epoch bump must issue zero reads
-    render(html`<${WorkWorkspace} subroute="tasks" entityId="t-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="t-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     bumpSessionEpoch()
     await flushUi(8)
@@ -5031,7 +5032,7 @@ describe('workspaces/work', () => {
     // Inbox: mount + filter switch to non-all + manual refresh must issue zero reads
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     const approvalChip = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('Tool Approvals'))
@@ -5219,7 +5220,7 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${WorkWorkspace} subroute="tasks" entityId="task-goalless-1" onNavigate=${vi.fn()} onInspect=${onInspect} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-goalless-1" onNavigate=${vi.fn()} onInspect=${onInspect} />`, { container })
     await flushUi(12)
 
     // Evidence + Runs are strictly on-demand (not fetched on mount)
@@ -5272,7 +5273,7 @@ describe('workspaces/work', () => {
     // Inbox gate mode, saved rule delete, and Auto-Judge retry
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(12)
     const gateChip = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Channel Gate'))!
     gateChip.click()

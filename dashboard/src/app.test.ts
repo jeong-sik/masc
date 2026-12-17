@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useEffect } from 'react'
 import { h } from './lib/html'
 import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../fixtures/observer/headers'
 import { App, RECONNECT_EVERY_MS, shouldBootstrapCommandPaletteShortcut } from './app'
-import { authSession, registerWorkspaceTargets, resetAuthStateForTests, selectWorkspace } from './core/auth'
+import {
+  authSession,
+  bumpSessionEpoch,
+  registerWorkspaceTargets,
+  resetAuthStateForTests,
+  selectWorkspace,
+} from './core/auth'
 import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
 import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
@@ -15,12 +22,14 @@ import {
   isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
 } from './test-support/gate-graphql'
-import { currentRoute, navigate, resetRouterForTests } from './routes/router'
+import { currentRoute, navigate, resetRouterForTests, routeAddress } from './routes/router'
 import {
   WORKSPACE_LOADERS,
   getWorkspaceComponent,
   preloadWorkspace,
   resetWorkspaceRegistryForTests,
+  type WorkspaceComponent,
+  type WorkspaceViewProps,
 } from './workspaces/registry'
 import {
   activeOverlay,
@@ -530,6 +539,222 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     }
   })
 
+  it('keeps the screen that is left on display, at its own address and marked busy, until the code of the next one arrives', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return jsonResponse({
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
+      return jsonResponse({ ok: true })
+    })
+    // A screen reads what its address names, so drawing it with an address it is not at sends its reads again.
+    const lanesDrawnAt = new Set<string>()
+    const LanesStub = ({ route }: WorkspaceViewProps) => {
+      lanesDrawnAt.add(routeAddress(route))
+      return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
+    }
+    const WorkStub = () => h('p', { 'data-testid': 'work-stub' }, 'work')
+    let workCodeArrives = (_code: { default: WorkspaceComponent }): void => {}
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesStub })
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+    vi.spyOn(WORKSPACE_LOADERS.work, 'load').mockReturnValue(new Promise((resolve) => { workCodeArrives = resolve }))
+    vi.spyOn(WORKSPACE_LOADERS.work, 'preloadSubroute').mockResolvedValue(undefined)
+    window.location.hash = '#/lanes?view=patchbay'
+    resetRouterForTests('/lanes?view=patchbay')
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      const lanes = await within(container).findByTestId('lanes-stub')
+      const main = within(container).getByRole('main')
+      // The first screen is drawn for the address itself: nothing is kept, so nothing is marked.
+      expect(main.hasAttribute('aria-busy')).toBe(false)
+
+      await act(async () => {
+        navigate('/work/goals')
+      })
+      expect(window.location.hash).toBe('#/work/goals')
+      expect(within(container).getByTestId('lanes-stub')).toBe(lanes)
+      // React hides a screen behind a loading notice instead of removing it.
+      expect(lanes.style.display).toBe('')
+      expect(container.querySelector('.ap-gate')).toBeNull()
+      // The navigation has moved on; the kept screen says it is about to be replaced.
+      expect(main.getAttribute('aria-busy')).toBe('true')
+      expect(main.classList.contains('ap-main--stale')).toBe(true)
+
+      await act(async () => {
+        workCodeArrives({ default: WorkStub })
+      })
+      await within(container).findByTestId('work-stub')
+      expect(within(container).queryByTestId('lanes-stub')).toBeNull()
+      expect([...lanesDrawnAt]).toEqual(['/lanes?view=patchbay'])
+      expect(main.hasAttribute('aria-busy')).toBe(false)
+      expect(main.classList.contains('ap-main--stale')).toBe(false)
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
+
+  it('keeps the screen that is left only in the session epoch it was drawn in, so a new epoch does not mount it again', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return jsonResponse({
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
+      return jsonResponse({ ok: true })
+    })
+    // A screen starts its reads when it mounts.
+    let lanesMounts = 0
+    const LanesStub = () => {
+      useEffect(() => { lanesMounts += 1 }, [])
+      return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
+    }
+    const WorkStub = () => h('p', { 'data-testid': 'work-stub' }, 'work')
+    let workCodeArrives = (_code: { default: WorkspaceComponent }): void => {}
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesStub })
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+    vi.spyOn(WORKSPACE_LOADERS.work, 'load').mockReturnValue(new Promise((resolve) => { workCodeArrives = resolve }))
+    vi.spyOn(WORKSPACE_LOADERS.work, 'preloadSubroute').mockResolvedValue(undefined)
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      const lanes = await within(container).findByTestId('lanes-stub')
+      await act(async () => {
+        navigate('/work/goals')
+      })
+      // The move waits for the code of Work with Lanes on display.
+      expect(lanes.style.display).toBe('')
+
+      // A role check or a switch of workspace target moves the epoch while the code of Work is on its way.
+      await act(async () => {
+        bumpSessionEpoch()
+      })
+      // Lanes is not drawn again under the new epoch. The next address is drawn instead: its loading notice
+      // shows, and React hides Lanes behind it until the code arrives.
+      expect(lanesMounts).toBe(1)
+      expect(lanes.style.display).toBe('none')
+      const main = within(container).getByRole('main')
+      expect(within(main).getByRole('status').textContent).toContain('워크스페이스 불러오는 중')
+
+      await act(async () => {
+        workCodeArrives({ default: WorkStub })
+      })
+      await within(container).findByTestId('work-stub')
+      expect(within(container).queryByTestId('lanes-stub')).toBeNull()
+      expect(lanesMounts).toBe(1)
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
+
+  it('keeps the screen that is left only if it was on display, so a first session answer during a move does not mount the screen a gate stood in for', async () => {
+    let answerSession = (): void => {}
+    const sessionAnswer = new Promise<void>((resolve) => { answerSession = resolve })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return jsonResponse({
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
+        })
+      }
+      if (url === '/auth/session') {
+        await sessionAnswer
+        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
+      return jsonResponse({ ok: true })
+    })
+    // A screen starts its reads when it mounts.
+    let lanesMounts = 0
+    const LanesStub = () => {
+      useEffect(() => { lanesMounts += 1 }, [])
+      return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
+    }
+    const WorkStub = () => h('p', { 'data-testid': 'work-stub' }, 'work')
+    let workCodeArrives = (_code: { default: WorkspaceComponent }): void => {}
+    resetWorkspaceRegistryForTests()
+    const lanesLoad = vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesStub })
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+    vi.spyOn(WORKSPACE_LOADERS.work, 'load').mockReturnValue(new Promise((resolve) => { workCodeArrives = resolve }))
+    vi.spyOn(WORKSPACE_LOADERS.work, 'preloadSubroute').mockResolvedValue(undefined)
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      // While the session is probed, a gate is on display at /lanes. The code of Lanes has been fetched behind
+      // it, so a Lanes kept by mistake would mount at once.
+      expect(container.querySelector('[data-testid="route-gate-probing"]')).not.toBeNull()
+      expect(lanesLoad).toHaveBeenCalled()
+
+      // React draws nothing inside act, so the first session answer lands after the move and before React
+      // draws the address it defers. In separate acts the deferred render would already be committed: a gate
+      // does not wait for code.
+      await act(async () => {
+        navigate('/work/goals')
+        answerSession()
+        await vi.waitFor(() => { expect(authSession.peek().kind).toBe('signed_in') }, { timeout: 5_000 })
+      })
+      // The next address is drawn: its loading notice shows, and Lanes, which was never on display, does not mount.
+      expect(lanesMounts).toBe(0)
+      expect(within(container).queryByTestId('lanes-stub')).toBeNull()
+      const main = within(container).getByRole('main')
+      expect(within(main).getByRole('status').textContent).toContain('워크스페이스 불러오는 중')
+
+      await act(async () => {
+        workCodeArrives({ default: WorkStub })
+      })
+      await within(container).findByTestId('work-stub')
+      expect(lanesMounts).toBe(0)
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
+
   it('lets the error card be left by its buttons: `다시 시도` draws the address again, `Lanes로 이동` clears the card at Lanes and goes to Lanes from another view', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -579,6 +804,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     resetWorkspaceRegistryForTests()
     vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesThatFails })
     vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+    vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockResolvedValue({ default: () => { throw theFailure } })
     const card = () => container.querySelector<HTMLElement>('.ap-gate[role="alert"]')
 
     try {
@@ -639,6 +865,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
       })
       expect(card()).toBeNull()
+
+      // Another workspace fails: its card leaves with it, and the workspace is not drawn again on the way out.
+      await act(async () => {
+        navigate('/account')
+      })
+      await waitFor(() => {
+        expect(card()?.textContent).toContain('the view failed')
+      })
+      const failuresAtAccount = workspaceFailures()
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
+      })
+      expect(card()).toBeNull()
+      expect(workspaceFailures()).toBe(failuresAtAccount)
     } finally {
       resetWorkspaceRegistryForTests()
     }
@@ -687,6 +928,7 @@ describe('workspaces/registry preloadWorkspace', () => {
       const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KnowledgeComp, {
+          route: currentRoute.value,
           subroute: '',
           onNavigate: () => {},
           onInspect: () => {},
@@ -715,6 +957,7 @@ describe('workspaces/registry preloadWorkspace', () => {
       const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KeepersComp, {
+          route: currentRoute.value,
           subroute: '',
           onNavigate: () => {},
           onInspect: () => {},
@@ -746,6 +989,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     try {
       act(() => {
         render(h(Suspense, { fallback: h(Fallback) }, h(getWorkspaceComponent('work'), {
+          route: currentRoute.value,
           subroute: '',
           onNavigate: () => {},
           onInspect: () => {},

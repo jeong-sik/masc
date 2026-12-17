@@ -9,6 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 
@@ -362,14 +363,14 @@ describe('KeeperSlackBotSection', () => {
   it('shows the bot card on a Person Keeper config tab to an Admin only', async () => {
     answerConnector(slackRow([keeperApp('mina')]))
     const ownership = { kind: 'person', ownerAccountId: 'acct-owner-9' } as const
-    const admin = render(html`<${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
+    const admin = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
 
     await admin.findByTestId('keeper-slack-bot-app')
     expect(admin.getByTestId('keeper-config-person-slack-bot')).toBeTruthy()
     admin.unmount()
 
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-2', csrfToken: 'csrf-worker' })
-    const worker = render(html`<${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
+    const worker = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
     expect(worker.getByTestId('keeper-config-person-notice')).toBeTruthy()
     expect(worker.queryByTestId('keeper-config-person-slack-bot')).toBeNull()
   })

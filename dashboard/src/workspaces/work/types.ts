@@ -18,7 +18,6 @@ import { isStringArray } from '../../lib/type-guards'
  *   all milli parsers distinguish absent (`"없음"`) from zero (`"0.000"`).
  */
 
-import type { ReactNode } from 'react'
 import { parseStoredHandoff, type StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
@@ -36,21 +35,7 @@ import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../cor
 import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 
-export interface WorkspaceInspectPayload {
-  title: string
-  subtitle?: string
-  kind: string
-  data?: unknown
-  render?: () => ReactNode
-}
-
-export interface WorkspaceViewProps {
-  subroute: string
-  entityId?: string
-  entityTab?: string
-  onNavigate: (path: string) => void
-  onInspect: (payload: WorkspaceInspectPayload) => void
-}
+export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export { normalizeWorkSubroute, type WorkSubroute } from './subroutes'
 

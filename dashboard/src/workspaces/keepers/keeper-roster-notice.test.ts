@@ -14,6 +14,7 @@ import {
   makeKeepersRosterGqlEnvelope,
   makeKeepersTurnsGqlEnvelope,
 } from '../../test-support/keepers-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeepersWorkspace } from './index'
 import { KeeperRosterNotice } from './keeper-roster-notice'
 
@@ -21,7 +22,7 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 
 function workspace(name?: string) {
   resetRouterForTests(name ? '/keepers/' + name + '/chat' : '/keepers')
-  return render(html`<${KeepersWorkspace} subroute="" entityId=${name} entityTab="chat"
+  return render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${name} entityTab="chat"
     onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
 }
 

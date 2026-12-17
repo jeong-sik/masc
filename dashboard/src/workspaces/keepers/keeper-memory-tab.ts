@@ -23,7 +23,7 @@ import { TargetLockedAction } from '../../components/primitives/target-locked-ac
 import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
-import { currentRoute } from '../../routes/router'
+import type { ResolvedRoute } from '../../routes/router'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
@@ -71,6 +71,8 @@ const KEEPER_MERGE_VELOCITY_SERIES: readonly UPlotSeriesSpec[] = [
 ]
 
 export interface KeeperMemoryTabProps {
+  /** The address the Keepers screen is drawn for. */
+  readonly route: ResolvedRoute
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
 }
@@ -127,7 +129,7 @@ export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
       </section>
     `
   }
-  const route = currentRoute.value
+  const { route } = props
   const id = route.query.postcard
   const postcardId = route.workspace === 'keepers' && route.entityId === props.keeperName
     && route.entityTab === 'memory' && id && (ordinaryMemoryIdPattern.test(id) || personalMemoryIdPattern.test(id)) ? id : undefined

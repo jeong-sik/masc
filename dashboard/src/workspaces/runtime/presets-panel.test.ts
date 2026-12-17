@@ -8,6 +8,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { RuntimeWorkspace } from './index'
 import { decodePresetShow } from './presets-wire'
 import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
@@ -234,7 +235,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     await flushUi()
   }
   const mount = () => {
-    render(html`<${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     click('[data-section="presets"]')
   }
   const open = async (name: string) => {
@@ -411,7 +412,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('names the Prompts view drafts the restore leaves, in its confirm', async () => {
     serve(() => jsonResponse({}))
-    render(html`<${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await pick('keeper.worldview')
     click('[data-view="edit"]')
     await flushUi()

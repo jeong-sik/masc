@@ -15,6 +15,7 @@ import {
   makePublishedArtifactsListingGqlEnvelope,
   parseGqlVariables,
 } from '../../test-support/published-artifacts-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { ArtifactsTab } from './artifacts-tab'
 
 const PNG_1X1 = Uint8Array.from(atob(
@@ -84,7 +85,7 @@ describe('ArtifactsTab RBAC access control', () => {
     // Worker can list & read published artifacts
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member', displayName: 'member' })
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
     await waitFor(() => expect(view.container.textContent).toContain('Worker readable body'))
 
@@ -94,7 +95,7 @@ describe('ArtifactsTab RBAC access control', () => {
     seenUrls.length = 0
     authSession.value = makePlayerSession()
     const playerView = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
     await waitFor(() => expect(playerView.queryByTestId('artifacts-admin-locked')).not.toBeNull())
     expect(seenUrls).toEqual([])
@@ -132,7 +133,7 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     // While media is in flight: iframe MUST NOT mount yet (zero pre-hydration 401 flash!)
@@ -184,7 +185,7 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     await waitFor(() => {
@@ -225,7 +226,7 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     await waitFor(() => {
@@ -284,7 +285,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     await waitFor(() => {
@@ -408,7 +409,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     vi.stubGlobal('fetch', fetchMock)
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     await waitFor(() => {
@@ -501,7 +502,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       )
 
       const view = render(html`
-        <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+        <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
       `)
 
       await waitFor(() => {
@@ -534,7 +535,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       vi.stubGlobal('fetch', fetchMock)
 
       const view = render(html`
-        <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+        <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
       `)
 
       await waitFor(() => {
@@ -603,7 +604,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     )
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     await waitFor(() => {
@@ -692,7 +693,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     )
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     const importBtn = await view.findByTestId('artifacts-import-btn')
@@ -744,7 +745,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       return new Response(null, { status: 404 })
     }))
 
-    const view = render(html`<${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(await view.findByTestId('artifacts-import-btn'))
     fireEvent.input(await view.findByTestId('artifacts-import-attachment-input'), { target: { value: attachmentId } })
     fireEvent.click(view.getByTestId('artifacts-import-submit-btn'))
@@ -861,7 +862,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     )
 
     const view = render(html`
-      <${ArtifactsTab} subroute="artifacts" entityId=${otherId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${otherId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
 
     await waitFor(() => {
@@ -926,7 +927,7 @@ describe('ArtifactsTab links that name a revision', () => {
     }))
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member', displayName: 'member' })
     const documentUrls = () => seenUrls.filter((url) => isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId)
-    const tab = () => html`<${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    const tab = () => html`<${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
 
     resetRouterForTests(`/knowledge/artifacts/${artId}?revision=2`)
     const fixed = render(tab())
@@ -983,7 +984,7 @@ describe('ArtifactsTab external sharing', () => {
   }
 
   const tab = (entityId: string) => html`
-    <${ArtifactsTab} subroute="artifacts" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
   `
   const pressed = (element: HTMLElement) => element.getAttribute('aria-pressed')
 
@@ -1500,7 +1501,7 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
 
     try {
       const view = render(html`
-        <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+        <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
       `)
 
       let srcDoc = ''

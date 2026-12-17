@@ -9,6 +9,7 @@ import { entityPath, ROUTE } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { TopBar } from '../../shell/top-bar'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { readLaneAddons } from './addon-address'
 import { AddonsTab } from './addons-tab'
 import { blue, green, browserRack, browserWorker } from './addon-browser.test-fixture'
@@ -87,7 +88,7 @@ describe('Add-ons browser connections', () => {
   })
 
   const open = (entityId?: string) => render(html`
-    <${AddonsTab} subroute="addons" entityId=${entityId} onInspect=${inspect} onNavigate=${navigate} />
+    <${RoutedScreen} screen=${AddonsTab} subroute="addons" entityId=${entityId} onInspect=${inspect} onNavigate=${navigate} />
   `)
   const count = (path: string) => requests.filter((value) => value === path).length
   const panel = () => within(screen.getByTestId('browser-lane-section'))

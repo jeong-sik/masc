@@ -43,7 +43,7 @@ import {
   type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
-import { currentRoute } from '../../routes/router'
+import type { ResolvedRoute } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
@@ -68,6 +68,8 @@ import type {
 } from './types'
 
 export interface KeeperConfigTabProps {
+  /** The address the Keepers screen is drawn for. */
+  readonly route: ResolvedRoute
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
   readonly onMutated: () => void
@@ -113,7 +115,11 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
         `}
         ${canAccessAdmin(authSession.value) && html`
           <section className="kp-card" aria-label="Slack 전용 봇" data-testid="keeper-config-person-slack-bot">
-            <${KeeperSlackBotSection} key=${`slack-bot-${props.keeperName}`} keeperName=${props.keeperName} />
+            <${KeeperSlackBotSection}
+              key=${`slack-bot-${props.keeperName}`}
+              keeperName=${props.keeperName}
+              routeSection=${props.route.query.section}
+            />
           </section>
         `}
       </div>
@@ -192,6 +198,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const providersAbortRef = useRef<AbortController | null>(null)
   const lastAppliedSectionRef = useRef<string | undefined>(undefined)
   activeKeeperRef.current = keeperName
+  const routeSection = props.route.query.section
+  // A schema read picks its category when it answers, by the section of the address the tab is drawn for then.
+  const routeSectionRef = useRef(routeSection)
+  routeSectionRef.current = routeSection
 
   useEffect(() => {
     mountedRef.current = true
@@ -239,23 +249,22 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!afterApply) {
       setPatchOutcome(null)
     }
-    const routeSection = currentRoute.peek().query.section
-    const requestedCat = resolveSectionCategoryId(categories, routeSection)
+    const section = routeSectionRef.current
+    const requestedCat = resolveSectionCategoryId(categories, section)
     const firstCat = categories[0]?.id ?? ''
     setActiveCategoryId((cur) => {
       if (cur && categories.some((c) => c.id === cur)) {
         return cur
       }
       if (requestedCat) {
-        lastAppliedSectionRef.current = routeSection
+        lastAppliedSectionRef.current = section
         return requestedCat
       }
       return firstCat
     })
   }, [keeperName, adminLocked])
 
-  const routeSection = currentRoute.value.query.section
-  const preferredProvider = routeSection === 'oauth' ? currentRoute.value.query.provider : undefined
+  const preferredProvider = routeSection === 'oauth' ? props.route.query.provider : undefined
   const oauthHeading = oauthFocus.heading
   useEffect(() => {
     if (routeSection !== 'oauth') return
@@ -634,7 +643,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       <!-- Messenger, OAuth Identity, Secrets & Webhooks Section -->
       <div className="kp-grid-2 kp-config-connections">
         ${canReadOAuth && html`
-          <${KeeperMessengerCard} keeperName=${keeperName} />
+          <${KeeperMessengerCard} keeperName=${keeperName} routeSection=${routeSection} />
         `}
         ${canAccessKeeperPrivateContent(ownership, session) && html`
           <${SlackGuestsCard} key=${`slack-guests-${keeperName}`} keeperName=${keeperName} />

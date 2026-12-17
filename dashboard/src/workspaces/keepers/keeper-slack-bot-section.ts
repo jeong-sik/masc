@@ -16,7 +16,6 @@ import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import { KEEPER_SLACK_BOT_SECTION, settingsConnectorsPath } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { SLACK_UNBIND_PATH, unbindRequestBody } from '../runtime/connector-bindings'
 import { liveRemainingOverlap, type SlackAppOverlap } from '../runtime/slack-app-meta'
@@ -48,15 +47,17 @@ function releaseSummary(keeperName: string, released: number, alreadyFree: numbe
 
 export interface KeeperSlackBotSectionProps {
   readonly keeperName: string
+  /** The `section` named by the address the Keepers screen is drawn for. This one takes the focus. */
+  readonly routeSection: string | undefined
 }
 
-export function KeeperSlackBotSection({ keeperName }: KeeperSlackBotSectionProps): ReactElement {
+export function KeeperSlackBotSection({ keeperName, routeSection }: KeeperSlackBotSectionProps): ReactElement {
   // A new session starts the section over in the same render: the open form
   // and its typed tokens go, and so does whatever was in flight.
-  return html`<${SlackBotSectionBody} key=${sessionEpoch.value} keeperName=${keeperName} />`
+  return html`<${SlackBotSectionBody} key=${sessionEpoch.value} keeperName=${keeperName} routeSection=${routeSection} />`
 }
 
-function SlackBotSectionBody({ keeperName }: KeeperSlackBotSectionProps): ReactElement {
+function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSectionProps): ReactElement {
   const read = useKeeperSlackConnector()
   const row = read.kind === 'value' ? read.data : null
   const app = row === null ? null : keeperSlackApp(row, keeperName)
@@ -79,7 +80,6 @@ function SlackBotSectionBody({ keeperName }: KeeperSlackBotSectionProps): ReactE
     }
   }, [])
 
-  const routeSection = currentRoute.value.query.section
   useEffect(() => {
     if (routeSection !== KEEPER_SLACK_BOT_SECTION) return
     headingRef.current?.focus({ preventScroll: true })

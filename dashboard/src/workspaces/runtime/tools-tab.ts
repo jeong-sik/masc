@@ -104,7 +104,7 @@ import {
   type BindForm,
 } from './connector-bindings'
 import { keeperToolsPath, ROUTE } from '../../routes/paths'
-import { currentRoute, SETTINGS_CONNECTORS } from '../../routes/router'
+import { SETTINGS_CONNECTORS } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeToolMetricsSeriesPayload,
@@ -887,14 +887,14 @@ async function fetchDashboardToolsCatalog(signal: AbortSignal): Promise<Result<D
   return mapDashboardToolsCatalog(res.value.dashboardTools)
 }
 
-export function ToolsTab({ onInspect }: WorkspaceViewProps) {
+export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdminTools = canAccessAdmin(session)
   const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
   const epoch = sessionEpoch.value
-  const openConnectors = currentRoute.value.query.section === 'connectors'
+  const openConnectors = route.query.section === 'connectors'
   const [section, setSection] = useState<ToolsSubSection>(openConnectors ? 'connectors' : 'catalog')
   const viewTabs = useManualTabs(section)
   const connectorRouteWasOpen = useRef(openConnectors)

@@ -20,7 +20,7 @@ import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconn
 import { formatObserved } from '../../core/resource-cache'
 import { EQUIPMENT_IDS, PORTRAIT_ITEM_LABELS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
-import { currentRoute } from '../../routes/router'
+import type { ResolvedRoute } from '../../routes/router'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { KeeperMemoryScene } from './keeper-memory-scene'
 import { KeeperGiftWindows } from './keeper-gift-windows'
@@ -43,6 +43,8 @@ import type {
 } from './types'
 
 export interface KeeperPortraitCandleTabProps {
+  /** The address the Keepers screen is drawn for. */
+  readonly route: ResolvedRoute
   readonly keeper: KeeperRosterItem
   readonly onMutated: () => void
   readonly onOpenChatDraft?: (request: string) => void
@@ -68,10 +70,11 @@ const SLOT_NAMES: Record<PortraitSlot, string> = {
 export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
   const { keeper } = props
   return html`<${Wardrobe} key=${JSON.stringify([sessionEpoch.value, keeper.name, keeperOwnershipKey(keeper.ownership),
-    canAccessKeeperPrivateContent(keeper.ownership, authSession.value)])} keeper=${keeper} onOpenChatDraft=${props.onOpenChatDraft} />`
+    canAccessKeeperPrivateContent(keeper.ownership, authSession.value)])} route=${props.route} keeper=${keeper}
+    onOpenChatDraft=${props.onOpenChatDraft} />`
 }
 
-function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps, 'keeper' | 'onOpenChatDraft'>) {
+function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps, 'route' | 'keeper' | 'onOpenChatDraft'>) {
   const [catalogFilter, setCatalogFilter] = useState<PortraitSlot | 'owned' | 'affordable' | ''>('')
   const canReadItems = canAccessMemberWorkspace(authSession.value)
   const canSeeScenes = canAccessKeeperPrivateContent(keeper.ownership, authSession.value)
@@ -200,7 +203,6 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
     ? formatObserved(formatCandleMilli(ledger.balance.decayed_milli))
     : '없음'
 
-  const route = currentRoute.value
   const giftLink = route.workspace === 'keepers' && route.entityId === keeper.name
     && route.entityTab === 'portrait-candle' && route.query['gift-windows'] === '1'
   return html`

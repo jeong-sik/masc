@@ -53,7 +53,6 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
-import { currentRoute } from '../../routes/router'
 import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import {
   computeWorldFlowBucketSizeSec,
@@ -629,7 +628,7 @@ function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual' | 'sse') {
   )
 }
 
-export function MemoryTab(_props: WorkspaceViewProps) {
+export function MemoryTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdminRecovery = canManageWorkspaceContent(session)
@@ -649,7 +648,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const diving = canReadMember && diveEpoch === epoch
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
-  const route = currentRoute.value
+  const { route } = props
   const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
   const linkRevision = memoryQuery?.claim_revision
@@ -691,7 +690,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [storedSelection, setMemorySelection] = useState<WorldMemorySelection>(EMPTY_MEMORY_SELECTION)
   const memorySelection = storedSelection.replyLink && (storedSelection.replyLink !== routeLink || !canReadMember
     || consumedLink.current?.epoch !== epoch) ? EMPTY_MEMORY_SELECTION : storedSelection
-  const worldLocation = readWorldMemoryLocation(currentRoute.value)
+  const worldLocation = readWorldMemoryLocation(route)
   const linkedKind = worldLocation?.kind
   const linkedId = worldLocation?.id
   const lastLinkedLocation = useRef<(WorldMemoryLocation & { epoch: number }) | null>(null)

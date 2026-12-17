@@ -1,10 +1,10 @@
 import { fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 
 type Fixture = Record<string, unknown>
 
@@ -101,7 +101,7 @@ async function openGoal(goals: readonly Fixture[], goalId: string) {
   }))
   const onNavigate = vi.fn()
   const { GoalsTab } = await import('./index')
-  const view = render(h(GoalsTab, { subroute: 'goals', entityId: goalId, onNavigate, onInspect: vi.fn() }))
+  const view = render(routed(GoalsTab, { subroute: 'goals', entityId: goalId, onNavigate, onInspect: vi.fn() }))
   const measurement = await view.findByTestId('goal-latest-measurement')
   return { view, measurement, onNavigate }
 }

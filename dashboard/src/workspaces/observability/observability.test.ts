@@ -5,7 +5,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { ROUTE } from '../../routes/paths'
-import { navigate } from '../../routes/router'
+import { currentRoute, navigate } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseCandleGraphqlRequest } from '../../test-support/candle-graphql'
 import { WORKSPACE_LOADERS } from '../registry'
@@ -98,7 +98,7 @@ describe('the navigation that opens Pulse', () => {
       WORKSPACE_LOADERS.observability.load(),
       preload('pulse', 'link_reached'),
     ])
-    const view = render(h(Workspace, { subroute: 'pulse', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    const view = render(h(Workspace, { route: currentRoute.value, subroute: 'pulse', onNavigate: vi.fn(), onInspect: vi.fn() }))
     try {
       // A fast error is eligible for retry. A late navigation import must
       // not repeat all the reads the mounted tab has just finished.

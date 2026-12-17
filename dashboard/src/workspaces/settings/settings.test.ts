@@ -8,6 +8,7 @@ import {
   resourceCache,
 } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
@@ -160,7 +161,7 @@ describe('workspaces/settings', () => {
 
     const inspected: WorkspaceInspectPayload[] = []
     render(
-      html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
       { container },
     )
     const selectEl = await vi.waitFor(() => {
@@ -303,7 +304,7 @@ describe('workspaces/settings', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${SettingsWorkspace} subroute="runtime" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="runtime" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const input = await vi.waitFor(() => {
       const field = container.querySelector<HTMLInputElement>('[data-field-key="server.port"] input')
       expect(field).not.toBeNull()
@@ -355,7 +356,7 @@ describe('workspaces/settings', () => {
     }) as typeof fetch
 
     render(
-      html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const selectEl = await vi.waitFor(() => {
@@ -394,7 +395,7 @@ describe('workspaces/settings', () => {
     })) as typeof fetch
 
     navigate('/settings?section=candle')
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const activeCategory = container.querySelector('nav button[aria-current="page"]')
       expect(activeCategory?.getAttribute('title')).toBe(SETTINGS_CATEGORY_COPY.board_memory_candle.en)
@@ -448,7 +449,7 @@ describe('workspaces/settings', () => {
       role: 'admin',
       csrfToken: 'csrf-ma',
     })
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-field-key="server.log_level"] select')).not.toBeNull()
     })
@@ -462,7 +463,7 @@ describe('workspaces/settings', () => {
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'worker' })
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(seenUrls).toEqual([])
 
@@ -470,7 +471,7 @@ describe('workspaces/settings', () => {
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(seenUrls).toEqual([])
   })

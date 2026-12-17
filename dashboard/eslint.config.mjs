@@ -81,6 +81,31 @@ export default tseslint.config(
       ],
     },
   },
+  // app.ts and the parts of the shell drawn beside main (top bar, nav rail, mobile nav) sit outside the
+  // screen WorkspaceHost keeps on display, so they may read the address of the moment. Screens use other
+  // shell modules (icons, shell-state), so the rule covers the rest of shell/.
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/app.ts',
+      'src/shell/top-bar.ts',
+      'src/shell/nav-rail.ts',
+      'src/shell/mobile-nav.ts',
+      'src/routes/**',
+      'src/**/*.test.{ts,tsx}',
+      'src/test-support/**',
+    ],
+    languageOptions: {
+      parser: tseslint.parser,
+    },
+    rules: {
+      'no-restricted-properties': ['error', {
+        object: 'currentRoute',
+        property: 'value',
+        message: 'A screen draws from WorkspaceViewProps.route, so a screen kept on display during a move keeps its own address. A handler that needs the address of the moment reads currentRoute.peek().',
+      }],
+    },
+  },
   {
     files: TARGET_FILES,
     linterOptions: {

@@ -12,6 +12,7 @@ import { html } from '../../lib/html'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
@@ -216,7 +217,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
 
-    const view = render(html`<${KeepersWorkspace} subroute="" entityId="alpha-one" entityTab="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="alpha-one" entityTab="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const pill = () => view.container.querySelector('[data-turn-pill]')
     const says = () => pill()?.textContent?.trim()
     const rosterLine = (name: string) =>

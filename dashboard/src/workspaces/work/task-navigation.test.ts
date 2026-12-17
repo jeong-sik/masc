@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { h } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -14,6 +13,7 @@ import {
   gqlScheduledAutomationPageData,
   parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
+import { routed } from '../../test-support/routed-screen'
 import { WorkWorkspace } from './index'
 import { executionKey, loadTaskSources, planningKey } from './task-sources'
 
@@ -99,7 +99,7 @@ it('loads the selected Task rows before the tab, and never adopts a retired sess
   }))
   void startObserverStream()
   await waitFor(() => expect(observerConnected.peek()).toBe(true))
-  const view = render(h(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
+  const view = render(routed(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
   await waitFor(() => expect(calls).toHaveLength(1))
   expect(view.container.querySelector('.md-master')).toBeNull()
   await act(async () => {
@@ -142,7 +142,7 @@ it.each([
   }))
   await loadTaskSources('mount')
   expect(reads).toEqual([1, 1])
-  render(h(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
+  render(routed(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
   await waitFor(() => expect([resourceCache.peek(planningKey)?.kind, resourceCache.peek(executionKey)?.kind]).toEqual(final))
   expect(reads).toEqual(expected)
 })
@@ -169,7 +169,7 @@ it('opens on the tasks in progress, and the detail shows a row the list shows', 
   }))
   void startObserverStream()
   await waitFor(() => expect(observerConnected.peek()).toBe(true))
-  const view = render(h(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
+  const view = render(routed(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
   await waitFor(() => expect(view.container.textContent).toContain('Row in progress'))
   expect(view.container.textContent).not.toContain('Row nobody took')
 })
@@ -194,7 +194,7 @@ it('keeps a read still running when the tab opens and leaves a later failure vis
   }))
   const earlier = loadTaskSources('mount')
   await waitFor(() => expect(reads).toBe(1))
-  const view = render(h(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
+  const view = render(routed(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
   await act(async () => {
     finish(Response.json({ error: 'Failure after mount' }, { status: 503 }))
     await earlier
@@ -233,7 +233,7 @@ async function openScheduleScreen(route: string) {
   }))
   void startObserverStream()
   await waitFor(() => expect(observerConnected.peek()).toBe(true))
-  const view = render(h(WorkWorkspace, { subroute: currentRoute.value.subroute, onNavigate: navigate, onInspect: vi.fn() }))
+  const view = render(routed(WorkWorkspace, { subroute: currentRoute.value.subroute, onNavigate: navigate, onInspect: vi.fn() }))
   const pressed = () => [...view.container.querySelectorAll('.wk-chip[aria-pressed="true"]')].map((node) => node.textContent?.trim())
   const keeper = () => view.container.querySelector<HTMLSelectElement>('.wk-schedule-keeper')?.value
   return { view, pages, urls, pressed, keeper }

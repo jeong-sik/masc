@@ -4,6 +4,7 @@ import { render } from '@testing-library/react'
 import { useState, type SyntheticEvent } from 'react'
 import { authSession, resetAuthStateForTests, wipeTransientSecrets } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { RoutedScreen } from '../test-support/routed-screen'
 import { resourceCache } from '../core/resource-cache'
 import { TasksTab } from '../workspaces/work/tasks-tab'
 import { useWorkspaceMediaComposer } from './use-workspace-media-composer'
@@ -151,7 +152,7 @@ describe('useWorkspaceMediaComposer', () => {
     })
     globalThis.fetch = fetchMock
 
-    render(html`<${TasksTab} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${TasksTab} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const openBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent?.includes('+ 새 Task'),

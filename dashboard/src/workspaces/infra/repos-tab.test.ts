@@ -12,6 +12,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { InfraWorkspace } from './index'
 import { REPOS_KEY } from './repos-reads'
 import { RepoTable } from './repos-list'
@@ -140,7 +141,7 @@ describe('workspaces/infra repos tab', () => {
   let originalFetch: typeof globalThis.fetch
 
   const mount = (onInspect = vi.fn()) => render(
-    html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+    html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
     { container },
   )
   const buttonNamed = (name: string) => Array.from(container.querySelectorAll('button'))

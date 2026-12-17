@@ -6,6 +6,7 @@ import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   buildInitialDeclarationToml,
   CARRIED_PACKAGES,
@@ -331,7 +332,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       return jsonRes({})
     }) as typeof fetch
 
-    const { container } = render(html`<${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
 
     const catalogBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '패키지 탐색')!
@@ -467,7 +468,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       return jsonRes({})
     }) as typeof fetch
 
-    const { container } = render(html`<${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
 
     // Switch to 지난 기록 first
@@ -519,7 +520,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       return jsonRes({})
     }) as typeof fetch
 
-    const { container } = render(html`<${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
     expect(container.querySelector('[data-testid="addon-new-declaration-btn"]')).toBeNull()
 

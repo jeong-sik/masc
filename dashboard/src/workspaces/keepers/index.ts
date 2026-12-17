@@ -61,6 +61,8 @@ import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { prepareWardrobeRequest, keeperChatDraftScope, useWorkspaceChatDraft } from './keeper-chat-draft'
+import type { KeeperConfigTabProps } from './keeper-config-tab'
+import type { KeeperMemoryTabProps } from './keeper-memory-tab'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
 import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
@@ -85,10 +87,7 @@ function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   return null
 }
 
-const keeperMemoryTab = createPreloadableLazy<{
-  readonly keeperName: string
-  readonly ownership?: KeeperOwnership
-}>(
+const keeperMemoryTab = createPreloadableLazy<KeeperMemoryTabProps>(
   async () => (await import('./keeper-memory-tab')).KeeperMemoryTab,
 )
 const keeperPortraitCandleTab = createPreloadableLazy<KeeperPortraitCandleTabProps>(
@@ -103,11 +102,9 @@ const keeperWorkSandboxTab = createPreloadableLazy<{
 const keeperFilesTab = createPreloadableLazy<{
   readonly keeperName: string
 }>(async () => (await import('./keeper-files-tab')).KeeperFilesTab)
-const keeperConfigTab = createPreloadableLazy<{
-  readonly keeperName: string
-  readonly ownership?: KeeperOwnership
-  readonly onMutated: () => void
-}>(async () => (await import('./keeper-config-tab')).KeeperConfigTab)
+const keeperConfigTab = createPreloadableLazy<KeeperConfigTabProps>(
+  async () => (await import('./keeper-config-tab')).KeeperConfigTab,
+)
 const keeperPromptTab = createPreloadableLazy<{
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
@@ -174,7 +171,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const session = authSession.value
   const isMember = canAccessMemberWorkspace(session)
   const signedInAccount = isSignedInAccountMember(session) ? session : null
-  const route = currentRoute.value
+  const { route } = props
   const routeScope = parseKeepersScope(route.query.scope)
   const [selectedScope, setSelectedScope] = useState<KeepersScope>(() => routeScope ?? 'operator')
   const prevRouteRef = useRef(route)
@@ -604,6 +601,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           workspaceRef=${workspaceRef}
           scopeSlot=${scopeSwitcher}
           session=${signedInAccount}
+          route=${route}
           subroute=${props.subroute}
           entityId=${props.entityId}
           entityTab=${props.entityTab}
@@ -627,6 +625,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     } finally {
       setOpeningTimeline(false)
     }
+    // The last click wins. `origin` is the router's address at the click, not this screen's, so a click on a
+    // screen kept on display while the next one loads still opens the timeline; a move made while the code
+    // loaded cancels it.
     if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessMemberWorkspace(authSession.peek())) {
       props.onNavigate(KEEPER_TIMELINE.path)
     }
@@ -640,6 +641,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             <${connectorTimeline.Component}
               key=${personalTimeline ? JSON.stringify(['personal', epoch, signedInAccount?.accountId])
                 : listing.kind === 'value' ? JSON.stringify(listing.data.observerInstance ?? null) : 'pending'}
+              route=${route}
               roster=${rosterItems} loading=${roster.kind === 'loading'} error=${rosterReadError}
               coverage=${listing.kind === 'value' ? listing.data : undefined}
               retryRoster=${() => void retryListing()}
@@ -764,6 +766,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                     ${activeTab === 'memory' && html`
                       <${keeperMemoryTab.Component}
                         key=${`mem:${epoch}:${activeKeeper.name}`}
+                        route=${route}
                         keeperName=${activeKeeper.name}
                         ownership=${activeKeeper.ownership}
                       />
@@ -771,6 +774,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                     ${activeTab === 'portrait-candle' && html`
                       <${keeperPortraitCandleTab.Component}
                         key=${`pc:${epoch}:${activeKeeper.name}`}
+                        route=${route}
                         keeper=${activeKeeper}
                         onOpenChatDraft=${draftScope ? openWardrobeChatDraft : undefined}
                         onMutated=${() => void refreshRoster('manual')}
@@ -794,6 +798,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                     ${activeTab === 'config' && html`
                       <${keeperConfigTab.Component}
                         key=${`cfg:${epoch}:${activeKeeper.name}`}
+                        route=${route}
                         keeperName=${activeKeeper.name}
                         ownership=${activeKeeper.ownership}
                         onMutated=${() => void refreshRoster('manual')}

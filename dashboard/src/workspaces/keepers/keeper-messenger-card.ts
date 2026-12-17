@@ -32,6 +32,8 @@ import './keeper-config-sections.css'
 
 export interface KeeperMessengerCardProps {
   readonly keeperName: string
+  /** The `section` named by the address the Keepers screen is drawn for, for the Slack bot section. */
+  readonly routeSection: string | undefined
 }
 
 interface ConnectionPill {
@@ -63,7 +65,7 @@ function describeChannelBinding(ch: KeeperChannel): string {
   return parts.length > 0 ? parts.join(' · ') : '채팅방 연결됨'
 }
 
-export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): ReactElement {
+export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessengerCardProps): ReactElement {
   const session = authSession.value
   const canRead = canAccessMemberWorkspace(session)
   const canAdmin = canAccessAdmin(session)
@@ -214,7 +216,7 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
               </div>
             `}
 
-            ${canAdmin && html`<${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} />`}
+            ${canAdmin && html`<${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} routeSection=${routeSection} />`}
 
             <div className="kp-lifecycle-bar kp-messenger-footer">
               <a className="btn-ghost btn-sm" href=${allConnectorsHref}>

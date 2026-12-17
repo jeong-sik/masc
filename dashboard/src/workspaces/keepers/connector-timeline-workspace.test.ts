@@ -18,6 +18,7 @@ import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { loadTaskSources } from '../work/task-sources'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
 import { decodeSelections } from './connector-recorded-answers'
@@ -47,7 +48,7 @@ const keepers = [
 ]
 function route() {
   const r = currentRoute.value
-  return html`<${KeepersWorkspace} subroute=${r.subroute} entityId=${r.entityId}
+  return html`<${RoutedScreen} screen=${KeepersWorkspace} subroute=${r.subroute} entityId=${r.entityId}
     entityTab=${r.entityTab} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
 }
 
@@ -1313,7 +1314,7 @@ describe('Keeper workspace connector timeline', () => {
     view.unmount()
     resetRouterForTests(destination)
     const { KeeperConfigTab } = await import('./keeper-config-tab')
-    const settings = render(html`<${KeeperConfigTab} keeperName="studio" ownership=${operator} onMutated=${vi.fn()} />`)
+    const settings = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="studio" ownership=${operator} onMutated=${vi.fn()} />`)
     await settings.findByRole('button', { name: 'Google Drive 연결' })
     expect(settings.getAllByRole('group', { name: 'Google Drive' })).toHaveLength(1)
   })

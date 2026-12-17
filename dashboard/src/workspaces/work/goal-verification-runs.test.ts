@@ -2,11 +2,11 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { createOperationDescriptor } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import inboxGoalConfirmationsQuery from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
-import { h } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { routed } from '../../test-support/routed-screen'
 import { refreshGoalList } from './goals-tab-reads'
 
 type Fixture = Record<string, unknown>
@@ -208,13 +208,13 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
   }))
   const { GoalsTab } = await import('./index')
   const props = (entityId: string) => ({ subroute: 'goals', entityId, onNavigate: vi.fn(), onInspect: vi.fn() })
-  const view = render(h(GoalsTab, props(goalId)))
+  const view = render(routed(GoalsTab, props(goalId)))
   return {
     view,
     graphqlCalls,
     /** The Goals list the server gives on the next read. */
     answerGoals: (next: readonly Fixture[]) => { goalsAnswer = next },
-    showGoal: (id: string) => { view.rerender(h(GoalsTab, props(id))) },
+    showGoal: (id: string) => { view.rerender(routed(GoalsTab, props(id))) },
   }
 }
 

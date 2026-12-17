@@ -6,6 +6,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLogsReadGqlUrl, logsReadData, logsReadVariables } from '../../test-support/logs-read-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { LanesWorkspace } from '../lanes'
 
 afterEach(() => {
@@ -36,7 +37,7 @@ it('retires an open log card when a missing link falls back to the previous inst
     }
     return Response.json({})
   })
-  const view = (id: string) => html`<${LanesWorkspace} subroute="addons" entityId=${id} onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
+  const view = (id: string) => html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId=${id} onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
   const { container, rerender } = render(view('mix'))
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   await act(async () => {

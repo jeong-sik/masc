@@ -10,6 +10,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
 
 function jsonResponse(body: unknown): Response {
@@ -133,7 +134,7 @@ describe('WikiTab body links', () => {
     }) as typeof fetch
 
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
   }
@@ -334,7 +335,7 @@ describe('WikiTab body links', () => {
     }) as typeof fetch
 
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
 
@@ -552,7 +553,7 @@ describe('WikiTab body links', () => {
 
     act(() => {
       render(
-        html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-a" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" entityId="page-a" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
     })
@@ -630,7 +631,7 @@ describe('WikiTab body links', () => {
     }) as typeof fetch
 
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
 
@@ -807,7 +808,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
 
   async function openKnowledge(subroute: string): Promise<void> {
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
   }

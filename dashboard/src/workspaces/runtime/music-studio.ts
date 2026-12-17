@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { ROUTE, entityPath, musicStudioLink } from '../../routes/paths'
-import { currentRoute, navigate } from '../../routes/router'
+import { navigate, type ResolvedRoute } from '../../routes/router'
 import {
   activeMusicCapability,
   bindMusicStudio,
@@ -97,6 +97,12 @@ export function companionNotice(companion: CompanionRevision): string | null {
   }
 }
 
+export interface MusicStudioProps {
+  /** The address the workspace is drawn for. */
+  readonly route: ResolvedRoute
+  readonly installationId: string
+}
+
 /**
  * The Music Studio of one Add-on installation, at
  * `#/lanes/addons/<installation_id>/studio`. The companion serves the studio
@@ -109,11 +115,11 @@ export function companionNotice(companion: CompanionRevision): string | null {
  * says where the studio is instead, so the Add-on menu never marks one
  * installation while the studio edits another's lane.
  */
-export function MusicStudio({ installationId }: { installationId: string }) {
+export function MusicStudio({ route, installationId }: MusicStudioProps) {
   const available = useMusicInstallation(true)
   const host = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
-  const project = currentRoute.value.query.project
+  const project = route.query.project
   const epoch = sessionEpoch.value
   const capability = activeMusicCapability()
   const latestCapability = musicCapability()

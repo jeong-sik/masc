@@ -80,6 +80,7 @@ import {
   providerUsageHistoryFromLegacy,
   providerUsageHistoryUnavailableGqlBody,
 } from '../../test-support/runtime-accounts-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { formatQuotaInstant } from './quotas-freshness'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
@@ -727,7 +728,7 @@ describe('workspaces/runtime', () => {
     const onInspect = vi.fn()
 
     const showTab = (tab: 'limits' | 'usage') => render(
-      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${onNavigate} onInspect=${onInspect} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${onNavigate} onInspect=${onInspect} />`,
       { container },
     )
     showTab('usage')
@@ -953,7 +954,7 @@ describe('workspaces/runtime', () => {
 
     const onInspect = vi.fn()
     const showTab = (tab: 'now' | 'limits' | 'usage') => render(
-      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       { container },
     )
     showTab('now')
@@ -1042,7 +1043,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
     const onNavigate = vi.fn()
     const showTab = (tab: string | undefined) => render(
-      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
       { container },
     )
 
@@ -1078,7 +1079,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ error: 'unexpected player route' }, 403)
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(activeViewStreamKey.value).toBeNull()
     expect(playerUrls).toEqual([])
@@ -1120,7 +1121,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(workerUrls.some((url) => url.startsWith(catalogPrefix))).toBe(true)
       expect(workerUrls.some((url) => url.startsWith(seriesPrefix))).toBe(true)
@@ -1292,7 +1293,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(30)
@@ -1459,7 +1460,7 @@ describe('workspaces/runtime', () => {
 
     const inspected: WorkspaceInspectPayload[] = []
     render(
-      html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
       { container },
     )
     const probeRows = '[data-testid="failover-probes-list"] .vlist-row'
@@ -1555,7 +1556,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await vi.waitFor(() => {
@@ -1591,7 +1592,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
@@ -1650,7 +1651,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const findButton = (label: string) => vi.waitFor(() => {
@@ -1737,7 +1738,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const click = async (label: string) => {
       const button = await vi.waitFor(() => {
         const found = Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === label)
@@ -1825,7 +1826,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    const config = () => html`<${RuntimeWorkspace} subroute="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    const config = () => html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
     render(config(), { container })
     const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
       (e) => e.textContent?.trim() === label,
@@ -1872,7 +1873,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const card503 = await vi.waitFor(() => {
@@ -1909,7 +1910,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
       (entry) => entry.textContent?.trim() === label,
     )
@@ -1989,7 +1990,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     const open = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Music Studio 열기')
     await vi.waitFor(() => expect(open()).toBeDefined())
     await act(() => open()!.click())
@@ -2111,7 +2112,7 @@ describe('workspaces/runtime', () => {
     const restore = keepRoute()
     goTo('/runtime/addons/studio-a/studio')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
       expect(container.textContent).not.toContain('다른 Add-on 설치')
       // The list is read once the lane is known, not also before it.
@@ -2130,7 +2131,7 @@ describe('workspaces/runtime', () => {
     const restore = keepRoute()
     goTo('/runtime/addons/studio-a/studio')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
       const listReads = () => requested.filter((url) => url === '/api/v1/lane-addons').length
       const before = listReads()
@@ -2176,7 +2177,7 @@ describe('workspaces/runtime', () => {
     const mounts = watchStudioMounts()
     goTo('/runtime/addons/studio-a/studio')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Add-on 목록을 읽지 못했습니다'), { timeout: 5000 })
       expect(mounts.count()).toBe(0)
       down = false
@@ -2199,7 +2200,7 @@ describe('workspaces/runtime', () => {
     const restore = keepRoute()
     goTo('/runtime/addons/studio-a/studio')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       const button = (label: string) => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)
       await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 5000 })
       await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toContain('확인 중'))
@@ -2230,7 +2231,7 @@ describe('workspaces/runtime', () => {
     const mounts = watchStudioMounts()
     goTo('/runtime/addons/studio-a/studio')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Add-on 설치를 찾지 못했습니다'), { timeout: 5000 })
       expect(mounts.count()).toBe(0)
     } finally {
@@ -2247,7 +2248,7 @@ describe('workspaces/runtime', () => {
     const mounts = watchStudioMounts()
     goTo('/runtime/addons/studio-a/studio?project=p1')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       const go = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '그 설치의 Music Studio 열기')
       await vi.waitFor(() => expect(go()).toBeDefined(), { timeout: 5000 })
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('다른 Add-on 설치(studio-b)')
@@ -2277,7 +2278,7 @@ describe('workspaces/runtime', () => {
     const restore = keepRoute()
     goTo('/runtime/addons/studio-a/studio')
     try {
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       const back = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Add-on 설치 보기')
       await vi.waitFor(() => expect(back()).toBeDefined(), { timeout: 5000 })
       expect(container.querySelector('.wk-music')).not.toBeNull()
@@ -2310,7 +2311,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const diagnostic = await vi.waitFor(() => {
       const node = container.querySelector('[data-testid="music-lane-diagnostic"]')
       expect(node).not.toBeNull()
@@ -2336,7 +2337,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.textContent).toContain('액션 실행'))
   })
 
@@ -2367,7 +2368,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const moduleIds = (root: ParentNode) =>
       Array.from(root.querySelectorAll('button[data-module-id]')).map((entry) => entry.getAttribute('data-module-id'))
     await vi.waitFor(() => expect(moduleIds(container)).toEqual(['pbp', 'review', 'alone', 'broken']))
@@ -2430,7 +2431,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const keepers = await vi.waitFor(() => {
       const found = container.querySelector('[data-testid="addon-rack-keepers"]')
       expect(found).not.toBeNull()
@@ -2521,7 +2522,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const facts = () => container.querySelector('[data-testid="addon-module-facts"]')!
     const subscribers = () => Array.from(facts().querySelectorAll('[data-subscriber]')).map((line) => line.getAttribute('data-subscriber'))
     await vi.waitFor(() => expect(subscribers()).toEqual(['sensei']))
@@ -2641,7 +2642,7 @@ describe('workspaces/runtime', () => {
         ? jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
         : jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-rack"]')).not.toBeNull())
     expect(urls).not.toContain('/api/v1/lane-addons/subscriptions')
     expect(container.querySelector('[data-testid="addon-subscriptions-unread"]')).toBeNull()
@@ -2750,7 +2751,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
     if (options.settings) resetRouterForTests('/lanes/addons/quiz?view=settings')
-    render(html`<${RuntimeWorkspace} subroute="addons" entityId=${options.settings ? 'quiz' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId=${options.settings ? 'quiz' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull())
     // The card is drawn anew for each module, so it is looked up each time.
     const card = () => container.querySelector('[data-testid="addon-declaration"]')!
@@ -2881,7 +2882,7 @@ describe('workspaces/runtime', () => {
       server.installationId = 'replacement'
       server.text = 'id = "replacement"\n'
       resetRouterForTests('/lanes/addons/quiz?view=settings')
-      render(html`<${RuntimeWorkspace} subroute="addons" entityId="quiz" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="quiz" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await act(async () => { release() })
       await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치'))
       expect(card().querySelector('textarea')).toBeNull()
@@ -3111,7 +3112,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('button[data-module-id="source"]')).not.toBeNull())
     await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="source"]')!.click())
     const run = () => container.querySelector('[data-testid="addon-declaration-run"]')!
@@ -3348,7 +3349,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('button[data-module-id="consumer"]')).not.toBeNull())
     await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="consumer"]')!.click())
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"] [data-testid^="addon-inputs"]')).not.toBeNull())
@@ -3712,7 +3713,7 @@ describe('workspaces/runtime', () => {
           instances: [], rows: [], coverage: [],
         })
       : jsonResponse({})) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-facts"]')).not.toBeNull())
     expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
   })
@@ -3741,7 +3742,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="addons" entityId="music-studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="music-studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const opened = await vi.waitFor(() => {
@@ -3779,7 +3780,7 @@ describe('workspaces/runtime', () => {
           instances: [attachedByHand], rows: [], coverage: [],
         })
       : jsonResponse({})) as typeof fetch
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const glyphOf = (moduleId: string) => container.querySelector(`button[data-module-id="${moduleId}"] [data-category-glyph]`)
     await vi.waitFor(() => expect(glyphOf('studio')).not.toBeNull())
     expect(glyphOf('studio')?.getAttribute('data-category-glyph')).toBe('voice_media')
@@ -3815,7 +3816,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
     try {
       resetRouterForTests(`/lanes/addons/${id}?view=settings`)
-      const workspace = () => html`<${RuntimeWorkspace} subroute="addons" entityId=${id} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
+      const workspace = () => html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId=${id} onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
       const view = render(workspace(), { container })
       const editor = () => container.querySelector('[data-testid="addon-declaration"]')
       if (id === 'old') {
@@ -3872,7 +3873,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(
-      html`<${RuntimeWorkspace} subroute="addons" entityId="old-one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="old-one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await vi.waitFor(() => {
@@ -3898,7 +3899,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(
-      html`<${RuntimeWorkspace} subroute="addons" entityId="one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const pressed = () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))?.getAttribute('aria-pressed')
@@ -3963,7 +3964,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(
-      html`<${RuntimeWorkspace} subroute="addons" entityId="gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const missing = await vi.waitFor(() => {
@@ -4012,7 +4013,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const asksPanel = await vi.waitFor(() => {
@@ -4124,7 +4125,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     // The mount pass clears the catalog; open it after that pass has read the instances.
@@ -4248,7 +4249,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(
-      html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
@@ -4420,7 +4421,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="probe-liveness-rt-refused"]')).not.toBeNull()
@@ -4570,7 +4571,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     // 1. Efficiency tab skips /api/v1/dashboard/exact-lane-runs
-    render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(container.querySelector('[data-testid="efficiency-exact-pass-kpi"]')?.textContent).toContain('관리자 전용')
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
@@ -4579,7 +4580,7 @@ describe('workspaces/runtime', () => {
     // 2. Lanes tab skips exact-lane-runs & runtime/config/raw, and shows admin-locked states (also tolerating empty {} probe payload)
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
@@ -4597,7 +4598,7 @@ describe('workspaces/runtime', () => {
     // 3. Quotas tab skips runtime/config/raw and hides /settings deep-link buttons
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
     const settingsBtns = [...container.querySelectorAll('button')].filter((b) =>
@@ -4611,7 +4612,7 @@ describe('workspaces/runtime', () => {
     // usage opens now.
     expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
     for (const tab of ['limits', 'usage']) {
-      render(html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi(10)
       expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
       expect(container.querySelector(`[data-testid="quotas-view-${tab}"]`)).toBeNull()
@@ -4621,7 +4622,7 @@ describe('workspaces/runtime', () => {
     //    while Player sees addons-mode-notice with 0 fetches
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     await vi.waitFor(() => expect(container.textContent).toContain('선언된 Add-on이 없습니다.'))
     expect(container.querySelector('[data-testid="runtime-addons-tab"] [role="group"][aria-label="보기"]')).toBeNull()
@@ -4631,7 +4632,7 @@ describe('workspaces/runtime', () => {
     authSession.value = makePlayerSession()
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="addons-mode-notice"]')).not.toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/lane-addons') || u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
@@ -4685,7 +4686,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true))
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(false)
     await flushUi(30)
@@ -4714,7 +4715,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(signedOutSeen).toEqual([])
   })
@@ -4785,7 +4786,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Add-on 조회 실패')
       expect(container.textContent).toContain('instances')
@@ -4794,7 +4795,7 @@ describe('workspaces/runtime', () => {
     malformedRack = false
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="browser-lane-section"] [role="alert"]')).toBeTruthy()
       expect(container.textContent).toContain('clients')
@@ -4802,7 +4803,7 @@ describe('workspaces/runtime', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('모델 지표 조회 실패')
       expect(container.textContent).toContain('Keeper 비용 조회 실패')
@@ -4813,7 +4814,7 @@ describe('workspaces/runtime', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('런타임 프로브 조회 실패')
       expect(container.textContent).toContain('providers')
@@ -4821,7 +4822,7 @@ describe('workspaces/runtime', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
@@ -4890,7 +4891,7 @@ describe('workspaces/runtime', () => {
       }) as typeof fetch
 
       await act(async () => {
-        render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+        render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
         await vi.advanceTimersByTimeAsync(150)
       })
       expect(exactRunCalls).toHaveLength(1)
@@ -4958,7 +4959,7 @@ describe('workspaces/runtime', () => {
 
     // Setup inventory integrations: [null] is host-providers-panel.test.ts now (Settings → Providers & Models).
     // Lane-addons instances: [null] and browser clients: [null] surface decode errors without crashing
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('instances[0]')
       expect(container.querySelector('[data-testid="browser-lane-section"]')).toBeNull()
@@ -4966,7 +4967,7 @@ describe('workspaces/runtime', () => {
     malformedRack = false
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('clients[0]')
     })
@@ -5131,14 +5132,14 @@ describe('workspaces/runtime', () => {
       role: 'admin',
       csrfToken: 'csrf-rt',
     })
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
       expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
     })
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => isProviderUsageHistoryGqlUrl(u))).toBe(true)
       expect(seenUrls.some((u) => isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(true)
@@ -5176,7 +5177,7 @@ describe('workspaces/runtime', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
     })
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true)
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
@@ -5201,7 +5202,7 @@ describe('workspaces/runtime', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const skillsTab = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
         .find((b) => b.textContent?.includes('Skills'))
@@ -5235,7 +5236,7 @@ describe('workspaces/runtime', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).not.toBeNull()
     })
@@ -5245,7 +5246,7 @@ describe('workspaces/runtime', () => {
     seenUrls.length = 0
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('EfficiencyTabCacheStatsQuery'))).toBe(true)
       expect(seenUrls.some((u) => isGraphqlOp(u, 'EfficiencyTabKeeperEfficiencyQuery'))).toBe(true)
@@ -5256,7 +5257,7 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).toBeNull()
       const adminSubmitBtns = [...container.querySelectorAll('button')].filter((b) =>
@@ -5296,7 +5297,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('할당량 요약 조회 실패')
     })
@@ -5340,7 +5341,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('도구 카탈로그 조회 실패')
     })
@@ -5349,7 +5350,7 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     resourceCache.clearAll()
     const onInspect = vi.fn()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${onInspect} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${onInspect} />`, { container })
     await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
         .find((b) => b.textContent?.includes('Open Tabs 읽기'))
@@ -5458,7 +5459,7 @@ describe('workspaces/runtime', () => {
 
     const onInspect = vi.fn()
     const showTab = (tab: 'now' | 'limits') => render(
-      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       { container },
     )
     showTab('limits')
@@ -5519,7 +5520,7 @@ describe('workspaces/runtime', () => {
     async (subroute) => {
       const seen: string[] = []
       globalThis.fetch = refusedAccountsFetch('admin', seen)
-      render(html`<${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         expect(container.textContent).toContain(ACCOUNTS_REFUSAL)
         expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(true)
@@ -5540,7 +5541,7 @@ describe('workspaces/runtime', () => {
     async (subroute) => {
       const seen: string[] = []
       globalThis.fetch = refusedAccountsFetch('worker', seen)
-      render(html`<${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
         if (subroute === 'quotas') {
@@ -5601,7 +5602,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     const showTab = (tab: 'now' | 'limits') => render(
-      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     const head = () => container.querySelector('[data-testid="quotas-freshness"]')
@@ -5661,7 +5662,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     const showTab = (tab: 'now' | 'limits') => render(
-      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     showTab('limits')
@@ -5729,7 +5730,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     // The account row lists the runtime the runtime document holds.
     const acmeRow = () => container.querySelector('[data-testid="qo-now-account-scope-acme"]')?.textContent ?? ''
     await vi.waitFor(() => {
@@ -5769,7 +5770,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-now-accounts"] [role="alert"]')?.textContent).toContain('accounts body did not parse')
     })
@@ -5819,7 +5820,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('cost-keeper-a')
     })
@@ -5910,7 +5911,7 @@ describe('workspaces/runtime', () => {
       }) as typeof fetch
 
       render(
-        html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
       const deferredHead = () => container.querySelector('[data-testid="qo-now-deferred"] summary')?.textContent ?? ''
@@ -5983,7 +5984,7 @@ describe('workspaces/runtime', () => {
       }) as typeof fetch
 
       render(
-        html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
       const head = () => container.querySelector('[data-testid="quotas-freshness"]')?.textContent ?? ''
@@ -6044,7 +6045,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
       .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement | undefined
     expect(clientsTabBtn).toBeDefined()
@@ -6110,7 +6111,7 @@ describe('workspaces/runtime', () => {
     preloadToolsTabMcpClients()
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
       .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
     fireEvent.click(clientsTabBtn)
@@ -6140,7 +6141,7 @@ describe('workspaces/runtime', () => {
     expect(gqlCalls).toHaveLength(1)
     expect(gqlCalls[0]).toContain('/graphql?query=')
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
       .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
     fireEvent.click(clientsTabBtn)
@@ -6195,7 +6196,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({})
       }) as typeof fetch
 
-      const first = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const first = render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       openMcpClients(first.container)
       await waitFor(() => {
         expect(first.container.textContent).toContain('client-v1')
@@ -6205,7 +6206,7 @@ describe('workspaces/runtime', () => {
 
       // Within the TTL the sub-section opens on the answer the store holds.
       clock.advance(MCP_CLIENTS_TTL_MS - 1)
-      const second = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const second = render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       openMcpClients(second.container)
       await waitFor(() => {
         expect(second.container.textContent).toContain('client-v1')
@@ -6215,7 +6216,7 @@ describe('workspaces/runtime', () => {
       second.unmount()
 
       clock.advance(2)
-      const third = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const third = render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       try {
         openMcpClients(third.container)
         await waitFor(() => {
@@ -6249,7 +6250,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     try {
-      const first = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const first = render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       fireEvent.click(
         Array.from(first.container.querySelectorAll('button[role="tab"]'))
           .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement,
@@ -6262,7 +6263,7 @@ describe('workspaces/runtime', () => {
 
       first.unmount()
 
-      const second = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const second = render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       try {
         fireEvent.click(
           Array.from(second.container.querySelectorAll('button[role="tab"]'))
@@ -6294,7 +6295,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     fireEvent.click(
       Array.from(container.querySelectorAll('button[role="tab"]'))
         .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement,
@@ -6339,7 +6340,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     fireEvent.click(
       Array.from(container.querySelectorAll('button[role="tab"]'))
         .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement,
@@ -6389,7 +6390,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({})
       }) as typeof fetch
 
-      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await waitFor(() => {
         expect(container.querySelector('[data-testid="runtime-tools-tab"]')).not.toBeNull()
       })
@@ -6469,7 +6470,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     try {
-      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       openMcpClients(container)
 
       await waitFor(() => {
@@ -6545,7 +6546,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     openMcpClients(container)
     await waitFor(() => {
       expect(container.textContent).toContain('client-read-1')
@@ -6602,7 +6603,7 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     try {
-      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       openMcpClients(container)
 
       // The first read did not answer: the reason, and a way to ask again.
@@ -6660,7 +6661,7 @@ describe('workspaces/runtime', () => {
     }
 
     try {
-      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       fireEvent.click(findTab('MCP 클라이언트'))
       await waitFor(() => {
         expect(container.querySelector('[data-testid="mcp-clients-error"]')?.textContent).toContain('AgentStatus')
@@ -6697,7 +6698,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     openMcpClients(container)
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
     expect(gqlCallCount).toBe(0)
@@ -6717,7 +6718,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const clientsButton = Array.from(container.querySelectorAll('button[role="tab"]'))
       .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
     // The session stops being a member in the same tick as the press, before
@@ -6758,7 +6759,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     openMcpClients(container)
     await waitFor(() => expect(gqlCallCount).toBe(1))
 
@@ -6790,7 +6791,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     openMcpClients(container)
     await waitFor(() => {
       expect(container.textContent).toContain('timed-client')
@@ -7412,7 +7413,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" entityTab="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-tokens"]')?.textContent).toContain('directory_unavailable')
     })
@@ -7434,7 +7435,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seriesVars.length).toBeGreaterThan(0)
     })

@@ -53,7 +53,6 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { currentRoute } from '../../routes/router'
 import { markViewSnapshot } from '../../core/observer'
 import {
   prepareArtifactHtmlPreview,
@@ -158,7 +157,7 @@ function latestShownRevision(doc: ArtifactDocumentData): ArtifactRevisionRef | n
 export function ArtifactsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const routeQuery = currentRoute.value.query
+  const routeQuery = props.route.query
   // `#/knowledge/artifacts/<id>?revision=<n>` names one revision. The server decides whether the value
   // is one: a value it refuses shows its error, never the latest revision in its place.
   const linkedRev = props.entityId ? routeQuery.revision ?? null : null

@@ -97,14 +97,6 @@ let reader a =
 (* This value is an index. Confirm all coordinates again after lookup. *)
 let audience d = hash (`List [reader d.address; text d.uid])
 
-let same_reader x y ~same_lifetime =
-  let a = x.address and b = y.address in
-  Laws.same_reader String.equal (key a) (key b)
-    (String.equal a.speaker b.speaker)
-    (String.equal a.receiver b.receiver && a.route = b.route)
-    (same_lifetime && String.equal x.uid y.uid)
-;;
-
 let to_json d =
   `List [reader d.address; text d.address.message; text d.uid; text d.digest; d.source]
 ;;

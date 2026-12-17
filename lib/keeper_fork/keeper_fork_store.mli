@@ -56,7 +56,6 @@ val ambiguous_slack :
 (** Refuse a replay without a workspace when the same Slack channel
     and message pair already belongs to a scoped fork. *)
 
-
 val panel_claimed :
   t option -> directory:string -> keeper:string -> event:string -> (bool, error) result
 (** Read even when no supervisor is installed. Never creates a database.

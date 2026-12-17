@@ -122,29 +122,23 @@ let test_conversations () =
 ;;
 
 let test_memory () =
-  let request ?(uid="keeper") a =
-    D.make a ~uid ~digest:"d" ~source:(`Assoc ["speaker",`String a.speaker])
+  let request a =
+    D.make a ~uid:"keeper" ~digest:"d" ~source:(`Assoc ["speaker",`String a.speaker])
     |> Result.get_ok in
   let a = conversation slack in
   let b = conversation ~message:"10" slack in
   let x = request a in
-  let reads ?(same_lifetime=true) y = D.same_reader x y ~same_lifetime in
-  check bool "next question in the thread" true (reads (request b));
-  check bool "old trace" false (reads ~same_lifetime:false (request b));
-  check bool "reused name" false (reads (request ~uid:"new" b));
   let address_siblings =
     [ conversation ~speaker:"narrator" slack; conversation ~receiver:"other-bot" slack
     ; conversation (Slack {root="1";sender_team=Some "foreign";app=Shared})
     ; conversation (Slack {root="1";sender_team=Some "team";app=Dedicated}) ] in
   List.iter (fun peer ->
-    check bool "one queue for all participants" true (D.same_queue a peer);
-    check bool "private history remains separate" false (reads (request peer))) address_siblings;
+    check bool "one queue for all participants" true (D.same_queue a peer)) address_siblings;
   let separate =
     [ conversation discord; conversation ~channel:"sports" slack; conversation ~workspace:"other" slack
     ; conversation (Slack {root="2";sender_team=Some "team";app=Shared}) ] in
   List.iter (fun peer ->
-    check bool "independent room" false (D.same_queue a peer);
-    check bool "independent memory" false (reads (request peer))) separate;
+    check bool "independent room" false (D.same_queue a peer)) separate;
   let answer = "prepared reply" in
   let proof = D.receipt x ~answer ~posted:"11" |> Result.get_ok in
   check bool "one confirmed answer" true (D.verified x ~answer proof);
@@ -196,7 +190,7 @@ let () =
       ; test_case "mixed input provenance" `Quick test_routes
       ; test_case "reject malformed policy" `Quick test_invalid
       ; test_case "channel policy" `Quick test_conversations
-      ; test_case "conversation order and memory" `Quick test_memory
+      ; test_case "conversation queue and receipts" `Quick test_memory
       ; test_case "unique replay decision" `Quick test_operation
       ; test_case "release after resume" `Quick test_release
       ] ]

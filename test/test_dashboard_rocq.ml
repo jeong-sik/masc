@@ -92,8 +92,8 @@ let malformed_report () =
     require_problem "invalid_report" (read ())
   in
   List.iter check_bad
-    [ ("coqc", `String "again") :: receipt; List.remove_assoc "ocaml" receipt
-    ; change "schema" (`String "unrelated") receipt; change "coqc" (`String "\027[31m") receipt
+    [ ("prover", `String "again") :: receipt; List.remove_assoc "ocaml" receipt
+    ; change "schema" (`String "unrelated") receipt; change "prover" (`String "\027[31m") receipt
     ; change "verified_at" (`Int 102) receipt; change "verified_at" (`Float 100.) receipt
     ; change "inputs_sha256" (`String (String.make 64 'z')) receipt
     ; change "suites" (`List [`Null]) receipt
@@ -120,9 +120,9 @@ let json_syntax () =
   bad ("{schema" ^ String.drop_first 9 json);
   bad (json ^ "// done");
   let version = {|compiler "/* a */" at C:\tools|} in
-  publish (change "coqc" (`String version) receipt);
+  publish (change "prover" (`String version) receipt);
   match read () with
-  | R.Verified run -> check string "quoted data" version run.coqc
+  | R.Verified run -> check string "quoted data" version run.prover
   | _ -> fail "valid punctuation inside a string"
 ;;
 

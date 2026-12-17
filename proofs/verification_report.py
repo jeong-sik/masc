@@ -54,7 +54,7 @@ def check(root, suites, original):
         raise ValueError("verification inputs changed during the run")
 
 
-def report(source, work, suites, original, *, coqc, ocaml, now):
+def report(source, work, suites, original, *, prover, ocaml, now):
     check(source, suites, original)
     expected = {work / spec.split("|")[3] / (spec.split("|")[3] + ext)
                 for spec in suites for ext in (".ml", ".mli")}
@@ -91,10 +91,10 @@ def report(source, work, suites, original, *, coqc, ocaml, now):
             "closed": verified,
         })
     return {
-        "schema": "masc.rocq.verification.v1",
+        "schema": "masc.rocq.verification.v2",
         "verified_at": now,
         "inputs_sha256": original,
-        "coqc": coqc,
+        "prover": prover,
         "ocaml": ocaml,
         "suites": entries,
     }
@@ -124,9 +124,9 @@ def run(root, suites, *, composition=False):
         work = source / ".rocq-stage"
         if child.stdout or not work.is_dir():
             raise ValueError("expected staged proof artifacts")
-        coqc = version(work / "rocq.version", "rocq", "--version")
+        prover = version(work / "rocq.version", "rocq", "--version")
         ocaml = version(work / "ocaml.version", "ocamlopt", "-version")
-        receipt = report(source, work, suites, original, coqc=coqc, ocaml=ocaml, now=int(time.time()))
+        receipt = report(source, work, suites, original, prover=prover, ocaml=ocaml, now=int(time.time()))
         if not composition:
             return receipt
         collector = run_path(str(source / "proofs/composition_report.py"))

@@ -8695,7 +8695,7 @@ type VerificationRocqSnapshot {
   status: VerificationRocqStatus!
   problem: VerificationRocqProblem
   verifiedAt: String
-  coqc: String
+  prover: String
   ocaml: String
   inputsSha256: String
   suites: [VerificationRocqSuite!]!

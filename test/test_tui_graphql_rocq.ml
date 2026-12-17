@@ -172,7 +172,7 @@ let test_inconsistent () =
       [ "name", `String name; "namespace", `String namespace; "proof", `String proof
       ; "extraction", `String extraction; "listed", `Int 3; "closed", closed ] in
   let details =
-    [ "problem", `Null; "coqc", `String "Coq"; "ocaml", `String "5.3"
+    [ "problem", `Null; "prover", `String "Rocq"; "ocaml", `String "5.3"
     ; "verifiedAt", `String "2026-01-01T00:00:00Z"; "inputsSha256", `String (String.make 64 'a') ] in
   let good = item (`Int 3) in
   let verified rows = ("status", `String "VERIFIED") :: ("suites", `List rows) :: details in
@@ -184,7 +184,7 @@ let test_inconsistent () =
   malformed (verified [good; item ~name:"next" ~namespace:"Next" ~proof:"proofs/next/Next.v"
                                 ~extraction:"lib/other/demo_laws" (`Int 4)]);
   malformed (("status", `String "NOT_RUN") :: verified [good]);
-  bad "coqc" (`String (String.make 201 'c'));
+  bad "prover" (`String (String.make 201 'c'));
   bad "verifiedAt" (`String "2026-01-01T00:00:01Z");
   bad "verifiedAt" (`String "2026-01-01T00:00:00.000000001Z");
   bad "verifiedAt" (`String "1970-01-01T00:00:00Z");
@@ -192,7 +192,7 @@ let test_inconsistent () =
   malformed (("status", `String "VERIFIED") :: ("suites", `List [item (`Int 2)]) :: details);
   malformed (("status", `String "VERIFIED") :: ("suites", `List [good; good]) :: details);
   malformed (("status", `String "VERIFIED") :: ("suites", `List []) :: details);
-  let no_run = [ "verifiedAt", `Null; "inputsSha256", `Null; "coqc", `Null; "ocaml", `Null ] in
+  let no_run = [ "verifiedAt", `Null; "inputsSha256", `Null; "prover", `Null; "ocaml", `Null ] in
   let suite = "suites", `List [item `Null] in
   malformed (("status", `String "NOT_RUN") :: suite :: details);
   malformed (("status", `String "NOT_RUN") :: ("problem", `Null)

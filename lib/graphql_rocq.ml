@@ -70,7 +70,7 @@ let snapshot_type () =
     ; Schema.field "problem" ~typ:problem_type ~args:[]
         ~resolve:(fun _ s -> problem (Lazy.force s.report))
     ; recorded "verifiedAt" (fun run -> run.verified_at)
-    ; recorded "coqc" (fun run -> run.coqc)
+    ; recorded "prover" (fun run -> run.prover)
     ; recorded "ocaml" (fun run -> run.ocaml)
     ; recorded "inputsSha256" (fun run -> run.inputs_sha256)
     ; Schema.field "suites" ~typ:(Schema.non_null (Schema.list (Schema.non_null suite_type)))

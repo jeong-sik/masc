@@ -14,7 +14,7 @@ type t =
   | Stale of problem * suite list
   | Verified of
       { verified_at : string
-      ; coqc : string
+      ; prover : string
       ; ocaml : string
       ; inputs_sha256 : string
       ; results : (suite * int) list

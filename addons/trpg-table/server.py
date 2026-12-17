@@ -39,7 +39,7 @@ from records import InvalidResult, LogError  # noqa: E402
 from strict import ability_of, integer  # noqa: E402
 from table import Log, Table, fold  # noqa: E402
 from schemas import TOOLS  # noqa: E402
-from themes import CLASSIC  # noqa: E402
+from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
 from watch import Watch  # noqa: E402
 
@@ -218,7 +218,8 @@ class Worker:
                     outcome = self.flow.open(request_id, string(action["premise"], "premise"),
                                              string(action["language"], "language"),
                                              party_of_json(action["party"]), time.time(),
-                                             string(action["theme"], "theme") if "theme" in action else CLASSIC)
+                                             string(action["theme"], "theme") if "theme" in action
+                                             else DEFAULT_THEME)
                 case "declare":
                     if set(action) != {"kind", "seat", "intent", "ability"}:
                         return self.refuse(request_id, "declare names exactly seat, intent and ability")
@@ -300,12 +301,12 @@ class Worker:
 
         match typed["tool"]:
             case exports.OPEN:
-                # The theme may be left out: the screen then takes its classic look.
+                # The theme may be left out: the campaign is then played under the default one.
                 with_theme = "theme" in arguments
                 fields = exact(arguments, {"premise", "language", "theme"} if with_theme else {"premise", "language"},
                                "trpg_open arguments")
                 premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
-                theme = CLASSIC if not with_theme else string(fields["theme"], "theme")
+                theme = DEFAULT_THEME if not with_theme else string(fields["theme"], "theme")
                 outcome = self.flow.open("keeper-" + hashlib.sha256(
                     f"{seat}\n{language}\n{premise}".encode("utf-8", "surrogatepass")).hexdigest(),
                     premise, language, (), now, theme)

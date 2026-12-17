@@ -19,7 +19,7 @@ from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Resp
 from records import InvalidResult
 from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Table, fold, step
-from themes import CLASSIC, THEMES
+from themes import DEFAULT_THEME, THEMES
 import events as e
 
 SKIPPED = "holds back and does nothing this round"
@@ -110,7 +110,7 @@ class Flow:
     # -- actions ------------------------------------------------------------
 
     def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float,
-             theme: str = CLASSIC) -> Outcome:
+             theme: str = DEFAULT_THEME) -> Outcome:
         """Open a campaign. A party that names a character, the operator's
         included, is the whole party, and the table closes a round once every
         seat has acted. An empty party leaves the seats to whoever declares

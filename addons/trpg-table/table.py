@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol, Sequence, assert_never, cast
 
 from records import Log as AppendOnlyLog
-from themes import CLASSIC
+from themes import DEFAULT_THEME
 from records import LogError
 
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
@@ -94,7 +94,7 @@ class Table:
     at: float
     closed: bool
     resolving: bool
-    theme: str = CLASSIC
+    theme: str = DEFAULT_THEME
 
     @property
     def scene(self) -> Scene | None:

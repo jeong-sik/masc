@@ -9,18 +9,41 @@
     even on logical failure, so failures surface as {!Slack_api}, not HTTP
     status. *)
 
+(** What an [ok=false] answer says about the call. *)
+type refusal_outcome =
+  | Applied_nothing
+      (** Every [ok=false] code but two: Slack applied none of the call, so it
+          can be corrected and sent again. *)
+  | May_have_applied
+      (** [fatal_error] or [internal_error]: Slack says part of the call may
+          have been applied, so sending it again may repeat it. *)
+
 type error =
   | Network of string
   | Http_status of { code : int; body : string }
-  | Slack_api of { error : string }
+  | Slack_api of
+      { error : string  (** Slack's [error] code. *)
+      ; messages : string list
+            (** [response_metadata.messages]: Slack's sentences about which
+                part it refused and why. *)
+      ; outcome : refusal_outcome
+      }  (** Slack's [ok=false] answer. *)
   | Other of string
 
 val pp_error : Format.formatter -> error -> unit
+(** One line, the code only for [Slack_api]: log lines read this. *)
 
-val slack_error_may_have_applied : string -> bool
-(** [true] for [fatal_error] and [internal_error], the only [ok=false] codes
-    Slack says may leave a call partly applied. Every other code applied
-    nothing. *)
+val refusal_outcome_of_code : string -> refusal_outcome
+(** The one place an [ok=false] code becomes a typed fact. *)
+
+val refusal_of_code : ?messages:string list -> string -> error
+(** The [Slack_api] error for one of Slack's codes, with its
+    {!refusal_outcome_of_code}. *)
+
+val refusal_of_answer : Yojson.Safe.t -> error
+(** The error for Slack's [ok=false] answer: [Slack_api] with the answer's
+    code and {!response_messages}, or [Other] when the answer carries no
+    code, because then it is not Slack's verdict. *)
 
 val response_messages : Yojson.Safe.t -> string list
 (** [response_metadata.messages] of a Slack answer: Slack's own sentences
@@ -379,13 +402,19 @@ type add_reaction_error =
   | Server_error of { error : string }
       (** [fatal_error] or [internal_error]: Slack says the call may have been
           partly applied. *)
-  | Rejected of { error : string }
-      (** Any other [ok=false] code. Nothing was applied. *)
+  | Rejected of { error : string; messages : string list }
+      (** Any other [ok=false] code, with Slack's sentences. Nothing was
+          applied. *)
   | Transport of error
       (** No Slack verdict: the request failed, the status was not 2xx, or
           the body was not Slack's JSON. *)
 
 val pp_add_reaction_error : Format.formatter -> add_reaction_error -> unit
+(** One line, the code only: log lines read this. *)
+
+val add_reaction_error_reason : add_reaction_error -> string
+(** What the Keeper reads: {!pp_add_reaction_error}, and for [Rejected] each
+    of Slack's sentences on its own line under it. *)
 
 val add_reaction :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

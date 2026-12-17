@@ -1941,7 +1941,6 @@ let replay_connector_post_with_senders
                            ~initial_comment
                            ~files:prepared_files
                            ()
-                         |> Result.map_error Keeper_chat_slack.error_of_rest_error
                          |> Result.map (fun ids -> List.nth_opt ids 0))
                       (validated_token ()))
              in
@@ -2445,9 +2444,7 @@ let replay_connector_reaction_with_outcome
                | Slack_rest_client.Reaction_already_present) ->
              Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
            | Error reaction_error ->
-             let detail =
-               Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error reaction_error
-             in
+             let detail = Slack_rest_client.add_reaction_error_reason reaction_error in
              fail
                ~class_:Tool_result.Runtime_failure
                ~effect_disposition:(slack_reaction_disposition reaction_error)
@@ -2754,9 +2751,7 @@ let replay_connector_slack_session_impl
             Keeper_tool_execution.success
               (Keeper_surface_slack_session.result_json control)
           | Error stream_error ->
-            let detail =
-              Format.asprintf "%a" Slack_chat_stream.pp_error stream_error
-            in
+            let detail = Slack_chat_stream.keeper_reason stream_error in
             fail
               ~class_:Tool_result.Runtime_failure
               ~effect_disposition:(slack_stream_disposition stream_error)

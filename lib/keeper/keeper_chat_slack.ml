@@ -1,9 +1,13 @@
 (** Keeper_chat_slack — Slack delivery adapter for keeper chat events. *)
 
-type error =
+type error = Slack_rest_client.error =
   | Network of string
   | Http_status of { code : int; body : string }
-  | Slack_api of { error : string; messages : string list }
+  | Slack_api of
+      { error : string
+      ; messages : string list
+      ; outcome : Slack_rest_client.refusal_outcome
+      }
   | Other of string
 
 (* One line, code only: log lines and delivery records read this. *)
@@ -11,7 +15,7 @@ let pp_error fmt = function
   | Network msg -> Format.fprintf fmt "Network: %s" msg
   | Http_status { code; body } ->
       Format.fprintf fmt "HTTP %d: %s" code body
-  | Slack_api { error; messages = _ } -> Format.fprintf fmt "Slack API error: %s" error
+  | Slack_api { error; _ } -> Format.fprintf fmt "Slack API error: %s" error
   | Other msg -> Format.fprintf fmt "Other: %s" msg
 
 (* Slack's sentences go on their own lines under the code, so a Keeper reads
@@ -19,23 +23,21 @@ let pp_error fmt = function
    Slack API error: invalid_blocks
    [ERROR] Block type is not supported in this container [json-pointer:/blocks/0] *)
 let keeper_reason = function
-  | Slack_api { messages; _ } as error ->
-    String.concat "\n" (Format.asprintf "%a" pp_error error :: messages)
+  | Slack_api { messages; outcome; _ } as error ->
+    let outcome_line =
+      match outcome with
+      | Slack_rest_client.Applied_nothing -> []
+      | Slack_rest_client.May_have_applied ->
+        [ "Slack says part of the call may have been applied." ]
+    in
+    String.concat "\n" ((Format.asprintf "%a" pp_error error :: messages) @ outcome_line)
   | (Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
 
-let slack_api_error ~error json =
-  Slack_api { error; messages = Slack_rest_client.response_messages json }
-
-let error_of_rest_error = function
-  | Slack_rest_client.Network msg -> Network msg
-  | Slack_rest_client.Http_status { code; body } -> Http_status { code; body }
-  | Slack_rest_client.Slack_api { error } -> Slack_api { error; messages = [] }
-  | Slack_rest_client.Other msg -> Other msg
-
 let effect_disposition = function
-  | Slack_api { error; _ } when Slack_rest_client.slack_error_may_have_applied error ->
+  | Slack_api { outcome = Slack_rest_client.May_have_applied; _ } ->
     Tool_result.Effect_outcome_unknown
-  | Slack_api _ -> Tool_result.Proven_pre_effect
+  | Slack_api { outcome = Slack_rest_client.Applied_nothing; _ } ->
+    Tool_result.Proven_pre_effect
   | Network _ | Http_status _ -> Tool_result.Effect_outcome_unknown
   | Other _ ->
     (* [Other] carries two facts the wire type does not separate: a
@@ -394,25 +396,17 @@ let build_session_status_body ~channel ~thread_ts ?title ~status () =
     ~channel_id:channel ~thread_ts ?title ~status ()
   |> Yojson.Safe.to_string
 
-let error_of_slack_rest = function
-  | Slack_rest_client.Network message -> Network message
-  | Slack_rest_client.Http_status { code; body } -> Http_status { code; body }
-  | Slack_rest_client.Slack_api { error } -> Slack_api { error; messages = [] }
-  | Slack_rest_client.Other message -> Other message
-
 let error_of_stream = function
-  | Slack_chat_stream.Transport error -> error_of_slack_rest error
-  | Slack_chat_stream.Server_error { error } ->
-    (* Slack may have applied part of the call, so this is no refusal. *)
-    Other (Printf.sprintf "Slack %s; part of the call may have been applied" error)
+  | Slack_chat_stream.Transport error -> error
+  | Slack_chat_stream.Server_error { error } -> Slack_rest_client.refusal_of_code error
   | Slack_chat_stream.Not_in_streaming_state ->
-    Slack_api { error = "message_not_in_streaming_state"; messages = [] }
-  | Slack_chat_stream.Stopped_by_user ->
-    Slack_api { error = "stopped_by_user"; messages = [] }
+    Slack_rest_client.refusal_of_code "message_not_in_streaming_state"
+  | Slack_chat_stream.Stopped_by_user -> Slack_rest_client.refusal_of_code "stopped_by_user"
   | Slack_chat_stream.Streaming_mode_mismatch ->
-    Slack_api { error = "streaming_mode_mismatch"; messages = [] }
-  | Slack_chat_stream.Rate_limited _ -> Slack_api { error = "ratelimited"; messages = [] }
-  | Slack_chat_stream.Rejected { error } -> Slack_api { error; messages = [] }
+    Slack_rest_client.refusal_of_code "streaming_mode_mismatch"
+  | Slack_chat_stream.Rate_limited _ -> Slack_rest_client.refusal_of_code "ratelimited"
+  | Slack_chat_stream.Rejected { error; messages } ->
+    Slack_rest_client.refusal_of_code ~messages error
 
 let set_session_status ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
@@ -516,7 +510,7 @@ let send_message_with_blocks ?clock
               match Json_util.get_string json "error" with
               | Some err ->
                   Log.Keeper.warn "keeper_chat_slack: Slack API error: %s" err;
-                  Error (slack_api_error ~error:err json)
+                  Error (Slack_rest_client.refusal_of_answer json)
               | None ->
                   Log.Keeper.warn "keeper_chat_slack: Slack ok=false";
                   Error (Other "Slack ok=false"))
@@ -578,7 +572,7 @@ let post_message_with_blocks_ts ?clock
                      Log.Keeper.warn
                        "keeper_chat_slack: approval prompt Slack API error: %s"
                        err;
-                     Error (slack_api_error ~error:err json)
+                     Error (Slack_rest_client.refusal_of_answer json)
                  | None ->
                      Log.Keeper.warn
                        "keeper_chat_slack: approval prompt Slack ok=false";
@@ -597,7 +591,6 @@ let edit_message_with_blocks ?clock
   let blocks = limit_blocks_for_slack blocks in
   Slack_rest_client.edit_message ?clock ~timeout_sec ~token ~channel_id:channel
     ~ts ~text:content ~blocks ()
-  |> Result.map_error error_of_slack_rest
 
 let delete_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
@@ -625,7 +618,7 @@ let delete_message ?clock
        | Some true -> Ok ()
        | Some false ->
          (match Json_util.get_string json "error" with
-          | Some error -> Error (slack_api_error ~error json)
+          | Some _ -> Error (Slack_rest_client.refusal_of_answer json)
           | None -> Error (Other "Slack chat.delete returned ok=false"))
        | None -> Error (Other "Slack chat.delete response is missing ok")
      with
@@ -2828,8 +2821,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
       Some
         (fun ~filename ~title ~content_type ~bytes ->
            Slack_rest_client.upload_file ~clock ~token ~channel_id:channel
-             ?thread_ts ?title ~content_type ~filename ~bytes ()
-           |> Result.map_error error_of_rest_error)
+             ?thread_ts ?title ~content_type ~filename ~bytes ())
   in
   let set_activity_status =
     match thread_ts with

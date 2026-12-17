@@ -960,7 +960,7 @@ let test_an_opening_call_retries_only_what_may_pass () =
      Server_slack_open_call.until_settled ~what:"auth.test" ~sleep
        ~call:(answers
                 [ Error (Slack_rest_client.Network "reset")
-                ; Error (Slack_rest_client.Slack_api { error = "ratelimited" })
+                ; Error (Slack_rest_client.refusal_of_code "ratelimited")
                 ; Ok "U0BOT" ])
    with
    | Ok id -> check string "the third answer" "U0BOT" id
@@ -969,7 +969,7 @@ let test_an_opening_call_retries_only_what_may_pass () =
   sleeps := [];
   (match
      Server_slack_open_call.until_settled ~what:"auth.test" ~sleep
-       ~call:(answers [ Error (Slack_rest_client.Slack_api { error = "invalid_auth" }) ])
+       ~call:(answers [ Error (Slack_rest_client.refusal_of_code "invalid_auth") ])
    with
    | Error (Slack_app.Slack_api (Slack_app.Auth_rejected "invalid_auth")) -> ()
    | Ok _ | Error _ -> fail "a rejected token settles as rejected");
@@ -1520,7 +1520,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
         match user_id with
         | "UBOT" -> named "KinoBot"
         | "U999" -> named "Vincent"
-        | _ -> Error (Slack_rest_client.Slack_api { error = "user_not_found" }))
+        | _ -> Error (Slack_rest_client.refusal_of_code "user_not_found"))
       ~now:(fun () -> 0.0) ()
   in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -2109,7 +2109,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
      G.For_testing.submit_event ~app:own_app ~context_cache
        ~set_suggested_prompts:(fun ~token ~channel_id ~title:_ ~prompts:_ ->
          Eio.Promise.resolve resolve_own (token, channel_id);
-         Error (Slack_chat_stream.Rejected { error = "missing_scope" }))
+         Error (Slack_chat_stream.Rejected { error = "missing_scope"; messages = [] }))
        ingress ~dispatch_for_delivery:(fun _ -> dispatch)
        ~clock:(Eio.Stdenv.clock env) ~base_dir:base
        (Gw.App_home_opened
@@ -2425,7 +2425,7 @@ let test_inbound_slack_image_download_and_fallback () =
     G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
       ~team_id:"T123" ~bot_user_id:"B123"
       ~download_file:(fun ~token:_ ~url:_ ~max_bytes:_ ->
-        Error (Slack_rest_client.Slack_api { error = "missing_scope" }))
+        Error (Slack_rest_client.refusal_of_code "missing_scope"))
       ingress
       ~dispatch_for_delivery:(fun delivery ->
         observed_fallback_candidate := delivery.fork_candidate;

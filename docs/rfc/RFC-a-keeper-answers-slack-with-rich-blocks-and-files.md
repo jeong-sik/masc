@@ -82,7 +82,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 `ok:false` 면 `error` 와 `response_metadata.messages` 를 도구 결과에 그대로 싣는다.
 
 ```
-Slack refused the message: invalid_blocks
+slack send failed: Slack API error: invalid_blocks
 [ERROR] Block type is not supported in this container [json-pointer:/blocks/0]
 ```
 
@@ -96,7 +96,11 @@ masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이
 
 `ok:true` 의 `warning` 은 싣지 않는다. `chat.postMessage` 가 문서에 적은 경고는 HTTP charset 알림이라 Keeper 가 고칠 수 없다.
 
-Slack 의 `fatal_error`·`internal_error` 판정은 `Slack_rest_client.slack_error_may_have_applied` 한 곳에 둔다. 반응·스트림·글 올리기가 같이 쓴다.
+Slack 의 답은 `Slack_rest_client` 경계에서 한 번 읽는다.
+`refusal_of_answer` 가 코드와 Slack 문장, 적용 여부(`Applied_nothing | May_have_applied`)를 담은 `Slack_api` 를 만든다.
+`fatal_error`·`internal_error` 를 `May_have_applied` 로 읽는 곳은 `refusal_outcome_of_code` 하나다.
+반응·스트림·글 올리기·파일 올리기가 이 값을 같이 쓰고, 쓰는 자리에서는 코드 문자열을 보지 않는다.
+코드가 없는 `ok:false` 는 Slack 의 판정이 아니므로 `Other`(결과 모름)다.
 
 `keeper_surface_post`, §3.4 의 도구, 승인 뒤 다시 보내기가 모두 이 규칙을 쓴다.
 

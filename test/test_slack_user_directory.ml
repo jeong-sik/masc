@@ -16,7 +16,7 @@ let directory ?success_ttl_sec ?failure_ttl_sec ~now_ref responses =
     incr calls;
     match List.assoc_opt user_id responses with
     | Some result -> result
-    | None -> Error (R.Slack_api { error = "user_not_found" })
+    | None -> Error (R.refusal_of_code "user_not_found")
   in
   ( D.create ?success_ttl_sec ?failure_ttl_sec ~fetch
       ~now:(fun () -> !now_ref)
@@ -51,7 +51,7 @@ let test_success_is_cached_within_ttl () =
 let test_failure_is_cached_on_its_own_ttl () =
   let now_ref = ref 1000.0 in
   let t, calls =
-    directory ~now_ref [ ("U1", Error (R.Slack_api { error = "missing_scope" })) ]
+    directory ~now_ref [ ("U1", Error (R.refusal_of_code "missing_scope")) ]
   in
   check (option string) "failed lookup renders raw id" None
     (D.display_label t ~user_id:"U1");

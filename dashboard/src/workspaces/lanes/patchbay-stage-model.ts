@@ -8,12 +8,13 @@
  */
 
 import { err, ok, type Result } from '../../lib/result'
+import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
 import {
-  parseModuleAddr,
   utilityKindLabel,
   type PatchbayCable,
   type PatchbayCableGeometry,
   type PatchbayModuleKind,
+  type PatchbayPlacedModule,
   type PatchbayRackLayout,
   type PatchbayUtility,
 } from './patchbay-model'
@@ -48,6 +49,9 @@ export interface StageWire {
   readonly fromJack: string
   readonly toJack: string
   readonly toAddress: string
+  /** The kinds of the two cards it joins. */
+  readonly fromKind: PatchbayModuleKind
+  readonly toKind: PatchbayModuleKind
 }
 
 export interface StageModel {
@@ -55,28 +59,27 @@ export interface StageModel {
   readonly wires: readonly StageWire[]
 }
 
-const OUT_SEPARATOR = '.out.'
-const IN_SEPARATOR = '.in.'
-
-type SocketsByJack = Map<string, string[]>
+type SocketsByJack = Map<string, StageSocket>
 
 /** The seat of a module in a layout: its bay and its slot there. A routed cable names its two ends this way. */
 export function slotKey(bayIndex: number, slotIndex: number): string {
   return `${bayIndex}:${slotIndex}`
 }
 
-function addCable(byCard: Map<string, SocketsByJack>, cardKey: string, jack: string, cableId: string): void {
-  const byJack = byCard.get(cardKey) ?? new Map<string, string[]>()
+function addCable(
+  byCard: Map<string, SocketsByJack>,
+  cardKey: string,
+  jack: string,
+  port: string,
+  cableId: string,
+): void {
+  const byJack: SocketsByJack = byCard.get(cardKey) ?? new Map()
   byCard.set(cardKey, byJack)
-  byJack.set(jack, [...(byJack.get(jack) ?? []), cableId])
+  byJack.set(jack, { jack, port, cableIds: [...(byJack.get(jack)?.cableIds ?? []), cableId] })
 }
 
-function socketsOf(byJack: SocketsByJack | undefined, portStart: number): StageSocket[] {
-  return [...(byJack ?? new Map<string, string[]>())].map(([jack, cableIds]) => ({
-    jack,
-    port: jack.slice(portStart),
-    cableIds,
-  }))
+function socketsOf(byJack: SocketsByJack | undefined): readonly StageSocket[] {
+  return [...(byJack?.values() ?? [])]
 }
 
 /**
@@ -89,9 +92,9 @@ export function buildStageModel(
   layout: PatchbayRackLayout,
 ): Result<StageModel, string> {
   const cableById = new Map(cables.map((cable) => [cable.id, cable]))
-  const addressAt = new Map<string, string>()
+  const placedAt = new Map<string, PatchbayPlacedModule>()
   for (const bay of layout.bays) {
-    for (const placed of bay.modules) addressAt.set(slotKey(bay.index, placed.slotIndex), placed.address)
+    for (const placed of bay.modules) placedAt.set(slotKey(bay.index, placed.slotIndex), placed)
   }
 
   const outsByCard = new Map<string, SocketsByJack>()
@@ -102,22 +105,26 @@ export function buildStageModel(
     if (cable === undefined) return err(`배치에 있는 연결 ${routed.cableId} 가 패치에 없습니다`)
     const fromKey = slotKey(routed.fromBay, routed.fromSlot)
     const toKey = slotKey(routed.toBay, routed.toSlot)
-    const fromAddress = addressAt.get(fromKey)
-    const toAddress = addressAt.get(toKey)
-    if (fromAddress === undefined || toAddress === undefined) {
+    const fromCard = placedAt.get(fromKey)
+    const toCard = placedAt.get(toKey)
+    if (fromCard === undefined || toCard === undefined) {
       return err(`연결 ${routed.cableId} 의 양 끝 카드가 배치에 없습니다`)
     }
-    if (!cable.fromJack.startsWith(fromAddress + OUT_SEPARATOR) || !cable.toJack.startsWith(toAddress + IN_SEPARATOR)) {
+    const from = splitOutJack(cable.fromJack)
+    const to = splitInJack(cable.toJack)
+    if (from?.module !== fromCard.address || to?.module !== toCard.address) {
       return err(`연결 ${routed.cableId} 가 배치와 다른 모듈에 꽂혀 있습니다`)
     }
-    addCable(outsByCard, fromKey, cable.fromJack, cable.id)
-    addCable(insByCard, toKey, cable.toJack, cable.id)
+    addCable(outsByCard, fromKey, cable.fromJack, from.port, cable.id)
+    addCable(insByCard, toKey, cable.toJack, to.port, cable.id)
     wires.push({
       cableId: cable.id,
       geometry: routed.geometry,
       fromJack: cable.fromJack,
       toJack: cable.toJack,
-      toAddress,
+      toAddress: toCard.address,
+      fromKind: fromCard.kind,
+      toKind: toCard.kind,
     })
   }
 
@@ -136,8 +143,8 @@ export function buildStageModel(
             address: placed.address,
             kind: placed.kind,
             slotIndex: placed.slotIndex,
-            inSockets: socketsOf(insByCard.get(key), placed.address.length + IN_SEPARATOR.length),
-            outSockets: socketsOf(outsByCard.get(key), placed.address.length + OUT_SEPARATOR.length),
+            inSockets: socketsOf(insByCard.get(key)),
+            outSockets: socketsOf(outsByCard.get(key)),
           }
         }),
     }))

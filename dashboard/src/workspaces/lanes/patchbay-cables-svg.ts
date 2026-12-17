@@ -11,6 +11,7 @@
 
 import { html } from '../../lib/html'
 import { useLayoutEffect, useState } from 'react'
+import type { ParsedModuleAddr } from './patchbay-address'
 import {
   cableDelivery,
   cableFlowStateLabel,
@@ -18,6 +19,8 @@ import {
   describeCableFlow,
   formatLastActivityKo,
   formatUndeliveredKo,
+  parseInJack,
+  parseOutJack,
   type GateEvalContext,
   type PatchbayCable,
   type PatchbaySignalKind,
@@ -269,20 +272,11 @@ function cableColorTone(
   if (kind === 'gate') return 'green'
   if (kind === 'tool') return 'ochre'
   if (kind === 'addon') return 'blue'
-  if (cable.toJack.includes('.in.quorum:')) return 'blue'
-  const fromUtilId = cable.fromJack.startsWith('utility:')
-    ? cable.fromJack.slice('utility:'.length).split('.out.')[0]
-    : null
-  const toUtilId = cable.toJack.startsWith('utility:')
-    ? cable.toJack.slice('utility:'.length).split('.in.')[0]
-    : null
-  if (
-    (fromUtilId && utilById.get(fromUtilId)?.kind === 'SWITCH')
-    || (toUtilId && utilById.get(toUtilId)?.kind === 'SWITCH')
-  ) {
-    return 'blue'
-  }
-  return 'orange'
+  const to = parseInJack(cable.toJack)
+  if (to?.port.kind === 'group_quorum') return 'blue'
+  const isSwitch = (module: ParsedModuleAddr | undefined) =>
+    module?.kind === 'utility' && utilById.get(module.id)?.kind === 'SWITCH'
+  return isSwitch(parseOutJack(cable.fromJack)?.owner) || isSwitch(to?.target) ? 'blue' : 'orange'
 }
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {

@@ -39,7 +39,7 @@ import {
 import { apiGet, apiMutate, type ApiError } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isImeComposing } from '../../lib/keyboard'
-import { splitJackMarker } from './patchbay-model'
+import { inJack, moduleAddrKey, outJack, splitInJack, splitOutJack } from './patchbay-address'
 import { pushShellToast } from '../../shell/shell-state'
 import { expectWireRecord } from '../../lib/wire-decode'
 import {
@@ -89,6 +89,7 @@ import {
   needsWebhookKey,
   uniqueWebhookName,
   freeWebhookPort,
+  webhookJack,
   type PokeWebhookReceipt,
   type RemoteWebhookCredentialOption,
   type RemoteWebhookRegistrationReceipt,
@@ -594,18 +595,11 @@ function computePlannedJacks(params: {
   readonly outboundEvent: OutboundSourceEvent
 }): { readonly fromJack: string; readonly toJack: string } | null {
   if (params.target.kind === 'none') return null
-  if (params.direction === 'inbound') {
-    const fromJack = `addon:${params.runId}/${params.installationId}.out.${params.port}`
-    const toJack = params.target.kind === 'keeper'
-      ? `keeper:${params.target.name}.in.inbox`
-      : `group:${params.target.id}.in.${params.groupInPort}`
-    return { fromJack, toJack }
-  }
-  const fromJack = params.target.kind === 'keeper'
-    ? `keeper:${params.target.name}.out.${params.outboundEvent}`
-    : `group:${params.target.id}.out.${params.outboundEvent}`
-  const toJack = `addon:${params.runId}/${params.installationId}.in.act:${params.port}`
-  return { fromJack, toJack }
+  const target = moduleAddrKey(params.target)
+  const webhook = webhookJack(params.direction, params.runId, params.installationId, params.port)
+  return params.direction === 'inbound'
+    ? { fromJack: webhook, toJack: inJack(target, params.target.kind === 'keeper' ? 'inbox' : params.groupInPort) }
+    : { fromJack: outJack(target, params.outboundEvent), toJack: webhook }
 }
 
 function shellSingleQuote(value: string): string {
@@ -1822,9 +1816,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         if (invalidated()) return stop()
       }
 
-      const patchbayJack = params.direction === 'inbound'
-        ? `addon:${resolvedRunId}/${installId}.out.${finalPort}`
-        : `addon:${resolvedRunId}/${installId}.in.act:${finalPort}`
+      const patchbayJack = webhookJack(params.direction, resolvedRunId, installId, finalPort)
       const endpointPath = params.direction === 'inbound'
         ? `/api/v1/lane-webhooks/${encodeURIComponent(installId)}/${encodeURIComponent(draftCheck.value.webhookId)}`
         : null
@@ -3144,8 +3136,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     : null
 
   const wire = completion.wireOutcome
-  const from = 'fromJack' in wire ? splitJackMarker(wire.fromJack, '.out.') : null
-  const to = 'toJack' in wire ? splitJackMarker(wire.toJack, '.in.') : null
+  const from = 'fromJack' in wire ? splitOutJack(wire.fromJack) : null
+  const to = 'toJack' in wire ? splitInJack(wire.toJack) : null
   const wireSummary = (() => {
     const w = completion.wireOutcome
     switch (w.state) {
@@ -3283,10 +3275,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
       ${from !== null && to !== null && 'fromJack' in wire && renderWizardWireStage({
         dir: completion.direction,
-        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : from[0],
-        leftSub: `out.${from[1]}`,
-        rightTitle: completion.direction === 'inbound' ? to[0] : completion.choice.shortLabel,
-        rightSub: `in.${to[1]}`,
+        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : from.module,
+        leftSub: `out.${from.port}`,
+        rightTitle: completion.direction === 'inbound' ? to.module : completion.choice.shortLabel,
+        rightSub: `in.${to.port}`,
         fromJack: wire.fromJack,
         toJack: wire.toJack,
         patchLabel: wire.patchName,

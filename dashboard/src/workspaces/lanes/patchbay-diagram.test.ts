@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'pele'
 import { diagramEdgeId, mermaidLabel, patchDiagram, type PatchDiagram } from './patchbay-diagram'
+import { type ParsedModuleAddr } from './patchbay-address'
 import {
   humanGateLabel,
   parseInJack,
   parseOutJack,
-  type ParsedModuleAddr,
   type PatchbayCable,
   type PatchbayModuleKind,
   type PatchbayPatch,

@@ -368,8 +368,8 @@ jobs:
         run: pnpm check:unreached
 
       # 2026-12-16: lint runs here at the operator's request: not eslint, but
-      # Biome or a newer tool. oxlint has 9 of the 10 rules built in; the route
-      # path rule is a JS plugin in dashboard/lint/. The rules are in
+      # Biome or a newer tool. oxlint has most of the rules built in; the rules
+      # of this repository are JS plugins in dashboard/lint/. The rules are in
       # dashboard/oxlint.config.ts; the type-aware ones need oxlint-tsgolint,
       # which the install step brings in. With GITHUB_ACTIONS set, oxlint picks
       # its github format, which drops each rule's help line and names files

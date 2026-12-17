@@ -12,6 +12,16 @@ import {
   type LaneArchetype,
 } from './lane-identity'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
+import {
+  isBlank,
+  moduleAddrKey,
+  parseModuleAddr,
+  PATCH_SLUG_MAX_LEN,
+  splitInJack,
+  splitOutJack,
+  type ParsedModuleAddr,
+  type PatchbayDomainSource,
+} from './patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
 
@@ -29,22 +39,6 @@ export type PatchbayUnresolvedStatus =
   | 'MISSING_GROUP'
   | 'INVALID_REFERENCE'
   | 'UNREADABLE_GROUP'
-
-export type PatchbayDomainSource =
-  | 'tasks'
-  | 'goals'
-  | 'verifier'
-  | 'board'
-
-export type PatchbayPayloadRefKind =
-  | 'task'
-  | 'goal'
-  | 'verification'
-  | 'fusion_run'
-  | 'addon_output'
-  | 'board_post'
-  | 'schedule_occurrence'
-  | 'check'
 
 export type PatchbaySignalKind =
   | 'trigger'
@@ -354,6 +348,9 @@ export interface PatchbayToolPort {
   readonly outPorts: readonly string[]
 }
 
+/** The two ways a tool call ends. They are the ports drawn for a tool the server's list does not name. */
+export const TOOL_RESULT_PORTS: readonly string[] = ['succeeded', 'failed']
+
 export interface PatchbayAddonPort {
   readonly runId: string
   readonly installationId: string
@@ -443,18 +440,6 @@ export interface PatchbaySnapshot {
   readonly passageUnreadableLines: number | null
 }
 
-export type ParsedModuleAddr =
-  | { readonly kind: 'keeper'; readonly name: string }
-  | { readonly kind: 'group'; readonly id: string }
-  | { readonly kind: 'goal'; readonly id: string }
-  | { readonly kind: 'addon'; readonly runId: string; readonly installationId: string }
-  | { readonly kind: 'domain'; readonly source: Exclude<PatchbayDomainSource, 'board'> }
-  | { readonly kind: 'domain'; readonly source: 'board'; readonly subBoard?: string }
-  | { readonly kind: 'utility'; readonly id: string }
-  | { readonly kind: 'tool'; readonly name: string }
-  | { readonly kind: 'fusion'; readonly id: string }
-  | { readonly kind: 'schedule'; readonly id: string }
-
 export type ParsedOutPort =
   | { readonly kind: 'all' }
   | { readonly kind: 'board_event'; readonly event: 'post_published' | 'comment_published' | 'upvoted' }
@@ -495,12 +480,15 @@ export type ParsedInPort =
 export interface ParsedOutJack {
   readonly raw: string
   readonly owner: ParsedModuleAddr
+  /** The port as the jack writes it, for `shortPortLabel`. */
+  readonly portName: string
   readonly port: ParsedOutPort
 }
 
 export interface ParsedInJack {
   readonly raw: string
   readonly target: ParsedModuleAddr
+  readonly portName: string
   readonly port: ParsedInPort
 }
 
@@ -515,27 +503,12 @@ export type JackRejectReason =
   | 'duplicate_cable'
   | 'combinational_cycle'
   | 'turnless_addon_cycle'
-  | 'conflicting_tool_filter'
   | 'incompatible_payload_ref'
   | 'operator_authority_required'
 
 export type JackCompatibility =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: JackRejectReason }
-
-export const PATCH_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-export const PATCH_SLUG_MAX_LEN = 64
-
-export const ALL_PAYLOAD_REF_KINDS: readonly PatchbayPayloadRefKind[] = [
-  'task',
-  'goal',
-  'verification',
-  'fusion_run',
-  'addon_output',
-  'board_post',
-  'schedule_occurrence',
-  'check',
-]
 
 export const DOMAIN_SOURCES: readonly {
   readonly source: PatchbayDomainSource
@@ -553,275 +526,139 @@ export const WAKE_OPTIONS: readonly { readonly mode: PatchbayWakeMode; readonly 
   { mode: 'CARRY', label: '다음 턴에 동봉', toml: 'carry' },
 ]
 
-export const FILTER_PRESETS: readonly string[] = [
-  'any',
-  'verdict:approved',
-  'verdict:rejected',
-  'has_ref:task',
-  'has_ref:goal',
-  'has_ref:verification',
-  'has_ref:addon_output',
-  'has_ref:board_post',
-  'has_ref:schedule_occurrence',
-]
-
-export function validatePatchSlug(raw: string): boolean {
-  return raw.length > 0 && raw.length <= PATCH_SLUG_MAX_LEN && PATCH_SLUG_RE.test(raw)
-}
-
-function isBlank(value: string): boolean {
-  return value.trim().length === 0
-}
-
-function parseDomainSource(raw: string): PatchbayDomainSource | null {
-  switch (raw) {
-    case 'tasks':
-    case 'goals':
-    case 'verifier':
-    case 'board':
-      return raw
-    default:
-      return null
-  }
-}
-
-export function parsePayloadRefKind(raw: string): PatchbayPayloadRefKind | null {
-  switch (raw) {
-    case 'task':
-    case 'goal':
-    case 'verification':
-    case 'fusion_run':
-    case 'addon_output':
-    case 'board_post':
-    case 'schedule_occurrence':
-    case 'check':
-      return raw
-    default:
-      return null
-  }
-}
-
-// Keep the raw schedule ID in the model. Only the dot-tagged form decodes
-// escapes, so the literal ID "radio%2Eam" cannot alias "radio.am".
-function scheduleComponent(id: string): string {
-  return /[.\x00-\x20\x7f]/.test(id) ? `.${encodeURIComponent(id).replaceAll('.', '%2E')}` : id
-}
-
-function parseScheduleComponent(component: string): ParsedModuleAddr | null {
-  try {
-    const id = component.startsWith('.') ? decodeURIComponent(component.slice(1)) : component
-    if (/^[ \t\r\n\f]*$/.test(id) || scheduleComponent(id) !== component) return null
-    return { kind: 'schedule', id }
-  } catch (error) {
-    if (error instanceof URIError) return null
-    throw error
-  }
-}
-
-export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
-  const colon = raw.indexOf(':')
-  if (colon <= 0) return null
-  const prefix = raw.slice(0, colon)
-  const rest = raw.slice(colon + 1)
-  if (prefix === 'schedule') return parseScheduleComponent(rest)
-  if (isBlank(rest)) return null
-  switch (prefix) {
-    case 'keeper':
-      return rest === '.' || rest === '..' || /[ \t\r\n/]/.test(rest)
-        ? null : { kind: 'keeper', name: rest }
-    case 'fusion':
-      return validatePatchSlug(rest) ? { kind: 'fusion', id: rest } : null
-    case 'group':
-      return validatePatchSlug(rest) ? { kind: 'group', id: rest } : null
-    case 'goal':
-      return /^[ \t\r\n\f]|[ \t\r\n\f]$/.test(rest) ? null : { kind: 'goal', id: rest }
-    case 'addon': {
-      const slash = rest.indexOf('/')
-      if (slash <= 0 || rest.indexOf('/', slash + 1) >= 0) return null
-      const runId = rest.slice(0, slash)
-      const installationId = rest.slice(slash + 1)
-      if (isBlank(runId) || isBlank(installationId)) return null
-      return { kind: 'addon', runId, installationId }
-    }
-    case 'board':
-      return validatePatchSlug(rest) ? { kind: 'domain', source: 'board', subBoard: rest } : null
-    case 'domain': {
-      const source = parseDomainSource(rest)
-      return source !== null ? { kind: 'domain', source } : null
-    }
-    case 'utility':
-      return { kind: 'utility', id: rest }
-    case 'tool':
-      return { kind: 'tool', name: rest }
-    default:
-      return null
-  }
-}
-
-export function moduleAddrKey(addr: ParsedModuleAddr): string {
-  switch (addr.kind) {
-    case 'keeper':
-      return `keeper:${addr.name}`
-    case 'group':
-      return `group:${addr.id}`
-    case 'goal':
-      return `goal:${addr.id}`
-    case 'fusion':
-      return `fusion:${addr.id}`
-    case 'addon':
-      return `addon:${addr.runId}/${addr.installationId}`
-    case 'domain':
-      return addr.source === 'board' && addr.subBoard !== undefined
-        ? `board:${addr.subBoard}`
-        : `domain:${addr.source}`
-    case 'utility':
-      return `utility:${addr.id}`
-    case 'tool':
-      return `tool:${addr.name}`
-    case 'schedule':
-      return `schedule:${scheduleComponent(addr.id)}`
-  }
-}
-
-export function splitJackMarker(raw: string, marker: '.out.' | '.in.'): readonly [string, string] | null {
-  const idx = raw.lastIndexOf(marker)
-  if (idx <= 0) return null
-  const addrRaw = raw.slice(0, idx)
-  const portRaw = raw.slice(idx + marker.length)
-  if (isBlank(addrRaw) || isBlank(portRaw)) return null
-  return [addrRaw, portRaw]
-}
-
 export function isGoalSource(owner: ParsedModuleAddr): boolean {
   return owner.kind === 'goal' || (owner.kind === 'domain' && owner.source === 'goals')
 }
 
 export function parseOutJack(raw: string): ParsedOutJack | null {
-  const split = splitJackMarker(raw, '.out.')
-  if (split === null) return null
-  const [ownerRaw, portRaw] = split
-  const owner = parseModuleAddr(ownerRaw)
+  const parts = splitOutJack(raw)
+  if (parts === null) return null
+  const owner = parseModuleAddr(parts.module)
   if (owner === null) return null
+  const port = parseOutPort(owner, parts.port)
+  return port === null ? null : { raw, owner, portName: parts.port, port }
+}
 
+function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | null {
   if (isGoalSource(owner)) {
-    if (portRaw === 'all') return { raw, owner, port: { kind: 'all' } }
-    if (portRaw === 'phase_changed' || portRaw === 'criterion_reviewed') {
-      return { raw, owner, port: { kind: 'goal_event', event: portRaw } }
+    if (name === 'all') return { kind: 'all' }
+    if (name === 'phase_changed' || name === 'criterion_reviewed') {
+      return { kind: 'goal_event', event: name }
     }
-    const phase = GOAL_PHASE_OPTIONS.find((option) => option.value === portRaw)
-    return phase ? { raw, owner, port: { kind: 'goal_event', event: phase.phase } } : null
+    const phase = GOAL_PHASE_OPTIONS.find((option) => option.value === name)
+    return phase ? { kind: 'goal_event', event: phase.phase } : null
   }
 
   if (owner.kind === 'fusion') {
-    switch (portRaw) {
-      case 'all': return { raw, owner, port: { kind: 'all' } }
-      case 'settled': return { raw, owner, port: { kind: 'fusion_settled' } }
-      case 'degraded': return { raw, owner, port: { kind: 'fusion_degraded' } }
+    switch (name) {
+      case 'all': return { kind: 'all' }
+      case 'settled': return { kind: 'fusion_settled' }
+      case 'degraded': return { kind: 'fusion_degraded' }
       default: return null
     }
   }
   if (owner.kind === 'tool') {
-    switch (portRaw) {
+    switch (name) {
       case 'all':
-        return { raw, owner, port: { kind: 'all' } }
+        return { kind: 'all' }
       case 'called':
-        return { raw, owner, port: { kind: 'tool_called' } }
+        return { kind: 'tool_called' }
       case 'succeeded':
-        return { raw, owner, port: { kind: 'tool_succeeded' } }
+        return { kind: 'tool_succeeded' }
       case 'failed':
-        return { raw, owner, port: { kind: 'tool_failed' } }
+        return { kind: 'tool_failed' }
       default:
         return null
     }
   }
 
   if (owner.kind === 'schedule') {
-    switch (portRaw) {
+    switch (name) {
       case 'all':
-        return { raw, owner, port: { kind: 'all' } }
+        return { kind: 'all' }
       case 'tick':
-        return { raw, owner, port: { kind: 'schedule_tick' } }
+        return { kind: 'schedule_tick' }
       default:
         return null
     }
   }
 
   if (owner.kind === 'addon') {
-    if (portRaw === 'all') return { raw, owner, port: { kind: 'all' } }
-    if (portRaw.startsWith('action_completed:')) {
-      const actionId = portRaw.slice('action_completed:'.length)
-      return isBlank(actionId) ? null : { raw, owner, port: { kind: 'addon_action_completed', actionId } }
+    if (name === 'all') return { kind: 'all' }
+    if (name.startsWith('action_completed:')) {
+      const actionId = name.slice('action_completed:'.length)
+      return isBlank(actionId) ? null : { kind: 'addon_action_completed', actionId }
     }
-    return { raw, owner, port: { kind: 'addon_output', outputId: portRaw } }
+    return { kind: 'addon_output', outputId: name }
   }
 
   if (owner.kind === 'utility') {
-    if (portRaw === 'fire') return { raw, owner, port: { kind: 'utility_fire' } }
-    if (portRaw.startsWith('branch:')) {
-      const branch = portRaw.slice('branch:'.length)
-      return isBlank(branch) ? null : { raw, owner, port: { kind: 'switch_branch', branch } }
+    if (name === 'fire') return { kind: 'utility_fire' }
+    if (name.startsWith('branch:')) {
+      const branch = name.slice('branch:'.length)
+      return isBlank(branch) ? null : { kind: 'switch_branch', branch }
     }
     return null
   }
 
   if (owner.kind === 'domain') {
-    if (portRaw === 'all') return { raw, owner, port: { kind: 'all' } }
+    if (name === 'all') return { kind: 'all' }
     switch (owner.source) {
       case 'tasks':
-        switch (portRaw) {
+        switch (name) {
           case 'task_submitted':
           case 'task_created':
           case 'task_claimed':
           case 'task_started':
           case 'task_done':
           case 'task_cancelled':
-            return { raw, owner, port: { kind: portRaw } }
+            return { kind: name }
           default:
             return null
         }
       case 'verifier':
-        if (portRaw === 'verdict_approved') return { raw, owner, port: { kind: 'verdict_approved' } }
-        if (portRaw === 'verdict_rejected') return { raw, owner, port: { kind: 'verdict_rejected' } }
-        if (portRaw === 'verdict_stopped') return { raw, owner, port: { kind: 'verdict_stopped' } }
+        if (name === 'verdict_approved') return { kind: 'verdict_approved' }
+        if (name === 'verdict_rejected') return { kind: 'verdict_rejected' }
+        if (name === 'verdict_stopped') return { kind: 'verdict_stopped' }
         return null
       case 'board':
-        return portRaw === 'post_published' || portRaw === 'comment_published' || portRaw === 'upvoted'
-          ? { raw, owner, port: { kind: 'board_event', event: portRaw } }
+        return name === 'post_published' || name === 'comment_published' || name === 'upvoted'
+          ? { kind: 'board_event', event: name }
           : null
       case 'goals':
         return null
     }
   }
 
-  switch (portRaw) {
+  switch (name) {
     case 'all':
-      return { raw, owner, port: { kind: 'all' } }
+      return { kind: 'all' }
     case 'task_submitted':
-      return { raw, owner, port: { kind: 'task_submitted' } }
+      return { kind: 'task_submitted' }
     case 'task_created':
-      return { raw, owner, port: { kind: 'task_created' } }
+      return { kind: 'task_created' }
     case 'verdict_approved':
-      return { raw, owner, port: { kind: 'verdict_approved' } }
+      return { kind: 'verdict_approved' }
     case 'verdict_rejected':
-      return { raw, owner, port: { kind: 'verdict_rejected' } }
+      return { kind: 'verdict_rejected' }
     case 'verdict_stopped':
-      return { raw, owner, port: { kind: 'verdict_stopped' } }
+      return { kind: 'verdict_stopped' }
     case 'turn_closed':
-      return { raw, owner, port: { kind: 'turn_closed' } }
+      return { kind: 'turn_closed' }
     case 'approval_requested':
-      return { raw, owner, port: { kind: 'approval_requested' } }
+      return { kind: 'approval_requested' }
     case 'approval_approved':
-      return { raw, owner, port: { kind: 'approval_approved' } }
+      return { kind: 'approval_approved' }
     case 'approval_rejected':
-      return { raw, owner, port: { kind: 'approval_rejected' } }
+      return { kind: 'approval_rejected' }
     case 'check_passed':
     case 'check_failed':
     case 'check_stopped':
     case 'check_invalid':
-      return { raw, owner, port: { kind: portRaw } }
+      return { kind: name }
     case 'all_idle':
       return owner.kind === 'group'
-        ? { raw, owner, port: { kind: 'group_all_idle' } }
+        ? { kind: 'group_all_idle' }
         : null
     default:
       return null
@@ -829,37 +666,71 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
 }
 
 export function parseInJack(raw: string): ParsedInJack | null {
-  const split = splitJackMarker(raw, '.in.')
-  if (split === null) return null
-  const [targetRaw, portRaw] = split
-  const target = parseModuleAddr(targetRaw)
+  const parts = splitInJack(raw)
+  if (parts === null) return null
+  const target = parseModuleAddr(parts.module)
   if (target === null) return null
+  const port = parseInPort(target, parts.port)
+  return port === null ? null : { raw, target, portName: parts.port, port }
+}
 
+function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | null {
   if (target.kind === 'tool' || target.kind === 'domain' || target.kind === 'goal' || target.kind === 'schedule') {
     return null
   }
 
   if (target.kind === 'fusion') {
-    return portRaw === 'deliberate' ? { raw, target, port: { kind: 'fusion_deliberate' } } : null
+    return name === 'deliberate' ? { kind: 'fusion_deliberate' } : null
   }
 
-  if (portRaw === 'inbox') return { raw, target, port: { kind: 'keeper_inbox' } }
-  if (portRaw === 'dispatch_one') return { raw, target, port: { kind: 'group_dispatch_one' } }
-  if (portRaw === 'route_owner') return { raw, target, port: { kind: 'group_route_owner' } }
-  if (portRaw === 'broadcast') return { raw, target, port: { kind: 'group_broadcast' } }
-  if (portRaw.startsWith('quorum:')) {
-    const numRaw = portRaw.slice('quorum:'.length)
+  if (name === 'inbox') return { kind: 'keeper_inbox' }
+  if (name === 'dispatch_one') return { kind: 'group_dispatch_one' }
+  if (name === 'route_owner') return { kind: 'group_route_owner' }
+  if (name === 'broadcast') return { kind: 'group_broadcast' }
+  if (name.startsWith('quorum:')) {
+    const numRaw = name.slice('quorum:'.length)
     if (!/^-?\d+$/.test(numRaw)) return null
     const required = Number.parseInt(numRaw, 10)
-    return { raw, target, port: { kind: 'group_quorum', required } }
+    return { kind: 'group_quorum', required }
   }
-  if (portRaw === 'trigger') return { raw, target, port: { kind: 'utility_trigger' } }
-  if (portRaw === 'refresh') return { raw, target, port: { kind: 'addon_refresh' } }
-  if (portRaw.startsWith('act:')) {
-    const actionId = portRaw.slice('act:'.length)
-    return isBlank(actionId) ? null : { raw, target, port: { kind: 'addon_act', actionId } }
+  if (name === 'trigger') return { kind: 'utility_trigger' }
+  if (name === 'refresh') return { kind: 'addon_refresh' }
+  if (name.startsWith('act:')) {
+    const actionId = name.slice('act:'.length)
+    return isBlank(actionId) ? null : { kind: 'addon_act', actionId }
   }
   return null
+}
+
+/** Whether a cable has an end in this module. A port the module no longer offers still counts. */
+export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, moduleKey: string): boolean {
+  return splitOutJack(cable.fromJack)?.module === moduleKey || splitInJack(cable.toJack)?.module === moduleKey
+}
+
+/** Whether a new cable starts out passing over the Keeper that caused the event: it does where the event picks one
+ *  member of a group, so the one that rang is not handed its own event. */
+function skipsActorAtFirst(toJack: string): boolean {
+  const port = parseInJack(toJack)?.port.kind
+  return port === 'group_dispatch_one' || port === 'group_route_owner'
+}
+
+/** The cable a person gets by plugging two jacks together, before they change anything on it. */
+export function newCable(
+  existing: readonly PatchbayCable[],
+  fromJack: string,
+  toJack: string,
+): PatchbayCable {
+  return {
+    id: nextUniqueSlug('cable', existing.map((c) => c.id)),
+    fromJack,
+    toJack,
+    wake: 'NOW',
+    whenFilter: 'any',
+    excludeActor: skipsActorAtFirst(toJack),
+    gate: null,
+    lastSubjectKey: null,
+    lastFiredAt: null,
+  }
 }
 
 /** Only a Keeper or a group interprets wake timing. The wire and the
@@ -884,12 +755,18 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
   }
 }
 
-export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {
+/**
+ * Whether an event from this port can point at a stored record. A deliberation reads the record
+ * its event points at, so a Fusion takes no cable from a port that can point at none
+ * (`Patchbay_first_class.produced_ref_kinds`, `required_refs_of_in_port`). The server checks the
+ * rest of a cable's references when it saves the patch.
+ */
+function carriesPayloadRef(port: ParsedOutPort): boolean {
   switch (port.kind) {
+    case 'group_all_idle':
+      return false
     case 'board_event':
-      return ['board_post']
     case 'goal_event':
-      return ['goal']
     case 'task_submitted':
     case 'task_created':
     case 'task_claimed':
@@ -899,25 +776,17 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'approval_requested':
     case 'approval_approved':
     case 'approval_rejected':
-      return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
     case 'verdict_stopped':
-      return ['verification', 'task', 'goal']
     case 'check_passed':
     case 'check_failed':
     case 'check_stopped':
     case 'check_invalid':
-      return ['check', 'task', 'goal']
     case 'fusion_settled':
     case 'fusion_degraded':
-      return ['fusion_run']
     case 'addon_output':
-      return ['addon_output']
     case 'schedule_tick':
-      return ['schedule_occurrence']
-    case 'group_all_idle':
-      return []
     case 'turn_closed':
     case 'all':
     case 'utility_fire':
@@ -926,22 +795,7 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'tool_succeeded':
     case 'tool_failed':
     case 'addon_action_completed':
-      return ALL_PAYLOAD_REF_KINDS
-  }
-}
-
-export function requiredRefKinds(port: ParsedInPort): readonly PatchbayPayloadRefKind[] {
-  switch (port.kind) {
-    case 'keeper_inbox':
-    case 'group_dispatch_one':
-    case 'group_route_owner':
-    case 'group_broadcast':
-    case 'group_quorum':
-    case 'utility_trigger':
-    case 'fusion_deliberate':
-    case 'addon_refresh':
-    case 'addon_act':
-      return []
+      return true
   }
 }
 
@@ -1099,13 +953,16 @@ export interface ConnectJackOptions {
  * depends on the groups' members, and the server answers that when it saves the patch
  * (`PatchbayPatch.selfRunningLoop`). Connecting to `addon:...in.act:<action>` requires
  * operator authority (`isAdmin`).
+ *
+ * A cable is drawn without a `when` filter, so this check reads none. The server checks
+ * a cable's filter when it reads or saves the patch (`validate_filter_refs`,
+ * `validate_tool_filter`).
  */
 export function canConnectJacks(
   fromJack: string,
   toJack: string,
   utilities: readonly PatchbayUtility[] = [],
   existingCables: readonly PatchbayCable[] = [],
-  whenFilter = 'any',
   options?: ConnectJackOptions,
 ): JackCompatibility {
   const from = parseOutJack(fromJack)
@@ -1113,11 +970,8 @@ export function canConnectJacks(
     return { ok: false, reason: 'invalid_from_jack' }
   }
 
-  const toSplit = splitJackMarker(toJack, '.in.')
-  if (toSplit === null) {
-    return { ok: false, reason: 'invalid_to_jack' }
-  }
-  const rawTarget = parseModuleAddr(toSplit[0])
+  const toParts = splitInJack(toJack)
+  const rawTarget = toParts === null ? null : parseModuleAddr(toParts.module)
   if (rawTarget === null) {
     return { ok: false, reason: 'invalid_to_jack' }
   }
@@ -1140,7 +994,7 @@ export function canConnectJacks(
   if (isFusionSeat(sourceSeat) || isFusionSeat(targetSeat)) {
     if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
     if (!isFusionSeat(sourceSeat) || !isFusionSeat(targetSeat) || sourceSeat.fusionPreset !== targetSeat.fusionPreset
-      || sourceSeat.id === targetSeat.id || whenFilter !== 'any') return { ok: false, reason: 'incompatible_module_port' }
+      || sourceSeat.id === targetSeat.id) return { ok: false, reason: 'incompatible_module_port' }
     const judge = targetSeat.kind === 'FUSION_JUDGE' || targetSeat.kind === 'FUSION_FINAL'
     const allowed = sourceSeat.kind === 'FUSION_INPUT' ? targetSeat.kind === 'FUSION_PANEL'
       : sourceSeat.kind === 'FUSION_PANEL' ? judge
@@ -1166,7 +1020,7 @@ export function canConnectJacks(
   switch (to.target.kind) {
     case 'fusion':
       if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
-      if (producedRefKinds(from.port).length === 0) return { ok: false, reason: 'incompatible_payload_ref' }
+      if (!carriesPayloadRef(from.port)) return { ok: false, reason: 'incompatible_payload_ref' }
       break
     case 'keeper':
       if (to.port.kind !== 'keeper_inbox') {
@@ -1223,27 +1077,6 @@ export function canConnectJacks(
     return { ok: false, reason: cycleReason }
   }
 
-  const produced = producedRefKinds(from.port)
-  const required = requiredRefKinds(to.port)
-  for (const req of required) {
-    if (!produced.includes(req)) {
-      return { ok: false, reason: 'incompatible_payload_ref' }
-    }
-  }
-  const trimmedFilter = whenFilter.trim()
-  if (from.owner.kind === 'tool' && trimmedFilter.startsWith('tool:')) {
-    const filterTool = trimmedFilter.slice('tool:'.length)
-    if (!isBlank(filterTool) && filterTool !== from.owner.name) {
-      return { ok: false, reason: 'conflicting_tool_filter' }
-    }
-  }
-  if (trimmedFilter.startsWith('has_ref:')) {
-    const refKind = parsePayloadRefKind(trimmedFilter.slice('has_ref:'.length))
-    if (refKind !== null && !produced.includes(refKind)) {
-      return { ok: false, reason: 'incompatible_payload_ref' }
-    }
-  }
-
   return { ok: true }
 }
 
@@ -1269,8 +1102,6 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return '즉시 순환 금지'
     case 'turnless_addon_cycle':
       return 'Add-on 즉시 순환 금지'
-    case 'conflicting_tool_filter':
-      return '도구 필터 불일치'
     case 'incompatible_payload_ref':
       return '참조 데이터 불일치'
     case 'operator_authority_required':
@@ -1522,14 +1353,11 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  * so a bay left with none is removed too.
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
-  const address = `utility:${utilityId}`
-  const jackPrefix = `${address}.`
+  const address = moduleAddrKey({ kind: 'utility', id: utilityId })
   return {
     ...patch,
     utilities: patch.utilities.filter((u) => u.id !== utilityId),
-    cables: patch.cables.filter(
-      (c) => !c.fromJack.startsWith(jackPrefix) && !c.toJack.startsWith(jackPrefix),
-    ),
+    cables: patch.cables.filter((c) => !cableTouches(c, address)),
     mounted: (patch.mounted ?? []).filter((m) => m !== address),
     bays: (patch.bays ?? [])
       .map((bay) => ({ ...bay, modules: bay.modules.filter((m) => m !== address) }))
@@ -1570,13 +1398,17 @@ export function filterPatchByGoal(
   for (const g of groups) {
     if (g.goals.includes(goalId)) {
       groupIds.add(g.id)
-      moduleKeys.add(`group:${g.id}`)
-      for (const m of g.members) moduleKeys.add(`keeper:${m.name}`)
+      moduleKeys.add(moduleAddrKey({ kind: 'group', id: g.id }))
+      for (const m of g.members) moduleKeys.add(moduleAddrKey({ kind: 'keeper', name: m.name }))
     }
   }
 
   const cables = patch?.cables ?? []
-  const goalToken = `goal:${goalId}`
+  const goalKey = moduleAddrKey({ kind: 'goal', id: goalId })
+  const filtersOnGoal = (cable: PatchbayCable) => {
+    const filter = parseFilterExpr(cable.whenFilter)
+    return filter.kind === 'goal' && filter.value === goalId
+  }
   // Fixed-point expansion across cables connected to matching groups/goal filters.
   let changed = true
   while (changed) {
@@ -1585,8 +1417,8 @@ export function filterPatchByGoal(
       const srcKey = extractJackModuleKey(cable.fromJack)
       const dstKey = extractJackModuleKey(cable.toJack)
       const touchesGoal =
-        srcKey === goalToken
-        || cable.whenFilter === goalToken
+        srcKey === goalKey
+        || filtersOnGoal(cable)
         || gateLeaves(cable.gate).some((leaf) => leaf.kind === 'goal_phase' && leaf.goalId === goalId)
         || (srcKey !== null && moduleKeys.has(srcKey))
         || (dstKey !== null && moduleKeys.has(dstKey))
@@ -1606,7 +1438,7 @@ export function filterPatchByGoal(
     const srcKey = extractJackModuleKey(cable.fromJack)
     const dstKey = extractJackModuleKey(cable.toJack)
     return (
-      cable.whenFilter === goalToken
+      filtersOnGoal(cable)
       || (srcKey !== null && moduleKeys.has(srcKey))
       || (dstKey !== null && moduleKeys.has(dstKey))
     )
@@ -1873,6 +1705,11 @@ export function shortPortLabel(port: string): string {
   }
 }
 
+/** A tool's name as a card shows it. Only the host's own `masc_` is dropped: an Add-on's prefix says whose tool it is. */
+export function humanToolName(toolName: string): string {
+  return toolName.replace(/^masc_/, '').replace(/_/g, ' ')
+}
+
 export function humanModuleTitle(
   addr: ParsedModuleAddr,
   groupNameById?: ReadonlyMap<string, string>,
@@ -1892,7 +1729,7 @@ export function humanModuleTitle(
     case 'keeper':
       return addr.name
     case 'tool':
-      return addr.name.replace(/^(masc_|music_)/, '').replace(/_/g, ' ')
+      return humanToolName(addr.name)
     case 'schedule':
       return addr.id
     case 'addon':
@@ -1911,7 +1748,6 @@ export function shortJackLabel(
 ): string {
   const out = parseOutJack(jack)
   if (out !== null) {
-    const portSuffix = jack.slice(jack.lastIndexOf('.out.') + 5)
     const mod = humanModuleTitle(out.owner, groupNameById, utilById)
     if (out.port.kind === 'goal_event') {
       const event = out.port.event
@@ -1919,20 +1755,19 @@ export function shortJackLabel(
         : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
       return `${mod} · ${label}`
     }
-    const port = shortPortLabel(portSuffix)
+    const port = shortPortLabel(out.portName)
     if (out.owner.kind === 'domain') {
-      if (portSuffix === 'all') return `${mod} 전체`
+      if (out.port.kind === 'all') return `${mod} 전체`
       return out.owner.source === 'board' ? `${mod} · ${port}` : port
     }
     return `${mod} · ${port}`
   }
   const inp = parseInJack(jack)
   if (inp !== null) {
-    const portSuffix = jack.slice(jack.lastIndexOf('.in.') + 4)
     const mod = humanModuleTitle(inp.target, groupNameById, utilById)
-    const port = shortPortLabel(portSuffix)
+    const port = shortPortLabel(inp.portName)
     if (inp.target.kind === 'group') return `${mod} (${port})`
-    if (inp.target.kind === 'utility' && portSuffix === 'trigger') return mod
+    if (inp.target.kind === 'utility' && inp.port.kind === 'utility_trigger') return mod
     return `${mod} · ${port}`
   }
   return jack
@@ -1996,8 +1831,7 @@ export function buildFlowSummaryChips(
   const compactFrom = (jack: string): string => {
     const out = parseOutJack(jack)
     if (out === null) return jack
-    const suffix = jack.slice(jack.lastIndexOf('.out.') + 5)
-    const port = shortPortLabel(suffix)
+    const port = shortPortLabel(out.portName)
     if (out.owner.kind === 'domain') return shortJackLabel(jack)
     if (out.owner.kind === 'utility') {
       const util = utilById.get(out.owner.id)
@@ -2006,7 +1840,7 @@ export function buildFlowSummaryChips(
     }
     if (out.owner.kind === 'tool') return `${humanModuleTitle(out.owner)} ${port}`
     if (out.owner.kind === 'addon') return `${out.owner.installationId} ${port}`
-    if (suffix === 'all') return `${humanModuleTitle(out.owner, groupNameById)} 결과`
+    if (out.port.kind === 'all') return `${humanModuleTitle(out.owner, groupNameById)} 결과`
     // Many Keepers or groups can send the same event to one place; the sender tells their chips apart.
     return `${humanModuleTitle(out.owner, groupNameById)} ${port}`
   }
@@ -2014,8 +1848,7 @@ export function buildFlowSummaryChips(
   const compactTo = (jack: string): string => {
     const inp = parseInJack(jack)
     if (inp === null) return jack
-    const suffix = jack.slice(jack.lastIndexOf('.in.') + 4)
-    const port = shortPortLabel(suffix)
+    const port = shortPortLabel(inp.portName)
     if (inp.target.kind === 'group') {
       const name = groupNameById.get(inp.target.id) ?? inp.target.id
       if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`

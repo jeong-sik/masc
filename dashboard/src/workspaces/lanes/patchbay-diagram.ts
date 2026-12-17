@@ -11,6 +11,7 @@
  * The text has no state: the same patch and layout give the same text.
  */
 
+import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
 import { hasGate } from './patchbay-gate'
 import {
   humanFilterLabel,
@@ -78,21 +79,14 @@ function nodeShape(kind: PatchbayModuleKind, utility: PatchbayUtility | undefine
 }
 
 function utilityOf(module: PatchbayPlacedModule, utilities: readonly PatchbayUtility[]): PatchbayUtility | undefined {
-  if (module.kind !== 'UTILITY') return undefined
-  const id = module.address.slice(module.address.indexOf(':') + 1)
-  return utilities.find((u) => u.id === id)
+  const addr = parseModuleAddr(module.address)
+  return addr?.kind === 'utility' ? utilities.find((u) => u.id === addr.id) : undefined
 }
-
-const OUT_MARK = '.out.'
-const IN_MARK = '.in.'
-
-/** The module a jack belongs to: the server puts the direction marker before the last dot, and a port has none. */
-const jackModule = (jack: string, mark: string) => jack.slice(0, jack.lastIndexOf(mark))
 
 /** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
 function edgeLabel(cable: PatchbayCable, count: number, groupNameById: ReadonlyMap<string, string>): string {
-  const from = shortPortLabel(cable.fromJack.slice(jackModule(cable.fromJack, OUT_MARK).length + OUT_MARK.length))
-  const to = shortPortLabel(cable.toJack.slice(jackModule(cable.toJack, IN_MARK).length + IN_MARK.length))
+  const from = shortPortLabel(splitOutJack(cable.fromJack)?.port ?? cable.fromJack)
+  const to = shortPortLabel(splitInJack(cable.toJack)?.port ?? cable.toJack)
   const filter = cable.whenFilter.trim()
   const parts = [count === 1 ? `${from} → ${to}` : `케이블 ${count}개`]
   if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))
@@ -186,7 +180,7 @@ export function patchDiagram(
     const to = nodeAt.get(slotKey(routed.toBay, routed.toSlot))
     if (
       cable === undefined || from === undefined || to === undefined
-      || jackModule(cable.fromJack, OUT_MARK) !== from.address || jackModule(cable.toJack, IN_MARK) !== to.address
+      || splitOutJack(cable.fromJack)?.module !== from.address || splitInJack(cable.toJack)?.module !== to.address
     ) {
       return { kind: 'layout_mismatch', cableId: routed.cableId }
     }

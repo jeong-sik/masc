@@ -21,6 +21,7 @@ import {
   expectStringElements,
   expectWireRecord,
 } from '../../lib/wire-decode'
+import { inJack, moduleAddrKey, outJack } from '../lanes/patchbay-address'
 import type { DeclarationDocument, WebhookPort } from './addon-declaration'
 import {
   type RootFieldChange,
@@ -1833,6 +1834,18 @@ export function buildWebhookCurlExample(
   }
 }
 
+/** The jack a webhook binding sounds on: an inbound one sends from its Add-on, an outbound one is an action the
+ *  Add-on takes. */
+export function webhookJack(
+  direction: 'inbound' | 'outbound',
+  runId: string,
+  installationId: string,
+  port: string,
+): string {
+  const addon = moduleAddrKey({ kind: 'addon', runId, installationId })
+  return direction === 'inbound' ? outJack(addon, port) : inJack(addon, `act:${port}`)
+}
+
 export interface FallbackWebhookPortRow {
   readonly id: string
   readonly direction: 'inbound' | 'outbound'
@@ -1852,9 +1865,7 @@ export function fallbackWebhookRows(
       ? `/api/v1/lane-webhooks/${encodeURIComponent(installationId)}/${encodeURIComponent(item.id)}`
       : null
     const patchbayJack = installationId !== null && runId !== null
-      ? item.direction === 'inbound'
-        ? `addon:${runId}/${installationId}.out.${item.port}`
-        : `addon:${runId}/${installationId}.in.act:${item.port}`
+      ? webhookJack(item.direction, runId, installationId, item.port)
       : null
     return {
       id: item.id,

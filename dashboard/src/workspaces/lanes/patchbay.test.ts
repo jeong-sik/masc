@@ -44,6 +44,7 @@ import {
   resolvePatchIdentity,
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
+import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -58,15 +59,13 @@ import {
   GOAL_PHASE_OPTIONS,
   humanGateLabel,
   LIVE_SIGNAL_WINDOW_SEC,
-  moduleAddrKey,
   parseFilterExpr,
   parseGateExpr,
-  parseModuleAddr,
+  parseInJack,
   parseOutJack,
   patchRequiresOperatorAuthority,
   removeUtilityFromPatch,
   renderPatchToml,
-  validatePatchSlug,
   wakeModeFromToml,
   wakeModeToToml,
   wakeOptionsFor,
@@ -290,8 +289,7 @@ describe('server jack grammar in the rack', () => {
     for (const owner of ['goal:release', 'goal:release.out.1 beta', 'domain:goals']) {
       for (const port of ['phase_changed', 'criterion_reviewed', ...GOAL_PHASE_OPTIONS.map((phase) => phase.value)]) {
         const output = `${owner}.out.${port}`
-        expect(canConnectJacks(output, 'keeper:reader.in.inbox', [], [], 'has_ref:goal')).toEqual({ ok: true })
-        expect(canConnectJacks(output, 'keeper:reader.in.inbox', [], [], 'has_ref:task').ok).toBe(false)
+        expect(canConnectJacks(output, 'keeper:reader.in.inbox')).toEqual({ ok: true })
       }
       expect(canConnectJacks(`${owner}.out.task_done`, 'keeper:reader.in.inbox').ok).toBe(false)
       expect(canConnectJacks('domain:tasks.out.task_done', `${owner}.in.inbox`).ok).toBe(false)
@@ -301,6 +299,13 @@ describe('server jack grammar in the rack', () => {
   it('connects dotted Keeper IDs and refuses padded Goal IDs', () => {
     expect(canConnectJacks('keeper:dev.out.one.out.turn_closed', 'keeper:ops.in.one.in.inbox')).toEqual({ ok: true })
     expect(canConnectJacks('goal: draft.out.completed', 'keeper:ops.in.inbox').ok).toBe(false)
+  })
+
+  // The server ends a jack's marker at the last dot, so a name can hold one and a port cannot.
+  it('refuses a port that holds a dot', () => {
+    expect(parseOutJack('addon:run1/wkbl.out.summary')?.portName).toBe('summary')
+    expect(parseOutJack('addon:run1/wkbl.out.summary.daily')).toBeNull()
+    expect(parseInJack('addon:run1/wkbl.in.act:send.now')).toBeNull()
   })
 
   it('accepts Task transition ports on their domain and refuses removed sources', () => {
@@ -357,7 +362,7 @@ describe('patchbay-model', () => {
     for (const port of ['tick', 'all']) {
       const source = `schedule:radio-clock.out.${port}`
       for (const inbox of ['keeper:radio-dj.in.inbox', 'keeper:producer.in.inbox']) {
-        expect(canConnectJacks(source, inbox, [], [], 'has_ref:schedule_occurrence')).toEqual({ ok: true })
+        expect(canConnectJacks(source, inbox)).toEqual({ ok: true })
       }
       for (const target of otherInputs) {
         expect(canConnectJacks(source, target, utils)).toEqual({ ok: false, reason: 'incompatible_module_port' })
@@ -375,29 +380,14 @@ describe('patchbay-model', () => {
       for (const from of ['group:web-desk', 'keeper:page-maker']) {
         expect(canConnectJacks(`${from}.out.${port}`, 'keeper:lead.in.inbox', utils), `${from} ${port}`).toEqual({ ok: true })
       }
-      // The event names its run, its Task and the Task's Goals.
-      for (const filter of ['has_ref:check', 'has_ref:task', 'goal:goal-1']) {
-        expect(canConnectJacks(`group:web-desk.out.${port}`, 'keeper:lead.in.inbox', utils, [], filter), `${port} ${filter}`)
-          .toEqual({ ok: true })
-      }
-      expect(canConnectJacks(`group:web-desk.out.${port}`, 'keeper:lead.in.inbox', utils, [], 'has_ref:verification'))
-        .toEqual({ ok: false, reason: 'incompatible_payload_ref' })
       expect(canConnectJacks(`domain:tasks.out.${port}`, 'keeper:lead.in.inbox', utils))
         .toEqual({ ok: false, reason: 'invalid_from_jack' })
     }
-    // Only a check's end names a run.
-    expect(canConnectJacks('group:web-desk.out.task_submitted', 'keeper:lead.in.inbox', utils, [], 'has_ref:check'))
-      .toEqual({ ok: false, reason: 'incompatible_payload_ref' })
   })
 
   it('lets a cable start at a rejection whose flaws did not shrink, where a verdict starts', () => {
     for (const from of ['domain:verifier', 'group:web-desk', 'keeper:page-maker']) {
       expect(canConnectJacks(`${from}.out.verdict_stopped`, 'keeper:lead.in.inbox', utils), from).toEqual({ ok: true })
-    }
-    // The event names its verification, its Task and the Task's Goals.
-    for (const filter of ['has_ref:verification', 'has_ref:task', 'goal:goal-1']) {
-      expect(canConnectJacks('domain:verifier.out.verdict_stopped', 'keeper:lead.in.inbox', utils, [], filter), filter)
-        .toEqual({ ok: true })
     }
     expect(canConnectJacks('domain:tasks.out.verdict_stopped', 'keeper:lead.in.inbox', utils))
       .toEqual({ ok: false, reason: 'invalid_from_jack' })
@@ -415,10 +405,6 @@ describe('patchbay-model', () => {
     expect(canConnectJacks('keeper:dev-1.out.approval_requested', 'keeper:lead.in.inbox', utils)).toEqual({ ok: true })
     expect(canConnectJacks('group:builders.out.approval_approved', 'keeper:lead.in.inbox', utils)).toEqual({ ok: true })
     expect(canConnectJacks('keeper:dev-1.out.approval_rejected', 'group:reviewers.in.dispatch_one', utils)).toEqual({ ok: true })
-    // An approval names the Task its call is for, so a Goal filter can read it.
-    expect(
-      canConnectJacks('keeper:dev-1.out.approval_requested', 'keeper:lead.in.inbox', utils, [], 'goal:goal-1'),
-    ).toEqual({ ok: true })
     // No other kind of module has the ports.
     expect(canConnectJacks('domain:tasks.out.approval_requested', 'keeper:lead.in.inbox', utils)).toEqual({
       ok: false,
@@ -430,11 +416,11 @@ describe('patchbay-model', () => {
     })
   })
 
-  it('enforces closed-sum jack compatibility including tools, bidirectional addons, payload refs, and cycle rules', () => {
+  it('enforces closed-sum jack compatibility including tools, bidirectional addons, and cycle rules', () => {
     // Valid tool -> addon refresh & act (in.act requires admin authority when specified)
     expect(canConnectJacks('tool:masc_transition.out.succeeded', 'addon:run1/wkbl.in.refresh', utils)).toEqual({ ok: true })
-    expect(canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], 'any', { isAdmin: true })).toEqual({ ok: true })
-    expect(canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], 'any', { isAdmin: false })).toEqual({
+    expect(canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], { isAdmin: true })).toEqual({ ok: true })
+    expect(canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], { isAdmin: false })).toEqual({
       ok: false,
       reason: 'operator_authority_required',
     })
@@ -539,13 +525,6 @@ describe('patchbay-model', () => {
     expect(
       canConnectJacks('addon:run1/wkbl.out.summary', 'addon:run1/wkbl.in.refresh', utils, []),
     ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
-    // Conflicting tool:<other> filter rejected on tool: source.
-    expect(
-      canConnectJacks('tool:masc_transition.out.succeeded', 'keeper:k1.in.inbox', utils, [], 'tool:masc_lane_act'),
-    ).toEqual({ ok: false, reason: 'conflicting_tool_filter' })
-    expect(
-      canConnectJacks('tool:masc_transition.out.succeeded', 'keeper:k1.in.inbox', utils, [], 'tool:masc_transition'),
-    ).toEqual({ ok: true })
 
     // Cross-patch turnless addon cycle detection across enabled peer patches (utility IDs stay patch-scoped!).
     const peerEnabled: PatchbayPatch = {
@@ -579,36 +558,26 @@ describe('patchbay-model', () => {
       ],
     }
     expect(
-      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], 'any', {
+      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], {
         isAdmin: true,
         peerEnabledPatches: [peerEnabled],
       }),
     ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
     // Disabled peer patch does NOT trigger a cross-patch cycle.
     expect(
-      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], 'any', {
+      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], {
         isAdmin: true,
         peerEnabledPatches: [{ ...peerEnabled, enabled: false }],
       }),
     ).toEqual({ ok: true })
     // Same utility slug `review-gate` in candidate vs peer never falsely merges utility vertices!
     expect(
-      canConnectJacks('addon:run1/a.out.summary', 'utility:review-gate.in.trigger', utils, [], 'any', {
+      canConnectJacks('addon:run1/a.out.summary', 'utility:review-gate.in.trigger', utils, [], {
         isAdmin: true,
         peerEnabledPatches: [peerEnabled],
       }),
     ).toEqual({ ok: true })
 
-    // Disjoint payload_ref filter rejected, while Goal_ref on task_submitted is allowed
-    expect(
-      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:goal'),
-    ).toEqual({ ok: true })
-    expect(
-      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:verification'),
-    ).toEqual({ ok: false, reason: 'incompatible_payload_ref' })
-    expect(
-      canConnectJacks('group:builders.out.all_idle', 'keeper:k1.in.inbox', utils, [], 'has_ref:task'),
-    ).toEqual({ ok: false, reason: 'incompatible_payload_ref' })
     // Domain source rejects foreign domain out ports
     expect(
       canConnectJacks('domain:tasks.out.verdict_approved', 'keeper:k1.in.inbox', utils),
@@ -618,9 +587,7 @@ describe('patchbay-model', () => {
   it('accepts task_created from the owners that accept task_submitted', () => {
     for (const owner of ['keeper:coordinator', 'group:builders', 'domain:tasks']) {
       expect(canConnectJacks(`${owner}.out.task_created`, 'group:workers.in.dispatch_one', utils)).toEqual({ ok: true })
-      expect(
-        canConnectJacks(`${owner}.out.task_created`, 'keeper:k1.in.inbox', utils, [], 'has_ref:goal'),
-      ).toEqual({ ok: true })
+      expect(canConnectJacks(`${owner}.out.task_created`, 'keeper:k1.in.inbox', utils)).toEqual({ ok: true })
     }
     expect(
       canConnectJacks('domain:verifier.out.task_created', 'keeper:k1.in.inbox', utils),
@@ -7122,7 +7089,7 @@ describe('patchbay-presets cartridge invariants', () => {
       for (const cable of preset.patch.cables) {
         expect(validatePatchSlug(cable.id)).toBe(true)
         expect(
-          canConnectJacks(cable.fromJack, cable.toJack, preset.patch.utilities, prior, cable.whenFilter),
+          canConnectJacks(cable.fromJack, cable.toJack, preset.patch.utilities, prior),
           `${preset.id}/${cable.id}: ${cable.fromJack} -> ${cable.toJack}`,
         ).toEqual({ ok: true })
         // The engine refreshes an add-on at once and never reads the cable's wake for in.refresh.
@@ -9539,7 +9506,7 @@ describe('patchbay interactive walkthrough', () => {
       for (const cable of parsed.cables) {
         expect(validatePatchSlug(cable.id)).toBe(true)
         expect(
-          canConnectJacks(cable.fromJack, cable.toJack, parsed.utilities, prior, cable.whenFilter, {
+          canConnectJacks(cable.fromJack, cable.toJack, parsed.utilities, prior, {
             isAdmin: parsed.operatorAuthority,
           }),
         ).toEqual({ ok: true })

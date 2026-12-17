@@ -14,8 +14,9 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { readLaneAddons } from '../runtime/addon-address'
 import { isServingWorker, LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
+import { moduleAddrKey, splitInJack, splitOutJack } from './patchbay-address'
 import {
-  moduleAddrKey, nextUniqueSlug, parseOutJack, shortJackLabel, splitJackMarker,
+  nextUniqueSlug, parseOutJack, shortJackLabel,
   type PatchbayAddonPort, type PatchbayPatch,
 } from './patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
@@ -84,19 +85,19 @@ function bindOutputs(preset: PatchbayPreset, installation: Installation | undefi
   const seated = (module: string) =>
     installation !== undefined && places.some(place => place.seat === module) ? installation.module : module
   const seatedAll = (modules: readonly string[] = []) => [...new Set(modules.map(seated))]
-  const seatedJack = (jack: string, marker: '.out.' | '.in.') => {
-    const parts = splitJackMarker(jack, marker)
-    return parts === null ? jack : seated(parts[0]) + marker + parts[1]
+  const seatedJack = (jack: string) => {
+    const module = (splitOutJack(jack) ?? splitInJack(jack))?.module
+    return module === undefined ? jack : seated(module) + jack.slice(module.length)
   }
   const used = new Set<string>()
   const cables = preset.patch.cables.flatMap(cable => {
     const sources = places.some(place => place.jack === cable.fromJack)
       ? rows.filter(row => row.place?.jack === cable.fromJack).map(row => row.jack)
-      : [seatedJack(cable.fromJack, '.out.')]
+      : [seatedJack(cable.fromJack)]
     return sources.map(fromJack => {
       const id = used.has(cable.id) ? nextUniqueSlug(cable.id, used) : cable.id
       used.add(id)
-      return { ...cable, id, fromJack, toJack: seatedJack(cable.toJack, '.in.') }
+      return { ...cable, id, fromJack, toJack: seatedJack(cable.toJack) }
     })
   })
   const patch: PatchbayPatch = {

@@ -106,6 +106,8 @@ instructions = """
 - `memory`: `"none"` 또는 `"digest"`(§3.8). 적지 않으면 `none` 이다.
 - `instructions`: walk 의 지시문. 비워도 된다.
 - `review`: 검토자 walk 의 `id`(§3.7). 없으면 검토하지 않는다.
+  - 패치를 다시 쓸 때 `review` 줄은 검토자를 적은 walk 에만 쓴다.
+  - 서버와 대시보드 편집기는 walk 를 같은 줄로 쓴다. 편집기가 줄 하나를 빠뜨리면 그 칸은 기본값으로 읽힌다. `review` 가 빠지면 검토 없는 walk 가 된다. 그래서 두 쪽의 시험이 같은 파일(`test/fixtures/patchbay-walks-written.toml`)을 읽고, 자기가 쓴 줄이 그 파일과 같은지 본다.
 - 모르는 칸은 케이블처럼 거절한다(`patchbay_toml.ml:740-846`).
 - 정의를 패치에 두는 까닭: 흐름과 제약을 한 파일에서 읽게 하려는 것이 사용자 결정이다. Fusion 프리셋은 여러 패치가 함께 쓰는 모델 조합이고, walk 는 한 흐름의 부품이다.
 

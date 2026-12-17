@@ -35,6 +35,7 @@ let walk ?(tools = [ Laws.Web_search ]) ?(instructions = "WALK INSTRUCTIONS") ()
   ; keeper = host_name
   ; tools
   ; memory = Laws.Memory_none
+  ; review = None
   ; instructions
   }
 ;;
@@ -67,7 +68,7 @@ let run_case ?(walk = walk ()) ?memory ?(event = "EVENT TEXT") ?(record = ignore
       ~host:read_host walk ~event ~record_tool_call:record
   with
   | Ok finished -> finished
-  | Error Run.Review_not_run -> fail "a layer 1 walk asked for a review"
+  | Error Run.Review_not_run -> fail "a walk that names no reviewer asked for a review"
 ;;
 
 let answering text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Some text)
@@ -93,6 +94,22 @@ let test_only_declared_tools () =
       check (list string) "the codec name is the host's own search tool" [ "masc_web_search" ]
         (offered [ Laws.Web_search ]);
       check (list string) "no declared lookup, no tool" [] (offered [])))
+;;
+
+(* No review runs yet. A walk that names a reviewer and answers ends as
+   [Review_not_run], which its caller ends failed: the draft is not sent. *)
+let test_a_reviewed_walk_does_not_send_its_draft () =
+  with_temp_dir "patch-walk-reviewed-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let reviewed = { (walk ~tools:[] ()) with review = Some (slug "checker") } in
+      match
+        Run.For_testing.run ~drive:(answering "DRAFT") ~pool ~base_path ~config_dir:None
+          ~patch_id ~host:(fun () -> host) reviewed ~event:"EVENT TEXT"
+          ~record_tool_call:ignore
+      with
+      | Error Run.Review_not_run -> ()
+      | Ok finished -> failf "the draft left as: %s" (outcome_label finished.outcome)))
 ;;
 
 let memory_fact ?(category = Memory_types.Constraint) claim : Memory_types.fact =
@@ -495,6 +512,8 @@ let () =
   run "keeper_patch_walk_run"
     [ ( "run"
       , [ test_case "only declared tools" `Quick test_only_declared_tools
+        ; test_case "a reviewed walk does not send its draft" `Quick
+            test_a_reviewed_walk_does_not_send_its_draft
         ; test_case "system prompt order" `Quick test_system_prompt_order
         ; test_case "the memory block" `Quick test_the_memory_block
         ; test_case "the memory block is bounded" `Quick test_the_memory_block_is_bounded

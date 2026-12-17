@@ -326,6 +326,7 @@ const patchbayRelayPatchFragment = graphql`
       keeper
       tools
       memory
+      review
       instructions
     }
     cables {
@@ -1009,6 +1010,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
       keeper: w.keeper,
       tools: [...w.tools],
       memory: w.memory,
+      review: w.review ?? null,
       instructions: w.instructions,
     })),
     cables,

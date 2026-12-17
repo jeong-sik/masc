@@ -697,18 +697,27 @@ describe('patchbay-model', () => {
       toml: '',
       utilities: [],
       walks: [
-        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'none', instructions: 'Answer "briefly"' },
-        { id: 'recalls', keeper: 'imp', tools: [], memory: 'digest', instructions: '' },
+        {
+          id: 'imp-guest',
+          keeper: 'imp',
+          tools: ['masc_web_search'],
+          memory: 'none',
+          review: 'imp-guest-check',
+          instructions: 'Answer "briefly".',
+        },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' },
       ],
       cables: [],
     }
-    expect(renderPatchToml(patch)).toContain(
-      '\n[[walks]]\nid = "imp-guest"\nkeeper = "imp"\ntools = ["masc_web_search"]\nmemory = "none"\ninstructions = "Answer \\"briefly\\""\n',
+    // The server writes these two walks as this file, key for key
+    // (test_patchbay_core reads the same file). A key the editor leaves out is
+    // read back as its default: a walk saved without `memory` forgets, and one
+    // saved without `review` is no longer reviewed.
+    const written = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../../../../test/fixtures/patchbay-walks-written.toml'),
+      'utf8',
     )
-    // A save from the editor keeps a walk's memory: without the line the server reads `none`.
-    expect(renderPatchToml(patch)).toContain(
-      '\n[[walks]]\nid = "recalls"\nkeeper = "imp"\ntools = []\nmemory = "digest"\ninstructions = ""\n',
-    )
+    expect(renderPatchToml(patch)).toContain(`\n${written}`)
     expect(renderPatchToml({ ...patch, walks: [] })).not.toContain('[[walks]]')
   })
 
@@ -7329,7 +7338,16 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       keeper: 'imp',
                       tools: ['masc_web_search'],
                       memory: 'digest',
+                      review: 'imp-guest-check',
                       instructions: 'Answer briefly',
+                    },
+                    {
+                      id: 'imp-guest-check',
+                      keeper: 'imp',
+                      tools: [],
+                      memory: 'none',
+                      review: null,
+                      instructions: '',
                     },
                   ],
                   cables: [
@@ -7475,7 +7493,17 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     ])
     // The editor does not edit walks either; it reads them to write them back.
     expect(res.value.patches.map((p) => p.walks)).toEqual([
-      [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'digest', instructions: 'Answer briefly' }],
+      [
+        {
+          id: 'imp-guest',
+          keeper: 'imp',
+          tools: ['masc_web_search'],
+          memory: 'digest',
+          review: 'imp-guest-check',
+          instructions: 'Answer briefly',
+        },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'none', review: null, instructions: '' },
+      ],
       [],
     ])
     expect(res.value.patches[0]?.layout).toEqual({

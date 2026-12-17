@@ -5,12 +5,13 @@ same body. A line the decoder does not know is an error, never a default."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import assert_never
 
 from records import LogError
 from rules import Ability, Abilities, Character, Check, Effect
 from themes import THEMES
-from strict import abilities_of, ability_of, array, boolean, integer, keys, obj, real, text
+from strict import abilities_of, ability_of, array, boolean, integer, keys, named, obj, real, text
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +139,24 @@ class Ended:
     at: float
 
 
+class Kind(StrEnum):
+    """The events by the names the log gives them."""
+
+    CAMPAIGN_OPENED = "campaign_opened"
+    NARRATION_REQUESTED = "narration_requested"
+    SCENE_NARRATED = "scene_narrated"
+    NARRATION_REFUSED = "narration_refused"
+    DECISION_ASKED = "decision_asked"
+    DECISION_ANSWERED = "decision_answered"
+    DECLARED = "declared"
+    OPERATOR_ASKED = "operator_asked"
+    OPERATOR_ANSWERED = "operator_answered"
+    ROUND_CLOSED = "round_closed"
+    SEAT_JOINED = "seat_joined"
+    THEME_CHOSEN = "theme_chosen"
+    ENDED = "ended"
+
+
 Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
          | DecisionAnswered | Declared | OperatorAsked | OperatorAnswered | RoundClosed | SeatJoined
          | ThemeChosen | Ended)
@@ -209,61 +228,64 @@ def _character_of(value: object) -> Character:
 def event_to_json(event: Event) -> dict[str, object]:
     match event:
         case CampaignOpened():
-            return {"kind": "campaign_opened", "campaign_id": event.campaign_id, "premise": event.premise,
+            return {"kind": Kind.CAMPAIGN_OPENED.value, "campaign_id": event.campaign_id, "premise": event.premise,
                     "language": event.language, "seed": event.seed, "at": event.at,
                     "characters": [character_to_json(member) for member in event.characters]}
         case NarrationRequested():
-            return {"kind": "narration_requested", "request_id": event.request_id, "round_no": event.round_no,
+            return {"kind": Kind.NARRATION_REQUESTED.value, "request_id": event.request_id, "round_no": event.round_no,
                     "at": event.at}
         case SceneNarrated():
-            return {"kind": "scene_narrated", "round_no": event.round_no, "narration": event.narration,
+            return {"kind": Kind.SCENE_NARRATED.value, "round_no": event.round_no, "narration": event.narration,
                     "situation": event.situation, "dc": event.dc, "prompt": event.prompt,
                     "effects": [effect_to_json(effect) for effect in event.effects], "ended": event.ended,
                     "at": event.at}
         case NarrationRefused():
-            return {"kind": "narration_refused", "request_id": event.request_id, "round_no": event.round_no,
+            return {"kind": Kind.NARRATION_REFUSED.value, "request_id": event.request_id, "round_no": event.round_no,
                     "reason": event.reason, "at": event.at}
         case DecisionAsked():
-            return {"kind": "decision_asked", "ask_id": event.ask_id, "request_id": event.request_id, "at": event.at}
+            return {"kind": Kind.DECISION_ASKED.value, "ask_id": event.ask_id, "request_id": event.request_id,
+                    "at": event.at}
         case DecisionAnswered():
-            return {"kind": "decision_answered", "ask_id": event.ask_id, "retry": event.retry,
+            return {"kind": Kind.DECISION_ANSWERED.value, "ask_id": event.ask_id, "retry": event.retry,
                     "responder": event.responder, "answered_at": event.answered_at}
         case Declared():
-            return {"kind": "declared", "round_no": event.round_no, "seat": event.seat, "intent": event.intent,
+            return {"kind": Kind.DECLARED.value, "round_no": event.round_no, "seat": event.seat, "intent": event.intent,
                     "ability": None if event.ability is None else event.ability.value,
                     "roll": check_to_json(event.roll), "at": event.at}
         case OperatorAsked():
-            return {"kind": "operator_asked", "ask_id": event.ask_id, "round_no": event.round_no, "at": event.at}
+            return {"kind": Kind.OPERATOR_ASKED.value, "ask_id": event.ask_id, "round_no": event.round_no,
+                    "at": event.at}
         case OperatorAnswered():
-            return {"kind": "operator_answered", "ask_id": event.ask_id, "skipped": event.skipped,
+            return {"kind": Kind.OPERATOR_ANSWERED.value, "ask_id": event.ask_id, "skipped": event.skipped,
                     "responder": event.responder, "answered_at": event.answered_at}
         case RoundClosed():
-            return {"kind": "round_closed", "round_no": event.round_no, "at": event.at}
+            return {"kind": Kind.ROUND_CLOSED.value, "round_no": event.round_no, "at": event.at}
         case SeatJoined():
-            return {"kind": "seat_joined", "round_no": event.round_no, "seat": event.seat, "name": event.name,
+            return {"kind": Kind.SEAT_JOINED.value, "round_no": event.round_no, "seat": event.seat, "name": event.name,
                     "operator": event.operator, "abilities": event.abilities.to_json(), "at": event.at}
         case ThemeChosen():
-            return {"kind": "theme_chosen", "theme": event.theme, "at": event.at}
+            return {"kind": Kind.THEME_CHOSEN.value, "theme": event.theme, "at": event.at}
         case Ended():
-            return {"kind": "ended", "reason": event.reason, "at": event.at}
+            return {"kind": Kind.ENDED.value, "reason": event.reason, "at": event.at}
         case _:
             assert_never(event)
 
 
 def event_of_json(value: object) -> Event:
     fields = obj(value, "event")
-    match fields.get("kind"):
-        case "campaign_opened":
+    kind = named(Kind, fields.get("kind"))
+    match kind:
+        case Kind.CAMPAIGN_OPENED:
             keys(fields, ("kind", "campaign_id", "premise", "language", "seed", "characters", "at"), "event")
             return CampaignOpened(text(fields["campaign_id"], "campaign_id"), text(fields["premise"], "premise"),
                                   text(fields["language"], "language"), integer(fields["seed"], "seed"),
                                   tuple(_character_of(member) for member in array(fields["characters"], "characters")),
                                   real(fields["at"], "at"))
-        case "narration_requested":
+        case Kind.NARRATION_REQUESTED:
             keys(fields, ("kind", "request_id", "round_no", "at"), "event")
             return NarrationRequested(text(fields["request_id"], "request_id"),
                                       integer(fields["round_no"], "round_no"), real(fields["at"], "at"))
-        case "scene_narrated":
+        case Kind.SCENE_NARRATED:
             keys(fields, ("kind", "round_no", "narration", "situation", "dc", "prompt", "effects", "ended", "at"),
                   "event")
             return SceneNarrated(integer(fields["round_no"], "round_no"), text(fields["narration"], "narration"),
@@ -271,53 +293,55 @@ def event_of_json(value: object) -> Event:
                                  text(fields["prompt"], "prompt"),
                                  tuple(effect_of_json(effect) for effect in array(fields["effects"], "effects")),
                                  boolean(fields["ended"], "ended"), real(fields["at"], "at"))
-        case "narration_refused":
+        case Kind.NARRATION_REFUSED:
             keys(fields, ("kind", "request_id", "round_no", "reason", "at"), "event")
             return NarrationRefused(text(fields["request_id"], "request_id"),
                                     integer(fields["round_no"], "round_no"), text(fields["reason"], "reason"),
                                     real(fields["at"], "at"))
-        case "decision_asked":
+        case Kind.DECISION_ASKED:
             keys(fields, ("kind", "ask_id", "request_id", "at"), "event")
             return DecisionAsked(text(fields["ask_id"], "ask_id"), text(fields["request_id"], "request_id"),
                                  real(fields["at"], "at"))
-        case "decision_answered":
+        case Kind.DECISION_ANSWERED:
             keys(fields, ("kind", "ask_id", "retry", "responder", "answered_at"), "event")
             return DecisionAnswered(text(fields["ask_id"], "ask_id"), boolean(fields["retry"], "retry"),
                                     obj(fields["responder"], "responder"), real(fields["answered_at"], "answered_at"))
-        case "declared":
+        case Kind.DECLARED:
             keys(fields, ("kind", "round_no", "seat", "intent", "ability", "roll", "at"), "event")
             ability = None if fields["ability"] is None else ability_of(fields["ability"])
             return Declared(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                             text(fields["intent"], "intent"), ability, _check_of(fields["roll"]),
                             real(fields["at"], "at"))
-        case "operator_asked":
+        case Kind.OPERATOR_ASKED:
             keys(fields, ("kind", "ask_id", "round_no", "at"), "event")
             return OperatorAsked(text(fields["ask_id"], "ask_id"), integer(fields["round_no"], "round_no"),
                                  real(fields["at"], "at"))
-        case "operator_answered":
+        case Kind.OPERATOR_ANSWERED:
             keys(fields, ("kind", "ask_id", "skipped", "responder", "answered_at"), "event")
             return OperatorAnswered(text(fields["ask_id"], "ask_id"), boolean(fields["skipped"], "skipped"),
                                     obj(fields["responder"], "responder"),
                                     real(fields["answered_at"], "answered_at"))
-        case "round_closed":
+        case Kind.ROUND_CLOSED:
             keys(fields, ("kind", "round_no", "at"), "event")
             return RoundClosed(integer(fields["round_no"], "round_no"), real(fields["at"], "at"))
-        case "seat_joined":
+        case Kind.SEAT_JOINED:
             keys(fields, ("kind", "round_no", "seat", "name", "operator", "abilities", "at"), "event")
             return SeatJoined(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                               text(fields["name"], "name"), boolean(fields["operator"], "operator"),
                               abilities_of(fields["abilities"], "event.abilities"), real(fields["at"], "at"))
-        case "theme_chosen":
+        case Kind.THEME_CHOSEN:
             keys(fields, ("kind", "theme", "at"), "event")
             theme = text(fields["theme"], "theme")
             if theme not in THEMES:
                 raise LogError(f"theme must be one of {', '.join(THEMES)}")
             return ThemeChosen(theme, real(fields["at"], "at"))
-        case "ended":
+        case Kind.ENDED:
             keys(fields, ("kind", "reason", "at"), "event")
             return Ended(text(fields["reason"], "reason"), real(fields["at"], "at"))
-        case other:
-            raise LogError(f"an event has no kind {other!r}")
+        case None:
+            raise LogError(f"an event has no kind {fields.get('kind')!r}")
+        case _:
+            assert_never(kind)
 
 
 # -- one line of the log -------------------------------------------------------

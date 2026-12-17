@@ -242,6 +242,8 @@ class Codec(unittest.TestCase):
         for fact in self.facts():
             with self.subTest(kind=type(fact).__name__):
                 self.assertEqual(e.event_of_json(e.event_to_json(fact)), fact)
+        # A kind the log learns is read back here too.
+        self.assertEqual({e.event_to_json(fact)["kind"] for fact in self.facts()}, {kind.value for kind in e.Kind})
 
     def test_a_line_holds_a_whole_write_and_refuses_anything_else(self):
         step = (self.facts()[2], self.facts()[7])

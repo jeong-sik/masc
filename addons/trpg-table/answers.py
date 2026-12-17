@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import Mapping, assert_never, cast
 
 from records import InvalidResult
+from strict import named
 
 
 class Status(StrEnum):
@@ -48,9 +49,6 @@ class InputRefusal(StrEnum):
 DECLARATION_REPLACED = "declaration_replaced"
 # The encoding of an answer the host keeps because it does not fit the frame.
 RETAINED_ENCODING = "json-utf8"
-
-_STATUSES: Mapping[str, Status] = MappingProxyType({status.value: status for status in Status})
-_INPUT_REFUSALS: Mapping[str, InputRefusal] = MappingProxyType({kind.value: kind for kind in InputRefusal})
 
 
 # -- the operator's responses -------------------------------------------------
@@ -218,10 +216,9 @@ def _count(value: object, label: str) -> int:
 
 
 def _status(fields: dict[str, object]) -> Status:
-    named = fields.get("status")
-    status = _STATUSES.get(named) if isinstance(named, str) else None
+    status = named(Status, fields.get("status"))
     if status is None:
-        raise InvalidResult(f"a result must name a status the host sends, not {named!r}")
+        raise InvalidResult(f"a result must name a status the host sends, not {fields.get('status')!r}")
     return status
 
 
@@ -280,10 +277,9 @@ def narration_result_of(value: object, request_id: str) -> NarrationResult:
             return InvalidOutput(_string(fields["detail"], "detail"))
         case Status.INPUT_REFUSED:
             _fields(fields, label, ("status", "kind"))
-            named = fields["kind"]
-            kind = _INPUT_REFUSALS.get(named) if isinstance(named, str) else None
+            kind = named(InputRefusal, fields["kind"])
             if kind is None:
-                raise InvalidResult(f"input_refused names no refusal the host sends: {named!r}")
+                raise InvalidResult(f"input_refused names no refusal the host sends: {fields['kind']!r}")
             return InputRefused(kind)
         case Status.OUTPUT_LIMIT_REACHED:
             _fields(fields, label, ("status", "detail"))

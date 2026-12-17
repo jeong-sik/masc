@@ -1,6 +1,8 @@
 (** What was said on a Keeper's Discord and Slack rows of an activity page.
     The text is read from the Keeper's own record when the page is read and is
-    never stored with the activity, so a deleted record leaves no text. *)
+    never stored with the activity, so a deleted record leaves no text. An
+    inbound row reads the Keeper's external-attention item; a reply or a post
+    reads the row it wrote to the Keeper's conversation. *)
 
 val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
 (** Adds [message] to each row whose source was kept. The caller must already
@@ -9,10 +11,14 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
     - [{"status":"shown", "author", "author_id", "text", "truncated"}]: the
       text is masked with the secrets the Keeper had when it arrived and with
       those it has now, like its conversation, then cut to a preview. It is
-      empty when the message had none, such as a lone attachment.
-    - [{"status":"missing"}]: the record no longer holds the message.
-    - [{"status":"withheld"}]: the record names another Keeper, workspace or
-      room than the row.
+      empty when the message had none, such as a lone attachment. A reply or
+      a post has no author: the Keeper wrote it. A post adds
+      [attachments], the files it sent as [{"name", "media_type", "bytes"}];
+      a row without the field did not record its files.
+    - [{"status":"missing"}]: the record no longer holds the message, or a
+      reply's answer is not written yet.
+    - [{"status":"withheld"}]: the record names another Keeper, workspace,
+      room or service than the row, or two conversation rows share the id.
 
     A row without a source stays as it was. So does every row of a Keeper whose
     record cannot be read now: the failure is logged and the next read tries

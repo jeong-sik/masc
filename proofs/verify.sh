@@ -10,11 +10,11 @@
 #   bash proofs/verify.sh --bless  # re-verify and overwrite committed lib/ extractions
 #
 # Execution environment:
-# - Uses the pinned Debian trixie Coq 8.20.1 + OCaml 5.3.0 container when
+# - Uses the official Rocq 9.3.1 + OCaml 5.3.0 image, pinned by digest, when
 #   docker is available (and not already inside the verifier container), so
-#   local runs and GitHub Actions CI run the identical coqc version and emit
+#   local runs and GitHub Actions CI run the identical prover and emit
 #   identical bytes.
-# - Set MASC_ROCQ_DIRECT=1 (used inside the container or when coqc 8.20.1 and
+# - Set MASC_ROCQ_DIRECT=1 (used inside the container or when Rocq 9.3.1 and
 #   ocamlopt are already installed on PATH) to run directly without Docker.
 set -euo pipefail
 
@@ -57,35 +57,41 @@ if [[ "$BLESS" == 1 && "$JSON" == 1 ]]; then
   exit 2
 fi
 
-BASE_IMAGE="python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
-VERIFIER_IMAGE="masc-rocq-verifier:debian-trixie-coq-8.20"
+# The image ships Rocq 9.3.1, rocq-stdlib 9.2.0, OCaml 5.3.0+flambda and
+# Python 3.11. It is published for linux/amd64 only; Apple silicon runs it
+# under emulation.
+VERIFIER_IMAGE="rocq/rocq-prover:9.3.1-ocaml-5.3.0-flambda@sha256:d394424a68ae68936c5497b74db6606f7d984fb0974c1805c0f74a649ac85c38"
+VERIFIER_PLATFORM="linux/amd64"
+# The image's entrypoint is `opam exec`, which looks for the opam root under
+# $HOME and fails for any other uid. Put the switch's binaries on PATH instead.
+VERIFIER_PATH="/home/rocq/.opam/5.3.0+flambda/bin:/usr/local/bin:/usr/bin:/bin"
 
 if [[ "${MASC_ROCQ_DIRECT:-0}" != "1" ]]; then
   if command -v docker >/dev/null 2>&1; then
     if ! docker image inspect "$VERIFIER_IMAGE" >/dev/null 2>&1; then
-      echo "Building pinned Rocq verifier image ($VERIFIER_IMAGE)..." >&2
-      docker build -q -t "$VERIFIER_IMAGE" - >&2 <<EOF
-FROM ${BASE_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends coq ocaml-nox diffutils grep \\
-    && rm -rf /var/lib/apt/lists/*
-EOF
+      echo "Pulling pinned Rocq verifier image ($VERIFIER_IMAGE)..." >&2
+      docker pull -q --platform "$VERIFIER_PLATFORM" "$VERIFIER_IMAGE" >&2
     fi
-    docker_args=(--rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp
-                 -e MASC_ROCQ_DIRECT=1 -v "$ROOT:/repo")
-    if [[ "$BLESS" -eq 0 ]]; then
-      docker_args=(--rm --network none -e MASC_ROCQ_DIRECT=1 -v "${ROOT}:/repo:ro")
+    docker_args=(--rm --network none --platform "$VERIFIER_PLATFORM" --entrypoint ""
+                 -e MASC_ROCQ_DIRECT=1 -e "PATH=$VERIFIER_PATH")
+    if [[ "$BLESS" -eq 1 ]]; then
+      # Written extractions keep the caller's ownership on Linux hosts.
+      docker_args+=(--user "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT:/repo")
+    else
+      docker_args+=(-v "${ROOT}:/repo:ro")
     fi
     exec docker run "${docker_args[@]}" -w /repo "$VERIFIER_IMAGE" bash proofs/verify.sh "$@"
-  elif command -v coqc >/dev/null 2>&1 && command -v ocamlopt >/dev/null 2>&1; then
+  elif command -v rocq >/dev/null 2>&1 && command -v ocamlopt >/dev/null 2>&1; then
     MASC_ROCQ_DIRECT=1
   else
-    echo "verify.sh: neither docker nor (coqc + ocamlopt) found on PATH" >&2
+    echo "verify.sh: neither docker nor (rocq + ocamlopt) found on PATH" >&2
     exit 1
   fi
 fi
 
 # Direct and container checks use the same compiler flags and local Python modules.
-unset OCAMLPARAM COQPATH COQFLAGS COQEXTRAFLAGS OCAMLFIND_CONF OCAMLLIB CAMLLIB PYTHONPATH PYTHONHOME
+unset OCAMLPARAM COQPATH COQFLAGS COQEXTRAFLAGS COQLIB COQCORELIB ROCQPATH ROCQLIB ROCQRUNTIMELIB \
+  OCAMLFIND_CONF OCAMLLIB CAMLLIB PYTHONPATH PYTHONHOME
 for control in suites.tsv verify.sh proof_inventory.py verification_report.py composition_report.py; do
   if [[ -L "$ROOT/proofs" || -L "$ROOT/proofs/$control" || ! -f "$ROOT/proofs/$control" ]]; then
     echo "verify.sh: expected a regular verifier input: $control" >&2
@@ -145,9 +151,9 @@ else
   trap 'rm -rf "$WORK"' EXIT
 fi
 
-coqc --version > "$WORK/coqc.version"
+rocq --version > "$WORK/rocq.version"
 ocamlopt -version > "$WORK/ocaml.version"
-cat "$WORK/coqc.version" "$WORK/ocaml.version"
+cat "$WORK/rocq.version" "$WORK/ocaml.version"
 
 verify_suite() {
   local spec="$1"
@@ -168,7 +174,7 @@ verify_suite() {
   (
     cd "$stage"
     # 2. Prove the decision and composition units and check every named proof.
-    coqc -q -Q . "$logical" "$main_v"
+    rocq compile -q -Q . "$logical" "$main_v"
     # Cross-suite theorems use the modules just verified, in registry
     # order. Extraction still sees only the standalone decision module.
     local -a load_path=(-Q . "$logical")
@@ -179,14 +185,14 @@ verify_suite() {
         [[ "$dep_base" != "$base" ]] || break
         load_path+=(-Q "$WORK/$dep_base" "$dep_name")
       done
-      coqc -q "${load_path[@]}" Composition.v
+      rocq compile -q "${load_path[@]}" Composition.v
     fi
-    coqc -q "${load_path[@]}" Assumptions.v > listed.txt
+    rocq compile -q "${load_path[@]}" Assumptions.v > listed.txt
     # The hand-written list remains an inventory. Only the complete set
     # of canonical compiler names contributes to the closure verdict.
     local total closed_count
     total="$(python3 -I -B "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
-    coqc -q "${load_path[@]}" AllAssumptions.v > assumptions.txt
+    rocq compile -q "${load_path[@]}" AllAssumptions.v > assumptions.txt
     cat assumptions.txt
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
     if [[ "$closed_count" != "$total" ]]; then
@@ -199,7 +205,7 @@ verify_suite() {
     fi
 
     # 3. Extract OCaml code and forbid Obj.magic.
-    coqc -q -Q . "$logical" Extract.v
+    rocq compile -q -Q . "$logical" Extract.v
     python3 -I -B "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
     printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then

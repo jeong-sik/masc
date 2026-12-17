@@ -124,7 +124,7 @@ def run(root, suites, *, composition=False):
         work = source / ".rocq-stage"
         if child.stdout or not work.is_dir():
             raise ValueError("expected staged proof artifacts")
-        coqc = version(work / "coqc.version", "coqc", "--version")
+        coqc = version(work / "rocq.version", "rocq", "--version")
         ocaml = version(work / "ocaml.version", "ocamlopt", "-version")
         receipt = report(source, work, suites, original, coqc=coqc, ocaml=ocaml, now=int(time.time()))
         if not composition:

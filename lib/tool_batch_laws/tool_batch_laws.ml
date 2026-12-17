@@ -27,15 +27,23 @@ module Nat =
 let map f =
   let rec map0 = function
   | [] -> []
-  | a :: t -> (f a) :: (map0 t)
+  | a :: l0 -> (f a) :: (map0 l0)
   in map0
+
+(** val seq : int -> int -> int list **)
+
+let rec seq start len =
+  (fun z s n -> if n = 0 then z () else s (n - 1))
+    (fun _ -> [])
+    (fun len0 -> start :: (seq (Stdlib.Int.succ start) len0))
+    len
 
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
 
 let flat_map f =
   let rec flat_map0 = function
   | [] -> []
-  | x :: t -> app (f x) (flat_map0 t)
+  | x :: l0 -> app (f x) (flat_map0 l0)
   in flat_map0
 
 (** val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1 **)
@@ -44,7 +52,7 @@ let fold_left f =
   let rec fold_left0 l a0 =
     match l with
     | [] -> a0
-    | b :: t -> fold_left0 t (f a0 b)
+    | b :: l0 -> fold_left0 l0 (f a0 b)
   in fold_left0
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
@@ -62,14 +70,6 @@ let filter f =
   | [] -> []
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
-
-(** val seq : int -> int -> int list **)
-
-let rec seq start len =
-  (fun z s n -> if n = 0 then z () else s (n - 1))
-    (fun _ -> [])
-    (fun len0 -> start :: (seq (Stdlib.Int.succ start) len0))
-    len
 
 type execution_mode =
 | Concurrent
@@ -117,8 +117,8 @@ let make_node conflict index current prior =
    | _ :: _ ->
      Stdlib.Int.succ
        (fold_left (fun offset node ->
-         Stdlib.Int.max offset node.batch_offset) matches 0)); node_scopes =
-  (snd current) }
+         Stdlib.Int.max offset node.batch_offset) matches 0));
+  node_scopes = (snd current) }
 
 (** val build_nodes_acc :
     ('a2 -> 'a2 -> bool) -> int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2

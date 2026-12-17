@@ -216,10 +216,12 @@ let clear_before_answered_attempt time_lt started_at c =
   { c_rate =
     (match c.c_rate with
      | Some r -> if time_lt r.rl_noted_at started_at then None else Some r
-     | None -> None); c_failed =
+     | None -> None);
+    c_failed =
     (match c.c_failed with
      | Some f -> if time_lt f.fa_noted_at started_at then None else Some f
-     | None -> None); c_success = c.c_success }
+     | None -> None);
+    c_success = c.c_success }
 
 (** val note_success :
     ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> ('a1, 'a2) cell -> ('a1,
@@ -253,7 +255,8 @@ let observe time_lt now c =
        (match r.rl_retry_ends with
         | Some ends -> if time_lt now ends then Some r else None
         | None -> Some r)
-     | None -> None); c_failed = c.c_failed; c_success = c.c_success }
+     | None -> None);
+    c_failed = c.c_failed; c_success = c.c_success }
 
 (** val rate_rest :
     ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 rate_limit ->

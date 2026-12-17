@@ -182,7 +182,7 @@ class VerificationReportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reports.run(self.root, self.suites)
 
-    @unittest.skipUnless(shutil.which("coqc") and shutil.which("ocamlopt"),
+    @unittest.skipUnless(shutil.which("rocq") and shutil.which("ocamlopt"),
                          "requires the verifier toolchain")
     def test_each_mode_through_real_extraction(self):
         for name in reports.CONTROL[1:]:
@@ -237,7 +237,7 @@ class VerificationReportTest(unittest.TestCase):
         self.assertGreater(receipt["verified_at"], 0)
         self.assert_report(
             receipt, verified_at=receipt["verified_at"], closed=5,
-            coqc=subprocess.check_output(["coqc", "--version"], text=True).splitlines()[0],
+            coqc=subprocess.check_output(["rocq", "--version"], text=True).splitlines()[0],
             ocaml=subprocess.check_output(["ocamlopt", "-version"], text=True).splitlines()[0],
         )
         good = target.read_bytes()

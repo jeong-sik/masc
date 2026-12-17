@@ -38,7 +38,7 @@ class CompositionReportTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b"")
 
-    @unittest.skipUnless(shutil.which("coqc") and shutil.which("ocamlopt"),
+    @unittest.skipUnless(shutil.which("rocq") and shutil.which("ocamlopt"),
                          "requires the verifier toolchain")
     def test_only_listed_joint_proofs_count(self):
         scratch = TemporaryDirectory()

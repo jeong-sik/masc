@@ -380,16 +380,17 @@ let receipt_of_json retained json =
     Error "Goal verifier receipt differs from its original or fixed run"
   else Ok {run; result; tools; elapsed_s}
 
-(* Task reviews permit a reasonless APPROVE, but a Goal proof requires the
-   model's stated evidence. Keep the exact reply in the receipt and project
-   only its Goal admission disposition. No retryable provider failed here. *)
+(* Task reviews permit a reasonless APPROVE and a REJECT with flaws, but a
+   Goal proof requires the model's stated evidence and takes no flaws. Keep
+   the exact reply in the receipt and project only its Goal admission
+   disposition. No retryable provider failed here. *)
 let goal_admission_result (result : AR.review_result) =
-  match result.verdict with
-  | Some (AR.Approve reason | Reject reason) when String.trim reason = "" ->
+  match Option.bind result.verdict AR.goal_verdict_fault with
+  | Some fault ->
     {result with verdict=None; gate=AR.Invalid_verdict;
-      fallback_reason=Some "Goal verdict has no stated reason";
+      fallback_reason=Some (AR.goal_verdict_fault_to_string fault);
       retryable_runtimes=[]}
-  | None | Some (Approve _ | Reject _) -> result
+  | None -> result
 
 let refusal_receipt retained (refusal : View.reviewer_refusal) =
   let evidence = refusal.evidence in

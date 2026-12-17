@@ -309,7 +309,7 @@ let install () =
           ~start_time
           (match verdict with
            | Approve reason -> "Completion verdict recorded: APPROVE: " ^ reason
-           | Reject reason -> "Completion verdict recorded: REJECT: " ^ reason)
+           | Reject { reason; flaws = _ } -> "Completion verdict recorded: REJECT: " ^ reason)
       | Task.Anti_rationalization.Verdict_already_recorded { detail } ->
         Tool_result.error
           ~failure_class:Tool_result.Workflow_rejection

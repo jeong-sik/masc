@@ -330,7 +330,7 @@ let test_a_retained_criterion_row_reloads_and_delivers_once () = with_workspace 
   Fs_compat.invalidate_cached_writer ledger_path;
   Sys.remove ledger_path;
   Unix.mkdir ledger_path 0o700;
-  with_reviewer (Some (AR.Reject "The target is not observable.")) (fun () ->
+  with_reviewer (Some (AR.Reject { reason = "The target is not observable."; flaws = None })) (fun () ->
     ignore (Goal_criterion_agent.For_testing.process config ~goal_id));
   (match Goal_store.load_source config with
    | Goal_store.Available state ->

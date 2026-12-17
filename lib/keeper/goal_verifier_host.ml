@@ -61,7 +61,7 @@ let completion ~registry retained =
     let result = W.goal_admission_result receipt.result in
     let evaluated = Option.map (function
       | AR.Approve reason -> R.Approved {reason}
-      | Reject reason -> R.Rejected {reason}) result.verdict in
+      | Reject {reason; flaws = _} -> R.Rejected {reason}) result.verdict in
     Ok {evaluated; runtime=Some result.evaluator_runtime; tools; elapsed=receipt.elapsed_s}
   | None ->
     let* prior = read_registry ~registry retained in
@@ -208,11 +208,17 @@ let original_verdict retained =
   match receipt with
   | Some receipt ->
     (match receipt.result.verdict with
-     | Some (AR.Approve evidence) when String.trim evidence <> "" ->
-       Ok (Goal_verification.Proven, Workspace_goals.Proof_proven, evidence)
-     | Some (Reject reason) when String.trim reason <> "" ->
-       Ok (Goal_verification.Refuted {reason}, Workspace_goals.Proof_refuted {reason}, reason)
-     | None | Some (Approve _ | Reject _) -> Error (Invalid_original "Goal judgment has no stated reason"))
+     | None -> Error (Invalid_original "Goal judgment has no stated reason")
+     | Some verdict ->
+       (match AR.goal_verdict_fault verdict, verdict with
+        | Some AR.Goal_verdict_without_reason, (AR.Approve _ | Reject _) ->
+          Error (Invalid_original "Goal judgment has no stated reason")
+        | Some (AR.Goal_verdict_with_flaws as fault), (AR.Approve _ | Reject _) ->
+          Error (Invalid_original (AR.goal_verdict_fault_to_string fault))
+        | None, AR.Approve evidence ->
+          Ok (Goal_verification.Proven, Workspace_goals.Proof_proven, evidence)
+        | None, Reject {reason; flaws = _} ->
+          Ok (Goal_verification.Refuted {reason}, Workspace_goals.Proof_refuted {reason}, reason)))
   | None -> Error (Invalid_original "Goal host has no retained structured judgment")
 
 let before_json record = `Assoc ["schema", `String "goal_verifier_before/v1";

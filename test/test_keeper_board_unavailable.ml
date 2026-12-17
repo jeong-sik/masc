@@ -409,7 +409,7 @@ let prepare_intake_rejection () =
        submitted_at=Masc_domain.now_iso (); verification_id}}) backlog.tasks in
   Workspace.write_backlog config {backlog with tasks};
   ignore (rejection_workspace_ok (Workspace.commit_verdict_r config ~authority
-    ~verdict:(Masc_domain.Verdict_rejected {reason}) ~task_id ~verification_id ()));
+    ~verdict:(Masc_domain.Verdict_rejected { reason; flaws = None }) ~task_id ~verification_id ()));
   let rejection : Keeper_event_queue.completion_authority_rejection =
     {car_task_id=task_id; car_verification_id=verification_id;
      car_reason=reason; car_authority=authority} in

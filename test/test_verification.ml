@@ -244,7 +244,7 @@ let test_rejected_verdict_event_preserves_wire_type () =
       ~authority:(Masc_domain.System_llm_agent { agent_run_id = "agent_core-agent-run-8" })
       ~task_id:"task-002"
       ~verification_id:"vrf-002"
-      ~verdict:(Masc_domain.Verdict_rejected { reason = "insufficient evidence" })
+      ~verdict:(Masc_domain.Verdict_rejected { reason = "insufficient evidence"; flaws = None })
       ~notes:""
       ~timestamp:1234.5
   in
@@ -357,9 +357,9 @@ let test_system_llm_authority_helpers_are_typed () =
   );
   match
     Masc.Completion_authority_agent.For_testing.completion_verdict_of_review
-      (Masc.Task.Anti_rationalization.Reject "missing evidence")
+      (Masc.Task.Anti_rationalization.Reject { reason = "missing evidence"; flaws = None })
   with
-  | Masc_domain.Verdict_rejected { reason } ->
+  | Masc_domain.Verdict_rejected { reason; flaws = _ } ->
     Alcotest.(check string) "typed rejection reason" "missing evidence" reason
   | Masc_domain.Verdict_approved -> Alcotest.fail "reject must remain a rejection"
 
@@ -835,7 +835,7 @@ let test_system_llm_review_notes_are_metadata_only () =
       }
   in
   let result : Masc.Task.Anti_rationalization.review_result =
-    { verdict = Some (Masc.Task.Anti_rationalization.Reject "insufficient proof")
+    { verdict = Some (Masc.Task.Anti_rationalization.Reject { reason = "insufficient proof"; flaws = None })
     ; evaluator_runtime = "review-runtime"
     ; generator_runtime = None
     ; evaluator_execution = None
@@ -1092,7 +1092,7 @@ let commit_rejection_for_delivery config ~producer ~verification_id ~reason ~aut
      submitted_at=Masc_domain.now_iso ();verification_id}} in
   W.write_backlog config {backlog with tasks=[task]};
   (match W.commit_verdict_r config ~authority ~task_id:task.id ~verification_id
-    ~verdict:(Masc_domain.Verdict_rejected {reason}) () with
+    ~verdict:(Masc_domain.Verdict_rejected { reason; flaws = None }) () with
    | Ok _ -> () | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
   match Workspace_task_rejection_outbox.pending config with
   | Ok [item] when item.task_id = task.id -> item
@@ -2396,7 +2396,7 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
   let first_id = submit "first-submit" in
   let authority = Masc_domain.Human_operator {operator_id="retry-operator"} in
   accepted (W.commit_verdict_r config ~task_id:"task-001" ~verification_id:first_id
-    ~authority ~verdict:(Masc_domain.Verdict_rejected {reason="keep beta and gamma false"}) ());
+    ~authority ~verdict:(Masc_domain.Verdict_rejected { reason="keep beta and gamma false"; flaws = None }) ());
   (match (receipt_task config).handoff_context with
    | Some (Masc_domain.Handoff_decoded handoff) -> Alcotest.(check (list string))
        "rejection correlation does not become an evidence reference" [] handoff.evidence_refs

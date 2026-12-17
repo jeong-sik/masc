@@ -158,7 +158,7 @@ let test_record_verdict_reject () =
   let dir = tmpdir () in
   let req = make_req () in
   let result =
-    make_result ~verdict:(AR.Reject "vague notes") ~gate:AR.Structured_tool ()
+    make_result ~verdict:(AR.Reject { reason = "vague notes"; flaws = None }) ~gate:AR.Structured_tool ()
   in
   Cal.record_verdict ~base_path:dir ~task_id:"task-2" ~req ~result ();
   let store = Cal.store ~base_path:dir in
@@ -249,7 +249,7 @@ let test_find_divergences_false_negative () =
   let dir = tmpdir () in
   let req = make_req ~title:"FN task" ~notes:"actually good work" () in
   let result =
-    make_result ~verdict:(AR.Reject "unclear") ~gate:AR.Structured_tool ()
+    make_result ~verdict:(AR.Reject { reason = "unclear"; flaws = None }) ~gate:AR.Structured_tool ()
   in
   Cal.record_verdict ~base_path:dir ~task_id:"t2" ~req ~result ();
   let hash = Cal.notes_hash ~task_title:"FN task" ~notes:"actually good work" in
@@ -311,7 +311,7 @@ let test_written_records_are_read_back () =
     ~result:(make_result ()) ();
   Cal.record_verdict ~base_path:dir ~task_id:"full" ~req
     ~result:
-      (make_result ~verdict:(AR.Reject "vague: no evidence") ~gen_runtime:"producer"
+      (make_result ~verdict:(AR.Reject { reason = "vague: no evidence"; flaws = None }) ~gen_runtime:"producer"
          ~evaluator_execution ~gate:AR.Invalid_verdict ~fallback_reason:"bad shape" ())
     ();
   let hash = Cal.notes_hash ~task_title:"Round trip" ~notes:"with: colons" in
@@ -332,7 +332,7 @@ let test_written_records_are_read_back () =
      check string "full agent" "alice" full.agent_name;
      check string "full hash" hash full.notes_hash;
      check bool "full verdict keeps its reason" true
-       (full.verdict = AR.Reject "vague: no evidence");
+       (full.verdict = AR.Reject { reason = "vague: no evidence"; flaws = None });
      check bool "full gate" true (full.gate = AR.Invalid_verdict);
      check string "full evaluator" "verifier" full.evaluator_runtime;
      check (option string) "full generator" (Some "producer") full.generator_runtime;
@@ -472,7 +472,7 @@ let test_calibration_stats () =
     ~result:(make_result ~verdict:(AR.Approve "") ~gate:AR.Structured_tool ()) ();
   let req3 = make_req ~title:"t3" ~notes:"n3" () in
   Cal.record_verdict ~base_path:dir ~task_id:"id3" ~req:req3
-    ~result:(make_result ~verdict:(AR.Reject "bad") ~gate:AR.Structured_tool ()) ();
+    ~result:(make_result ~verdict:(AR.Reject { reason = "bad"; flaws = None }) ~gate:AR.Structured_tool ()) ();
   let stats = Cal.calibration_stats ~base_path:dir () in
   let total = Yojson.Safe.Util.(stats |> member "total_verdicts" |> to_int) in
   let approves = Yojson.Safe.Util.(stats |> member "approve_count" |> to_int) in

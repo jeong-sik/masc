@@ -165,7 +165,7 @@ let test_live_harness_health_roundtrip () =
   in
   let res_rej : Review.review_result =
     {
-      verdict = Some (Review.Reject "missing:proof");
+      verdict = Some (Review.Reject { reason = "missing:proof"; flaws = None });
       evaluator_runtime = "judge-1";
       generator_runtime = None;
       evaluator_execution = None;

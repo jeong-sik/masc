@@ -12,6 +12,7 @@ type t =
   | Execution_links
   | Handoff_context
   | Cycle_count
+  | Flaw_rejections
   | Assignee
   | Claimed_at
   | Started_at
@@ -43,6 +44,7 @@ let to_string = function
   | Execution_links -> "execution_links"
   | Handoff_context -> "handoff_context"
   | Cycle_count -> "cycle_count"
+  | Flaw_rejections -> "flaw_rejections"
   | Assignee -> "assignee"
   | Claimed_at -> "claimed_at"
   | Started_at -> "started_at"

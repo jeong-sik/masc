@@ -213,7 +213,7 @@ let test_verification_preserves_original_start_time () =
   match
     L.decide_verdict
       ~authority:(D.System_llm_agent { agent_run_id = "judge-run-preserve-start" })
-      ~verdict:(D.Verdict_rejected { reason = "missing evidence" })
+      ~verdict:(D.Verdict_rejected { reason = "missing evidence"; flaws = None })
       ~task_id:"task-1"
       ~verification_id:"vrf-1"
       ~task_status:submitted
@@ -330,7 +330,7 @@ let test_verdict_requires_authority_and_reason () =
   (match
      L.decide_verdict
        ~authority:operator
-       ~verdict:(D.Verdict_rejected { reason = " " })
+       ~verdict:(D.Verdict_rejected { reason = " "; flaws = None })
        ~task_id:"task-1"
        ~verification_id:"vrf-1"
        ~task_status:awaiting
@@ -354,7 +354,7 @@ let test_verdict_requires_authority_and_reason () =
   match
     L.decide_verdict
       ~authority:(D.System_llm_agent { agent_run_id = "fusion-run-9" })
-      ~verdict:(D.Verdict_rejected { reason = "missing test evidence" })
+      ~verdict:(D.Verdict_rejected { reason = "missing test evidence"; flaws = None })
       ~task_id:"task-1"
       ~verification_id:"vrf-1"
       ~task_status:awaiting
@@ -410,6 +410,7 @@ let task_with_status task_status : D.task =
   ; contract = None
   ; handoff_context = None
   ; cycle_count = 0
+  ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }
 ;;

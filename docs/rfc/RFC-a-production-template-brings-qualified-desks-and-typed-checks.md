@@ -324,7 +324,8 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 **결함 목록.** 지금 판정은 `Approve of string | Reject of string` 이다(`lib/task/anti_rationalization.mli:78`).
 
 - 판정 도구(`config/tools/report_review_verdict.toml`)의 `REJECT` 에 `flaws` 칸을 더한다. 결함 하나는 짧은 id 와 한 줄 설명이다.
-- `flaws` 는 빼도 된다. 적었다면 하나 이상이어야 한다. 빈 목록, 빈 id, 한 판정 안에서 겹친 id 는 그 판정을 받지 않는다. 지금 빈 `reason` 의 반려를 받지 않는 것과 같다.
+- `flaws` 는 빼도 된다. 적었다면 하나 이상이어야 한다. 빈 목록, 빈 id, 빈 설명, 한 판정 안에서 겹친 id 는 그 판정을 받지 않는다. 지금 빈 `reason` 의 반려를 받지 않는 것과 같다.
+- `APPROVE` 는 `flaws` 를 받지 않는다. 결함을 적은 승인은 그 판정을 받지 않는다. 막지 않는 남은 결함은 승인의 `reason` 에 쓴다.
 - Task 판정에만 쓴다. Goal 판정도 같은 도구를 쓰니, 도구 설명에 「Task 판정에만」이라고 적는다. `flaws` 를 실은 Goal 판정은 빈 `reason` 처럼 판정 전체를 받지 않는다.
 - 운영자가 사람으로 낸 반려는 목록 없는 반려다.
 
@@ -350,7 +351,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - 비교 기준은 그 Task 에서 결함 목록을 실은 가장 최근 반려다. `Not_shrinking` 으로 적힌 반려는 기준이 되지 않는다.
 - 기준이 없으면 그대로 적는다(첫 반려).
 - 지금 id 집합이 기준 id 집합의 진부분집합이면 그대로 적는다(줄었다).
-- 그 밖이면 진척 갈래를 `Not_shrinking { previous; current }` 로 적는다.
+- 그 밖이면 진척 갈래를 `Not_shrinking { previous }` 로 적는다. `previous` 는 기준의 결함 목록이다. 지금 목록은 그 줄의 결함 목록이라 진척 갈래에 다시 적지 않는다.
 - 결함 목록 없는 반려는 사슬에 들지 않는다. 기준도 되지 않고 진척도 계산하지 않는다. D3 이 검사를 부른 경우에만 해당하는 것과 같다.
 
 **확인 검수.** 판정 권한이 같은 Task 를 다시 검수하면, masc 는 기준 반려의 결함 목록을 검수 지시에 싣는다. 판정 권한은 그 id 로 답한다. 새 id 를 적으면 진부분집합이 아니니 `Not_shrinking` 이 된다. 원본에서 확인 검수가 답이 되는 자리와 같다.
@@ -404,7 +405,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 | 2 | 폴더 템플릿 스캔, `Query.patchbay.templates` 에 `groups`, 프리셋 그룹 내용을 대시보드 코드에서 템플릿 폴더로 옮기기, 시트가 템플릿의 그룹 내용으로 만들기 | 실린 템플릿이 모두 읽힌다. 실리지 않은 그룹을 이은 템플릿은 거절된다. 같은 id 그룹이 있으면 그대로 쓰고 「기존 그룹 사용」으로 적는다 |
 | 3 | 그룹 `[check.<이름>]`, `saveKeeperGroup` 에 `checks` 인자(이름 붙은 정의 목록, 빼면 파일의 정의를 그대로 둔다), `Unknown_check` 거절, 검사 상자 실행 경로(정의의 `runner`, 프로필 무관), 검사 도구의 시작·상태·취소, 운영자 취소 mutation, 하네스 올리기 mutation(설정 폴더에 내용 주소로), 결과물 묶기, 사슬과 `Check_running`, 끝나는 경로에서 판정 기록, `Check_ref`, 네 잭, `check:` 증거와 `Same_as_checked` | 층 1 처럼 파서와 `saveKeeperGroup` 을 같이 바꾼다. 검사 정의 둘을 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 엔진 시나리오로 확인한다(`test/fixtures/patchbay_scenarios/`). 줄어드는 실패 둘 뒤에 줄지 않는 실패가 오면 `check_stopped` 로 사람 케이블에 닿는다. 정의를 바꾸거나 내용이 다른 정의를 부르면 새 사슬이 되고, 다섯 칸이 같은 두 정의는 같은 사슬이다. 없는 이름은 `Unknown_check` 로 거절된다. 앞 기록이 깨져 있으면 `Unread` 로 적히고 `check_stopped` 는 울리지 않는다. 목록에 없는 단계는 판정이 아니고, 그때 판정 잭 셋은 조용하고 `check_invalid` 만 울린다. 한도로 끊긴 검사도 `check_invalid` 만 울린다. Keeper·운영자가 끊거나 서버 재시작으로 끊긴 검사는 어느 잭도 울리지 않는다. 원격 프로필 Keeper 도 검사를 부르고, 상태를 읽고, 끊을 수 있다. 끊으면 `Check_running` 이 풀린다. `runner` 가 비었거나, 선언에 없거나, 비공개 계정이 아니거나, 어느 Keeper 의 계정과 같으면 `Runner_unset`·`Runner_unknown`·`Runner_open_to_keepers`·`Runner_shared_with_keeper` 로 거절된다. 이름이 달라도 계정이 같으면 거절되고, 읽히지 않는 Keeper 선언이 있으면 `Runner_claim_unread` 로 거절된다. `timeout_sec` 이 없으면 `Timeout_unset` 으로 거절되고, 지나면 「한도 지남」으로 적힌다. 서버가 다시 뜨면 돌던 검사는 끊김으로 적히고 부른 Keeper 가 깨어난다. 올린 하네스는 설정 폴더에 다이제스트 이름으로 남고, 바이트가 이름과 다르면 검사가 시작되지 않는다. Docker 가 없는 호스트에서도 검사가 돈다 |
 | 4 | 진척 정리를 Rocq 로 증명하고 추출. 정리는 비어 있지 않은 집합의 열에 대해 세운다(「첫」·「줄었다」로 적힌 것의 수 ≤ 첫 집합의 크기). D3 은 첫 집합이 첫 실패의 `steps` 인 경우다. 그 집합이 정의의 `steps` 안에 있으니 `steps` 개수 상한이 따라 나온다. D5 는 첫 집합이 「첫 반려」로 적힌 반려의 결함 목록인 경우다. 층 3 과 층 5 가 같은 추출 코드를 쓴다 | `proofs/` 검사가 통과한다. 층 3 시나리오가 추출 코드로 그대로 통과한다 |
-| 5 | 반려의 `flaws`, `Verdict_rejected` 의 결함 목록, Task 레코드의 결함 반려 목록 칸과 진척 갈래(판정 커밋과 같은 backlog 쓰기, 칸 없는 Task 는 빈 목록), `verdict_stopped` 잭, 확인 검수 지시에 기준 목록과 새로 나온 결함 싣기 | 첫 반려와 줄어든 반려 뒤에 줄지 않는 반려가 오면 `verdict_rejected` 와 `verdict_stopped` 가 같이 울린다. 목록 없는 반려는 지금처럼 `verdict_rejected` 만 울린다. 빈 목록, 빈 id, 겹친 id 의 반려는 받지 않고, Goal 판정의 `flaws` 도 받지 않는다. release 뒤에도 사슬이 이어지고, 검증 실행이 64개 넘게 끝난 뒤에도 기준을 찾는다. 커밋이 어긋난 반려에는 줄이 생기지 않는다. 확인 검수 지시에 기준 목록과 새로 나온 결함이 실린다. 진척 갈래는 층 4 의 추출 코드로 계산한다 |
+| 5 | 반려의 `flaws`, `Verdict_rejected` 의 결함 목록, Task 레코드의 결함 반려 목록 칸과 진척 갈래(판정 커밋과 같은 backlog 쓰기, 칸 없는 Task 는 빈 목록), `verdict_stopped` 잭, 확인 검수 지시에 기준 목록과 새로 나온 결함 싣기 | 첫 반려와 줄어든 반려 뒤에 줄지 않는 반려가 오면 `verdict_rejected` 와 `verdict_stopped` 가 같이 울린다. 목록 없는 반려는 지금처럼 `verdict_rejected` 만 울린다. 빈 목록, 빈 id, 빈 설명, 겹친 id 의 반려와 결함을 적은 승인은 받지 않고, Goal 판정의 `flaws` 도 받지 않는다. release 뒤에도 사슬이 이어지고, 검증 실행이 64개 넘게 끝난 뒤에도 기준을 찾는다. 커밋이 어긋난 반려에는 줄이 생기지 않는다. 확인 검수 지시에 기준 목록과 새로 나온 결함이 실린다. 진척 갈래는 층 4 의 추출 코드로 계산한다 |
 | 6 | 검사 상자 안내서 | 안내서대로 준비한 실제 SSH 검사 상자에서 Node 가 뜨고, 하네스 묶음의 Playwright 와 브라우저로 페이지 한 장을 렌더한다. 한 실행이 홈 폴더에 남긴 파일이 안내서대로 되돌린 뒤 다음 실행에 보이지 않는다 |
 | 7 | 개념 설명 페이지 제작소 템플릿, 두 번째 템플릿(기고문) | 두 템플릿을 엔진 시나리오로 걸어 본다. 두 번째 템플릿은 엔진 코드를 바꾸지 않는다 |
 

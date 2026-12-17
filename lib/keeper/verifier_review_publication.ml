@@ -40,7 +40,7 @@ let judgment retained =
 
 let evaluated_outcome result = match result.AR.verdict with
   | Some (Approve reason) -> Ok (R.Approved {reason})
-  | Some (Reject reason) -> Ok (R.Rejected {reason})
+  | Some (Reject { reason; flaws = _ }) -> Ok (R.Rejected {reason})
   | None -> Error "review publication lacks a structured verdict"
 
 let validate_execution_fields ~original ~result (row:R.run) =

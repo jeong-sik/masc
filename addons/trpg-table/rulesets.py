@@ -25,14 +25,22 @@ INDEX = "index.json"
 FIELDS = ("labels", "abilities", "score", "deal", "modifiers", "dice", "hp", "dc", "scene_hp", "rules")
 # How many dice a check rolls while the log holds one die a check.
 DICE_A_CHECK = 1
-# A modifier table names each score as JSON names an object's keys: in decimal.
-WHOLE = re.compile(r"-?(0|[1-9][0-9]*)")
+# A modifier table names each score as JSON names an object's keys: in decimal, one way each.
+WHOLE = re.compile(r"0|-?[1-9][0-9]*")
+
+
+def _words(value: object, label: str) -> str:
+    """Text that says something: a name, an id or a sentence is never blank."""
+    words = text(value, label)
+    if not words.strip():
+        raise LogError(f"{label} must not be blank")
+    return words
 
 
 def _said(value: object, label: str) -> Said:
     fields = obj(value, label)
     keys(fields, ("en", "ko"), label)
-    return Said(en=text(fields["en"], f"{label}.en"), ko=text(fields["ko"], f"{label}.ko"))
+    return Said(en=_words(fields["en"], f"{label}.en"), ko=_words(fields["ko"], f"{label}.ko"))
 
 
 def _range(value: object, label: str) -> Range:
@@ -50,7 +58,7 @@ def _abilities(value: object, label: str) -> tuple[Ability, ...]:
         at = f"{label}[{index}]"
         fields = obj(item, at)
         keys(fields, ("id", "name", "short"), at)
-        abilities.append(Ability(text(fields["id"], f"{at}.id"), _said(fields["name"], f"{at}.name"),
+        abilities.append(Ability(_words(fields["id"], f"{at}.id"), _said(fields["name"], f"{at}.name"),
                                  _said(fields["short"], f"{at}.short")))
     if not abilities:
         raise LogError(f"{label} must name one ability at least")
@@ -117,9 +125,9 @@ def _hit_points(value: object, abilities: tuple[Ability, ...], label: str) -> Hi
 
 
 def _rules(value: object, label: str) -> tuple[str, ...]:
-    rules = tuple(text(rule, f"{label}[{index}]") for index, rule in enumerate(array(value, label)))
-    if not rules or not all(rule.strip() for rule in rules):
-        raise LogError(f"{label} must be one non-blank sentence at least")
+    rules = tuple(_words(rule, f"{label}[{index}]") for index, rule in enumerate(array(value, label)))
+    if not rules:
+        raise LogError(f"{label} must be one sentence at least")
     return rules
 
 
@@ -159,11 +167,27 @@ def rulesets_of(files: Mapping[str, object], index: object) -> tuple[Mapping[str
     return MappingProxyType(rulesets), default
 
 
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object whose every key is named once. JSON would keep the last
+    of two, and a ruleset would say one thing and be read as another."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise LogError(f"a key is named twice among {', '.join(key for key, _ in pairs)}")
+    return fields
+
+
+def _file(path: Path) -> object:
+    """The JSON value of one file, or an error that names the file."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    except (UnicodeDecodeError, json.JSONDecodeError, LogError) as error:
+        raise LogError(f"{path.name} is not JSON in UTF-8 with each key once: {error}") from error
+
+
 def read(folder: Path) -> tuple[Mapping[str, Ruleset], str]:
     """The rulesets of [folder], as rulesets_of reads them."""
-    files = {path.stem: json.loads(path.read_text(encoding="utf-8"))
-             for path in folder.glob("*.json") if path.name != INDEX}
-    return rulesets_of(files, json.loads((folder / INDEX).read_text(encoding="utf-8")))
+    files = {path.stem: _file(path) for path in folder.glob("*.json") if path.name != INDEX}
+    return rulesets_of(files, _file(folder / INDEX))
 
 
 RULESETS, DEFAULT_NAME = read(FOLDER)

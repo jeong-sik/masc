@@ -30,8 +30,8 @@ UNKEEPABLE = "unkeepable"
 
 def dealt(ruleset: Ruleset, seed: int, seat: str) -> Abilities:
     """The scores a seat is dealt when it sits down after the open: for each
-    ability of [ruleset], its deal of dice with the lowest left out. The same
-    campaign and seat are always dealt the same scores."""
+    ability of [ruleset], its deal of dice with the lowest `dropped` of them
+    left out. The same campaign and seat are always dealt the same scores."""
     deal = ruleset.deal
 
     def score(ability: str) -> int:

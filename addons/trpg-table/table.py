@@ -221,14 +221,15 @@ def opened(first: Event) -> Table:
     campaign is not this package's log."""
     if not isinstance(first, CampaignOpened):
         raise LogError("the first line of the log does not open a campaign")
-    for member in first.characters:
-        scored(DEFAULT_RULESET, member.seat, member.abilities)
     # A campaign opened with a character, the operator's included, was opened
     # with its whole party; one opened with nobody waits for seats to declare.
     closed = bool(first.characters)
-    return Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
-                 characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
-                 decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+    table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
+                  characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
+                  decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+    for member in first.characters:
+        scored(table.ruleset, member.seat, member.abilities)
+    return table
 
 
 def fold(events: Sequence[Event]) -> Table | None:

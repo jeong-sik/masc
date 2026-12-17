@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 from typing import Callable, Iterable, cast
 
 from records import InvalidResult, LogError
@@ -71,9 +72,10 @@ SCENE_FIELDS, DC, HP_DELTA = bounds_of(json.loads(SCHEMA.read_text(encoding="utf
 covered(RULESETS.values(), DC, HP_DELTA)
 
 
-# What prompts/narrate.md leaves to the ruleset, each by the token that stands for it. The rules come
-# last, so a token written inside a rule's sentence stays as it was written.
+# What prompts/narrate.md leaves to the ruleset, each by the token that stands for it. One pass finds
+# them all, so neither what fills a token nor what is left around one is read as another token.
 TOKENS = ("{{dc_min}}", "{{dc_max}}", "{{hp_delta_min}}", "{{hp_delta_max}}", "{{rules}}")
+TOKEN = re.compile("|".join(re.escape(token) for token in TOKENS))
 
 
 def _said(ruleset: Ruleset) -> tuple[str, ...]:
@@ -87,11 +89,10 @@ def template_of(source: str) -> str:
     source is an error as the worker starts, not when a campaign first asks
     for a scene. Every ruleset fills the same tokens, so one that fills for
     one ruleset fills for all."""
-    rest = source
     for token in TOKENS:
         if token not in source:
             raise LogError(f"the narrate prompt names no {token}")
-        rest = rest.replace(token, "")
+    rest = TOKEN.sub("", source)
     if "{{" in rest or "}}" in rest:
         raise LogError("the narrate prompt has a token that stands for nothing")
     return source
@@ -99,10 +100,8 @@ def template_of(source: str) -> str:
 
 def prompt_of(template: str, ruleset: Ruleset) -> str:
     """The prompt [template] gives at a table played by [ruleset]."""
-    prompt = template
-    for token, said in zip(TOKENS, _said(ruleset), strict=True):
-        prompt = prompt.replace(token, said)
-    return prompt
+    said: dict[str, str] = dict(zip(TOKENS, _said(ruleset), strict=True))
+    return TOKEN.sub(lambda match: said[match.group(0)], template)
 
 
 @dataclass(frozen=True, slots=True)

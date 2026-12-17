@@ -55,10 +55,6 @@ class Dice:
     count: int
     sides: int
 
-    @property
-    def reach(self) -> Range:
-        return Range(self.count, self.count * self.sides)
-
 
 @dataclass(frozen=True, slots=True)
 class Deal:
@@ -127,7 +123,11 @@ class Abilities:
 
 
 def modifier(ruleset: Ruleset, score: int) -> int:
-    """The modifier of [score]: one in the ruleset's range, as abilities_problem saw."""
+    """The modifier of [score]. Every caller checks its scores first
+    (abilities_problem), so a score outside the range is a fault here, and
+    an error rather than a modifier read from the other end of the table."""
+    if not ruleset.score.holds(score):
+        raise ValueError(f"{score} is outside {ruleset.name}'s scores {ruleset.score}")
     return ruleset.modifiers[score - ruleset.score.low]
 
 
@@ -207,7 +207,7 @@ def abilities_problem(ruleset: Ruleset, abilities: Abilities) -> str | None:
         return f"the scores name {', '.join(sorted(abilities.scores))}; {ruleset.name} scores {', '.join(ids)}"
     for ability in ids:
         if not ruleset.score.holds(abilities.score(ability)):
-            return f"{ability} is outside {ruleset.score}"
+            return f"{ability} is outside {ruleset.name}'s scores {ruleset.score}"
     return None
 
 

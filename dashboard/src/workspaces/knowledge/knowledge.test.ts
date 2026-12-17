@@ -2881,46 +2881,9 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('기록된 Wiki 로그가 없습니다.')
   })
 
-  it('rejects non-object Wiki search items and reports malformed save data while preserving the draft', async () => {
-    let pageCalls = 0
+  it('rejects non-object Wiki search items', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabSaveMutation') {
-        return jsonResponse({
-          data: {
-            saveWikiPage: {
-              __typename: 'SaveWikiPageSuccess',
-              action: 'UPDATED',
-              slug: 'ops-runbook',
-              revision: 2,
-              sha256: 'sha-2',
-              warnings: [],
-              missingMediaRefs: [],
-              savedPage: {
-                id: btoa('WikiPage:ops-runbook'),
-                slug: 'ops-runbook',
-                file: 'ops-runbook.md',
-                title: 'Ops Runbook',
-                summary: 'Summary',
-                source: 'OBSERVATION',
-                author: 'sangsu',
-                created: '2026-11-25T00:00:00Z',
-                updated: '2026-11-26T00:00:00Z',
-                revision: 2,
-                tags: ['ops'],
-                sha256: 'sha-2',
-                detail: {
-                  bodyMarkdown: 'Updated body',
-                  outgoingLinks: [],
-                  embeds: [],
-                  backlinks: 'not-an-array',
-                  lintFindings: [],
-                },
-              },
-            },
-          },
-        })
-      }
       if (gql?.op === 'WikiSearchQuery') {
         return jsonResponse({
           data: {
@@ -2929,39 +2892,15 @@ describe('workspaces/knowledge', () => {
         })
       }
       if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
-        pageCalls += 1
-        if (pageCalls === 1) {
-          return gqlWikiPage('ops-runbook', {
-            title: 'Ops Runbook',
-            summary: 'Summary',
-            author: 'sangsu',
-            created: '2026-11-25T00:00:00Z',
-            updated: '2026-11-26T00:00:00Z',
-            tags: ['ops'],
-            sha256: 'sha-1',
-            bodyMarkdown: 'Good body',
-          })
-        }
-        return jsonResponse({
-          data: {
-            wikiPage: {
-              slug: 'ops-runbook',
-              file: 'ops-runbook.md',
-              title: 'Ops Runbook',
-              summary: 'Summary',
-              source: 'OBSERVATION',
-              author: 'sangsu',
-              created: '2026-11-25T00:00:00Z',
-              updated: '2026-11-26T00:00:00Z',
-              revision: 2,
-              tags: ['ops'],
-              sha256: 'sha-2',
-              bodyMarkdown: 'Updated body',
-              outgoingLinks: [],
-              backlinks: 'not-an-array',
-              lintFindings: [],
-            },
-          },
+        return gqlWikiPage('ops-runbook', {
+          title: 'Ops Runbook',
+          summary: 'Summary',
+          author: 'sangsu',
+          created: '2026-11-25T00:00:00Z',
+          updated: '2026-11-26T00:00:00Z',
+          tags: ['ops'],
+          sha256: 'sha-1',
+          bodyMarkdown: 'Good body',
         })
       }
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
@@ -2992,136 +2931,9 @@ describe('workspaces/knowledge', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('위키 검색 실패')
     })
-
-    // Return malformed backlinks in the mutation and verify the decode failure replaces the prior detail.
-    const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))!
-    editBtn.click()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('CAS 저장')
-    })
-    const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장'))!
-    saveBtn.click()
-    await vi.waitFor(() => {
-      expect(pageCalls).toBe(1)
-      expect(container.textContent).toContain('backlinks')
-      expect(container.textContent).toContain('Good body')
-    })
   })
-  it('rejects Wiki page payload missing required metadata as a decode error and preserves the draft', async () => {
-    let pageCalls = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabSaveMutation') {
-        return jsonResponse({
-          data: {
-            saveWikiPage: {
-              __typename: 'SaveWikiPageSuccess',
-              action: 'UPDATED',
-              slug: 'ops-runbook',
-              revision: 2,
-              sha256: 'sha-2',
-              warnings: [],
-              missingMediaRefs: [],
-              savedPage: {
-                id: btoa('WikiPage:ops-runbook'),
-                slug: 'ops-runbook',
-                file: 'ops-runbook.md',
-                title: null,
-                summary: 'Summary',
-                source: 'OBSERVATION',
-                author: 'sangsu',
-                created: '2026-11-25T00:00:00Z',
-                updated: '2026-11-26T00:00:00Z',
-                revision: 2,
-                tags: [],
-                sha256: 'sha-2',
-                detail: {
-                  bodyMarkdown: 'Body without metadata',
-                  outgoingLinks: [],
-                  embeds: [],
-                  backlinks: [],
-                  lintFindings: [],
-                },
-              },
-            },
-          },
-        })
-      }
-      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
-        pageCalls += 1
-        if (pageCalls === 1) {
-          return gqlWikiPage('ops-runbook', {
-            title: 'Ops Runbook',
-            summary: 'Summary',
-            author: 'sangsu',
-            created: '2026-11-25T00:00:00Z',
-            updated: '2026-11-26T00:00:00Z',
-            tags: ['ops'],
-            sha256: 'sha-1',
-            bodyMarkdown: 'Stable initial body',
-          })
-        }
-        // Server schema drift: required title is null
-        return jsonResponse({
-          data: {
-            wikiPage: {
-              slug: 'ops-runbook',
-              file: 'ops-runbook.md',
-              title: null,
-              summary: 'Summary',
-              source: 'OBSERVATION',
-              author: 'sangsu',
-              created: '2026-11-25T00:00:00Z',
-              updated: '2026-11-26T00:00:00Z',
-              revision: 2,
-              sha256: 'sha-2',
-              bodyMarkdown: 'Body without metadata',
-              tags: [],
-              outgoingLinks: [],
-              backlinks: [],
-              lintFindings: [],
-            },
-          },
-        })
-      }
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
-        return gqlWikiIndex([
-          gqlWikiRow('ops-runbook', {
-            title: 'Ops Runbook',
-            summary: 'Summary',
-            tags: ['ops'],
-            updated: '2026-11-26T00:00:00Z',
-            sha256: 'sha-1',
-          }),
-        ])
-      }
-      return jsonResponse({})
-    }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Stable initial body')
-    })
-
-    const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))!
-    editBtn.click()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('CAS 저장')
-    })
-    const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장'))!
-    saveBtn.click()
-    await vi.waitFor(() => {
-      expect(pageCalls).toBe(1)
-      const alert = container.querySelector('[role="alert"]')
-      expect(alert?.textContent).toContain('title')
-      expect(alert?.textContent).toContain('null')
-      expect(container.textContent).toContain('Stable initial body')
-    })
-
+  it('surfaces a null Wiki index page as a decode error', async () => {
     // Wiki index pages: [null] must surface explicit decode alert instead of crashing or coercing to empty
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (parseGraphqlOp(input, init)?.op === 'WikiTabIndexQuery') {

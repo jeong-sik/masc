@@ -16606,7 +16606,7 @@ type save_wiki_validation = {
 }
 
 type save_wiki_page_result =
-  | Save_wiki_success of Wiki_page_save.saved * wiki_page_view
+  | Save_wiki_success of Wiki_page_save.saved * wiki_page_view option
   | Save_wiki_conflict of Wiki_page_save.conflict * wiki_page_view option
   | Save_wiki_validation of save_wiki_validation
   | Save_wiki_unavailable of string
@@ -16642,7 +16642,7 @@ let save_wiki_page_success_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.missing_media_refs)
       ; Schema.field "page"
-          ~typ:(Schema.non_null wiki_page_typ)
+          ~typ:wiki_page_typ
           ~args:Arg.[]
           ~resolve:(fun _ (_, page) -> page)
       ]
@@ -16733,9 +16733,14 @@ let save_wiki_page_mutation_fields =
             (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                match Wiki_page_save.save ~config ~actor ~slug:input.input_slug request with
                | Wiki_page_save.Saved saved ->
+                 (* The write is already on disk when this read runs, so a
+                    failed read still answers Success; [page] is null and the
+                    client reads the detail itself. Unavailable would tell the
+                    editor the save failed, and its retry would conflict with
+                    its own write. *)
                  (match save_wiki_page_view ~base_path saved.slug with
-                  | Ok page -> save_wiki_page_as_success (saved, page)
-                  | Error message -> save_wiki_page_as_unavailable message)
+                  | Ok page -> save_wiki_page_as_success (saved, Some page)
+                  | Error (_ : string) -> save_wiki_page_as_success (saved, None))
                | Wiki_page_save.Conflict_cas conflict ->
                  (match conflict.current_revision with
                   | None -> save_wiki_page_as_conflict (conflict, None)

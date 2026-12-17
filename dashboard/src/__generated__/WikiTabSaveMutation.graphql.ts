@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2eafa59a43526ad775b5d4d0723f78ee>>
+ * @generated SignedSource<<216fa843453508e85b2845d153d39aaf>>
  * @lightSyntaxTransform
  */
 
@@ -39,7 +39,7 @@ export type WikiTabSaveMutation$data = {
     readonly revision: number;
     readonly savedPage: {
       readonly " $fragmentSpreads": FragmentRefs<"WikiPageDetail_inline" | "WikiPageDetail_page">;
-    };
+    } | null | undefined;
     readonly sha256: string;
     readonly slug: string;
     readonly warnings: ReadonlyArray<string>;

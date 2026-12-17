@@ -476,7 +476,13 @@ let test_only_directed_handoffs_emit_board_events () =
     no_board_event "boot fault load" faulted_load;
     check string "the load reports its boot fault" "faulted"
       (Yojson.Safe.Util.to_string
-         (Yojson.Safe.Util.member "status" (Yojson.Safe.Util.member "boot" (data faulted_load)))))
+         (Yojson.Safe.Util.member "status" (Yojson.Safe.Util.member "boot" (data faulted_load))));
+    (match Dos_lane.recent_activity () with
+     | newest :: _ ->
+       check (pair string string) "boot fault is visible in the activity feed"
+         ("fixture", "boot faulted: unimplemented_instruction")
+         (newest.Machine_action_feed.who, newest.Machine_action_feed.action)
+     | [] -> fail "boot fault left no activity"))
 
 (* A worker that replaces another one, after a server restart or an image
    upgrade, resumes the autosave before its first call. Guests are not left

@@ -1419,6 +1419,12 @@ let commit_load ~who prepared ~announce =
           | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
           | exception exn -> Error (Core_exception (Printexc.to_string exn))
         in
+        (match booted with
+         | Error (Unimplemented_instruction _) ->
+           note_activity ~who "boot faulted: unimplemented_instruction"
+         | Error (Core_exception _) ->
+           note_activity ~who "boot faulted: core_exception"
+         | Ok _ -> ());
         announce ();
         (match booted with
          | Ok (observation, ran) -> Ok (observation, Booted ran)

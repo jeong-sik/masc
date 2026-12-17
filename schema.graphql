@@ -6281,10 +6281,10 @@ type Query {
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiIndex: WikiIndex!
+  wikiPages(slugs: [String!]!): [WikiPage]!
   wikiLog(limit: Int): WikiLog!
   wikiLint: WikiLint!
   wikiPage(slug: String!): WikiPage!
-  wikiPages(slugs: [String!]!): [WikiPage]!
   wikiSearch(limit: Int, query: String!): WikiSearch!
   worldMemory: WorldMemory!
   patchbay: PatchbaySnapshot!

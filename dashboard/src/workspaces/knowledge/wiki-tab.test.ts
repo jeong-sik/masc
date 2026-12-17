@@ -7,14 +7,16 @@ import { render, act } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
+import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
 
 function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+  return new Response(JSON.stringify(normalizeWikiGraphqlFixture(body)), { status: 200, headers: { 'content-type': 'application/json' } })
 }
 
 // React runs the effects of an update made inside act() when that act() scope ends,
@@ -50,6 +52,7 @@ describe('WikiTab body links', () => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
@@ -63,16 +66,19 @@ describe('WikiTab body links', () => {
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     resetAuthStateForTests()
     resetObserverStateForTests()
   })
 
   const indexPage = (slug: string, title: string, summary: string, updated = '2026-11-24T05:00:00Z') => ({
+    id: btoa(`WikiPage:${slug}`),
     slug, file: `${slug}.md`, title, summary, source: 'OBSERVATION',
     author: 'librarian', created: '2026-11-20T00:00:00Z', updated,
     revision: 1, tags: [], backlinkCount: 0, outgoingLinkCount: 0, sourcesCount: 0, hearsayCount: 0, sha256: `sha-${slug}`,
   })
   const pageData = (slug: string, body: string, outgoingLinks: unknown[], lintFindings: unknown[] = []) => ({
+    id: btoa(`WikiPage:${slug}`),
     slug,
     file: `${slug}.md`,
     title: slug,
@@ -84,10 +90,13 @@ describe('WikiTab body links', () => {
     revision: 1,
     tags: [],
     sha256: `sha-${slug}`,
-    bodyMarkdown: body,
-    outgoingLinks,
-    backlinks: [],
-    lintFindings,
+    detail: {
+      bodyMarkdown: body,
+      outgoingLinks,
+      embeds: [],
+      backlinks: [],
+      lintFindings,
+    },
   })
   const link = (text: string, kind: string, target: string, raw: string, exists: boolean | null, shape: string | null = null) =>
     ({ text, kind, target, raw, line: 1, exists, shape })
@@ -112,7 +121,7 @@ describe('WikiTab body links', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlReq(url, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -296,7 +305,7 @@ describe('WikiTab body links', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       const gql = parseGraphqlReq(url, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -517,7 +526,7 @@ describe('WikiTab body links', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       const gql = parseGraphqlReq(url, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -585,12 +594,33 @@ describe('WikiTab body links', () => {
     expect(putCalled).toBe(true)
   })
 
-  it('derives Wiki tag/source facets and sorts/filters client-side without extra index network requests', async () => {
+  it('uses Relay Connection variables for facets, sorting and filtering', async () => {
     let indexFetches = 0
+    let paginationFetches = 0
+    const allPages = [
+      {
+        ...indexPage('z-page', 'Zeta Guide', '', '2026-11-24T03:00:00Z'),
+        source: 'RESEARCH',
+        tags: ['ops', 'core'],
+        backlinkCount: 5,
+      },
+      {
+        ...indexPage('a-page', 'Alpha Note', '', '2026-11-24T01:00:00Z'),
+        source: 'OBSERVATION',
+        tags: ['core'],
+        backlinkCount: 1,
+      },
+      {
+        ...indexPage('m-page', 'Mid Spec', '', '2026-11-24T02:00:00Z'),
+        source: 'OBSERVATION',
+        tags: ['Ops'],
+        backlinkCount: 9,
+      },
+    ]
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlReq(url, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if (gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiEmbedIndexQuery') {
         indexFetches += 1
         return Promise.resolve(jsonResponse({
           data: {
@@ -598,26 +628,30 @@ describe('WikiTab body links', () => {
               pagesTotal: 3,
               pagesReadable: 3,
               pagesUnreadable: 0,
-              pages: [
-                {
-                  ...indexPage('z-page', 'Zeta Guide', '', '2026-11-24T03:00:00Z'),
-                  source: 'RESEARCH',
-                  tags: ['ops', 'core'],
-                  backlinkCount: 5,
-                },
-                {
-                  ...indexPage('a-page', 'Alpha Note', '', '2026-11-24T01:00:00Z'),
-                  source: 'OBSERVATION',
-                  tags: ['core'],
-                  backlinkCount: 1,
-                },
-                {
-                  ...indexPage('m-page', 'Mid Spec', '', '2026-11-24T02:00:00Z'),
-                  source: 'OBSERVATION',
-                  tags: ['Ops'],
-                  backlinkCount: 9,
-                },
-              ],
+              pages: [...allPages].sort((a, b) => b.updated.localeCompare(a.updated)),
+              unreadablePages: [],
+              lint: emptyIndexLint,
+            },
+          },
+        }))
+      }
+      if (gql?.op === 'WikiPageListPaginationQuery') {
+        paginationFetches += 1
+        const wantedTag = typeof gql.variables.tag === 'string' ? gql.variables.tag.toLowerCase() : ''
+        const wantedSource = typeof gql.variables.source === 'string' ? gql.variables.source : ''
+        const rows = allPages
+          .filter((page) => !wantedTag || (page.tags as string[]).some((tag) => tag.toLowerCase() === wantedTag))
+          .filter((page) => !wantedSource || page.source === wantedSource)
+        if (gql.variables.sort === 'TITLE') rows.sort((a, b) => a.title.localeCompare(b.title))
+        if (gql.variables.sort === 'RANK') rows.sort((a, b) => b.backlinkCount - a.backlinkCount)
+        if (gql.variables.sort === 'UPDATED') rows.sort((a, b) => b.updated.localeCompare(a.updated))
+        return Promise.resolve(jsonResponse({
+          data: {
+            wikiIndex: {
+              pagesTotal: 3,
+              pagesReadable: 3,
+              pagesUnreadable: 0,
+              pages: rows,
               unreadablePages: [],
               lint: emptyIndexLint,
             },
@@ -625,7 +659,15 @@ describe('WikiTab body links', () => {
         }))
       }
       if (gql?.op === 'WikiTabPageQuery' && typeof gql.variables.slug === 'string') {
-        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData(gql.variables.slug, `Body ${gql.variables.slug}`, []) } }))
+        const summary = allPages.find((page) => page.slug === gql.variables.slug)
+        return Promise.resolve(jsonResponse({
+          data: {
+            wikiPage: {
+              ...pageData(gql.variables.slug, `Body ${gql.variables.slug}`, []),
+              title: summary?.title ?? gql.variables.slug,
+            },
+          },
+        }))
       }
       return Promise.resolve(jsonResponse({}))
     }) as typeof fetch
@@ -678,8 +720,8 @@ describe('WikiTab body links', () => {
     await settle()
     expect(visibleTitles()).toEqual(['Zeta Guide'])
 
-    // Zero additional WikiTabIndexQuery network fetches across all sort/filter toggles
     expect(indexFetches).toBe(1)
+    expect(paginationFetches).toBe(4)
   })
 })
 
@@ -695,6 +737,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resetObserverStateForTests()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
@@ -705,7 +748,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
-      if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
+      if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(url)) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -802,6 +845,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     resetAuthStateForTests()
     resetObserverStateForTests()
   })

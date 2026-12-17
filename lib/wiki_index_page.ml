@@ -69,7 +69,7 @@ let page_row_of_readable graph (p : readable_page) =
 let select_pages ?tag ?source ?(sort = Sort_title) rows =
   let filtered =
     List.filter
-      (fun row ->
+      (fun (row : page_row) ->
          let tag_ok =
            match tag with
            | None -> true

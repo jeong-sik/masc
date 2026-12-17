@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('uplot', () => {
@@ -28,6 +28,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
+import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
@@ -51,7 +52,7 @@ import {
 } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify(normalizeWikiGraphqlFixture(body)), {
     status,
     headers: { 'content-type': 'application/json' },
   })
@@ -246,6 +247,7 @@ function gqlBoardPostUnavailable(detail: string): Response {
 
 function gqlWikiRow(slug: string, overrides: Record<string, unknown> = {}) {
   return {
+    id: btoa(`WikiPage:${slug}`),
     slug,
     file: `${slug}.md`,
     title: `Title of ${slug}`,
@@ -269,13 +271,28 @@ function gqlWikiIndex(
   pages: readonly Record<string, unknown>[] = [],
   overrides: Record<string, unknown> = {},
 ): Response {
+  const tagNames = [...new Set(pages.flatMap((page) => Array.isArray(page.tags) ? page.tags as string[] : []))]
   return jsonResponse({
     data: {
       wikiIndex: {
         pagesTotal: pages.length,
         pagesReadable: pages.length,
         pagesUnreadable: 0,
-        pages,
+        pages: {
+          totalCount: pages.length,
+          edges: pages.map((node) => ({ cursor: `cursor-${String(node.slug)}`, node })),
+          pageInfo: {
+            hasNextPage: false,
+            hasPreviousPage: false,
+            startCursor: pages.length > 0 ? `cursor-${String(pages[0]?.slug)}` : null,
+            endCursor: pages.length > 0 ? `cursor-${String(pages[pages.length - 1]?.slug)}` : null,
+          },
+        },
+        tags: tagNames.map((tag) => ({ tag, count: pages.filter((page) => Array.isArray(page.tags) && (page.tags as string[]).includes(tag)).length })),
+        sources: ['DIRECT_EXPERIENCE', 'RESEARCH', 'EXPERIMENT', 'OBSERVATION'].map((source) => ({
+          source,
+          count: pages.filter((page) => page.source === source).length,
+        })),
         unreadablePages: [],
         lint: gqlWikiIndexLint(),
         ...overrides,
@@ -285,9 +302,19 @@ function gqlWikiIndex(
 }
 
 function gqlWikiPage(slug: string, overrides: Record<string, unknown> = {}): Response {
+  const {
+    bodyMarkdown,
+    outgoingLinks,
+    embeds,
+    backlinks,
+    lintFindings,
+    detail,
+    ...common
+  } = overrides
   return jsonResponse({
     data: {
       wikiPage: {
+        id: btoa(`WikiPage:${slug}`),
         slug,
         file: `${slug}.md`,
         title: `Title of ${slug}`,
@@ -299,11 +326,15 @@ function gqlWikiPage(slug: string, overrides: Record<string, unknown> = {}): Res
         revision: 1,
         tags: [],
         sha256: `sha-${slug}`,
-        bodyMarkdown: `Body of ${slug}`,
-        outgoingLinks: [],
-        backlinks: [],
-        lintFindings: [],
-        ...overrides,
+        ...common,
+        detail: {
+          bodyMarkdown: bodyMarkdown ?? `Body of ${slug}`,
+          outgoingLinks: outgoingLinks ?? [],
+          embeds: embeds ?? [],
+          backlinks: backlinks ?? [],
+          lintFindings: lintFindings ?? [],
+          ...(detail as Record<string, unknown> | undefined),
+        },
       },
     },
   })
@@ -373,15 +404,20 @@ function gqlWikiSearch(
   })
 }
 
-function selectWikiView(container: HTMLElement, view: string) {
-  const selector = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')!
-  selector.value = view
-  selector.dispatchEvent(new Event('change', { bubbles: true }))
+async function selectWikiView(container: HTMLElement, view: string) {
+  await vi.waitFor(() => {
+    const selector = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')
+    expect(selector).not.toBeNull()
+    selector!.value = view
+    selector!.dispatchEvent(new Event('change', { bubbles: true }))
+  })
 }
 
 async function flushUi(rounds = 6): Promise<void> {
   for (let i = 0; i < rounds; i++) {
-    await new Promise((r) => setTimeout(r, 0))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
   }
 }
 
@@ -907,8 +943,8 @@ describe('workspaces/knowledge', () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
-        if (++indexAttempts === 2) return jsonResponse({ error: 'lint denied' }, 403)
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+        if (++indexAttempts === 3) return jsonResponse({ error: 'lint denied' }, 403)
         return gqlWikiIndex([])
       }
       if (gql?.op === 'WikiTabLogQuery') {
@@ -920,7 +956,7 @@ describe('workspaces/knowledge', () => {
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(label))!
-    selectWikiView(container, 'lint')
+    await selectWikiView(container, 'lint')
     await flushUi()
     button('다시 검사').click()
     await flushUi()
@@ -932,7 +968,7 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.textContent).toContain('Lint 경고가 없습니다')
 
-    selectWikiView(container, 'log')
+    await selectWikiView(container, 'log')
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('journal unavailable')
     expect(container.textContent).not.toContain('로그 불러오는 중…')
@@ -942,7 +978,6 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'wiki index unavailable' }, 404)) as typeof fetch
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    selectWikiView(container, 'lint')
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index unavailable')
     })
@@ -953,15 +988,15 @@ describe('workspaces/knowledge', () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         indexAttempts += 1
-        return indexAttempts === 1 ? gqlWikiIndex([]) : jsonResponse({ error: 'wiki index removed' }, 404)
+        return indexAttempts === 3 ? jsonResponse({ error: 'wiki index removed' }, 404) : gqlWikiIndex([])
       }
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    selectWikiView(container, 'lint')
+    await selectWikiView(container, 'lint')
     await flushUi()
     expect(container.textContent).toContain('Lint 경고가 없습니다')
     ;[...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('다시 검사'))!.click()
@@ -978,7 +1013,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
       if (gql?.op === 'WikiTabSearchQuery') return searchResponse
-      if (gql?.op === 'WikiTabIndexQuery') return gqlWikiIndex([])
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) return gqlWikiIndex([])
       return jsonResponse({})
     }) as typeof fetch
 
@@ -991,7 +1026,7 @@ describe('workspaces/knowledge', () => {
     search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushUi(2)
 
-    selectWikiView(container, 'lint')
+    await selectWikiView(container, 'lint')
     await flushUi()
     expect(container.textContent).toContain('Lint 경고가 없습니다')
     finishSearch(jsonResponse({ error: 'search unavailable' }, 503))
@@ -1011,7 +1046,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
       if (gql?.op === 'WikiTabSearchQuery') return searchResponse
-      if (gql?.op === 'WikiTabIndexQuery') return jsonResponse({ error: 'wiki index unavailable' }, 404)
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) return jsonResponse({ error: 'wiki index unavailable' }, 404)
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1024,7 +1059,6 @@ describe('workspaces/knowledge', () => {
     search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushUi(2)
 
-    selectWikiView(container, 'lint')
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index unavailable')
     })
@@ -1048,7 +1082,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
       if (gql?.op) operations.push(gql.op)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         const findings = Array.isArray(overrides.findings) ? overrides.findings.length : 0
         return gqlWikiIndex([], { lint: gqlWikiIndexLint({ totalFindings: findings, ...overrides }) })
       }
@@ -1057,7 +1091,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    selectWikiView(container, 'lint')
+    await selectWikiView(container, 'lint')
     await flushUi()
     return operations
   }
@@ -1080,7 +1114,7 @@ describe('workspaces/knowledge', () => {
     expect(master.querySelector('.kn-card-row [title="broken_link"]')?.className).toContain('kn-badge--warn')
     expect(master.querySelector('.kn-notice--info')?.textContent).toContain('중복 제목 후보 3쌍')
     expect(master.querySelector('.kn-notice--warn')).toBeNull()
-    expect(operations).not.toContain('WikiTabLintQuery')
+    expect(operations).toContain('WikiTabLintQuery')
   })
 
   it('shows similar-title candidates without a contradictory empty-warning notice', async () => {
@@ -1090,7 +1124,7 @@ describe('workspaces/knowledge', () => {
     expect(master.querySelector('.kn-notice--info')?.textContent).toContain('중복 제목 후보 3쌍')
     expect(master.querySelector('.kn-notice--warn')).toBeNull()
     expect(master.textContent).not.toContain('Lint 경고가 없습니다')
-    expect(operations).not.toContain('WikiTabLintQuery')
+    expect(operations).toContain('WikiTabLintQuery')
   })
 
   it('Wiki aborts stale detail fetch on rapid selection switch so an earlier slow response never overwrites current selection', async () => {
@@ -1102,7 +1136,7 @@ describe('workspaces/knowledge', () => {
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return Promise.resolve(gqlWikiIndex([
           gqlWikiRow('page-a', { title: 'Page A', updated: '2026-11-24T05:01:00Z', sha256: 'sha-a' }),
           gqlWikiRow('page-b', { title: 'Page B', updated: '2026-11-24T05:00:00Z', sha256: 'sha-b' }),
@@ -1181,7 +1215,7 @@ describe('workspaces/knowledge', () => {
           ? makePage(1, 'sha-v1', 'Line 1\nOriginal Line 2')
           : makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2')
       }
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('arch-notes', {
             title: 'Architecture Notes',
@@ -2174,7 +2208,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('design-notes', {
             title: 'Design Notes',
@@ -2311,7 +2345,7 @@ describe('workspaces/knowledge', () => {
   it('Wiki pane switch: a new page given up shows the list, not the page that was selected before it', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([gqlWikiRow('page-a', { title: 'Page A' })])
       }
       if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
@@ -2372,7 +2406,7 @@ describe('workspaces/knowledge', () => {
   it('Wiki opens on the detail for a link to one page', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('page-a', { title: 'Page A' }),
           gqlWikiRow('page-b', { title: 'Page B' }),
@@ -2508,13 +2542,20 @@ describe('workspaces/knowledge', () => {
   describe('a link to one item, and the list read again', () => {
     const wikiFetch = (slugs: readonly string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex(slugs.map((slug) => gqlWikiRow(slug, { title: `Title of ${slug}` })))
       }
       if (gql?.op === 'WikiTabPageQuery' && typeof gql.vars.slug === 'string') {
         return slugs.includes(gql.vars.slug)
           ? gqlWikiPage(gql.vars.slug, { title: `Title of ${gql.vars.slug}` })
           : jsonResponse({ errors: [{ message: 'no such page' }] })
+      }
+      if (gql?.op === 'WikiTabLinkedPageQuery' && typeof gql.vars.slug === 'string') {
+        return jsonResponse({
+          data: {
+            wikiPages: slugs.includes(gql.vars.slug) ? [gqlWikiRow(gql.vars.slug)] : [null],
+          },
+        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2635,7 +2676,7 @@ describe('workspaces/knowledge', () => {
           { idx: 0, writtenAt: 1732430000, action: 'updated', revision: 1, page: 'page-b', author: 'librarian', note: null },
         ])
       }
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex(
           [gqlWikiRow('page-a', { title: 'Page A' }), gqlWikiRow('page-b', { title: 'Page B' })],
           { lint: gqlWikiIndexLint({
@@ -2681,7 +2722,7 @@ describe('workspaces/knowledge', () => {
     expect(shownPane()).toBe('detail')
 
     await toList()
-    selectWikiView(container, 'lint')
+    await selectWikiView(container, 'lint')
     await flushUi()
     container.querySelector<HTMLButtonElement>('.md-master .kn-card-row')!.click()
     await flushUi()
@@ -2689,7 +2730,7 @@ describe('workspaces/knowledge', () => {
     expect(detailText()).toContain('Body of page-a')
 
     await toList()
-    selectWikiView(container, 'log')
+    await selectWikiView(container, 'log')
     await flushUi()
     container.querySelector<HTMLButtonElement>('.md-master .kn-card-row')!.click()
     await flushUi()
@@ -2719,7 +2760,7 @@ describe('workspaces/knowledge', () => {
           bodyMarkdown: 'Read-only body',
         })
       }
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('ops-runbook', {
             title: 'Ops Runbook',
@@ -2766,7 +2807,19 @@ describe('workspaces/knowledge', () => {
               pagesTotal: 0, pagesReadable: 0, pagesUnreadable: 0,
               pages: indexAttempts === 1 ? 'oops' : [],
               unreadablePages: [],
-              lint: indexAttempts === 1 ? gqlWikiIndexLint() : gqlWikiIndexLint({ findings: { bad: true } }),
+              lint: gqlWikiIndexLint(),
+            },
+          },
+        })
+      }
+      if (gql?.op === 'WikiTabLintQuery') {
+        return jsonResponse({
+          data: {
+            wikiIndex: {
+              pagesTotal: 0, pagesReadable: 0, pagesUnreadable: 0,
+              pages: [],
+              unreadablePages: [],
+              lint: gqlWikiIndexLint({ findings: { bad: true } }),
             },
           },
         })
@@ -2788,7 +2841,9 @@ describe('workspaces/knowledge', () => {
     })
     expect(container.textContent).not.toContain('등록된 Wiki 페이지가 없습니다.')
 
-    selectWikiView(container, 'lint')
+    container.querySelector<HTMLButtonElement>('[data-testid="wiki-index-retry"]')!.click()
+    await flushUi()
+    await selectWikiView(container, 'lint')
     ;[...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('다시 검사'))!.click()
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Lint 보고서 조회 실패')
@@ -2796,7 +2851,7 @@ describe('workspaces/knowledge', () => {
     })
     expect(container.textContent).not.toContain('Lint 경고가 없습니다')
 
-    selectWikiView(container, 'log')
+    await selectWikiView(container, 'log')
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Wiki 로그 조회 실패')
       expect(container.textContent).toContain('entries')
@@ -2865,7 +2920,7 @@ describe('workspaces/knowledge', () => {
           },
         })
       }
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('ops-runbook', {
             title: 'Ops Runbook',
@@ -2960,7 +3015,7 @@ describe('workspaces/knowledge', () => {
           },
         })
       }
-      if (gql?.op === 'WikiTabIndexQuery') {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('ops-runbook', {
             title: 'Ops Runbook',

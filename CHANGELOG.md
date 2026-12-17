@@ -381,7 +381,7 @@
 
 ### Internal
 
-- `Authz_slack_link.link` takes `Slack_account.t`, made only from a Slack ID token or from the sender of a direct message that carried a live one-time link code. `Slack_account.Link_codes` keeps those codes in memory: a signed-in person takes one, it lives ten minutes, is used once, and is the only live code of its person. Nothing issues a code yet. (#60439)
+- `Authz_slack_link.link` takes `Slack_account.t`, made only from a Slack ID token or from the sender of a direct message that carried a live one-time link code. `Slack_account.Link_codes` keeps those codes in memory: a signed-in person takes one, it lives ten minutes, is used once, and is the only live code of its person. (#60439)
 - The Keeper fork store no longer carries the unused per-speaker previous
   exchange read, its admission gap check or the dialogue reader-equality
   wrapper; channel forks read the room from the Keeper's chat history

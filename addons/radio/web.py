@@ -33,6 +33,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 from inputs import Refusal
 from media_vault import HEX64_RE
+from listener_tally import parse_report
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
 from models import (
     LiveConfig,
@@ -348,6 +349,7 @@ def build_app(
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
+    listening_limiter = RateLimiter(limit=30, window_seconds=60.0)
     sse_connect_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_sem = asyncio.Semaphore(2)
     media_sem = asyncio.Semaphore(4)
@@ -589,6 +591,7 @@ def build_app(
                 "local_channel": air.local_channel if spotify_active else None,
                 "sse": True,
                 "voice_buffer": voice_buffer.available,
+                "listener_report_seconds": st.listener_report_seconds,
             },
             "selected_channel": selected.id,
             **({"weather": weather} if is_live and (weather := air.weather.catalog(selected.id, now)) else {}),
@@ -1588,6 +1591,19 @@ def build_app(
         air.notify_change(cid, "reaction", category="reaction", data={"reactions": counts})
         return web.json_response({"channel": cid, "reactions": counts})
 
+    async def handle_listening(request: web.Request) -> web.Response:
+        # Operator-only counts. The reply carries nothing a listener can read back.
+        period = config.station.listener_report_seconds
+        if period is None:
+            raise web.HTTPNotFound()
+        check_write_origin(request)
+        if not listening_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "Slow down"}, status=429)
+        body = await read_json_body(request)
+        report = parse_report(body, lambda raw: resolve_channel_id(raw, require_enabled=True))
+        store.listeners.report(report, now=float(air.clock()), period=period)
+        return web.Response(status=204)
+
     async def handle_voice_buffer(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         data = await voice_buffer.read(cid, request.match_info["segment"])
@@ -1675,6 +1691,7 @@ def build_app(
     app.router.add_get("/discover", handle_discover)
     app.router.add_post("/request", handle_request)
     app.router.add_post("/react", handle_react)
+    app.router.add_post("/listening", handle_listening)
     app.router.add_get("/voice/{name}", handle_voice)
     app.router.add_get("/voice-buffer/{segment:[0-9a-f]{64}}", handle_voice_buffer, allow_head=False)
     app.router.add_get("/track/{track_id}", handle_local_track)

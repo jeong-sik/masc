@@ -1006,6 +1006,8 @@ class StationConfig:
     listener_promos: tuple[str, ...] = ()
     listener_promos_for_originals: bool = False
     prefer_auto_sources: bool = False
+    # None: receiver tabs do not report, and no listener count is kept.
+    listener_report_seconds: int | None = None
     unavailable_youtube_embeds: tuple[str, ...] = ()
     one_play_per_day: bool = False
     song_cooldown_hours: int = 0
@@ -1463,6 +1465,7 @@ class StationConfig:
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
             "fallback_excerpt_cooldown_hours", "listener_promos", "listener_promos_for_originals",
+            "listener_report_seconds",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1587,6 +1590,12 @@ class StationConfig:
         if "fallback_excerpt_cooldown_hours" in st:
             excerpt_hours = _strict_int(st["fallback_excerpt_cooldown_hours"], "fallback_excerpt_cooldown_hours",
                                         minimum=0, maximum=2**63 - 1)
+        listener_report = None
+        if "listener_report_seconds" in st:
+            # The floor keeps one tab to six reports a minute. The ceiling takes
+            # a closed tab out of the live count within twenty minutes.
+            listener_report = _strict_int(st["listener_report_seconds"], "listener_report_seconds",
+                                          minimum=10, maximum=600)
         repeat_break_music = st.get("repeat_break_music", True)
         if type(repeat_break_music) is not bool:
             raise ValueError("repeat_break_music must be a boolean")
@@ -1691,6 +1700,7 @@ class StationConfig:
             explicit_panel_turns=explicit_panel_turns, review_prepared_replies=review_replies,
             require_station_music_choice=require_choice,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
+            listener_report_seconds=listener_report,
             song_cooldown_hours=cooldown, fallback_excerpt_cooldown_hours=excerpt_hours,
             repeat_break_music=repeat_break_music, recordings=recordings,
             unavailable_youtube_embeds=tuple(sorted(set(unavailable))),

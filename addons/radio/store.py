@@ -10,6 +10,7 @@ Per-channel state (keyed by `channel`):
 - `panel_asks`: structured multi-turn Host <-> Panelist turns
 - `listener_requests`: listener song requests & messages
 - `reactions`: listener mood counters per channel & show slot
+- `listener_hours`, `listener_peaks`: operator-only hourly listening totals, without any tab key
 
 Patchbay outbox:
 - `signals`: prioritized, coalesced webhook deliveries with terminal-failure handling
@@ -32,6 +33,7 @@ import stat
 import time
 
 from chapter_break import AiredSegment
+from listener_tally import ListenerTally
 from protocol import webhook_event_id
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
@@ -339,6 +341,26 @@ CREATE TABLE IF NOT EXISTS reactions (
     kind TEXT NOT NULL,
     count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (channel, slot_start, kind)
+);
+
+-- Seconds that receiver tabs reported listening, summed per hour by what
+-- each tab reported. No tab key, address or name is stored.
+CREATE TABLE IF NOT EXISTS listener_hours (
+    channel TEXT NOT NULL,
+    hour_start INTEGER NOT NULL,
+    hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+    apple INTEGER NOT NULL CHECK (apple IN (0, 1)),
+    source TEXT NOT NULL,
+    seconds REAL NOT NULL,
+    PRIMARY KEY (channel, hour_start, hidden, apple, source)
+);
+
+-- The most tabs listening to a channel at one report within the hour.
+CREATE TABLE IF NOT EXISTS listener_peaks (
+    channel TEXT NOT NULL,
+    hour_start INTEGER NOT NULL,
+    listening INTEGER NOT NULL,
+    PRIMARY KEY (channel, hour_start)
 );
 
 CREATE TABLE IF NOT EXISTS shifts (
@@ -701,6 +723,7 @@ class RadioStore:
             pass
         self.db.executescript(SCHEMA)
         self._migrate_schema()
+        self.listeners = ListenerTally(self.db, self.transaction)
         with self.transaction():
             briefs = {row["name"] for row in self.db.execute("PRAGMA table_info(programme_briefs)")}
             if "excerpt_json" not in briefs:

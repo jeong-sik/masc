@@ -1052,6 +1052,11 @@ class RadioWorker:
             "human_requests_pending": human_sum["pending"],
             "external_requests_pending": ext_sum["pending"],
         }
+        # Without a report period no tab reports, so the count is unknown, not zero.
+        if (period := st.listener_report_seconds) is not None:
+            heard = self.store.listeners.counts(now=now, period=period)
+            reading.update(listeners=heard.listening, listeners_hidden=heard.hidden,
+                           listeners_apple=heard.apple, listeners_station=heard.station)
         return {
             "rows": [{
                 "id": stable_id(NAME, int(now), reading),

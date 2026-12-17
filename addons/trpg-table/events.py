@@ -9,6 +9,7 @@ from typing import assert_never
 
 from records import LogError
 from rules import Ability, Abilities, Character, Check, Effect
+from themes import THEMES
 from strict import abilities_of, ability_of, array, boolean, integer, keys, obj, real, text
 
 
@@ -124,13 +125,22 @@ class SeatJoined:
 
 
 @dataclass(frozen=True, slots=True)
+class ThemeChosen:
+    """The look the campaign is played under. A log written before themes
+    names none, and reads as the classic look."""
+    theme: str
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Ended:
     reason: str
     at: float
 
 
 Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
-         | DecisionAnswered | Declared | OperatorAsked | OperatorAnswered | RoundClosed | SeatJoined | Ended)
+         | DecisionAnswered | Declared | OperatorAsked | OperatorAnswered | RoundClosed | SeatJoined
+         | ThemeChosen | Ended)
 
 
 def check_to_json(roll: Check | None) -> dict[str, object] | None:
@@ -157,9 +167,11 @@ NO_LOSS = 0
 
 def effect_of_json(value: object) -> Effect:
     """An effect names its seat and what the scene did to it: hit points lost,
-    an item gained, or both. A seat that only gained an item names no
-    `hp_delta`: on a production table the model wrote one that way and a
-    schema that demanded the number refused the whole scene."""
+    an item gained, both or neither, as schemas/narrate.json has it. A seat
+    that lost none names no `hp_delta`, and a seat that gained none names no
+    `item`: on a production table the model wrote an effect that way, and a
+    schema that demanded the number refused the whole scene. The log writes
+    all three fields, with a null `item` for none."""
     fields = obj(value, "effect")
     shape = set(fields)
     if shape == {"seat", "hp_delta", "item"}:
@@ -171,8 +183,10 @@ def effect_of_json(value: object) -> Effect:
         item, lost = None, integer(fields["hp_delta"], "effect.hp_delta")
     elif shape == {"seat", "item"}:
         item, lost = text(fields["item"], "effect.item"), NO_LOSS
+    elif shape == {"seat"}:
+        item, lost = None, NO_LOSS
     else:
-        raise LogError("effect fields must be exactly ['hp_delta', 'seat'], ['item', 'seat'] or "
+        raise LogError("effect fields must be exactly ['seat'], ['hp_delta', 'seat'], ['item', 'seat'] or "
                        "['hp_delta', 'item', 'seat']")
     return Effect(seat=text(fields["seat"], "effect.seat"), hp_delta=lost, item=item)
 
@@ -228,6 +242,8 @@ def event_to_json(event: Event) -> dict[str, object]:
         case SeatJoined():
             return {"kind": "seat_joined", "round_no": event.round_no, "seat": event.seat, "name": event.name,
                     "operator": event.operator, "abilities": event.abilities.to_json(), "at": event.at}
+        case ThemeChosen():
+            return {"kind": "theme_chosen", "theme": event.theme, "at": event.at}
         case Ended():
             return {"kind": "ended", "reason": event.reason, "at": event.at}
         case _:
@@ -291,6 +307,12 @@ def event_of_json(value: object) -> Event:
             return SeatJoined(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                               text(fields["name"], "name"), boolean(fields["operator"], "operator"),
                               abilities_of(fields["abilities"], "event.abilities"), real(fields["at"], "at"))
+        case "theme_chosen":
+            keys(fields, ("kind", "theme", "at"), "event")
+            theme = text(fields["theme"], "theme")
+            if theme not in THEMES:
+                raise LogError(f"theme must be one of {', '.join(THEMES)}")
+            return ThemeChosen(theme, real(fields["at"], "at"))
         case "ended":
             keys(fields, ("kind", "reason", "at"), "event")
             return Ended(text(fields["reason"], "reason"), real(fields["at"], "at"))

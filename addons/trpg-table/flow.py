@@ -19,6 +19,7 @@ from answers import Chose, Response, Skipped, Wrote, answer_of, answered_at
 from records import InvalidResult
 from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Table, fold, step
+from themes import CLASSIC, THEMES
 import events as e
 
 SKIPPED = "holds back and does nothing this round"
@@ -103,11 +104,13 @@ class Flow:
 
     # -- actions ------------------------------------------------------------
 
-    def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float) -> Outcome:
+    def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float,
+             theme: str = CLASSIC) -> Outcome:
         """Open a campaign. A party that names a character, the operator's
         included, is the whole party, and the table closes a round once every
         seat has acted. An empty party leaves the seats to whoever declares
-        first, and a round closes when a Keeper or the operator closes it."""
+        first, and a round closes when a Keeper or the operator closes it.
+        The theme is the look the screen takes from then on."""
         if self.log.read():
             return Refused("a campaign is already open at this table")
         seats = [member.seat for member in party]
@@ -125,11 +128,14 @@ class Flow:
             return Refused("a campaign opens with a premise")
         if not language.strip():
             return Refused("a campaign opens in a language")
+        if theme not in THEMES:
+            return Refused(f"the theme is one of {', '.join(THEMES)}")
         campaign_id = "c-" + _digest(request_id)[:16]
         characters = tuple(character(m.seat, m.name.strip(), m.operator, m.abilities) for m in party)
         opened = e.CampaignOpened(campaign_id, premise.strip(), language, int(_digest("seed", request_id)[:12], 16),
                                   characters, now)
-        return (opened, *self.advance((opened,), 1, now))
+        chosen = e.ThemeChosen(theme, now)
+        return (opened, chosen, *self.advance((opened, chosen), 1, now))
 
     def declare(self, seat: str, intent: str, ability: Ability, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round. At a table opened with no

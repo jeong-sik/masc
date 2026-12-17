@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from protocol import OUTPUT_SCHEMA
 from rules import ABILITY_MAX, ABILITY_MIN, Ability
+from themes import THEMES
 import exports
 
 TEXT: dict[str, object] = {"type": "string", "minLength": 1}
@@ -38,6 +39,8 @@ ACTION: dict[str, object] = {"type": "object", "oneOf": [
                               "leaves the seats to whoever declares first. One operator's seat at most",
                 {"premise": {**TEXT, "description": "The campaign in a paragraph"},
                  "language": {**TEXT, "description": "The language every scene is written in, such as ko"},
+                 "theme": {"type": "string", "enum": list(THEMES),
+                           "description": "The look the screen takes. classic when left out"},
                  "party": {"type": "array", "items": {
                      "type": "object", "title": "Party member", "additionalProperties": False,
                      "required": ["seat", "name", "operator", "abilities"],

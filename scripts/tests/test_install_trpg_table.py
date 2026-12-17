@@ -206,7 +206,8 @@ class Install(InstallCase):
                     {"seat": "brin", "name": "Brin", "operator": False, "abilities": abilities}]}}}}))
         # No PYTHONPATH and another working directory: the worker has only its own package beside it.
         env = {key: value for key, value in self.env.items() if key != "PYTHONPATH"}
-        worker = subprocess.run([sys.executable, "-B", str(published / "server.py"), "--state-dir", str(state)],
+        worker = subprocess.run([sys.executable, "-B", str(published / "server.py"), "--state-dir", str(state),
+                                 "--screen-port", "0"],
                                 input=requests, capture_output=True, text=True, cwd=self.root, env=env, timeout=60)
         self.assertEqual(worker.returncode, 0, worker.stderr)
         replies = [json.loads(line) for line in worker.stdout.splitlines()]
@@ -214,9 +215,9 @@ class Install(InstallCase):
         self.assertEqual(replies[1]["result"]["structuredContent"]["status"], "confirmed", replies[1])
         log = (state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([event["kind"] for event in json.loads(log[0])["events"]],
-                         ["campaign_opened", "narration_requested"])
+                         ["campaign_opened", "theme_chosen", "narration_requested"])
         self.assertEqual(sorted(path.name for path in published.iterdir() if path.is_dir()),
-                         ["prompts", "schemas", "skills"])
+                         ["prompts", "schemas", "screen", "skills"])
 
     def test_an_unreadable_neighbour_declaration_does_not_hide_this_one(self):
         (self.config / "lane-addons").mkdir()

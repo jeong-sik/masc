@@ -6,12 +6,15 @@ scene, its character and the round; one call declares."""
 from __future__ import annotations
 
 from rules import Ability, Character
+from themes import THEMES
 from table import Declaration, Scene, Table
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
 NAMES = (OPEN, TABLE, TURN, RESOLVE)
 
 TEXT: dict[str, object] = {"type": "string", "minLength": 1}
+THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
+                            "description": "The look the screen takes. classic when left out"}
 
 
 def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
@@ -42,9 +45,11 @@ TOOLS = [
                    "will act has declared. If the operator has a seat, the scene waits for their turn.",
           _closed({"round": ROUND}, ("round",)), False),
     _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
-                "declaring; the operator takes a seat from the Add-ons screen.",
+                "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the "
+                "screen: classic, dungeon, sea or space.",
           _closed({"premise": {**TEXT, "description": "The campaign in a paragraph"},
-                   "language": {**TEXT, "description": "The language every scene is written in, such as ko"}},
+                   "language": {**TEXT, "description": "The language every scene is written in, such as ko"},
+                   "theme": THEME},
                   ("premise", "language")),
           False),
 ]
@@ -85,6 +90,7 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
     declared = table.declared_seats()
     return {
         "campaign": table.campaign_id, "premise": table.premise, "language": table.language,
+        "theme": table.theme,
         "round": table.round_no, "ended": table.ended, "seat": caller,
         "at_the_table": mine is not None, "seats_open": not table.closed, "your_turn": owed,
         "you": None if mine is None else _member(mine, declared),

@@ -1,0 +1,269 @@
+// @ts-check
+// The table's screen as numbers and choices: what each theme looks like,
+// which column every letter takes, how a die tumbles before it lands, and
+// which frame the deck shows. Nothing here draws: screen.mjs draws what this
+// decides, and node runs the tests on it (addons/tests/trpg_table_screen.test.mjs).
+
+/** @typedef {'white' | 'grey' | 'cyan' | 'yellow' | 'green' | 'red' | 'magenta' | 'blue'} Ink */
+/** @typedef {{ text: string, ink: string | null }} Line */
+/**
+ * A die as the log holds it: the value it landed on and what came of it.
+ * @typedef {{ sides: number, value: number, modifier: number, total: number, dc: number, success: boolean,
+ *   round: number, seat: string, ability: string | null }} Die
+ */
+/**
+ * The screen after one line of the log (frames.py). `at` is when the line was written, in seconds.
+ * @typedef {{ seq: number, at: number, theme: string, language: string, lines: Line[], dice: Die[] }} Frame
+ */
+/**
+ * @typedef {{ name: string, paper: string, inks: Readonly<Record<Ink, string>>, bar: string, frame: string,
+ *   motif: 'none' | 'torch' | 'waves' | 'stars',
+ *   die: { face: string, facet: string, edge: string, numeral: string } }} Theme
+ */
+
+/** The screen is as wide as a text mode of 80 columns, and no shorter than 25 lines. */
+export const COLUMNS = 80
+export const ROWS = 25
+/** A wide letter takes two cells. */
+export const CELL_WIDTH = 10
+export const CELL_HEIGHT = 20
+/**
+ * The package lays out 78 columns (screen.WIDTH), so a column is left on
+ * either side. Half a line is left above the lines, and a whole line under
+ * them, where a theme's motif runs clear of the text.
+ */
+export const MARGIN_X = CELL_WIDTH
+export const MARGIN_Y = CELL_HEIGHT / 2
+export const MOTIF_BAND = CELL_HEIGHT
+/** Under the lines, a tray where the dice are drawn. */
+export const TRAY_HEIGHT = 156
+export const DIE_SIZE = 96
+export const DIE_GAP = 18
+/** How long a die tumbles before it lands, at normal speed. */
+export const ROLL_MS = 1100
+/** How long a frame stays while a replay plays, at normal speed. */
+export const FRAME_MS = 1600
+export const SPEEDS = /** @type {const} */ ([1, 2, 4])
+/** How many times a tumbling die shows another face before it lands. */
+const FACE_CHANGES = 14
+/** How many whole turns a die makes while it tumbles. */
+const TURNS = 3
+
+/** @type {Readonly<Record<Ink, string>>} */
+const TEXT_INKS = Object.freeze({
+  white: '#aaaaaa', grey: '#666666', cyan: '#55ffff', yellow: '#ffff55',
+  green: '#55ff55', red: '#ff5555', magenta: '#ff55ff', blue: '#5555ff',
+})
+
+/** The looks a campaign is played under. The names are themes.THEMES. */
+export const THEMES = /** @type {Readonly<Record<string, Theme>>} */ (Object.freeze({
+  classic: {
+    name: 'classic', paper: '#000000', inks: TEXT_INKS, bar: '#aaaaaa', frame: '─', motif: 'none',
+    die: { face: '#d9d9d9', facet: '#bfbfbf', edge: '#3a3a3a', numeral: '#1c1c1c' },
+  },
+  dungeon: {
+    name: 'dungeon', paper: '#050300',
+    inks: { white: '#cfc8bc', grey: '#6e655a', cyan: '#ffb000', yellow: '#ffe08a', green: '#9ad14f', red: '#ff6a3d', magenta: '#ff9ad5', blue: '#c9a0ff' },
+    bar: '#ffb000', frame: '─', motif: 'torch',
+    die: { face: '#eadfc6', facet: '#d6c5a0', edge: '#4a3f2a', numeral: '#2a2216' },
+  },
+  sea: {
+    name: 'sea', paper: '#00121f',
+    inks: { white: '#dbe9f2', grey: '#5f8394', cyan: '#7fffd4', yellow: '#cfefff', green: '#7fffd4', red: '#ff9a62', magenta: '#ffb7e0', blue: '#9fd4ff' },
+    bar: '#7fffd4', frame: '≈', motif: 'waves',
+    die: { face: '#d1a84e', facet: '#b98c35', edge: '#3a2a10', numeral: '#1f1707' },
+  },
+  space: {
+    name: 'space', paper: '#0a0016',
+    inks: { white: '#e4daf5', grey: '#7a6c9c', cyan: '#c9a0ff', yellow: '#ffd6f6', green: '#7fd0ff', red: '#ff6fb5', magenta: '#ff9ad5', blue: '#b39dff' },
+    bar: '#c9a0ff', frame: '·', motif: 'stars',
+    die: { face: '#22345c', facet: '#182647', edge: '#7fd0ff', numeral: '#eef6ff' },
+  },
+}))
+
+/** The theme a frame names. The log only holds names the package knows. */
+export function themeOf(/** @type {string} */ name) {
+  return Object.hasOwn(THEMES, name) ? THEMES[name] : THEMES.classic
+}
+
+/** The colour of [ink] under [theme]. A line without an ink is white. */
+export function inkOf(/** @type {Theme} */ theme, /** @type {string | null} */ ink) {
+  return ink !== null && Object.hasOwn(theme.inks, ink) ? theme.inks[/** @type {Ink} */ (ink)] : theme.inks.white
+}
+
+/**
+ * A test for a wide letter, from the runs of code points the worker counts as
+ * two columns (screen.wide_letters, served at /api/wide). The page does not
+ * keep a letter table of its own: a table that differs from the package's
+ * would put letters on columns the package did not count.
+ * @param {readonly (readonly [number, number])[]} runs first and last code point, in order
+ * @returns {(code: number) => boolean}
+ */
+export function wideBy(runs) {
+  return (code) => {
+    let low = 0
+    let high = runs.length - 1
+    while (low <= high) {
+      const middle = (low + high) >> 1
+      const [first, last] = runs[middle]
+      if (code < first) high = middle - 1
+      else if (code > last) low = middle + 1
+      else return true
+    }
+    return false
+  }
+}
+
+/**
+ * Where each letter of [text] goes. Every letter stands on the column the
+ * package counted for it, so a line keeps its shape whatever the font's own
+ * widths are.
+ * @param {string} text
+ * @param {(code: number) => boolean} isWide
+ * @returns {{ char: string, code: number, column: number }[]}
+ */
+export function cells(text, isWide) {
+  const out = []
+  let column = 0
+  for (const char of text) {
+    const code = /** @type {number} */ (char.codePointAt(0))
+    out.push({ char, code, column })
+    column += isWide(code) ? 2 : 1
+  }
+  return out
+}
+
+/** How many dice fit side by side on a screen [width] pixels wide. At least one. */
+export function trayColumns(/** @type {number} */ width) {
+  return Math.max(1, Math.floor((width - DIE_GAP) / (DIE_SIZE + DIE_GAP)))
+}
+
+/** The canvas a frame is drawn on, in its own pixels: the lines, then the tray. */
+export function screenSize(/** @type {number} */ lineCount, /** @type {number} */ diceCount) {
+  const width = COLUMNS * CELL_WIDTH
+  const trayRows = diceCount === 0 ? 0 : Math.ceil(diceCount / trayColumns(width))
+  const linesBottom = MARGIN_Y + Math.max(ROWS, lineCount) * CELL_HEIGHT + MOTIF_BAND
+  return { width, linesBottom, height: linesBottom + trayRows * TRAY_HEIGHT }
+}
+
+const dieKey = (/** @type {Die} */ die) => `${die.round}\u0000${die.seat}`
+
+/** The dice [after] shows that [before] did not: the ones rolled by the line between them. */
+export function rolled(/** @type {Frame | null} */ before, /** @type {Frame} */ after) {
+  const seen = new Set((before === null ? [] : before.dice).map(dieKey))
+  return after.dice.filter((die) => !seen.has(dieKey(die)))
+}
+
+/** A number of its own for every die, so a die tumbles the same way at every replay. */
+export function seedOf(/** @type {Die} */ die) {
+  let hash = 0x811c9dc5
+  for (const char of dieKey(die)) {
+    hash = Math.imul(hash ^ /** @type {number} */ (char.codePointAt(0)), 0x01000193) >>> 0
+  }
+  return hash
+}
+
+/** A fixed sequence from [seed], in [0, 1). */
+export function unit(/** @type {number} */ seed) {
+  let state = (seed + 0x6d2b79f5) >>> 0
+  state = Math.imul(state ^ (state >>> 15), state | 1)
+  state ^= state + Math.imul(state ^ (state >>> 7), state | 61)
+  return ((state ^ (state >>> 14)) >>> 0) / 4294967296
+}
+
+/**
+ * The face a die shows [elapsed] milliseconds into a roll of [duration], how
+ * far it has turned and how high it is. It changes face ever more slowly and
+ * lands on the value the log holds: the page shows a roll, it never makes one.
+ * @param {Die} die @param {number} elapsed @param {number} duration
+ * @returns {{ value: number, turn: number, lift: number, landed: boolean }}
+ */
+export function face(die, elapsed, duration) {
+  if (!(elapsed < duration)) return { value: die.value, turn: 0, lift: 0, landed: true }
+  const progress = Math.max(0, elapsed) / duration
+  const slowed = 1 - (1 - progress) ** 3
+  const change = Math.min(FACE_CHANGES - 1, Math.floor(slowed * FACE_CHANGES))
+  const seed = seedOf(die)
+  // The last face before landing is never the landed one, so the landing shows.
+  let value = 1 + Math.floor(unit(seed + change) * die.sides)
+  if (change === FACE_CHANGES - 1 && value === die.value) value = (value % die.sides) + 1
+  return {
+    value,
+    turn: (1 - slowed) * TURNS * 2 * Math.PI,
+    lift: Math.abs(Math.sin(progress * Math.PI * TURNS)) * (1 - progress) * DIE_SIZE * 0.25,
+    landed: false,
+  }
+}
+
+/**
+ * Which frame the deck shows. Live follows the newest frame; a replay holds
+ * one and, while it plays, moves one frame at a time until it meets the
+ * newest, where it goes live again.
+ * @typedef {{ mode: 'live' | 'replay', at: number, total: number, playing: boolean, speed: number }} Deck
+ */
+
+/** @returns {Deck} */
+export function deck(/** @type {number} */ total) {
+  return { mode: 'live', at: total, total, playing: false, speed: 1 }
+}
+
+/** A frame came in from the stream. Live shows it; a replay keeps its place. */
+export function arrived(/** @type {Deck} */ state, /** @type {number} */ seq) {
+  const total = Math.max(state.total, seq)
+  return state.mode === 'live' ? { ...state, total, at: total } : { ...state, total }
+}
+
+/**
+ * The deck over another edition of the frames, one that holds [total]. A
+ * replay keeps its place when the new frames reach past it; any other deck
+ * follows the newest frame.
+ * @param {Deck} state @param {number} total
+ * @returns {Deck}
+ */
+export function rebased(state, total) {
+  return state.mode === 'replay' && state.at < total
+    ? { ...state, total }
+    : { ...state, mode: 'live', playing: false, at: total, total }
+}
+
+/** Holds frame [seq]. The newest frame is live again; a deck with no frame holds none. */
+export function seek(/** @type {Deck} */ state, /** @type {number} */ seq) {
+  if (state.total === 0 || Math.round(seq) >= state.total) return live(state)
+  return { ...state, mode: /** @type {const} */ ('replay'), playing: false, at: Math.max(1, Math.round(seq)) }
+}
+
+export function step(/** @type {Deck} */ state, /** @type {number} */ delta) {
+  return seek(state, state.at + delta)
+}
+
+/** Plays from the frame held, or from the first when the deck is at the newest. */
+export function play(/** @type {Deck} */ state) {
+  if (state.total === 0) return state
+  const at = state.mode === 'live' || state.at >= state.total ? 1 : state.at
+  return { ...state, mode: /** @type {const} */ ('replay'), playing: true, at }
+}
+
+export function pause(/** @type {Deck} */ state) {
+  return { ...state, playing: false }
+}
+
+/** One beat of a playing replay. Past the newest frame the deck is live again. */
+export function tick(/** @type {Deck} */ state) {
+  if (state.mode !== 'replay' || !state.playing) return state
+  return state.at >= state.total
+    ? { ...state, mode: /** @type {const} */ ('live'), playing: false, at: state.total }
+    : { ...state, at: state.at + 1 }
+}
+
+export function live(/** @type {Deck} */ state) {
+  return { ...state, mode: /** @type {const} */ ('live'), playing: false, at: state.total }
+}
+
+export function withSpeed(/** @type {Deck} */ state, /** @type {number} */ speed) {
+  return SPEEDS.some((known) => known === speed) ? { ...state, speed } : state
+}
+
+/** The dice roll only when the deck moves one frame forward. A jump shows them landed. */
+export function rolls(/** @type {number} */ from, /** @type {number} */ to) {
+  return to === from + 1
+}

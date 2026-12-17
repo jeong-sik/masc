@@ -1,11 +1,10 @@
-"""The table as a screen (addons/trpg-table/screen.py): lines of text a Dashboard
-draws the way it draws a machine's screen, and the rows that carry them."""
+"""The table as a screen (addons/trpg-table/screen.py): the lines of text and the
+dice that the package's own page draws."""
 from __future__ import annotations
 
 from pathlib import Path
 import sys
 import tempfile
-import tomllib
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
@@ -14,8 +13,8 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused  # noqa: E402
 from rules import Ability, Abilities, Member  # noqa: E402
-from projection import SCREEN, rows  # noqa: E402
 import screen  # noqa: E402
+from screen import dice  # noqa: E402
 from screen import WIDTH, lines, wrap  # noqa: E402
 from table import Log  # noqa: E402
 
@@ -90,9 +89,13 @@ class Screen(unittest.TestCase):
         self.assertEqual(text[2], f"  trpg-brin  HP {screen.health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
                                   f"  {scores}")
         self.assertIn("      도구: rope", text)
-        # The scene being played, the question it asks and the round before it.
-        self.assertEqual(text[8:10], ["", "  " + SECOND["narration"]])
+        # The scene being played and the question it asks, and the round before it.
+        at = text.index("  " + SECOND["narration"])
+        self.assertEqual(text[at - 1], "")
         self.assertIn(screen.fitting("  라운드 1  ", OPENING["narration"])[0], text)
+        # The scene being played is not in the list of the rounds before it: that opens the same words twice.
+        self.assertNotIn(screen.fitting("  라운드 2  ", SECOND["narration"])[0], text)
+        self.assertEqual(sum(str(line["text"]).startswith("  라운드 ") for line in shown), 2)
         self.assertIn("  상황: " + SECOND["situation"], text)
         self.assertIn("  질문: " + SECOND["prompt"], text)
         # The dice of the round, with the table's word for how each went.
@@ -107,6 +110,12 @@ class Screen(unittest.TestCase):
                 "성공" if roll.success else "실패")
             self.assertIn(expected, text)
             self.assertEqual(next(line for line in shown if line["text"] == expected)["ink"], "green" if roll.success else "red")
+        # The dice of the round before are facts too, for a screen that draws them.
+        self.assertEqual([(die["seat"], die["round"], die["value"], die["sides"], die["success"])
+                          for die in dice(table)],
+                         [(d.seat, 1, d.roll.die, 20, d.roll.success)
+                          for d in table.declarations if d.round_no == 1])
+        self.assertEqual(dice(None), [])
         # Nothing is owed and the round is open: no status line, but the seats that still owe one.
         self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
         self.assertIn("  선언을 기다리는 자리: trpg-brin, trpg-kiri", text)
@@ -115,7 +124,10 @@ class Screen(unittest.TestCase):
         flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
         flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", (), 1.0)))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
+        # Before the first scene no round is played, and the title names none.
+        self.assertEqual(lines(flow.table())[0], {"text": "TRPG 탁자", "ink": "cyan"})
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
+        self.assertEqual(lines(flow.table())[0]["text"], "TRPG 탁자  ·  라운드 1")
         # An open round with nothing owed says nothing: the closing rule is the last line.
         self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
         flow.log.append(list(flow.sit("me", "나", SCORES, 3.5)))
@@ -207,22 +219,6 @@ class Edges(unittest.TestCase):
         # A line that tells what it is counts its own label: the history line is filled to the edge, not past it.
         history = next(text for text in shown if text.startswith("  라운드 1  "))
         self.assertEqual((screen.width(history), history), (WIDTH, "  라운드 1  " + "가" * 33))
-
-
-class Rows(unittest.TestCase):
-    def test_the_screen_is_one_lane_one_row_to_a_line_and_no_output_rings_it(self):
-        with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Log(Path(state)), PROMPTS, lambda _request: True)
-            flow.log.append(list(flow.open("request-1", "premise", "en", (), 1.0)))
-            table = flow.table()
-            shown = [row for row in rows(table) if row["lane_id"] == SCREEN]
-        self.assertEqual([row["fields"]["line"] for row in shown], list(range(1, len(shown) + 1)))
-        self.assertEqual(len({row["id"] for row in shown}), len(shown))
-        self.assertEqual([row["fields"]["text"] for row in shown], [line["text"] for line in lines(table)])
-        self.assertTrue(all(row["kind"] == "value" for row in shown))
-        manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
-        selected = [lane for output in manifest["world"]["outputs"].values() for lane in output["lanes"]]
-        self.assertNotIn(SCREEN, selected)
 
 
 if __name__ == "__main__":

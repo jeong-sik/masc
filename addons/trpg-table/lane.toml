@@ -4,7 +4,9 @@ title = "TRPG table"
 ui_category = "analysis"
 runtime = "host_process"
 contributions = ["observe", "act"]
-command = ["python3", "-B", "server.py", "--state-dir", "{state_dir}"]
+# The worker serves the table's screen on this loopback port (watch.py). A
+# second table on the same machine names another port.
+command = ["python3", "-B", "server.py", "--state-dir", "{state_dir}", "--screen-port", "19474"]
 
 [world]
 exact_protocol = 1
@@ -54,10 +56,10 @@ presentation = '''{
     {"lane_id": "trpg/scene", "path": ["prompt"], "label": "What each character must decide", "unit": null, "format": "text"},
     {"lane_id": "trpg/characters", "path": ["hp"], "label": "Hit points", "unit": null, "format": "number"},
     {"lane_id": "trpg/characters", "path": ["down"], "label": "Down", "unit": null, "format": "json"},
-    {"lane_id": "trpg/table", "path": ["round_closed"], "label": "Round closed", "unit": null, "format": "json"}
+    {"lane_id": "trpg/table", "path": ["round_closed"], "label": "Round closed", "unit": null, "format": "json"},
+    {"lane_id": "trpg/screen", "path": ["text"], "label": "Screen, to open in a browser on this machine", "unit": null, "format": "text"}
   ],
   "actions": [
     {"lane_id": "trpg/table", "label": "Next scene", "fixed": {"kind": "resolve"}, "from_row": {"round": ["round"]}}
-  ],
-  "screen": {"lane": "trpg/screen"}
+  ]
 }'''

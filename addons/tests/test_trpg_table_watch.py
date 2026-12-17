@@ -1,0 +1,371 @@
+"""The table's screen as the worker serves it (addons/trpg-table/watch.py): the
+page, the frames a replay reads, the stream that follows the table, and what
+a request from elsewhere gets."""
+from __future__ import annotations
+
+from collections.abc import Callable
+import http.client
+import json
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import time
+from typing import Any
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
+
+from flow import Flow, Prompts, Refused  # noqa: E402
+from frames import Frames, Page, Unreadable  # noqa: E402
+from rules import Ability  # noqa: E402
+from screen import lines, wide_letters  # noqa: E402
+from table import Log  # noqa: E402
+from watch import LANE, PAGES, POLICY, SITE, Serving, Unavailable, Watch  # noqa: E402
+
+PROMPTS = Prompts("You are the game master.")
+OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
+           "effects": [], "ended": False}
+SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
+          "effects": [], "ended": False}
+# A test that waits on the server gives up after this long.
+DEADLINE_SECONDS = 10
+
+
+class Racing(Frames):
+    """Frames whose log is replaced between a stream's wait and its read of a
+    page, as when the worker's thread refreshes between the two."""
+
+    def __init__(self, state: Path, reader: str, replace: Callable[[], None]):
+        super().__init__(state, reader)
+        self.replace: Callable[[], None] | None = replace
+
+    def page(self, after: int, limit: int) -> Page | Unreadable:
+        replace, self.replace = self.replace, None
+        if replace is not None:
+            replace()
+            self.refresh()
+        return super().page(after, limit)
+
+
+def answered(output: object) -> dict[str, object]:
+    return {"status": "answered", "output": output}
+
+
+class Served(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+        self.flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        opened = self.flow.open("request-1", "두 도적", "ko", (), 1.0, theme="dungeon")
+        assert not isinstance(opened, Refused), opened
+        self.flow.log.append(list(opened))
+        assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(OPENING), 2.0)
+        self.declare("trpg-brin", 3.0)
+        self.frames = Frames(self.state, "w")
+        self.frames.refresh()
+        self.watch = Watch(self.frames, 0, lambda: 100.0)
+        self.watch.start()
+        self.addCleanup(self.watch.stop)
+        screen = self.watch.screen()
+        assert isinstance(screen, Serving), screen
+        self.port = int(screen.url.rsplit(":", 1)[1].rstrip("/"))
+
+    def declare(self, seat: str, at: float) -> None:
+        outcome = self.flow.declare(seat, "문을 찬다", Ability.STR, at)
+        assert not isinstance(outcome, Refused), outcome
+        self.flow.log.append(list(outcome))
+
+    def request(self, path: str, headers: dict[str, str] | None = None, method: str = "GET",
+                host: str | None = None) -> http.client.HTTPResponse:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=DEADLINE_SECONDS)
+        self.addCleanup(connection.close)
+        connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+        connection.putheader("Host", host if host is not None else f"127.0.0.1:{self.port}")
+        for name, value in (headers or {}).items():
+            connection.putheader(name, value)
+        connection.endheaders()
+        return connection.getresponse()
+
+    def json(self, path: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+        response = self.request(path, headers)
+        return response.status, json.loads(response.read())
+
+    def written(self) -> int:
+        return len(Frames(self.state, "w")._log.read())  # pyright: ignore[reportPrivateUsage]
+
+    @staticmethod
+    def events(response: http.client.HTTPResponse, count: int) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        event: dict[str, str] = {}
+        while len(out) < count:
+            line = response.fp.readline().decode("utf-8")
+            if not line:
+                break
+            line = line.rstrip("\n")
+            if not line:
+                if event:
+                    out.append(event)
+                    event = {}
+            elif not line.startswith(":"):
+                field, _, value = line.partition(": ")
+                event[field] = value
+        return out
+
+    def test_the_page_and_its_modules_are_served_under_the_package_policy(self):
+        for path, (name, mime) in PAGES.items():
+            with self.subTest(path=path):
+                response = self.request(path)
+                self.assertEqual((response.status, response.read()), (200, (SITE / name).read_bytes()))
+                self.assertEqual({header: response.getheader(header) for header in (
+                    "Content-Type", "Content-Security-Policy", "X-Content-Type-Options",
+                    "Cross-Origin-Resource-Policy", "Referrer-Policy", "Cache-Control")},
+                    {"Content-Type": mime, "Content-Security-Policy": POLICY, "X-Content-Type-Options": "nosniff",
+                     "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",
+                     "Cache-Control": "no-store"})
+        # The page cannot be framed by another site, and runs only the scripts it is served with.
+        self.assertIn("frame-ancestors 'none'", POLICY)
+        self.assertIn("script-src 'self';", POLICY)
+
+    def test_the_frames_are_read_page_by_page(self):
+        status, body = self.json("/api/frames?after=0&limit=2")
+        self.assertEqual(status, 200)
+        written = self.written()
+        frames = body["frames"]
+        self.assertEqual((body["edition"], body["total"], [frame["seq"] for frame in frames]),
+                         ("w.0", written, [1, 2]))
+        self.assertEqual(body["unopened"], lines(None))
+        self.assertEqual({frame["theme"] for frame in frames}, {"dungeon"})
+        status, rest = self.json(f"/api/frames?after={written - 1}&limit=100")
+        self.assertEqual((status, [frame["seq"] for frame in rest["frames"]]), (200, [written]))
+        self.assertEqual([die["seat"] for die in rest["frames"][0]["dice"]], ["trpg-brin"])
+
+    def test_the_page_counts_wide_letters_by_the_package_table(self):
+        status, body = self.json("/api/wide")
+        self.assertEqual((status, body), (200, {"wide": [list(run) for run in wide_letters()]}))
+        # Hangul syllables are wide, and a box-drawing rule is not.
+        runs = body["wide"]
+        self.assertTrue(any(first <= ord("가") <= last for first, last in runs))
+        self.assertFalse(any(first <= ord("─") <= last for first, last in runs))
+        self.assertEqual(self.request("/api/wide?x=1").status, 404)
+
+    def test_a_query_that_is_not_two_counts_is_refused(self):
+        for query in ("", "after=0", "after=0&limit=0", "after=0&limit=101", "after=-1&limit=1", "after=x&limit=1",
+                      "after=0&limit=1&more=1", "after=0&after=1&limit=1", "after=%EF%BC%91&limit=1",
+                      "after=10000000000&limit=1", "after=0&limit=1&", f"after={'1' * 5000}&limit=1"):
+            with self.subTest(query=query):
+                self.assertEqual(self.request(f"/api/frames?{query}").status, 400)
+
+    def test_a_request_from_elsewhere_gets_nothing(self):
+        frames = "/api/frames?after=0&limit=1"
+        for headers, host in (({}, "evil.example"), ({}, f"evil.example:{self.port}"),
+                              ({"Origin": "http://evil.example"}, None),
+                              ({"Sec-Fetch-Site": "cross-site"}, None), ({"Sec-Fetch-Site": "same-site"}, None)):
+            with self.subTest(headers=headers, host=host):
+                self.assertEqual(self.request(frames, headers, host=host).status, 403)
+        # The same page names its own origin, by either name of this machine.
+        self.assertEqual(self.request(frames, {"Origin": f"http://localhost:{self.port}", "Sec-Fetch-Site": "same-origin"},
+                                      host=f"localhost:{self.port}").status, 200)
+        # A person who opens the page from a link elsewhere gets the page, and nothing more.
+        opened = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+                  "Sec-Fetch-User": "?1"}
+        self.assertEqual(self.request("/", opened).status, 200)
+        self.assertEqual(self.request(frames, opened).status, 403)
+        self.assertEqual(self.request("/", {**opened, "Sec-Fetch-User": "?0"}).status, 403)
+
+    def test_the_screen_only_reads(self):
+        for method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+            with self.subTest(method=method):
+                self.assertEqual(self.request("/api/frames?after=0&limit=1", method=method).status, 405)
+
+    def test_only_the_page_and_its_modules_are_files(self):
+        for path in ("/lane.toml", "/screen.py", "/../lane.toml", "/screen/index.html", "/screen.css?x=1", "/api"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path).status, 404)
+
+    def named(self, event: dict[str, str]) -> dict[str, Any]:
+        """The edition and the count a `table` event names. It carries no id:
+        the browser goes on naming the last frame it had."""
+        self.assertEqual((event["event"], "id" in event), ("table", False))
+        return json.loads(event["data"])
+
+    def test_the_stream_names_the_edition_then_sends_the_newest_frame_then_each_new_one(self):
+        written = self.written()
+        stream = self.request("/api/live?after=0")
+        self.assertEqual((stream.status, stream.getheader("Content-Type")),
+                         (200, "text/event-stream; charset=utf-8"))
+        table, first = self.events(stream, 2)
+        self.assertEqual(self.named(table), {"edition": "w.0", "total": written})
+        # A stream that starts behind gets the newest frame only.
+        self.assertEqual((first["event"], first["id"], json.loads(first["data"])["seq"]),
+                         ("frame", str(written), written))
+        self.declare("trpg-kiri", 4.0)
+        self.frames.refresh()
+        second, = self.events(stream, 1)
+        self.assertEqual((second["id"], [die["seat"] for die in json.loads(second["data"])["dice"]]),
+                         (str(written + 1), ["trpg-brin", "trpg-kiri"]))
+
+    def test_a_stream_that_comes_back_carries_on_from_the_last_frame_it_had(self):
+        written = self.written()
+        # The browser had the newest frame: nothing more comes until the log gains a line.
+        stream = self.request("/api/live?after=0", {"Last-Event-ID": str(written)})
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.0", "total": written})
+        self.declare("trpg-kiri", 4.0)
+        self.frames.refresh()
+        resumed, = self.events(stream, 1)
+        self.assertEqual((resumed["event"], resumed["id"]), ("frame", str(written + 1)))
+        # One frame behind, it gets the frame it missed.
+        behind = self.request("/api/live?after=0", {"Last-Event-ID": str(written)})
+        _, missed = self.events(behind, 2)
+        self.assertEqual((missed["event"], missed["id"]), ("frame", str(written + 1)))
+        for bad in ("x", "-1", "", "1" * 5000):
+            with self.subTest(last_event_id=bad[:8]):
+                self.assertEqual(self.request("/api/live?after=0", {"Last-Event-ID": bad}).status, 400)
+
+    def test_lines_written_at_once_reach_a_following_stream_one_frame_each(self):
+        written = self.written()
+        stream = self.request(f"/api/live?after={written}")
+        self.events(stream, 1)
+        self.declare("trpg-kiri", 4.0)
+        resolved = self.flow.resolve(5.0)
+        assert not isinstance(resolved, Refused), resolved
+        self.flow.log.append(list(resolved))
+        assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(SECOND), 6.0)
+        self.frames.refresh()
+        now = self.written()
+        self.assertGreaterEqual(now - written, 3)
+        self.assertEqual([(event["event"], event["id"]) for event in self.events(stream, now - written)],
+                         [("frame", str(seq)) for seq in range(written + 1, now + 1)])
+
+    def test_a_stream_that_names_more_frames_than_the_log_holds_hears_the_next_one(self):
+        # A page that followed another log names a frame this log does not have yet.
+        written = self.written()
+        stream = self.request("/api/live?after=0", {"Last-Event-ID": str(written + 40)})
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.0", "total": written})
+        self.declare("trpg-kiri", 4.0)
+        self.frames.refresh()
+        heard, = self.events(stream, 1)
+        self.assertEqual((heard["event"], heard["id"]), ("frame", str(written + 1)))
+
+    def test_a_log_replaced_under_a_stream_is_named_as_another_edition(self):
+        written = self.written()
+        stream = self.request(f"/api/live?after={written}")
+        self.events(stream, 1)
+        (self.state / "trpg-table" / "log.jsonl").unlink()
+        self.frames.refresh()
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.1", "total": 0})
+        opened = self.flow.open("request-2", "새 원정", "ko", (), 10.0, theme="space")
+        assert not isinstance(opened, Refused), opened
+        self.flow.log.append(list(opened))
+        self.frames.refresh()
+        first, = self.events(stream, 1)
+        self.assertEqual((first["event"], first["id"], json.loads(first["data"])["theme"]), ("frame", "1", "space"))
+
+    def test_a_longer_log_put_in_under_a_stream_sends_only_the_frames_after_it(self):
+        written = self.written()
+        path = self.state / "trpg-table" / "log.jsonl"
+        stream = self.request(f"/api/live?after={written}")
+        self.events(stream, 1)
+        kept = path.read_bytes()
+        # The page drops what it held and reads the frames it shows; the stream does not send them.
+        self.assertEqual(kept.count(b'"premise":"'), 1)
+        path.write_bytes(kept.replace(b'"premise":"', b'"premise":"x', 1))
+        self.declare("trpg-kiri", 4.0)
+        self.frames.refresh()
+        longer = self.written()
+        self.assertGreater(longer, written)
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.1", "total": longer})
+        resolved = self.flow.resolve(5.0)
+        assert not isinstance(resolved, Refused), resolved
+        self.flow.log.append(list(resolved))
+        self.frames.refresh()
+        after, = self.events(stream, 1)
+        self.assertEqual((after["event"], after["id"]), ("frame", str(longer + 1)))
+
+    def test_a_log_that_can_be_read_again_is_named_on_the_stream(self):
+        written = self.written()
+        path = self.state / "trpg-table" / "log.jsonl"
+        stream = self.request(f"/api/live?after={written}")
+        self.events(stream, 1)
+        kept = path.read_bytes()
+        path.write_bytes(kept.replace(b'"kind"', b'"kinds"', 1))
+        self.frames.refresh()
+        self.assertEqual(self.events(stream, 1)[0]["event"], "problem")
+        path.write_bytes(kept)
+        self.frames.refresh()
+        # The same lines are the same edition: the page keeps its frames, and the problem goes.
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.0", "total": written})
+        # It is said once: the next line comes as a frame.
+        self.declare("trpg-kiri", 4.0)
+        self.frames.refresh()
+        after, = self.events(stream, 1)
+        self.assertEqual((after["event"], after["id"]), ("frame", str(written + 1)))
+
+    def test_frames_read_as_the_log_is_replaced_wait_for_the_stream_to_name_their_edition(self):
+        written = self.written()
+        path = self.state / "trpg-table" / "log.jsonl"
+
+        def replace() -> None:
+            path.write_bytes(path.read_bytes().replace(b'"premise":"', b'"premise":"x', 1))
+
+        racing = Racing(self.state, "r", replace)
+        racing.refresh()
+        watch = Watch(racing, 0, lambda: 100.0)
+        watch.start()
+        self.addCleanup(watch.stop)
+        screen = watch.screen()
+        assert isinstance(screen, Serving), screen
+        # This test asks the racing server; the one setUp started stays idle.
+        self.port = int(screen.url.rsplit(":", 1)[1].rstrip("/"))
+        stream = self.request(f"/api/live?after={written - 1}")
+        first, second = self.events(stream, 2)
+        self.assertEqual(self.named(first), {"edition": "r.0", "total": written})
+        # The frame read in between is of the next edition: it is not sent under the first.
+        self.assertEqual(self.named(second), {"edition": "r.1", "total": written})
+        self.declare("trpg-kiri", 4.0)
+        racing.refresh()
+        after, = self.events(stream, 1)
+        self.assertEqual((after["event"], after["id"]), ("frame", str(written + 1)))
+
+    def test_an_unreadable_log_is_said_on_the_page_and_on_the_stream(self):
+        path = self.state / "trpg-table" / "log.jsonl"
+        path.write_text(path.read_text(encoding="utf-8").replace('"kind"', '"kinds"', 1), encoding="utf-8")
+        self.frames.refresh()
+        status, body = self.json("/api/frames?after=0&limit=1")
+        self.assertEqual(status, 500)
+        self.assertIn("line 1", str(body["problem"]))
+        problem, = self.events(self.request("/api/live?after=0"), 1)
+        self.assertEqual((problem["event"], json.loads(problem["data"])), ("problem", body))
+
+
+class Port(unittest.TestCase):
+    def test_a_port_in_use_is_said_in_the_row_and_taken_once_it_is_free(self):
+        with tempfile.TemporaryDirectory() as state:
+            frames = Frames(Path(state), "p")
+            frames.refresh()
+            holder = socket.socket()
+            holder.bind(("127.0.0.1", 0))
+            holder.listen()
+            port = holder.getsockname()[1]
+            watch = Watch(frames, port, time.monotonic, retry_seconds=0.05)
+            self.addCleanup(watch.stop)
+            watch.start()
+            screen = watch.screen()
+            assert isinstance(screen, Unavailable), screen
+            row = watch.observed()
+            self.assertEqual((row["lane_id"], row["subject_id"], row["fields"]),
+                             (LANE, "screen", {"state": "unavailable", "text": screen.reason}))
+            self.assertIn(str(port), screen.reason)
+            holder.close()
+            deadline = time.monotonic() + DEADLINE_SECONDS
+            while isinstance(watch.screen(), Unavailable) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(watch.screen(), Serving(f"http://127.0.0.1:{port}/"))
+            self.assertEqual(watch.observed()["fields"], {"state": "serving", "text": f"http://127.0.0.1:{port}/"})
+
+
+if __name__ == "__main__":
+    unittest.main()

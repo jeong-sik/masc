@@ -64,7 +64,7 @@ between asking again, with the reason told to the model, and ending.
 | `trpg_table` | anyone at the table | The scene, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller |
 | `trpg_turn` | a player | Declares what the character sets out to do and with which ability. The reply carries the roll |
 | `trpg_resolve` | the game master | Closes the round |
-| `trpg_open` | the game master | Opens a campaign with a premise and a language |
+| `trpg_open` | the game master | Opens a campaign with a premise, a language and a theme |
 
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
 If the scene changed, read the new scene before deciding what to do.
@@ -75,13 +75,74 @@ the row shows.
 
 ## The screen
 
-The table draws itself. Every observation publishes the lane `trpg/screen`,
-one row to a line: the party with its hit points and what it carries, the
-scene being played, the dice of the round before and of the round being
-played, and what the table waits for. The manifest names that lane as the
-package's screen (`interface.presentation.screen`), so the Dashboard shows it
-under the worker's controls, the way it shows a machine's screen. The lines
-are the package's own, and the screen is text: it has no pictures.
+The worker serves the table's screen itself, on port 19474 of the machine it
+runs on (`--screen-port` in `lane.toml`). Open `http://127.0.0.1:19474/` in a
+browser there. The Add-ons tab shows the same address on the `trpg/screen`
+row, or why the worker could not take the port. The table plays on without
+its screen, and the worker tries the port again every five seconds.
+
+The screen is the table as text, drawn on a canvas: the party with its hit
+points and what it carries, the scene being played, the dice of the round
+before and of the round being played, and what the table waits for. The
+package lays out every line (`screen.py`). The page puts each letter on the
+column the package counted for it, by the runs of wide letters the worker
+serves, so a line keeps its shape whatever the font. It draws nothing until
+it has read them, and a read that fails is made again when the page next
+shows a frame.
+
+A campaign is opened under a theme: `classic`, `dungeon`, `sea` or `space`,
+named by `trpg_open`'s `theme` and kept as a fact of the campaign. The page
+owns what each one looks like: paper, inks, the line of a rule, a motif
+(torches, waves, stars) and the dice.
+
+### Frames and replay
+
+A frame is the screen after one line of the log. The log is the only record:
+a frame is the fold of the lines up to it, and a die shows the value its
+declaration logged. A replay rolls nothing.
+
+- Live: the page follows the newest frame through an event stream. The worker
+  refreshes its frames after it answers each request, and the stream sends
+  what is new. A die the newest line rolled tumbles for about a second and
+  lands on the value the table rolled.
+- Replay: the deck plays the campaign from its first line, one frame at a time
+  at 1×, 2× or 4×. It steps back and forth and scrubs, and past the newest
+  frame it is live again. A jump shows the dice landed. The page reads the
+  frames it does not hold a hundred at a time, one request for each hundred,
+  and keeps them.
+
+Keys: space plays and pauses, ← and → step, Home goes to the first frame and
+End goes live.
+
+The frames the worker serves are one edition of the log. Every start of the
+worker begins another, and so does a log replaced under it: deleted, cut
+short or written anew. The worker is the log's only writer, so its reader
+checks two things only: the file is shorter than it was, or the last line it
+read is no longer where it was. A rewrite that keeps the length and that
+line in place goes unnoticed by the screen and by the table alike, which
+read the log the same way (`records.py`). The stream names the edition when
+it connects and whenever it changes, and the page drops the frames it holds
+of another one. A page that was showing a replay keeps its place if the new
+edition reaches it; otherwise it goes live.
+
+### Who can read it
+
+The screen answers GET only, and only to this machine. A request whose Host
+is not `127.0.0.1:<port>` or `localhost:<port>` is refused, and so is one
+from another site's page (`Origin`, `Sec-Fetch-Site`). Another site can only
+link to `/` for a person to open. The page runs only the package's
+own scripts and styles (`Content-Security-Policy`). To watch from another
+machine, the port needs a tunnel of its own; this package opens none.
+
+| Path | Answers |
+|---|---|
+| `/` | The page: `screen/index.html` and its modules |
+| `/api/frames?after=<n>&limit=<1..100>` | The frames after line `n`, their edition, and how many lines the log holds |
+| `/api/live?after=<n>` | An event stream: `table` names the edition and how many lines it holds, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
+| `/api/wide` | The runs of code points the package counts as two columns |
+
+The page is plain JavaScript modules with no build step, and it draws in 2D
+without WebAssembly.
 
 ## Outputs and effects for more cables
 
@@ -188,8 +249,10 @@ table shows `narration_pending` and nobody is asked.
 
 ## What this package does not do
 
-- It makes no sound and no pictures. The screen is lines of text. A picture
-  needs a Keeper woken by a cable from the `table` output.
-- It has no screen of its own. The table is read in Lanes, in Approvals and
-  through the tools.
+- It makes no sound. The screen is lines of text and dice; a picture of a
+  scene needs a Keeper woken by a cable from the `table` output.
+- The screen is not in the Dashboard. It opens in a tab of its own, on the
+  machine the worker runs on.
+- Two tables on one machine name the same port. The second screen waits until
+  the first lets the port go; its table plays on.
 - The operator's seat is one. Only an operator token answers its question.

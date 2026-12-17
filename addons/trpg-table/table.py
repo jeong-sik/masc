@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Protocol, Sequence, assert_never, cast
 
 from records import Log as AppendOnlyLog
+from themes import CLASSIC
 from records import LogError
 
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
-                    NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated, SeatJoined, Step,
+                    NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated, SeatJoined, ThemeChosen, Step,
                     step_of_json, step_to_json)
 from rules import Ability, Character, Check, character
 
@@ -93,6 +94,7 @@ class Table:
     at: float
     closed: bool
     resolving: bool
+    theme: str = CLASSIC
 
     @property
     def scene(self) -> Scene | None:
@@ -166,6 +168,8 @@ def step(table: Table, event: Event) -> Table:
         case SeatJoined():
             return replace(table, characters=(*table.characters, character(
                 event.seat, event.name, event.operator, event.abilities)), at=event.at)
+        case ThemeChosen():
+            return replace(table, theme=event.theme, at=event.at)
         case Ended():
             return replace(table, ended=event.reason, pending=None, stall=None, decision=None, operator_ask=None,
                            resolving=False, at=event.at)
@@ -173,23 +177,36 @@ def step(table: Table, event: Event) -> Table:
             assert_never(event)
 
 
-def fold(events: Sequence[Event]) -> Table | None:
-    """The table a log names. No lines is no campaign yet; a log that does
-    not open one is not this package's log."""
-    if not events:
-        return None
-    first = events[0]
+def opened(first: Event) -> Table:
+    """The table the first event of a log opens. A log that does not open a
+    campaign is not this package's log."""
     if not isinstance(first, CampaignOpened):
         raise LogError("the first line of the log does not open a campaign")
     # A campaign opened with a character, the operator's included, was opened
     # with its whole party; one opened with nobody waits for seats to declare.
     closed = bool(first.characters)
-    table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
-                  characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
-                  decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+    return Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
+                 characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
+                 decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+
+
+def fold(events: Sequence[Event]) -> Table | None:
+    """The table a log names. No lines is no campaign yet."""
+    if not events:
+        return None
+    table = opened(events[0])
     for event in events[1:]:
         table = step(table, event)
     return table
+
+
+def advance(table: Table | None, line: Step) -> Table:
+    """The table after one more line of its log. Before the first line there is
+    no table, and that line opens it. A line holds one event at least."""
+    current, rest = (opened(line[0]), line[1:]) if table is None else (table, line)
+    for event in rest:
+        current = step(current, event)
+    return current
 
 
 class EventSource(Protocol):

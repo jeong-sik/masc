@@ -150,7 +150,8 @@ export async function showWaitNotification(wait: WaitNotification): Promise<bool
     renotify: true,
   }
   const registration = await dashboardWorkerRegistration()
-  if (registration !== null) {
+  // Only an active worker can show; one still installing leaves it to the page.
+  if (registration !== null && registration.active !== null) {
     try {
       await closeWaitNotices(registration, wait.path)
       // A click reaches the worker, which brings a dashboard window forward.

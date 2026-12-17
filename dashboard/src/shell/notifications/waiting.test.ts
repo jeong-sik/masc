@@ -67,10 +67,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 interface WorkerNotice { readonly data: unknown; readonly close: () => void }
 
 /** The dashboard's worker registered in this browser, holding `notices`. */
-function stubWorker(notices: WorkerNotice[]) {
+function stubWorker(notices: WorkerNotice[], active: object | null = {}) {
   const shown: { title: string; options: NotificationOptions & { renotify?: boolean } }[] = []
   let listing: () => Promise<WorkerNotice[]> = async () => [...notices]
   const registration = {
+    active,
     showNotification: vi.fn(async (title: string, options: NotificationOptions & { renotify?: boolean }) => {
       shown.push({ title, options })
       notices.push({ data: options.data, close: vi.fn() })
@@ -214,6 +215,24 @@ describe('what began to wait for a person', () => {
     ])
     // Closed so the new one sounds where tags are ignored; the new one stays.
     expect(notices.map((notice) => vi.mocked(notice.close).mock.calls.length)).toEqual([1, 0])
+  })
+
+  it('shows from the page while the worker is still installing', async () => {
+    const worker = stubWorker([], null)
+    const pageNotices: unknown[] = []
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+      onclick: null | (() => void) = null
+      onclose: null | (() => void) = null
+      readonly close = vi.fn()
+      constructor(title: string) { pageNotices.push(title) }
+    })
+    pushPermission.value = 'granted'
+    readAsks()
+    readAsks(ask('ask-8'))
+    await settle()
+    expect(worker.registration.showNotification).not.toHaveBeenCalled()
+    expect(pageNotices).toHaveLength(1)
   })
 
   it('without the worker, closes the notice this tab showed when its wait ends', async () => {

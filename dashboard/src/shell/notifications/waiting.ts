@@ -120,9 +120,9 @@ export interface WaitingNotifications {
 export function watchWaitingNotifications(): WaitingNotifications {
   /** Per list, each wait last seen and the id of its notification. */
   const seen = new Map<WaitingSource, ReadonlyMap<string, string>>()
-  /** How often each item began to wait. One that waits again is told again
-   *  though the panel still holds the notification before. Counted per item, so
-   *  two open tabs give one wait the same id and the browser shows it once. */
+  /** How often each item began to wait, for the panel row's id: one that
+   *  waits again gets a row of its own though the panel still holds the one
+   *  before. */
   const waits = new Map<string, number>()
   /** Per list, the Inbox items that wait now. */
   const waitingPaths = new Map<WaitingSource, ReadonlySet<string>>()

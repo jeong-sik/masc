@@ -1554,6 +1554,9 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
   | Error reason -> Error (Precondition reason)
   | Ok () ->
   let base_path = config.Workspace.base_path in
+  let account =
+    if String.equal provider.Provider.id "slack" then account else Keeper_oauth_account.default
+  in
   let attachment =
     Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
       ~keeper:keeper_name ~provider_id:provider.id ~account

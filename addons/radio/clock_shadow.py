@@ -31,6 +31,7 @@ LOG_NAME = "clock-shadow.jsonl"
 class Asked:
     served: int
     world: World
+    asked_ahead: bool
     before: dict | None
     # The queue at the decision point. A start from it is the model's `queue` or `panel`.
     queued: frozenset[str]
@@ -60,6 +61,9 @@ class ClockShadow:
         # The last line written per channel: a pair of choices or an error.
         self._last: dict[str, str] = {}
         self._after: dict[str, str | None] = {}
+        # Each channel's segment on air and its end when this shadow first saw it.
+        # Only `AirEngine._music_exit` moves a playing segment's end earlier.
+        self._first_end: dict[str, tuple[str, float | None]] = {}
         self._asked: dict[str, Asked] = {}
         self._records: set[asyncio.Task[None]] = set()
 
@@ -80,10 +84,22 @@ class ClockShadow:
         except OSError:
             pass
 
+    def _see(self, channel: str, segment: dict | None) -> None:
+        if segment is not None and self._first_end.get(channel, ("", None))[0] != segment["id"]:
+            self._first_end[channel] = (segment["id"], segment["ends_at"])
+
+    def _cut_short(self, channel: str, ended: dict | None) -> dict | None:
+        """The segment that ended in this tick, if the clock had moved its end earlier while it played."""
+        if ended is None or (first := self._first_end.get(channel)) is None or first[0] != ended["id"]:
+            return None
+        planned, end = first[1], ended["ends_at"]
+        return ended if planned is not None and end is not None and end < planned else None
+
     def between(self, air: AirEngine, channel: str, now: float) -> None:
         """At the start of the tick: record a segment that changed since the last tick ended."""
         try:
             current = air.store.current_segment(channel)
+            self._see(channel, current)
             now_id = current["id"] if current else None
             seen = self._after.get(channel, now_id)
             if now_id != seen:
@@ -96,11 +112,13 @@ class ClockShadow:
         """At the decision point, after what had to end has ended: build the state and send it."""
         self._asked.pop(ch.id, None)
         try:
-            served, state = world(air, ch, st, now, ended)
+            kept = self._cut_short(ch.id, ended)
+            reading = world(air, ch, st, now, ended, kept)
             queued = frozenset(seg["id"] for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD))
+            request = Request(reading.served, reading.world)
             self._asked[ch.id] = Asked(
-                served, state, air.store.current_segment(ch.id), queued,
-                asyncio.create_task(self.decider.ask(Request(served, state), st.decide_timeout_seconds)))
+                reading.served, reading.world, reading.asked_ahead, air.store.current_segment(ch.id) or kept, queued,
+                asyncio.create_task(self.decider.ask(request, st.decide_timeout_seconds)))
         except Exception as exc:  # noqa: BLE001
             self._error(now, ch.id, "read", exc)
 
@@ -109,6 +127,7 @@ class ClockShadow:
         asked = self._asked.pop(channel, None)
         try:
             current = air.store.current_segment(channel)
+            self._see(channel, current)
             self._after[channel] = current["id"] if current else None
             if asked is None:
                 return
@@ -116,9 +135,13 @@ class ClockShadow:
             line: dict[str, object] = {"at": now, "channel": channel, "served": asked.served,
                                        "world": asked.world.as_json(), "python": python.value}
             if current is not None and python not in (Action.CONTINUE, Action.STOP, Action.SILENCE):
-                line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"]}
+                play = air.store.station_play(current["id"])
+                line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"],
+                                   "air": playing(air, current).value, "station": play[0] if play else None}
             if asked.before is not None and python is not Action.CONTINUE:
                 line["cut"] = asked.before["id"]
+            if asked.asked_ahead:
+                line["asked_ahead"] = True
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "record", exc)
             return

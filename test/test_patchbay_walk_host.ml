@@ -2,6 +2,8 @@
     for the model run. *)
 
 module Host = Masc.Patchbay_walk_host
+module Memory = Masc.Keeper_patch_walk_memory
+module Memory_types = Masc.Keeper_memory_os_types
 module Run = Masc.Keeper_patch_walk_run
 module Tools = Masc.Keeper_patch_walk_tools
 module Workspace = Masc.Workspace
@@ -34,8 +36,9 @@ let create_task config title =
   | Ok created -> created.Workspace.task_id
   | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
 
-(* Two walks of one host, a Gate that is always open, and [cables]. *)
-let patch_text ?(second = "Read the answer.") cables =
+(* Two walks of one host, a Gate that is always open, and [cables]. The
+   second walk reads its host's memory when [second_memory] says so. *)
+let patch_text ?(second = "Read the answer.") ?(second_memory = "none") cables =
   let cable (id, from, to_, wake) =
     Printf.sprintf
       "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = %S\nwhen = \"any\"\n\
@@ -48,7 +51,7 @@ let patch_text ?(second = "Read the answer.") cables =
    [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"masc_web_search\"]\n\
    instructions = \"Answer.\"\n\n\
    [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n"
-  ^ Printf.sprintf "instructions = %S\n\n" second
+  ^ Printf.sprintf "memory = %S\ninstructions = %S\n\n" second_memory second
   ^ String.concat "" (List.map cable cables)
 
 let patch_id = "walks"
@@ -85,13 +88,21 @@ let task_event ~event_id ~task_id : S.trigger_envelope =
   ; actor = None
   }
 
-(* A run that answers with [outcome] and keeps the texts it was given. *)
-let ground ?(calls = []) ~given outcome () =
+(* No walk here reads its host's memory unless its test gives one. *)
+let no_memory ~keeper:(_ : string) =
+  Alcotest.fail "a walk that keeps no memory reads none"
+
+(* A run that answers with [outcome] and keeps the texts it was given, and
+   the memory it was given with each in [recalled]. *)
+let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref []) ~given
+    outcome () =
   Ok
     { Host.fork = (fun work -> work ())
+    ; memory
     ; run =
-        (fun ~patch_id:_ _ ~event ~record_tool_call ->
+        (fun ~patch_id:_ _ ~memory ~event ~record_tool_call ->
           given := event :: !given;
+          recalled := memory :: !recalled;
           List.iter record_tool_call calls;
           Ok { Run.outcome; cleanup = Ok () })
     }
@@ -245,8 +256,9 @@ let test_one_event_runs_one_walk () =
   let ground_second () =
     Ok
       { Host.fork = (fun work -> work ())
+      ; memory = no_memory
       ; run =
-          (fun ~patch_id:_ _ ~event ~record_tool_call:_ ->
+          (fun ~patch_id:_ _ ~memory:_ ~event ~record_tool_call:_ ->
             read := event :: !read;
             Ok { Run.outcome = Laws.Failed Laws.Walk_error; cleanup = Ok () })
       }
@@ -394,6 +406,16 @@ let left_by_a_stopped_server ~config (r : R.t) =
           output_string out (Yojson.Safe.to_string (`Assoc fields)))
   | _ -> Alcotest.fail "a receipt is an object"
 
+(* A server that takes a walk and stops before it runs. *)
+let stopped ~memory () =
+  Ok
+    { Host.fork = (fun (_ : unit -> unit) -> ())
+    ; memory
+    ; run =
+        (fun ~patch_id:_ _ ~memory:_ ~event:_ ~record_tool_call:_ ->
+          Alcotest.fail "a stopped server runs nothing")
+    }
+
 (* A start takes up the three walks a stopped server left: one whose answer
    was stored settles with it, one with no answer runs again with the text
    its receipt keeps, and one whose walk the patch now declares otherwise
@@ -420,14 +442,7 @@ let test_a_start_takes_up_left_walks () =
   in
   let lookup = walk_named taken "lookup" and second = walk_named taken "second" in
   let task_id = create_task config "Ship the importer" in
-  let stopped () =
-    Ok
-      { Host.fork = (fun (_ : unit -> unit) -> ())
-      ; run =
-          (fun ~patch_id:_ _ ~event:_ ~record_tool_call:_ ->
-            Alcotest.fail "a stopped server runs nothing")
-      }
-  in
+  let stopped = stopped ~memory:no_memory in
   let left =
     List.map
       (fun (walk, event_id) ->
@@ -487,6 +502,119 @@ let test_a_start_takes_up_left_walks () =
   Alcotest.(check int) "a second start runs nothing" 1 (List.length !given);
   Alcotest.(check int) "a second start sends nothing" 3 (List.length !sent)
 
+let memory_fact claim : Memory_types.fact =
+  Memory_types.observed ~claim ~category:Memory_types.Constraint ~now:100.0
+    ~origin:{ kind = Memory_types.Authored; trace_id = "trace" }
+
+let no_receipt ~config ~(walk : Patchbay_walks.walk) ~event_id =
+  match
+    K.of_strings ~patch_id ~walk_id:(FC.slug_to_string walk.id) ~event_id
+  with
+  | Error detail -> Alcotest.fail detail
+  | Ok key -> (
+      match Rc.read ~masc_dir:(Workspace.masc_dir config) key with
+      | Ok None -> ()
+      | Ok (Some (_ : R.t)) -> Alcotest.failf "a receipt for %s" event_id
+      | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error))
+
+(* A walk that reads its host's memory is given the memory as it stood when
+   the walk was taken, and its receipt keeps which. While the memory does not
+   read, an event starts no walk and a start takes none up. After a stop the
+   walk runs again only with the memory it was taken with: a host that has
+   learnt or forgotten something since ends the walk failed without a run. *)
+let test_a_walk_reads_its_host_memory () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let patch =
+    read_patch
+      (patch_text ~second_memory:"digest"
+         [ ("tell", "walk:second.out.answered", "keeper:lead.in.inbox", "now")
+         ; ("sorry", "walk:second.out.failed", "keeper:alpha.in.inbox", "now")
+         ])
+  in
+  let walk = walk_named patch "second" in
+  let sent = ref [] in
+  let exits =
+    { Host.wiring = (fun ~patch_id:_ -> Ok (Some patch))
+    ; send =
+        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
+          sent := (cable_ids, outcome) :: !sent;
+          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
+    }
+  in
+  let task_id = create_task config "Ship the importer" in
+  let friday = Memory.render ~facts:[ memory_fact "the launch is on Friday" ] in
+  let monday = Memory.render ~facts:[ memory_fact "the launch is on Monday" ] in
+  let now = ref (Error "the memory snapshot is unreadable") in
+  let memory ~keeper =
+    Alcotest.(check string) "the memory asked for is the host's" "lead" keeper;
+    !now
+  in
+  let given = ref [] and recalled = ref [] in
+  let ground = ground ~memory ~recalled ~given (Laws.Answered "on Friday") in
+  let revs () =
+    List.rev_map (Option.map (fun (memory : Memory.t) -> memory.rev)) !recalled
+  in
+  (match
+     dispatch ~ground ~config ~exits ~walk (task_event ~event_id:"ev-unread" ~task_id)
+   with
+  | Patchbay_passage.Refused { detail } ->
+      Alcotest.(check bool)
+        "the refusal says the memory did not read" true
+        (contains ~part:"unreadable" detail)
+  | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+  | Patchbay_passage.Not_delivered _ ->
+      Alcotest.fail "a walk whose memory does not read was taken");
+  no_receipt ~config ~walk ~event_id:"ev-unread";
+  now := Ok friday;
+  let (_ : string) =
+    delivered_row
+      (dispatch ~ground ~config ~exits ~walk (task_event ~event_id:"ev-1" ~task_id))
+  in
+  Alcotest.(check (list (option string)))
+    "the run is given the memory the walk was taken with"
+    [ Some friday.rev ] (revs ());
+  let taken = receipt ~config ~walk ~event_id:"ev-1" in
+  Alcotest.(check (option string))
+    "the receipt keeps which memory" (Some friday.rev)
+    taken.claim.policy.memory_rev;
+  check_statuses "the answer goes to the host" ("emitted", [ ("tell", "accepted") ])
+    taken;
+  (* A stop between the take and the run. *)
+  let leave event_id =
+    let (_ : string) =
+      delivered_row
+        (dispatch ~ground:(stopped ~memory) ~config ~exits ~walk
+           (task_event ~event_id ~task_id))
+    in
+    left_by_a_stopped_server ~config (receipt ~config ~walk ~event_id)
+  in
+  leave "ev-same";
+  now := Error "the memory snapshot is unreadable";
+  Host.recover ~ground ~config ~exits;
+  check_statuses "not taken up while the memory does not read" ("claimed", [])
+    (receipt ~config ~walk ~event_id:"ev-same");
+  now := Ok friday;
+  Host.publish_owed ~ground ~config ~exits;
+  Alcotest.(check (list (option string)))
+    "the walk runs again with the same memory"
+    [ Some friday.rev; Some friday.rev ] (revs ());
+  check_statuses "and answers" ("emitted", [ ("tell", "accepted") ])
+    (receipt ~config ~walk ~event_id:"ev-same");
+  leave "ev-changed";
+  now := Ok monday;
+  Host.recover ~ground ~config ~exits;
+  Alcotest.(check int) "a host whose memory changed runs nothing" 2
+    (List.length !recalled);
+  check_statuses "the walk ends failed" ("emitted", [ ("sorry", "accepted") ])
+    (receipt ~config ~walk ~event_id:"ev-changed");
+  Alcotest.(check (list (pair (list string) (option string))))
+    "two answers and one failure went out"
+    [ ([ "sorry" ], None)
+    ; ([ "tell" ], Some "on Friday")
+    ; ([ "tell" ], Some "on Friday")
+    ]
+    (List.sort compare !sent)
+
 let () =
   Alcotest.run "Patchbay_walk_host"
     [ ( "cable"
@@ -498,5 +626,7 @@ let () =
     ; ( "restart"
       , [ Alcotest.test_case "a start takes up left walks" `Quick
             test_a_start_takes_up_left_walks
+        ; Alcotest.test_case "a walk reads its host memory" `Quick
+            test_a_walk_reads_its_host_memory
         ] )
     ]

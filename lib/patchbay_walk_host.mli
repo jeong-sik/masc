@@ -5,7 +5,9 @@
     One event runs one walk once, whichever cables of the patch bring it: the
     receipt ({!Patch_walk_receipt}) is keyed by the patch, the walk and the
     event's id. The receipt is written before any model is called, with the
-    text the walk is given. The answer is stored, then the receipt settles
+    text the walk is given. A walk with [memory = "digest"] is given its
+    host's memory as it stood then ({!Keeper_patch_walk_memory}), and the
+    receipt keeps which memory that was. The answer is stored, then the receipt settles
     with the cables the result goes out on, then the result is sent, then the
     receipt is closed. An answer that cannot be stored ends the walk failed.
     A cable that could not take the result is sent it again until the patch
@@ -41,17 +43,22 @@ type exits = {
 type ground = {
   fork : (unit -> unit) -> unit;
       (** Runs the work on a fiber that outlives the routing pass. *)
+  memory : keeper:string -> (Keeper_patch_walk_memory.t, string) result;
+      (** What a walk hosted by [keeper] is given of its memory now. Asked
+          only for a walk with [memory = "digest"]. *)
   run :
     patch_id:string ->
     Patchbay_walks.walk ->
+    memory:Keeper_patch_walk_memory.t option ->
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     (Keeper_patch_walk_run.finished, Keeper_patch_walk_run.error) result;
 }
 
 val live_ground : config:Workspace.config -> (ground, string) result
-(** The server's: its root switch, and {!Keeper_patch_walk_run.run} with one
-    pool for every walk of this process. [Error] when no server switch takes
+(** The server's: its root switch, {!Keeper_patch_walk_memory.read}, and
+    {!Keeper_patch_walk_run.run} with one pool for every walk of this
+    process. [Error] when no server switch takes
     work. *)
 
 val dispatch_run :
@@ -73,7 +80,8 @@ val dispatch_run :
     - [Already_held] with the receipt id: a receipt already named the event,
       so nothing was started. A result that receipt still owed is sent.
     - [Refused]: [ground] gave none, a record the event points at gave no
-      text, or the receipt could not be read or written. No walk ran and no
+      text, the host's memory could not be read, or the receipt could not be
+      read or written. No walk ran and no
       [out.failed] rings.
     - [Not_delivered No_pointer]: the event carries no pointer. [ground] is
       not asked. *)
@@ -100,10 +108,14 @@ val recover :
     - no whole answer is stored: the walk runs again with the text the
       receipt keeps. When the patch is gone or disabled, has lost its
       operator authority, or declares the walk otherwise than when it was
-      taken, no model is called and the walk ends failed ([walk_error]).
+      taken, no model is called and the walk ends failed ([walk_error]). A
+      walk with [memory = "digest"] runs again only while its host's memory
+      is what the receipt recorded; once the memory has changed it ends
+      failed the same way.
 
-    A receipt that cannot be taken up yet, because the patches or the server
-    switch are not there, stays listed for {!publish_owed}. *)
+    A receipt that cannot be taken up yet, because the patches, the server
+    switch or the host's memory are not there, stays listed for
+    {!publish_owed}. *)
 
 val prune : config:Workspace.config -> retention_days:int -> unit
 (** Removes the answers and call records of closed receipts past

@@ -16,11 +16,15 @@ val pool : unit -> pool
 (** Bounded by [runtime.toml] [[patch_walks]] [max_concurrent]
     ({!Env_config_keeper.KeeperPatchWalks.max_concurrent}). *)
 
-val system_prompt : instructions:string -> persona:string -> string
+val system_prompt :
+  instructions:string ->
+  persona:string ->
+  memory:Keeper_patch_walk_memory.t option ->
+  string
 (** The walk's [instructions], then [<persona>] around its host Keeper's
-    instructions, joined by a blank line (§3.6). A blank part is left out.
-    The memory block is layer 2's and is not there. The event is never part
-    of it: it goes in the user message. *)
+    instructions, then [<keeper_memory>] around [memory], joined by a blank
+    line (§3.6). A blank part, and the memory of a walk without one, are left
+    out. The event is never part of it: it goes in the user message. *)
 
 type finished =
   { outcome : answer Patch_walk_laws.outcome
@@ -39,10 +43,13 @@ val run :
   config:Workspace.config ->
   patch_id:string ->
   Patchbay_walks.walk ->
+  memory:Keeper_patch_walk_memory.t option ->
   event:string ->
   record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
   (finished, error) result
-(** Runs [walk] once on the text of [event]. The walk's [keeper] must be a
+(** Runs [walk] once on the text of [event], with [memory] when the walk
+    keeps one: the memory read when the walk was taken, never read again
+    here. The walk's [keeper] must be a
     registered operator Keeper with a runtime; its persona and [always_allow]
     are read the way its own turns read them, once the run has its slot of
     [pool], so a run that waited starts on what they are then. The run's
@@ -75,6 +82,7 @@ module For_testing : sig
        goal:string ->
        tools:Agent_core.Tool.t list ->
        (answer option, Keeper_turn_driver.patch_walk_failure) result) ->
+    ?memory:Keeper_patch_walk_memory.t ->
     pool:pool ->
     base_path:string ->
     config_dir:string option ->

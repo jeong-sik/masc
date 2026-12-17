@@ -13,6 +13,16 @@ val walk_tool_name : Patch_walk_laws.walk_tool -> string
     gives this name. *)
 val walk_tool_of_name : string -> Patch_walk_laws.walk_tool option
 
+(** The value a walk's [memory] key takes for this mode: ["none"] or
+    ["digest"]. *)
+val memory_name : Patch_walk_laws.memory_mode -> string
+
+(** Every memory mode. *)
+val all_memory_modes : Patch_walk_laws.memory_mode list
+
+(** The mode of {!all_memory_modes} that {!memory_name} gives this name. *)
+val memory_of_name : string -> Patch_walk_laws.memory_mode option
+
 val block_reason_name : Patch_walk_laws.block_reason -> string
 val block_reason_of_name : string -> Patch_walk_laws.block_reason option
 val failure_name : Patch_walk_laws.failure -> string

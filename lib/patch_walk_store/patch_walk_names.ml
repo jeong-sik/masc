@@ -8,6 +8,17 @@ let walk_tool_name = function
 let walk_tool_of_name name =
   List.find_opt (fun tool -> String.equal (walk_tool_name tool) name) L.all_walk_tools
 
+(* The laws list no memory modes, so the list is here: the reader and a
+   refusal's wording both read it. *)
+let all_memory_modes = [ L.Memory_none; L.Memory_digest ]
+
+let memory_name = function
+  | L.Memory_none -> "none"
+  | L.Memory_digest -> "digest"
+
+let memory_of_name name =
+  List.find_opt (fun mode -> String.equal (memory_name mode) name) all_memory_modes
+
 (* The laws list no values of the types below, so each reader names every
    value its type has. The round trip of every value is a test. *)
 

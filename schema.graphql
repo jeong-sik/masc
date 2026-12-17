@@ -5589,6 +5589,7 @@ type PatchbayWalk {
   id: String!
   keeper: String!
   tools: [String!]!
+  memory: String!
   instructions: String!
 }
 

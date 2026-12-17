@@ -325,6 +325,7 @@ const patchbayRelayPatchFragment = graphql`
       id
       keeper
       tools
+      memory
       instructions
     }
     cables {
@@ -1003,7 +1004,13 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
           })),
     toml: p.toml,
     utilities,
-    walks: p.walks.map((w) => ({ id: w.id, keeper: w.keeper, tools: [...w.tools], instructions: w.instructions })),
+    walks: p.walks.map((w) => ({
+      id: w.id,
+      keeper: w.keeper,
+      tools: [...w.tools],
+      memory: w.memory,
+      instructions: w.instructions,
+    })),
     cables,
   }
 }

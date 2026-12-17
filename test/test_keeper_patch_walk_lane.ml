@@ -30,6 +30,7 @@ let walk =
   { Patchbay_walks.id = slug "lookup"
   ; keeper = "walk-host"
   ; tools = [ Laws.Web_search ]
+  ; memory = Laws.Memory_none
   ; instructions = "WALK INSTRUCTIONS"
   }
 ;;

@@ -1,5 +1,6 @@
 module K = Patch_walk_key
 module Laws = Patch_walk_laws
+module Memory = Keeper_patch_walk_memory
 module OS = Patchbay_owed_signals
 module R = Patch_walk_receipt_record
 module Rc = Patch_walk_receipt
@@ -22,9 +23,11 @@ type exits = {
 
 type ground = {
   fork : (unit -> unit) -> unit;
+  memory : keeper:string -> (Memory.t, string) result;
   run :
     patch_id:string ->
     Patchbay_walks.walk ->
+    memory:Memory.t option ->
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     (Run.finished, Run.error) result;
@@ -38,10 +41,11 @@ let pool = Eio.Lazy.from_fun ~cancel:`Protect Run.pool
    pass, so it is a fiber of the server switch, posted to the domain that owns
    it from any other. *)
 let live_ground ~config =
-  let run ~patch_id walk ~event ~record_tool_call =
-    Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~event
+  let run ~patch_id walk ~memory ~event ~record_tool_call =
+    Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~memory ~event
       ~record_tool_call
   in
+  let memory ~keeper = Memory.read ~config ~keeper in
   match
     (Eio_context.get_owner_root_switch_opt (), Eio_context.owner_post ())
   with
@@ -54,9 +58,10 @@ let live_ground ~config =
                 Eio.Switch.check sw;
                 Eio.Fiber.fork ~sw work
               with Eio.Cancel.Cancelled _ -> ());
+          memory;
           run;
         }
-  | None, Some post -> Ok { fork = post; run }
+  | None, Some post -> Ok { fork = post; memory; run }
   | None, None -> Error "patch walk: no server switch takes the run"
 
 (* The receipts this server knows still owe their result, by key hex. *)
@@ -249,7 +254,7 @@ let record_call ~masc_dir ~key call =
 (* How the walk of [receipt] ended. An answer that could not be stored ends
    the walk failed: its text is lost, and the event still gets an end while
    this server runs. *)
-let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
+let walked ~masc_dir ~(ground : ground) ~walk ~memory (receipt : R.t) =
   let key = receipt.key and input = receipt.claim.input in
   let failed detail =
     Log.Keeper.warn "patchbay_walk_host: walk failed receipt=%s: %s"
@@ -258,7 +263,7 @@ let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
   in
   let not_stored detail = failed ("the answer was not stored: " ^ detail) in
   match
-    ground.run ~patch_id:(patch_id_of key) walk ~event:input.text
+    ground.run ~patch_id:(patch_id_of key) walk ~memory ~event:input.text
       ~record_tool_call:(record_call ~masc_dir ~key)
   with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -294,10 +299,10 @@ let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
    on a fiber of the server switch, where an escaping exception would end more
    than this walk. A walk the server's stop cancels leaves its receipt
    claimed. *)
-let run_claimed ~masc_dir ~exits ~ground ~walk (receipt : R.t) =
+let run_claimed ~masc_dir ~exits ~ground ~walk ~memory (receipt : R.t) =
   let hex = K.hex receipt.key in
   try
-    let result = walked ~masc_dir ~ground ~walk receipt in
+    let result = walked ~masc_dir ~ground ~walk ~memory receipt in
     Unsettled.note ~masc_dir hex result;
     publish_listed ~masc_dir ~exits [ hex ]
   with
@@ -310,14 +315,23 @@ let held ~masc_dir ~exits (receipt : R.t) =
   | R.Claimed _ | R.Emitted _ -> ());
   Patchbay_passage.Already_held { row_id = K.receipt_id receipt.key }
 
-let policy_of (walk : Patchbay_walks.walk) =
+(* What [walk] is given of its host's memory, as the memory stands now. A
+   walk that keeps none reads nothing. *)
+let memory_of ~(ground : ground) (walk : Patchbay_walks.walk) =
+  match walk.memory with
+  | Laws.Memory_none -> Ok None
+  | Laws.Memory_digest ->
+      Result.map Option.some (ground.memory ~keeper:walk.keeper)
+
+let policy_of ~memory (walk : Patchbay_walks.walk) =
   K.make_policy
     ~decl_hash:(Patchbay_walks.declaration_hash walk)
-    ~tools:walk.tools ~memory_rev:None
+    ~tools:walk.tools
+    ~memory_rev:(Option.map (fun (memory : Memory.t) -> memory.rev) memory)
 
-(* Takes the walk for the event. The records are read first: the receipt
-   keeps the text the walk is given, and a walk run again after a restart
-   gets that text. *)
+(* Takes the walk for the event. The records and the memory are read first:
+   the receipt keeps the text the walk is given and which memory it was
+   taken with, and a walk run again after a restart gets that text. *)
 let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
     ~(event : Patchbay_signal.trigger_envelope) first rest =
   let* ground = ground () in
@@ -330,7 +344,8 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
              pointer.id
              (Patchbay_fusion_brief.cause_to_string cause))
   in
-  let* policy = policy_of walk in
+  let* memory = memory_of ~ground walk in
+  let* policy = policy_of ~memory walk in
   let* admission =
     stored
       (Rc.claim ~masc_dir ~key ~policy
@@ -339,7 +354,8 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
   in
   match admission with
   | Rc.Admitted receipt ->
-      ground.fork (fun () -> run_claimed ~masc_dir ~exits ~ground ~walk receipt);
+      ground.fork (fun () ->
+          run_claimed ~masc_dir ~exits ~ground ~walk ~memory receipt);
       Ok (Patchbay_passage.Delivered { row_id = Some (K.receipt_id key) })
   | Rc.Already_claimed receipt
   | Rc.Settled_awaiting_emit receipt
@@ -372,26 +388,41 @@ let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
       | exception exn ->
           Patchbay_passage.Refused { detail = Printexc.to_string exn })
 
-(* The walk the receipt was taken for, when the patch still declares it as it
-   did then and still holds the operator authority a walk needs. *)
-let walk_taken patch (receipt : R.t) =
+(* The walk [key] names as [patch] declares it now, with the memory it would
+   be given now, when the patch still holds the operator authority a walk
+   needs. [Error] when that memory cannot be read for now. *)
+let declared_now ~ground patch (key : K.t) =
   match patch with
-  | None -> None
+  | None -> Ok None
   | Some (patch : Patchbay_toml.patch_doc) when not patch.operator_authority ->
-      None
-  | Some (patch : Patchbay_toml.patch_doc) ->
-      List.find_opt
-        (fun (walk : Patchbay_walks.walk) ->
-          Patchbay_first_class.equal_slug walk.id receipt.key.walk_id
-          &&
-          match policy_of walk with
-          | Ok policy -> K.equal_policy policy receipt.claim.policy
-          | Error (_ : string) -> false)
-        patch.walks
+      Ok None
+  | Some (patch : Patchbay_toml.patch_doc) -> (
+      match
+        List.find_opt
+          (fun (walk : Patchbay_walks.walk) ->
+            Patchbay_first_class.equal_slug walk.id key.walk_id)
+          patch.walks
+      with
+      | None -> Ok None
+      | Some walk ->
+          let* memory = memory_of ~ground walk in
+          Ok (Some (walk, memory)))
 
-(* Takes up one receipt a stopped server left claimed. The patch and the
-   ground come first: a receipt taken for a rerun is this server's from then
-   on, so nothing that may fail for now stands between the take and the run.
+(* The walk the receipt was taken for: its declaration, its tools and the
+   memory it reads are what the receipt recorded. *)
+let walk_taken declared (receipt : R.t) =
+  match declared with
+  | None -> None
+  | Some (walk, memory) -> (
+      match policy_of ~memory walk with
+      | Ok policy when K.equal_policy policy receipt.claim.policy ->
+          Some (walk, memory)
+      | Ok (_ : K.policy) | Error (_ : string) -> None)
+
+(* Takes up one receipt a stopped server left claimed. The patch, the ground
+   and the host's memory come first: a receipt taken for a rerun is this
+   server's from then on, so nothing that may fail for now stands between the
+   take and the run.
    A result found here settles as a walk's end does, on the next step that
    can read the patches. *)
 let resume_claim ~masc_dir ~ground ~exits hex =
@@ -406,6 +437,7 @@ let resume_claim ~masc_dir ~ground ~exits hex =
   | Some { R.stage = R.Claimed _; key; claim = _ } -> (
       let* patch = exits.wiring ~patch_id:(patch_id_of key) in
       let* ground = ground () in
+      let* declared = declared_now ~ground patch key in
       let* restart = stored (Rs.on_restart ~masc_dir key) in
       match restart with
       | Rs.Restart_none _ | Rs.Restart_already_taken _ -> Ok ()
@@ -414,15 +446,16 @@ let resume_claim ~masc_dir ~ground ~exits hex =
           Ok ()
       | Rs.Restart_recover { receipt = _; answer } -> ended (R.Answered answer)
       | Rs.Restart_rerun receipt -> (
-          match walk_taken patch receipt with
-          | Some walk ->
+          match walk_taken declared receipt with
+          | Some (walk, memory) ->
               ground.fork (fun () ->
-                  run_claimed ~masc_dir ~exits ~ground ~walk receipt);
+                  run_claimed ~masc_dir ~exits ~ground ~walk ~memory receipt);
               Ok ()
           | None ->
               Log.Keeper.warn
-                "patchbay_walk_host: walk not run again receipt=%s: the patch \
-                 does not declare it as it was taken"
+                "patchbay_walk_host: walk not run again receipt=%s: its \
+                 declaration or its host's memory is not what it was taken \
+                 with"
                 (K.receipt_id key);
               ended (R.Failed Laws.Walk_error)))
 

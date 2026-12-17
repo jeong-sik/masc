@@ -103,7 +103,7 @@ instructions = """
 - `id`: 패치 안에서 유일한 slug. walk 주소는 선언한 패치 안에서만 풀린다.
 - `keeper`: 페르소나, 런타임, 계정, 기억을 빌릴 운영 Keeper. 첫 버전은 개인 Keeper 를 받지 않는다(§3.4).
 - `tools` 에는 §3.2 의 조회 도구 이름을 나열한다. 예시의 두 walk 는 모두 조회 도구가 없다. 검토자는 §3.7 의 판정만 제출할 수 있다.
-- `memory`: `"none"` 또는 `"digest"`(§3.8).
+- `memory`: `"none"` 또는 `"digest"`(§3.8). 적지 않으면 `none` 이다.
 - `instructions`: walk 의 지시문. 비워도 된다.
 - `review`: 검토자 walk 의 `id`(§3.7). 없으면 검토하지 않는다.
 - 모르는 칸은 케이블처럼 거절한다(`patchbay_toml.ml:740-846`).
@@ -159,7 +159,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - 키는 `(patch id, walk id, event id)` 다. 같은 사건을 꽂는 케이블이 여럿이어도 영수증을 하나만 만든다. 그래서 Fusion 과 달리 케이블은 키에 넣지 않는다.
 - 단계: `Claimed { policy; input }` → `Settled of result` → `Emitted`.
   - `input`: walk 에 준 글과 사건의 주제. 가져갈 때 한 번 읽어 적는다. 답은 이 둘의 digest 에 묶인다. 다시 돌 때는 같은 글로 돈다. 그 사이 Task 나 글이 바뀌어도 다시 읽지 않는다. 사건이 가리키는 기록은 Fusion 심의와 같은 함수(`Patchbay_fusion_brief.read`)로 읽는다. 읽지 못하면 영수증을 만들지 않는다. 그 케이블의 통과 기록에 거절과 까닭을 남기고, `out.failed` 는 울리지 않는다.
-  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판(digest revision).
+  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판. 선언 해시는 `id`, `keeper`, `instructions`, `memory`, `tools` 를 묶는다. 기억판은 walk 에 준 기억 블록의 sha256 이다(§3.8). 기억을 읽지 않는 walk 는 기억판이 없다.
   - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
   - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.
 - 답 본문은 walk 답 저장소에 먼저 쓰고, 그 ref 로 `Settled` 를 적는다. `out.answered` 는 그 ref 를 싣는다. ref 는 `walk_result` 포인터이고 `id` 는 영수증 id, `revision_digest` 는 답 파일의 digest 다. `out.blocked` 와 `out.failed` 는 까닭 코드만 싣고 포인터는 싣지 않는다. 저장소는 워크스페이스의 walk 폴더이고, 보관 일수는 TOML(`[patch_walks] answer_retention_days`)에 둔다. 서버가 하루에 한 번 지난 답 폴더를 지운다. 도구 호출 기록도 그 폴더에 있어 같이 지워진다. 영수증은 지우지 않는다.
@@ -210,7 +210,12 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - 보통 턴의 길(`load_or_compile`)은 Keeper 폴더에 캐시를 쓴다(`keeper_memory_digest.mli:63-70`). walk 는 캐시를 쓰지 않고 읽기만 하는 길을 쓴다.
   - 줄마다 붙는 `memory_id`(`keeper_memory_digest.ml:178`)는 빼고 사실 문장만 넣는다. walk 에는 그 id 를 받는 도구가 없다.
   - 넘친 사실은 빠진 개수만 적는다. 기억 검색 도구를 가리키지 않는다.
-  - 판은 가져갈 때 정해 영수증에 적는다.
+  - 넣는 사실과 그 순서는 보통 턴의 요약과 같다(`Keeper_memory_digest.in_digest_order`). 개인 커넥터 대화에서만 본 사실은 보통 턴의 요약에 없고(`Keeper_memory_os_types.is_ordinary`), walk 의 블록에도 없다.
+  - 스냅샷이 아직 없는 Keeper 의 walk 는 「기억하는 사실이 없다」는 블록을 받는다.
+  - 판은 블록 글의 sha256 이다. 가져갈 때 한 번 읽어 정하고 영수증에 적는다. 사실과 블록 문구(`config/prompts` 의 `patch_walk_memory.*`)가 같으면 판도 같다. 문구를 바꾸면 판도 바뀐다. 모델이 받은 글과 판이 늘 같아야 해서다.
+  - 스냅샷이 깨졌거나 읽기에 실패하면 영수증을 만들지 않는다. 그 케이블의 통과 기록에 거절과 까닭을 남기고, `out.failed` 는 울리지 않는다. 사건 글을 못 읽을 때와 같다(§3.5).
+  - 영수증에는 판만 적고 블록 글은 적지 않는다. 영수증은 지우지 않는 기록이라 기억의 사실을 거기 남기지 않는다.
+  - 그래서 재시작 뒤 다시 돌릴 때는 그때의 기억으로 블록을 다시 만들어 판을 견준다. 판이 영수증과 같을 때만 다시 돈다. 그 사이 Keeper 가 사실을 새로 적었거나 지웠으면 모델을 부르지 않고 `out.failed`(`walk_error`)로 끝낸다(§3.5). 기억을 못 읽는 동안에는 그 영수증을 가져가지 않고 다음 유지보수 틱에 다시 본다. 답이 이미 저장된 영수증의 복구도 같이 기다린다.
 - 요약에는 주인 대화에서 나온 사실도 있다. 운영자가 `digest` 를 고르면 그 사실이 답에 섞일 수 있다는 것을 받아들인 것이다. 검토자가 막는 대상이고, 대시보드 walk 카드가 경고를 보여 준다.
 - World Memory 는 넣지 않는다.
 

@@ -40,6 +40,11 @@ val default_max_rendered_bytes : int
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
+val in_digest_order :
+  Keeper_memory_os_types.fact list -> (string * Keeper_memory_os_types.fact) list
+(** The ordinary facts with their [memory_id], in the order a digest lists
+    them: derived facts first, then by category and [memory_id]. *)
+
 (** Deterministic compilation of a Memory OS snapshot into a frozen-epoch
     digest bounded by {!default_max_rendered_bytes}. Derived facts are
     prioritized first, followed by canonical category and [memory_id] order.

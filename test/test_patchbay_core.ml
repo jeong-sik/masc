@@ -4140,7 +4140,8 @@ let test_walks_round_trip () =
      [[walks]]\nid = \"imp-guest\"\nkeeper = \"imp\"\n\
      tools = [\"masc_web_search\"]\n\
      instructions = \"Answer \\\"briefly\\\".\\nCite the page.\"\n\
-     [[walks]]\nid = \"quiet\"\nkeeper = \"imp\"\n"
+     [[walks]]\nid = \"quiet\"\nkeeper = \"imp\"\n\
+     [[walks]]\nid = \"recalls\"\nkeeper = \"imp\"\nmemory = \"digest\"\n"
   in
   let expected : Patchbay_walks.walk list =
     [
@@ -4148,9 +4149,23 @@ let test_walks_round_trip () =
         id = walk_slug "imp-guest";
         keeper = "imp";
         tools = [ Patch_walk_laws.Web_search ];
+        memory = Patch_walk_laws.Memory_none;
         instructions = "Answer \"briefly\".\nCite the page.";
       };
-      { id = walk_slug "quiet"; keeper = "imp"; tools = []; instructions = "" };
+      {
+        id = walk_slug "quiet";
+        keeper = "imp";
+        tools = [];
+        memory = Patch_walk_laws.Memory_none;
+        instructions = "";
+      };
+      {
+        id = walk_slug "recalls";
+        keeper = "imp";
+        tools = [];
+        memory = Patch_walk_laws.Memory_digest;
+        instructions = "";
+      };
     ]
   in
   let doc = must_parse_patch ~id:"p1" toml in
@@ -4175,9 +4190,15 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
           true (err = expected)
     | Ok _ -> Alcotest.failf "%s: the walk was accepted" label
   in
-  expect "memory is not read yet"
-    (base @ [ ("memory", s "digest") ])
-    (Patchbay_walks.Unknown_key "memory");
+  expect "a memory no walk keeps"
+    (base @ [ ("memory", s "all") ])
+    (Patchbay_walks.Unknown_memory "all");
+  expect "a memory that is not a string"
+    (base @ [ ("memory", Otoml.TomlBoolean true) ])
+    (Patchbay_walks.Not_a_string { key = "memory"; got = "boolean" });
+  expect "memory given twice"
+    (base @ [ ("memory", s "none"); ("memory", s "digest") ])
+    (Patchbay_walks.Duplicate_key "memory");
   expect "review is not read yet"
     (base @ [ ("review", s "checker") ])
     (Patchbay_walks.Unknown_key "review");
@@ -4207,13 +4228,13 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
   (* The patch reads the table the same way. *)
   match
     Patchbay_toml.parse_toml ~id:"p1"
-      (walk_head ^ guest_walk ^ "memory = \"digest\"\n")
+      (walk_head ^ guest_walk ^ "review = \"checker\"\n")
   with
   | Error (Patchbay_toml.Invalid_schema _) -> ()
   | Error other ->
-      Alcotest.failf "a patch walk with memory: got %s"
+      Alcotest.failf "a patch walk with a reviewer: got %s"
         (Patchbay_toml.parse_error_to_string other)
-  | Ok _ -> Alcotest.fail "a patch walk with memory was accepted"
+  | Ok _ -> Alcotest.fail "a patch walk with a reviewer was accepted"
 
 let test_a_declared_walk_is_placed () =
   let mounted =
@@ -4328,6 +4349,29 @@ let test_saving_runs_the_walk_laws () =
         = [ Patch_walk_laws.Duplicate_walk ("twice", guest) ]);
       Alcotest.(check bool) "a peer's walk of the same id is another walk" true
         (save ~id:"second" (walk "imp") = []);
+      (* A walk that reads its host's memory holds no tool that sends text
+         outside masc, and answers only into its host's inbox (§3.10). *)
+      let recalls = walk "imp" ^ "memory = \"digest\"\n" in
+      let answers_to keeper =
+        Printf.sprintf
+          "[[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:%s.in.inbox\"\n"
+          keeper
+      in
+      Alcotest.(check bool) "a walk with memory answers its own host" true
+        (save ~id:"recalls" (recalls ^ answers_to "imp") = []);
+      Alcotest.(check bool) "a walk with memory and a search tool" true
+        (save ~id:"leaks" (recalls ^ "tools = [\"masc_web_search\"]\n")
+        = [ Patch_walk_laws.Digest_sends_outside ("leaks", guest) ]);
+      Alcotest.(check bool) "a walk with memory that answers another Keeper" true
+        (save ~id:"tells" (recalls ^ answers_to "ana")
+        = [ Patch_walk_laws.Digest_answer_elsewhere ("tells", guest) ]);
+      Alcotest.(check bool) "a failure of a walk with memory may go anywhere" true
+        (save ~id:"sorry"
+           (recalls
+           ^ "[[cables]]\nid = \"sorry\"\nfrom = \"walk:imp-guest.out.failed\"\n\
+              to = \"keeper:ana.in.inbox\"\n")
+        = []);
       (* The laws read enabled patches, as the loop check does. *)
       Alcotest.(check bool) "a patch that is off is not read by the laws" true
         (save ~enabled:false ~id:"off" (walk "pat") = []);
@@ -4358,23 +4402,37 @@ let test_scanning_runs_the_walk_laws () =
       let walk keeper =
         Printf.sprintf "[[walks]]\nid = \"imp-guest\"\nkeeper = %S\n" keeper
       in
+      (* A walk that reads its host's memory, as the save laws read it. *)
+      let recalls = walk "imp" ^ "memory = \"digest\"\n" in
+      let answers_to keeper =
+        Printf.sprintf
+          "[[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+           to = \"keeper:%s.in.inbox\"\n"
+          keeper
+      in
+      let guest = walk_slug "imp-guest" in
       write "once" (walk "imp");
       write "borrowed" (walk "pat");
       write "twice" (walk "imp" ^ walk "imp");
       write ~enabled:false "off" (walk "imp" ^ walk "imp");
+      write "recalls" (recalls ^ answers_to "imp");
+      write "leaks" (recalls ^ "tools = [\"masc_web_search\"]\n");
+      write "tells" (recalls ^ answers_to "ana");
       let scan = Patchbay_toml.scan_dir ~config_root in
       Alcotest.(check (list string)) "the patches the laws leave"
-        [ "borrowed"; "off"; "once" ]
+        [ "borrowed"; "off"; "once"; "recalls" ]
         (List.map
            (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
            scan.active_patches);
+      let refused id refusal =
+        (id, "walk_law", Patchbay_walks.refusal_to_string refusal)
+      in
       Alcotest.(check (list (triple string string string)))
-        "the patch that declares one walk twice is set aside, with the law"
+        "each patch with a walk the laws refuse is set aside, with the law"
         [
-          ( "twice",
-            "walk_law",
-            Patchbay_walks.refusal_to_string
-              (Patch_walk_laws.Duplicate_walk ("twice", walk_slug "imp-guest")) );
+          refused "leaks" (Patch_walk_laws.Digest_sends_outside ("leaks", guest));
+          refused "tells" (Patch_walk_laws.Digest_answer_elsewhere ("tells", guest));
+          refused "twice" (Patch_walk_laws.Duplicate_walk ("twice", guest));
         ]
         (List.map
            (fun (row : Patchbay_toml.refused_patch) ->
@@ -4492,7 +4550,15 @@ let test_a_cable_as_the_walk_law_reads_it () =
   let guest = walk_slug "imp-guest" in
   let other = walk_slug "other" in
   let walks : Patchbay_walks.walk list =
-    [ { id = guest; keeper = "imp"; tools = []; instructions = "" } ]
+    [
+      {
+        id = guest;
+        keeper = "imp";
+        tools = [];
+        memory = Patch_walk_laws.Memory_none;
+        instructions = "";
+      };
+    ]
   in
   let read ~from_owner ~from_port ~to_target ~to_port =
     Patchbay_walks.law_cable ~patch_id:"p" ~walks

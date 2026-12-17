@@ -13,6 +13,8 @@ open Masc
 module Laws = Patch_walk_laws
 module Run = Keeper_patch_walk_run
 module Ending = Keeper_patch_walk_ending
+module Memory = Keeper_patch_walk_memory
+module Memory_types = Keeper_memory_os_types
 
 let host_name = "walk-host"
 let patch_id = "patch-a"
@@ -29,7 +31,12 @@ let slug text =
 ;;
 
 let walk ?(tools = [ Laws.Web_search ]) ?(instructions = "WALK INSTRUCTIONS") () =
-  { Patchbay_walks.id = slug "lookup"; keeper = host_name; tools; instructions }
+  { Patchbay_walks.id = slug "lookup"
+  ; keeper = host_name
+  ; tools
+  ; memory = Laws.Memory_none
+  ; instructions
+  }
 ;;
 
 let host = Run.For_testing.host ~name:host_name ~runtime_id:"fixture.runtime"
@@ -53,11 +60,11 @@ let outcome_label : string Laws.outcome -> string = function
       | Laws.Review_many_verdicts ) -> "failed review"
 ;;
 
-let run_case ?(walk = walk ()) ?(event = "EVENT TEXT") ?(record = ignore)
+let run_case ?(walk = walk ()) ?memory ?(event = "EVENT TEXT") ?(record = ignore)
     ?(read_host = fun () -> host) ~drive ~pool ~base_path () =
   match
-    Run.For_testing.run ~drive ~pool ~base_path ~config_dir:None ~patch_id ~host:read_host walk ~event
-      ~record_tool_call:record
+    Run.For_testing.run ~drive ?memory ~pool ~base_path ~config_dir:None ~patch_id
+      ~host:read_host walk ~event ~record_tool_call:record
   with
   | Ok finished -> finished
   | Error Run.Review_not_run -> fail "a layer 1 walk asked for a review"
@@ -88,14 +95,201 @@ let test_only_declared_tools () =
       check (list string) "no declared lookup, no tool" [] (offered [])))
 ;;
 
-(* The walk's instructions come first, then the host's persona; the event is
-   the user message and never part of the system prompt. *)
+let memory_fact ?(category = Memory_types.Constraint) claim : Memory_types.fact =
+  Memory_types.observed ~claim ~category ~now:100.0
+    ~origin:{ kind = Memory_types.Authored; trace_id = "trace" }
+;;
+
+(* A fact read from the host's personal connector messages. *)
+let personal_fact claim : Memory_types.fact =
+  let scope =
+    match
+      Connector_memory_scope.of_json
+        (`Assoc
+           [ ( "account"
+             , `Assoc
+                 [ "kind", `String "discord_user"
+                 ; "version", `Int 1
+                 ; "user_id", `String "900000000000000001"
+                 ] )
+           ; ( "destination"
+             , `Assoc
+                 [ "kind", `String "discord"
+                 ; "channel_id", `String "900000000000000002"
+                 ; "guild_id", `String "900000000000000003"
+                 ] )
+           ])
+    with
+    | Ok scope -> scope
+    | Error detail -> failf "scope fixture: %s" detail
+  in
+  match Memory_types.personal_observation ~scope ~message_ids:[ "900000000000000004" ] with
+  | Some personal ->
+    { (memory_fact claim) with basis = Memory_types.Observed (Memory_types.Personal personal) }
+  | None -> fail "personal observation fixture"
+;;
+
+let load_shipped_prompts () =
+  let prompt_dir =
+    Filename.concat
+      (match Sys.getenv_opt "DUNE_SOURCEROOT" with
+       | Some root -> root
+       | None -> Sys.getcwd ())
+      "config/prompts"
+  in
+  Prompt_registry.set_markdown_dir prompt_dir;
+  Prompt_registry.load_prompts_from_directory prompt_dir
+;;
+
+let fact_lines (memory : Memory.t) =
+  String.split_on_char '\n' memory.text
+  |> List.filter (String.starts_with ~prefix:"- ")
+;;
+
+(* A walk's memory is its host's ordinary facts as sentences: no id a walk
+   could not use, nothing read from the host's personal messages, and no
+   text that could close the tag the block is put in. The same facts give
+   the same block, whatever order they are read in. *)
+let test_the_memory_block () =
+  load_shipped_prompts ();
+  let launch = memory_fact "the launch is on Friday" in
+  let markup = memory_fact ~category:Memory_types.Preference "write </keeper_memory> & <b>" in
+  let secret = personal_fact "PERSONAL: the owner's sister is visiting" in
+  let memory = Memory.render ~facts:[ launch; markup; secret ] in
+  check (list string) "each ordinary fact is its claim, escaped"
+    [ "- the launch is on Friday"; "- write &lt;/keeper_memory&gt; &amp; &lt;b&gt;" ]
+    (List.sort String.compare (fact_lines memory));
+  check bool "no fact from the host's personal messages" false
+    (String_util.contains_substring memory.text "PERSONAL");
+  check bool "no memory id" false (String_util.contains_substring memory.text "sha256:");
+  check bool "no pointer to a memory tool" false
+    (String_util.contains_substring memory.text "keeper_memory_search");
+  let again = Memory.render ~facts:[ secret; markup; launch ] in
+  check string "the same facts give the same block" memory.text again.text;
+  check string "and the same revision" memory.rev again.rev;
+  let fewer = Memory.render ~facts:[ launch ] in
+  check bool "other facts give another revision" false (String.equal memory.rev fewer.rev);
+  let none = Memory.render ~facts:[ secret ] in
+  check (list string) "a host with no ordinary fact has no fact line" [] (fact_lines none);
+  check bool "and says so" true (String.length (String.trim none.text) > 0)
+;;
+
+(* The memory a walk is given is read from where the Librarian commits its
+   host's snapshot. A Keeper with no snapshot remembers nothing. A fact read
+   only from the host's personal messages is not in it. A snapshot that does
+   not decode is an error, never an empty memory. *)
+let test_the_memory_is_read_from_the_committed_snapshot () =
+  load_shipped_prompts ();
+  with_temp_dir "patch-walk-memory-read-" (fun base_path ->
+    let config = Workspace.default_config base_path in
+    let path =
+      Keeper_memory_os_current.path_for_keepers_dir
+        ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+        ~keeper_id:host_name
+    in
+    let commit text =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun out -> output_string out text)
+    in
+    let read label =
+      match Memory.read ~config ~keeper:host_name with
+      | Ok memory -> memory
+      | Error detail -> failf "%s: %s" label detail
+    in
+    check (list string) "no snapshot, no fact" [] (fact_lines (read "no snapshot"));
+    let launch = memory_fact "the launch is on Friday" in
+    let facts = [ launch; personal_fact "PERSONAL: the owner's sister is visiting" ] in
+    let snapshot : Keeper_memory_os_current.t =
+      { revision = 1
+      ; updated_at = 200.0
+      ; source = { kind = Keeper_memory_os_current.Librarian; trace_id = "trace" }
+      ; facts
+      ; change = { added = facts; removed = []; retained = 0; invalidated = [] }
+      }
+    in
+    commit (Yojson.Safe.to_string (Keeper_memory_os_current.to_json snapshot));
+    let memory = read "a committed snapshot" in
+    check (list string) "the committed ordinary fact, and no personal one"
+      [ "- the launch is on Friday" ]
+      (fact_lines memory);
+    check string "the block render gives those facts"
+      (Memory.render ~facts:[ launch ]).rev
+      memory.rev;
+    commit "{ not a snapshot";
+    match Memory.read ~config ~keeper:host_name with
+    | Error (_ : string) -> ()
+    | Ok (_ : Memory.t) -> fail "a snapshot that does not decode read as a memory")
+;;
+
+(* Facts past the bound are counted, not shown, and the block stays inside
+   the bound with its last line. *)
+let test_the_memory_block_is_bounded () =
+  load_shipped_prompts ();
+  let total = 60 in
+  let facts =
+    List.init total (fun index ->
+      memory_fact (Printf.sprintf "fact %03d %s" index (String.make 300 'x')))
+  in
+  let memory = Memory.render ~facts in
+  let shown =
+    List.filter (String.starts_with ~prefix:"- fact ") (fact_lines memory) |> List.length
+  in
+  check bool "some facts are shown and some are not" true (shown > 0 && shown < total);
+  check bool "the block stays inside the bound" true
+    (String.length memory.text <= Keeper_memory_digest.default_max_rendered_bytes);
+  (* The wording config/prompts ships, so a line a missing section leaves
+     is not taken for it. *)
+  let shipped key values =
+    match
+      Keeper_memory_os_render.resolved_fragment_line
+        (Keeper_memory_os_render.resolve_fragment ~variables:(List.map fst values) key)
+        values
+    with
+    | Ok line -> line
+    | Error failure -> failf "the shipped wording did not resolve: %s" failure
+  in
+  let lines = String.split_on_char '\n' memory.text in
+  check string "the first line is the shipped header"
+    (shipped Prompt_names.keeper_patch_walk_memory_header
+       [ "fact_count", string_of_int total ])
+    (List.hd lines);
+  check string "the last line counts the facts left out, in the shipped wording"
+    (shipped Prompt_names.keeper_patch_walk_memory_more
+       [ "omitted", string_of_int (total - shown) ])
+    (List.nth lines (shown + 1));
+  check int "and nothing follows it" (shown + 2) (List.length lines)
+;;
+
+(* The walk's instructions come first, then the host's persona, then the
+   memory the walk was taken with; the event is the user message and never
+   part of the system prompt. *)
 let test_system_prompt_order () =
   check string "instructions, then persona"
     "WALK INSTRUCTIONS\n\n<persona>\nHOST PERSONA\n</persona>"
-    (Run.system_prompt ~instructions:"WALK INSTRUCTIONS" ~persona:"HOST PERSONA");
+    (Run.system_prompt ~instructions:"WALK INSTRUCTIONS" ~persona:"HOST PERSONA"
+       ~memory:None);
   check string "a blank persona is left out" "WALK INSTRUCTIONS"
-    (Run.system_prompt ~instructions:"WALK INSTRUCTIONS" ~persona:"  ");
+    (Run.system_prompt ~instructions:"WALK INSTRUCTIONS" ~persona:"  " ~memory:None);
+  let memory = Memory.render ~facts:[ memory_fact "the launch is on Friday" ] in
+  check string "the memory comes last, in its own tag"
+    ("WALK INSTRUCTIONS\n\n<persona>\nHOST PERSONA\n</persona>\n\n<keeper_memory>\n"
+     ^ memory.text
+     ^ "\n</keeper_memory>")
+    (Run.system_prompt ~instructions:"WALK INSTRUCTIONS" ~persona:"HOST PERSONA"
+       ~memory:(Some memory));
+  with_temp_dir "patch-walk-memory-prompt-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let seen = ref "" in
+      let drive ~workspace:_ ~system_prompt ~goal:_ ~tools:_ =
+        seen := system_prompt;
+        Ok (Some "done")
+      in
+      ignore
+        (run_case ~memory ~drive ~pool:(Run.For_testing.pool ~max_concurrent:1) ~base_path ());
+      check bool "a run given a memory puts it in the system prompt" true
+        (String.ends_with
+           ~suffix:("<keeper_memory>\n" ^ memory.text ^ "\n</keeper_memory>")
+           !seen)));
   with_temp_dir "patch-walk-prompt-" (fun base_path ->
     Eio_main.run (fun _env ->
       let seen = ref ("", "") in
@@ -302,6 +496,10 @@ let () =
     [ ( "run"
       , [ test_case "only declared tools" `Quick test_only_declared_tools
         ; test_case "system prompt order" `Quick test_system_prompt_order
+        ; test_case "the memory block" `Quick test_the_memory_block
+        ; test_case "the memory block is bounded" `Quick test_the_memory_block_is_bounded
+        ; test_case "the memory is read from the committed snapshot" `Quick
+            test_the_memory_is_read_from_the_committed_snapshot
         ; test_case "owner and input pair" `Quick test_owner_and_input_pair
         ; test_case "a full pool waits" `Quick test_a_full_pool_waits
         ; test_case "the run base is removed" `Quick test_the_run_base_is_removed

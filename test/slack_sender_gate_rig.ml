@@ -88,6 +88,13 @@ type t =
   ; asked : asked list ref  (** The same turns, newest first. *)
   ; ephemerals : string list ref  (** Newest first. *)
   ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
+  ; user_directory : Slack_user_directory.t
+        (** What [users.info] says: [robot] is a bot, [of_no_workspace] has
+            no workspace, everyone else is a person of [team]. *)
+  ; resolve :
+      Slack_user_directory.t option -> Gw.slack_event -> (Gw.slack_event, Gw.ingress_refusal) result
+        (** What every socket event passes before its path
+            ({!G.For_testing.with_sender_team}), with the rig's clock. *)
   ; prompts_sent : int ref
   ; context_cache : Slack_context_cache.t
   ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
@@ -245,6 +252,9 @@ let with_rig f =
     ; asked
     ; ephemerals
     ; looked_up
+    ; user_directory
+    ; resolve =
+        (fun user_directory ev -> G.For_testing.with_sender_team ~clock ?user_directory ev)
     ; prompts_sent
     ; context_cache
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])

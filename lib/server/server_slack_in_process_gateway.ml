@@ -1930,6 +1930,55 @@ let submit_reaction ~app ~team_id ~user_directory ~bot_user_id ~reads ~dispatch_
       accept_reaction ~app ~team_id ~dispatch_for_delivery ~base_dir ~event_team_id admitted
         reaction
 
+(* The writer's own workspace, asked of Slack when a person's message or
+   mention names none ({!Gw.sender_team_id}). A message that shares a file
+   has come with neither [user_team] nor [team] (#60466). Without the
+   workspace no link and no person grant finds the writer, and the sender
+   gate turns away a linked person as a stranger. [users.info] names the
+   user's own workspace, as it does for a reaction, within the same window
+   before the acknowledgement. The answer stays in the directory's memory;
+   nothing of the writer is written down here. Without a bot token nothing
+   can be asked, and the event goes on as it came. *)
+let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) =
+  let ask ~channel_id ~user_id =
+    match user_directory with
+    | None -> Ok None
+    | Some directory ->
+      let refused detail =
+        ingress_refusal
+          (Printf.sprintf "message channel=%s user=%s: users.info: %s" channel_id user_id detail)
+      in
+      (match
+         Eio.Time.with_timeout clock Server_slack_reaction_turn.read_deadline_sec (fun () ->
+           Ok (Slack_user_directory.user_info directory ~user_id))
+       with
+       | Error `Timeout -> refused "Slack did not answer in time"
+       | Ok (Error error) -> refused (Format.asprintf "%a" Slack_rest_client.pp_error error)
+       | Ok (Ok info) ->
+         (match Server_slack_reaction_turn.reactor info with
+          | Server_slack_reaction_turn.Person { team_id } -> Ok (Some team_id)
+          | Server_slack_reaction_turn.Bot -> Ok None
+          | Server_slack_reaction_turn.Unknown ->
+            Log.Server.warn
+              "Slack message writer unjudged: users.info left out is_bot or team_id channel=%s user=%s"
+              channel_id user_id;
+            Ok None))
+  in
+  match ev with
+  | Gw.Message_create ({ bot_id = None; sender_team_id = None; _ } as message)
+    when not (String.equal message.user_id "") ->
+    let+ sender_team_id = ask ~channel_id:message.channel_id ~user_id:message.user_id in
+    Gw.Message_create { message with sender_team_id }
+  | Gw.App_mention ({ bot_id = None; sender_team_id = None; _ } as mention)
+    when not (String.equal mention.user_id "") ->
+    let+ sender_team_id = ask ~channel_id:mention.channel_id ~user_id:mention.user_id in
+    Gw.App_mention { mention with sender_team_id }
+  | Gw.Message_create _ | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+  | Gw.App_context_changed _ | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
+    Ok ev
+;;
+
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     ?(context_cache = default_context_cache) ?set_suggested_prompts
     ?approval_registry ?approval_late_store
@@ -2517,6 +2566,7 @@ let keeper_bot_identity ~clock ~bot_token =
 
 module For_testing = struct
   let submit_event = submit_event
+  let with_sender_team = with_sender_team
   let submit_ambient_event = submit_ambient_event
   let submit_thread_message = submit_thread_message
   let app_bot_token = app_bot_token
@@ -2551,6 +2601,7 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
     if not (String.equal config.Workspace.base_path gateway_base_path) then
       ingress_refusal workspace_moved
     else
+      let* ev = with_sender_team ~clock ?user_directory ev in
       submit
         ~dispatch_for_delivery:(fun delivery ->
           Gate_keeper_backend.accept_connector ~delivery ~clock ~config)

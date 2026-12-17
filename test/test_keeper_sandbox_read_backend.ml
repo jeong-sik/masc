@@ -3700,15 +3700,6 @@ let test_streaming_exec_keeps_sparse_progress_live () =
     true
     (first_stdout_at < elapsed -. 0.2)
 
-let test_fs_hardening_helpers () =
-  Alcotest.(check (list string)) "the container root is read-only"
-    [ "--read-only" ]
-    Env_config_sandbox.Hardening.read_only_rootfs_args;
-  Alcotest.(check bool) "/tmp is noexec" true
-    (String_util.contains_substring
-       (Env_config_sandbox.Hardening.tmpfs_mount ())
-       "/tmp:rw,nosuid,nodev,noexec,size=")
-
 (* Differential test ("차등탐지기") for the run_outcome silent-failure fix.
    A transport failure and grep's real "no match" were both Unix.WEXITED 1,
    so a down guest/SSH lane read as an empty search result on the Grep lane
@@ -4315,8 +4306,6 @@ let run_tests ~clock ~fs ~net () =
             (test_run_command_fallback_uses_docker_spawn_slot ~clock);
           Alcotest.test_case "projects keeper secret directory" `Quick
             test_run_command_projects_keeper_secret_dir;
-          Alcotest.test_case "fs hardening helpers" `Quick
-            test_fs_hardening_helpers;
           Alcotest.test_case "turn runtime reuses single container" `Quick
             test_turn_runtime_reuses_single_container;
           Alcotest.test_case

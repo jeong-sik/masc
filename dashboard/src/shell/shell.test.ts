@@ -349,7 +349,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
-    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', revision: 'r1' }
     const other = { ...ask, askId: 'a/b #2' }
     await act(async () => {
       pendingAsks.value = [ask, other]
@@ -366,7 +366,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('ignores a retired Inbox Ask shortcut before the shell effect updates', async () => {
-    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', revision: 'r1' }
     await act(async () => {
       pendingAsks.value = [ask]
       render(h(FastApprovalStrip, {}), { container })
@@ -404,6 +404,7 @@ describe('Proposal A+ Shell components', () => {
         question: 'Allow git push?',
         because: 'needs approval',
         askedAt: 1700000000,
+        timeoutSec: 600,
         workspaceId: 'default',
         revision: 'rev-7',
       }]
@@ -548,6 +549,7 @@ describe('Proposal A+ Shell components', () => {
       question: 'Allow?',
       because: 'guard',
       askedAt: 1700000000,
+      timeoutSec: 600,
       workspaceId: 'default',
       revision: 'rev-1',
     }]
@@ -1768,6 +1770,7 @@ describe('Proposal A+ Shell components', () => {
       question: 'Allow?',
       because: 'guard',
       askedAt: 1700000000,
+      timeoutSec: 600,
       workspaceId: 'default',
       revision: 'rev-1',
     }

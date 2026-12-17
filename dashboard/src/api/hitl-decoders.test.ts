@@ -102,6 +102,7 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       question: 'Run?',
       because: 'guard',
       askedAt: 1700000000,
+      timeoutSec: 600,
       workspaceId: 'default',
       revision: '1',
     }

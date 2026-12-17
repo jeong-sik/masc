@@ -14,6 +14,7 @@ import {
   observedValue,
   resourceCache,
 } from '../../core/resource-cache'
+import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -40,11 +41,15 @@ import { decodePulseKeepers, loadPulseBundle, readPulseBundle } from './pulse-da
 import {
   hitlLoading,
   hitlSourceStatus,
+  pendingApprovals,
+  pendingAsks,
   pendingGateApprovals,
   pendingGoalConfirmations,
   pendingVerifications,
   resetShellStateForTests,
   type HitlSourceStatusMap,
+  type PendingApprovalItem,
+  type PendingAskItem,
 } from '../../shell/shell-state'
 import type { ReviewObservation } from '../../lib/review-observation'
 import {
@@ -86,6 +91,38 @@ function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
     candle_balance_milli: '5000',
     directory_issue: null,
     ...overrides,
+  }
+}
+
+/** A tool call the shell holds for an operator. */
+function heldCall(over: Partial<PendingApprovalItem> = {}): PendingApprovalItem {
+  return {
+    approvalId: 'ap-1',
+    keeper: 'sample-keeper',
+    toolCallId: 'tc-1',
+    tool: 'bash',
+    args: '{}',
+    question: 'Run the step?',
+    because: '',
+    askedAt: 1_700_000_000,
+    timeoutSec: 300,
+    workspaceId: 'default',
+    revision: 'ap-1:1',
+    ...over,
+  }
+}
+
+/** A Keeper ask the shell holds as open. */
+function openAsk(over: Partial<PendingAskItem> = {}): PendingAskItem {
+  return {
+    askId: 'ask-1',
+    keeper: 'sample-keeper',
+    prompt: 'Which branch?',
+    questionCount: 1,
+    askedAt: 1_700_000_000,
+    workspaceId: 'default',
+    revision: 'a-1',
+    ...over,
   }
 }
 
@@ -237,8 +274,8 @@ describe('Pulse Workspace — Model & Formatters', () => {
   it('sorts attention queue by severity and maps routes accurately', () => {
     const now = 1_700_000_000
     const queue = buildAttentionQueue({
-      approvals: [{ approval_id: 'a1', keeper: 'code-reviewer-sister', tool_call_id: 'tc1', tool: 'bash', question: 'Run test?', because: null, asked_at: now - 30, timeout_sec: null }],
-      asks: [{ ask_id: 'ask1', keeper: 'e-masc-the-leader', summary: 'Choose release tag', created_at: now - 120, question_count: 1 }],
+      approvals: [heldCall({ approvalId: 'a1', askedAt: now - 30 })],
+      asks: [openAsk({ askId: 'ask1', askedAt: now - 120 })],
       keepers: [makeKeeper({
         name: 'broken-keeper',
         health: 'failing',
@@ -255,22 +292,20 @@ describe('Pulse Workspace — Model & Formatters', () => {
 
   it('lists, within a severity, the row that began earliest first and a row with no time last', () => {
     const now = 1_700_000_000
-    const approval = (id: string, askedAt: number | null) => ({
-      approval_id: id, keeper: 'sample-keeper', tool_call_id: `tc-${id}`, tool: 'bash', question: 'Run?', because: null, asked_at: askedAt, timeout_sec: null,
-    })
+    const ask = (askId: string, askedAt: number | null) => openAsk({ askId, askedAt })
     const queue = buildAttentionQueue({
-      approvals: [approval('untimed', null), approval('recent', now - 5), approval('oldest', now - 900), approval('middle', now - 60)],
-      asks: [{ ask_id: 'older-than-all', keeper: 'sample-keeper', summary: 'Choose', created_at: now - 9_000, question_count: 1 }],
+      approvals: [heldCall({ approvalId: 'newer-than-all', askedAt: now - 1 })],
+      asks: [ask('untimed', null), ask('recent', now - 5), ask('oldest', now - 900), ask('middle', now - 60)],
       keepers: [],
     })
     expect(queue.map((item) => item.id)).toEqual([
-      'approval:oldest',
-      'approval:middle',
-      'approval:recent',
-      'approval:untimed',
-      'ask:older-than-all',
+      'approval:newer-than-all',
+      'ask:oldest',
+      'ask:middle',
+      'ask:recent',
+      'ask:untimed',
     ])
-    expect(queue.map((item) => item.sinceSec)).toEqual([now - 900, now - 60, now - 5, null, now - 9_000])
+    expect(queue.map((item) => item.sinceSec)).toEqual([now - 1, now - 900, now - 60, now - 5, null])
   })
 
   it('groups fleet keepers by company and anchors 24h sparklines with null gaps before known_since', () => {
@@ -745,17 +780,6 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (isKeeperToolApprovalsRead(url)) {
-        return json({
-          data: keeperToolApprovalsData([{
-            approvalId: 'ap-1', keeper: 'code-reviewer-sister', toolCallId: 'tc-1', tool: 'git_push',
-            question: 'Allow push?', askedAt: Date.now() / 1000 - 15,
-          }]),
-        })
-      }
-      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
-        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
-      }
       if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
         return json({
           data: {
@@ -811,6 +835,7 @@ describe('PulseWorkspace DOM Integration', () => {
       return json({})
     })
     vi.stubGlobal('fetch', mockFetch)
+    pendingApprovals.value = [heldCall({ askedAt: Date.now() / 1000 - 15 })]
 
     const onNavigate = vi.fn()
     const onInspect = vi.fn()
@@ -899,7 +924,7 @@ describe('PulseWorkspace DOM Integration', () => {
         })
       }
       if (isKeeperToolApprovalsRead(path)) return json({ data: keeperToolApprovalsData() })
-      if (path.startsWith('/graphql') && path.includes('PulseDataKeeperAsksQuery')) {
+      if (path.startsWith('/graphql') && path.includes('KeeperAsksOpenQuery')) {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
       }
       if (isRuntimeResolvedGqlUrl(path)) {
@@ -1206,12 +1231,6 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         }))
       }
-      if (
-        isKeeperToolApprovalsRead(url)
-        || (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery'))
-      ) {
-        return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
-      }
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -1222,7 +1241,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls).toEqual([])
 
     // 2. Signed-in worker loads unified member routes (skips admin-only Query.runtimeMetrics);
-    //    404 approvals/asks render "1건 · 일부 미확인"
+    //    a scorecard that names no count renders "1건 · 일부 미확인"
     authSession.value = makeSignedInSession({ accountId: 'acc-1', role: 'worker' })
     resourceCache.clearAll()
     const view = render(
@@ -1243,9 +1262,6 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))).toBe(true)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataWorldMemoryQuery'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
-    expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperAsksQuery'))).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataRuntimeMetricsQuery'))).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
@@ -1258,11 +1274,9 @@ describe('PulseWorkspace DOM Integration', () => {
 
   it('says how many attention rows the closed queue leaves out, opens all of them, and closes again', async () => {
     const askedAt = Date.now() / 1000
-    const pending = Array.from({ length: 13 }, (_, index) => ({
+    pendingApprovals.value = Array.from({ length: 13 }, (_, index) => heldCall({
       approvalId: `ap-${index}`,
-      keeper: 'sample-keeper',
       toolCallId: `tc-${index}`,
-      tool: 'bash',
       question: `Run step ${index}?`,
       // Earlier index = asked longer ago = nearer the head of the queue.
       askedAt: askedAt - (600 - index * 10),
@@ -1273,10 +1287,6 @@ describe('PulseWorkspace DOM Integration', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
-      if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(pending) })
-      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
-        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
-      }
       if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     }))
@@ -1305,7 +1315,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(rows()).toHaveLength(10))
   })
 
-  // Pulse's own sources, and the three queues the shell reads.
+  // Pulse's own sources, and the five lists the shell reads.
   // A workspace with no unanswered rejection, as Query.dashboardShell says it.
   const NO_REJECTIONS = {
     tasksDone24h: 0,
@@ -1374,7 +1384,7 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(own.pending) })
-      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
+      if (url.startsWith('/graphql') && url.includes('KeeperAsksOpenQuery')) {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: own.asks ?? [] } } })
       }
       if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
@@ -1445,21 +1455,11 @@ describe('PulseWorkspace DOM Integration', () => {
       // Under review: on the quick peek, not here.
       submitted('running', { kind: 'running', detail: null }, (nowSec - 8000) * 1000),
     ]
-    vi.stubGlobal('fetch', queueFetch({
-      // Asked a moment ago and lapses in five minutes: ahead of the Gate row that has sat for two hours.
-      pending: [{
-        approvalId: 'ap-1', keeper: 'sample-keeper', toolCallId: 'tc-1', tool: 'bash',
-        question: 'Run the step?', askedAt: nowSec - 20, timeoutSec: 300,
-      }],
-      // Older than the Goal's last change: between the held calls and the Goal.
-      asks: [{
-        askId: 'ask-1',
-        keeper: 'sample-keeper',
-        askedAt: nowSec - 5400,
-        questions: [{ prompt: 'Which branch?' }],
-        resolution: { __typename: 'KeeperAskOpen', open: true },
-      }],
-    }))
+    // Asked a moment ago and lapses in five minutes: ahead of the Gate row that has sat for two hours.
+    pendingApprovals.value = [heldCall({ askedAt: nowSec - 20 })]
+    // Older than the Goal's last change: between the held calls and the Goal.
+    pendingAsks.value = [openAsk({ askedAt: nowSec - 5400 })]
+    vi.stubGlobal('fetch', queueFetch())
     const onNavigate = vi.fn()
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
@@ -1684,34 +1684,89 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
-    // Once the shell has read all three, the queue shows a concise empty message.
+    // Once the shell has read all five, the queue shows a concise empty message.
     hitlSourceStatus.value = SHELL_SOURCES_READ
     await waitFor(() =>
       expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')?.textContent)
         .toBe('처리가 필요한 대기 항목이 없습니다.'))
   })
 
-  it('reads the shell queues again from its refresh button', async () => {
+  it('reads none of the shell lists on screen, reads all five again from its refresh button, and lists what came', async () => {
     hitlSourceStatus.value = { ...SHELL_SOURCES_READ, gate: { kind: 'failed', message: 'HTTP 503' } }
-    const fetchMock = queueFetch()
+    const nowSec = Date.now() / 1000
+    const question = (questionId: string, prompt: string) => ({
+      questionId, header: questionId, prompt, mode: 'SINGLE', freeText: { allowed: true, hint: null }, choices: [],
+    })
+    const fetchMock = queueFetch({
+      pending: [{
+        approvalId: 'ap-1', keeper: 'sample-keeper', toolCallId: 'tc-1', tool: 'bash',
+        question: 'Run the step?', askedAt: nowSec - 20, timeoutSec: 300,
+      }],
+      asks: [{
+        askId: 'ask-1',
+        keeper: 'sample-keeper',
+        askedAt: nowSec - 60,
+        context: null,
+        returnsTo: 'KEEPER',
+        questions: [question('q1', 'Which branch?'), question('q2', 'Which tag?')],
+        resolution: { __typename: 'KeeperAskOpen', open: true },
+      }],
+    })
     vi.stubGlobal('fetch', fetchMock)
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     const alerts = (): string =>
       [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
-    const asked = (path: string): number =>
-      fetchMock.mock.calls.filter(([input]) => String(input).includes(path)).length
+    const shellReads = [
+      'KeeperToolApprovalsQuery', 'KeeperAsksOpenQuery', 'DashboardGateQueueQuery',
+      'ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery',
+    ]
+    const asked = (): readonly number[] =>
+      shellReads.map((name) => fetchMock.mock.calls.filter(([input]) => String(input).includes(name)).length)
+    const titles = (): string[] =>
+      [...view.container.querySelectorAll('.pulse-attn-row .pulse-attn-title')].map((el) => el.textContent?.trim() ?? '')
     await waitFor(() => expect(alerts()).toContain('Channel Gate 조회 실패: HTTP 503'))
     // Coming on screen reads Pulse's own sources and leaves the shell's alone.
-    expect(asked('DashboardGateQueueQuery')).toBe(0)
+    expect(asked()).toEqual([0, 0, 0, 0, 0])
+    expect(titles()).toEqual([])
 
     fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
-    await waitFor(() => expect(hitlSourceStatus.value.gate).toEqual({ kind: 'ok' }))
-    expect(asked('DashboardGateQueueQuery')).toBe(1)
-    expect(asked('ShellPlanningAwaitingGoalsQuery')).toBe(1)
-    expect(asked('ShellVerificationRequestsQuery')).toBe(1)
+    await waitFor(() => expect(titles()).toEqual(['⚠ 도구 승인 요청 · bash', 'Keeper 질문 (2)']))
+    expect(asked()).toEqual([1, 1, 1, 1, 1])
+    // The held call says when it lapses.
+    expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
     await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))
+  })
+
+  it('marks the queue late once a re-read of the shell lists has been out for a while, and not while the first is', async () => {
+    vi.stubGlobal('fetch', queueFetch())
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const late = (): string | undefined =>
+      [...view.container.querySelectorAll<HTMLElement>('[aria-label="주의 필요 대기열"] .pulse-pill')]
+        .find((pill) => pill.textContent?.trim() === '지연됨')?.dataset.stale
+    await waitFor(() => expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).not.toBeNull())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      act(() => { hitlLoading.value = true })
+      act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
+      expect(late()).toBe('false')
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(late()).toBe('true')
+      act(() => { hitlLoading.value = false })
+      expect(late()).toBe('false')
+
+      act(() => {
+        hitlSourceStatus.value = { ...SHELL_SOURCES_READ, approvals: { kind: 'unread' } }
+        hitlLoading.value = true
+      })
+      act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS) })
+      expect(late()).toBe('false')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // The server refuses both Admin reads with 403; the whoami the transport
@@ -2088,10 +2143,9 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(refreshButton.textContent?.trim()).toBe('새로고침'))
   })
 
-  it('loads shell, board posts (with metaJson succession), and keeper asks via GraphQL without calling legacy REST routes', async () => {
+  it('loads shell and board posts (with metaJson succession) via GraphQL without calling legacy REST routes', async () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-pulse-b2', role: 'admin' })
     const requestedUrls: string[] = []
-    let asksUnavailable = false
     let boardDown = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2147,41 +2201,6 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
-        if (asksUnavailable) {
-          return json({
-            data: {
-              keeperAsks: {
-                __typename: 'KeeperAsksUnavailable',
-                detail: 'ask log locked',
-              },
-            },
-          })
-        }
-        return json({
-          data: {
-            keeperAsks: {
-              __typename: 'KeeperAsksList',
-              asks: [
-                {
-                  askId: 'ask-open',
-                  keeper: 'alpha',
-                  askedAt: 1_795_200_000,
-                  questions: [{ prompt: 'Ship PR?' }],
-                  resolution: { __typename: 'KeeperAskOpen', open: true },
-                },
-                {
-                  askId: 'ask-closed',
-                  keeper: 'beta',
-                  askedAt: 1_795_199_000,
-                  questions: [{ prompt: 'Already answered' }],
-                  resolution: { __typename: 'KeeperAskAnswered', answeredAt: 1_795_199_500 },
-                },
-              ],
-            },
-          },
-        })
-      }
       return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
     }))
 
@@ -2191,7 +2210,6 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataShellQuery'))).toBe(true)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataBoardPostsQuery'))).toBe(true)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperAsksQuery'))).toBe(true)
 
     const bundle = readPulseBundle()
     expect(bundle.shell).toMatchObject({
@@ -2215,27 +2233,11 @@ describe('PulseWorkspace DOM Integration', () => {
         succession_parent_id: 'post-root-0',
       }],
     })
-    expect(bundle.asks).toMatchObject({
-      kind: 'value',
-      data: [{
-        ask_id: 'ask-open',
-        keeper: 'alpha',
-        summary: 'Ship PR?',
-        created_at: 1_795_200_000,
-        question_count: 1,
-      }],
-    })
 
-    // Retryable 503 on board retains last posts; KeeperAsksUnavailable surfaces retryable failure.
-    asksUnavailable = true
+    // Retryable 503 on board retains last posts.
     boardDown = true
     await loadPulseBundle('manual')
     const afterFailure = readPulseBundle()
     expect(afterFailure.board).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 503 } })
-    expect(afterFailure.asks).toMatchObject({
-      kind: 'failed',
-      retryable: true,
-      error: { kind: 'server', status: 503, code: 'keeper_asks_unavailable', message: 'ask log locked' },
-    })
   })
 })

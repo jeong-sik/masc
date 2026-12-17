@@ -154,14 +154,13 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 - 주석은 「읽는 사람이 볼 것이 바뀔 때 Shell 을 다시 만든다」고 적는다(`shell-state.ts:772-780`). 서버는 비교하지 않으므로 이 주석은 틀렸다.
 - 시각 칸: 바이트와 실수 퍼센트는 probe TTL 마다 바뀐다(`keeper_disk_pressure.ml:224-251`). 화면은 그리지 않는다. 그리는 칸은 관찰자가 TTL 마다 재서 바뀔 때 알린다(때맞춘 알림).
 
-**③ `KeeperToolApprovalsQuery` (모든 화면의 Shell, Pulse)**
+**③ `KeeperToolApprovalsQuery` (모든 화면의 Shell)**
 
 - 읽는 것: Keeper 도구 승인 대기 목록이다(`dashboard/src/api/keeper-tool-approvals.ts:16-30`). 원천은 메모리의 승인 registry 다. registry 는 대기열이 아니다(`lib/keeper/keeper_tool_approval_registry.mli:1-18`).
 - 답을 바꾸는 사건은 `keeper_tool_approval_waits_changed` 하나다(`lib/keeper/keeper_tool_approval_broadcast.mli:1-14`).
 - 부르는 알림:
   - Shell 의 HITL(사람 확인이 필요한 일) 표가 `approval`, `approvals`, `approval:pending`, `tool_approval` 을 이 읽기로 보낸다(`shell-state.ts:1779-1798`).
   - 별칭 표는 대기 목록 변경, 대기열(waiting inventory) 변경, 승인 모드 변경, durable Gate 대기열 사건 `approval:*`, 확인 대기 변경을 `approval` 로 바꾼다(`observer.ts:115-122`). 알림 `gate` 도 `approval` 이 된다(`observer.ts:137-138`).
-  - Pulse 는 `keeper_turn` 에도 다시 읽는다(`dashboard/src/workspaces/pulse/pulse-data.ts:1494`).
 - 서버의 `gate` 는 입력 13가지와 직접 커밋 하나에서 나온다(`server_dashboard_observation_broadcast.ml:28-32`, `:35-36`, `:38`, `:58-60`, `external_activity_capture.ml:29`).
 - 어긋남: 그중 이 답을 바꾸는 것은 `Tool_approval_waits` 하나다.
 - 시각 칸: 없다. 고르는 칸은 물은 시각과 제한 시간 같은 고정 값이다(`keeper-tool-approvals.ts:16-30`).
@@ -373,7 +372,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
    |---|---|---|
    | ① 패치베이 | dataset `patchbay`, `lane_addons` | 없음. 흐름 탭의 카드 연동은 L6 까지 둔다 |
    | ② 디스크 | `runtime_resolved` | 없음. L4 에서 바뀐다 |
-   | ③ 도구 승인 | `gate` | 날 사건 별칭(`observer.ts:115-122`), Pulse 의 `keeper_turn`(`pulse-data.ts:1494`) |
+   | ③ 도구 승인 | `gate` | 날 사건 별칭(`observer.ts:115-122`) |
    | ④ Gate 대기열 | `gate` | 대기 목록·모드·대기열 날 사건 별칭(`observer.ts:115-117`) |
    | ⑤ Pulse Keepers | `keeper_composite`, `keeper_turns`, dataset `provider_standing`, 날 사건 `keeper_turn_succeeded`·`keeper_turn_complete` | memory 건강·모드·대기열·대기 목록 별칭(`observer.ts:114-117`), 다른 자원의 알림 |
 

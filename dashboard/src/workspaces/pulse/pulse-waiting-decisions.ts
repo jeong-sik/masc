@@ -1,12 +1,13 @@
 // The rows the shell holds that have come to rest on a person, as rows of the
 // Pulse attention queue.
 //
-// The queue named tool approvals, Keeper asks and failing Keepers, and its
-// empty state said that Goal confirmations and Channel Gate rows were not in
-// it. The shell reads those queues for the quick peek and the Inbox: at boot,
-// on the observer frames that name them, on reconnect and when one of those
-// screens opens. This module turns the same signals into rows, so the first
-// screen adds no read of its own.
+// The shell reads five lists for the quick peek and the Inbox: tool
+// approvals, Keeper asks, Channel Gate rows, Goal confirmations and
+// verifications. It reads them at boot, on the observer frames that name
+// them, on reconnect and when one of those screens opens. The queue lists the
+// same signals, so the first screen adds no read of its own. `pulse-model.ts`
+// makes the rows of the first two, this module those of the other three, and
+// the notes on a list that was not read whole cover all five.
 //
 // Not every row the shell holds waits on a person:
 // - A Channel Gate row is listed when a person has to decide it
@@ -28,12 +29,15 @@ import {
   reviewObservationDetail,
   reviewObservationLabel,
 } from '../../lib/review-observation'
-import type {
-  HitlSourceState,
-  HitlSourceStatusMap,
-  PendingGateItem,
-  PendingGoalConfirmItem,
-  PendingVerificationItem,
+import {
+  ALL_HITL_SOURCES,
+  HITL_SOURCE_LABELS,
+  type HitlSourceKey,
+  type HitlSourceState,
+  type HitlSourceStatusMap,
+  type PendingGateItem,
+  type PendingGoalConfirmItem,
+  type PendingVerificationItem,
 } from '../../shell/shell-state'
 import type { PulseAttentionItem } from './types'
 import { ROUTE } from '../../routes/paths'
@@ -220,14 +224,6 @@ export interface WaitingDecisionSourceNotes {
   readonly loading: boolean
 }
 
-type SourceKey = 'gate' | 'planning' | 'verification'
-
-const SOURCE_LABELS: Readonly<Record<SourceKey, string>> = {
-  gate: 'Channel Gate',
-  planning: 'Goal 확인',
-  verification: '검증 대기',
-}
-
 type SourceNote =
   | { readonly kind: 'settled' }
   | { readonly kind: 'loading' }
@@ -256,17 +252,17 @@ function sourceNote(label: string, state: HitlSourceState, reading: boolean, hel
   }
 }
 
-/** What the queue has to say about the three sources it takes from the shell. */
+/** What the queue has to say about the five lists it takes from the shell. */
 export function waitingDecisionSourceNotes(params: {
-  readonly status: Pick<HitlSourceStatusMap, SourceKey>
+  readonly status: HitlSourceStatusMap
   readonly reading: boolean
-  readonly held: Readonly<Record<SourceKey, number>>
+  readonly held: Readonly<Record<HitlSourceKey, number>>
 }): WaitingDecisionSourceNotes {
   const errors: string[] = []
   const unchecked: string[] = []
   let loading = false
-  for (const key of ['gate', 'planning', 'verification'] as const) {
-    const note = sourceNote(SOURCE_LABELS[key], params.status[key], params.reading, params.held[key])
+  for (const key of ALL_HITL_SOURCES) {
+    const note = sourceNote(HITL_SOURCE_LABELS[key], params.status[key], params.reading, params.held[key])
     switch (note.kind) {
       case 'settled':
         break

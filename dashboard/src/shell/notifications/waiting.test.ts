@@ -24,14 +24,14 @@ const WORKSPACE = 'ws-1'
 const ASKED_AT = 1_797_000_000
 
 function ask(askId: string): PendingAskItem {
-  return { askId, keeper: 'sangsu', prompt: '이대로 갈까요?', askedAt: ASKED_AT, workspaceId: WORKSPACE, revision: 'a-1' }
+  return { askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: ASKED_AT, workspaceId: WORKSPACE, revision: 'a-1' }
 }
 
 function approval(approvalId: string): PendingApprovalItem {
   return {
     approvalId, keeper: 'sangsu', toolCallId: `call-${approvalId}`, tool: 'tool_execute',
     args: '{"token":"secret-in-args"}', question: 'run with secret-in-question', because: '',
-    askedAt: ASKED_AT, workspaceId: WORKSPACE, revision: `${approvalId}:${ASKED_AT}`,
+    askedAt: ASKED_AT, timeoutSec: 600, workspaceId: WORKSPACE, revision: `${approvalId}:${ASKED_AT}`,
   }
 }
 

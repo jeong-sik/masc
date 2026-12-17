@@ -1,10 +1,10 @@
 /**
  * The open tool-approval waits of Keepers (`Query.keeperToolApprovals`).
  *
- * Shell, Pulse and Inbox each list the waits an operator can answer. They read
- * this one query, so the three lists are built from the same rows. The server
- * drops the waits of Keepers the signed-in session may not read, so an empty
- * list means no readable wait is open.
+ * Shell and Inbox each list the waits an operator can answer, and Pulse lists
+ * the Shell's. Both read this one query, so the lists are built from the same
+ * rows. The server drops the waits of Keepers the signed-in session may not
+ * read, so an empty list means no readable wait is open.
  */
 
 import { graphql } from 'relay-runtime'

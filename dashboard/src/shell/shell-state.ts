@@ -1034,6 +1034,8 @@ export interface PendingApprovalItem {
   readonly question: string
   readonly because: string
   readonly askedAt: number | null
+  /** Seconds after `askedAt` at which the wait times out. */
+  readonly timeoutSec: number
   readonly workspaceId: string
   readonly revision: string
 }
@@ -1055,6 +1057,7 @@ function pendingApprovalsOf(
       question: row.question,
       because: row.because,
       askedAt: row.askedAt,
+      timeoutSec: row.timeoutSec,
       workspaceId,
       revision: row.revision,
     })
@@ -1066,6 +1069,7 @@ export interface PendingAskItem {
   readonly askId: string
   readonly keeper: string
   readonly prompt: string
+  readonly questionCount: number
   readonly askedAt: number | null
   readonly workspaceId: string
   readonly revision: string
@@ -1142,7 +1146,7 @@ export interface HitlUncheckedSource {
   readonly state: Exclude<HitlSourceState, { readonly kind: 'ok' }>
 }
 
-const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
+export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
   approvals: '도구 승인',
   asks: 'Keeper 질문',
   gate: 'Channel Gate',
@@ -1203,7 +1207,7 @@ export const hasFastApprovalStripContent = computed<boolean>(
     || (canAccessMemberWorkspace(authSession.value) && inboxUncheckedSources.value.length > 0),
 )
 
-const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
 interface InflightHitlSource {
   readonly controller: AbortController
   readonly epoch: number
@@ -1290,6 +1294,7 @@ function fetchSingleHitlSource(
             askId: ask.askId,
             keeper: ask.keeper,
             prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
+            questionCount: ask.questionCount,
             askedAt: ask.askedAt,
             workspaceId,
             revision: ask.revision,

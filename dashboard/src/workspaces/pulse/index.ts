@@ -34,7 +34,7 @@ import {
   type TimeWindow,
 } from '../../core/time-window'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
-import { useLateRead } from '../../core/late-read'
+import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
@@ -68,6 +68,8 @@ import {
 import {
   effectiveHitlSourceStatus,
   hitlLoading,
+  pendingApprovals,
+  pendingAsks,
   pendingGateApprovals,
   pendingGoalConfirmations,
   pendingVerifications,
@@ -253,8 +255,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   // A re-read marks each source stale for as long as it is out; "지연됨" is
   // for a source that stays that way.
   const late = {
-    approvals: useLateRead(bundle.approvals),
-    asks: useLateRead(bundle.asks),
     keepers: useLateRead(bundle.keepers),
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
@@ -305,7 +305,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const refreshAll = useCallback(async () => {
     await Promise.all([
       refresh('manual'),
-      refreshPendingHitl(undefined, { sources: ['gate', 'planning', 'verification'] }),
+      refreshPendingHitl(),
     ])
   }, [refresh])
 
@@ -365,9 +365,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const keepersList: readonly PulseKeeperRow[] = bundle.keepers.kind === 'value' ? bundle.keepers.data : []
   const knownKeeperSet = useMemo(() => new Set(keepersList.map((k) => k.name)), [keepersList])
 
-  // The shell reads these three for the quick peek and the Inbox; the queue
+  // The shell reads these five for the quick peek and the Inbox; the queue
   // lists them beside its own sources. Only the refresh button asks the shell
   // to read them again.
+  const waitingApprovals = pendingApprovals.value
+  const waitingAsks = pendingAsks.value
   const waitingGates = pendingGateApprovals.value
   const waitingGoalConfirmations = pendingGoalConfirmations.value
   const waitingVerifications = pendingVerifications.value
@@ -375,11 +377,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     status: effectiveHitlSourceStatus.value,
     reading: hitlLoading.value,
     held: {
+      approvals: waitingApprovals.length,
+      asks: waitingAsks.length,
       gate: waitingGates.length,
       planning: waitingGoalConfirmations.length,
       verification: waitingVerifications.length,
     },
   })
+  // A first read that is out is loading, not late: there are no rows yet.
+  const waitingLate = useStayedTrue(hitlLoading.value && !waitingDecisionNotes.loading, READ_LATE_AFTER_MS)
 
   const attentionElsewhere = useMemo(
     () => waitingElsewhereNote({ gates: waitingGates, verifications: waitingVerifications }),
@@ -394,8 +400,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     () =>
       orderAttentionRows([
         ...buildAttentionQueue({
-          approvals: bundle.approvals.kind === 'value' ? bundle.approvals.data : [],
-          asks: bundle.asks.kind === 'value' ? bundle.asks.data : [],
+          approvals: waitingApprovals,
+          asks: waitingAsks,
           keepers: keepersList,
         }),
         ...buildWaitingDecisionRows({
@@ -405,7 +411,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         }),
         ...buildUnansweredRejectionRows(bundle.shell.kind === 'value' ? bundle.shell.data.scorecard : null),
       ]),
-    [bundle.approvals, bundle.asks, bundle.shell, keepersList, waitingGates, waitingGoalConfirmations, waitingVerifications],
+    [bundle.shell, keepersList, waitingApprovals, waitingAsks, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
 
   const fleetGroups = useMemo(
@@ -448,8 +454,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     && (candleDigest.total_events > 0 || candleDigest.circulating_milli !== '0')
 
   const attentionErrors: string[] = []
-  if (bundle.approvals.kind === 'failed') attentionErrors.push(`도구 승인 조회 실패: ${bundle.approvals.error.message}`)
-  if (bundle.asks.kind === 'failed') attentionErrors.push(`Keeper 질문 조회 실패: ${bundle.asks.error.message}`)
   if (bundle.keepers.kind === 'failed') {
     attentionErrors.push(`Keeper 상태 조회 실패: ${bundle.keepers.error.message}`)
   } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
@@ -458,12 +462,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   if (bundle.shell.kind === 'failed') attentionErrors.push(`${UNANSWERED_REJECTIONS_LABEL} 조회 실패: ${bundle.shell.error.message}`)
   attentionErrors.push(...waitingDecisionNotes.errors)
   const attentionUnchecked: string[] = []
-  if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
-    attentionUnchecked.push('도구 승인 (미확인)')
-  }
-  if (bundle.asks.kind === 'absent' || bundle.asks.kind === 'unreported') {
-    attentionUnchecked.push('Keeper 질문 (미확인)')
-  }
   if (bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported') {
     attentionUnchecked.push('Keeper 상태 (미확인)')
   }
@@ -477,9 +475,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   }
   attentionUnchecked.push(...waitingDecisionNotes.unchecked)
   const attentionLoading =
-    bundle.approvals.kind === 'loading' || bundle.asks.kind === 'loading' || bundle.keepers.kind === 'loading'
-    || bundle.shell.kind === 'loading' || waitingDecisionNotes.loading
-  const attentionStale = late.approvals || late.asks || late.keepers
+    bundle.keepers.kind === 'loading' || bundle.shell.kind === 'loading' || waitingDecisionNotes.loading
+  const attentionStale = late.keepers || waitingLate
   // A row that reports a state and asks nobody for a decision does not turn
   // the pill to a warning on its own.
   const attentionAsksSomeone = attentionItems.some((item) => item.severity !== 'info')

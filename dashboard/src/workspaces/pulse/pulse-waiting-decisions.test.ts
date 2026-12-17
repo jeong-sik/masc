@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { ReviewObservation, ReviewStopCause } from '../../lib/review-observation'
 import type {
   HitlSourceStatusMap,
+  PendingApprovalItem,
+  PendingAskItem,
   PendingGateItem,
   PendingGoalConfirmItem,
   PendingVerificationItem,
@@ -12,7 +14,6 @@ import {
   waitingDecisionSourceNotes,
   waitingElsewhereNote,
 } from './pulse-waiting-decisions'
-import type { PulseApprovalItem, PulseAskItem } from './types'
 
 const T0_SEC = 1_795_000_000
 
@@ -200,24 +201,29 @@ describe('workspaces/pulse waiting decisions', () => {
     })
   })
 
-  const approval = (id: string, askedAt: number, timeoutSec: number | null): PulseApprovalItem => ({
-    approval_id: id,
+  const approval = (id: string, askedAt: number, timeoutSec: number): PendingApprovalItem => ({
+    approvalId: id,
     keeper: 'sample-keeper',
-    tool_call_id: `tc-${id}`,
+    toolCallId: `tc-${id}`,
     tool: 'bash',
+    args: '{}',
     question: 'Run it?',
-    because: null,
-    asked_at: askedAt,
-    timeout_sec: timeoutSec,
+    because: '',
+    askedAt,
+    timeoutSec,
+    workspaceId: 'default',
+    revision: `${id}:${askedAt}`,
   })
 
   it('orders the shell rows with the rest of the queue: held calls first, then the longest wait', () => {
-    const ask: PulseAskItem = {
-      ask_id: 'ask-1',
+    const ask: PendingAskItem = {
+      askId: 'ask-1',
       keeper: 'sample-keeper',
-      question_count: 1,
-      summary: 'Which branch?',
-      created_at: T0_SEC + 30,
+      prompt: 'Which branch?',
+      questionCount: 1,
+      askedAt: T0_SEC + 30,
+      workspaceId: 'default',
+      revision: 'a-1',
     }
     const ordered = orderAttentionRows([
       ...buildAttentionQueue({ approvals: [], asks: [ask], keepers: [] }),
@@ -250,12 +256,6 @@ describe('workspaces/pulse waiting decisions', () => {
     ])
     // Nearest deadline first, then the rows without one, earliest first.
     expect(ordered.slice(0, 3).map((row) => row.id)).toEqual(['approval:soon', 'approval:late', 'gate:gate-0'])
-    // An approval with no timeout has no deadline and takes its place by age.
-    const untimed = orderAttentionRows([
-      ...buildWaitingDecisionRows({ ...none, gates: gates.slice(0, 1) }),
-      ...buildAttentionQueue({ approvals: [approval('open', T0_SEC - 20, null)], asks: [], keepers: [] }),
-    ])
-    expect(untimed.map((row) => row.id)).toEqual(['gate:gate-0', 'approval:open'])
   })
 
   const ok: HitlSourceStatusMap = {
@@ -265,7 +265,7 @@ describe('workspaces/pulse waiting decisions', () => {
     planning: { kind: 'ok' },
     verification: { kind: 'ok' },
   }
-  const nothingHeld = { gate: 0, planning: 0, verification: 0 }
+  const nothingHeld = { approvals: 0, asks: 0, gate: 0, planning: 0, verification: 0 }
 
   it('says which shell source failed and which was not read whole, with the reason', () => {
     expect(waitingDecisionSourceNotes({ status: ok, reading: false, held: nothingHeld }))
@@ -273,6 +273,8 @@ describe('workspaces/pulse waiting decisions', () => {
     expect(
       waitingDecisionSourceNotes({
         status: {
+          approvals: { kind: 'failed', message: 'HTTP 500' },
+          asks: { kind: 'unread' },
           gate: { kind: 'failed', message: 'HTTP 503' },
           planning: { kind: 'unread' },
           verification: { kind: 'partial', message: '읽기 불가 3건' },
@@ -281,8 +283,8 @@ describe('workspaces/pulse waiting decisions', () => {
         held: nothingHeld,
       }),
     ).toEqual({
-      errors: ['Channel Gate 조회 실패: HTTP 503'],
-      unchecked: ['Goal 확인 (조회 대기)', '검증 대기 (일부만 확인: 읽기 불가 3건)'],
+      errors: ['도구 승인 조회 실패: HTTP 500', 'Channel Gate 조회 실패: HTTP 503'],
+      unchecked: ['Keeper 질문 (조회 대기)', 'Goal 확인 (조회 대기)', '검증 대기 (일부만 확인: 읽기 불가 3건)'],
       loading: false,
     })
     expect(
@@ -292,14 +294,6 @@ describe('workspaces/pulse waiting decisions', () => {
         held: nothingHeld,
       }).unchecked,
     ).toEqual(['검증 대기 (복구본: backlog 복구본)'])
-    // A source the queue does not take from the shell says nothing here.
-    const otherSourcesDown: HitlSourceStatusMap = {
-      ...ok,
-      approvals: { kind: 'failed', message: 'x' },
-      asks: { kind: 'unread' },
-    }
-    expect(waitingDecisionSourceNotes({ status: otherSourcesDown, reading: false, held: nothingHeld }))
-      .toEqual({ errors: [], unchecked: [], loading: false })
   })
 
   it('reads an unread source as loading while the shell has a read out', () => {
@@ -321,7 +315,7 @@ describe('workspaces/pulse waiting decisions', () => {
       waitingDecisionSourceNotes({
         status: { ...ok, gate: { kind: 'failed', message: 'HTTP 503' } },
         reading: false,
-        held: { gate: 2, planning: 0, verification: 0 },
+        held: { ...nothingHeld, gate: 2 },
       }).errors,
     ).toEqual(['Channel Gate 조회 실패: HTTP 503 (아래 Channel Gate 행은 마지막으로 읽은 것)'])
   })

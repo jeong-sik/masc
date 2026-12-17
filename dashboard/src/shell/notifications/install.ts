@@ -18,6 +18,7 @@ import {
 } from './store'
 import { leadWaitNotices } from './notice-lead'
 import { watchWaitingNotifications } from './waiting'
+import { forgetDroppedSubscription } from './web-push-device'
 
 type NotificationEngine = typeof import('./engine')
 export type NotificationFeedKey = import('./engine').NotificationFeedKey
@@ -102,6 +103,15 @@ export function installShellNotifications(): () => void {
   const stopWorkerOpens = listenForWorkerOpens()
   const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
+  // The server drops a subscription without telling the browser; once an Admin
+  // is signed in, this browser lets go of one the server no longer has.
+  let devicesChecked = false
+  const checkDevices = (): void => {
+    if (devicesChecked || !canAccessAdmin(authSession.peek())) return
+    devicesChecked = true
+    void forgetDroppedSubscription()
+  }
+  checkDevices()
 
   let debounce: ReturnType<typeof setTimeout> | null = null
   const pendingFeeds = new Set<NotificationFeedKey>()
@@ -112,6 +122,7 @@ export function installShellNotifications(): () => void {
   // same one keeps the panel and still tells what began to wait meanwhile.
   let previousIdentity = notificationScopeIdentity()
   const unsubscribeEpoch = sessionEpoch.subscribe(() => {
+    checkDevices()
     if (debounce !== null) {
       clearTimeout(debounce)
       debounce = null

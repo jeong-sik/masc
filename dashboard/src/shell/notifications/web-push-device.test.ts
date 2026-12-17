@@ -1,0 +1,179 @@
+// @vitest-environment happy-dom
+import { createHash } from 'node:crypto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { pushPermission } from './push'
+import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving } from './web-push-device'
+
+const ENDPOINT = 'https://push.example/send/this-browser'
+const KEY_BYTES = Uint8Array.from({ length: 65 }, (_, index) => (index === 0 ? 4 : index))
+const KEY = Buffer.from(KEY_BYTES).toString('base64url')
+
+const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+
+function device(id: string, endpoint: string) {
+  return { id, origin: 'https://push.example', account: 'u-1', savedAt: 1_797_000_000, endpointDigest: digest(endpoint) }
+}
+
+interface Operation { readonly name: string; readonly variables: Record<string, unknown> }
+
+/** A GraphQL server that answers each operation by its name. */
+function stubServer(answer: (operation: Operation) => { status?: number; body: unknown }) {
+  const operations: Operation[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'https://masc.example')
+    const posted = typeof init?.body === 'string' ? (JSON.parse(init.body) as { operationName?: string; variables?: Record<string, unknown> }) : null
+    const operation = posted === null
+      ? { name: url.searchParams.get('operationName') ?? '', variables: JSON.parse(url.searchParams.get('variables') ?? '{}') as Record<string, unknown> }
+      : { name: posted.operationName ?? '', variables: posted.variables ?? {} }
+    operations.push(operation)
+    const { status = 200, body } = answer(operation)
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  }))
+  return operations
+}
+
+function listAnswer(devices: readonly ReturnType<typeof device>[]) {
+  return { body: { data: { webPushKey: KEY, webPushSubscriptions: devices } } }
+}
+
+/** A subscription the browser holds, made for `key`. */
+function subscription(endpoint: string, key: Uint8Array) {
+  return {
+    endpoint,
+    options: { applicationServerKey: key.slice().buffer },
+    unsubscribe: vi.fn(async () => true),
+    toJSON: () => ({ endpoint, keys: { p256dh: 'p256dh-key', auth: 'auth-key' } }),
+  }
+}
+
+/** The dashboard's worker registered in this browser, holding `held`. */
+function stubWorker(held: ReturnType<typeof subscription> | null) {
+  const made = subscription(ENDPOINT, KEY_BYTES)
+  const pushManager = {
+    getSubscription: vi.fn(async () => held),
+    subscribe: vi.fn(async (_options: PushSubscriptionOptionsInit) => made),
+  }
+  const registration = { active: {}, installing: null, waiting: null, pushManager }
+  const container = {
+    getRegistration: vi.fn(async () => registration),
+    register: vi.fn(async () => registration),
+  }
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container })
+  return { container, pushManager, made }
+}
+
+function stubPermission(answer: NotificationPermission) {
+  vi.stubGlobal('Notification', class {
+    static permission: NotificationPermission = 'default'
+    static requestPermission = vi.fn(async () => answer)
+  })
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(navigator, 'serviceWorker')
+  vi.unstubAllGlobals()
+  pushPermission.value = 'unsupported'
+  resetRelayEnvironmentForTest()
+})
+
+describe('this browser and the server\'s list', () => {
+  it('finds this browser in the list by its endpoint digest', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    stubServer(() => listAnswer([device('a', 'https://push.example/other'), device('b', ENDPOINT)]))
+    const result = await loadPushDevices()
+    expect(result.ok && result.value.thisDevice?.id).toBe('b')
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('lets go of a subscription the server no longer has, and saves nothing', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const operations = stubServer(() => listAnswer([device('a', 'https://push.example/other')]))
+    const result = await loadPushDevices()
+    expect(result.ok && result.value.thisDevice).toBeNull()
+    expect(held.unsubscribe).toHaveBeenCalledOnce()
+    expect(operations.map((operation) => operation.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it('reads the list on open only when this browser holds a subscription', async () => {
+    stubWorker(null)
+    const operations = stubServer(() => listAnswer([]))
+    await forgetDroppedSubscription()
+    expect(operations).toEqual([])
+  })
+
+  it('tells a server without the list from a read that failed', async () => {
+    stubServer(() => ({ status: 404, body: {} }))
+    expect(await loadPushDevices()).toEqual({ ok: false, error: { kind: 'absent' } })
+    resetRelayEnvironmentForTest()
+    stubServer(() => ({ body: { errors: [{ message: 'forbidden: CanAdmin' }] } }))
+    const failed = await loadPushDevices()
+    expect(!failed.ok && failed.error.kind).toBe('failed')
+  })
+})
+
+describe('the button', () => {
+  it('subscribes with the server key and saves the keys the browser gives', async () => {
+    stubPermission('granted')
+    const worker = stubWorker(null)
+    const operations = stubServer((operation) => operation.name === 'WebPushDeviceSaveMutation'
+      ? { body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }
+      : listAnswer([]))
+    expect(await receiveOnThisDevice(KEY)).toEqual({ ok: true, value: 'new-id' })
+    expect(worker.container.register).toHaveBeenCalledWith('/dashboard/sw.js', { scope: '/dashboard/' })
+    expect(worker.pushManager.subscribe).toHaveBeenCalledOnce()
+    const options = worker.pushManager.subscribe.mock.calls[0]![0]
+    expect(options.userVisibleOnly).toBe(true)
+    expect(Array.from(options.applicationServerKey as Uint8Array)).toEqual(Array.from(KEY_BYTES))
+    expect(operations.at(-1)).toEqual({
+      name: 'WebPushDeviceSaveMutation',
+      variables: { auth: 'auth-key', endpoint: ENDPOINT, p256dh: 'p256dh-key' },
+    })
+  })
+
+  it('lets go of a subscription made for another key before subscribing', async () => {
+    stubPermission('granted')
+    const old = subscription('https://push.example/old', Uint8Array.from({ length: 65 }, () => 9))
+    const worker = stubWorker(old)
+    stubServer(() => ({ body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }))
+    await receiveOnThisDevice(KEY)
+    expect(old.unsubscribe).toHaveBeenCalledOnce()
+    expect(worker.pushManager.subscribe).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a subscription made for this key', async () => {
+    stubPermission('granted')
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    const worker = stubWorker(held)
+    stubServer(() => ({ body: { data: { saveWebPushSubscription: { id: 'same-id' } } } }))
+    expect(await receiveOnThisDevice(KEY)).toEqual({ ok: true, value: 'same-id' })
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('shows why the server refused to save', async () => {
+    stubPermission('granted')
+    stubWorker(null)
+    stubServer(() => ({ body: { data: null, errors: [{ message: 'a subscription is saved by a person' }] } }))
+    expect(await receiveOnThisDevice(KEY)).toEqual({ ok: false, error: 'a subscription is saved by a person' })
+  })
+
+  it('subscribes nothing without permission', async () => {
+    stubPermission('denied')
+    const worker = stubWorker(null)
+    const result = await receiveOnThisDevice(KEY)
+    expect(result.ok).toBe(false)
+    expect(worker.container.register).not.toHaveBeenCalled()
+  })
+
+  it('stops this browser here and on the server', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
+    expect(await stopReceiving(device('b', ENDPOINT), true)).toEqual({ ok: true, value: true })
+    expect(held.unsubscribe).toHaveBeenCalledOnce()
+    expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'b' } }])
+  })
+})

@@ -3,7 +3,8 @@
  *
  * Lists what the current session can read, newest first, with a filter by kind.
  * A row click marks it read and opens where it happened. Browser push is
- * opt-in from here; the badge and this list never depend on it.
+ * opt-in from here, and so is receiving waits with the dashboard closed; the
+ * badge and this list never depend on either.
  */
 
 import { html } from '../lib/html'
@@ -18,6 +19,7 @@ import {
   type ShellNotification,
   type ShellNotificationKind,
 } from './notifications/model'
+import { PushDevicesSection } from './notifications/push-devices'
 import { pushPermission, requestPushPermission } from './notifications/push'
 import {
   markAllShellNotificationsRead,
@@ -121,6 +123,7 @@ export function NotificationsOverlayBody(): ReactElement {
       </div>
 
       ${pushNotice()}
+      ${admin && html`<${PushDevicesSection} />`}
 
       ${shown.length === 0
         ? html`<p className="ap-muted ap-notif-empty" data-testid="notifications-empty">

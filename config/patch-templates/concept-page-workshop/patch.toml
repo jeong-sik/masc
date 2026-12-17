@@ -1,0 +1,114 @@
+# 개념 설명 페이지 제작소 (RFC a-production-template-brings-qualified-desks-and-typed-checks §3)
+#
+# 게시판 요청 하나가 개념 페이지 하나가 됩니다. 책상은 다섯입니다.
+#   group:concept-intake   접수. 요청을 읽고 페이지의 Goal 과 설계 Task 를 만듭니다.
+#   group:concept-design   설계. 설계 문서를 쓰고 design 검사를 통과한 뒤 제출합니다.
+#   group:concept-figure   그림. 승인된 설계대로 페이지와 그림을 만들고 page 검사를 통과한 뒤 제출합니다.
+#   group:concept-lead     책임. 승인된 페이지를 사람 확인으로 올리고, 멈춘 검사와 줄지 않는 반려를 사람에게 묻습니다.
+#   group:concept-publish  게시. 사람이 Goal 을 확인하면 Cloudflare 에 내보냅니다. Cloudflare 연결이 자격입니다.
+#
+# 반려는 케이블 없이 masc 가 제출한 Keeper 에게 돌려보냅니다. 같은 책상으로 가는 반려 케이블은 두지 않습니다.
+# 검사를 통과한 것만으로는 다음 책상으로 넘기지 않습니다. 넘기는 것은 판정 권한의 승인입니다.
+# 검사 정의는 상자(runner)와 하네스(harness_sha256) 없이 실립니다. 운영자가 그룹 파일이나 saveKeeperGroup 으로 채웁니다.
+# domain:goals 는 워크스페이스의 모든 Goal 완료에 울립니다. 게시 책상의 지시문이 이 제작소의 Goal 인지 가립니다.
+
+[patch]
+name = "개념 설명 페이지 제작소"
+description = "게시판 요청을 접수 책상이 받아 페이지의 Goal과 설계 Task를 만듭니다. 설계와 그림 책상은 그룹이 정한 검사를 통과한 뒤 제출하고, 승인되면 다음 책상이 깨어납니다. 멈춘 검사와 줄지 않는 반려는 책임 책상이 사람에게 묻습니다. 사람이 Goal을 확인하면 게시 책상이 Cloudflare에 내보냅니다."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "design-atelier"
+
+[[cables]]
+id = "request-to-intake"
+from = "board:concept-requests.out.post_published"
+to = "group:concept-intake.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# 접수 책상의 Keeper 가 만든 Task 에서만 울립니다. 그림 책상이 만든 자기 Task 는 여기로 오지 않습니다.
+[[cables]]
+id = "intake-to-design"
+from = "group:concept-intake.out.task_created"
+to = "group:concept-design.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "design-approved-to-figure"
+from = "group:concept-design.out.verdict_approved"
+to = "group:concept-figure.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "figure-approved-to-lead"
+from = "group:concept-figure.out.verdict_approved"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# 줄지 않는 실패나 검사가 고칠 수 없다고 한 실패입니다.
+[[cables]]
+id = "design-check-stopped-to-lead"
+from = "group:concept-design.out.check_stopped"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# 판정이 아닌 출력이나 한도를 넘긴 검사입니다. 하네스나 한도를 고칠 사람은 운영자입니다.
+[[cables]]
+id = "design-check-invalid-to-lead"
+from = "group:concept-design.out.check_invalid"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# 결함을 적은 반려가 기준 반려보다 줄지 않았습니다. 반려 자체는 masc 가 제출한 Keeper 에게 돌려보냅니다.
+[[cables]]
+id = "design-verdict-stopped-to-lead"
+from = "group:concept-design.out.verdict_stopped"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "figure-check-stopped-to-lead"
+from = "group:concept-figure.out.check_stopped"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "figure-check-invalid-to-lead"
+from = "group:concept-figure.out.check_invalid"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "figure-verdict-stopped-to-lead"
+from = "group:concept-figure.out.verdict_stopped"
+to = "group:concept-lead.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# Goal 에는 들어가는 잭이 없습니다. 사람이 확인해야 completed 가 됩니다.
+[[cables]]
+id = "confirmed-to-publish"
+from = "domain:goals.out.completed"
+to = "group:concept-publish.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

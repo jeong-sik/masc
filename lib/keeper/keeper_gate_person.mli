@@ -9,7 +9,6 @@ val waits_for_person :
     function it returns judges the rows of that workspace under them.
 
     A row the Auto Judge handed over or stopped on waits for a person. One it is
-    working on does not. A queued one waits for a person unless the judge was
-    started for it: the row's own lane is in [Auto_judge], and so is the
-    workspace lane, without which no judge runs. A lane whose mode cannot be read
-    defers to a person, as the Gate does. *)
+    working on does not. A queued one waits for a person unless the judge may
+    take it ({!Keeper_gate_auto_judge_queue.judge_takes}), the same rule every
+    judge start, resume and retry asks. *)

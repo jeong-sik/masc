@@ -150,7 +150,7 @@ type auto_judge_retry_error =
   | Retry_row_lookup_failed of Keeper_approval_queue_result.storage_error
       (** The pending row could not be read. *)
   | Retry_not_auto_judge of string
-      (** The owner's effective mode is not auto_judge. *)
+      (** The workspace lane, or the entry's own lane, is not in auto_judge. *)
   | Retry_not_blocked of string
       (** The CAS predicate did not hold: the row is not a blocked summary. *)
   | Retry_cas_rejected of Keeper_approval_queue_result.exact_attempt_error

@@ -67,8 +67,9 @@ let recovered_work_for_base_path ~base_path =
     |> Result.map_error (fun reason ->
       ({ path = base_path; reason } : Keeper_approval_queue_result.storage_error))
   in
-  (* Boot recovery mirrors [drain_auto_judges]: every pending entry of this
-     workspace is decided under the workspace mode, read once. *)
+  (* Boot recovery mirrors [drain_auto_judges]: the workspace mode, read once,
+     decides whether any judge work resumes, and each entry's own lane
+     ([judge_takes]) decides whether that entry is judge work. *)
   match Keeper_gate_mode.read ~base_path with
   | Error detail ->
     Log.Keeper.error
@@ -91,9 +92,11 @@ let recovered_work_for_base_path ~base_path =
       | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
         Auto_judge_owner_set.empty
     in
+    let takes = judge_takes ~base_path in
     let recovered_work_for_entry
           (entry : Keeper_approval_queue_rules_types.pending_approval)
       =
+      if not (takes entry) then None else
       match classify_auto_judge_entry entry with
       | Auto_judge_not_requested
       | Auto_judge_pending_unbound ->
@@ -209,8 +212,8 @@ and retry_blocked_auto_judge_typed
     canonical_base_path base_path
     |> Result.map_error (fun detail -> Retry_mode_unreadable detail)
   in
-  (* Same admission rule as [drain_auto_judges]: the entry is decided under
-     the mode of the workspace that holds it. *)
+  (* Same admission rule as [drain_auto_judges]: the workspace mode of the
+     workspace that holds the entry, and the entry's own lane. *)
   match Keeper_gate_mode.read ~base_path with
   | Error detail -> Error (Retry_mode_unreadable detail)
   | Ok workspace_mode ->
@@ -224,6 +227,8 @@ and retry_blocked_auto_judge_typed
      | Ok (Some entry) ->
        (match workspace_mode with
         | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
+          Error (Retry_not_auto_judge entry.keeper_name)
+        | Keeper_gate_mode.Auto_judge when not (judge_takes ~base_path entry) ->
           Error (Retry_not_auto_judge entry.keeper_name)
         | Keeper_gate_mode.Auto_judge ->
        (match
@@ -436,10 +441,11 @@ let request_operator_auto_judge_recovery ~base_path =
            | Error error ->
              Error (Keeper_approval_queue_result.storage_error_to_string error)
            | Ok entries ->
+             let takes = judge_takes ~base_path in
              let queued =
                List.fold_left
                  (fun count (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-                    if auto_judge_entry_ready entry then count + 1 else count)
+                    if takes entry && auto_judge_entry_ready entry then count + 1 else count)
                  0
                  entries
              in

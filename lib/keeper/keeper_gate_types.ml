@@ -92,6 +92,16 @@ let replayable_operation operation =
   else None
 ;;
 
+type lane =
+  | Workspace_lane
+  | External_service_lane
+
+let lane_of_operation operation =
+  if String.equal operation identity_call_gate_operation
+  then External_service_lane
+  else Workspace_lane
+;;
+
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run
   ; result : Masc_exec.Exec_dispatch.dispatch_result

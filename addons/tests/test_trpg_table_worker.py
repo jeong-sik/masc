@@ -21,6 +21,7 @@ import urllib.request
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 SERVER = PACKAGE / "server.py"
 sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
 from themes import THEMES  # noqa: E402
 
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
@@ -166,6 +167,30 @@ class OverStdio(unittest.TestCase):
             self.assertEqual(json.loads(answer.read())["total"], 0)
         self.assertEqual(self.worker.requests(), [])
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+
+    def test_the_manifest_says_the_names_the_worker_has(self):
+        """The host reads the manifest before the worker runs, so it says the
+        worker's lanes, fields and action again."""
+        manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
+        tools = {tool["name"]: tool["inputSchema"] for tool in self.worker.rpc("tools/list", {})["result"]["tools"]}
+        self.assertIn(manifest["world"]["actions"]["tool"], tools)
+        self.assertEqual(tools["lane_observe"]["properties"]["binding"],
+                         json.loads(manifest["interface"]["binding_schema"]))
+        self.scene()
+        self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
+        lanes = self.worker.lanes(self.worker.observe())
+        # Every lane rings an output but the one that says where the screen is.
+        self.assertEqual({lane for output in manifest["world"]["outputs"].values() for lane in output["lanes"]},
+                         set(lanes) - {"trpg/screen"})
+        shown = json.loads(manifest["interface"]["presentation"])
+        for reading in shown["readings"]:
+            with self.subTest(reading=reading["label"]):
+                field, = reading["path"]
+                self.assertTrue(all(field in row["fields"] for row in lanes[reading["lane_id"]]))
+        button, = shown["actions"]
+        row, = lanes[button["lane_id"]]
+        pressed = {**button["fixed"], **{name: row["fields"][field] for name, (field,) in button["from_row"].items()}}
+        self.assertEqual(self.worker.act("r-1", pressed)["result"], {"round": 1, "closed": True})
 
     def test_a_round_over_stdio(self):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-0",

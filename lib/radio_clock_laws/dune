@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision of one radio channel
+;; (proofs/radio_clock/RadioClockLaws.v).
+
+(library
+ (name masc_radio_clock_laws)
+ (public_name masc.radio_clock_laws)
+ (wrapped false))

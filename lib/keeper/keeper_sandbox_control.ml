@@ -252,7 +252,7 @@ let start_managed_container
                       "--env";
                       "HOME=/tmp";
                     ]
-                    @ Env_config_sandbox.Hardening.read_only_rootfs_args ()
+                    @ Env_config_sandbox.Hardening.read_only_rootfs_args
                     @ [
                       "--tmpfs";
                       Env_config_sandbox.Hardening.tmpfs_mount ();

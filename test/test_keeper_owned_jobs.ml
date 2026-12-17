@@ -133,7 +133,6 @@ let with_fixture ?fixture_base_path ?continuation_channel ?(parent_alias=false) 
   with_environment
     [ "MASC_TEST_FAKE_DOCKER_PATH", Some docker
     ; "DOCKER_CONTEXT", None; "DOCKER_HOST", None; "DOCKER_TLS_VERIFY", None
-    ; "MASC_KEEPER_SANDBOX_RELAX_FS", Some "false"
     ; "MASC_KEEPER_SANDBOX_MEMORY", Some "2g"
     ; "MASC_KEEPER_SANDBOX_PIDS_LIMIT", Some "128"
     ; "MASC_KEEPER_SANDBOX_NOFILE_LIMIT", Some "245760"

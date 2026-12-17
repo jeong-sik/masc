@@ -434,6 +434,59 @@ let test_only_waiting_cables_are_sent_again () =
   Host.publish_owed ~ground:nothing_left ~config ~exits;
   Alcotest.(check int) "a closed receipt sends nothing" 2 (List.length !sent)
 
+(* A patch is saved after the host reads it and before the waiting result
+   goes out, and it leads the same cable to another Keeper. The result goes
+   where the patch the host read leads it. The saved text has another length,
+   so the patch cache takes the file for a new one even when its times have
+   not moved. *)
+let test_a_patch_saved_while_a_result_goes_out () =
+  with_workspace @@ fun ~base_path ~config ->
+  let told keeper =
+    patch_text
+      [ ( "tell"
+        , "walk:lookup.out.answered"
+        , Printf.sprintf "keeper:%s.in.inbox" keeper
+        , "now" )
+      ]
+  in
+  save_patch ~base_path (told "watcher");
+  let walk = walk_named (read_patch (told "watcher")) "lookup" in
+  let exits = Masc.Patchbay_runtime.walk_exits ~config in
+  let not_sent =
+    { exits with
+      Host.send =
+        (fun ~patch_id:_ ~cable_ids:_ ~happened_at:_ ~outcome:_ _ ->
+          Error "nothing is sent yet")
+    }
+  in
+  let saved_after_the_reading =
+    { exits with
+      Host.wiring =
+        (fun ~patch_id ->
+          let read = exits.wiring ~patch_id in
+          save_patch ~base_path (told "alpha");
+          read)
+    }
+  in
+  let task_id = create_task config "Ship the importer" in
+  let (_ : string) =
+    delivered_row
+      (dispatch
+         ~ground:(ground ~base_path ~given:(ref []) (Answers "ship it"))
+         ~config ~exits:not_sent ~walk
+         (task_event ~event_id:"ev-1" ~task_id))
+  in
+  check_statuses "the cable waits" ("settled", [ ("tell", "pending") ])
+    (receipt ~config ~walk ~event_id:"ev-1");
+  Host.publish_owed ~ground:nothing_left ~config ~exits:saved_after_the_reading;
+  check_rows ~base_path "the Keeper wired since gets no past answer" []
+    "alpha";
+  check_rows ~base_path "the Keeper the result was for gets it"
+    [ ("immediate", Some "ship it") ] "watcher";
+  check_statuses "the cable took the answer"
+    ("emitted", [ ("tell", "accepted") ])
+    (receipt ~config ~walk ~event_id:"ev-1")
+
 (* What a stopped server leaves: its claim names a process that is gone. *)
 let left_by_a_stopped_server ~config (r : R.t) =
   let module I = Patch_walk_incarnation in
@@ -817,6 +870,8 @@ let () =
             test_one_event_runs_one_walk
         ; Alcotest.test_case "only waiting cables are sent again" `Quick
             test_only_waiting_cables_are_sent_again
+        ; Alcotest.test_case "a patch saved while a result goes out" `Quick
+            test_a_patch_saved_while_a_result_goes_out
         ] )
     ; ( "restart"
       , [ Alcotest.test_case "a start takes up left walks" `Quick

@@ -27,6 +27,14 @@
 - Remove `request_hold_seconds = 0` and `panel_pickup_hold_seconds = 0` from
   `station.toml` before upgrading. The station now refuses 0, and a worker
   that starts with it stops at load (#60463).
+- Before upgrading a radio station that sets `timed_minutes`, check that every
+  timed advert and campaign in `station-breaks.json` airs at one of those
+  minutes (`scripts/prepare-radio-breaks.py` checks a plan). A library that
+  does not is refused, and the station airs only its IDs until it is fixed
+  (#60455).
+- A GraphQL client that reads a refused `savePatch` must handle
+  `PatchWalkLawFailure`: walk-law refusals no longer come back as
+  `PatchValidationFailure` (#60484).
 
 ### Added
 
@@ -87,8 +95,7 @@
 - `masc-radio-decide` reads one radio channel state per line as JSON and
   answers with the action the Rocq-proved broadcast clock chooses for it. Its
   first line names every field and value it reads. A malformed line gets an
-  error line, and reading continues. The radio worker does not ask it yet, and
-  releases do not ship it yet (#60452).
+  error line, and reading continues. Releases do not ship it yet (#60452).
 - A signed-in person can link a Slack account in a workspace without the server's sign-in app: Account → Slack, and the page at `/auth/slack/link`, give a one-time code that the account sends a Keeper app by direct message. The account that sends it is linked to the person who took it, and the app says so. A code lives ten minutes, is used once, and a channel message is never read as one. The notice for an unlinked writer now says how. (#60453)
 - The Patchbay screen draws a patch's walks and a Keeper's guest jacks. Each
   walk has a card that shows what it declares (Keeper, tools, memory,
@@ -99,13 +106,33 @@
   (default 14,400) under `[station]` set how long a timed minute stays open
   and how long a timed advert or campaign rests on a channel. Both were fixed
   in code before (#60455).
-- Web Push groundwork: `lib/web_push` encrypts a push message for a browser subscription (RFC 8291, `aes128gcm`), signs the VAPID token for a push service origin (RFC 8292, ES256, 12-hour expiry), and keeps the server's VAPID key in `vapid_key.json` (0600), made once under its lock. Nothing calls it yet. (#60467)
+- Web Push groundwork: `lib/web_push` encrypts a push message for a browser subscription (RFC 8291, `aes128gcm`), signs the VAPID token for a push service origin (RFC 8292, ES256, 12-hour expiry), and keeps the server's VAPID key in `vapid_key.json` (0600), made once under its lock. (#60467)
 - `keeper_artifact_transfer` action `attach` keeps a sandbox file as one of
   the calling Keeper's attachments and returns its `attachment_id`, so
   `keeper_surface_post` can send the file to Slack or Discord. Only that
   Keeper can send it; one file is bounded by the Keeper's temporary
   attachment budget, and a format the store does not read goes out as a
   download (#60474).
+- Web Push subscriptions: four GraphQL fields, all `CanAdmin`, let the operator read the server's VAPID public key (`webPushKey`), save a browser's push subscription (`saveWebPushSubscription`, same endpoint replaces), list them without endpoints or keys (`webPushSubscriptions`), and remove one by id from any browser (`deleteWebPushSubscription`). Subscriptions are kept in `.masc/web_push/subscriptions.jsonl` (0600), one line per save or removal under the file's lock; a last line left without its newline is cut on the next read. (#60478)
+- Web Push sending: when something begins to wait for the operator (a Keeper question, a held tool call, a Gate request, a Goal awaiting confirmation), the server pushes it to every saved browser at once, encrypted for each (RFC 8291) and signed per push service origin (RFC 8292), with `TTL: 86400`, `Urgency: high` and one `Topic` per wait. A subscription whose push service answers 404 or 410, whose account is no longer an administrator, or that was made for another server key is removed. An endpoint on loopback or a private network is never connected to, and each request ends within 10 seconds. A wait that ends sends nothing, and a failed push is not retried. The desktop notice and the push now each run on a queue and fiber of their own, so a push service that does not answer does not delay the desktop notice. (#60479)
+- The Patchbay snapshot tells the dashboard what a walk may hold: the tool
+  names, the memory modes and, for an operator, the Operator Keepers a walk
+  may borrow (`walkToolNames`, `walkMemoryNames`, `walkHostKeeperNames`)
+  (#60482).
+- An operator writes a patch's walks on the Patchbay shelf. 「추가 → walk」
+  starts one, a form sets its Keeper, tools, memory, reviewer and
+  instructions, and × removes it with its cables. The guest jacks of the
+  Keeper a walk borrows are offered on the shelf, so the first guest cable is
+  plugged there too (#60483).
+- Radio: a station published with `--decide <path to masc-radio-decide>`
+  records, at each channel's decision point, what the proved channel-state
+  model would air beside what the clock aired. Each change of the pair adds a
+  line to `clock-shadow.jsonl` in the station's state folder; a segment that
+  changed between two ticks gets a `between_ticks` line. What airs does not
+  change, and the tick never waits for the model (#60489).
+- Radio: `decide_timeout_seconds` in `station.toml` (default 0.2, more than 0
+  and at most 0.2) is how long the station waits for one answer before it
+  records the model as unanswered and starts it again (#60489).
 
 ### Changed
 
@@ -186,6 +213,12 @@
   a notice names: an approval mode change no longer reads the tool approval
   list or the Gate queue, and a Keeper's tool call no longer makes every TUI
   read the Gate queue (#60468).
+- `savePatch` answers a walk-law refusal with `PatchWalkLawFailure`, which
+  names each law the patch broke (`PatchbayWalkLaw`) and the walk or the
+  Keeper it is about, in place of one English sentence in
+  `PatchValidationFailure`. The Patchbay screen says each law in Korean in the
+  alert and under the walk it is about (#60484).
+- `keeper_surface_read` with `mode = "thread"` gives each Slack message its writer's workspace (`team_id`): the message's `user_team`, else `team`, else what `users.info` names, asked once per writer. A bot's message and a writer whose workspace stays unknown carry none. The turn path and the thread read now share one workspace rule. (#60488)
 
 ### Removed
 
@@ -371,6 +404,25 @@
 - A post naming an attachment the store dropped from the Keeper's temporary
   attachments now says it was dropped instead of reporting it as another
   Keeper's file (#60474).
+- `keeper_artifact_publish` also returns `public_url` and `public_revision_url`
+  on the workspace's public address (`MASC_HTTP_BASE_URL`, else
+  `transport.http_base_url`), so a Keeper reports a link a person can open;
+  without that setting both fields are left out (#60475).
+- `keeper_artifact_draft` `find` gives each candidate its `public_url`, and
+  `published` reports `public_url`, `shared` and, while the artifact is shared,
+  the `share_url` that opens without a login; a share state that cannot be read
+  is reported as `share_unreadable` (#60476).
+- The Slack gateway names a message's request the way channel admission keeps
+  its Keeper turn (workspace, channel and timestamp when the workspace is
+  known), so taking back the received 👀 reaction finds the turn instead of
+  failing with "unknown Keeper chat operation" on every message, and the
+  reaction no longer stays on a message whose turn started before it landed.
+  Receipt warnings also name the message timestamp (#60481).
+- The connector timeline no longer lists a Keeper whose newest tool call is
+  older than the freshness window under "lookup failed or partial", and no
+  longer calls the view incomplete for it; only a coverage gap or a retained
+  earlier page marks a read partial (#60495).
+- The TRPG watch page says why a frame could not be drawn instead of skipping it without a word, keeps the error in the console, and draws the frame again on the next move or when the browser restores a lost canvas (#60497).
 
 ### Documentation
 
@@ -399,6 +451,13 @@
 - The three-write limit test no longer depends on machine load, an assertion
   name no longer calls a running stage terminal, and the tool-execution spec
   names recovery tests instead of line numbers (#60450).
+- The Rocq proof verifier runs on Rocq 9.3.1 (the official
+  `rocq/rocq-prover` image, pinned by digest) instead of Coq 8.20.1. It calls
+  `rocq compile`, and the committed extracted OCaml modules were regenerated
+  without any change to their decisions (#60490).
+- Rocq proof sources use the Rocq 9.3 forms (`From Stdlib Require`,
+  `Abbreviation`), and the verifier treats deprecation warnings as errors
+  (#60491).
 
 ## [0.84.0] - 2026-12-17
 

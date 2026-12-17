@@ -1,0 +1,5 @@
+[card]
+order = 8
+category = "pipeline"
+short_label = "IT 개발·배포"
+summary = "작업 제출을 리뷰 그룹에 전달합니다. 작업이 승인되고 배포 그룹에 쉬는 Keeper가 있으면 배포를 요청합니다."

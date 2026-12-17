@@ -12,7 +12,7 @@ sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused  # noqa: E402
-from rules import Ability, Abilities, Member  # noqa: E402
+from rules import Abilities, Member  # noqa: E402
 import screen  # noqa: E402
 from screen import dice  # noqa: E402
 from screen import WIDTH, lines, wrap  # noqa: E402
@@ -21,7 +21,7 @@ from table import Log  # noqa: E402
 PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
-SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 OPENING = {"narration": "축축한 지하 감옥. 두 도적은 흘림 건초 위에서 정신을 차린다. 머리가 울리고 입맛이 쓰다.",
            "situation": "녹슨 감방 문의 자물쇠가 자유와의 마지막 걸림돌이다.", "dc": 13,
            "prompt": "각각 무엇을 하려 합니까?", "effects": [], "ended": False}
@@ -60,7 +60,7 @@ class Screen(unittest.TestCase):
         listed = flow.listing()[0]["request_id"]
         assert flow.deliver(listed, answered("x", OPENING), 2.0)
         for seat in ("trpg-brin", "trpg-kiri"):
-            outcome = flow.declare(seat, "문을 찬다", Ability.STR, 3.0)
+            outcome = flow.declare(seat, "문을 찬다", "str", 3.0)
             assert not isinstance(outcome, Refused), outcome
             flow.log.append(list(outcome))
         flow.log.append(list(flow.resolve(4.0)))  # type: ignore[arg-type]
@@ -87,9 +87,11 @@ class Screen(unittest.TestCase):
         # Each character, its health and what it carries.
         member = table.member("trpg-brin")
         assert member is not None
-        scores = " ".join(f"{screen.KO.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
-        self.assertEqual(text[2], f"  trpg-brin  HP {screen.health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
-                                  f"  {scores}")
+        most = table.max_hp_of(member)
+        self.assertEqual(text[2], f"  trpg-brin  HP {screen.health(member.hp, most)} {member.hp}/{most}"
+                                  f"  힘{member.abilities.score('str')} 민{member.abilities.score('dex')}"
+                                  f" 체{member.abilities.score('con')} 지{member.abilities.score('int')}"
+                                  f" 지혜{member.abilities.score('wis')} 매력{member.abilities.score('cha')}")
         self.assertIn("      도구: rope", text)
         # The scene being played and the question it asks, and the round before it.
         at = text.index("  " + SECOND["narration"])
@@ -169,14 +171,14 @@ class Screen(unittest.TestCase):
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 끝: story_concluded")
 
     def test_a_character_at_zero_hit_points_is_shown_down_in_red(self):
-        frail = Abilities(str=10, dex=10, con=3, int=10, wis=10, cha=10)
-        stout = Abilities(str=10, dex=10, con=14, int=10, wis=10, cha=10)
+        frail = Abilities.of(dict(str=10, dex=10, con=3, int=10, wis=10, cha=10))
+        stout = Abilities.of(dict(str=10, dex=10, con=14, int=10, wis=10, cha=10))
         flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
         flow.log.append(list(flow.open("request-1", "premise", "ko", (
             Member("brin", "브린", False, stout), Member("kiri", "키리", False, frail)), 1.0)))
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
         for seat in ("brin", "kiri"):
-            outcome = flow.declare(seat, "문을 찬다", Ability.STR, 3.0)
+            outcome = flow.declare(seat, "문을 찬다", "str", 3.0)
             assert not isinstance(outcome, Refused), outcome
             flow.log.append(list(outcome))
         # Every seat declared, so the table opened with its party asks for the next scene by itself.
@@ -201,7 +203,7 @@ class Edges(unittest.TestCase):
         self.state = Path(self.temp.name)
 
     def test_no_line_runs_off_the_screen_and_nothing_is_lost(self):
-        stout = Abilities(str=10, dex=10, con=18, int=10, wis=10, cha=10)
+        stout = Abilities.of(dict(str=10, dex=10, con=18, int=10, wis=10, cha=10))
         items = ("녹슨 단검", "금화 서른 닢", "밧줄 열 뼘", "기름 등불", "낡은 지도", "동그란 방패")
         long_name = "trpg-" + "verylongkeepername" * 4
         party = (*(Member(f"seat-{number}", f"도적{number}", False, stout) for number in range(5)),
@@ -211,7 +213,7 @@ class Edges(unittest.TestCase):
         # Scenes told without a space: one cannot be cut at a word.
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "narration": "가" * 200}), 2.0)
         for member in party:
-            outcome = flow.declare(member.seat, "문을 찬다", Ability.STR, 3.0)
+            outcome = flow.declare(member.seat, "문을 찬다", "str", 3.0)
             assert not isinstance(outcome, Refused), outcome
             flow.log.append(list(outcome))
         # A scene told without a space, that hands every seat more than one line holds.

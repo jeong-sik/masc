@@ -29,7 +29,7 @@ def row(lane: str, subject: str, title: str, observed_at: float, fields: dict[st
 def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
     return {"round": declaration.round_no, "seat": declaration.seat, "intent": declaration.intent,
-            "ability": None if declaration.ability is None else declaration.ability.value,
+            "ability": declaration.ability,
             "die": None if roll is None else roll.die, "modifier": None if roll is None else roll.modifier,
             "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
             "success": None if roll is None else roll.success}
@@ -58,7 +58,7 @@ def rows(table: Table | None) -> list[dict[str, object]]:
     for member in table.characters:
         out.append(row(CHARACTERS, f"{campaign}/{member.seat}", member.name, table.at,
                         {"campaign": campaign, "seat": member.seat, "operator": member.operator, "hp": member.hp,
-                         "max_hp": member.max_hp, "down": member.down, "items": list(member.items),
+                         "max_hp": table.max_hp_of(member), "down": member.down, "items": list(member.items),
                          "abilities": member.abilities.to_json()}))
     for declaration in table.declarations:
         out.append(row(DECLARATIONS, f"{campaign}/{declaration.round_no}/{declaration.seat}",

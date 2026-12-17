@@ -3078,16 +3078,20 @@ let checks_to_store ~kept checks =
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
       | Error _ as err -> err)
 
-(* Every change to which groups exist, or to which group a Keeper belongs,
-   holds the lock a config patch of a group holds
-   ([Config_dir_resolver.config_patch_lock_path]).
-   - A save holds it from the read of omitted lists through replacement, so
-     two saves that set different lists cannot write back each other's old
-     list.
-   - A delete holds it from the member check through the unlink, so no Keeper
-     joins the group in between.
-   - An assignment holds it from the group check through the Keeper write, so
-     the group is not deleted in between.
+(* The GraphQL group save, delete and assignment hold the lock the dashboard
+   config patch holds ([Config_dir_resolver.config_patch_lock_path]) from
+   their read through their write.
+   - A save reads omitted lists inside it, so two saves that set different
+     lists cannot write back each other's old list.
+   - A delete holds it from the member check through the unlink, so a save,
+     a config patch or a GraphQL assignment cannot land in between and bring
+     the group file back or join the group unseen.
+   - An assignment holds it because the config patch writes Keeper files
+     under this lock alone.
+   The lock does not make "every Keeper's group has a file" an invariant.
+   keeper_up and the declaration commit check the group without it, and a
+   file can be edited outside the server. Readers resolve a group with no
+   file as [Keeper_group_config.Missing_group].
    Lock order: this lock, then the Keeper manifest lock and the runtime config
    lock ([Runtime.with_manifest_config_lock]). No path takes this lock while
    holding either of those. *)
@@ -3281,7 +3285,10 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
       in
       (* A manifest-only write takes the Keeper manifest lock and the runtime
          config lock the way keeper_up, preset restore and removal do, so none
-         of them writes the same file in between. *)
+         of them writes the same file in between. The profile is checked again
+         inside the lock: a removal may have deleted the file since the first
+         check, which runs before the lock so an unknown name leaves no lock
+         file behind. *)
       let write_group_field field_edit resolved_group_id =
         match
           Runtime.with_manifest_config_lock ~manifest_path:keeper_path
@@ -3289,18 +3296,24 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
             (fun () ->
               Ok
-                (Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
-                   ~path:keeper_path [ field_edit ]))
+                (match profile_check () with
+                | Error missing -> Error missing
+                | Ok () ->
+                    Ok
+                      (Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
+                         ~path:keeper_path [ field_edit ])))
         with
         | Error reason -> Set_group_validation_failure reason
-        | Ok (Ok ()) ->
+        | Ok (Error `Not_found) -> Set_group_profile_not_found valid_keeper_name
+        | Ok (Error (`Validation reason)) -> Set_group_validation_failure reason
+        | Ok (Ok (Ok ())) ->
             Keeper_types_profile.invalidate_keeper_profile_snapshots ();
             Set_group_ok
               {
                 assigned_keeper_name = valid_keeper_name;
                 assigned_group_id = resolved_group_id;
               }
-        | Ok (Error failure) ->
+        | Ok (Ok (Error failure)) ->
             (match failure.stage with
             | Fs_compat.After_rename ->
                 Keeper_types_profile.invalidate_keeper_profile_snapshots ()

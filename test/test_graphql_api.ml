@@ -9277,10 +9277,17 @@ let test_patchbay_group_membership_waits_for_locks () =
          group_line instructions)
   in
   let declared_group () =
-    let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-    match Keeper_types_profile.snapshot_keeper_declaration snap "dev-one" with
-    | Ok decl -> decl.Keeper_types_profile.declared_group
+    let snap = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+    match Masc.Keeper_types_profile.snapshot_keeper_declaration snap "dev-one" with
+    | Ok decl -> decl.Masc.Keeper_types_profile.declared_group
     | Error _ -> Alcotest.fail "dev-one declaration is unreadable"
+  in
+  let declared_instructions () =
+    let snap = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+    match Masc.Keeper_types_profile.snapshot_profile_defaults snap "dev-one" with
+    | Ok defaults -> defaults.Masc.Keeper_types_profile.instructions
+    | Error error ->
+        Alcotest.fail (Masc.Keeper_types_profile.keeper_toml_load_error_to_string error)
   in
   let typename field response =
     response |> gql_member "data" |> gql_member field
@@ -9306,22 +9313,18 @@ let test_patchbay_group_membership_waits_for_locks () =
   in
   let group_lock = Config_dir_resolver.config_patch_lock_path ~base_path in
   mkdir_p (Filename.dirname group_lock);
-  let holding_group_lock body =
-    match File_lock_eio.with_durable_lock_observed ~lock_path:group_lock body with
+  let holding lock_path body =
+    match File_lock_eio.with_durable_lock_observed ~lock_path body with
     | File_lock_eio.Lock_not_acquired error ->
-        Alcotest.failf "group lock: %s"
+        Alcotest.failf "lock %s: %s" lock_path
           (File_lock_eio.durable_lock_error_to_string error)
     | File_lock_eio.Body_completed { value; _ } -> value
   in
+  let holding_group_lock body = holding group_lock body in
+  (* Only the Keeper manifest lock, not the runtime config lock taken after
+     it, so the phase pins the manifest lock. *)
   let holding_keeper_lock body =
-    match
-      Runtime.with_manifest_config_lock ~manifest_path:keeper_path
-        ~runtime_config_path:
-          (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-        (fun () -> Ok (body ()))
-    with
-    | Ok value -> value
-    | Error reason -> Alcotest.failf "Keeper manifest lock: %s" reason
+    holding (File_lock_eio.lock_file_path keeper_path) body
   in
   (* Start [mutation] while [hold] holds its lock, wait, run [meanwhile] still
      holding it, then let the mutation finish. *)
@@ -9371,7 +9374,9 @@ let test_patchbay_group_membership_waits_for_locks () =
   Alcotest.(check string) "assignment lands after the other write"
     "SetKeeperGroupSuccess" assigned;
   Alcotest.(check (option string)) "the Keeper joins the group"
-    (Some "builders") (declared_group ())
+    (Some "builders") (declared_group ());
+  Alcotest.(check (option string)) "the write made meanwhile is kept"
+    (Some "Changed meanwhile") (declared_instructions ())
 
 let test_patchbay_archetype_and_cover_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->

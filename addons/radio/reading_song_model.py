@@ -4,6 +4,11 @@ The model sees the book, the chapter's text and the candidates as `s0`, `s1`, �
 with artist, title and tags. It never sees a track ID. One function judges
 every reply: only a number from the list it was sent becomes a pick. The
 model's reason is kept for the operator and never broadcast (§4.4).
+
+The request turns off Ollama's context shift. With it on, Ollama keeps the
+first few tokens and the end of a prompt longer than the window, and the
+model answers without the instruction or most of the chapter. With it off,
+such a prompt is refused, so an answer always read the whole prompt.
 """
 from __future__ import annotations
 
@@ -26,17 +31,22 @@ CANDIDATE_TAGS = 5
 WHY_MAX_CHARS = 200
 # A reply is one short JSON object inside Ollama's envelope.
 MAX_REPLY_BYTES = 1 << 20
+HTTP_OK = 200
 
 
-class ModelOutcome(StrEnum):
-    """How the model's reply was judged (RFC §4.6 `model_outcome`)."""
-    PICKED = "picked"
+class Miss(StrEnum):
+    """Why the model's reply gave no song (RFC §4.6 `model_outcome`, other than `picked`)."""
     OUT_OF_LIST = "out_of_list"
     BAD_JSON = "bad_json"
-    # The prompt filled the context window, so the model read only part of it.
-    TRUNCATED = "truncated"
+    # The server answered 4xx: a prompt longer than the window, a model it does
+    # not have, or an option the model does not take. `status` tells which.
+    REFUSED = "refused"
     TIMEOUT = "timeout"
+    # No connection, or the server answered 5xx.
     UNAVAILABLE = "unavailable"
+
+
+PICKED = "picked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,23 +59,37 @@ class Candidate:
 
 
 @dataclass(frozen=True, slots=True)
-class Answer:
-    outcome: ModelOutcome
-    # Set only when the outcome is PICKED.
-    pick: Candidate | None
+class Picked:
+    song: Candidate
     why: str | None
     # Ollama's prompt_eval_count, when the reply carried one.
     prompt_tokens: int | None
     latency_ms: int
 
 
+@dataclass(frozen=True, slots=True)
+class Missed:
+    miss: Miss
+    why: str | None
+    prompt_tokens: int | None
+    # The HTTP status of a reply that was not 200.
+    status: int | None
+    latency_ms: int
+
+
+type Answer = Picked | Missed
+
+
+def outcome(answer: Answer) -> str:
+    """The `model_outcome` the record keeps for this answer."""
+    return PICKED if isinstance(answer, Picked) else answer.miss.value
+
+
 def _tags(track: dict) -> tuple[str, ...]:
-    raw = track.get("tags")
-    if raw is None:
-        try:
-            raw = json.loads(track.get("tags_json") or "[]")
-        except (ValueError, RecursionError):
-            raw = []
+    try:
+        raw = json.loads(track.get("tags_json") or "[]")
+    except (ValueError, RecursionError):
+        return ()
     if not isinstance(raw, list):
         return ()
     return tuple(t.strip() for t in raw if isinstance(t, str) and t.strip())[:CANDIDATE_TAGS]
@@ -105,53 +129,50 @@ def prompt(title: str, author: str, chapter: str, songs: Sequence[Candidate]) ->
 def request_body(model: ReadingSongModel, text: str) -> dict:
     return {
         "model": model.model, "prompt": text, "stream": False, "format": "json", "think": False,
-        "options": {"temperature": TEMPERATURE, "num_ctx": model.context_tokens},
+        "shift": False, "options": {"temperature": TEMPERATURE, "num_ctx": model.context_tokens},
     }
 
 
-def judge(reply: bytes, songs: Sequence[Candidate], context_tokens: int,
-          latency_ms: int) -> Answer:
-    """The one judgement of a reply. Only a number from `songs` becomes a pick."""
+def judge(reply: bytes, songs: Sequence[Candidate], latency_ms: int) -> Answer:
+    """The one judgement of a 200 reply. Only a number from `songs` becomes a pick."""
     try:
         envelope = json.loads(reply)
     except (ValueError, RecursionError):
-        return Answer(ModelOutcome.BAD_JSON, None, None, None, latency_ms)
+        return Missed(Miss.BAD_JSON, None, None, None, latency_ms)
     if not isinstance(envelope, dict):
-        return Answer(ModelOutcome.BAD_JSON, None, None, None, latency_ms)
+        return Missed(Miss.BAD_JSON, None, None, None, latency_ms)
     count = envelope.get("prompt_eval_count")
     tokens = count if type(count) is int and count >= 0 else None
-    # A prompt that reached the window was cut; which end was lost does not matter.
-    if tokens is not None and tokens >= context_tokens:
-        return Answer(ModelOutcome.TRUNCATED, None, None, tokens, latency_ms)
     try:
         answer = json.loads(envelope["response"])
     except (KeyError, TypeError, ValueError, RecursionError):
-        return Answer(ModelOutcome.BAD_JSON, None, None, tokens, latency_ms)
+        return Missed(Miss.BAD_JSON, None, tokens, None, latency_ms)
     if not isinstance(answer, dict) or not isinstance(answer.get("pick"), str):
-        return Answer(ModelOutcome.BAD_JSON, None, None, tokens, latency_ms)
+        return Missed(Miss.BAD_JSON, None, tokens, None, latency_ms)
     why = answer.get("why")
     why = (" ".join(why.split())[:WHY_MAX_CHARS] or None) if isinstance(why, str) else None
-    pick = next((c for c in songs if c.label == answer["pick"].strip()), None)
-    if pick is None:
-        return Answer(ModelOutcome.OUT_OF_LIST, None, why, tokens, latency_ms)
-    return Answer(ModelOutcome.PICKED, pick, why, tokens, latency_ms)
+    song = next((c for c in songs if c.label == answer["pick"].strip()), None)
+    if song is None:
+        return Missed(Miss.OUT_OF_LIST, why, tokens, None, latency_ms)
+    return Picked(song, why, tokens, latency_ms)
 
 
-async def _post(url: str, body: dict) -> bytes:
+async def _post(url: str, body: dict) -> tuple[int, bytes | None]:
+    """The reply's status and body. The body is None when it is larger than any answer asked for."""
     import aiohttp
 
     # The caller's deadline bounds the whole exchange.
     timeout = aiohttp.ClientTimeout(total=None)
     async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as client:
         async with client.post(f"{url}/api/generate", json=body, allow_redirects=False) as resp:
-            if resp.status != 200:
-                raise ConnectionError(f"model server answered {resp.status}")
+            if resp.status != HTTP_OK:
+                return resp.status, b""
             raw = bytearray()
             async for part in resp.content.iter_chunked(16384):
-                if len(raw) + len(part) > MAX_REPLY_BYTES:
-                    raise ConnectionError("model reply too large")
                 raw.extend(part)
-            return bytes(raw)
+                if len(raw) > MAX_REPLY_BYTES:
+                    return resp.status, None
+            return resp.status, bytes(raw)
 
 
 async def ask(model: ReadingSongModel, text: str, songs: Sequence[Candidate], *, timeout: float) -> Answer:
@@ -165,9 +186,15 @@ async def ask(model: ReadingSongModel, text: str, songs: Sequence[Candidate], *,
 
     try:
         async with asyncio.timeout(timeout):
-            reply = await _post(model.url, request_body(model, text))
+            status, reply = await _post(model.url, request_body(model, text))
     except TimeoutError:
-        return Answer(ModelOutcome.TIMEOUT, None, None, None, elapsed())
+        return Missed(Miss.TIMEOUT, None, None, None, elapsed())
     except (aiohttp.ClientError, OSError):
-        return Answer(ModelOutcome.UNAVAILABLE, None, None, None, elapsed())
-    return judge(reply, songs, model.context_tokens, elapsed())
+        return Missed(Miss.UNAVAILABLE, None, None, None, elapsed())
+    if status == HTTP_OK:
+        if reply is None:
+            return Missed(Miss.BAD_JSON, None, None, None, elapsed())
+        return judge(reply, songs, elapsed())
+    # A redirect is not followed: the address names the model server itself.
+    miss = Miss.REFUSED if 400 <= status < 500 else Miss.UNAVAILABLE
+    return Missed(miss, None, None, status, elapsed())

@@ -964,12 +964,23 @@ class ReadingSongModel:
             raise ValueError(f"A reading song model needs all four reading_song_* keys; missing {missing}")
         url = st["reading_song_url"]
         parsed = urlsplit(url.strip()) if isinstance(url, str) and len(url) <= 2048 else None
+        port: int | None = None
+        try:
+            # urlsplit checks the port only when asked; a typo there would read as a server that never answers.
+            port = parsed.port if parsed is not None else None
+        except ValueError:
+            parsed = None
         if (parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname
+                or not parsed.hostname.isascii() or " " in parsed.netloc or port == 0
                 or parsed.username is not None or parsed.password is not None
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
             raise ValueError("reading_song_url must be an http:// or https:// server address without a path")
+        try:
+            model = plain(st["reading_song_model"], 120)
+        except ValueError as exc:
+            raise ValueError(f"reading_song_model: {exc}") from None
         return cls(
-            plain(st["reading_song_model"], 120),
+            model,
             url.strip().rstrip("/"),
             _strict_int(st["reading_song_timeout_seconds"], "reading_song_timeout_seconds", minimum=10, maximum=3600),
             _strict_int(st["reading_song_context_tokens"], "reading_song_context_tokens",

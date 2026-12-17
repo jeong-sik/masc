@@ -1,8 +1,8 @@
 """The local model names a song for the chapter just read (RFC #60115 §4.3, §4.6).
 
-Only a number from the list the model was sent becomes a pick. A prompt that
-filled the context window, a broken reply, a slow server and an unreachable one
-each have their own outcome, and none of them becomes a pick.
+Only a number from the list the model was sent becomes a pick. A broken
+reply, a refused request, a slow server and an unreachable one each have their
+own outcome, and none of them becomes a pick.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from aiohttp.test_utils import TestServer  # noqa: E402
 
 from models import ReadingSongModel, SegmentKind, StationConfig, TrackSource  # noqa: E402
 from reading_song_model import (  # noqa: E402
-    Candidate, ModelOutcome, ask, candidates, judge, prompt, request_body,
+    MAX_REPLY_BYTES, Candidate, Miss, Missed, Picked, ask, candidates, judge, prompt, request_body,
 )
 from store import RadioStore  # noqa: E402
 
@@ -85,6 +85,12 @@ class ConfigTests(unittest.TestCase):
                     "http://user:secret@127.0.0.1:11434", "http://127.0.0.1:11434?x=1", "127.0.0.1:11434", 11434):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 station(**{**KEYS, "reading_song_url": url})
+        # A port typo would otherwise read as a server that never answers.
+        for url in ("http://127.0.0.1:99999", "http://127.0.0.1:abc", "http://127.0.0.1:0", "http://exa mple:1"):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, "reading_song_url"):
+                station(**{**KEYS, "reading_song_url": url})
+        with self.assertRaisesRegex(ValueError, "reading_song_model"):
+            station(**{**KEYS, "reading_song_model": "qwen3\n8b"})
         self.assertEqual(station(**{**KEYS, "reading_song_url": "http://127.0.0.1:11434/"}).reading_song.url,
                          "http://127.0.0.1:11434")
 
@@ -108,23 +114,29 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("현진건 「운수 좋은 날」", text)
         self.assertNotIn("t-perfect", text)
 
-    def test_the_request_asks_for_one_json_answer_without_thinking(self):
+    def test_the_request_asks_for_one_json_answer_from_the_whole_prompt(self):
+        # Without shift off, Ollama cuts a prompt longer than num_ctx to its first tokens and its end.
         body = request_body(ReadingSongModel("qwen3:8b", "http://h", 240, CONTEXT), "p")
         self.assertEqual(body, {"model": "qwen3:8b", "prompt": "p", "stream": False, "format": "json",
-                                "think": False, "options": {"temperature": 0.2, "num_ctx": CONTEXT}})
+                                "think": False, "shift": False, "options": {"temperature": 0.2, "num_ctx": CONTEXT}})
 
 
 class JudgeTests(unittest.TestCase):
     def test_a_number_from_the_list_is_the_pick_and_its_reason_is_kept(self):
-        answer = judge(envelope({"pick": " s1 ", "why": "  달빛과\n밤의 분위기  "}), SONGS, CONTEXT, 82000)
-        self.assertEqual((answer.outcome, answer.pick, answer.why, answer.prompt_tokens, answer.latency_ms),
-                         (ModelOutcome.PICKED, SONGS[1], "달빛과 밤의 분위기", 11564, 82000))
+        answer = judge(envelope({"pick": " s1 ", "why": "  달빛과\n밤의 분위기  "}), SONGS, 82000)
+        self.assertEqual(answer, Picked(SONGS[1], "달빛과 밤의 분위기", 11564, 82000))
+
+    def test_a_reason_is_cut_and_an_empty_one_dropped(self):
+        long_why = judge(envelope({"pick": "s0", "why": "가" * 500}), SONGS, 1)
+        blank_why = judge(envelope({"pick": "s0", "why": "  "}), SONGS, 1)
+        assert isinstance(long_why, Picked) and isinstance(blank_why, Picked)
+        self.assertEqual((len(long_why.why or ""), blank_why.why), (200, None))
 
     def test_a_number_outside_the_list_is_not_a_pick(self):
         for pick in ("s2", "t-perfect", "Perfect Day", ""):
             with self.subTest(pick=pick):
-                answer = judge(envelope({"pick": pick, "why": "x"}), SONGS, CONTEXT, 1)
-                self.assertEqual((answer.outcome, answer.pick, answer.why), (ModelOutcome.OUT_OF_LIST, None, "x"))
+                answer = judge(envelope({"pick": pick, "why": "x"}), SONGS, 1)
+                self.assertEqual(answer, Missed(Miss.OUT_OF_LIST, "x", 11564, None, 1))
 
     def test_a_reply_that_is_not_the_asked_json_is_bad_json(self):
         cases = {
@@ -136,22 +148,11 @@ class JudgeTests(unittest.TestCase):
             "pick number": envelope({"pick": 0}),
         }
         for name, reply in cases.items():
-            with self.subTest(name), self.subTest(reply=reply):
-                answer = judge(reply, SONGS, CONTEXT, 1)
-                self.assertEqual((answer.outcome, answer.pick), (ModelOutcome.BAD_JSON, None))
-
-    def test_a_prompt_that_filled_the_window_is_cut_even_with_a_listed_pick(self):
-        for tokens in (CONTEXT, CONTEXT + 1):
-            with self.subTest(tokens=tokens):
-                answer = judge(envelope({"pick": "s0"}, tokens=tokens), SONGS, CONTEXT, 1)
-                self.assertEqual((answer.outcome, answer.pick, answer.prompt_tokens),
-                                 (ModelOutcome.TRUNCATED, None, tokens))
-        self.assertEqual(judge(envelope({"pick": "s0"}, tokens=CONTEXT - 1), SONGS, CONTEXT, 1).outcome,
-                         ModelOutcome.PICKED)
-
-    def test_a_reply_without_a_token_count_is_judged_on_its_answer(self):
-        answer = judge(envelope({"pick": "s0"}, tokens=None), SONGS, CONTEXT, 1)
-        self.assertEqual((answer.outcome, answer.prompt_tokens), (ModelOutcome.PICKED, None))
+            with self.subTest(name):
+                answer = judge(reply, SONGS, 1)
+                self.assertIsInstance(answer, Missed)
+                assert isinstance(answer, Missed)
+                self.assertEqual(answer.miss, Miss.BAD_JSON)
 
 
 type Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -183,7 +184,8 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
 
         url = await self.serve(handler)
         answer = await ask(self.model(url), "the prompt", SONGS, timeout=5)
-        self.assertEqual((answer.outcome, answer.pick, answer.why), (ModelOutcome.PICKED, SONGS[0], "비"))
+        assert isinstance(answer, Picked)
+        self.assertEqual((answer.song, answer.why), (SONGS[0], "비"))
         self.assertEqual(seen, [request_body(self.model(url), "the prompt")])
 
     async def test_a_slow_server_times_out(self):
@@ -193,18 +195,42 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
 
         url = await self.serve(handler)
         answer = await ask(self.model(url), "p", SONGS, timeout=0.2)
-        self.assertEqual((answer.outcome, answer.pick), (ModelOutcome.TIMEOUT, None))
+        assert isinstance(answer, Missed)
+        self.assertEqual(answer.miss, Miss.TIMEOUT)
         self.assertLess(answer.latency_ms, 4000)
 
-    async def test_an_error_status_or_a_closed_port_is_unavailable(self):
+    async def status(self, code: int, body: bytes = b"{}") -> Missed:
         async def handler(_request: web.Request) -> web.Response:
-            return web.Response(status=500, body=envelope({"pick": "s0"}))
+            return web.Response(status=code, body=body)
 
-        url = await self.serve(handler)
-        self.assertEqual((await ask(self.model(url), "p", SONGS, timeout=5)).outcome, ModelOutcome.UNAVAILABLE)
-        closed = url.rsplit(":", 1)[0] + ":1"
-        self.assertEqual((await ask(self.model(closed), "p", SONGS, timeout=5)).outcome, ModelOutcome.UNAVAILABLE)
+        answer = await ask(self.model(await self.serve(handler)), "p", SONGS, timeout=5)
+        assert isinstance(answer, Missed)
+        return answer
 
+    async def test_a_refusal_keeps_its_status_and_a_server_error_is_unavailable(self):
+        # Ollama answers 400 to a prompt longer than the window once shift is off, and 404 to a model it lacks.
+        for code, miss in ((400, Miss.REFUSED), (404, Miss.REFUSED), (500, Miss.UNAVAILABLE),
+                           (503, Miss.UNAVAILABLE), (302, Miss.UNAVAILABLE)):
+            with self.subTest(code=code):
+                answer = await self.status(code, envelope({"pick": "s0"}))
+                self.assertEqual((answer.miss, answer.status), (miss, code))
+
+    async def test_a_closed_port_is_unavailable(self):
+        answer = await ask(self.model("http://127.0.0.1:1"), "p", SONGS, timeout=5)
+        assert isinstance(answer, Missed)
+        self.assertEqual((answer.miss, answer.status), (Miss.UNAVAILABLE, None))
+
+    async def test_a_reply_larger_than_any_answer_is_bad_json(self):
+        answer = await self.status(200, b" " * (MAX_REPLY_BYTES + 1) + envelope({"pick": "s0"}))
+        self.assertEqual((answer.miss, answer.status), (Miss.BAD_JSON, None))
+
+
+def load_dry_run():
+    spec = importlib.util.spec_from_file_location("radio_reading_song_dry_run", DRY_RUN)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
 
 
 def private(path: Path, data: bytes) -> None:
@@ -218,6 +244,7 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
 
     One book reads in two chapters, A-B and C-D. Two presenter songs aired this
     week; a third aired half an hour ago and the one-hour repeat rule holds it back.
+    The stand-in model always answers with one number.
     """
 
     def setUp(self):
@@ -269,10 +296,7 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
             prompts.append((await request.json())["prompt"])
             return web.Response(body=envelope({"pick": pick, "why": "비"}), content_type="application/json")
 
-        spec = importlib.util.spec_from_file_location("radio_reading_song_dry_run", DRY_RUN)
-        assert spec is not None and spec.loader is not None
-        script = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(script)
+        script = load_dry_run()
         args = script.argparse.Namespace(
             readings=self.data / "readings.json", state_dir=self.root / "state",
             station_config=self.root / "station.toml", channel="main", book=None, model="qwen3:8b",
@@ -283,25 +307,55 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
             code = await script.run(args)
         return code, [json.loads(line) for line in out.getvalue().splitlines()], prompts
 
-    async def test_every_chapter_is_asked_once_with_its_own_text(self):
-        code, lines, prompts = await self.dry_run("s1")
+    async def test_every_chapter_is_asked_once_and_a_picked_song_leaves_the_list(self):
+        code, lines, prompts = await self.dry_run("s0")
         self.assertEqual(code, 0)
         self.assertEqual([(line["chapter"], line["candidates"], line["outcome"], line["pick"]["track_id"])
-                          for line in lines[:-1]], [(1, 2, "picked", "songaaaaaa1"), (2, 2, "picked", "songaaaaaa1")])
+                          for line in lines[:-1]], [(1, 2, "picked", "songaaaaaa0"), (2, 1, "picked", "songaaaaaa1")])
         self.assertEqual(lines[-1] | {"slowest_ms": None},
-                         {"summary": True, "chapters": 2, "answered": 2, "picked": 2, "slowest_ms": None,
-                          "timeout_seconds": 30, "pass": True})
+                         {"summary": True, "refused_books": 0, "chapters": 2, "answered": 2, "picked": 2,
+                          "slowest_ms": None, "timeout_seconds": 30, "pass": True})
         self.assertIn("piece A\npiece B", prompts[0])
         self.assertNotIn("piece C", prompts[0])
         self.assertIn("piece C\npiece D", prompts[1])
         self.assertNotIn("Song songaaaaaa2", "".join(prompts))
+        self.assertNotIn("Song songaaaaaa0", prompts[1])
+
+    async def test_the_station_state_is_only_read(self):
+        await self.dry_run("s0")
         self.assertEqual((self.root / "state" / "radio.sqlite3").read_bytes(), self.db)
+        # Loading the reading list installs its recordings into the store it was given.
+        self.assertEqual(list((self.root / "state" / "audio").iterdir()), [])
 
     async def test_picks_outside_the_list_fail_the_bar(self):
         code, lines, _prompts = await self.dry_run("s9")
         self.assertEqual(code, 1)
         self.assertEqual([line["outcome"] for line in lines[:-1]], ["out_of_list", "out_of_list"])
         self.assertEqual((lines[-1]["answered"], lines[-1]["picked"], lines[-1]["pass"]), (2, 0, False))
+
+
+class BarTests(unittest.TestCase):
+    """RFC #60115 §6: every chapter answered, at most one outside the list, no refused book."""
+
+    def judged(self, misses: list[Miss], *, chapters: int = 17, refused_books: int = 0) -> bool:
+        answers = [Missed(m, None, None, None, 1) for m in misses]
+        answers += [Picked(SONGS[0], None, None, 1)] * (chapters - len(misses))
+        return load_dry_run().summary(answers, refused_books, 240)["pass"]
+
+    def test_one_answer_outside_the_list_passes_and_two_do_not(self):
+        self.assertTrue(self.judged([]))
+        self.assertTrue(self.judged([Miss.OUT_OF_LIST]))
+        self.assertTrue(self.judged([Miss.BAD_JSON]))
+        self.assertFalse(self.judged([Miss.OUT_OF_LIST, Miss.BAD_JSON]))
+
+    def test_a_chapter_without_an_answer_fails(self):
+        for miss in (Miss.TIMEOUT, Miss.UNAVAILABLE, Miss.REFUSED):
+            with self.subTest(miss=miss):
+                self.assertFalse(self.judged([miss]))
+
+    def test_a_refused_book_or_an_empty_run_fails(self):
+        self.assertFalse(self.judged([], refused_books=1))
+        self.assertFalse(self.judged([], chapters=0))
 
 
 if __name__ == "__main__":

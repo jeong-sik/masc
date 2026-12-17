@@ -133,10 +133,12 @@ import {
   parseFilterExpr,
   parseGateExpr,
   cableDelivery,
+  carriesGuest,
   parseInJack,
   parseOutJack,
   parseSwitchBranches,
   patchRequiresOperatorAuthority,
+  portLabelOn,
   rejectReasonCode,
   removeUtilityFromPatch,
   renderPatchToml,
@@ -156,10 +158,12 @@ import {
   type PatchbayMemberStatus,
   type PatchbayOutJack,
   type PatchbayPatch,
+  type PatchbayRefusedFile,
   type PatchbaySnapshot,
   type PatchbayTemplate,
   type PatchbayToolPort,
   type PatchbayUtility,
+  type PatchbayWalk,
   SILENT_JACK_REASON,
   SILENT_JACK_WORD,
 } from './patchbay-model'
@@ -192,6 +196,8 @@ import {
 } from './patchbay-walkthrough'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
+import { refusedReasonLabel } from './patchbay-refused-reason'
+import { onlyReviews, WalkCard } from './patchbay-walk-card'
 import {
   hiddenIn,
   hiddenModulesByPatch,
@@ -257,6 +263,12 @@ const KEEPER_DEFAULT_OUT_PORTS: readonly string[] = [
   'approval_approved',
   'approval_rejected',
 ]
+
+/** How a walk ends: with an answer, with its reviewer's refusal, or without either. */
+const WALK_OUT_PORTS: readonly string[] = ['answered', 'blocked', 'failed']
+
+/** A Keeper sends this when a Slack guest writes to it. A Keeper lists it once a cable plugs either of its guest jacks. */
+const GUEST_MESSAGE_PORT = 'guest_message'
 
 /** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
 const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']
@@ -457,6 +469,7 @@ function foldLabel(expanded: boolean, hidden: number): string {
 }
 
 const keeperKey = (name: string) => moduleAddrKey({ kind: 'keeper', name })
+const walkKey = (id: string) => moduleAddrKey({ kind: 'walk', id })
 const toolKey = (tool: PatchbayToolPort) => moduleAddrKey({ kind: 'tool', name: tool.toolName })
 const addonKey = (addon: Pick<PatchbayAddonPort, 'runId' | 'installationId'>) =>
   moduleAddrKey({ kind: 'addon', runId: addon.runId, installationId: addon.installationId })
@@ -1597,6 +1610,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const throughput = snapshot?.goalThroughput ?? emptyThroughput()
   const utilities = draft?.utilities ?? []
+  const walks = draft?.walks ?? []
   const savedPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
   const savedShownPatch = savedPatchId === null ? null : patches.find((patch) => patch.id === savedPatchId) ?? null
   const savedShownCables = useMemo(() => savedShownPatch?.cables ?? [], [savedShownPatch])
@@ -1925,6 +1939,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     return { topAddons: top, botAddons: bot }
   }, [allAddons, cables, activePreset, armedOutJack])
+
+  // The Keepers a cable of the patch plugs a guest jack of. The server offers the jacks on every Keeper; listing
+  // them on each would put a socket no patch but a guest patch uses beside every Keeper's 받은함.
+  const guestKeeperNames = useMemo(() => {
+    const names = new Set<string>()
+    for (const cable of cables) {
+      const from = parseOutJack(cable.fromJack)
+      if (from?.port.kind === 'guest_message' && from.owner.kind === 'keeper') names.add(from.owner.name)
+      const to = parseInJack(cable.toJack)
+      if (to?.port.kind === 'guest_reply' && to.target.kind === 'keeper') names.add(to.target.name)
+    }
+    return names
+  }, [cables])
 
   // Every Keeper a cable can reach by name: group members, the workspace's Keepers and those the cables name.
   const directKeepers = useMemo(() => {
@@ -3402,6 +3429,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
   const shelfTools = onShelf(rackMode, shelfScope, filteredTools, toolKey)
   const shelfUtilities = onShelf(rackMode, shelfScope, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
+  // A walk that only reviews shows in the card of the walk it reviews. The server lets no cable onto it in a patch
+  // that is switched on; one a cable touches all the same (a patch switched off is not held to that) keeps its jacks.
+  const shelfWalks = onShelf(
+    rackMode,
+    shelfScope,
+    walks.filter((w) => !onlyReviews(w, walks) || wiredModuleKeys.has(walkKey(w.id))),
+    (w) => walkKey(w.id),
+  )
   const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
   const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => keeperKey(k.name))
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
@@ -3828,6 +3863,29 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </article>`
   }
 
+  // The reason in words, and under it the server's own sentence on what it found: the code is the title.
+  const renderRefusedFile = (kind: 'patch' | 'template' | 'group', f: PatchbayRefusedFile) => html`
+    <div key=${`${kind}-${f.idOrFile}`} data-testid=${`pb-fault-${kind}-${f.idOrFile}`} title=${f.reason}>
+      ${kind === 'template' ? '템플릿 ' : ''}${f.idOrFile} · ${refusedReasonLabel(f.reason)}
+      ${f.detail !== null && html`<span className="pb-fault-detail">${f.detail}</span>`}
+    </div>
+  `
+
+  const renderWalkStrip = (walk: PatchbayWalk) => {
+    const address = walkKey(walk.id)
+    const input = inPort(address, 'run', portLabelOn('walk', 'run'), 'blue')
+    const out = WALK_OUT_PORTS.map((port) => outPort(address, port, portLabelOn('walk', port), 'blue'))
+    return html`
+      <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
+        data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
+        <div className="pb-strip-body">
+          <h2 className="pb-strip-title">${walk.id}</h2>
+          <${WalkCard} walk=${walk} walks=${walks} />
+        </div>
+        ${renderJackBay('top', `walk ${walk.id}`, [input], out)}
+      </article>`
+  }
+
   const renderScheduleStrip = (id: string) => {
     const address = moduleAddrKey({ kind: 'schedule', id })
     const outputs = ['tick', 'all'].map((port) => outPort(address, port, shortPortLabel(port), 'blue'))
@@ -4189,8 +4247,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (openPopover !== null) setOpenPopover(null)
     setOpenKeeperKey((open) => (open === key ? null : key))
   }
-  /** The cables of the patch on the rack that end at a module (a member's group, or a Keeper in no group), for a
-   *  Keeper's status card. */
+  /** The cables of the patch on the rack that wake a module (a member's group, or a Keeper in no group), for a
+   *  Keeper's status card. A walk's answer to the Keeper's guest ends at the Keeper's jack and wakes no one. */
   const inboundCables = (moduleKey: string): InboundCables =>
     draft === null
       ? { kind: 'no_patch' }
@@ -4198,7 +4256,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           kind: 'patch',
           enabled: draft.enabled,
           lines: cables
-            .filter((c) => splitInJack(c.toJack)?.module === moduleKey)
+            .filter((c) => splitInJack(c.toJack)?.module === moduleKey && cableDelivery(c)?.kind === 'keeper')
             .map((c) => ({
               id: c.id,
               flowText: describeCableFlow(c, groupNameById, utilById),
@@ -4527,12 +4585,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
     // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
     const wiredShelfKeepers = shelfKeepers.filter((k) => k.wired)
     const openDirectKeeper = wiredShelfKeepers.find((k) => directCardKey(k.name) === openKeeperKey)
-    const allIn = shelfKeepers.map((k) => inPort(keeperKey(k.name), 'inbox', k.name, 'orange'))
+    const allIn = shelfKeepers.flatMap((k) => {
+      const inbox = inPort(keeperKey(k.name), 'inbox', k.name, 'orange')
+      return guestKeeperNames.has(k.name)
+        ? [inbox, { ...inPort(keeperKey(k.name), 'guest_reply', shortPortLabel('guest_reply'), 'orange'), owner: k.name }]
+        : [inbox]
+    })
     const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
     const allOut: BayPort[] = []
     for (const k of shelfKeepers) {
       const key = keeperKey(k.name)
-      const offeredOut = startsChecks.has(k.name) ? [...KEEPER_DEFAULT_OUT_PORTS, ...CHECK_OUT_PORTS] : KEEPER_DEFAULT_OUT_PORTS
+      const offeredOut = [
+        ...KEEPER_DEFAULT_OUT_PORTS,
+        ...(startsChecks.has(k.name) ? CHECK_OUT_PORTS : []),
+        ...(guestKeeperNames.has(k.name) ? [GUEST_MESSAGE_PORT] : []),
+      ]
       for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
         allOut.push({ ...outPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
       }
@@ -4851,6 +4918,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (selectedCable !== null) {
       const target = parseInJack(selectedCable.toJack)?.target
       const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
+      // The server refuses a filter or a gate on a guest cable, so the strip offers neither.
+      const takesCondition = !internalSeat && !carriesGuest(selectedCable)
       const wakesKeeper = cableDelivery(selectedCable)?.kind === 'keeper'
       const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
       const activityMeta = formatCableRecordKo(selectedCable, nowSec)
@@ -4879,7 +4948,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </button>
             `)}
           </div>`}
-          ${!internalSeat && html`<label className="pb-field">
+          ${takesCondition && html`<label className="pb-field">
             <span>필터 조건</span>
             <select
               className="pb-dsl-select"
@@ -6359,6 +6428,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </div>
           `}
 
+          ${shelfWalks.length > 0 && html`
+            <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-walks">
+              <div className="pb-zone-head">
+                <span>walk</span>
+              </div>
+              <div className="pb-zone-cards">${shelfWalks.map(renderWalkStrip)}</div>
+            </div>
+          `}
+
           ${((practice === null && !viewing) || shelfUtilities.length > 0) && html`
           <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
             <div className="pb-zone-head">
@@ -6392,17 +6470,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     <h2 className="pb-strip-title">${faultsCount}건 확인 필요</h2>
                     <div className="pb-fault-list mono">
                       ${snapshot?.passageReadError && html`<div title=${snapshot.passageReadError}>${PASSAGE_RECORD_FAILED} · ${snapshot.passageReadError}</div>`}
-                      ${snapshot?.refusedPatches.map((f) => html`
-                        <div key=${`rp-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
-                      `)}
-                      ${snapshot?.refusedTemplates.map((f) => html`
-                        <div key=${`rt-${f.idOrFile}`} data-testid=${`pb-fault-template-${f.idOrFile}`} title=${f.detail ?? f.reason}>
-                          템플릿 ${f.idOrFile} · ${f.reason}
-                        </div>
-                      `)}
-                      ${snapshot?.refusedGroups.map((f) => html`
-                        <div key=${`rg-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
-                      `)}
+                      ${snapshot?.refusedPatches.map((f) => renderRefusedFile('patch', f))}
+                      ${snapshot?.refusedTemplates.map((f) => renderRefusedFile('template', f))}
+                      ${snapshot?.refusedGroups.map((f) => renderRefusedFile('group', f))}
                       ${snapshot?.unresolvedKeepers.map((u) => html`
                         <div key=${`uk-${u.keeperName}`} title=${u.detail ?? u.groupRef}>${u.keeperName} · ${u.status}</div>
                       `)}

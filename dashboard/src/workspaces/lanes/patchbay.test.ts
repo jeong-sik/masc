@@ -1015,6 +1015,99 @@ describe('PatchbayRack DOM integration', () => {
     expect(schedule.queryByTestId('pb-jack-schedule:radio-clock.out.failed')).toBeNull()
   })
 
+  const guestCable = (id: string, fromJack: string, toJack: string) =>
+    ({ id, fromJack, toJack, wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null })
+  // The guide's guest patch: a walk answers the guests of `imp`, and a second walk reviews its answers.
+  const mountGuestPatch = async (over: Partial<PatchbayPatch> = {}) => {
+    const base = makeFixtureSnapshot()
+    const patch: PatchbayPatch = {
+      ...base.patches[0]!,
+      id: 'imp-guests',
+      name: 'imp guests',
+      operatorAuthority: true,
+      utilities: [],
+      walks: [
+        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'none', review: 'imp-guest-check', instructions: 'Answer briefly.' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' },
+      ],
+      cables: [
+        guestCable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
+        guestCable('guest-out', 'walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply'),
+      ],
+      ...over,
+    }
+    const snapshot = {
+      ...base,
+      patches: [{ ...patch, toml: renderPatchToml(patch) }],
+      // The server offers the guest jack on every Keeper, with or without guests.
+      outJacks: [...base.outJacks, ...['imp', 'b-1'].map((name) => ({ jack: `keeper:${name}.out.guest_message`, produced: true }))],
+    }
+    const transport = { ...makeMockTransport([]), loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
+    })
+    return within(container)
+  }
+
+  it('draws the walk that answers a Keeper\'s Slack guests, its reviewer inside its card, and both guest cables', async () => {
+    const rack = await mountGuestPatch()
+
+    // 보기 draws what the cables name: the walk, and the one Keeper whose guests it answers.
+    const walk = within(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-mod-walk:imp-guest'))
+    for (const jack of ['walk:imp-guest.in.run', 'walk:imp-guest.out.answered', 'walk:imp-guest.out.blocked', 'walk:imp-guest.out.failed']) {
+      expect(walk.getByTestId(`pb-jack-${jack}`)).toBeTruthy()
+    }
+    // A reviewer takes no cable, so it has no card of its own: the walk it reviews shows what it declares.
+    expect(rack.queryByTestId('pb-mod-walk:imp-guest-check')).toBeNull()
+    expect(within(walk.getByTestId('pb-walk-card-reviewer-imp-guest')).getByTestId('pb-walk-card-memory-warning-imp-guest-check')).toBeTruthy()
+
+    const keepers = within(rack.getByTestId('pb-mod-keepers'))
+    expect(keepers.getByTestId('pb-jack-keeper:imp.out.guest_message').dataset.wired).toBe('true')
+    expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_reply').dataset.wired).toBe('true')
+    expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_reply').getAttribute('aria-label')).toBe('받음 imp 손님에게 답장')
+
+    expect(rack.getByTestId('patchbay-cable-guest-in')).toBeTruthy()
+    expect(rack.getByTestId('patchbay-cable-guest-out')).toBeTruthy()
+
+    // The answer to the guest ends at the Keeper's jack and wakes no one, so the Keeper's card lists no signal.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
+    expect(rack.getByTestId('pb-keeper-card-imp').textContent).toContain(KEEPER_CARD_TEXT.noInbound)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
+
+    // 편집 lists a guest jack only on a Keeper a cable of the patch plugs one of.
+    await startEditing(container)
+    expect(rack.getByTestId('pb-jack-keeper:imp.in.guest_reply')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_reply')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeNull()
+
+    // The server refuses a condition on a guest cable, so its strip offers no filter and no gate.
+    for (const id of ['guest-in', 'guest-out']) {
+      await act(async () => {
+        fireEvent.click(container.querySelector(`[data-testid="patchbay-cable-${id}"] .pb-cable-hit`)!)
+      })
+      const strip = within(rack.getByTestId('patchbay-cable-strip'))
+      expect(strip.queryByLabelText('필터 조건')).toBeNull()
+      expect(strip.queryByText('통과 조건')).toBeNull()
+    }
+  })
+
+  it('keeps the card and jacks of a reviewer a cable touches, which a patch that is switched off may hold', async () => {
+    // The server holds only a patch that is switched on to the walk laws, so this one arrives as it was written.
+    const rack = await mountGuestPatch({
+      enabled: false,
+      cables: [
+        guestCable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
+        guestCable('check-out', 'walk:imp-guest-check.out.answered', 'keeper:imp.in.guest_reply'),
+      ],
+    })
+
+    const reviewer = within(rack.getByTestId('pb-mod-walk:imp-guest-check'))
+    expect(reviewer.getByTestId('pb-jack-walk:imp-guest-check.out.answered').dataset.wired).toBe('true')
+    expect(rack.getByTestId('patchbay-cable-check-out')).toBeTruthy()
+    // The walk it reviews still says who reviews it.
+    expect(within(rack.getByTestId('pb-mod-walk:imp-guest')).getByTestId('pb-walk-card-reviewer-imp-guest')).toBeTruthy()
+  })
+
   it('renders 2-bar header, unified bidirectional plugin card, A2 IN/OUT sockets, honest 4-state flow, dropdown DSL, click-to-patch, and PULSE', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
@@ -3476,6 +3569,24 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-template-list"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-fault-template-broken.toml"]')?.textContent).toContain('템플릿 broken.toml')
     expect(container.querySelector('[data-testid="pb-mod-faults"]')?.textContent).toContain('1건')
+  })
+
+  it('says in words why a patch file was set aside, with the server\'s sentence under it', async () => {
+    const detail = "walk:imp-guest of patch 'imp-guests' reads the memory digest and holds a tool that sends text outside masc"
+    await mountRack({
+      ...blankRackSnapshot(),
+      refusedPatches: [
+        { idOrFile: 'imp-guests.toml', reason: 'walk_law', detail },
+        { idOrFile: 'later.toml', reason: 'a_code_added_later', detail: null },
+      ],
+    })
+    const refused = container.querySelector<HTMLElement>('[data-testid="pb-fault-patch-imp-guests.toml"]')!
+    expect(refused.textContent).toContain('imp-guests.toml · walk 규칙 위반')
+    expect(refused.querySelector('.pb-fault-detail')?.textContent).toBe(detail)
+    expect(refused.title).toBe('walk_law')
+    // A code this screen does not know is shown as the server sent it.
+    const later = container.querySelector<HTMLElement>('[data-testid="pb-fault-patch-later.toml"]')!
+    expect(later.textContent?.trim()).toBe('later.toml · a_code_added_later')
   })
 
   it('never substitutes local preset wiring for an empty or refused server catalog', async () => {

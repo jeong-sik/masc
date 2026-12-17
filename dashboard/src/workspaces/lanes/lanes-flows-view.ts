@@ -17,6 +17,7 @@ import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
 import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
+import { refusedReasonLabel } from './patchbay-refused-reason'
 import './lanes-flows.css'
 
 /** What the list holds of the patch list. */
@@ -361,7 +362,7 @@ export function FlowSection(props: FlowSectionProps) {
                 <span className="ln-flow-head">
                   <span className="ln-fault-mark" aria-hidden="true">!</span>
                   <span className="ln-flow-name">${file.idOrFile}</span>
-                  <span className="ln-flow-when">읽지 못함 · ${file.reason}</span>
+                  <span className="ln-flow-when" title=${file.detail ?? undefined}>읽지 못함 · ${refusedReasonLabel(file.reason)}</span>
                 </span>
               </div>
             </li>

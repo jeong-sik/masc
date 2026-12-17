@@ -19,7 +19,8 @@ import {
 import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
+import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
+import { portLabelOn, shortJackLabel, type PatchbayPatch } from './patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'
 import {
@@ -53,6 +54,7 @@ import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patch
 import type { PatchbayTransport } from './patchbay-relay'
 import { StageCardReseat, useStageReseat, type SeatOccupant } from './patchbay-stage-reseat'
 import { useStageReading } from './patchbay-stage-reading'
+import { WalkCard } from './patchbay-walk-card'
 import {
   buildStageModel,
   STAGE_GUTTER_ROOM_PX,
@@ -207,6 +209,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   })()
 
   const utilities = drawn?.patch.utilities ?? []
+  const walks = drawn?.patch.walks ?? []
   const utilById = useMemo(() => new Map(utilities.map((u) => [u.id, u])), [utilities])
 
   // ── Carrying a cable, a card or a new module ────────────────────
@@ -340,7 +343,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     return box === undefined ? null : { x: box.right, y: (box.top + box.bottom) / 2 }
   })()
 
-  const renderSocket = (socket: StageSocket, side: 'in' | 'out') => html`
+  const renderSocket = (card: StageCard, socket: StageSocket, side: 'in' | 'out') => html`
     <li
       key=${socket.jack}
       className=${`pb-stage-socket pb-stage-socket--${side}`}
@@ -348,7 +351,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       title=${socket.jack}
     >
       <span className="pb-stage-dot" data-pb-stage-jack=${socket.jack} aria-hidden="true"></span>
-      <span className="pb-stage-port">${shortPortLabel(socket.port)}</span>
+      <span className="pb-stage-port">${portLabelOn(parseModuleAddr(card.address)?.kind ?? null, socket.port)}</span>
     </li>
   `
 
@@ -387,6 +390,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       ? [...new Set(webhookDecl.bindings.map((b) => protocolShortLabel(b.protocol)))]
       : []
     const displayKind = isWebhookCard ? 'Webhook' : kind
+    const stageWalk = card.kind === 'WALK'
+      ? walks.find((walk) => moduleAddrKey({ kind: 'walk', id: walk.id }) === card.address) ?? null
+      : null
     return html`
       <article
         key=${card.address}
@@ -404,7 +410,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       >
         ${card.inSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--in" aria-label="받음 잭">
-            ${card.inSockets.map((socket) => renderSocket(socket, 'in'))}
+            ${card.inSockets.map((socket) => renderSocket(card, socket, 'in'))}
           </ul>
         `}
         <div className="pb-stage-face">
@@ -424,6 +430,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               : name.title}
           </h3>
           ${name.sub !== null && html`<p className="pb-stage-sub mono">${name.sub}</p>`}
+          ${stageWalk !== null && html`<${WalkCard} walk=${stageWalk} walks=${walks} />`}
           ${isWebhookCard && webhookDecl !== null && html`
             <div className="pb-stage-wh-meta">
               ${!webhookDecl.operatorAuthority
@@ -452,7 +459,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         </div>
         ${card.outSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보냄 잭">
-            ${card.outSockets.map((socket) => renderSocket(socket, 'out'))}
+            ${card.outSockets.map((socket) => renderSocket(card, socket, 'out'))}
           </ul>
         `}
         ${roster !== undefined && group !== null && html`

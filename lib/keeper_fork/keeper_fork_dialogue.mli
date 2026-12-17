@@ -30,7 +30,9 @@ val make : address -> uid:string -> digest:string -> source:Yojson.Safe.t -> (t,
 val network : address -> string
 val operation : address -> string
 val slack_operation : team:string -> channel:string -> message:string -> string
-val legacy_operation : address -> string option
+val legacy_slack_operation : message:string -> string
+val discord_operation : message:string -> string
+val is_channel_operation : string -> bool
 val key : address -> string Keeper_fork_laws.conversation_key
 val same_queue : address -> address -> bool
 val audience : t -> string

@@ -1292,6 +1292,15 @@ let submit_interactive_operation ~base_path ~keeper_name ~operation_id ~source ~
   result
 ;;
 
+let submit_connector_operation ~base_path ~keeper_name ~operation_id ~source ~input ~offer =
+  let result = with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
+    Keeper_owner.submit_connector_operation owner ~operation_id ~source ~input ~offer) in
+  (match result with
+   | Ok (Keeper_owner.Ordinary_turn _) -> Keeper_working_context_signal.changed ~base_path ~keeper_name
+   | Ok (Channel_fork _) | Error _ -> ());
+  result
+;;
+
 let submit_operation ~base_path ~keeper_name ~operation_id ~source ~input =
   let result =
   with_owner_command ~base_path ~keeper_name (fun owner ->

@@ -347,6 +347,11 @@ type interactive_target =
   | Direct_operation_id of Keeper_owner.Chat_operation.Operation_id.t
 val submit_interactive_operation : base_path:string -> keeper_name:string -> operation_id:Keeper_owner.Chat_operation.Operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> control_token:string -> target:interactive_target option -> (Keeper_owner.operation_acceptance * Keeper_owner.interactive_receipt, command_error) result
 
+val submit_connector_operation :
+  base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
+  source:Yojson.Safe.t -> input:Yojson.Safe.t -> offer:Keeper_fork_admission.offer option ->
+  (Keeper_owner.connector_acceptance, command_error) result
+
 val submit_operation
   :  base_path:string
   -> keeper_name:string

@@ -18,11 +18,11 @@ from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits, Draft, draft_of  # noqa: E402
 from projection import TABLE, rows  # noqa: E402
 from records import InvalidResult  # noqa: E402
-from rules import Ability, Abilities, Member  # noqa: E402
+from rules import Abilities, Member  # noqa: E402
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Table  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
-SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
@@ -80,7 +80,7 @@ class Harness:
     def narrate(self, output: object) -> None:
         assert self.flow.deliver(self.listed("exact_output")["request_id"], answered("x", output), 2.0)
 
-    def declare(self, seat: str, ability: Ability = Ability.STR, intent: str = "문을 찬다") -> e.Declared | Refused:
+    def declare(self, seat: str, ability: str = "str", intent: str = "문을 찬다") -> e.Declared | Refused:
         outcome = self.flow.declare(seat, intent, ability, 4.0)
         if isinstance(outcome, Refused):
             return outcome
@@ -93,7 +93,7 @@ class Harness:
 class WithoutOperator(unittest.TestCase):
     """Two keepers and nobody else: the round closes with the last declaration."""
 
-    FRAIL = Abilities(str=10, dex=10, con=3, int=10, wis=10, cha=10)
+    FRAIL = Abilities.of(dict(str=10, dex=10, con=3, int=10, wis=10, cha=10))
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -228,7 +228,7 @@ class Refusal(unittest.TestCase):
         brin = self.table.table().member("brin")
         assert brin is not None
         self.table.declare("brin")
-        self.table.declare("kiri", Ability.INT)
+        self.table.declare("kiri", "int")
         ask_id = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(ask_id, said(ask_id, [
             ("intent", {"kind": "wrote", "text": "자물쇠를 뜯어연다"}),

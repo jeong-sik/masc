@@ -34,11 +34,6 @@ WORDS: Mapping[str, Words] = MappingProxyType({
     "en": MappingProxyType({"refused": "The narration was refused", "retry": "Ask for the narration again",
                             "end": "End the campaign", "ability": "Which ability do you act with?"}),
 })
-ABILITY_NAMES: Mapping[str, Words] = MappingProxyType({
-    "ko": MappingProxyType({"str": "힘", "dex": "민첩", "con": "체력", "int": "지능", "wis": "지혜", "cha": "매력"}),
-    "en": MappingProxyType({"str": "Strength", "dex": "Dexterity", "con": "Constitution", "int": "Intelligence",
-                            "wis": "Wisdom", "cha": "Charisma"}),
-})
 
 
 def words(table: Table, key: str) -> str:
@@ -46,8 +41,7 @@ def words(table: Table, key: str) -> str:
 
 
 def label(table: Table, ability: Ability) -> str:
-    translation = ABILITY_NAMES.get(table.language, ABILITY_NAMES["en"])[ability.value]
-    return f"{translation} ({ability.value})"
+    return f"{ability.name.in_language(table.language)} ({ability.id})"
 
 
 def decision_questions(ask_id: str) -> tuple[str]:
@@ -85,5 +79,5 @@ def operator_ask(table: Table, ask: OperatorAsk) -> dict[str, object]:
          "prompt": f"{scene.prompt}\n\n{scene.situation}", "mode": "single", "free_text": WRITTEN, "choices": []},
         {"question_id": ability_question, "header": member.name, "prompt": words(table, "ability"),
          "mode": "single", "free_text": CHOICES_ONLY,
-         "choices": [{"choice_id": ability.value, "label": label(table, ability), "description": None}
-                     for ability in Ability]}]}
+         "choices": [{"choice_id": ability.id, "label": label(table, ability), "description": None}
+                     for ability in table.ruleset.abilities]}]}

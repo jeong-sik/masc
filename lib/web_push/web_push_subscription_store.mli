@@ -3,15 +3,17 @@
     The file is a log: each save and each removal adds one line, under the
     file's lock, and the subscriptions are what the lines add up to. Two
     writers at once both land, and a line that fails to write is taken back
-    whole. *)
+    whole. A last line left without its newline, by a server that stopped
+    while writing it, is cut by the next call: no caller was told it was
+    saved. *)
 
 val file_name : string
 (** [subscriptions.jsonl], mode 0600. *)
 
 type error =
   | Malformed of { path : string; line : int; detail : string }
-      (** A line that does not read, numbered from 1. Nothing is written to a
-          file with one. *)
+      (** A whole line that does not read, numbered from 1. Nothing is
+          written to a file with one, and [detail] never quotes the line. *)
   | Store_failed of { path : string; detail : string }
 
 val error_to_string : error -> string

@@ -396,6 +396,32 @@ let test_malformed_subscriptions_are_kept () =
   Alcotest.(check string) "file untouched" malformed (read_file (subscriptions_path dir))
 ;;
 
+(* A server stopped while writing leaves the last line without its newline. *)
+let test_a_torn_last_line_is_cut () =
+  with_temp_dir
+  @@ fun dir ->
+  let kept = save ~dir fcm_endpoint in
+  let whole = read_file (subscriptions_path dir) in
+  Out_channel.with_open_gen [ Open_wronly; Open_append ] owner_only (subscriptions_path dir) (fun channel ->
+    Out_channel.output_string channel "{\"saved\":{\"id\":\"torn");
+  Alcotest.(check (list string)) "the whole lines are read" [ kept.id ] (ids (listed ~dir));
+  Alcotest.(check string) "the torn line is cut" whole (read_file (subscriptions_path dir))
+;;
+
+(* JSON parse errors quote the text they stop at. *)
+let test_a_line_that_is_not_json_is_not_quoted () =
+  with_temp_dir
+  @@ fun dir ->
+  let secret = "https://fcm.googleapis.com/fcm/send/secret-token" in
+  write_file (subscriptions_path dir) ("{\"saved\": " ^ secret ^ "\n");
+  match Store.list ~dir with
+  | Error (Store.Malformed { detail; line; path = (_ : string) }) ->
+    Alcotest.(check int) "line" 1 line;
+    Alcotest.(check string) "detail" "not JSON" detail
+  | Error (Store.Store_failed _ as error) -> Alcotest.fail (Store.error_to_string error)
+  | Ok (_ : Web_push_subscription.t list) -> Alcotest.fail "a line that is not JSON was read"
+;;
+
 let test_endpoint () =
   (match Web_push_subscription.endpoint_of_string "http://push.example.net/send" with
    | Error (Web_push_vapid.Not_https (Some "http")) -> ()
@@ -434,6 +460,9 @@ let () =
         ; Alcotest.test_case "save, replace and delete" `Quick test_subscriptions_save_replace_delete
         ; Alcotest.test_case "concurrent saves all land" `Quick test_concurrent_saves_all_land
         ; Alcotest.test_case "malformed log is kept" `Quick test_malformed_subscriptions_are_kept
+        ; Alcotest.test_case "a torn last line is cut" `Quick test_a_torn_last_line_is_cut
+        ; Alcotest.test_case "a line that is not JSON is not quoted" `Quick
+            test_a_line_that_is_not_json_is_not_quoted
         ] )
     ]
 ;;

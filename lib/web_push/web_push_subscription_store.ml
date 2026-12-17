@@ -95,7 +95,8 @@ let decode_saved fields =
 
 let decode_line text =
   match Yojson.Safe.from_string text with
-  | exception Yojson.Json_error detail -> Error detail
+  (* Yojson's message quotes the line, which may hold an endpoint or a key. *)
+  | exception Yojson.Json_error (_ : string) -> Error "not JSON"
   | `Assoc [ (key, `Assoc fields) ] when String.equal key saved_key ->
     Result.map (fun subscription -> Saved subscription) (decode_saved fields)
   | `Assoc [ (key, `String id) ] when String.equal key deleted_key -> Ok (Deleted id)
@@ -110,7 +111,8 @@ let same_endpoint (a : Subscription.t) (b : Subscription.t) =
 ;;
 
 (* What the lines add up to, in save order. Every line ends with a newline,
-   so the last piece of the split is empty. *)
+   so the last piece of the split is empty: {!transact} cuts a torn last
+   line before this reads. *)
 let fold ~path text =
   let malformed line detail = Error (Malformed { path; line; detail }) in
   let rec add number newest_first = function
@@ -135,12 +137,21 @@ let fold ~path text =
 ;;
 
 (* [decide] runs in a system thread under the file's lock: it reads, and
-   names the lines to add. *)
+   names the lines to add. A last line without its newline is an append the
+   server did not finish, so no caller was told it was saved: it is cut once
+   every whole line reads. A whole line that does not read stops every
+   transaction, and the file is left as it is. *)
 let transact ~dir decide =
   let path = Filename.concat dir file_name in
+  let validate_prefix complete =
+    match fold ~path complete with
+    | Ok (_ : Subscription.t list) -> Fs_compat.Recovery_authorized
+    | Error error -> Fs_compat.Recovery_refused (Error error)
+  in
   match
     Web_push_file.run ~path (fun () ->
-      Fs_compat.update_private_file_durable_locked_result path (decide ~path))
+      Fs_compat.recover_and_update_private_jsonl_durable_locked_result ~validate_prefix path
+        (decide ~path))
   with
   | Ok result -> result
   | Error detail -> Error (Store_failed { path; detail })

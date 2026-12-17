@@ -132,7 +132,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - `deleteWebPushSubscription(id): Boolean!`: 구독을 지운다. `id` 로 지우므로 다른 기기의 구독도 지울 수 있다.
 - 권한이 `CanAdmin` 인 이유: 보내는 기다림이 운영자 자신의 Keeper 것이다(§1.1).
 - 저장할 때 `endpoint` 를 typed 값으로 읽는다. `https` 가 아니면 거절한다.
-- 저장 위치는 `<base-path>/.masc/web_push/subscriptions.json` 이고 0600 이다. 항목은 다음과 같다.
+- 저장 위치는 `<base-path>/.masc/web_push/subscriptions.jsonl` 이고 0600 이다. 저장과 지우기는 파일 잠금 아래에서 줄 하나를 덧붙인다. 두 저장이 동시에 와도 둘 다 남는다. 구독 목록은 줄을 처음부터 읽어 모은 결과다. 저장 줄의 항목은 다음과 같다.
   - `id`: 서버가 저장할 때 만든 무작위 값
   - `endpoint`, `p256dh`, `auth`
   - `account`: 저장한 계정(GraphQL caller 의 `Principal.Human` id)

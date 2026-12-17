@@ -47,16 +47,6 @@ let read_file path =
     ~finally:(fun () -> close_in_noerr ic)
     (fun () -> really_input_string ic (in_channel_length ic))
 
-let with_env key value f =
-  let prior = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () ->
-      match prior with
-      | Some v -> Unix.putenv key v
-      | None -> Unix.putenv key "")
-    f
-
 let with_eio_fs f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -424,7 +414,6 @@ let test_observation_snapshot_lifecycle () =
 let test_load_all_reuses_policy_across_domains () =
   let base_dir = temp_base_path "keeper-chat-store-domain-cache" in
   Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
-    with_env "MASC_SECRET_DIR" "" @@ fun () ->
     let keeper_name = "keeper-chat-domain-cache" in
     let secret_file = Filename.concat
         (Filename.concat (secret_root_default ~base_dir ~keeper_name) "env") "TOKEN" in
@@ -1035,7 +1024,6 @@ let test_append_turn_redacts_projected_secrets () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let env_secret = "chat.secret!" in
@@ -1086,7 +1074,6 @@ let test_append_turn_redacts_github_hosts_token () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-gh-hosts" in
       let gh_token = "hosts.yml-only.credential.42" in
       let hosts_path =
@@ -1142,7 +1129,6 @@ let test_load_redacts_raw_persisted_secret_rows () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-read-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "persisted.secret!" in
@@ -2831,7 +2817,6 @@ let test_append_turn_redacts_supplied_thinking_blocks () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-thinking-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "thinking.secret!" in
@@ -2872,7 +2857,6 @@ let test_append_turn_redacts_all_supplied_block_strings () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-rich-block-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "rich-block.secret!" in
@@ -2974,7 +2958,6 @@ let test_append_turn_preserves_fusion_lookup_ids () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-fusion-ids" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "fusion-id.secret!" in
@@ -3016,7 +2999,6 @@ let test_load_redacts_raw_persisted_blocks_and_audio () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-raw-blocks-audio-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "raw-blocks-audio.secret!" in
@@ -3086,7 +3068,6 @@ let test_append_assistant_message_redacts_audio () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-assistant-audio-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "assistant-audio.secret!" in
@@ -4608,7 +4589,6 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let keeper_name = "keeper-chat-approval-lifecycle-redact" in
       let secret = "approval.preview.secret!" in
       let root = secret_root_default ~base_dir ~keeper_name in

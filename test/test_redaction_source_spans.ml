@@ -34,18 +34,13 @@ let rec remove_tree path =
 let with_secrets secrets f =
   let base = Filename.temp_dir "redaction-source-spans-" "" in
   Fun.protect ~finally:(fun () -> remove_tree base) (fun () ->
-    let previous_secret_dir = Sys.getenv_opt "MASC_SECRET_DIR" in
-    Unix.putenv "MASC_SECRET_DIR" "";
-    Fun.protect ~finally:(fun () -> match previous_secret_dir with
-      | Some value -> Unix.putenv "MASC_SECRET_DIR" value
-      | None -> Unix.unsetenv "MASC_SECRET_DIR") (fun () ->
     let files = List.mapi (fun index secret ->
       let path = Filename.concat base (string_of_int index) in
       Out_channel.with_open_bin path (fun channel -> output_string channel secret);
       path) secrets in
     let redaction = R.snapshot_with_additional_secret_files ~redact_identity_scalars:false
       ~additional_secret_files:files ~base_path:base ~keeper_name:"source-spans" in
-    f redaction))
+    f redaction)
 
 let test_named_prefix_and_unicode () =
   let prefix = "α before Authorization: " in

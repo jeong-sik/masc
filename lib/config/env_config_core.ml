@@ -369,9 +369,6 @@ let host_fd_pressure_poller_disabled () =
 
 (** {1 Core Path / Storage} *)
 
-(** Root above every Keeper's secret projection directory; unset, the
-    projection lives under [<base-path>/.masc/secrets]. *)
-let secret_dir_env_key = "MASC_SECRET_DIR"
 (* http_base_url_env_key is defined above (before masc_http_base_url) so the
    SSOT constant is in scope at first use. *)
 

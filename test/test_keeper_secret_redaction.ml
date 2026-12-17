@@ -1,16 +1,6 @@
 module R = Masc.Keeper_secret_redaction
 module Execute = Masc.Keeper_tool_execute_runtime.For_testing
 
-let with_env key value f =
-  let prior = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () ->
-      match prior with
-      | Some v -> Unix.putenv key v
-      | None -> Unix.putenv key "")
-    f
-
 let temp_dir () =
   let d = Filename.temp_file "keeper_secret_redaction_" "" in
   Unix.unlink d;
@@ -59,7 +49,6 @@ let contains label haystack needle =
 let test_snapshot_redacts_env_and_file_values () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "acme-sandbox" in
   let root = secret_root_default ~base ~keeper_name in
   let env_secret = "keeper.secret!" in
@@ -83,7 +72,6 @@ let test_snapshot_redacts_env_and_file_values () =
 let test_snapshot_masks_the_value_projection_delivers () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "acme-sandbox" in
   let root = secret_root_default ~base ~keeper_name in
   let secret = "crlf.secret!value" in
@@ -117,7 +105,6 @@ let test_snapshot_masks_the_value_projection_delivers () =
 let test_snapshot_is_reused_until_a_source_changes () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "memo-keeper" in
   let root = secret_root_default ~base ~keeper_name in
   let env_file = Filename.concat (Filename.concat root "env") "GH_TOKEN" in
@@ -153,7 +140,6 @@ let test_snapshot_is_reused_until_a_source_changes () =
 let test_short_values_are_not_exact_redacted () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "shorty" in
   let root = secret_root_default ~base ~keeper_name in
   write_file (Filename.concat (Filename.concat root "env") "PIN") "1234567";
@@ -165,7 +151,6 @@ let test_short_values_are_not_exact_redacted () =
 let test_snapshot_redacts_base_secret_values () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let base_root = base_secret_root_default ~base in
   let base_secret = "base.secret!" in
   write_file (Filename.concat (Filename.concat base_root "env") "GH_TOKEN")
@@ -181,7 +166,6 @@ let test_snapshot_redacts_base_secret_values () =
 let test_snapshot_redacts_every_slack_app_file () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let app_token = "xapp-1-A0TERRA-1234567890" in
   let bot_token = "xoxb-terra" in
   write_file
@@ -202,7 +186,6 @@ let test_snapshot_redacts_every_slack_app_file () =
 let test_snapshot_redacts_remote_token_without_projecting_it () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "remote-token" in
   let token = "remote.github.token.value" in
   write_file (R.ssh_remote_token_file ~base_path:base ~keeper_name) (token ^ "\n");
@@ -223,7 +206,6 @@ let test_snapshot_redacts_remote_token_without_projecting_it () =
 let test_json_redaction_preserves_shape () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "json" in
   let root = secret_root_default ~base ~keeper_name in
   let env_secret = "json.secret!" in
@@ -248,7 +230,6 @@ let test_json_redaction_preserves_shape () =
 let test_json_redaction_covers_object_keys () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "json-keys" in
   let root = secret_root_default ~base ~keeper_name in
   let env_secret = "key.secret!" in
@@ -273,7 +254,6 @@ let test_json_redaction_covers_object_keys () =
 let test_execute_output_redaction_uses_keeper_snapshot () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "execute" in
   let root = secret_root_default ~base ~keeper_name in
   let stdout_secret = "stdout.secret!" in
@@ -299,7 +279,6 @@ let test_execute_output_redaction_uses_keeper_snapshot () =
 let test_stream_redaction_hides_secret_across_chunks () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "stream" in
   let root = secret_root_default ~base ~keeper_name in
   let secret = "chunk.boundary.secret" in
@@ -318,7 +297,6 @@ let test_stream_redaction_hides_secret_across_chunks () =
 let test_execute_output_redacts_github_hosts_scalar () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let token = "classic-token-without-structural-prefix" in
   let hosts = Filename.concat base "hosts.yml" in
   write_file hosts
@@ -339,7 +317,6 @@ let test_execute_output_redacts_github_hosts_scalar () =
 let test_stream_redacts_github_hosts_scalar_across_chunks () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let token = "github-token-split-across-chunks" in
   let hosts = Filename.concat base "hosts.yml" in
   write_file hosts ("github.com:\n  oauth_token: " ^ token ^ "\n");
@@ -363,7 +340,6 @@ let test_stream_redacts_github_hosts_scalar_across_chunks () =
 let test_identity_scalar_toggle_leaves_credentials_masked () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let account = "anyang-keepers" in
   let token = "gho_toggle-still-masked-token" in
   let hosts = Filename.concat base "hosts.yml" in
@@ -393,7 +369,6 @@ let test_identity_scalar_toggle_leaves_credentials_masked () =
 let test_credential_shaped_keys_always_mine_their_scalar () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let secret_value = "a-very-opaque-credential" in
   let hosts = Filename.concat base "creds.yml" in
   write_file hosts
@@ -418,7 +393,6 @@ let test_credential_markers_cover_the_common_spellings () =
     (fun key ->
       let base = temp_dir () in
       Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-      with_env "MASC_SECRET_DIR" "" @@ fun () ->
       let secret_value = "opaque-" ^ key in
       let creds = Filename.concat base "creds.yml" in
       write_file creds
@@ -453,7 +427,6 @@ let test_credential_markers_cover_the_common_spellings () =
 let test_identity_key_is_visible_with_the_switch_off () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let creds = Filename.concat base "hosts.yml" in
   (* Both values clear [min_secret_len] = 8, so each is mined or skipped on
      what its key says rather than on being too short to notice. *)
@@ -480,7 +453,6 @@ let test_identity_key_is_visible_with_the_switch_off () =
 let test_hosts_mapping_lines_are_not_secret_values () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let token = "hosts-mapping-fixture-token" in
   let hosts = Filename.concat base "hosts.yml" in
   write_file hosts
@@ -557,7 +529,6 @@ let test_stream_emits_carriage_return_progress () =
 let test_stream_redacts_secret_crossing_bounded_flush () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "bounded-crossing" in
   let root = secret_root_default ~base ~keeper_name in
   let secret = "bounded.flush.secret.value" in
@@ -575,7 +546,6 @@ let test_stream_redacts_secret_crossing_bounded_flush () =
 let test_stream_bounds_overlapping_repeated_secret () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "bounded-overlap" in
   let root = secret_root_default ~base ~keeper_name in
   let secret = "aaaaaaaa" in
@@ -616,7 +586,6 @@ let forwarded_tool_arguments =
 let with_exact_secret ~keeper_name secret f =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name in
   write_file (Filename.concat (Filename.concat root "env") "GH_TOKEN") (secret ^ "\n");
   f (R.snapshot ~base_path:base ~keeper_name)
@@ -720,7 +689,6 @@ let test_exact_value_is_masked_in_printed_json () =
 let test_printed_json_keeps_no_short_line_of_a_value () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "json-spelling-lines" in
   let root = secret_root_default ~base ~keeper_name in
   let value = "first-line-of-the-value\nshort\nlast-line-of-the-value" in
@@ -1034,7 +1002,6 @@ let test_thinking_snapshot_keeps_split_secret_private () =
 let with_exact_secrets ~keeper_name secrets f =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name in
   List.iteri
     (fun idx secret ->
@@ -1145,7 +1112,6 @@ let test_token_incremental_exhaustive_exact_secrets () =
   (* Multi-line exact secret with short middle line *)
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"inc-multiline" in
   let multiline = "first-line-secret\nshort\nlast-line-secret" in
   write_file (Filename.concat (Filename.concat root "files") "multi") multiline;
@@ -1355,7 +1321,6 @@ let test_line_buffered_long_token_crossing_bounded_flush () =
 let test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let keeper_name = "copy-memo-keeper" in
   let root = secret_root_default ~base ~keeper_name in
   let env_file = Filename.concat (Filename.concat root "env") "SERVICE_TOKEN" in

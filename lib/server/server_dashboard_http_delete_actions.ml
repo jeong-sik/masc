@@ -530,13 +530,6 @@ let purge_keeper_identity_and_secrets config keeper_name =
         "dashboard Keeper purge preserved shared base secret scope: keeper=%s"
         keeper_name;
       []
-    | Keeper_secret_projection.External_secret_dir { root; env_key } ->
-      Log.Keeper.info
-        "dashboard Keeper purge preserved external secret root (not workspace-scoped): keeper=%s env=%s path=%s"
-        keeper_name
-        env_key
-        root;
-      []
   in
   let paths = secret_paths @ [ clients_dir; catalogs_dir ] in
   match

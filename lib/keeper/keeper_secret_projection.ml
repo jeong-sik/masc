@@ -7,10 +7,7 @@ type source_kind =
   | Env_source
   | File_source
 
-type secret_root_info =
-  { root : string
-  ; source : string
-  }
+type secret_root_info = { root : string }
 
 type secret_scope =
   | Shared_secret
@@ -19,7 +16,6 @@ type secret_scope =
 type keeper_secret_purge_target =
   | Workspace_keeper_root of string
   | Shared_base_scope
-  | External_secret_dir of { root : string; env_key : string }
 
 type loaded_secret_root =
   { info : secret_root_info
@@ -30,14 +26,6 @@ type loaded_secret_root =
 
 let base_secret_scope = "base"
 
-let trim_env_opt key =
-  match Sys.getenv_opt key with
-  | Some value ->
-    let trimmed = String.trim value in
-    if String.equal trimmed "" then None else Some trimmed
-  | None -> None
-;;
-
 let secrets_dirname = "secrets"
 
 let workspace_secret_root ~base_path ~keeper_dir =
@@ -47,13 +35,7 @@ let workspace_secret_root ~base_path ~keeper_dir =
 ;;
 
 let secret_root_info_of_dir ~base_path ~keeper_dir =
-  match trim_env_opt Env_config_core.secret_dir_env_key with
-  | Some root ->
-    { root = Filename.concat root keeper_dir; source = Env_config_core.secret_dir_env_key }
-  | None ->
-    { root = workspace_secret_root ~base_path ~keeper_dir
-    ; source = "workspace_masc_secrets"
-    }
+  { root = workspace_secret_root ~base_path ~keeper_dir }
 ;;
 
 let keeper_secret_dir keeper_name = Workspace_utils.safe_filename keeper_name
@@ -62,15 +44,7 @@ let keeper_secret_purge_target ~base_path ~keeper_name =
   let keeper_dir = keeper_secret_dir keeper_name in
   if String.equal keeper_dir base_secret_scope
   then Shared_base_scope
-  else (
-    match trim_env_opt Env_config_core.secret_dir_env_key with
-    | Some root ->
-      External_secret_dir
-        { root = Filename.concat root keeper_dir
-        ; env_key = Env_config_core.secret_dir_env_key
-        }
-    | None ->
-      Workspace_keeper_root (workspace_secret_root ~base_path ~keeper_dir))
+  else Workspace_keeper_root (workspace_secret_root ~base_path ~keeper_dir)
 ;;
 
 let secret_root_info ~base_path ~keeper_name =
@@ -405,7 +379,6 @@ let secret_root_json loaded =
   in
   `Assoc
     [ "root", `String loaded.info.root
-    ; "source", `String loaded.info.source
     ; "status", `String status
     ; "configured", `Bool loaded.configured
     ; "env_count", `Int (List.length loaded.env_entries)
@@ -427,7 +400,6 @@ let dashboard_secret_status_to_string = function
 
 let status_json
       ~root
-      ~source
       ~effective_roots
       ~status
       ~configured
@@ -440,7 +412,6 @@ let status_json
     [ "status", `String (dashboard_secret_status_to_string status)
     ; "configured", `Bool configured
     ; "root", `String root
-    ; "source", `String source
     ; "effective_roots", `List (List.map secret_root_json effective_roots)
     ; "env_count", `Int (List.length env_names)
     ; "file_count", `Int (List.length file_entries)
@@ -453,12 +424,11 @@ let status_json
 ;;
 
 let dashboard_status_json ~base_path ~keeper_name =
-  let { root; source } = secret_root_info ~base_path ~keeper_name in
+  let { root } = secret_root_info ~base_path ~keeper_name in
   match load_secret_roots ~base_path ~keeper_name with
   | Error err ->
     status_json
       ~root
-      ~source
       ~effective_roots:[]
       ~status:Read_error
       ~configured:true
@@ -490,7 +460,6 @@ let dashboard_status_json ~base_path ~keeper_name =
     in
     status_json
       ~root
-      ~source
       ~effective_roots:roots
       ~status
       ~configured:(any_configured roots)

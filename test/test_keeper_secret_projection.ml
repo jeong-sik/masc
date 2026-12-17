@@ -1,16 +1,5 @@
 module Keeper_secret_projection = Masc.Keeper_secret_projection
 
-let with_env key value f =
-  let prior = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () ->
-      match prior with
-      | Some v -> Unix.putenv key v
-      | None -> Unix.putenv key "")
-    f
-;;
-
 let temp_dir () =
   let d = Filename.temp_file "keeper_secret_projection_" "" in
   Unix.unlink d;
@@ -126,7 +115,6 @@ let base_secret_root_default ~base = secret_root_default ~base ~keeper_name:"bas
 let test_missing_secret_dir_is_noop () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   match
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
@@ -143,7 +131,6 @@ let test_missing_secret_dir_is_noop () =
 let test_env_and_files_project_to_docker_args () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"MinJae" in
   let token_path = Filename.concat (Filename.concat root "env") "SERVICE_TOKEN" in
   let ssh_path =
@@ -183,40 +170,9 @@ let test_env_and_files_project_to_docker_args () =
        Alcotest.(check bool) "env file cleaned up" false (Sys.file_exists env_file))
 ;;
 
-let test_secret_dir_override_uses_keeper_subdir () =
-  let base = temp_dir () in
-  let override_root = temp_dir () in
-  Fun.protect
-    ~finally:(fun () ->
-      cleanup_dir base;
-      cleanup_dir override_root)
-    (fun () ->
-       with_env "MASC_SECRET_DIR" override_root @@ fun () ->
-       let keeper_root =
-         Filename.concat override_root (Workspace_utils.safe_filename "MinJae")
-       in
-       write_file (Filename.concat (Filename.concat keeper_root "env") "SERVICE_TOKEN") "override";
-       match
-         Keeper_secret_projection.docker_args_for_keeper
-           ~base_path:base
-           ~keeper_name:"MinJae"
-           ~container_name:"container"
-           ()
-       with
-       | Error err -> Alcotest.fail err
-       | Ok projection ->
-         (match env_file_arg projection.docker_args with
-          | None -> Alcotest.fail "missing --env-file"
-          | Some env_file ->
-            Alcotest.(check bool) "override env content" true
-              (String_util.contains_substring (read_file env_file) "SERVICE_TOKEN=override\n");
-            projection.cleanup ()))
-;;
-
 let test_base_secret_env_and_files_project_to_keeper_docker_args () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = base_secret_root_default ~base in
   let token_path = Filename.concat (Filename.concat root "env") "SERVICE_TOKEN" in
   let ssh_path =
@@ -254,7 +210,6 @@ let test_base_secret_env_and_files_project_to_keeper_docker_args () =
 let test_keeper_secret_overrides_base_secret_entries () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let base_root = base_secret_root_default ~base in
   let keeper_root = secret_root_default ~base ~keeper_name:"fixture-keeper" in
   let base_ssh =
@@ -320,7 +275,6 @@ let test_strip_one_final_newline () =
 let test_local_env_missing_secret_dir_is_scrubbed () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let host_env =
     [| "PATH=/usr/bin"
      ; "SERVICE_TOKEN=ambient-gh"
@@ -357,7 +311,6 @@ let test_local_env_missing_secret_dir_is_scrubbed () =
 let test_local_env_uses_keeper_secret_env_without_ambient_credentials () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"MinJae" in
   let env_root = Filename.concat root "env" in
   let files_root = Filename.concat root "files" in
@@ -424,7 +377,6 @@ let test_local_env_uses_keeper_secret_env_without_ambient_credentials () =
 let test_local_env_inherits_base_secret_without_product_rewrite () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = base_secret_root_default ~base in
   write_file (Filename.concat (Filename.concat root "env") "SERVICE_TOKEN") "base-token\n";
   let host_env = [| "PATH=/usr/bin"; "HOME=/home/operator" |] in
@@ -451,7 +403,6 @@ let test_local_env_inherits_base_secret_without_product_rewrite () =
 let test_invalid_env_name_rejects () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   write_file (Filename.concat (Filename.concat root "env") "BAD-NAME") "x";
   match
@@ -470,7 +421,6 @@ let test_invalid_env_name_rejects () =
 let test_symlink_file_rejects () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   let outside = Filename.concat base "outside-secret" in
   write_file outside "x";
@@ -500,7 +450,6 @@ let test_symlink_env_dir_rejects () =
       cleanup_dir base;
       cleanup_dir outside)
     (fun () ->
-       with_env "MASC_SECRET_DIR" "" @@ fun () ->
        write_file (Filename.concat outside "SERVICE_TOKEN") "x";
        let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
        let env_root = Filename.concat root "env" in
@@ -522,7 +471,6 @@ let test_symlink_env_dir_rejects () =
 let test_dashboard_status_absent_root () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let json =
     Keeper_secret_projection.dashboard_status_json
       ~base_path:base
@@ -553,7 +501,6 @@ let test_dashboard_status_absent_root () =
 let test_dashboard_status_redacts_values () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let base_root = base_secret_root_default ~base in
   let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   let shared_token_path = Filename.concat (Filename.concat base_root "env") "SECOND_SERVICE_TOKEN" in
@@ -599,7 +546,6 @@ let test_dashboard_status_redacts_values () =
 let test_dashboard_status_reports_projection_error () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   write_file (Filename.concat (Filename.concat root "env") "BAD-NAME") "x";
   let json =
@@ -615,7 +561,6 @@ let test_dashboard_status_reports_projection_error () =
 let test_set_and_delete_env_entry_updates_projection () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let base_root = base_secret_root_default ~base in
   let keeper_root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   let shared_path = Filename.concat (Filename.concat base_root "env") "SERVICE_TOKEN" in
@@ -686,7 +631,6 @@ let test_set_and_delete_env_entry_updates_projection () =
 let test_set_env_entry_rejects_invalid_inputs () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   (match
      Keeper_secret_projection.set_env_entry
        ~base_path:base
@@ -716,7 +660,6 @@ let test_set_env_entry_rejects_invalid_inputs () =
 let test_set_and_delete_file_entry_updates_projection () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let base_root = base_secret_root_default ~base in
   let keeper_root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   let container_path = "/home/keeper/.ssh/id_ed25519" in
@@ -824,7 +767,6 @@ let test_set_and_delete_file_entry_updates_projection () =
 let test_set_file_entry_rejects_invalid_inputs () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   (match
      Keeper_secret_projection.set_file_entry
        ~base_path:base
@@ -865,7 +807,6 @@ let test_set_file_entry_rejects_invalid_inputs () =
 let test_env_value_leading_hash_rejects () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
   write_file (Filename.concat (Filename.concat root "env") "SERVICE_TOKEN") "#starts_with_hash";
   match
@@ -884,7 +825,6 @@ let test_env_value_leading_hash_rejects () =
 let test_base_keeper_scope_mutation_rejected () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_SECRET_DIR" "" @@ fun () ->
   (match
      Keeper_secret_projection.set_env_entry
        ~base_path:base
@@ -963,8 +903,6 @@ let () =
             test_missing_secret_dir_is_noop
         ; Alcotest.test_case "env and files project to docker args" `Quick
             test_env_and_files_project_to_docker_args
-        ; Alcotest.test_case "MASC_SECRET_DIR uses keeper subdir" `Quick
-            test_secret_dir_override_uses_keeper_subdir
         ; Alcotest.test_case "base secret projects to keeper docker args" `Quick
             test_base_secret_env_and_files_project_to_keeper_docker_args
         ; Alcotest.test_case "keeper secret overrides base secret entries" `Quick

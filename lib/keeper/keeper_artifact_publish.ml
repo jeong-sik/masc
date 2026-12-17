@@ -1,6 +1,6 @@
 let fail class_ message = Keeper_tool_execution.failure ~class_ message
 
-let handle_with_manifest ~persist_manifest ~base_path ~author ~args =
+let handle_with_manifest ~persist_manifest ~public_base ~base_path ~author ~args =
   let start_time = Tool_timing.start () in
   match Published_artifact.request_of_json args with
   | Error message -> fail Tool_result.Policy_rejection message
@@ -18,7 +18,7 @@ let handle_with_manifest ~persist_manifest ~base_path ~author ~args =
         let missing_media_refs = Workspace_media.known_missing ~base_path media_refs in
         let data =
           Published_artifact.publication_to_json ~media_refs ~missing_media_refs
-            ~id:artifact.id revision
+            ~public_base ~id:artifact.id revision
         in
         let result = Tool_result.make_ok ~tool_name:"keeper_artifact_publish"
             ~start_time ~data ()
@@ -43,10 +43,11 @@ let handle_with_manifest ~persist_manifest ~base_path ~author ~args =
       Keeper_tool_execution.failure_data ~class_:Tool_result.Runtime_failure
         ~effect_disposition:Tool_result.Effect_outcome_unknown
         ~message:(Published_artifact_store.public_error_message error)
-        (`Assoc ["error", `String "commit_uncertain";
-                 "id", `String id; "revision", `Int revision;
-                 "url", `String (Published_artifact.url ~revision id);
-                 "recovery", `String recovery])
+        (`Assoc (["error", `String "commit_uncertain";
+                  "id", `String id; "revision", `Int revision;
+                  "url", `String (Published_artifact.url ~revision id);
+                  "recovery", `String recovery]
+                 @ Published_artifact.public_link_fields ~public_base ~revision id))
 
 let handle = handle_with_manifest
     ~persist_manifest:(Tool_bridge.attach_artifact_manifest ~projection:Tool_output.Inline_with_reference)

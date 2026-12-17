@@ -3,7 +3,9 @@ name = "keeper_artifact_publish"
 description = """
 Publish a standalone report, document or self-contained HTML result \
 to the dashboard Artifacts library. Saves exact content and returns a durable \
-open link. Include that link when reporting the result. An artifact is one \
+open link. When the workspace has a public address, public_revision_url is that \
+link on the address a person opens: include it when reporting the result. \
+Without one, revision_url is only a dashboard path. An artifact is one \
 document with a revision history. A later version of the same document (a v2, a \
 new date, a re-measurement, a corrected draft) is a new revision of it: supply \
 the id from the earlier publish result together with expected_revision, the \

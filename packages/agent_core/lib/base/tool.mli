@@ -74,13 +74,21 @@ val ordinary_descriptor :
 val ordinary_descriptor_concurrent_when : ?max_concurrency:int -> (Yojson.Safe.t -> bool) -> descriptor
 
 val ordinary_descriptor_scoped
+  :  call_effect:(Yojson.Safe.t -> call_effect)
+  -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
+  -> descriptor
+
+val ordinary_descriptor_scoped_with_limit
   :  ?max_concurrency:int
   -> call_effect:(Yojson.Safe.t -> call_effect)
   -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
   -> unit
   -> descriptor
-(** An ordinary call with independent resource and effect contracts. The
-    producer's [call_effect] must cover both its prepared and fallback handlers;
+(** An ordinary call with independent resource and effect contracts. This
+    bounded variant accepts a positive optional [max_concurrency]. The
+    compatibility constructor [ordinary_descriptor_scoped] delegates with no
+    declared limit. The producer's [call_effect] must cover both its prepared
+    and fallback handlers;
     resource Read claims alone do not prove the whole call read-only.
     Its pure execution mode remains Serial.
     Batch preparation may resolve a scope, then schedule disjoint calls in

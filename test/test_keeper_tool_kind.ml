@@ -95,15 +95,21 @@ let test_tool_kind_of_string_rejects_unknown () =
       (Descriptor.tool_kind_to_string kind)
 ;;
 
-let test_descriptors_declare_atomic_kind () =
+let expected_kind (descriptor : Descriptor.t) =
+  match Tool_schemas_owned_job.find_definition descriptor.Descriptor.internal_name with
+  | Some _ -> Descriptor.Async_composition_tool
+  | None -> Descriptor.Atomic_tool
+;;
+
+let test_descriptors_declare_expected_kind () =
   let descriptors = Descriptor.all_descriptors () in
   check bool "descriptor registry is not empty" true (descriptors <> []);
   List.iter
     (fun (d : Descriptor.t) ->
        check
          tool_kind_testable
-         (Printf.sprintf "descriptor %s declares atomic kind" d.Descriptor.id)
-         Descriptor.Atomic_tool
+         (Printf.sprintf "descriptor %s declares its closed action kind" d.Descriptor.id)
+         (expected_kind d)
          d.Descriptor.tool_kind)
     descriptors
 ;;
@@ -113,13 +119,15 @@ let test_route_evidence_carries_tool_kind () =
   |> List.iter (fun (d : Descriptor.t) ->
        match Descriptor.route_evidence_json d with
        | `Assoc fields ->
+         let expected = Descriptor.tool_kind_to_string (expected_kind d) in
          (match List.assoc_opt "tool_kind" fields with
-          | Some (`String "atomic") -> ()
+          | Some (`String actual) when String.equal actual expected -> ()
           | Some other ->
             failf
-              "route evidence for %s carries a non-atomic tool kind: %s"
+              "route evidence for %s carries the wrong tool kind: %s (expected %s)"
               d.Descriptor.id
               (Yojson.Safe.to_string other)
+              expected
           | None ->
             failf "route evidence for %s omits tool_kind" d.Descriptor.id)
        | _ -> fail "route evidence is not a JSON object")
@@ -128,13 +136,15 @@ let test_route_evidence_carries_tool_kind () =
 let test_discovery_fields_carry_tool_kind () =
   Descriptor.all_descriptors ()
   |> List.iter (fun (d : Descriptor.t) ->
+       let expected = Descriptor.tool_kind_to_string (expected_kind d) in
        match List.assoc_opt "tool_kind" (Descriptor.discovery_fields d) with
-       | Some (`String "atomic") -> ()
+       | Some (`String actual) when String.equal actual expected -> ()
        | Some other ->
          failf
-           "discovery fields for %s carry a non-atomic tool kind: %s"
+           "discovery fields for %s carry the wrong tool kind: %s (expected %s)"
            d.Descriptor.id
            (Yojson.Safe.to_string other)
+           expected
        | None ->
          failf "discovery fields for %s omit tool_kind" d.Descriptor.id)
 ;;
@@ -177,9 +187,9 @@ let () =
             `Quick
             test_tool_kind_of_string_rejects_unknown
         ; test_case
-            "descriptors declare atomic kind"
+            "descriptors declare closed action kinds"
             `Quick
-            test_descriptors_declare_atomic_kind
+            test_descriptors_declare_expected_kind
         ; test_case
             "route evidence carries tool kind"
             `Quick

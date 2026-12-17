@@ -188,7 +188,7 @@ Expected: existing plan values, offsets and terminal outcomes are unchanged.
 
 - [ ] **Step 6: Add producer-owned limit metadata**
 
-Change `tool.mli` before `tool.ml`. Add optional `?max_concurrency:int` to ordinary/scoped descriptor constructors, reject values `<= 0`, preserve the field through `map_handler` and `with_defaults`, and expose `Tool.max_concurrency`. Add direct constructor and wrapper tests, including all-`None` and mixed-limit selection through extracted `effective_limit`.
+Change `tool.mli` before `tool.ml`. Add optional `?max_concurrency:int` to ordinary descriptor constructors and `ordinary_descriptor_scoped_with_limit`, reject values `<= 0`, preserve the field through `map_handler` and `with_defaults`, and expose `Tool.max_concurrency`. Keep `ordinary_descriptor_scoped` as the compatibility wrapper with its original calling convention. Add direct constructor, compatibility and wrapper tests, including all-`None` and mixed-limit selection through extracted `effective_limit`.
 
 - [ ] **Step 7: Apply the limit in real Eio execution**
 

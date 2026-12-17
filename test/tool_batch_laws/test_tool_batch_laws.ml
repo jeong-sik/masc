@@ -57,6 +57,13 @@ let test_scoped_group_dag_and_offsets () =
   | _ -> fail "expected four scoped nodes"
 ;;
 
+let test_empty_scoped_group_has_no_wave () =
+  let group = build_scoped_group conflict [] in
+  check int "empty scoped group has no nodes" 0 (List.length group.nodes);
+  check (list (pair int int)) "empty scoped group has no synthetic zero-sized wave" []
+    (compute_batch_sizes group.nodes)
+;;
+
 let test_execution_batches_and_terminal_admission () =
   let batches = execution_batches conflict resource_scopes execution_mode_of
       [ "scoped"; "plain"; "serial"; "sibling" ] in
@@ -82,6 +89,7 @@ let () =
   run "Tool_batch_laws"
     [ "extracted-laws",
       [ test_case "effective_limit" `Quick test_effective_limit
+      ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
       ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets
       ; test_case "execution_batches_and_terminal_admission" `Quick
           test_execution_batches_and_terminal_admission

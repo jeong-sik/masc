@@ -89,8 +89,12 @@ Definition count_offset {A R : Type} (offset : nat)
 
 Definition compute_batch_sizes {A R : Type}
     (planned : list (scoped_node A R)) : list (nat * nat) :=
-  map (fun offset => (offset, count_offset offset planned))
-    (seq 0 (S (max_offset planned))).
+  match planned with
+  | [] => []
+  | _ :: _ =>
+      map (fun offset => (offset, count_offset offset planned))
+        (seq 0 (S (max_offset planned)))
+  end.
 
 Definition build_scoped_group {A R : Type}
     (conflict : R -> R -> bool) (calls : list (A * list R))
@@ -338,13 +342,19 @@ Qed.
 
 Theorem batch_sizes_complete_and_counted :
   forall A R planned offset,
+    planned <> [] ->
     offset <= @max_offset A R planned ->
     In (offset, @count_offset A R offset planned) (@compute_batch_sizes A R planned).
 Proof.
-  intros A R planned offset Hbound. unfold compute_batch_sizes.
+  intros A R planned offset Hnonempty Hbound. destruct planned as [|node rest]; [contradiction|].
+  unfold compute_batch_sizes.
   apply in_map_iff. exists offset. split; [reflexivity|].
   apply in_seq. lia.
 Qed.
+
+Theorem batch_sizes_empty :
+  forall A R, @compute_batch_sizes A R [] = [].
+Proof. reflexivity. Qed.
 
 Theorem take_scoped_values :
   forall A R resource_scopes calls,

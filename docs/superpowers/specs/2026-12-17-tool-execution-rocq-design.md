@@ -167,12 +167,12 @@ Rocq은 총함수인 판정과 그 불변식을 소유한다. OCaml은 다음을
 - 모든 predecessor는 현재 node보다 작은 `local_index`를 가진다. 따라서 edge cycle이 없다.
 - 실제 conflict하는 앞 node는 뒤 node의 predecessor에 포함된다.
 - `batch_offset`은 predecessor의 최대 offset + 1이고 root는 0이다.
-- `batch_sizes`는 offset별 node 수다. 이는 durable metadata이지 실행 한계가 아니다.
+- `batch_sizes`는 offset별 node 수다. 빈 scoped group에서는 빈 목록이며, synthetic zero-sized wave를 만들지 않는다. 이는 durable metadata이지 실행 한계가 아니다.
 - `effective_limit`은 선언된 양수 한계의 최소값이고, 선언이 없으면 legacy unbounded다.
 
 ### 6.3 자원 소유자 선언 한계
 
-`Tool.descriptor`에 optional `max_concurrency`를 추가한다. 기존 descriptor 생성 함수에는 optional 인자를 추가해 호출부를 깨지 않고, 0 이하를 거부한다. `map_handler`와 `with_defaults`는 이 값을 보존한다. `Tool.max_concurrency`로 읽는다.
+`Tool.descriptor`에 optional `max_concurrency`를 추가한다. 기존 descriptor 생성 함수에는 optional 인자를 추가해 호출부를 깨지 않고, 0 이하를 거부한다. 기존 `ordinary_descriptor_scoped ~call_effect ~prepare` 호출 계약은 그대로 유지하고, 한계가 필요한 생산자는 `ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare ()`를 사용한다. `map_handler`와 `with_defaults`는 이 값을 보존한다. `Tool.max_concurrency`로 읽는다.
 
 한 batch에 서로 다른 한계가 섞이면 가장 작은 선언값을 보수적으로 적용한다. 선언 없는 호출은 그 batch의 한계를 늘리지 않으며, 모든 호출이 미선언이면 기존 `Fiber.List.map` 호출을 유지한다. 미선언 호출도 선언된 최소값 아래로 함께 제한되는 것은 안전한 보수적 동작이다.
 

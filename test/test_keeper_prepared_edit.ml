@@ -109,7 +109,7 @@ let batch env config meta recovery inputs =
        | [] -> fail "prepared Edit has no occupied resource"
        | scope :: additional_scopes ->
          Ok (Some (Agent_core.Tool.scoped_call ~scope ~additional_scopes
-           (fun _ input -> consume config meta recovery (Some prepared) input |> to_sdk))))) () in
+           (fun _ input -> consume config meta recovery (Some prepared) input |> to_sdk))))) in
   let schema = Agent_core.Types.tool_schema_of_input_schema ~name:"fixture_edit"
       ~description:"Exercise the actual existing-file Edit producer."
       ~input_schema:(`Assoc ["type", `String "object"]) () |> get in

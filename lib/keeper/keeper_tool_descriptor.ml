@@ -1227,7 +1227,7 @@ let in_process_descriptor_with_schema_source
       ~capability_identity
       ~keeper_model_projection
       ~input_schema_source ~id ~name ~description ~input_schema ~policy ~handler
-      ?ordinary_execution_mode
+      ?ordinary_execution_mode ?tool_kind
       ()
   =
   descriptor
@@ -1240,6 +1240,7 @@ let in_process_descriptor_with_schema_source
     ~description
     ~input_schema
     ?ordinary_execution_mode
+    ?tool_kind
     ~policy
     ~executor:In_process
     ~backend:Ocaml_runtime
@@ -1278,7 +1279,7 @@ let cluster_policy ~readonly () =
 ;;
 
 let cluster_descriptor_with_schema_source
-      ?ordinary_execution_mode
+      ?ordinary_execution_mode ?tool_kind
       ~capability_identity
       ~keeper_model_projection
       ~input_schema_source
@@ -1300,6 +1301,7 @@ let cluster_descriptor_with_schema_source
     ~description
     ~input_schema
     ?ordinary_execution_mode
+    ?tool_kind
     ~policy
     ~handler
     ()
@@ -1687,6 +1689,10 @@ let keeper_owned_job_descriptor (definition : Tool_schemas_owned_job.definition)
     ~description:schema.description
     ~handler:Tool_keeper_job_dispatch
     ~ordinary_execution_mode:(if definition.read_only then Concurrent else Serial)
+    ~tool_kind:(match definition.action with
+      | Tool_schemas_owned_job.Start | Tool_schemas_owned_job.Status
+      | Tool_schemas_owned_job.Cancel | Tool_schemas_owned_job.Read_result ->
+        Async_composition_tool)
     ~readonly:definition.read_only
     ()
 ;;

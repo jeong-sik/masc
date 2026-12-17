@@ -229,7 +229,7 @@ export function buildPresetPreviewGroups(
       members: [],
       requiredIdentities: spec === undefined ? [] : [...spec.requiredIdentities],
       outJacks: [],
-      checks: [],
+      checks: spec === undefined ? [] : [...spec.checks],
       checkRuns: null,
     }
   })

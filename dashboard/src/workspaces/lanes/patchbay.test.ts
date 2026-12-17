@@ -76,6 +76,7 @@ import {
   type PatchbayCable,
   type PatchbayCheckRun,
   type PatchbayGroup,
+  type PatchbayGroupCheck,
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayTemplate,
@@ -1748,6 +1749,7 @@ describe('PatchbayRack DOM integration', () => {
         instructions: carried.instructions,
         goals: carried.goals,
         requiredIdentities: carried.requiredIdentities,
+        checks: carried.checks,
       })
     }
     expect(assignedCalls).toEqual([
@@ -1808,6 +1810,57 @@ describe('PatchbayRack DOM integration', () => {
     expect(writerTransport.saveGroup).not.toHaveBeenCalled()
     expect(writerTransport.setKeeperGroup).not.toHaveBeenCalled()
     expect(writerSaved[0]!.id).toBe('preset-music-studio')
+  })
+
+  it('creates a template group with the checks its file defines and leaves the runner and the harness to the operator', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const base = makeMockTransport(saved, [])
+    const saveGroup = vi.fn(base.saveGroup)
+    const shipped: PatchbayGroupCheck = {
+      name: 'page',
+      runner: null,
+      harnessSha256: null,
+      timeoutSec: 600,
+      argv: ['sh', '-c', 'sh harness/check.sh deliverable.tar'],
+      steps: ['schema', 'render'],
+    }
+    const snapshot = makeFixtureSnapshot()
+    const templates = snapshot.templates.map((template) => template.templateId !== 'preset-it-studio'
+      ? template
+      : {
+          ...template,
+          groups: template.groups.map((group) => (group.id === 'code-review' ? { ...group, checks: [shipped] } : group)),
+        })
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: { ...snapshot, templates, configuredKeeperNames: ['k-jiwon'] },
+          transport: { ...base, saveGroup },
+        }),
+        { container },
+      )
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    await toggleSeat(container, 'code-review', 'k-jiwon')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(saved).toHaveLength(1)
+    })
+    const sent = new Map(saveGroup.mock.calls.map(([input]) => [input.id, input.checks]))
+    expect(sent.get('code-review')).toEqual([shipped])
+    expect(sent.get('sre-release')).toEqual([])
   })
 
   /* ── Picking up a cable: drag, no patch yet, read-only, Keeper 받은함 ── */
@@ -7055,6 +7108,35 @@ describe('preset previews', () => {
     const preview = buildPresetPreviewGroups(preset, [empty])
     expect(preview.groups.find((g) => g.id === 'builders')?.instructions).toBe('stored instructions')
     expect(preview.previewOnlyGroupIds.has('builders')).toBe(false)
+  })
+
+  it('draws a group the server lacks with the checks the template defines, and a stored group with its own', () => {
+    const preset = findPatchbayPreset('preset-starter-handoff')!
+    const shipped: PatchbayGroupCheck = {
+      name: 'page',
+      runner: null,
+      harnessSha256: null,
+      timeoutSec: null,
+      argv: ['sh', 'check.sh'],
+      steps: ['render'],
+    }
+    const carrying = { ...preset, groups: preset.groups.map((group) => ({ ...group, checks: [shipped] })) }
+    const [first, second] = carrying.groups
+    const stored: PatchbayGroup = {
+      id: first!.id,
+      name: 'stored',
+      description: '',
+      instructions: '',
+      goals: [],
+      members: [],
+      requiredIdentities: [],
+      outJacks: [],
+      checks: [],
+      checkRuns: null,
+    }
+    const preview = buildPresetPreviewGroups(carrying, [stored])
+    expect(preview.groups.find((g) => g.id === first!.id)?.checks).toEqual([])
+    expect(preview.groups.find((g) => g.id === second!.id)?.checks).toEqual([shipped])
   })
 })
 

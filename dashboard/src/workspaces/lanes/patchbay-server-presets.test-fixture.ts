@@ -34,9 +34,13 @@ for template_id, path in sorted(files):
         for group_path in sorted((path.parent / 'groups').glob('*.toml')):
             group = tomllib.loads(group_path.read_text())
             header = group['group']
+            checks = [dict(name=name, runner=check.get('runner'), harnessSha256=check.get('harness_sha256'),
+                timeoutSec=check.get('timeout_sec'), argv=check.get('argv', []), steps=check.get('steps', []))
+                for name, check in group.get('check', {}).items()]
             groups.append(dict(id=group_path.stem, name=header['name'],
                 description=header.get('description', ''), instructions=header.get('instructions', ''),
-                goals=header.get('goals', []), requiredIdentities=group.get('requires', {}).get('identity', [])))
+                goals=header.get('goals', []), requiredIdentities=group.get('requires', {}).get('identity', []),
+                checks=checks))
     result.append(dict(templateId=template_id,patch=patch,groups=groups))
 print(json.dumps(result))
 `, directory], { encoding: 'utf8' }))

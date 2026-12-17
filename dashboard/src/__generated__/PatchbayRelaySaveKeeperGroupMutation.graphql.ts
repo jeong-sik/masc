@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7e8c049864c205d2430658189790160b>>
+ * @generated SignedSource<<cdcd8b8e021bb7632850bcc784e17122>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,16 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
+export type PatchbayGroupCheckInput = {
+  argv: ReadonlyArray<string>;
+  harnessSha256?: string | null | undefined;
+  name: string;
+  runner?: string | null | undefined;
+  steps: ReadonlyArray<string>;
+  timeoutSec?: number | null | undefined;
+};
 export type PatchbayRelaySaveKeeperGroupMutation$variables = {
+  checks?: ReadonlyArray<PatchbayGroupCheckInput> | null | undefined;
   createOnly: boolean;
   description: string;
   goals: ReadonlyArray<string>;
@@ -42,39 +51,49 @@ const node: ConcreteRequest = (function(){
 var v0 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "createOnly"
+  "name": "checks"
 },
 v1 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "description"
+  "name": "createOnly"
 },
 v2 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "goals"
+  "name": "description"
 },
 v3 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "id"
+  "name": "goals"
 },
 v4 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "instructions"
+  "name": "id"
 },
 v5 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "name"
+  "name": "instructions"
 },
 v6 = {
   "defaultValue": null,
   "kind": "LocalArgument",
+  "name": "name"
+},
+v7 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
   "name": "requiredIdentities"
 },
-v7 = [
+v8 = [
+  {
+    "kind": "Variable",
+    "name": "checks",
+    "variableName": "checks"
+  },
   {
     "kind": "Variable",
     "name": "createOnly",
@@ -111,42 +130,42 @@ v7 = [
     "variableName": "requiredIdentities"
   }
 ],
-v8 = {
+v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v9 = {
+v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "id",
   "storageKey": null
 },
-v10 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "name",
   "storageKey": null
 },
-v11 = {
+v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "runner",
   "storageKey": null
 },
-v12 = {
+v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "timeoutSec",
   "storageKey": null
 },
-v13 = [
+v14 = [
   {
     "alias": null,
     "args": null,
@@ -155,9 +174,9 @@ v13 = [
     "storageKey": null
   }
 ],
-v14 = [
-  (v9/*:: as any*/),
+v15 = [
   (v10/*:: as any*/),
+  (v11/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -194,7 +213,7 @@ v14 = [
     "name": "members",
     "plural": true,
     "selections": [
-      (v10/*:: as any*/),
+      (v11/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -238,8 +257,8 @@ v14 = [
     "name": "checks",
     "plural": true,
     "selections": [
-      (v10/*:: as any*/),
       (v11/*:: as any*/),
+      (v12/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -247,7 +266,7 @@ v14 = [
         "name": "harnessSha256",
         "storageKey": null
       },
-      (v12/*:: as any*/),
+      (v13/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -273,7 +292,7 @@ v14 = [
     "name": "checkRuns",
     "plural": false,
     "selections": [
-      (v8/*:: as any*/),
+      (v9/*:: as any*/),
       {
         "kind": "InlineFragment",
         "selections": [
@@ -299,7 +318,7 @@ v14 = [
             "name": "runs",
             "plural": true,
             "selections": [
-              (v9/*:: as any*/),
+              (v10/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -321,7 +340,7 @@ v14 = [
                 "name": "task",
                 "storageKey": null
               },
-              (v11/*:: as any*/),
+              (v12/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -336,7 +355,7 @@ v14 = [
                 "name": "startedAt",
                 "storageKey": null
               },
-              (v12/*:: as any*/),
+              (v13/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -345,7 +364,7 @@ v14 = [
                 "name": "status",
                 "plural": false,
                 "selections": [
-                  (v8/*:: as any*/),
+                  (v9/*:: as any*/),
                   {
                     "kind": "InlineFragment",
                     "selections": [
@@ -414,7 +433,7 @@ v14 = [
       },
       {
         "kind": "InlineFragment",
-        "selections": (v13/*:: as any*/),
+        "selections": (v14/*:: as any*/),
         "type": "PatchbayCheckRunsUnavailable",
         "abstractKey": null
       }
@@ -422,9 +441,9 @@ v14 = [
     "storageKey": null
   }
 ],
-v15 = {
+v16 = {
   "kind": "InlineFragment",
-  "selections": (v13/*:: as any*/),
+  "selections": (v14/*:: as any*/),
   "type": "KeeperGroupValidationFailure",
   "abstractKey": null
 };
@@ -437,7 +456,8 @@ return {
       (v3/*:: as any*/),
       (v4/*:: as any*/),
       (v5/*:: as any*/),
-      (v6/*:: as any*/)
+      (v6/*:: as any*/),
+      (v7/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
@@ -445,13 +465,13 @@ return {
     "selections": [
       {
         "alias": null,
-        "args": (v7/*:: as any*/),
+        "args": (v8/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "saveKeeperGroup",
         "plural": false,
         "selections": [
-          (v8/*:: as any*/),
+          (v9/*:: as any*/),
           {
             "kind": "InlineFragment",
             "selections": [
@@ -466,7 +486,7 @@ return {
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "PatchbayRelayGroup_group",
-                    "selections": (v14/*:: as any*/),
+                    "selections": (v15/*:: as any*/),
                     "args": null,
                     "argumentDefinitions": []
                   }
@@ -477,7 +497,7 @@ return {
             "type": "SaveKeeperGroupSuccess",
             "abstractKey": null
           },
-          (v15/*:: as any*/)
+          (v16/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -488,26 +508,27 @@ return {
   "kind": "Request",
   "operation": {
     "argumentDefinitions": [
-      (v3/*:: as any*/),
-      (v0/*:: as any*/),
-      (v5/*:: as any*/),
-      (v1/*:: as any*/),
       (v4/*:: as any*/),
+      (v1/*:: as any*/),
+      (v6/*:: as any*/),
       (v2/*:: as any*/),
-      (v6/*:: as any*/)
+      (v5/*:: as any*/),
+      (v3/*:: as any*/),
+      (v7/*:: as any*/),
+      (v0/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "PatchbayRelaySaveKeeperGroupMutation",
     "selections": [
       {
         "alias": null,
-        "args": (v7/*:: as any*/),
+        "args": (v8/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "saveKeeperGroup",
         "plural": false,
         "selections": [
-          (v8/*:: as any*/),
+          (v9/*:: as any*/),
           {
             "kind": "InlineFragment",
             "selections": [
@@ -518,30 +539,30 @@ return {
                 "kind": "LinkedField",
                 "name": "group",
                 "plural": false,
-                "selections": (v14/*:: as any*/),
+                "selections": (v15/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "SaveKeeperGroupSuccess",
             "abstractKey": null
           },
-          (v15/*:: as any*/)
+          (v16/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "9e4bae911587eebc49d6802128a59d69",
+    "cacheID": "a50e9ce85ffd63943ca42a1f645270a5",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelaySaveKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n  $requiredIdentities: [String!]\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals, requiredIdentities: $requiredIdentities) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  requiredIdentities\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n  checks {\n    name\n    runner\n    harnessSha256\n    timeoutSec\n    argv\n    steps\n  }\n  checkRuns {\n    __typename\n    ... on PatchbayCheckRunsListing {\n      unreadableRows\n      endVerified\n      runs {\n        id\n        check\n        keeper\n        task\n        runner\n        artifacts\n        startedAt\n        timeoutSec\n        status {\n          __typename\n          ... on PatchbayCheckRunRunning {\n            stopRequestedBy\n          }\n          ... on PatchbayCheckRunEnded {\n            endedAt\n            ending\n            failedSteps\n            progress\n            sentence\n          }\n        }\n      }\n    }\n    ... on PatchbayCheckRunsUnavailable {\n      reason\n    }\n  }\n}\n"
+    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n  $requiredIdentities: [String!]\n  $checks: [PatchbayGroupCheckInput!]\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals, requiredIdentities: $requiredIdentities, checks: $checks) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  requiredIdentities\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n  checks {\n    name\n    runner\n    harnessSha256\n    timeoutSec\n    argv\n    steps\n  }\n  checkRuns {\n    __typename\n    ... on PatchbayCheckRunsListing {\n      unreadableRows\n      endVerified\n      runs {\n        id\n        check\n        keeper\n        task\n        runner\n        artifacts\n        startedAt\n        timeoutSec\n        status {\n          __typename\n          ... on PatchbayCheckRunRunning {\n            stopRequestedBy\n          }\n          ... on PatchbayCheckRunEnded {\n            endedAt\n            ending\n            failedSteps\n            progress\n            sentence\n          }\n        }\n      }\n    }\n    ... on PatchbayCheckRunsUnavailable {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5c8df2f13e5539cf7b720355f873bca1";
+(node as any).hash = "ea290fa905dce91809ddbea385337ced";
 
 export default node;

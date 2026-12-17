@@ -44,10 +44,13 @@ MAX_LOCAL_VOICE_TIMEOUT = 900
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
 MAX_SUPERTONIC_PRESET = 255 - len(".json")
 AIR_TICK_SECONDS = 0.2
+VOICE_LOOKAHEAD_SECONDS = 20
 # Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
 TIMED_WINDOW_SECONDS = 8 * 60
-VOICE_LOOKAHEAD_SECONDS = 20
 TIMED_REST_SECONDS = 4 * 3600
+# Defaults of `request_hold_seconds` and `panel_pickup_hold_seconds` in [station].
+REQUEST_HOLD_SECONDS = 180
+PANEL_PICKUP_HOLD_SECONDS = 30
 # A daily schedule repeats within 25 hours, the length of the day clocks fall back.
 SCHEDULE_REPEAT_HOURS = 25
 # Quiet time after which a presenter's programme reads (RFC #59600 §3.2).
@@ -1001,10 +1004,10 @@ class StationConfig:
     timed_window_seconds: int = TIMED_WINDOW_SECONDS
     # Seconds a campaign or ad rests on a channel after it airs.
     timed_rest_seconds: int = TIMED_REST_SECONDS
-    request_hold_seconds: int = 0
+    request_hold_seconds: int = REQUEST_HOLD_SECONDS
     # Seconds a finished guest reply keeps automatic songs and station originals off the air
-    # while the presenter is away. 0 waits for the presenter without a limit.
-    panel_pickup_hold_seconds: int = 0
+    # while the presenter is away.
+    panel_pickup_hold_seconds: int = PANEL_PICKUP_HOLD_SECONDS
     reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
@@ -1513,7 +1516,7 @@ class StationConfig:
                                  minimum=0, maximum=86400)
         timed_minutes = _timed_minutes(st.get("timed_minutes", []), timed_window)
         request_hold = _strict_int(
-            st.get("request_hold_seconds", 0), "request_hold_seconds", minimum=0, maximum=3600,
+            st.get("request_hold_seconds", REQUEST_HOLD_SECONDS), "request_hold_seconds", minimum=1, maximum=3600,
         )
         reading_after_silence = _strict_int(st.get("reading_after_silence_seconds", READING_AFTER_SILENCE_SECONDS),
                                             "reading_after_silence_seconds", minimum=60, maximum=3600)
@@ -1521,7 +1524,8 @@ class StationConfig:
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
         )
         pickup_hold = _strict_int(
-            st.get("panel_pickup_hold_seconds", 0), "panel_pickup_hold_seconds", minimum=0, maximum=3600,
+            st.get("panel_pickup_hold_seconds", PANEL_PICKUP_HOLD_SECONDS), "panel_pickup_hold_seconds",
+            minimum=1, maximum=3600,
         )
         max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
         auto_dj = st.get("auto_dj_enabled", True)
@@ -1735,7 +1739,7 @@ class StationConfig:
             snapshot.pop("require_station_music_choice")
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
-        if not pickup_hold:
+        if pickup_hold == PANEL_PICKUP_HOLD_SECONDS:
             snapshot.pop("panel_pickup_hold_seconds")
         if not timed_minutes:
             snapshot.pop("timed_minutes")

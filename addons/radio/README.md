@@ -1153,8 +1153,8 @@ that wait.
 
 Without notices the station is quiet when nothing fits before a timed spot
 or the end of a programme, and between windows once every song has aired
-and no reserve is set up. Set `panel_pickup_hold_seconds` as well, or a
-guest's reply keeps songs off the air until the presenter returns. Windows
+and no reserve is set up. A guest's reply keeps songs off the air for
+`panel_pickup_hold_seconds` while the presenter is away. Windows
 must be further apart than `timed_window_seconds`. The default is an empty list, which
 keeps notices as ordinary fill.
 
@@ -1630,15 +1630,14 @@ be present. A report must finish within five minutes of retrieval. A ready
 weather report goes first. Queued items, guest exchanges, requests and timed
 promotions retain their priority. Removing the file withdraws unplayed reports.
 
-A scheduled station can set `request_hold_seconds = 180` under `[station]`
-to resume timed spots, reports and eligible reserve songs after three minutes
-if a request still has no reply in progress. Each new arrival gets its own
-wait. Zero keeps the current programme's priority for the whole slot. The
-maximum is 3600 seconds. Channels without a schedule keep their usual priority.
+On a scheduled channel, timed spots, reports and eligible reserve songs
+resume once a request has waited `request_hold_seconds` under `[station]`
+with no reply in progress. Each new arrival gets its own wait. The default
+is 180 seconds, from 1 to 3,600. Channels without a schedule keep their usual priority.
 The request remains pending and visible to its presenter, even when the
 panel preparation and request reminders appear together. Replies in review,
 revision, live synthesis or the queue still take priority over station filler.
-With a positive hold, reserve music skips recordings explicitly selected in
+Reserve music skips recordings explicitly selected in
 pending requests, including known equivalents. The presenter still handles
 free-text requests. Reserve music never marks a request as answered.
 
@@ -2620,16 +2619,14 @@ only the part of the cue needed for that gap. A notice that fits still
 plays in full. The cue does not count against song or notice rotation.
 Without a prepared cue the existing station ID rules apply.
 
-When the presenter does not return after the guest speaks and only
-station notices air, set `panel_pickup_hold_seconds` under `[station]` to
-end that wait. Once that many seconds have passed since the guest signed
-off, station originals, automatic songs and the reserve song air in their
+When the presenter does not return after the guest speaks,
+`panel_pickup_hold_seconds` under `[station]` ends that wait. Once that many
+seconds have passed since the guest signed off, station originals, automatic songs and the reserve song air in their
 usual order. A station original that has started plays to its end, so the
 presenter's next line follows it. A song the station chose leaves the
 conversation open, so a follow-up already in review still airs after it.
 A relief host may also introduce a song once the wait ends.
-The default 0 waits for the presenter
-without a limit. The maximum is 3,600 seconds. The wait while an
+The default is 30 seconds, from 1 to 3,600. The wait while an
 invitation is live is not affected.
 
 Presenters can read `radio_status.channel.today`, guests can read

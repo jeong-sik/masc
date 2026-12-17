@@ -73,7 +73,7 @@ let watching ~clock ~config f =
     Eio.Time.with_timeout clock seconds (fun () -> Ok (change_name (Eio.Stream.take told)))
   in
   Eio.Switch.run @@ fun sw ->
-  Waiting.install ~sw ~config ~tell_operator:(Eio.Stream.add told);
+  Waiting.install ~sw ~config ~tellers:[ Eio.Stream.add told ];
   let expect label expected =
     match take_within signal_wait_s with
     | Ok change -> check string label expected change
@@ -113,6 +113,22 @@ let test_a_question_is_told_from_the_asking_to_its_end () =
   |> ok Keeper_ask_store.withdraw_failure_to_string;
   expect "withdrawn" "ended question ask-1 of asker: Which way?";
   expect_quiet "nothing else changed"
+;;
+
+(* A push service that never answers keeps its teller in one call; the
+   desktop is told anyway. *)
+let test_a_stuck_teller_holds_back_no_other () =
+  with_workspace @@ fun ~clock ~base_path ~config ->
+  let told = Eio.Stream.create max_int in
+  Eio.Switch.run @@ fun sw ->
+  let stuck (_ : Waiting.change) = Eio.Fiber.await_cancel () in
+  Waiting.install ~sw ~config ~tellers:[ stuck; Eio.Stream.add told ];
+  ask ~base_path ~keeper_name:operator_keeper "ask-1";
+  match
+    Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (change_name (Eio.Stream.take told)))
+  with
+  | Ok change -> check string "told past the stuck teller" "began question ask-1 of asker: Which way?" change
+  | Error `Timeout -> fail "a stuck teller held back the other"
 ;;
 
 let test_a_held_tool_call_is_told_until_it_is_decided () =
@@ -289,6 +305,8 @@ let () =
             test_a_gate_request_is_told_when_no_judge_takes_it
         ; test_case "a Goal, while it awaits confirmation" `Quick
             test_a_goal_is_told_while_it_awaits_confirmation
+        ; test_case "a stuck teller holds back no other" `Quick
+            test_a_stuck_teller_holds_back_no_other
         ] )
     ; ( "desktop"
       , [ test_case "a notice opens the item and goes when the wait ends" `Quick

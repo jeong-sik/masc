@@ -166,8 +166,27 @@ let changes ~before ~after =
   @ List.filter_map (fun item -> if lacks after item then Some (Ended item) else None) before
 ;;
 
+let source_of_item = function
+  | Question { ask_id = (_ : string); keeper_name = (_ : string); prompts = (_ : string list) } ->
+    Questions
+  | Held_tool_call { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) }
+    -> Held_tool_calls
+  | Gate_request { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) } ->
+    Gate_requests
+  | Goal_confirmation { goal_id = (_ : string); title = (_ : string) } -> Goal_confirmations
+;;
+
+(* [HitlSourceKey] in dashboard/src/shell/shell-state.ts. *)
+let dashboard_source = function
+  | Questions -> "asks"
+  | Held_tool_calls -> "approvals"
+  | Gate_requests -> "gate"
+  | Goal_confirmations -> "planning"
+;;
+
 (* One notice slot per wait, so the end of a wait takes away its own notice. *)
-let group item = "masc-waiting-" ^ Digest.to_hex (Digest.string (inbox_path item))
+let topic item = Digest.to_hex (Digest.string (inbox_path item))
+let group item = "masc-waiting-" ^ topic item
 
 let subtitle = function
   | Question { keeper_name; ask_id = (_ : string); prompts = (_ : string list) } ->
@@ -188,10 +207,22 @@ let message = function
   | Goal_confirmation { title; goal_id = (_ : string) } -> title
 ;;
 
+type notice =
+  { path : string
+  ; title : string
+  ; body : string
+  ; topic : string
+  }
+
+let notice item =
+  { path = inbox_path item; title = subtitle item; body = message item; topic = topic item }
+;;
+
 let tell_operator = function
   | Began item ->
-    Notify.notify_operator ~group:(group item) ~dashboard_path:(inbox_path item)
-      ~subtitle:(subtitle item) ~message:(message item) ~sound:true
+    let { path; title; body; topic = (_ : string) } = notice item in
+    Notify.notify_operator ~group:(group item) ~dashboard_path:path ~subtitle:title ~message:body
+      ~sound:true
   | Ended item -> Notify.withdraw_operator_notice ~group:(group item)
 ;;
 
@@ -230,7 +261,25 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Operator_judgment _ -> None
 ;;
 
-let install ~sw ~(config : Workspace.config) ~tell_operator =
+(* A fiber of its own for each teller: a notifier that runs to its bound
+   holds back neither the next read nor another teller. *)
+let queue_for ~sw teller =
+  let told = Eio.Stream.create max_int in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec tell_next () =
+      (match teller (Eio.Stream.take told) with
+       | () -> ()
+       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+       | exception exn ->
+         Log.Server.warn "operator waiting: telling the operator failed: %s"
+           (Printexc.to_string exn));
+      tell_next ()
+    in
+    tell_next ());
+  Eio.Stream.add told
+;;
+
+let install ~sw ~(config : Workspace.config) ~tellers =
   let read source =
     let unread detail =
       Log.Server.warn "operator waiting: %s unread: %s" (source_name source) detail;
@@ -242,20 +291,8 @@ let install ~sw ~(config : Workspace.config) ~tell_operator =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn -> unread (Printexc.to_string exn)
   in
-  (* A fiber of its own: a notifier that runs to its bound does not hold the
-     next read. *)
-  let told = Eio.Stream.create max_int in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    let rec tell_next () =
-      (match tell_operator (Eio.Stream.take told) with
-       | () -> ()
-       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-       | exception exn ->
-         Log.Server.warn "operator waiting: telling the operator failed: %s"
-           (Printexc.to_string exn));
-      tell_next ()
-    in
-    tell_next ());
+  let queues = List.map (queue_for ~sw) tellers in
+  let tell change = List.iter (fun add -> add change) queues in
   (* One pending wake per list: changes announced while it is read are read
      together next. An input arrives on the domain that published it and must
      not block, so the check and the add are one step. *)
@@ -276,7 +313,7 @@ let install ~sw ~(config : Workspace.config) ~tell_operator =
        let rec watch before =
          Eio.Stream.take pending;
          let after = Option.value (read source) ~default:before in
-         List.iter (Eio.Stream.add told) (changes ~before ~after);
+         List.iter tell (changes ~before ~after);
          watch after
        in
        let at_start = Option.value (read source) ~default:[] in

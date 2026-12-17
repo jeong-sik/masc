@@ -2599,6 +2599,7 @@
 (include stanzas/test_web_dashboard_coverage.inc)
 (include stanzas/test_web_push.inc)
 (include stanzas/test_graphql_web_push.inc)
+(include stanzas/test_web_push_send.inc)
 (include stanzas/test_wiki_link.inc)
 (include stanzas/test_wiki_lint.inc)
 (include stanzas/test_wiki_rank.inc)

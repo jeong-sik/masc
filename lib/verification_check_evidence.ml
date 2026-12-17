@@ -163,7 +163,7 @@ let compared kept (run : Record.run) =
     when String.equal address run.registration.deliverable_sha256 ->
     (match unchecked with
      | [] -> Store.Same_as_checked
-     | _ :: _ -> Store.Partly_checked { unchecked })
+     | first :: rest -> Store.Partly_checked { unchecked = Store.Unchecked (first, rest) })
   | Kept { address = Ok _ | Error Never_packed; unchecked = _ } | Left_out ->
     Store.Differs_from_checked
   | Kept { address = Error (No_bytes { reference; reason }); unchecked = _ } ->

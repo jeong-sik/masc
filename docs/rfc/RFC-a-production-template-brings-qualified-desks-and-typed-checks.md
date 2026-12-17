@@ -298,7 +298,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - 끝난 실행만 낸다. 기록에 없거나 아직 끝나지 않은 실행이면 제출을 거절하고 까닭을 알린다. 서버가 기록의 어느 줄을 읽지 못해 그 실행이나 끝을 모를 때도 거절한다. 실패하거나, 판정이 아니거나, 다른 Task·Keeper 의 실행은 그대로 받는다. 사본이 그 사실을 보인다.
 - 제출에 `check:` 가 있으면 masc 는 실행이 본 파일들의 제출 사본을 검사 때와 같은 방법으로 묶어 내용 주소를 구한다. 그리고 기록의 묶음과 같은지를 증거에 적는다. 넷 가운데 하나다.
   - `Same_as_checked`: 실행이 본 파일이 그대로 제출됐고, 다른 파일은 없다.
-  - `Partly_checked { unchecked }`: 실행이 본 파일은 그대로 제출됐고, 실행이 보지 않은 파일이 더 있다. `unchecked` 가 그 이름이다. 서로 다른 파일을 본 두 실행을 한 제출에 내면 둘 다 이 값이다.
+  - `Partly_checked { unchecked }`: 실행이 본 파일은 그대로 제출됐고, 실행이 보지 않은 파일이 더 있다. `unchecked` 가 그 이름이다. `check:` 가 여럿이면 실행마다 따로 견준다. 실행 A 가 a, b 를 보고 실행 B 가 a 만 봤을 때 a, b 를 그대로 내면 A 는 `Same_as_checked`, B 는 `Partly_checked { unchecked = [b] }` 다.
   - `Differs_from_checked`: 실행이 본 파일이 빠졌거나 바뀌었다.
   - `Not_compared { reference; reason }`: 실행이 본 파일이 모두 제출에 있는데 제출 증거가 그 파일의 바이트를 잡지 못했다. 같은지 모르므로 다르다고 적지 않는다.
 - 견주는 파일은 제출 증거가 잡아 둔 사본이다. Keeper 의 파일을 다시 읽지 않는다.

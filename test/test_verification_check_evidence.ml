@@ -82,7 +82,8 @@ let captured ~base_path files =
 
 let comparison_text : Store.checked_files -> string = function
   | Same_as_checked -> "same"
-  | Partly_checked { unchecked } -> "same, but not " ^ String.concat "," unchecked
+  | Partly_checked { unchecked } ->
+    "same, but not " ^ String.concat "," (Store.unchecked_files unchecked)
   | Differs_from_checked -> "differs"
   | Not_compared { reference; reason } -> Printf.sprintf "unknown: %s: %s" reference reason
 ;;
@@ -337,7 +338,7 @@ let evidence_item files : Store.submitted_evidence_item =
 
 let each_comparison : Store.checked_files list =
   [ Same_as_checked
-  ; Partly_checked { unchecked = [ "artifact:b.txt"; "artifact:c.txt" ] }
+  ; Partly_checked { unchecked = Store.Unchecked ("artifact:b.txt", [ "artifact:c.txt" ]) }
   ; Differs_from_checked
   ; Not_compared { reference = "artifact:a.txt"; reason = "missing" }
   ]

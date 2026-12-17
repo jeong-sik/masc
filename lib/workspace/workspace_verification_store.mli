@@ -28,9 +28,14 @@ type evidence_read_failure = Workspace_verification_snapshot.evidence_read_failu
 
 type collaboration_kind = Board_source | Fusion_source | Task_source
 
+type unchecked = Workspace_verification_snapshot.unchecked =
+  | Unchecked of string * string list
+
+val unchecked_files : unchecked -> string list
+
 type checked_files = Workspace_verification_snapshot.checked_files =
   | Same_as_checked
-  | Partly_checked of { unchecked : string list }
+  | Partly_checked of { unchecked : unchecked }
   | Differs_from_checked
   | Not_compared of { reference : string; reason : string }
 

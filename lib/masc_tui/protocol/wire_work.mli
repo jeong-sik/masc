@@ -896,8 +896,9 @@ type verification_evidence_item =
       reference : string;
       run : string;  (** The run's record at submission, JSON text. *)
       files : string;
-          (** Whether the submission's files are the ones the run saw, in
-              words. *)
+          (** How the submitted files compare with the ones the run saw, in
+              words: the same, the same with files the run did not see,
+              different, or not compared. *)
     }
   | Verif_ev_collab of {
       reference : string;

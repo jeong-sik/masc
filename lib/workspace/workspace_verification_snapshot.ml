@@ -104,9 +104,13 @@ let binary_format_of_word word =
    did not see; they change nothing for the ones it saw. [Not_compared] names a
    file the submission holds no bytes for: the address is unknown, which is not
    a difference. *)
+type unchecked = Unchecked of string * string list
+
+let unchecked_files (Unchecked (first, rest)) = first :: rest
+
 type checked_files =
   | Same_as_checked
-  | Partly_checked of { unchecked : string list }
+  | Partly_checked of { unchecked : unchecked }
   | Differs_from_checked
   | Not_compared of { reference : string; reason : string }
 
@@ -286,7 +290,7 @@ let checked_files_to_yojson files =
   match files with
   | Same_as_checked | Differs_from_checked -> `Assoc [ state ]
   | Partly_checked { unchecked } ->
-    `Assoc [ state; "unchecked", Json_util.json_string_list unchecked ]
+    `Assoc [ state; "unchecked", Json_util.json_string_list (unchecked_files unchecked) ]
   | Not_compared { reference; reason } ->
     `Assoc [ state; "reference", `String reference; "reason", `String reason ]
 
@@ -294,9 +298,12 @@ let checked_files_of_yojson = function
   | `Assoc fields ->
     (match List.sort (fun (left, _) (right, _) -> String.compare left right) fields with
      | [ "state", `String "same_as_checked" ] -> Ok Same_as_checked
-     | [ "state", `String "partly_checked"; "unchecked", `List (_ :: _) ] ->
-       Json_util.require_field_string_list ~surface:"submitted check evidence" "unchecked" fields
-       |> Result.map (fun unchecked -> Partly_checked { unchecked })
+     | [ "state", `String "partly_checked"; "unchecked", `List _ ] ->
+       Result.bind
+         (Json_util.require_field_string_list ~surface:"submitted check evidence" "unchecked" fields)
+         (function
+           | first :: rest -> Ok (Partly_checked { unchecked = Unchecked (first, rest) })
+           | [] -> Error "submitted check evidence: partly_checked names no unchecked file")
      | [ "state", `String "differs_from_checked" ] -> Ok Differs_from_checked
      | [ "reason", `String reason; "reference", `String reference
        ; "state", `String "not_compared" ] ->
@@ -986,7 +993,10 @@ let submitted_evidence_identity_line (item : Yojson.Safe.t) =
       match files with
       | Same_as_checked | Differs_from_checked -> checked_files_word files
       | Partly_checked { unchecked } ->
-        Printf.sprintf "%s: not %s" (checked_files_word files) (String.concat ", " unchecked)
+        Printf.sprintf
+          "%s: not %s"
+          (checked_files_word files)
+          (String.concat ", " (unchecked_files unchecked))
       | Not_compared { reference; reason } ->
         Printf.sprintf "%s: %s: %s" (checked_files_word files) reference reason
     in

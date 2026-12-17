@@ -64,15 +64,20 @@ val binary_format_of_string : string -> binary_format option
 val binary_format_of_word : string -> binary_format
 (** Total persisted-word decode: a known word, or [Bmp_raw] otherwise. *)
 
+(** Submitted files a check run did not see, named as submitted,
+    [artifact:<path>]. There is at least one. *)
+type unchecked = Unchecked of string * string list
+
+val unchecked_files : unchecked -> string list
+
 (** Whether the files a check run saw are submitted as it saw them. masc packs
     the captured copies of those files as the check packed them and compares the
     two content addresses. *)
 type checked_files =
   | Same_as_checked  (** They are, and no other file is submitted. *)
-  | Partly_checked of { unchecked : string list }
+  | Partly_checked of { unchecked : unchecked }
       (** They are, and the submission has other files, which the run did not
-          see. [unchecked] names them as submitted, [artifact:<path>]; there is
-          at least one. *)
+          see. *)
   | Differs_from_checked
       (** One of them was left out, or changed after the check read it. *)
   | Not_compared of { reference : string; reason : string }

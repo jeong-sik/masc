@@ -5257,7 +5257,8 @@ let verification_evidence_check_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (_reference, _run, files) ->
             match (files : Workspace_verification_store.checked_files) with
-            | Workspace_verification_store.Partly_checked { unchecked } -> unchecked
+            | Workspace_verification_store.Partly_checked { unchecked } ->
+              Workspace_verification_store.unchecked_files unchecked
             | Same_as_checked | Differs_from_checked | Not_compared _ -> [])
       ; Schema.field "uncomparedFile"
           ~doc:"[NOT_COMPARED]: the file that left the question open."

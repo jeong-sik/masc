@@ -316,7 +316,7 @@ let test_a_start_is_refused_before_anything_runs () =
 ;;
 
 (* A Task submission that names a run keeps what the run's record said, with
-   masc's own answer to whether the submitted files are the ones the run saw.
+   masc's own comparison of the submitted files with the ones the run saw.
    What the answer is never refuses the submission; a run the record cannot
    show does, before anything is stored. *)
 let test_a_submission_keeps_the_run_it_names () =
@@ -420,7 +420,7 @@ let test_a_submission_keeps_the_run_it_names () =
   compared "the files the run saw" Same_as_checked "vrf-same" (checked :: artifacts);
   save_produced config ("notes.txt", "what changed\n");
   compared "a file the run did not see beside them"
-    (Partly_checked { unchecked = [ "artifact:notes.txt" ] })
+    (Partly_checked { unchecked = Store.Unchecked ("artifact:notes.txt", []) })
     "vrf-more"
     (checked :: "artifact:notes.txt" :: artifacts);
   compared "one of them left out" Differs_from_checked "vrf-fewer"

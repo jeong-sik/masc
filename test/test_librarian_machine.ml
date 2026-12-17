@@ -3257,6 +3257,12 @@ let test_growth_after_confirmed_read () =
   let next = Machine.decide place held ~at:214. (answer held) in
   let line = last_commit next in
   check int "one successful read" 1 line.seq;
+  (match line.cause with
+   | Read { question = committed; slot; _ } ->
+     check bool "that line names the question that was asked" true
+       (Masc.Librarian_question_id.equal committed question_id);
+     check string "through the slot that answered" fast.id slot
+   | _ -> fail "the confirmed append is not a read");
   check bool "the snapshot named by that read is visible" true
     (line.after = Digest.digest_of_bytes (file_bytes snapshot));
   let expected =

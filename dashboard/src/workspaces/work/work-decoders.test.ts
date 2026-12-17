@@ -242,6 +242,23 @@ describe('Work › Tasks flaw_rejections', () => {
     expect(task([row('vr-1', { kind: 'first' }, [])])?.flawRejections).toEqual(unreadable)
     expect(task([{ ...row('vr-1', { kind: 'first' }), authority: { kind: 'robot', actor: 'r' } }])?.flawRejections)
       .toEqual(unreadable)
+    expect(task([row('vr-1', { kind: 'first' }, [{ id: 'alt-text', description: ' \t\n' }])])?.flawRejections)
+      .toEqual(unreadable)
+  })
+
+  // The server calls a text blank by OCaml's String.trim, which keeps a no-break or an ideographic space.
+  it('reads a text the server kept although a wider trim would call it blank', () => {
+    const kept = '\u3000'
+    const decoded = task([{ ...row('vr-1', { kind: 'first' }, [{ id: 'alt-text', description: kept }]) }])
+    expect(decoded?.flawRejections).toEqual({
+      kind: 'read',
+      rows: [
+        {
+          verificationId: 'vr-1', authorityKind: 'system_llm_agent', authorityActor: 'judge-1',
+          flaws: [{ id: 'alt-text', description: kept }], progress: { kind: 'first' }, rejectedAt: '2026-12-17T01:00:00Z',
+        },
+      ],
+    })
   })
 })
 

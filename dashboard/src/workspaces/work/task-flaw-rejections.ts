@@ -9,7 +9,7 @@
 
 import { html } from '../../lib/html'
 import { formatRelativeTime } from '../../lib/format-time'
-import type { FlawAuthorityKind, TaskFlawProgress, TaskFlawRejection, TaskFlawRejections } from './types'
+import type { CompletionAuthorityKind, TaskFlawProgress, TaskFlawRejection, TaskFlawRejections } from './types'
 
 interface ProgressBadge {
   readonly label: string
@@ -24,7 +24,7 @@ function progressBadge(progress: TaskFlawProgress): ProgressBadge {
   }
 }
 
-function authorityLabel(kind: FlawAuthorityKind): string {
+function authorityLabel(kind: CompletionAuthorityKind): string {
   switch (kind) {
     case 'system_llm_agent': return '에이전트'
     case 'human_operator': return '운영자'

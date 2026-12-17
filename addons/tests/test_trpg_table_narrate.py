@@ -17,13 +17,16 @@ sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused  # noqa: E402
-from narrate import DC, HP_DELTA, OUTPUT, SCENE_FIELDS, SCHEMA, Draft, bounds_of, draft_of, prompt_of  # noqa: E402
+from narrate import (DC, HP_DELTA, OUTPUT, SCENE_FIELDS, SCHEMA, Draft, bounds_of, covered, draft_of,  # noqa: E402
+                     prompt_of, template_of)
 from records import LogError  # noqa: E402
-from rules import Ability, Abilities, Member  # noqa: E402
+from rules import Abilities, Member, Range  # noqa: E402
+from rulesets import RULESETS  # noqa: E402
 from strict import integer, obj  # noqa: E402
 from table import Log  # noqa: E402
 
-SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
+BASIC = RULESETS["basic"]
 SCENE: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
                             "effects": [], "ended": False}
 SOURCE = (PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")
@@ -82,7 +85,17 @@ class Bounds(unittest.TestCase):
             with self.subTest(said=said), self.assertRaisesRegex(LogError, said):
                 bounds_of(schema)
 
-    def test_a_scene_goes_up_to_the_bounds_and_no_further(self):
+    def test_the_bounds_hold_every_ruleset_and_one_reaching_past_them_is_an_error(self):
+        covered(RULESETS.values(), DC, HP_DELTA)
+        for ruleset, message in (
+            (dataclasses.replace(BASIC, dc=Range(DC.low - 1, DC.high)), "basic.dc 4..30 reaches past narrate.json's dc"),
+            (dataclasses.replace(BASIC, scene_hp=Range(HP_DELTA.low - 1, 0)),
+             "basic.scene_hp -11..0 reaches past narrate.json's hp_delta"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
+                covered((ruleset,), DC, HP_DELTA)
+
+    def test_a_scene_goes_up_to_the_bounds_of_the_ruleset_and_no_further(self):
         with tempfile.TemporaryDirectory() as state:
             flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
             opened = flow.open("request-1", "두 도적", "ko", (Member("brin", "브린", False, SCORES),), 1.0)
@@ -90,13 +103,13 @@ class Bounds(unittest.TestCase):
             flow.log.append(list(opened))
             assert flow.deliver(str(flow.listing()[0]["request_id"]),
                                 {"status": "answered", "output": SCENE, "slot": "local.narrator"}, 2.0)
-            declared = flow.declare("brin", "문을 찬다", Ability.STR, 3.0)
+            declared = flow.declare("brin", "문을 찬다", "str", 3.0)
             assert not isinstance(declared, Refused), declared
             flow.log.append(list(declared))
             table = flow.table()
             assert table is not None
-            for path in (AT_DC, AT_HP_DELTA):
-                low, high = limits(self.schema, path)
+            for path, bounds in ((AT_DC, table.ruleset.dc), (AT_HP_DELTA, table.ruleset.scene_hp)):
+                low, high = bounds.low, bounds.high
                 for number, stands in ((low, True), (high, True), (low - 1, False), (high + 1, False)):
                     scene = {**SCENE, "dc": number} if path == AT_DC \
                         else {**SCENE, "effects": [{"seat": "brin", "hp_delta": number}]}
@@ -105,19 +118,32 @@ class Bounds(unittest.TestCase):
 
 
 class Prompt(unittest.TestCase):
-    def test_the_prompt_tells_the_model_the_bounds_and_names_every_field(self):
-        prompt = prompt_of(SOURCE)
-        self.assertIn(f"from {DC.low} to {DC.high}.", prompt)
-        self.assertIn(f"`hp_delta` ({HP_DELTA.high} to\n  {HP_DELTA.low})", prompt)
+    def test_the_prompt_tells_the_model_the_rules_and_bounds_of_the_ruleset_and_names_every_field(self):
+        prompt = prompt_of(template_of(SOURCE), BASIC)
+        self.assertIn(f"from {BASIC.dc.low} to {BASIC.dc.high}.", prompt)
+        self.assertIn(f"`hp_delta` ({BASIC.scene_hp.high} to\n  {BASIC.scene_hp.low})", prompt)
+        for rule in BASIC.rules:
+            self.assertIn(f"\n- {rule}\n", prompt)
         for field in SCENE_FIELDS:
             self.assertIn(f"\n- `{field}`: ", prompt)
+        self.assertNotIn("{{", prompt)
+        gentle = dataclasses.replace(BASIC, dc=Range(5, 15), rules=("A check that fails costs nothing.",))
+        told = prompt_of(template_of(SOURCE), gentle)
+        self.assertIn("from 5 to 15.", told)
+        self.assertIn("\n- A check that fails costs nothing.\n", told)
+        self.assertNotIn(BASIC.rules[1], told)
 
     def test_a_prompt_without_a_token_or_with_one_that_stands_for_nothing_is_an_error(self):
-        with self.assertRaisesRegex(LogError, "names no {{dc_min}}"):
-            prompt_of(SOURCE.replace("{{dc_min}}", str(DC.low)))
+        for token in ("{{dc_min}}", "{{rules}}"):
+            with self.subTest(token=token), self.assertRaisesRegex(LogError, f"names no {token}"):
+                template_of(SOURCE.replace(token, ""))
         for left in ("{{seats}}", "{{dc_min", "dc_max}}"):
             with self.subTest(left=left), self.assertRaisesRegex(LogError, "a token that stands for nothing"):
-                prompt_of(SOURCE + left)
+                template_of(SOURCE + left)
+
+    def test_a_token_in_a_rule_s_sentence_is_told_as_it_was_written(self):
+        quoted = dataclasses.replace(BASIC, rules=("Never name {{dc_min}} aloud.",))
+        self.assertIn("\n- Never name {{dc_min}} aloud.\n", prompt_of(template_of(SOURCE), quoted))
 
 
 if __name__ == "__main__":

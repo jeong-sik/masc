@@ -5,20 +5,22 @@ a restart. The answer is read strictly: a scene the rules cannot apply is
 refused with a reason, never repaired.
 
 The host checks the model's answer against schemas/narrate.json (lane.toml).
-What a scene holds and how far its numbers go is written there once: the
-worker reads it here as it starts, and fills it into the prompt."""
+What a scene holds is written there once, and the worker reads it here as it
+starts. How far a scene's numbers go is the ruleset's: the schema's ranges
+hold every ruleset's (covered), and the table's ruleset fills the prompt and
+judges the answer."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from types import MappingProxyType
-from typing import Callable, Mapping, cast
+from typing import Callable, Iterable, cast
 
 from records import InvalidResult, LogError
 
 from events import Effect, effect_of_json
-from rules import Character, Range, effects_problem
+from rules import Character, Range, Ruleset, effects_problem
+from rulesets import RULESETS
 from strict import array, integer, obj, text
 from table import Declaration, Scene, Table
 
@@ -53,23 +55,53 @@ def bounds_of(schema: object) -> tuple[tuple[str, ...], Range, Range]:
             _range_of(obj(effect.get("properties"), "effects.items.properties").get("hp_delta"), "hp_delta"))
 
 
+def covered(rulesets: Iterable[Ruleset], dc: Range, hp_delta: Range) -> None:
+    """The schema's ranges hold every ruleset's. The host checks an answer
+    against the schema too, so a ruleset reaching past it would have scenes
+    the rules accept refused by the host. Any other ruleset is an error."""
+    for ruleset in rulesets:
+        if not ruleset.dc.within(dc):
+            raise LogError(f"{ruleset.name}.dc {ruleset.dc} reaches past narrate.json's dc {dc}")
+        if not ruleset.scene_hp.within(hp_delta):
+            raise LogError(f"{ruleset.name}.scene_hp {ruleset.scene_hp} reaches past narrate.json's "
+                           f"hp_delta {hp_delta}")
+
+
 SCENE_FIELDS, DC, HP_DELTA = bounds_of(json.loads(SCHEMA.read_text(encoding="utf-8")))
-# The numbers prompts/narrate.md leaves to the schema, each by the token that stands for it.
-TOKENS: Mapping[str, int] = MappingProxyType({
-    "{{dc_min}}": DC.low, "{{dc_max}}": DC.high, "{{hp_delta_min}}": HP_DELTA.low, "{{hp_delta_max}}": HP_DELTA.high})
+covered(RULESETS.values(), DC, HP_DELTA)
 
 
-def prompt_of(source: str) -> str:
-    """The prompt, with the numbers of the schema where its tokens stand. A
-    token the source does not name is an error, and so is one that is left
-    because it stands for nothing."""
-    prompt = source
-    for token, number in TOKENS.items():
+# What prompts/narrate.md leaves to the ruleset, each by the token that stands for it. The rules come
+# last, so a token written inside a rule's sentence stays as it was written.
+TOKENS = ("{{dc_min}}", "{{dc_max}}", "{{hp_delta_min}}", "{{hp_delta_max}}", "{{rules}}")
+
+
+def _said(ruleset: Ruleset) -> tuple[str, ...]:
+    """What [ruleset] puts where each of TOKENS stands, in their order."""
+    return (str(ruleset.dc.low), str(ruleset.dc.high), str(ruleset.scene_hp.low), str(ruleset.scene_hp.high),
+            "\n".join(f"- {rule}" for rule in ruleset.rules))
+
+
+def template_of(source: str) -> str:
+    """The prompt source, once it names every token and no other. Any other
+    source is an error as the worker starts, not when a campaign first asks
+    for a scene. Every ruleset fills the same tokens, so one that fills for
+    one ruleset fills for all."""
+    rest = source
+    for token in TOKENS:
         if token not in source:
             raise LogError(f"the narrate prompt names no {token}")
-        prompt = prompt.replace(token, str(number))
-    if "{{" in prompt or "}}" in prompt:
+        rest = rest.replace(token, "")
+    if "{{" in rest or "}}" in rest:
         raise LogError("the narrate prompt has a token that stands for nothing")
+    return source
+
+
+def prompt_of(template: str, ruleset: Ruleset) -> str:
+    """The prompt [template] gives at a table played by [ruleset]."""
+    prompt = template
+    for token, said in zip(TOKENS, _said(ruleset), strict=True):
+        prompt = prompt.replace(token, said)
     return prompt
 
 
@@ -98,7 +130,7 @@ def _scene(scene: Scene) -> dict[str, object]:
 def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
     return {"seat": declaration.seat, "intent": declaration.intent,
-            "ability": None if declaration.ability is None else declaration.ability.value,
+            "ability": declaration.ability,
             "die": None if roll is None else roll.die, "modifier": None if roll is None else roll.modifier,
             "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
             "success": None if roll is None else roll.success}
@@ -122,7 +154,7 @@ def payload(table: Table, history: int) -> dict[str, object]:
     last = table.scene_of(target - 1)
     stall = table.stall if table.stall is not None and table.stall.round_no == target else None
     return {"language": table.language, "premise": table.premise, "round": target,
-            "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": c.max_hp,
+            "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": table.max_hp_of(c),
                        "down": c.down, "items": list(c.items), "abilities": c.abilities.to_json()}
                       for c in _party(table)],
             "history": [_round(table, r) for r in range(max(1, target - 1 - history), target - 1)],
@@ -132,11 +164,13 @@ def payload(table: Table, history: int) -> dict[str, object]:
             "operator_words": None if stall is None else stall.words}
 
 
-def request(table: Table, system: str, fits: Fits) -> dict[str, object]:
-    """The host request for the table's pending narration. Rounds are left
-    out of the history, oldest first, until the request fits the frame."""
+def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
+    """The host request for the table's pending narration, its prompt filled
+    from [template] by the table's ruleset. Rounds are left out of the
+    history, oldest first, until the request fits the frame."""
     if table.pending is None:
         raise ValueError("the table waits for no narration")
+    system = prompt_of(template, table.ruleset)
     history = max(0, table.pending.round_no - 2)
     while True:
         body: dict[str, object] = {
@@ -163,8 +197,8 @@ def draft_of(output: object, table: Table) -> Draft | str:
         return "narration, situation and prompt are text"
     if not all(t.strip() for t in (narration, situation, prompt)):
         return "narration, situation and prompt are non-blank text"
-    if isinstance(dc, bool) or not isinstance(dc, int) or not DC.holds(dc):
-        return f"dc is an integer in {DC}"
+    if isinstance(dc, bool) or not isinstance(dc, int) or not table.ruleset.dc.holds(dc):
+        return f"dc is an integer in {table.ruleset.dc}"
     if not isinstance(ended, bool):
         return "ended is true or false"
     if not isinstance(effects, list):
@@ -173,7 +207,7 @@ def draft_of(output: object, table: Table) -> Draft | str:
         applied = tuple(effect_of_json(effect) for effect in cast(list[object], effects))
     except (LogError, ValueError) as error:
         return str(error)
-    problem = effects_problem(applied, _party(table), HP_DELTA, opening=target_of(table) == 1)
+    problem = effects_problem(applied, _party(table), table.ruleset.scene_hp, opening=target_of(table) == 1)
     if problem is not None:
         return problem
     return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), ended, applied)

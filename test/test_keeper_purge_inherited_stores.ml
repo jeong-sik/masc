@@ -30,7 +30,6 @@ let write path text =
 
 let with_base_path f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.secret_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun _env ->
   let base_path = Filename.temp_dir "purge-inherited-stores-" "" in
   Config_dir_resolver.reset ();
@@ -667,10 +666,9 @@ let test_purge_stops_on_an_unreadable_identity_switch_store () =
 ;;
 
 (* RFC-deleting-a-keeper-removes-what-was-made-for-it 3.2 & 5:
-   purging a Keeper named [base] keeps the shared [secrets/base] scope, and
-   setting [MASC_SECRET_DIR] keeps the external shared secret directory, while
+   purging a Keeper named [base] keeps the shared [secrets/base] scope, while
    workspace-scoped identity catalogs and client bindings are still removed. *)
-let test_purge_preserves_shared_base_secrets_and_external_secret_dir () =
+let test_purge_preserves_shared_base_secrets () =
   with_base_path @@ fun config base_path ->
   (match
      Secret_projection.set_env_entry ~base_path ~keeper_name:"base"
@@ -697,34 +695,7 @@ let test_purge_preserves_shared_base_secrets_and_external_secret_dir () =
   check bool "identity catalogs for base keeper removed" false
     (Sys.file_exists (Identity_tools.catalogs_dir ~base_path ~keeper_name:"base"));
   check bool "identity clients for base keeper removed" false
-    (Sys.file_exists (Identity_tools.clients_dir ~base_path ~keeper_name:"base"));
-  let external_secrets = Filename.temp_dir "purge-external-secrets-" "" in
-  Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree external_secrets)
-    (fun () ->
-      Masc_test_deps.with_process_env Env_config_core.secret_dir_env_key (Some external_secrets)
-      @@ fun () ->
-      (match
-         Secret_projection.set_env_entry ~base_path ~keeper_name:purged
-           ~scope:Secret_projection.Keeper_secret ~name:"EXTERNAL_TOKEN"
-           ~value:"ext-secret"
-       with
-       | Ok () -> ()
-       | Error detail -> failf "seed external secret: %s" detail);
-      let external_root = Secret_projection.secret_root ~base_path ~keeper_name:purged in
-      write
-        (Identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:purged ~provider_id:"custom")
-        "{}";
-      write
-        (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:purged ~provider_id:"custom")
-        "{}";
-      purge_exn config purged;
-      check bool "MASC_SECRET_DIR keeper directory is preserved" true
-        (Sys.file_exists external_root);
-      check bool "workspace identity catalogs still removed under MASC_SECRET_DIR" false
-        (Sys.file_exists (Identity_tools.catalogs_dir ~base_path ~keeper_name:purged));
-      check bool "workspace identity clients still removed under MASC_SECRET_DIR" false
-        (Sys.file_exists (Identity_tools.clients_dir ~base_path ~keeper_name:purged)))
+    (Sys.file_exists (Identity_tools.clients_dir ~base_path ~keeper_name:"base"))
 ;;
 
 let test_purge_rejects_invalid_keeper_name_without_touching_files () =
@@ -783,9 +754,9 @@ let () =
             `Quick
             test_purge_stops_on_an_unreadable_identity_switch_store
         ; test_case
-            "preserves shared base secrets and MASC_SECRET_DIR"
+            "preserves shared base secrets"
             `Quick
-            test_purge_preserves_shared_base_secrets_and_external_secret_dir
+            test_purge_preserves_shared_base_secrets
         ; test_case
             "rejects invalid keeper name without touching files"
             `Quick

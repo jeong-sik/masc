@@ -126,8 +126,8 @@ class SeatJoined:
 
 @dataclass(frozen=True, slots=True)
 class ThemeChosen:
-    """The look the campaign is played under. A log written before themes
-    names none, and reads as the classic look."""
+    """The theme the campaign is played under. A log written before themes
+    names none, and reads as the default one."""
     theme: str
     at: float
 

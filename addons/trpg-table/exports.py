@@ -6,15 +6,25 @@ scene, its character and the round; one call declares."""
 from __future__ import annotations
 
 from rules import Ability, Character
-from themes import THEMES
+from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Scene, Table
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
 NAMES = (OPEN, TABLE, TURN, RESOLVE)
 
 TEXT: dict[str, object] = {"type": "string", "minLength": 1}
+ABILITY: dict[str, object] = {"type": "string", "enum": [ability.value for ability in Ability]}
+# What a campaign opens with, as the trpg_open tool and the worker's open action both take it.
+PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragraph"}
+LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
 THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
-                            "description": "The look the screen takes. classic when left out"}
+                            "description": f"The look the screen takes. {DEFAULT_THEME} when left out"}
+
+
+def either(names: tuple[str, ...]) -> str:
+    """The names as a sentence offers them: `a, b or c`."""
+    *rest, last = names
+    return f"{', '.join(rest)} or {last}" if rest else last
 
 
 def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
@@ -38,19 +48,16 @@ TOOLS = [
                 "round. At a table that takes seats as they declare, your first call seats you.",
           _closed({"round": ROUND,
                    "intent": {**TEXT, "description": "What the character sets out to do, in words"},
-                   "ability": {"type": "string", "enum": [ability.value for ability in Ability],
-                               "description": "The ability the character does it with"}}, ("round", "intent", "ability")),
+                   "ability": {**ABILITY, "description": "The ability the character does it with"}},
+                  ("round", "intent", "ability")),
           False),
     _tool(RESOLVE, "Close the round and ask for the next scene. The game master calls it once every character that "
                    "will act has declared. If the operator has a seat, the scene waits for their turn.",
           _closed({"round": ROUND}, ("round",)), False),
     _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
                 "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the "
-                "screen: classic, dungeon, sea or space.",
-          _closed({"premise": {**TEXT, "description": "The campaign in a paragraph"},
-                   "language": {**TEXT, "description": "The language every scene is written in, such as ko"},
-                   "theme": THEME},
-                  ("premise", "language")),
+                f"screen: {either(THEMES)}.",
+          _closed({"premise": PREMISE, "language": LANGUAGE, "theme": THEME}, ("premise", "language")),
           False),
 ]
 # What a call leaves in the worker's last observation, in the worker's own words.

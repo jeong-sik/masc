@@ -5,12 +5,10 @@ without `additionalProperties`, so a member another kind uses is refused
 before the worker sees it."""
 from __future__ import annotations
 
+from exports import ABILITY, LANGUAGE, PREMISE, TEXT, THEME, TOOLS as EXPORTED
 from protocol import OUTPUT_SCHEMA
 from rules import ABILITY_MAX, ABILITY_MIN, Ability
-from themes import THEMES
-import exports
 
-TEXT: dict[str, object] = {"type": "string", "minLength": 1}
 CONTEXT: dict[str, object] = {
     "type": "object", "additionalProperties": False, "required": ["instance_id", "incarnation"],
     "properties": {"instance_id": TEXT, "incarnation": TEXT}}
@@ -37,10 +35,7 @@ def action_kind(title: str, kind: str, description: str, members: dict[str, obje
 ACTION: dict[str, object] = {"type": "object", "oneOf": [
     action_kind("Open", "open", "Open a campaign and ask for its first scene. A party that names no character "
                               "leaves the seats to whoever declares first. One operator's seat at most",
-                {"premise": {**TEXT, "description": "The campaign in a paragraph"},
-                 "language": {**TEXT, "description": "The language every scene is written in, such as ko"},
-                 "theme": {"type": "string", "enum": list(THEMES),
-                           "description": "The look the screen takes. classic when left out"},
+                {"premise": PREMISE, "language": LANGUAGE, "theme": THEME,
                  "party": {"type": "array", "items": {
                      "type": "object", "title": "Party member", "additionalProperties": False,
                      "required": ["seat", "name", "operator", "abilities"],
@@ -48,9 +43,7 @@ ACTION: dict[str, object] = {"type": "object", "oneOf": [
                                     "abilities": ABILITIES}}}},
                 ["premise", "language", "party"]),
     action_kind("Declare", "declare", "What one seat sets out to do this round; the table rolls the die",
-                {"seat": TEXT, "intent": TEXT,
-                 "ability": {"type": "string", "enum": [ability.value for ability in Ability]}},
-                ["seat", "intent", "ability"]),
+                {"seat": TEXT, "intent": TEXT, "ability": ABILITY}, ["seat", "intent", "ability"]),
     action_kind("Resolve", "resolve", "Close the round and ask for the next scene. A round named is the round closed",
                 {"round": {"type": "integer", "minimum": 0,
                            "description": "The round the caller means to close: refused once the table has moved on"}},
@@ -106,5 +99,5 @@ TOOLS = [
      "annotations": WRITES},
     {"name": "lane_tool_effects", "description": "What each exported tool leaves in the worker's last observation.",
      "inputSchema": EFFECTS_SCHEMA, "annotations": READ_ONLY},
-    *exports.TOOLS,
+    *EXPORTED,
 ]

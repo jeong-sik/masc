@@ -13,6 +13,7 @@ from typing import Mapping
 
 from rules import DIE, Ability
 from table import Table
+from themes import Ink
 
 WIDTH = 78
 FULL, EMPTY = "█", "░"
@@ -113,7 +114,7 @@ def wrap(text: str, limit: int = WIDTH) -> list[str]:
 
 def rule(label: str) -> Line:
     head = f"── {label} "
-    return {"text": head + "─" * (WIDTH - width(head)), "ink": "grey"}
+    return said(head + "─" * (WIDTH - width(head)), Ink.GREY)
 
 
 def fitting(prefix: str, text: str, limit: int = WIDTH) -> list[str]:
@@ -127,8 +128,9 @@ def fitting(prefix: str, text: str, limit: int = WIDTH) -> list[str]:
     return [*wrap(prefix.strip(), limit), *wrap(text, limit)]
 
 
-def said(text: str, ink: str | None = None) -> Line:
-    return {"text": text, "ink": ink}
+def said(text: str, ink: Ink | None = None) -> Line:
+    """A line in [ink]. One that names none is plain text."""
+    return {"text": text, "ink": None if ink is None else ink.value}
 
 
 def blank() -> Line:
@@ -169,59 +171,61 @@ def dice(table: Table | None) -> list[dict[str, object]]:
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
-        return [said(EN.title, "cyan"), blank(), said(EN.no_campaign, "grey")]
+        return [said(EN.title, Ink.CYAN), blank(), said(EN.no_campaign, Ink.GREY)]
     words = WORDS.get(table.language, EN)
     # Before the first scene no round is being played, so the title names none.
     title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
-    out: list[Line] = [said(title, "cyan"), rule(words.party)]
+    out: list[Line] = [said(title, Ink.CYAN), rule(words.party)]
     for member in table.characters:
         scores = " ".join(f"{words.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
         state = words.down if member.down else words.operator if member.operator else ""
-        out.extend(said(text, "red" if member.down else None) for text in fitting(
+        out.extend(said(text, Ink.RED if member.down else None) for text in fitting(
             f"  {member.name}  ", f"HP {health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
             f"  {scores}  {state}"))
         if member.items:
-            out.extend(said(text, "grey") for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
+            out.extend(said(text, Ink.GREY) for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
     out.append(rule(words.history))
     # The scene being played stands in full under this list. The list holds the rounds before it, or it
     # would open with the same words twice.
     for scene in table.scenes[:-1][-HISTORY:]:
         # One line to a scene that is over: what it opened with.
-        out.append(said(fitting(f"  {words.round} {scene.round_no}  ", scene.narration)[0], "grey"))
+        out.append(said(fitting(f"  {words.round} {scene.round_no}  ", scene.narration)[0], Ink.GREY))
     if table.scene is not None:
         out.append(blank())
         out.extend(said("  " + text) for text in wrap(table.scene.narration, WIDTH - 2))
         out.append(blank())
-        out.extend(said("  " + text, "yellow")
+        out.extend(said("  " + text, Ink.YELLOW)
                    for text in wrap(f"{words.situation}: {table.scene.situation}", WIDTH - 2))
-        out.extend(said("  " + text, "yellow") for text in wrap(f"{words.question}: {table.scene.prompt}", WIDTH - 2))
+        out.extend(said("  " + text, Ink.YELLOW)
+                   for text in wrap(f"{words.question}: {table.scene.prompt}", WIDTH - 2))
     # The round before explains the scene being played, so its dice stay on
     # the screen under the ones of the round being played.
     out.append(rule(words.declarations))
     for round_no in shown_rounds(table):
-        out.append(said(f"  {words.round} {round_no}", "grey"))
+        out.append(said(f"  {words.round} {round_no}", Ink.GREY))
         for declaration in (d for d in table.declarations if d.round_no == round_no):
             roll = declaration.roll
-            out.extend(said(text, "grey" if roll is None else None)
+            out.extend(said(text, Ink.GREY if roll is None else None)
                        for text in fitting(f"    {declaration.seat}  ", declaration.intent))
             if roll is None:
                 # The operator's seat holds back with the reason in its declaration.
                 continue
             signed = f"+{roll.modifier}" if roll.modifier >= 0 else str(roll.modifier)
-            out.append(said(f"        d20 {roll.die:>2} {signed:>3} = {roll.total:>3}   {words.difficulty} {roll.dc}"
-                            f"   {words.success if roll.success else words.failure}", "green" if roll.success else "red"))
+            out.append(said(f"        d{DIE} {roll.die:>2} {signed:>3} = {roll.total:>3}   {words.difficulty} {roll.dc}"
+                            f"   {words.success if roll.success else words.failure}",
+                            Ink.GREEN if roll.success else Ink.RED))
     owing = sorted(set(table.expected_seats()) - table.declared_seats())
     if owing:
-        out.extend(said(text, "grey") for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
+        out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
     if table.ended is not None:
-        tail = [said(text, "red") for text in fitting(f"◆ {words.ended}: ", table.ended)]
+        tail = [said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", table.ended)]
     elif table.stall is not None:
-        tail = [said(text, "red") for text in fitting("◆ ", table.stall.reason)]
+        tail = [said(text, Ink.RED) for text in fitting("◆ ", table.stall.reason)]
     elif table.pending is not None:
-        tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", "cyan")]
+        tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", Ink.CYAN)]
     elif table.operator_ask is not None:
         # Also a round a Keeper closed: the scene waits for this answer.
-        tail = [said(f"◆ {words.waiting}", "cyan")]
+        tail = [said(f"◆ {words.waiting}", Ink.CYAN)]
     else:
         tail = []
     return [*out, rule(words.title), *tail]

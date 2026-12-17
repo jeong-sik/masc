@@ -46,6 +46,7 @@ graph TB
 | `14-configuration.md` | Configuration | env, profile, prompt, runtime 설정 | Draft |
 | `15-testing.md` | Testing | 검증 계층, contract suites, fixture/manual 분리 | Draft |
 | `16-root-cause-rubric.md` | Root-Cause Rubric | Markers behind the `root/*` values declared in a `masc-triage` block | Reference |
+| `17-tool-execution.md` | Tool Execution | Canonical admission, declared concurrency, owned jobs and proof/runtime boundaries | Reference |
 | `18-log-severity-taxonomy.md` | Log Severity Taxonomy | 4-level contract for `Log.{debug,info,warn,error}` callsites | Reference |
 | `lane-application-observation.md` | Lane Application Observation | Lane Add-on 선언 저장과 worker 실행 적용 관찰의 분리 | Reference |
 | [candle-requirements.md](candle-requirements.md) | Candle requirements | 보상·원장·감쇠·구매·선물·초상화의 전체 요구사항, 현재 구현/미구현/미검증 및 수용 조건 | Reference |
@@ -87,6 +88,7 @@ graph TB
 | `INV-SERVER` | Server and transport | `09-server-transport.md` |
 | `INV-DASH` | Dashboard | `10-dashboard.md` |
 | `INV-CONFIG` | Configuration | `14-configuration.md` |
+| `INV-TOOL` | Tool execution | `17-tool-execution.md` |
 
 `15-testing.md`는 테스트 스위트 불변식에 짧은 형식(`INV-T1`–`INV-T5`)을 쓴다.
 `11-board.md`, `12-memory-systems.md`, `13-agent-core.md`는 아직 `INV-` 불변식을

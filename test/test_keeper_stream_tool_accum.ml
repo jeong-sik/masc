@@ -1440,6 +1440,113 @@ let test_reconcilable_stop_reasons_keep_tool_blocks () =
     ]
 ;;
 
+let openai_wire_stop_admission finish_reason =
+  let module B = Masc.Keeper_chat_agent_core_stream_bridge in
+  let keeper = A.create () in
+  let bridge = ref (B.empty_state ()) in
+  let project event =
+    A.on_event keeper event;
+    let translated =
+      B.translate ~redact_text:Fun.id ~base_dir:(Filename.get_temp_dir_name ())
+        ~stream_scope:(A.current_stream_scope keeper) !bridge event
+    in
+    bridge := translated.bridge_state;
+    translated.chat_events
+  in
+  let producer = S.create_stream_acc () in
+  let state = Agent_core.Llm_provider.Streaming.create_openai_stream_state () in
+  let chunk delta finish =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ "id", `String "wire-response"
+        ; "model", `String "wire-model"
+        ; "choices", `List
+            [ `Assoc [ "index", `Int 0; "delta", `Assoc delta; "finish_reason", finish ] ]
+        ])
+  in
+  let feed wire =
+    let parsed =
+      Agent_core.Llm_provider.Openai_wire.parse_openai_sse_chunk
+        ~streaming_reasoning:Agent_core.Llm_provider.Reasoning_dialect.No_streaming_reasoning wire
+    in
+    let events, _ = Agent_core.Llm_provider.Streaming.openai_sse_parse_result_to_events state parsed in
+    List.concat_map
+      (fun event ->
+         match S.resolve_event producer event with
+         | Agent_core.Types.Stream_event_accepted canonical -> project canonical
+         | Agent_core.Types.Stream_event_suppressed -> []
+         | Agent_core.Types.Stream_event_rejected _ -> fail "OpenAI wire fixture was rejected")
+      events
+  in
+  let emitted =
+    List.concat_map feed
+      [ chunk [ "content", `String "surviving text" ] `Null
+      ; chunk
+          [ "tool_calls", `List
+              [ `Assoc
+                  [ "index", `Int 1
+                  ; "id", `String "wire-call"
+                  ; "type", `String "function"
+                  ; "function", `Assoc
+                      [ "name", `String "masc_keeper_delegate"
+                      ; "arguments", `String {|{"prompt":"handoff"}|}
+                      ]
+                  ]
+              ]
+          ] `Null
+      ; chunk [] (`String finish_reason)
+      ; "[DONE]"
+      ]
+  in
+  let response =
+    match S.finalize_stream_acc producer with
+    | Ok response -> response
+    | Error _ -> fail "OpenAI wire response could not be finalized"
+  in
+  let delegate_tool =
+    Agent_core.Tool.create ~name:"masc_keeper_delegate" ~description:"admission fixture"
+      ~parameters:[]
+      (fun _ -> Ok { Agent_core.Types.content = "not executed"; content_blocks = None; _meta = None })
+  in
+  let admission =
+    Agent_core.Agent_tools.admit_tool_use_names
+      ~stop_reason:response.stop_reason
+      ~unreadable_tool_uses:response.unreadable_tool_uses
+      (Agent_core.Agent_tools.build_index [ delegate_tool ])
+      response.content
+  in
+  keeper, bridge, emitted, response, admission
+;;
+
+let test_openai_wire_stop_reasons_align_admission_and_seal () =
+  let module E = Masc.Keeper_chat_events in
+  List.iter
+    (fun (finish_reason, expected_stop, expected_count, expected_quarantines, expected_ids) ->
+       let label = "OpenAI " ^ finish_reason in
+       let keeper, bridge, emitted, response, admission = openai_wire_stop_admission finish_reason in
+       check bool (label ^ ": final stop") true (response.stop_reason = expected_stop);
+       check int (label ^ ": actual admission inventory") expected_count
+         admission.tool_source_map.source_tool_use_count;
+       (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
+        | Ok _ -> ()
+        | Error detail -> fail (label ^ ": " ^ detail));
+       check (list string) (label ^ ": durable calls") expected_ids
+         (List.map (fun (call : Masc.Keeper_chat_store.tool_call) -> call.call_id)
+            (A.to_tool_calls keeper));
+       let quarantines =
+         List.filter_map
+           (function E.Agent_core_stream_protocol_error error -> Some error | _ -> None)
+           emitted
+       in
+       check int (label ^ ": live bridge quarantines") expected_quarantines (List.length quarantines);
+       check bool (label ^ ": text remains deliverable") true
+         (Masc.Keeper_chat_agent_core_stream_bridge.terminal_message_had_text !bridge))
+    [ "length", Agent_core.Llm_provider.Types.MaxTokens, 0, 1, []
+    ; "stop", Agent_core.Llm_provider.Types.StopToolUse, 1, 0, [ "wire-call" ]
+    ; "tool_calls", Agent_core.Llm_provider.Types.StopToolUse, 1, 0, [ "wire-call" ]
+    ]
+;;
+
 let test_official_receipt_does_not_certify_sibling_or_corrupt_scope () =
   let t = A.create () in
   start_runtime_attempt t;
@@ -1885,6 +1992,8 @@ let () =
             test_non_executable_stop_reasons_keep_live_and_durable_tools_aligned
         ; test_case "reconcilable stops retain executable tool blocks" `Quick
             test_reconcilable_stop_reasons_keep_tool_blocks
+        ; test_case "OpenAI wire stops align admission and seal" `Quick
+            test_openai_wire_stop_reasons_align_admission_and_seal
         ] )
     ; ( "execution identity"
       , [ test_case "recovered admission emits exact source and persists registered name" `Quick

@@ -281,6 +281,53 @@ let test_parse_reasoning_content_and_tool_calls_coexist () =
   check_bool "stop_reason is StopToolUse" true (response.stop_reason = StopToolUse)
 ;;
 
+let test_non_executable_wire_admission_omits_resultless_tool_calls () =
+  let call =
+    `Assoc
+      [ "id", `String "search-call"
+      ; "type", `String "function"
+      ; "function", `Assoc
+          [ "name", `String "search"
+          ; "arguments", `String {|{"query":"masc"}|}
+          ]
+      ]
+  in
+  let response =
+    match
+      Parse.parse_openai_response_result_json
+        (response_json ~content:(`String "partial answer") ~finish_reason:"length"
+           ~message_fields:[ "tool_calls", `List [ call ] ] ())
+    with
+    | Ok response -> response
+    | Error error -> Alcotest.fail (Parse.parse_error_to_string error)
+  in
+  check_bool "wire length becomes MaxTokens" true (response.stop_reason = MaxTokens);
+  let search_tool =
+    Agent_core.Tool.create ~name:"search" ~description:"search fixture" ~parameters:[]
+      (fun _ -> Ok { Agent_core.Types.content = "not executed"; content_blocks = None; _meta = None })
+  in
+  let admit stop_reason =
+    Agent_core.Agent_tools.admit_tool_use_names ~stop_reason
+      ~unreadable_tool_uses:response.unreadable_tool_uses
+      (Agent_core.Agent_tools.build_index [ search_tool ]) response.content
+  in
+  let admission = admit response.stop_reason in
+  check_int "non-executable wire response has no source inventory" 0
+    admission.tool_source_map.source_tool_use_count;
+  check_bool "text survives canonical admission" true
+    (List.exists (function Text "partial answer" -> true | _ -> false) admission.admitted);
+  check_bool "non-executable ToolUse is removed" false
+    (List.exists (function ToolUse _ -> true | _ -> false) admission.admitted);
+  let message = msg Assistant admission.admitted in
+  let wire = Serialize.openai_messages_of_message message in
+  check_bool "next OpenAI request has no result-less tool_calls" true
+    (List.for_all
+       (function `Assoc fields -> List.assoc_opt "tool_calls" fields = None | _ -> false)
+       wire);
+  check_int "executable control still serializes its call" 1
+    (List.length (Serialize.tool_calls_to_openai_json (admit StopToolUse).admitted))
+;;
+
 let test_parse_reasoning_details_and_tool_calls_coexist () =
   (* MiniMax-M3 reasoning_split mode documents structured reasoning_details on
      tool-call turns. Preserve that message shape for replay rather than
@@ -5335,6 +5382,8 @@ let () =
             "reasoning_details and tool_calls coexist"
             `Quick
             test_parse_reasoning_details_and_tool_calls_coexist
+        ; Alcotest.test_case "non-executable wire admission omits result-less calls" `Quick
+            test_non_executable_wire_admission_omits_resultless_tool_calls
         ; Alcotest.test_case "DeepSeek direct Chat low effort by model" `Quick
             test_deepseek_direct_low_by_model
         ; Alcotest.test_case "MiniMax M3.1 native Chat depth control" `Quick

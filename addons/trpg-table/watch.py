@@ -1,11 +1,10 @@
 """The table's screen, served by the worker on a loopback port.
 
 The worker owns the table, so it serves the table's screen: the page that
-draws it, the frames a replay plays back, and a stream that follows the table
-as it is played, and the letters it counts as two columns wide. Every
-request reads and nothing here writes. The console
-does not carry the page: a person opens the address that the `trpg/screen`
-row names, in a tab of their own.
+draws it, how its lines are laid out, the frames a replay plays back, and a
+stream that follows the table as it is played. Every request reads and
+nothing here writes. The console does not carry the page: a person opens the
+address that the `trpg/screen` row names, in a tab of their own.
 
 The port is the package's own (`--screen-port` in lane.toml). The table plays
 on without it. A worker that cannot take the port says why in that row and
@@ -24,7 +23,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from frames import UNOPENED, Frames, Page, Readable, Unreadable
 from projection import row
-from screen import layout, wide_letters
+from screen import layout
 
 HOST = "127.0.0.1"
 LANE = "trpg/screen"
@@ -223,8 +222,6 @@ class _Handler(BaseHTTPRequestHandler):
         if split.path in PAGES and not split.query:
             name, mime = PAGES[split.path]
             return self.send(200, (SITE / name).read_bytes(), mime)
-        if split.path == "/api/wide" and not split.query:
-            return self.answer(200, {"wide": wide_letters()})
         if split.path == "/api/layout" and not split.query:
             return self.answer(200, {**layout(), "limit": PAGE_LIMIT})
         if split.path == "/api/frames":

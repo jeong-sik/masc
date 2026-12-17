@@ -148,20 +148,14 @@ class Served(unittest.TestCase):
         self.assertEqual((status, [frame["seq"] for frame in rest["frames"]]), (200, [written]))
         self.assertEqual([die["seat"] for die in rest["frames"][0]["dice"]], ["trpg-brin"])
 
-    def test_the_page_counts_wide_letters_by_the_package_table(self):
-        status, body = self.json("/api/wide")
-        self.assertEqual((status, body), (200, {"wide": [list(run) for run in wide_letters()]}))
-        # Hangul syllables are wide, and a box-drawing rule is not.
-        runs = body["wide"]
-        self.assertTrue(any(first <= ord("가") <= last for first, last in runs))
-        self.assertFalse(any(first <= ord("─") <= last for first, last in runs))
-        self.assertEqual(self.request("/api/wide?x=1").status, 404)
-
     def test_the_page_is_told_how_the_package_lays_its_lines_out(self):
         status, body = self.json("/api/layout")
         self.assertEqual((status, body), (200, {
             "columns": WIDTH, "wide": [list(run) for run in wide_letters()], "rule": RULE, "full": FULL, "empty": EMPTY,
             "limit": PAGE_LIMIT}))
+        # Hangul syllables are wide, and a box-drawing rule is not.
+        self.assertTrue(any(first <= ord("가") <= last for first, last in body["wide"]))
+        self.assertFalse(any(first <= ord(RULE) <= last for first, last in body["wide"]))
         self.assertEqual(self.request("/api/layout?x=1").status, 404)
         # The most frames it names is the most one read gives.
         self.assertEqual([self.request(f"/api/frames?after=0&limit={limit}").status

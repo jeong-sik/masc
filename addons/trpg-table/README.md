@@ -84,11 +84,13 @@ screen, and the worker tries the port again until it gets it.
 The screen is the table as text, drawn on a canvas: the party with its hit
 points and what it carries, the scene being played, the dice of the round
 before and of the round being played, and what the table waits for. The
-package lays out every line (`screen.py`). The page puts each letter on the
-column the package counted for it, by the runs of wide letters the worker
-serves, so a line keeps its shape whatever the font. It draws nothing until
-it has read them and the themes, and a read that fails is made again when the
-page next shows a frame.
+package lays out every line (`screen.py`), and the worker tells the page how:
+how many columns a line has, which letters take two of them, and which
+letters are a rule or a bar of hit points, which the page draws its own way.
+The page puts each letter on the column the package counted for it, so a line
+keeps its shape whatever the font. It draws nothing until it has read the
+layout and the themes, and a read that fails is made again when the page next
+shows a frame.
 
 A campaign is opened under a theme and keeps it as a fact of the campaign.
 The `theme` input of `trpg_open` lists the themes there are.
@@ -112,8 +114,8 @@ declaration logged. A replay rolls nothing.
 - Replay: the deck plays the campaign from its first line, one frame at a time
   at 1×, 2× or 4×. It steps back and forth and scrubs, and past the newest
   frame it is live again. A jump shows the dice landed. The page reads the
-  frames it does not hold a hundred at a time, one request for each hundred,
-  and keeps them.
+  frames it does not hold in pages as long as the worker allows, one request
+  for each page, and keeps them.
 
 Keys: space plays and pauses, ← and → step, Home goes to the first frame and
 End goes live.
@@ -141,9 +143,9 @@ machine, the port needs a tunnel of its own; this package opens none.
 | Path | Answers |
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
-| `/api/frames?after=<n>&limit=<1..100>` | The frames after line `n`, their edition, and how many lines the log holds |
+| `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
+| `/api/frames?after=<n>&limit=<count>` | The frames after line `n`, their edition, and how many lines the log holds |
 | `/api/live?after=<n>` | An event stream: `table` names the edition and how many lines it holds, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
-| `/api/wide` | The runs of code points the package counts as two columns |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
 The page is plain JavaScript modules with no build step, and it draws in 2D

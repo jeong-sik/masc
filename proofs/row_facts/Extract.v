@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic ExtrOcamlNatInt.
+From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNatInt.
 From MascRowFacts Require Import RowFactsLaws.
 
 (* The input is an existing OCaml list and a nonnegative window size.

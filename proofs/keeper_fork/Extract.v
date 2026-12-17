@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascKeeperFork Require Import KeeperForkLaws.
 
 (* Counts are positive slot counts, lengths of in-memory lists or elapsed

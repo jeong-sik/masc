@@ -1,7 +1,7 @@
 (** From the Keeper's provider return to the next walk and the
     account view. The producer supplies a start from the same host
     clock as the failure, and a CAS retry uses the original stamp. *)
-From Coq Require Import List Bool Sorted Sorting.Permutation.
+From Stdlib Require Import List Bool Sorted Sorting.Permutation.
 From MascCuratorNarrowing Require CuratorNarrowingLaws.
 From MascRuntimeStanding Require RuntimeStandingLaws.
 From MascTurnPhase Require Composition.

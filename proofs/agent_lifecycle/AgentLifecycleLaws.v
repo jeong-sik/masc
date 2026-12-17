@@ -1,7 +1,7 @@
 (** Status updates within one invocation. The caller serializes reports and
     discards the old snapshot when starting another invocation. A refusal
     changes no field. A refresh may update the snapshot without moving. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 Inductive status := Accepted | Ready | Running | Completed | Failed.

@@ -1,7 +1,7 @@
 (** One growth request travels through the writer's existing coalescing
     mailbox. The budget of a file proposal is checked before committing.
     An ordinary edit has already committed when its verdict is consumed. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascWriterProgress Require WriterProgressLaws.
 From MascWriterBudget Require WriterBudgetLaws.
 From MascTurnFsm Require TurnFsmLaws.

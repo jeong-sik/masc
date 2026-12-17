@@ -1,7 +1,7 @@
 (** The same image comparison drives writer recovery and memory health.
     An unrelated image may leave an independent journal intact, but its
     fact count must never be used as the journal's closing stock. *)
-From Coq Require Import Bool Arith Lia.
+From Stdlib Require Import Bool Arith Lia.
 From MascMemoryBalance Require MemoryBalanceLaws.
 From MascWriterRecovery Require WriterRecoveryLaws.
 Module H := MemoryBalanceLaws.Hour.

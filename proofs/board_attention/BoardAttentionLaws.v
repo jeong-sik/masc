@@ -10,7 +10,7 @@
       judgments and failures, slot and visit equality beyond the boolean
       inputs threaded through here, and error message formatting. *)
 
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 (** Candidate lifecycle kinds. The consumed kinds keep the resolution family

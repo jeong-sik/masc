@@ -3,7 +3,7 @@
     A successful source comparison returns the bytes read from the
     publication path again after hashing and checking the inventory. *)
 
-From Coq Require Import List Bool Arith.
+From Stdlib Require Import List Bool Arith.
 Import ListNotations.
 
 Record descriptor (Text : Type) := {

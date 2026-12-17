@@ -1,7 +1,7 @@
 (** Physical confirmation, the logical journal and the caller's
     receipt describe one write. Only the successful appends and the
     row that can survive a lost acknowledgement advance the journal. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascTurnDelivery Require TurnDeliveryLaws.
 From MascWriterRegistry Require WriterRegistryLaws.
 From MascWriterRecovery Require WriterRecoveryLaws.
@@ -193,10 +193,10 @@ Context {Hash Position : Type}
   (equal : forall x y, same x y = true <-> x = y)
   (start : Position -> Prop) (maximum : nat).
 
-Local Notation entry := (@L.entry Hash Position).
-Local Notation state := (@L.state Hash Position).
-Local Notation reachable := (L.reachable same start maximum).
-Local Notation step := (L.step same start maximum).
+Local Abbreviation entry := (@L.entry Hash Position).
+Local Abbreviation state := (@L.state Hash Position).
+Local Abbreviation reachable := (L.reachable same start maximum).
+Local Abbreviation step := (L.step same start maximum).
 
 Definition after s (r : entry) e :=
   match e with

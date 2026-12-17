@@ -2,7 +2,7 @@
     count. The display sorts by time, then revision. Its reverse must be
     nonincreasing in revision and every row must have a usable date. *)
 
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 
 Record change := {

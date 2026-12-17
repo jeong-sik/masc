@@ -10,7 +10,7 @@
     - [ExtrOcamlBasic] mapping Rocq [bool], [list], and [option] to OCaml's
       built-in types. *)
 
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 (** Only these live states can be suspended. *)

@@ -2,7 +2,7 @@
     Event membership and batch identity are taken from one immutable
     observation. A failed CAS discards the computed product and retries
     from a fresh observation. [same] stands for token identity. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascTurnPhase Require Composition.
 From MascServerStateProduct Require ServerStateProductLaws.
 From MascRuntimeConcurrency Require RuntimeConcurrencyLaws.

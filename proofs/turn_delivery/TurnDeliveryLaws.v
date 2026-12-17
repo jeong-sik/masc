@@ -1,6 +1,6 @@
 (** Which unit the Memory writer must try next, which hole an operator
     can pass and what a durable position accounts for. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

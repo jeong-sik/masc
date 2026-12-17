@@ -1,7 +1,7 @@
 (** The loop reader indexes ways by module kind and slug. For a walk
     the enclosing patch is part of the address too. Model an indexed
     bucket after resolving open Gates, Switch branches and rosters. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascPatchWalk Require PatchWalkLaws.
 From MascPatchbayHeardAt Require PatchbayHeardAtLaws.
 From MascPatchbayLoop Require PatchbayLoopLaws.

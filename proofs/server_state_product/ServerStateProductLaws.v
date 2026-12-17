@@ -38,7 +38,7 @@
       I3 [FailClosedDefault], and I4 [OneIdentityPerRequest], and refuting both
       [SilentRewrite] and mid-flight credential rotation + [LayerRereadsToken]. *)
 
-From Coq Require Import Bool List Arith Lia.
+From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
 
 (** * 1. Dimension 1: Lifecycle *)

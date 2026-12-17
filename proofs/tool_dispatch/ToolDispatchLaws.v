@@ -25,7 +25,7 @@
     - Unbounded-turn mechanization of the turn-evidence chain plus missing-leg
       ([TerminalWithoutReceipt] / [TerminalWithoutCheckpoint]) refutations. *)
 
-From Coq Require Import Bool List Arith.
+From Stdlib Require Import Bool List Arith.
 Import ListNotations.
 
 (** * 1. Core extracted types and functions *)

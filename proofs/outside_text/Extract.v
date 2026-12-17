@@ -2,7 +2,7 @@
     save check. The bug examples stay out of the extracted module. Disabling
     Extraction Optimize keeps every constructor named in each match. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascOutsideText Require Import OutsideTextLaws.
 
 Unset Extraction Optimize.

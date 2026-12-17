@@ -8,7 +8,7 @@
     aborts admission. [sync_ok] refers to the separate verdict digest.
     The no-Keeper path has a separate
     routing check and cannot be used as a queue receipt. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascTaskLifecycle Require TaskLifecycleLaws.
 From MascEventQueueTransition Require EventQueueTransitionLaws.
 Import ListNotations.
@@ -538,7 +538,7 @@ End BoardWalk.
     queue and older evidence belong to the same event and recipient.
     There is no lock across the group. Each intake must recheck that
     particular recipient before inserting or committing a fork. *)
-From Coq Require Import Permutation PeanoNat.
+From Stdlib Require Import Permutation PeanoNat.
 From MascPatchbayLoop Require PatchbayLoopLaws.
 Module PatchDelivery.
 Module Source := PatchbayLoopLaws.Source.

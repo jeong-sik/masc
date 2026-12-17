@@ -2,7 +2,7 @@
     word per eligible slot. Slots not called by the lane are Quiet. The
     two cases of a missed deadline and an unusable response are evidence
     for narrowing but neither is evidence for setting a fact aside. *)
-From Coq Require Import List Arith Bool Lia.
+From Stdlib Require Import List Arith Bool Lia.
 Import ListNotations.
 Set Implicit Arguments.
 
@@ -318,7 +318,7 @@ Theorem resume_preserves_cap F kept (batch : list F) :
   request_cap false kept batch = kept /\ request_cap true kept batch = Some (length batch).
 Proof. split; reflexivity. Qed.
 
-From Coq Require Import Sorting.Permutation.
+From Stdlib Require Import Sorting.Permutation.
 
 (** A generation over a finite set of distinct fact identities. The first
     block contains *all* arrivals, including future facts. Waiting fresh

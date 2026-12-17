@@ -1,7 +1,7 @@
 (** At the hand-off from admission to a single Keeper turn, a schedule
     is ready even if the store count has gone back to zero. The observed
     and queued reasons surrounding it need not be unique or disjoint. *)
-From Coq Require Import Bool List.
+From Stdlib Require Import Bool List.
 From MascKeeperHeartbeat Require KeeperHeartbeatLaws.
 From MascKeeperCycle Require KeeperCycleLaws.
 From MascKeeperStateMachine Require KeeperStateMachineLaws.
@@ -105,7 +105,7 @@ Definition policy : C.policy H.idle_backoff_stage H.idle_activity :=
 
 Section Timing.
 Context {B T : Type}.
-Notation state := (C.idle B T H.idle_backoff_stage H.idle_activity).
+Abbreviation state := (C.idle B T H.idle_backoff_stage H.idle_activity).
 Variables (now later last : T) (b c d : B) (i : state).
 
 Theorem mixed_turn_resets_twice w :

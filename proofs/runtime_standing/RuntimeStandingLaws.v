@@ -29,7 +29,7 @@
       of a scope's rest ([Runtime_quota_window.rest]);
     - clock reads, frame reads, and finding a runtime's quota scope. *)
 
-From Coq Require Import List Bool Sorted.
+From Stdlib Require Import List Bool Sorted.
 Import ListNotations.
 
 (** The failures a Keeper walk marks on a candidate: it did not answer, and

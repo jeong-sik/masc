@@ -151,6 +151,10 @@ else
   trap 'rm -rf "$WORK"' EXIT
 fi
 
+# Deprecated Rocq syntax is an error, so proofs stay in the forms of the
+# pinned prover instead of collecting warnings.
+ROCQ_COMPILE=(rocq compile -q -w +deprecated)
+
 rocq --version > "$WORK/rocq.version"
 ocamlopt -version > "$WORK/ocaml.version"
 cat "$WORK/rocq.version" "$WORK/ocaml.version"
@@ -174,7 +178,7 @@ verify_suite() {
   (
     cd "$stage"
     # 2. Prove the decision and composition units and check every named proof.
-    rocq compile -q -Q . "$logical" "$main_v"
+    "${ROCQ_COMPILE[@]}" -Q . "$logical" "$main_v"
     # Cross-suite theorems use the modules just verified, in registry
     # order. Extraction still sees only the standalone decision module.
     local -a load_path=(-Q . "$logical")
@@ -185,14 +189,14 @@ verify_suite() {
         [[ "$dep_base" != "$base" ]] || break
         load_path+=(-Q "$WORK/$dep_base" "$dep_name")
       done
-      rocq compile -q "${load_path[@]}" Composition.v
+      "${ROCQ_COMPILE[@]}" "${load_path[@]}" Composition.v
     fi
-    rocq compile -q "${load_path[@]}" Assumptions.v > listed.txt
+    "${ROCQ_COMPILE[@]}" "${load_path[@]}" Assumptions.v > listed.txt
     # The hand-written list remains an inventory. Only the complete set
     # of canonical compiler names contributes to the closure verdict.
     local total closed_count
     total="$(python3 -I -B "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
-    rocq compile -q "${load_path[@]}" AllAssumptions.v > assumptions.txt
+    "${ROCQ_COMPILE[@]}" "${load_path[@]}" AllAssumptions.v > assumptions.txt
     cat assumptions.txt
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
     if [[ "$closed_count" != "$total" ]]; then
@@ -205,7 +209,7 @@ verify_suite() {
     fi
 
     # 3. Extract OCaml code and forbid Obj.magic.
-    rocq compile -q -Q . "$logical" Extract.v
+    "${ROCQ_COMPILE[@]}" -Q . "$logical" Extract.v
     python3 -I -B "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
     printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then

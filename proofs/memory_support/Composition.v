@@ -1,7 +1,7 @@
 (** A support loss in the journal names a real withdrawal. Replay
     checks the same support report in either direction. The carrier S
     implements the StringSet operations used by the inventory. *)
-From Coq Require Import List Bool Arith.
+From Stdlib Require Import List Bool Arith.
 From MascMemorySupport Require MemorySupportLaws.
 From MascMemoryBalance Require MemoryBalanceLaws.
 Import ListNotations.

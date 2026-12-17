@@ -5,7 +5,7 @@
     The observation type and the declarative cell exist only for the proofs
     and are not extracted. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascRuntimeStanding Require Import RuntimeStandingLaws.
 
 Unset Extraction Optimize.

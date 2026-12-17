@@ -1,7 +1,7 @@
 (** Callback admission in [Librarian_machine.verified] and [ended].
     The held ticket is checked before the callback is inspected.
     Counts below have passed the adapter's signed input checks. *)
-From Coq Require Import Arith List Bool Lia.
+From Stdlib Require Import Arith List Bool Lia.
 From MascWriterQuestion Require WriterQuestionLaws.
 From MascLibrarianBottom Require LibrarianBottomLaws.
 Import ListNotations.

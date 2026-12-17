@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascMemorySupport Require Import MemorySupportLaws.
 
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]

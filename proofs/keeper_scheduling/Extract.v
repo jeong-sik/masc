@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascKeeperScheduling Require Import KeeperSchedulingLaws.
 
 Unset Extraction Optimize.

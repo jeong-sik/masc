@@ -5,7 +5,7 @@
     The store supplies waiting rows in ticket order, all occupied keys
     (including cancellation in progress), an immutable scope, and a CAS on
     the observed row. Keys and identities are opaque. No clocks enter here. *)
-From Coq Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia.
 Import ListNotations.
 
 Section Admission.
@@ -195,9 +195,9 @@ Arguments Join {draft receipt problem}.
 
 Section Life.
 Context {D R P : Type}.
-Local Notation state := (phase D R P).
-Local Notation event := (action D R P).
-Local Notation result := (outcome D R P).
+Local Abbreviation state := (phase D R P).
+Local Abbreviation event := (action D R P).
+Local Abbreviation result := (outcome D R P).
 
 Definition occupied (s : state) :=
   match s with
@@ -413,7 +413,7 @@ End Life.
 Section History.
 Context {id context body : Type}.
 Variable same : id -> id -> bool.
-Local Notation pocket := (id * context * body)%type.
+Local Abbreviation pocket := (id * context * body)%type.
 
 Definition known (i : id) (history : list pocket) :=
   existsb (fun entry => same i (fst (fst entry))) history.
@@ -986,7 +986,7 @@ Context {D R P audience clock : Type}.
 Variable same : audience -> audience -> bool.
 Variable earlier : clock -> clock -> bool.
 Variable verified : R -> bool.
-Local Notation state := (phase D R P).
+Local Abbreviation state := (phase D R P).
 
 Definition certified (mode : scope) (s : state) :=
   match mode, settled s with
@@ -1340,8 +1340,8 @@ Inductive reply_check := Check_step | No_proposal | Bad_receipt.
 Section Reply.
 Context {D R P : Type}.
 Variable verified : D -> R -> bool.
-Local Notation state := (phase D R P).
-Local Notation event := (action D R P).
+Local Abbreviation state := (phase D R P).
+Local Abbreviation event := (action D R P).
 
 Definition check_reply (s : state) (a : event) :=
   match a with
@@ -1397,7 +1397,7 @@ End Reply.
 Section Handoff.
 Context {id : Type}.
 Variable eq_id : id -> id -> bool.
-Local Notation target := (option (conversation_key id)).
+Local Abbreviation target := (option (conversation_key id)).
 
 Definition shares_destination (a b : target) :=
   match a,b with
@@ -1562,7 +1562,7 @@ Proof. now destruct r. Qed.
 Section RoomOrder.
 Context {id : Type}.
 Variable eq_id : id -> id -> bool.
-Local Notation room := (conversation_key id).
+Local Abbreviation room := (conversation_key id).
 
 Definition may_claim_turn (target : option room) (outstanding : option (list room)) :=
   match target, outstanding with
@@ -1620,7 +1620,7 @@ Qed.
 
 Section Earlier.
 Context {D R P : Type}.
-Local Notation state := (phase D R P).
+Local Abbreviation state := (phase D R P).
 Definition room_predecessor (same : bool) (s : state) :=
   same || occupied s.
 

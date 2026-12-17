@@ -2,7 +2,7 @@
     polymorphic; the OCaml Store supplies String.equal and Int.equal. Result
     readiness means a result may be read, not that the job succeeded. *)
 
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 Inductive phase (H E : Type) : Type :=

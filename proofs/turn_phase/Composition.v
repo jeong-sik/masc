@@ -2,7 +2,7 @@
     projection. The audit FSM and live registry have different clocks.
     A completed tool interval affects only the former. A new Agent Core
     round inside the same Keeper turn resets the latter. *)
-From Coq Require Import List Bool PeanoNat.
+From Stdlib Require Import List Bool PeanoNat.
 From MascTurnFsm Require TurnFsmLaws.
 From MascKeeperStateMachine Require KeeperStateMachineLaws Composition.
 From MascTurnPhase Require TurnPhaseLaws.

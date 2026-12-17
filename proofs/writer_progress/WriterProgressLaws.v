@@ -1,7 +1,7 @@
 (** The operator's row is a function of one Writer observation. It
     never gates an operation. Read coverage and request coverage are
     measured independently. *)
-From Coq Require Import List Arith Bool Lia.
+From Stdlib Require Import List Arith Bool Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

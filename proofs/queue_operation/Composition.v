@@ -2,7 +2,7 @@
     and an evicted transition are different records. Only the former
     can establish a replay. The evicted list is the one still present
     at the time of this lookup. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascEventQueueTransition Require EventQueueTransitionLaws.
 From MascCompactCancellation Require CompactCancellationLaws.
 From MascKeeperWorkingContext Require WorkingContextLaws.
@@ -904,7 +904,7 @@ Section Receiving.
 Context {Revision Ticket Transfer : Type}.
 Variable earlier rev_eq : Revision -> Revision -> bool.
 Hypothesis rev_ok : forall x y, rev_eq x y = true <-> x = y.
-Local Notation obs := (@observation Revision).
+Local Abbreviation obs := (@observation Revision).
 Variable receipts : list Transfer.
 Variable stamp : Transfer -> option (Revision * Ticket).
 Variable matches_pair : obs -> obs -> Transfer -> bool.

@@ -2,7 +2,7 @@
     passed their own admission checks. A channel names the trigger that
     opens a turn. Accompanying work can include an independent schedule.
     Observation, permissions, clocks, execution and queue ACKs stay outside. *)
-From Coq Require Import Bool List.
+From Stdlib Require Import Bool List.
 Import ListNotations.
 
 Section Queue.

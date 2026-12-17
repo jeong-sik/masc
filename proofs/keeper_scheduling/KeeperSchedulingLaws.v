@@ -28,7 +28,7 @@
        bounds ([Now], [At_tick], [Carry]) across unbounded batches and seven
        planted-bug refutations. *)
 
-From Coq Require Import Bool List Arith Lia.
+From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
 
 (** * 1. Extracted Cores: Keeper Slot Alternation & Retained Carrier Laws *)

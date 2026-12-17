@@ -26,7 +26,7 @@
     - Building the successor function and the node list from the cables. The
       theorems ask that the node list holds every successor of its nodes. *)
 
-From Coq Require Import List Bool Arith Permutation Lia.
+From Stdlib Require Import List Bool Arith Permutation Lia.
 Import ListNotations.
 
 (** * What a cable hears and what its delivery starts *)

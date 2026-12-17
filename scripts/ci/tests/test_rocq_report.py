@@ -201,7 +201,7 @@ class VerificationReportTest(unittest.TestCase):
             "From Sample Require Import Sample.\nFrom Sample Require Import Composition.\n"
             "Print Assumptions ok.\nPrint Assumptions other.\n")
         (directory / "Extract.v").write_text(
-            "From Coq Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
+            "From Stdlib Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
             'Extraction "sample_laws.ml" accept.\n')
 
         def verify(*args, success=True):

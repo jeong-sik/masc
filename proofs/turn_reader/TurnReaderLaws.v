@@ -1,6 +1,6 @@
 (** Unread Keeper turn log. A commit is a cursor in one particular
     file. It can narrow the roots only when the scan starts on a row. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 
@@ -420,7 +420,7 @@ Proof. destruct trust; cbn; auto using app_nil_r. Qed.
 
 Theorem no_claim_on_replay {O M B} (o : opening O M) reset rows (before owned : list B) :
   (rows <> [] \/ reset = true \/ o = Absent) ->
-  attribute (if snd (replay o reset rows) then true else false) before owned =
+  attribute (if snd (replay o reset rows) is Some _ then true else false) before owned =
     (before ++ owned,[]).
 Proof.
   intro H. destruct (snd (replay o reset rows)) eqn:P; [|reflexivity].

@@ -24,7 +24,7 @@
       [restart_projection] separates the checkpoint still held at claim
       from a checkpoint already consumed by resume. *)
 
-From Coq Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia.
 Import ListNotations.
 
 Inductive obligation_state : Type :=

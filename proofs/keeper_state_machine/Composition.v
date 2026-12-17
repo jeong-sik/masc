@@ -1,7 +1,7 @@
 (** Admission observes one registry entry. These are the audit edges
     in Keeper_unified_turn and Keeper_unified_turn_phase_gate. The FSM's
     [Ro_done] covers a skip. It is not evidence of a provider reply. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascTurnFsm Require TurnFsmLaws.
 From MascKeeperStateMachine Require KeeperStateMachineLaws.
 Import ListNotations.

@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascKeeperCycle Require Import KeeperCycleLaws.
 
 Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".

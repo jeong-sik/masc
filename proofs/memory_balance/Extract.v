@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascMemoryBalance Require Import MemoryBalanceLaws.
 
 (* OCaml validates nonnegative inputs. Arithmetic is bounded before extraction. *)

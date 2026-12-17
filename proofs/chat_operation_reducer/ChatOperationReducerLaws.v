@@ -33,7 +33,7 @@
       intentionally absent from [koo_step] / [koo_fleet_step] because
       crash [Restart] is modeled as terminal [Failed] ([RestartNoRequeue]). *)
 
-From Coq Require Import Bool List Arith Lia.
+From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
 
 (** * 1. Core domain types *)

@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascLibrarianBottom Require Import LibrarianBottomLaws.
 
 (* The OCaml adapter checks signed counts before entry. *)

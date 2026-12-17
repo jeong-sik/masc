@@ -1384,15 +1384,17 @@ let test_wire_knowledge () =
       (Printf.sprintf
          {|{ "data": { "wikiIndex": {
            "pagesTotal": %d,
-           "pages": [
-             {
-               "slug": "ops-runbook", "file": "ops-runbook.md", "title": "Ops Runbook",
-               "summary": "Steps", "source": "DIRECT_EXPERIENCE", "author": "k1",
-               "created": "2026-11-01", "updated": "2026-11-21", "revision": 3,
-               "tags": ["ops"], "backlinkCount": 2, "outgoingLinkCount": 1,
-               "sourcesCount": 1, "hearsayCount": 0, "sha256": "abc123"
-             }
-           ],
+           "pages": {
+             "edges": [
+               { "cursor": "V2lraVBhZ2U6b3BzLXJ1bmJvb2s=", "node": {
+                 "slug": "ops-runbook", "file": "ops-runbook.md", "title": "Ops Runbook",
+                 "summary": "Steps", "source": "DIRECT_EXPERIENCE", "author": "k1",
+                 "created": "2026-11-01", "updated": "2026-11-21", "revision": 3,
+                 "tags": ["ops"], "backlinkCount": 2, "outgoingLinkCount": 1,
+                 "sourcesCount": 1, "hearsayCount": 0, "sha256": "abc123"
+               } }
+             ]
+           },
            "lint": {
              "counts": [%s],
              "orphans": ["lonely"],
@@ -1427,7 +1429,8 @@ let test_wire_knowledge () =
            "slug": "ops-runbook", "file": "ops-runbook.md", "title": "Ops Runbook",
            "summary": "Steps", "source": "DIRECT_EXPERIENCE", "author": "k1",
            "created": "2026-11-01", "updated": "2026-11-21", "revision": 3,
-           "tags": ["ops"], "sha256": "abc123", "bodyMarkdown": "# Ops",
+           "tags": ["ops"], "sha256": "abc123",
+           "detail": { "bodyMarkdown": "# Ops",
            "outgoingLinks": [
              { "text": "Docs", "kind": %S, "target": "https://example.com",
                "raw": "[Docs](https://example.com)", "line": 4,
@@ -1443,7 +1446,7 @@ let test_wire_knowledge () =
              { "kind": "BROKEN_LINK", "subject": "ops-runbook", "page": "ops-runbook",
                "file": null, "line": 4, "target": "gone.md", "form": null, "reason": null,
                "logRevision": null, "pageRevision": null, "missingRevision": null }
-           ]
+           ] }
          } } }|}
          link_kind link_exists link_shape)
   in
@@ -1542,8 +1545,11 @@ let test_wire_knowledge () =
             {|{ "data": { "wikiSearch": {
               "query": "ops", "limit": 30,
               "results": [{
-                "slug": "ops-runbook", "title": "Ops Runbook", "summary": "Steps", "source": "DIRECT_EXPERIENCE",
-                "updated": "2026-11-21", "revision": 3, "tags": ["ops"], "score": 1.5, "matchTier": "WHOLE_QUERY",
+                "page": {
+                  "slug": "ops-runbook", "title": "Ops Runbook", "summary": "Steps", "source": "DIRECT_EXPERIENCE",
+                  "updated": "2026-11-21", "revision": 3, "tags": ["ops"]
+                },
+                "score": 1.5, "matchTier": "WHOLE_QUERY",
                 "snippets": [{ "line": 1, "text": "# Ops" }]
               }]
             } } }|}))
@@ -1562,8 +1568,11 @@ let test_wire_knowledge () =
              {|{ "data": { "wikiSearch": {
                "query": "ops", "limit": 30,
                "results": [{
-                 "slug": "ops-runbook", "title": "Ops Runbook", "summary": "", "source": "RESEARCH",
-                 "updated": "2026-11-21", "revision": -1, "tags": [], "score": 1.5, "matchTier": "EVERY_TERM",
+                 "page": {
+                   "slug": "ops-runbook", "title": "Ops Runbook", "summary": "", "source": "RESEARCH",
+                   "updated": "2026-11-21", "revision": -1, "tags": []
+                 },
+                 "score": 1.5, "matchTier": "EVERY_TERM",
                  "snippets": []
                }]
              } } }|})));

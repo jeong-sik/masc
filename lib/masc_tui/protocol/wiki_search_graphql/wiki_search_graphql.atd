@@ -26,7 +26,7 @@ type snippet = {
   text : string;
 }
 
-type hit = {
+type page = {
   slug : string;
   title : string;
   summary : string;
@@ -34,6 +34,10 @@ type hit = {
   updated : string;
   revision : int;
   tags : string list;
+}
+
+type hit = {
+  page : page;
   score : float;
   match_tier <json name="matchTier"> : wiki_search_tier;
   snippets : snippet list;

@@ -92,6 +92,14 @@ type embed = {
   path : string nullable;
 }
 
+type detail = {
+  body_markdown <json name="bodyMarkdown"> : string;
+  outgoing_links <json name="outgoingLinks"> : outgoing_link list;
+  embeds : embed list;
+  backlinks : string list;
+  lint_findings <json name="lintFindings"> : finding list;
+}
+
 type page = {
   slug : string;
   file : string;
@@ -104,11 +112,7 @@ type page = {
   revision : int;
   tags : string list;
   sha256 : string;
-  body_markdown <json name="bodyMarkdown"> : string;
-  outgoing_links <json name="outgoingLinks"> : outgoing_link list;
-  embeds : embed list;
-  backlinks : string list;
-  lint_findings <json name="lintFindings"> : finding list;
+  detail : detail;
 }
 
 type query_variables = {

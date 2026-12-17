@@ -95,44 +95,47 @@ let rank_matches ~query searchable =
   by_score_desc whole @ by_score_desc every_term
 ;;
 
-let search ?(limit = default_limit) ~base_path ~query () =
+let search_loaded ?(limit = default_limit) ~query pages =
   let query = String.trim query in
   if String.equal query ""
   then Error Blank_query
   else (
     let limit = max 1 (min max_limit limit) in
-    match Wiki_pages.load ~base_path with
-    | Error msg -> Error (Pages_unavailable msg)
-    | Ok pages ->
-      let searchable =
-        List.map
-          (fun page ->
-             let text =
-               match page with
-               | Wiki_pages.Loaded_readable p ->
-                 search_text
-                   ~title:(p.fm.title :> string)
-                   ~summary:(p.fm.summary :> string)
-                   ~tags:(List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
-                   ~body:p.body
-               | Loaded_unreadable u -> u.file
-             in
-             page, text)
-          pages
-      in
-      (* A page whose header does not read is ranked by its file name, so it
-         takes part in the scores of the others, but it is never a hit. It is
-         dropped before the cut, or it would use up a place of [limit]. *)
-      let hits =
-        rank_matches ~query searchable
-        |> List.filter_map (fun (page, tier, score) ->
-          match page with
-          | Wiki_pages.Loaded_unreadable _ -> None
-          | Loaded_readable p ->
-            Some { page = p; tier; score; snippets = extract_snippets ~query p.body })
-        |> List.take limit
-      in
-      Ok { query; limit; hits })
+    let searchable =
+      List.map
+        (fun page ->
+           let text =
+             match page with
+             | Wiki_pages.Loaded_readable p ->
+               search_text
+                 ~title:(p.fm.title :> string)
+                 ~summary:(p.fm.summary :> string)
+                 ~tags:(List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
+                 ~body:p.body
+             | Loaded_unreadable u -> u.file
+           in
+           page, text)
+        pages
+    in
+    (* A page whose header does not read is ranked by its file name, so it
+       takes part in the scores of the others, but it is never a hit. It is
+       dropped before the cut, or it would use up a place of [limit]. *)
+    let hits =
+      rank_matches ~query searchable
+      |> List.filter_map (fun (page, tier, score) ->
+        match page with
+        | Wiki_pages.Loaded_unreadable _ -> None
+        | Loaded_readable p ->
+          Some { page = p; tier; score; snippets = extract_snippets ~query p.body })
+      |> List.take limit
+    in
+    Ok { query; limit; hits })
+;;
+
+let search ?(limit = default_limit) ~base_path ~query () =
+  match Wiki_pages.load ~base_path with
+  | Error msg -> Error (Pages_unavailable msg)
+  | Ok pages -> search_loaded ~limit ~query pages
 ;;
 
 let to_json (t : t) =

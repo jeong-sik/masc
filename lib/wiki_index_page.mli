@@ -43,6 +43,25 @@ type t =
 
 type error = Unavailable of string  (** The log or the page directory does not read. *)
 
+val of_analysis
+  :  base_path:string
+  -> ?tag:string
+  -> ?source:Wiki_page.wiki_source
+  -> ?sort:sort_order
+  -> Wiki_lint_page.analysis
+  -> t
+(** Build an index from pages already loaded and linted. Facets and totals cover
+    every readable page; [tag] and [source] narrow only [pages]. *)
+
+val select_pages
+  :  ?tag:string
+  -> ?source:Wiki_page.wiki_source
+  -> ?sort:sort_order
+  -> page_row list
+  -> page_row list
+(** Apply the same filtering and deterministic ordering to rows already read.
+    [sort] defaults to {!Sort_title}; slug breaks every ordering tie. *)
+
 val read
   :  ?tag:string
   -> ?source:Wiki_page.wiki_source

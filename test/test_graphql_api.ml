@@ -838,6 +838,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("wikiLog", "{ wikiLog { totalLines } }")
     ; ("wikiLint", "{ wikiLint { pagesTotal } }")
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
+    ; ("wikiPages", "{ wikiPages(slugs: []) { id } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
@@ -989,6 +990,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "wikiLog"
     ; "wikiLint"
     ; "wikiPage"
+    ; "wikiPages"
     ; "wikiSearch"
     ; "worldMemory"
     ; "keeperAsks"
@@ -4429,6 +4431,7 @@ let test_runtime_defaults_query () =
     ; ("wikiLog", "{ wikiLog { totalLines } }")
     ; ("wikiLint", "{ wikiLint { pagesTotal } }")
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
+    ; ("wikiPages", "{ wikiPages(slugs: []) { id } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
@@ -11899,6 +11902,229 @@ let test_wiki_index_and_lint_share_wiki_lint_type () =
   Alcotest.(check bool) "the duplicate index lint object is gone" true
     (data |> member "oldIndexLintType" = `Null)
 
+let put_wiki_page ~config ~now ~slug ~title ~source ~tags ~body () =
+  let body_str =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ "title", `String title
+        ; "summary", `String (title ^ " summary")
+        ; "source", `String source
+        ; "tags", `List (List.map (fun tag -> `String tag) tags)
+        ; "body", `String body
+        ])
+  in
+  match
+    Server_dashboard_http_wiki.put_page_json ~now ~config ~actor:"tester"
+      ~slug ~body_str ()
+  with
+  | Ok _ -> ()
+  | Error (_, json) ->
+      Alcotest.fail ("wiki fixture PUT failed: " ^ Yojson.Safe.to_string json)
+
+let create_wiki_connection_fixture ~base_path ~config =
+  let alpha_body = "needle-alpha\n[Beta](beta.md)\n[Gamma](gamma.md)" in
+  put_wiki_page ~config ~now:1_700_000_000. ~slug:"alpha" ~title:"Alpha"
+    ~source:"research" ~tags:[ "shared" ] ~body:alpha_body ();
+  put_wiki_page ~config ~now:1_700_086_400. ~slug:"beta" ~title:"Beta"
+    ~source:"observation" ~tags:[ "Ops" ]
+    ~body:"needle-beta\n[Gamma](gamma.md)" ();
+  put_wiki_page ~config ~now:1_700_172_800. ~slug:"gamma" ~title:"Gamma"
+    ~source:"research" ~tags:[ "shared" ] ~body:"needle-gamma" ();
+  alpha_body, Tool_wiki.page_path ~base_path "gamma"
+
+let wiki_connection_slugs pages =
+  let open Yojson.Safe.Util in
+  pages |> member "edges" |> to_list
+  |> List.map (fun edge -> edge |> member "node" |> member "slug" |> to_string)
+
+let test_wiki_page_connection_keyset_filters_and_facets () =
+  with_workspace @@ fun ~base_path ~config ->
+  ignore (create_wiki_connection_fixture ~base_path ~config);
+  let open Yojson.Safe.Util in
+  let index =
+    exec_ok ~config
+      {|{
+        wikiIndex {
+          pagesTotal
+          pages(first: 2, sort: UPDATED) {
+            totalCount
+            edges { cursor node { slug } }
+            pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+          }
+          tags { tag count }
+          sources { source count }
+        }
+      }|}
+    |> member "data" |> member "wikiIndex"
+  in
+  let first = index |> member "pages" in
+  Alcotest.(check int) "every readable page" 3 (index |> member "pagesTotal" |> to_int);
+  Alcotest.(check int) "unfiltered connection total" 3 (first |> member "totalCount" |> to_int);
+  Alcotest.(check (list string)) "newest two first" [ "gamma"; "beta" ]
+    (wiki_connection_slugs first);
+  Alcotest.(check bool) "another page exists" true
+    (first |> member "pageInfo" |> member "hasNextPage" |> to_bool);
+  let beta_cursor =
+    first |> member "edges" |> to_list |> List.tl |> List.hd |> member "cursor" |> to_string
+  in
+  let after =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ "cursor", `String beta_cursor ])
+      {|query WikiAfter($cursor: String) {
+          wikiIndex { pages(first: 2, after: $cursor, sort: UPDATED) {
+            edges { node { slug } }
+            pageInfo { hasNextPage hasPreviousPage }
+          } }
+        }|}
+    |> member "data" |> member "wikiIndex" |> member "pages"
+  in
+  Alcotest.(check (list string)) "after continues without duplication" [ "alpha" ]
+    (wiki_connection_slugs after);
+  Alcotest.(check bool) "the older page has no successor" false
+    (after |> member "pageInfo" |> member "hasNextPage" |> to_bool);
+  Alcotest.(check bool) "the older page has a predecessor" true
+    (after |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
+  let backward =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ "cursor", `String beta_cursor ])
+      {|query WikiBefore($cursor: String) {
+          wikiIndex { pages(last: 1, before: $cursor, sort: UPDATED) {
+            edges { node { slug } }
+          } }
+        }|}
+    |> member "data" |> member "wikiIndex" |> member "pages"
+  in
+  Alcotest.(check (list string)) "before selects the preceding window" [ "gamma" ]
+    (wiki_connection_slugs backward);
+  let slugs_for query =
+    exec_ok ~config query
+    |> member "data" |> member "wikiIndex" |> member "pages"
+    |> wiki_connection_slugs
+  in
+  Alcotest.(check (list string)) "title order" [ "alpha"; "beta"; "gamma" ]
+    (slugs_for {|{ wikiIndex { pages(first: 3, sort: TITLE) { edges { node { slug } } } } }|});
+  Alcotest.(check (list string)) "rank order with slug ties" [ "gamma"; "beta"; "alpha" ]
+    (slugs_for {|{ wikiIndex { pages(first: 3, sort: RANK) { edges { node { slug } } } } }|});
+  Alcotest.(check (list string)) "tag is case insensitive" [ "beta" ]
+    (slugs_for {|{ wikiIndex { pages(first: 3, tag: "OPS") { edges { node { slug } } } } }|});
+  Alcotest.(check (list string)) "source is exact" [ "beta" ]
+    (slugs_for {|{ wikiIndex { pages(first: 3, source: OBSERVATION) { edges { node { slug } } } } }|});
+  Alcotest.(check (list (pair string int))) "facets span the unfiltered wiki"
+    [ "Ops", 1; "shared", 2 ]
+    (index |> member "tags" |> to_list
+     |> List.map (fun row -> row |> member "tag" |> to_string, row |> member "count" |> to_int)
+     |> List.sort compare);
+  Alcotest.(check (list (pair string int))) "source facets span the unfiltered wiki"
+    [ "DIRECT_EXPERIENCE", 0; "RESEARCH", 2; "EXPERIMENT", 0; "OBSERVATION", 1 ]
+    (index |> member "sources" |> to_list
+     |> List.map (fun row -> row |> member "source" |> to_string, row |> member "count" |> to_int));
+  let invalid =
+    exec_ok ~config
+      {|{ wikiIndex { pages(first: 1, after: "not-a-cursor") { edges { node { slug } } } } }|}
+  in
+  Alcotest.(check bool) "a malformed cursor is refused" true
+    (invalid |> member "errors" |> to_list |> List.length > 0)
+
+let test_wiki_page_connection_evicted_cursor_anchor () =
+  with_workspace @@ fun ~base_path ~config ->
+  let _, gamma_path = create_wiki_connection_fixture ~base_path ~config in
+  let open Yojson.Safe.Util in
+  let first =
+    exec_ok ~config
+      {|{ wikiIndex { pages(first: 1, sort: UPDATED) {
+            edges { cursor node { slug } }
+          } } }|}
+    |> member "data" |> member "wikiIndex" |> member "pages"
+  in
+  let gamma_cursor =
+    first |> member "edges" |> to_list |> List.hd |> member "cursor" |> to_string
+  in
+  Unix.unlink gamma_path;
+  let after =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ "cursor", `String gamma_cursor ])
+      {|query WikiEvictedAfter($cursor: String) {
+          wikiIndex { pages(first: 2, after: $cursor, sort: UPDATED) {
+            edges { node { slug } }
+          } }
+        }|}
+    |> member "data" |> member "wikiIndex" |> member "pages"
+  in
+  Alcotest.(check (list string)) "keyset survives anchor eviction" [ "beta"; "alpha" ]
+    (wiki_connection_slugs after)
+
+let test_wiki_page_node_batch_search_and_detail () =
+  with_workspace @@ fun ~base_path ~config ->
+  let alpha_body, _ = create_wiki_connection_fixture ~base_path ~config in
+  let open Yojson.Safe.Util in
+  let direct =
+    exec_ok ~config
+      {|{ wikiPage(slug: "alpha") {
+            id slug title
+            detail {
+              bodyMarkdown
+              outgoingLinks { kind target }
+              backlinks
+              lintFindings { subject }
+            }
+          } }|}
+    |> member "data" |> member "wikiPage"
+  in
+  let alpha_id = direct |> member "id" |> to_string in
+  Alcotest.(check string) "detail keeps the body" alpha_body
+    (direct |> member "detail" |> member "bodyMarkdown" |> to_string);
+  Alcotest.(check (list string)) "detail resolves outgoing pages" [ "beta"; "gamma" ]
+    (direct |> member "detail" |> member "outgoingLinks" |> to_list
+     |> List.map (fun link -> link |> member "target" |> to_string));
+  let refetched =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ "id", `String alpha_id ])
+      {|query WikiNode($id: ID!) {
+          node(id: $id) {
+            __typename
+            ... on WikiPage { id slug detail { bodyMarkdown } }
+          }
+        }|}
+    |> member "data" |> member "node"
+  in
+  Alcotest.(check string) "Node typename" "WikiPage" (refetched |> member "__typename" |> to_string);
+  Alcotest.(check string) "Node keeps the canonical id" alpha_id (refetched |> member "id" |> to_string);
+  Alcotest.(check string) "Node resolves detail" alpha_body
+    (refetched |> member "detail" |> member "bodyMarkdown" |> to_string);
+  let batch =
+    exec_ok ~config
+      {|{ wikiPages(slugs: ["beta", "missing", "alpha"]) { id slug title } }|}
+    |> member "data" |> member "wikiPages" |> to_list
+  in
+  Alcotest.(check (list (option string))) "batch preserves order and absence"
+    [ Some "beta"; None; Some "alpha" ]
+    (List.map (fun page -> page |> member "slug" |> to_string_option) batch);
+  Alcotest.(check string) "batch and detail normalize to one id" alpha_id
+    (List.nth batch 2 |> member "id" |> to_string);
+  let search =
+    exec_ok ~config
+      {|{ wikiSearch(query: "needle-alpha") {
+            results { page { id slug title } score matchTier snippets { line text } }
+          } }|}
+    |> member "data" |> member "wikiSearch" |> member "results" |> to_list
+  in
+  Alcotest.(check int) "one canonical search hit" 1 (List.length search);
+  let hit = List.hd search in
+  Alcotest.(check string) "search references the same page" alpha_id
+    (hit |> member "page" |> member "id" |> to_string);
+  Alcotest.(check string) "search keeps its match tier" "WHOLE_QUERY"
+    (hit |> member "matchTier" |> to_string);
+  let malformed =
+    exec_ok ~config {|{ node(id: "not-a-global-id") { id } }|}
+    |> member "data" |> member "node"
+  in
+  Alcotest.(check bool) "malformed Node ids are absent" true (malformed = `Null);
+  let old_summary =
+    exec_ok ~config {|{ __type(name: "WikiPageSummary") { name } }|}
+    |> member "data" |> member "__type"
+  in
+  Alcotest.(check bool) "the duplicate summary type is gone" true (old_summary = `Null)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -11912,6 +12138,14 @@ let () =
         ; test_case "every Node type's global id round-trips" `Quick
             test_global_id_round_trips_every_node_type
         ; test_case "Rocq verification is lazy and request-scoped" `Quick test_rocq_projection
+        ] )
+    ; ( "wiki"
+      , [ test_case "Connection keyset filters facets and malformed cursors" `Quick
+            test_wiki_page_connection_keyset_filters_and_facets
+        ; test_case "Connection cursor survives anchor eviction" `Quick
+            test_wiki_page_connection_evicted_cursor_anchor
+        ; test_case "canonical Node batch search and nested detail" `Quick
+            test_wiki_page_node_batch_search_and_detail
         ] )
     ; ( "planning"
       , [ test_case "snapshot measures, paused resumePhase, cache, node round-trip"

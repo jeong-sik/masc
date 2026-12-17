@@ -5,10 +5,10 @@
 let operation_name = "TuiWikiSearchQuery"
 
 let query =
-  "query TuiWikiSearchQuery($limit: Int!, $query: String!) {\n  wikiSearch(limit: $limit, query: $query) {\n    query\n    limit\n    results {\n      slug\n      title\n      summary\n      source\n      updated\n      revision\n      tags\n      score\n      matchTier\n      snippets {\n        line\n        text\n      }\n    }\n  }\n}\n"
+  "query TuiWikiSearchQuery($limit: Int!, $query: String!) {\n  wikiSearch(limit: $limit, query: $query) {\n    query\n    limit\n    results {\n      page {\n        slug\n        title\n        summary\n        source\n        updated\n        revision\n        tags\n      }\n      score\n      matchTier\n      snippets {\n        line\n        text\n      }\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiWikiSearchQuery($limit:Int!,$query:String!){wikiSearch(limit:$limit,query:$query){query limit results{slug title summary source updated revision tags score matchTier snippets{line text}}}}"
+  "query TuiWikiSearchQuery($limit:Int!,$query:String!){wikiSearch(limit:$limit,query:$query){query limit results{page{slug title summary source updated revision tags}score matchTier snippets{line text}}}}"
 
 let get_path ~limit ~query =
   let variables =
@@ -19,4 +19,4 @@ let get_path ~limit ~query =
           ("query", `String query);
          ])
   in
-  "/graphql?query=query%20TuiWikiSearchQuery%28%24limit%3AInt%21%2C%24query%3AString%21%29%7BwikiSearch%28limit%3A%24limit%2Cquery%3A%24query%29%7Bquery%20limit%20results%7Bslug%20title%20summary%20source%20updated%20revision%20tags%20score%20matchTier%20snippets%7Bline%20text%7D%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables
+  "/graphql?query=query%20TuiWikiSearchQuery%28%24limit%3AInt%21%2C%24query%3AString%21%29%7BwikiSearch%28limit%3A%24limit%2Cquery%3A%24query%29%7Bquery%20limit%20results%7Bpage%7Bslug%20title%20summary%20source%20updated%20revision%20tags%7Dscore%20matchTier%20snippets%7Bline%20text%7D%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables

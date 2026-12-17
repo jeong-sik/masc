@@ -64,6 +64,15 @@ type page = {
   sha256 : string;
 }
 
+type edge = {
+  cursor : string;
+  node : page;
+}
+
+type connection = {
+  edges : edge list;
+}
+
 type index_lint = {
   counts : count list;
   orphans : string list;
@@ -72,7 +81,7 @@ type index_lint = {
 
 type wiki_index = {
   pages_total <json name="pagesTotal"> : int;
-  pages : page list;
+  pages : connection;
   lint : index_lint;
 }
 

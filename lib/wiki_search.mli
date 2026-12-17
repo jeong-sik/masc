@@ -1,8 +1,9 @@
 (** Full-text search over the wiki's pages.
 
-    The route [GET /api/v1/wiki/search] and the GraphQL field
-    [Query.wikiSearch] both answer from {!search}, so the two cannot rank or
-    cut the same query differently. A page matches when its title, summary,
+    The route [GET /api/v1/wiki/search] uses {!search}; GraphQL
+    [Query.wikiSearch] reuses {!search_loaded} with the index's analysis, so
+    they cannot rank or cut the same query differently and GraphQL does not
+    reload pages for each hit. A page matches when its title, summary,
     tags or body holds the whole query ({!Whole_query}) or every word of it
     ({!Every_term}); whole-query hits come first, each group by score. *)
 
@@ -37,6 +38,10 @@ type error =
 
 val default_limit : int
 (** The page size when the caller names none. *)
+
+val search_loaded : ?limit:int -> query:string -> Wiki_pages.loaded_page list -> (t, error) result
+(** Rank pages already loaded by a shared Wiki analysis without reading them
+    again. The same matching, ordering and [limit] rules as {!search} apply. *)
 
 val search : ?limit:int -> base_path:string -> query:string -> unit -> (t, error) result
 (** [search ~base_path ~query ()] ranks the pages for [query]. A page whose

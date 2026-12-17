@@ -6282,6 +6282,7 @@ type Query {
   wikiLog(limit: Int): WikiLog!
   wikiLint: WikiLint!
   wikiPage(slug: String!): WikiPage!
+  wikiPages(slugs: [String!]!): [WikiPage]!
   wikiSearch(limit: Int, query: String!): WikiSearch!
   worldMemory: WorldMemory!
   patchbay: PatchbaySnapshot!
@@ -8757,7 +8758,9 @@ type WikiIndex {
   pagesTotal: Int!
   pagesReadable: Int!
   pagesUnreadable: Int!
-  pages: [WikiPageSummary!]!
+  pages(after: String, before: String, first: Int, last: Int, sort: WikiPageSort, source: WikiSource, tag: String): WikiPageConnection!
+  tags: [WikiTagCount!]!
+  sources: [WikiSourceCount!]!
   unreadablePages: [WikiUnreadablePage!]!
   lint: WikiLint!
 }
@@ -8847,26 +8850,8 @@ type WikiOutgoingLink {
   shape: String
 }
 
-type WikiPage {
-  slug: String!
-  file: String!
-  title: String!
-  summary: String!
-  source: WikiSource!
-  author: String!
-  created: String!
-  updated: String!
-  revision: Int!
-  tags: [String!]!
-  sha256: String!
-  bodyMarkdown: String!
-  outgoingLinks: [WikiOutgoingLink!]!
-  embeds: [WikiEmbed!]!
-  backlinks: [String!]!
-  lintFindings: [WikiLintFinding!]!
-}
-
-type WikiPageSummary {
+type WikiPage implements Node {
+  id: ID!
   slug: String!
   file: String!
   title: String!
@@ -8882,6 +8867,32 @@ type WikiPageSummary {
   sourcesCount: Int!
   hearsayCount: Int!
   sha256: String!
+  detail: WikiPageDetail!
+}
+
+type WikiPageConnection {
+  edges: [WikiPageEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type WikiPageDetail {
+  bodyMarkdown: String!
+  outgoingLinks: [WikiOutgoingLink!]!
+  embeds: [WikiEmbed!]!
+  backlinks: [String!]!
+  lintFindings: [WikiLintFinding!]!
+}
+
+type WikiPageEdge {
+  cursor: String!
+  node: WikiPage!
+}
+
+enum WikiPageSort {
+  TITLE
+  UPDATED
+  RANK
 }
 
 type WikiSearch {
@@ -8891,13 +8902,7 @@ type WikiSearch {
 }
 
 type WikiSearchHit {
-  slug: String!
-  title: String!
-  summary: String!
-  source: WikiSource!
-  updated: String!
-  revision: Int!
-  tags: [String!]!
+  page: WikiPage!
   score: Float!
   matchTier: WikiSearchTier!
   snippets: [WikiSearchSnippet!]!
@@ -8918,6 +8923,16 @@ enum WikiSource {
   RESEARCH
   EXPERIMENT
   OBSERVATION
+}
+
+type WikiSourceCount {
+  source: WikiSource!
+  count: Int!
+}
+
+type WikiTagCount {
+  tag: String!
+  count: Int!
 }
 
 type WikiUnreadablePage {

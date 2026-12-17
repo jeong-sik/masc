@@ -13,3 +13,11 @@ val pocket :
   basis:string option -> Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result
 (** Check the original owner, trace, destination and receipt. Only an exact
     match can project a pocket against the supplied execution basis. *)
+
+val restore :
+  Keeper_fork_store.row -> keeper:string -> trace:string -> post_id:string ->
+  basis:string option -> Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result
+(** Blocking. After validating the current receipt, attach at most the
+    most recently settled sibling proposal from this very turn and
+    destination. The previous pocket never recursively embeds its own past.
+    An unreadable prior is marked unavailable. A bad current receipt fails. *)

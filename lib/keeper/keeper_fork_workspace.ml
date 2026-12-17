@@ -99,5 +99,6 @@ let read_pocket ~base_path ~keeper ~trace ~post_id (completion : Keeper_event_qu
   let* found = lookup ~keeper runner completion |> Result.map_error Keeper_fork_store.describe in
   let* row = Option.to_result ~none:"fork not found for this Keeper" found in
   let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
-  Keeper_fork_join.pocket row ~keeper ~trace ~post_id ~basis completion
+  Eio_guard.run_in_systhread ~label:"fork-recall" (fun () ->
+    Keeper_fork_join.restore row ~keeper ~trace ~post_id ~basis completion)
 ;;

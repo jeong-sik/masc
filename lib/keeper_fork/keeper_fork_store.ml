@@ -357,6 +357,19 @@ let check_schema db =
     Ok ()
 ;;
 
+(* The v1 journal remains the only source of truth. Index the routing
+   fields and clock, never a parallel copy of a proposal or its status. *)
+let install_positions db =
+  exec db {|
+    CREATE INDEX IF NOT EXISTS fork_family_route ON forks
+      (keeper,json_extract(input,'$[1]'),json_extract(input,'$[2]'),
+       ticket,json_type(input,'$[9][4]'),json_extract(input,'$[9][4]'))
+      WHERE json_valid(input) AND json_extract(input,'$[9][0]')='turn';
+    CREATE INDEX IF NOT EXISTS fork_positions ON fork_events(ticket,sequence);
+    CREATE INDEX IF NOT EXISTS fork_invalid_input ON forks(keeper) WHERE NOT json_valid(input);
+  |}
+;;
+
 let open_store ~directory =
   guard (fun () ->
     let path = store_path directory in
@@ -366,6 +379,7 @@ let open_store ~directory =
     let t = { path; device = stat.st_dev; inode = stat.st_ino } in
     use t ~write:true (fun db ->
       let* () = check_schema db in
+      let* () = transact db ~write:true install_positions in
       Ok t))
 ;;
 
@@ -485,6 +499,61 @@ let owners t =
 let partition t db ~keeper =
   let* () = active db ~keeper () in
   select t db "WHERE f.pending=1 AND f.keeper=? ORDER BY f.ticket" [Data.TEXT keeper]
+;;
+
+let previous_proposal (row:row) ~position ~same_route =
+  (* Scan only routing keys and clocks, newest first. Decode actual events
+     on this route until the first proposal. Unknown input is not evidence
+     that it is safe to fall back to an older, superseded answer. *)
+  let classify db sequence =
+    let* event = query db "SELECT event FROM fork_events WHERE sequence=?" [Data.INT sequence] in
+    match event with
+    | [[|json|]] ->
+      let* parsed = Data.to_string_exn json |> Yojson.Safe.from_string |> event_of_json
+                   |> Result.map_error malformed in
+      (match parsed with
+       | Update (Propose _) -> Ok true
+       | Claim | Update (Cancel | Worker_stopped | Refused _ | Writer_exited _
+                        | Delivery_failed _ | Acknowledge _) -> Ok false
+       | Update (Capture _ | Begin_effect _ | Applied _ | Outcome_unknown _ | Destination_closed _) ->
+         Error (Corrupt "unexpected effect in a private fork"))
+    | _ -> Error (Corrupt "missing fork event") in
+  let rec find db stmt =
+    let rc = Sql.step stmt in
+    if rc = Sql.Rc.DONE then Ok None
+    else if rc <> Sql.Rc.ROW then Error (Unavailable (Sql.Rc.to_string rc))
+    else
+      let* route = match Data.to_string (Sql.column stmt 2) with
+        | Some "null" -> Ok None
+        | Some "object" ->
+          Ok (Some (Yojson.Safe.from_string (Data.to_string_exn (Sql.column stmt 3))))
+        | Some _ | None -> Error (Corrupt "invalid previous route") in
+      let sequence = Data.to_int64_exn (Sql.column stmt 1) in
+      let* matched = same_route route |> Result.map_error malformed in
+      let* chosen = if matched then classify db sequence else Ok false in
+      if not chosen then find db stmt
+      else
+        let ticket = Data.to_int64_exn (Sql.column stmt 0) in
+        let* candidates = select row.database db "WHERE f.ticket=?" [Data.INT ticket] in
+        (match candidates with
+         | [{settled=Some (prior,_);_} as peer] when Int64.equal prior sequence -> Ok (Some peer)
+         | _ -> Error (Corrupt "fork proposal position disagrees with receipt"))
+  in
+  let i = row.input in
+  read row.database (fun db ->
+    (* An unparseable input has no trustworthy origin. It can suppress
+       optional recall, never the independently verified current row. *)
+    let* damaged = query db
+        "SELECT 1 FROM forks WHERE keeper=? AND NOT json_valid(input) LIMIT 1" [Data.TEXT i.keeper] in
+    if damaged <> [] then Error (Corrupt "cannot verify all fork origins")
+    else statement db {|
+      SELECT e.ticket,e.sequence,json_type(f.input,'$[9][4]'),json_extract(f.input,'$[9][4]')
+        FROM forks f JOIN fork_events e ON e.ticket=f.ticket
+       WHERE json_valid(f.input) AND json_extract(f.input,'$[9][0]')='turn'
+         AND f.keeper=? AND json_extract(f.input,'$[1]')=? AND json_extract(f.input,'$[2]')=?
+         AND f.ticket<>? AND e.sequence<?
+       ORDER BY e.sequence DESC|}
+      Data.[TEXT i.keeper; TEXT i.trace; TEXT i.parent; INT row.ticket; INT position] (find db))
 ;;
 
 let pending_for t ~keeper = read t (fun db -> partition t db ~keeper)

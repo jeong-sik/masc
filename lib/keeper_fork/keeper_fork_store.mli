@@ -58,6 +58,13 @@ val pending_for : t -> keeper:string -> (row list, error) result
 
 val pending : t -> (row list, error) result
 (** Unfinished rows and unresolved effects, in ticket order. *)
+val previous_proposal :
+  row -> position:int64 -> same_route:(Yojson.Safe.t option -> (bool, string) result) ->
+  (row option, error) result
+(** Replay at most one candidate, selected by owner, lifetime, parent,
+    original route and earlier settlement. Check the decoded audience,
+    settlement clock and result kind before disclosure. *)
+
 val history : t -> keeper:string -> before:int64 option -> limit:int -> (row list, error) result
 (** Newest tickets first. [before] is an exclusive ticket cursor. *)
 

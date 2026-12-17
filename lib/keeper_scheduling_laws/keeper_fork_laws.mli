@@ -150,3 +150,9 @@ val lost_read : journal_gate -> journal_gate
 val recovery_committed : journal_gate -> ('a1, 'a2, 'a3) phase -> journal_gate
 
 val can_recheck : journal_gate -> bool
+
+val certified : ('a2 -> bool) -> scope -> ('a1, 'a2, 'a3) phase -> bool
+
+val recallable :
+  ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> ('a2 -> bool) -> scope ->
+  'a4 -> 'a4 -> 'a5 -> 'a5 -> ('a1, 'a2, 'a3) phase -> bool

@@ -959,3 +959,63 @@ Proof.
   intros Step Admission; apply recheck_iff in Admission as [-> ->].
   destruct before; simpl in Step; try discriminate; auto.
 Qed.
+
+(** A context edge must point backwards on the appropriate journal clock.
+    Compare settlement sequence for siblings (reverse completion is normal),
+    and admission tickets for sequential turns of a conversation. The
+    adapter supplies a typed audience containing the owner and lifetime.
+    A proposal is only a sibling result. It cannot supply an external reply. *)
+Section Recall.
+Context {D R P audience clock : Type}.
+Variable same : audience -> audience -> bool.
+Variable earlier : clock -> clock -> bool.
+Variable verified : R -> bool.
+Local Notation state := (phase D R P).
+
+Definition certified (mode : scope) (s : state) :=
+  match mode, settled s with
+  | Private, Some (Proposed _) => true
+  | Scoped, Some (Applied _ r) => verified r
+  | _, _ => false
+  end.
+
+Definition recallable (mode : scope) (target origin : audience)
+    (position prior : clock) (s : state) :=
+  same target origin && earlier prior position && certified mode s.
+
+Theorem recall_exact m a b now past s :
+  recallable m a b now past s = true <->
+  same a b = true /\ earlier past now = true /\ certified m s = true.
+Proof. unfold recallable. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem recall_scoped a b now past s :
+  recallable Scoped a b now past s = true ->
+  exists d r, settled s = Some (Applied d r) /\ verified r = true.
+Proof.
+  rewrite recall_exact. intros [_ [_ H]]. unfold certified in H.
+  destruct (settled s) as [[d|d r|p| |d p]|] eqn:E; try discriminate.
+  eauto.
+Qed.
+
+Theorem recall_private a b now past s :
+  recallable Private a b now past s = true ->
+  exists d, settled s = Some (Proposed d).
+Proof.
+  rewrite recall_exact. intros [_ [_ H]]. unfold certified in H.
+  destruct (settled s) as [[d|d r|p| |d p]|] eqn:E; try discriminate.
+  eauto.
+Qed.
+
+Theorem foreign_result_hidden m a b now past s :
+  same a b = false -> recallable m a b now past s = false.
+Proof. unfold recallable. now intros ->. Qed.
+
+Theorem no_future_context m a b now past s :
+  earlier past now = false -> recallable m a b now past s = false.
+Proof. unfold recallable. intros ->. now rewrite Bool.andb_false_r. Qed.
+
+Theorem acknowledgement_preserves_context m a b now past o :
+  recallable m a b now past (Ready o) =
+  recallable m a b now past (Joined o).
+Proof. reflexivity. Qed.
+End Recall.

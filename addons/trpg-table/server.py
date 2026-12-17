@@ -23,7 +23,7 @@ import secrets
 import sys
 import time
 import tomllib
-from typing import Callable, TypeVar, cast
+from typing import Callable, Mapping, TypeVar, assert_never, cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -37,19 +37,18 @@ from narrate import prompt_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
-from strict import ability_of, integer  # noqa: E402
+from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
+                     fields_of)
+from strict import ability_of, integer, named  # noqa: E402
 from table import Log, Table, fold  # noqa: E402
-from schemas import TOOLS  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
 from watch import Watch  # noqa: E402
 
 # The largest JSON-RPC id the host can send, so a measured reply is an upper bound.
 WIDEST_ID = 2 ** 53
-# The fields of the action a cable into `in.act:<action_id>` sends. It names
-# the action by its id and carries pointers, never words.
-CABLED = {"action_id", "refs", "subject_key", "source_event_id", "patch_id", "cable_id"}
-NONE_OR_ROUND = ({"kind"}, {"kind", "round"})
+# What came of an action, as its receipt says it.
+CONFIRMED, FAILED_BEFORE_EFFECT = "confirmed", "failed_before_effect"
 FAILURE = "io.github.jeong-sik/masc.lane.failure"
 SEAT = re.compile(r"[a-z0-9._-]{1,128}")
 _T = TypeVar("_T")
@@ -71,9 +70,11 @@ class Unkept(Exception):
 
 
 def cabled(action: dict[str, object]) -> dict[str, object]:
-    if set(action) != CABLED or action["action_id"] != "resolve":
-        raise InvalidInput("a cable into this table can only close the round: in.act:resolve")
-    return {"kind": "resolve"}
+    """The action a cable into `in.act:<action_id>` names by its id. It carries
+    pointers, never words."""
+    if set(action) != fields_of(CABLED, action) or action["action_id"] != Action.RESOLVE:
+        raise InvalidInput(f"a cable into this table can only close the round: in.act:{Action.RESOLVE}")
+    return {"kind": Action.RESOLVE.value}
 
 
 def said(message: str) -> str:
@@ -109,11 +110,19 @@ def object_arg(value: object, label: str) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
-def exact(value: object, keys: set[str], label: str) -> dict[str, object]:
+def exact(value: object, schema: Mapping[str, object], label: str) -> dict[str, object]:
+    """An object with every field the closed [schema] requires, and none it does
+    not describe."""
     typed = object_arg(value, label)
-    if set(typed) != keys:
-        raise InvalidInput(f"{label} fields must be exactly {sorted(keys)}")
+    fields = fields_of(schema, typed)
+    if set(typed) != fields:
+        raise InvalidInput(f"{label} fields must be exactly {sorted(fields)}")
     return typed
+
+
+def arguments_of(tool: str, value: object) -> dict[str, object]:
+    """The arguments of [tool], by the schema tools/list gives for it."""
+    return exact(value, INPUTS[tool], f"{tool} arguments")
 
 
 def string(value: object, label: str) -> str:
@@ -128,6 +137,12 @@ def text_of(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise InvalidInput(f"{label} must be a non-blank string")
     return value
+
+
+def theme_of(fields: dict[str, object]) -> str:
+    """The theme a campaign is opened under. One that names none is played under
+    the default one."""
+    return string(fields["theme"], "theme") if "theme" in fields else DEFAULT_THEME
 
 
 def tool_result(output: dict[str, object], summary: str) -> dict[str, object]:
@@ -165,7 +180,7 @@ class Worker:
         return len((line + "\n").encode("utf-8"))
 
     def bind(self, raw: object) -> None:
-        context = exact(raw, {"instance_id", "incarnation"}, "context")
+        context = exact(raw, CONTEXT, "context")
         if self.context is not None and self.context != context:
             raise InvalidInput("request targets a different worker incarnation")
         self.context = context
@@ -185,9 +200,9 @@ class Worker:
             raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
     def observe(self, args: object) -> dict[str, object]:
-        typed = exact(args, {"context", "binding", "sources"}, "observe arguments")
+        typed = arguments_of(Tool.OBSERVE, args)
         self.bind(typed["context"])
-        if exact(typed["binding"], {"sources"}, "binding")["sources"] != [] or typed["sources"] != []:
+        if exact(typed["binding"], EMPTY_BINDING, "binding")["sources"] != [] or typed["sources"] != []:
             raise InvalidInput("this table binds no sources")
         return self.observation()
 
@@ -196,13 +211,13 @@ class Worker:
             output: dict[str, object] = self.observation()
         except InvalidInput:
             output = {"rows": [], "coverage": []}
-        return {"status": "failed_before_effect", "result": {"reason": reason, "request_id": request_id},
+        return {"status": FAILED_BEFORE_EFFECT, "result": {"reason": reason, "request_id": request_id},
                 "output": output}
 
     def act(self, args: object) -> dict[str, object]:
         request_id: str | None = None
         try:
-            typed = exact(args, {"context", "request_id", "action"}, "action arguments")
+            typed = arguments_of(Tool.ACT, args)
             self.bind(typed["context"])
             request_id = text_of(typed["request_id"], "request_id")
             action = object_arg(typed["action"], "action")
@@ -210,36 +225,28 @@ class Worker:
                 action = cabled(action)
         except InvalidInput as error:
             return self.refuse(request_id, str(error))
+        kind = named(Action, action.get("kind"))
+        if kind is None:
+            return self.refuse(request_id, f"{action.get('kind')!r} is not an action of this table")
         try:
-            match action.get("kind"):
-                case "open":
-                    if set(action) not in ({"kind", "premise", "language", "party"},
-                                           {"kind", "premise", "language", "party", "theme"}):
-                        return self.refuse(request_id, "open names premise, language and party, and may name a theme")
-                    outcome = self.flow.open(request_id, string(action["premise"], "premise"),
-                                             string(action["language"], "language"),
-                                             party_of_json(action["party"]), time.time(),
-                                             string(action["theme"], "theme") if "theme" in action
-                                             else DEFAULT_THEME)
-                case "declare":
-                    if set(action) != {"kind", "seat", "intent", "ability"}:
-                        return self.refuse(request_id, "declare names exactly seat, intent and ability")
-                    outcome = self.flow.declare(string(action["seat"], "seat"), string(action["intent"], "intent"),
-                                                ability_of(action["ability"]), time.time())
-                case "resolve":
-                    if set(action) not in NONE_OR_ROUND:
-                        return self.refuse(request_id, "resolve names the round it closes, or nothing else")
-                    outcome = self.flow.resolve(time.time(), None if "round" not in action
-                                                else integer(action["round"], "action.round"))
-                case "sit":
-                    if set(action) != {"kind", "seat", "name", "abilities"}:
-                        return self.refuse(request_id, "sit names exactly seat, name and abilities")
-                    outcome = self.flow.sit(*sit_of_json(action), time.time())
-                case "export":
-                    return self.exported(request_id) if set(action) == {"kind"} \
-                        else self.refuse(request_id, "export takes no other field")
-                case other:
-                    return self.refuse(request_id, f"{other!r} is not an action of this table")
+            fields = exact(action, ACTIONS[kind], kind)
+            match kind:
+                case Action.OPEN:
+                    outcome = self.flow.open(request_id, string(fields["premise"], "premise"),
+                                             string(fields["language"], "language"),
+                                             party_of_json(fields["party"]), time.time(), theme_of(fields))
+                case Action.DECLARE:
+                    outcome = self.flow.declare(string(fields["seat"], "seat"), string(fields["intent"], "intent"),
+                                                ability_of(fields["ability"]), time.time())
+                case Action.RESOLVE:
+                    outcome = self.flow.resolve(time.time(), integer(fields["round"], "action.round")
+                                                if "round" in fields else None)
+                case Action.SIT:
+                    outcome = self.flow.sit(*sit_of_json(fields), time.time())
+                case Action.EXPORT:
+                    return self.exported(request_id)
+                case _:
+                    assert_never(kind)
             if isinstance(outcome, Refused):
                 return self.refuse(request_id, outcome.reason)
             return self.written(request_id, outcome)
@@ -258,9 +265,9 @@ class Worker:
         after = fold((*self.flow.read_events(), *lines))
         if after is None:
             raise InvalidResult("the log cannot be read")
-        answer: dict[str, object] = {"status": "confirmed", "result": result_of(lines),
+        answer: dict[str, object] = {"status": CONFIRMED, "result": result_of(lines),
                                      "output": {"rows": self.shown(after), "coverage": []}}
-        if len((reply(WIDEST_ID, tool_result(answer, "confirmed")) + "\n").encode("utf-8")) > self.max_reply_bytes:
+        if len((reply(WIDEST_ID, tool_result(answer, CONFIRMED)) + "\n").encode("utf-8")) > self.max_reply_bytes:
             raise TooLarge()
         return answer, lines
 
@@ -274,10 +281,10 @@ class Worker:
         """One exported tool, as a Keeper called it. The host names the caller,
         and that name is the seat. A write answers with the table as the caller
         then sees it."""
+        typed = arguments_of(Tool.CALL, args)
         # A verified webhook delivery is optional in the envelope. This table binds no source.
-        if isinstance(args, dict) and "webhook_event_id" in args:
+        if "webhook_event_id" in typed:
             raise Refusal("this table binds no sources")
-        typed = exact(args, {"tool", "arguments", "caller"}, "lane_call arguments")
         caller = object_arg(typed["caller"], "caller")
         if caller.get("kind") != "keeper":
             raise Refusal("a Keeper identity is required")
@@ -302,24 +309,20 @@ class Worker:
 
         match typed["tool"]:
             case exports.OPEN:
-                # The theme may be left out: the campaign is then played under the default one.
-                with_theme = "theme" in arguments
-                fields = exact(arguments, {"premise", "language", "theme"} if with_theme else {"premise", "language"},
-                               "trpg_open arguments")
+                fields = arguments_of(exports.OPEN, arguments)
                 premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
-                theme = DEFAULT_THEME if not with_theme else string(fields["theme"], "theme")
                 outcome = self.flow.open("keeper-" + hashlib.sha256(
                     f"{seat}\n{language}\n{premise}".encode("utf-8", "surrogatepass")).hexdigest(),
-                    premise, language, (), now, theme)
+                    premise, language, (), now, theme_of(fields))
             case exports.TABLE:
-                exact(arguments, set(), "trpg_table arguments")
+                arguments_of(exports.TABLE, arguments)
                 return exports.view(self.flow.table(), seat)
             case exports.TURN:
-                fields = exact(arguments, {"round", "intent", "ability"}, "trpg_turn arguments")
+                fields = arguments_of(exports.TURN, arguments)
                 outcome = self.flow.declare(seat, string(fields["intent"], "intent"),
                                             argued(ability_of, fields["ability"]), now, argued(round_of, fields["round"]))
             case exports.RESOLVE:
-                fields = exact(arguments, {"round"}, "trpg_resolve arguments")
+                fields = arguments_of(exports.RESOLVE, arguments)
                 outcome = self.flow.resolve(now, argued(round_of, fields["round"]))
             case other:
                 raise Refusal(f"{other!r} is not a tool of this table")
@@ -347,12 +350,12 @@ class Worker:
         output = self.observation()  # an unreadable log is not exported as if it were the record
         artifact = {"id": "log", "mime_type": "application/x-ndjson",
                     "data_base64": base64.b64encode(data).decode("ascii")}
-        return {"status": "confirmed",
+        return {"status": CONFIRMED,
                 "result": {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "request_id": request_id},
                 "output": {**output, "artifacts": [artifact]}}
 
     def host_requests(self, args: object) -> dict[str, object]:
-        exact(args, set(), "lane_host_requests arguments")
+        arguments_of(Tool.HOST_REQUESTS, args)
         listed: list[dict[str, object]] = []
         for request in self.listing():
             # A request that does not fit with those before it is listed in the
@@ -365,7 +368,7 @@ class Worker:
         return {"requests": listed}
 
     def host_result(self, args: object) -> dict[str, object]:
-        typed = exact(args, {"request_id", "result"}, "lane_host_result arguments")
+        typed = arguments_of(Tool.HOST_RESULT, args)
         if not isinstance(typed["request_id"], str):
             raise InvalidInput("request_id must be a string")
         try:
@@ -455,27 +458,29 @@ def call(worker: Worker, params: dict[str, object]) -> dict[str, object]:
     reply, so the host shows it, keeps its result, and the worker lives on.
     The worker never ends on one request: the host would start it again with
     the same request and nothing to show why."""
-    name, arguments = params.get("name"), params.get("arguments")
+    tool, arguments = named(Tool, params.get("name")), params.get("arguments")
     try:
-        match name:
-            case "lane_observe":
+        match tool:
+            case Tool.OBSERVE:
                 output = worker.observe(arguments)
                 return tool_result(output, f"{len(cast(list[object], output['rows']))} rows")
-            case "lane_act":
+            case Tool.ACT:
                 output = worker.act(arguments)
                 return tool_result(output, cast(str, output["status"]))
-            case "lane_host_requests":
+            case Tool.HOST_REQUESTS:
                 output = worker.host_requests(arguments)
                 return tool_result(output, f"{len(cast(list[object], output['requests']))} host requests")
-            case "lane_host_result":
+            case Tool.HOST_RESULT:
                 return tool_result(worker.host_result(arguments), "consumed")
-            case "lane_call":
+            case Tool.CALL:
                 return keeper_tool(worker, arguments)
-            case "lane_tool_effects":
-                exact(arguments, set(), "lane_tool_effects arguments")
+            case Tool.TOOL_EFFECTS:
+                arguments_of(Tool.TOOL_EFFECTS, arguments)
                 return tool_result({"tools": exports.EFFECTS}, "declared")
-            case _:
+            case None:
                 raise InvalidInput("unknown tool")
+            case _:
+                assert_never(tool)
     except (InvalidInput, LogError, OSError, InvalidResult) as error:
         return {"content": [{"type": "text", "text": str(error)}], "isError": True}
 

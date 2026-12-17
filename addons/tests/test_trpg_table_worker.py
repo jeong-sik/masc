@@ -269,6 +269,14 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "open-1",
                                                           "action": {"kind": "retire"}}),
                          "'retire' is not an action of this table")
+        # The fields of an action are the ones its schema names for its kind.
+        for action, fields in (({"kind": "resolve", "seat": "brin"}, "['kind']"),
+                               ({"kind": "resolve", "round": 1, "seat": "brin"}, "['kind', 'round']"),
+                               ({"kind": "declare", "seat": "brin"}, "['ability', 'intent', 'kind', 'seat']")):
+            with self.subTest(action=action):
+                self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "a-1",
+                                                                  "action": action}),
+                                 f"{action['kind']} fields must be exactly {fields}")
         bound = self.worker.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []},
                                                   "sources": [{"source_id": "x"}]})
         self.assertEqual((bound["isError"], bound["content"][0]["text"]), (True, "this table binds no sources"))

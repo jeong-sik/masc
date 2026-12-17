@@ -164,6 +164,15 @@ const TABLE_TOP_GAME_PRESET: PatchbayPresetMetadata = {
   summary: '장면이 나오면 파티 그룹 전원이 깨어 각자 행동을 선언합니다. 파티가 모두 놀면 겜마 그룹이 깨어 라운드를 닫고 다음 장면을 부릅니다. 주사위는 탁자 Add-on이 굴립니다.',
 }
 
+const CONCEPT_PAGE_WORKSHOP_PRESET: PatchbayPresetMetadata = {
+  id: 'concept-page-workshop',
+  code: '14',
+  category: 'pipeline',
+  shortLabel: '개념 페이지 제작소',
+  name: '개념 설명 페이지 · 접수·설계·그림·확인·게시',
+  summary: '게시판 요청을 접수 책상이 받아 페이지의 Goal과 설계 Task를 만듭니다. 설계와 그림 책상은 그룹이 정한 검사를 통과한 뒤 제출하고, 승인되면 다음 책상이 깨어납니다. 멈춘 검사와 줄지 않는 반려는 책임 책상이 사람에게 묻습니다. 사람이 Goal을 확인하면 게시 책상이 Cloudflare에 내보냅니다.',
+}
+
 export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   STARTER_HANDOFF_PRESET,
   SOLO_WORKBENCH_PRESET,
@@ -178,6 +187,7 @@ export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   BROADCAST_STATION_PRESET,
   RADIO_STUDIO_PRESET,
   TABLE_TOP_GAME_PRESET,
+  CONCEPT_PAGE_WORKSHOP_PRESET,
 ]
 
 /** Resolve display metadata against the server's authoritative patch document. */

@@ -9,6 +9,18 @@
 (** [rows] and, after them, the rejection of [verification_id] with its
     progress against [rows]. Refuses a verification id [rows] already
     hold. *)
+(** What the Task's next review confirms: the flaws of the baseline, the
+    newest rejection that counted, and the flaws that the rejections after it
+    named and the baseline does not. A flaw named again keeps its first place
+    and its newest description. *)
+type confirmation =
+  { baseline : Rejection_flaws.t
+  ; new_flaws : Rejection_flaws.flaw list
+  }
+
+(** [None] while no row counts. *)
+val confirmation : Types_core.Flaw_rejection.t list -> confirmation option
+
 val append
   :  Types_core.Flaw_rejection.t list
   -> verification_id:string

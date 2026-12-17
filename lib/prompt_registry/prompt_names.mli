@@ -42,6 +42,14 @@ val verification_lookup_producer_root_absent : string
     under them. *)
 
 val verification_contract : string
+
+val verification_confirmation : string
+(** Rendered into a completion question for a Task whose earlier rejection
+    named flaws. Variables: [baseline_flaws], [new_flaws_section]. *)
+
+val verification_confirmation_new_flaws : string
+(** The flaws that rejections after the baseline named first. Variable:
+    [new_flaws]. *)
 val verification_required_evidence : string
 val verification_evidence_posture_note_only : string
 (** Rendered into a completion question whose fixed snapshot holds zero

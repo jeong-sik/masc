@@ -296,11 +296,12 @@ let verdict_question_of_request (request : Verification.verification_request) =
            | [] -> None
            | descriptions -> Some descriptions)
       ; required_evidence
-        (* Both filled at the review site, where the snapshot and the
-           calibration ledger are read. This function maps a request to a
-           question and reads no store. *)
+        (* The rest is filled at the review site, where the snapshot, the
+           calibration ledger and the Task are read. This function maps a
+           request to a question and reads no store. *)
       ; evidence_posture = Task.Anti_rationalization.Note_only
       ; few_shot_block = ""
+      ; confirmation = None
       }
   | other ->
     Error
@@ -1175,6 +1176,11 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                        ~max_examples:judge_few_shot_examples)
               ; evidence_posture =
                   evidence_posture_of_snapshot prepared.evidence_access
+                (* The Task is the one awaiting this verification. Only a
+                   committed verdict adds a row, and a verdict for another
+                   verification of this Task is refused, so the chain read
+                   here is the one this review's verdict is compared with. *)
+              ; confirmation = Flaw_rejection_chain.confirmation task.flaw_rejections
               }
             in
             (* E06: retain the immutable original of this review attempt, then

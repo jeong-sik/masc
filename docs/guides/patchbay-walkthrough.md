@@ -441,6 +441,7 @@ mutation RepairPatch($id: String!, $toml: String!) {
     __typename
     ... on SavePatchSuccess { patch { id enabled } }
     ... on PatchValidationFailure { reason }
+    ... on PatchWalkLawFailure { refusals { law walk keeper } }
     ... on PatchAuthorityDenied { reason }
     ... on PatchStorageFailure { reason }
   }

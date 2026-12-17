@@ -6974,6 +6974,52 @@ system_prompt = "Right lens."
   Alcotest.(check string) "a Keeper cannot edit the protected graph" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" (save worker)))
 
+(* An enabled patch that breaks a walk law is refused with the law's name and
+   the walk it is about, so a client shows the law in its own words. The same
+   patch switched off is saved: the laws are checked for a patch that runs. *)
+let test_patchbay_save_names_the_walk_laws_it_refuses () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_mut =
+    {|mutation SavePatch($id: String!, $toml: String!) {
+        savePatch(id: $id, toml: $toml) {
+          __typename
+          ... on PatchWalkLawFailure { refusals { law walk keeper } }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+        }
+      }|}
+  in
+  let save ~enabled =
+    let toml =
+      Printf.sprintf
+        "[patch]\nname = \"Walk Law\"\ndescription = \"\"\nenabled = %b\n\
+         operator_authority = true\n\n\
+         [[walks]]\nid = \"solo\"\nkeeper = \"alpha\"\nreview = \"ghost\"\n"
+        enabled
+    in
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String "walk-law"); ("toml", `String toml) ])
+      save_mut
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let refused = save ~enabled:true in
+  Alcotest.(check string)
+    "an enabled patch whose walk names a reviewer it does not declare"
+    "PatchWalkLawFailure"
+    (gql_string (gql_member "__typename" refused));
+  Alcotest.(check bool)
+    "REVIEW_MISSING names the walk and no Keeper" true
+    (gql_member "refusals" refused |> gql_list
+    |> List.exists (fun refusal ->
+           gql_member "law" refusal = `String "REVIEW_MISSING"
+           && gql_member "walk" refusal = `String "solo"
+           && gql_member "keeper" refusal = `Null));
+  Alcotest.(check string)
+    "the same patch switched off is saved" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" (save ~enabled:false)))
+
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -12560,6 +12606,8 @@ let () =
             `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
+        ; test_case "savePatch names the walk laws an enabled patch breaks"
+            `Quick test_patchbay_save_names_the_walk_laws_it_refuses
       ; Alcotest.test_case "Fusion preset template survives a directed edit and GraphQL save"
             `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"

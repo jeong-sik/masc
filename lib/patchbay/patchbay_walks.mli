@@ -158,6 +158,12 @@ val check_written :
     while the file stays as it is. A save decides it for the patch it writes
     ({!check}), and each run of the walk decides it again. *)
 
+(** What a refusal is about: a walk of a patch, or the cables a patch plugs
+    into the guest jacks of a Keeper. *)
+type refused = Refused_walk of law_walk | Refused_guest_cable of guest_keeper
+
+val refused : refusal -> refused
+
 val refused_patch : refusal -> string
 (** The id of the patch the refusal is about: the one whose walk it names, or
     whose cable names the Keeper. For [Guest_message_twice] that is the later

@@ -3,7 +3,7 @@ rfc: "a-notice-names-the-read-that-changed"
 title: "알림은 바뀐 읽기를 이름으로 말하고, 대시보드는 그 읽기만 다시 한다"
 status: Draft
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
@@ -543,13 +543,19 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 - GraphQL 루트 필드 `hostDisk: DashboardShellDiskObservation` 을 더한다. 권한은 `dashboardShell` 과 같은 `CanReadState` 다(`lib/graphql_api.ml:157`).
 - 값은 `Keeper_disk_pressure.snapshot_json`(`keeper_disk_pressure.ml:302-304`)에서 읽고 `decode_disk_observation`(`graphql_dashboard_shell.ml:329`)으로 푼다.
   - 디스크 관찰자와 같은 probe 캐시를 쓴다. 캐시가 TTL 안이면 새 probe 를 부르지 않는다(`keeper_disk_pressure.ml:224-236`).
+  - 경로는 관찰자와 같은 `Workspace.masc_dir` 다(`host_disk_observer.ml:15`).
+  - 캐시는 경로 하나만 담는다(`keeper_disk_pressure.ml:112-118`). 그사이 다른 경로의 probe 가 칸을 차지하면 `hostDisk` 는 새로 probe 한다. 어느 쪽이든 알린 값보다 낡은 값은 읽지 않는다.
   - 같은 코드가 이미 Shell 이 없을 때의 대체 경로로 있다(`graphql_dashboard_shell.ml:935-938`). `hostDisk` 가 이 코드를 가져간다.
 - Shell 의 `disk_observation` 칸을 지운다.
   - 이 칸은 Shell·light·Tools 가 함께 쓰는 fleet 필드에서 나온다(`lib/server/server_routes_http_runtime_health_fleet.ml:615-630`, 묶는 곳 `:747-788`).
   - 읽는 곳은 GraphQL `dashboardShell.diskObservation` 하나다(`graphql_dashboard_shell.ml:594-605`, 필드 `:1439-1442`). 그것을 고르는 질의는 ② 하나다(`shell-state.ts:599`). TUI 는 고르지 않는다(`lib/masc_tui` 0건).
+  - 저장 공간 정리 RFC(`RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result.md` §2.5)는 TUI 가 이 칸을 읽는다고 적었다. 그 읽기(`ts_storage`)는 지금 코드에 없다(`rg` 0건). 그 RFC 를 이어 가면 `hostDisk` 를 읽는다.
   - 그래서 `dashboardShell.diskObservation` 필드와, 읽는 곳 없는 대시보드 타입 칸(`dashboard/src/types/dashboard-execution.ts:98`)도 함께 지운다(`docs/constitution.xml:422-429`).
   - 남겨 두면 바이트 값이 probe TTL 마다 바뀌어(`keeper_disk_pressure.ml:240-251`) L5 의 비교가 「다르다」고 답한다.
   - REST 런타임 경로의 `disk_observation`(`lib/server/server_routes_http_runtime.ml:594-598`, `:689`)은 따로 된 생산자다. Shell 을 거치지 않는다. 그대로 둔다.
+- `host_disk` 입력은 Shell 을 다시 만들지 않는다. `components_of_topic` 에서 `Host_disk` 를 `[Shell]` 에서 뺀다(`lib/server/server_dashboard_snapshot_sources.ml:8`).
+  - Shell 에 디스크가 없으니 다시 만들 까닭이 없다.
+  - 다시 만들면 `runtime_resolved` 만 한 번 더 나간다. TUI 는 그 이름에 런타임 문서를 다시 읽는다(`update_sse.ml:810`).
 - `schema.graphql` 을 고친다. 바이트 일치 시험이 있다(`test/test_graphql_api.ml:108-112`).
 - 인터페이스 주석을 고친다. `host_disk_observer.mli:9-12` 는 「Shell 이 다시 만들어져 `runtime_resolved` 로 알리고, 읽는 쪽은 그것을 따른다」고 적는다. L4 뒤에는 읽는 쪽이 `host_disk` 를 바로 따른다. TUI 는 이미 `host_disk` 로 샌드박스 목록을 다시 읽는다(`update_sse.ml:161-168`).
 
@@ -563,7 +569,11 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 확인:
 
 - 먼저 실패하는 시험: Shell 을 띄우고 알림 `runtime_resolved` 를 넣으면 디스크 요청이 0번, `host_disk` 를 넣으면 1번이다. 지금은 반대라 실패한다(`shell-state.ts:866-868`).
-- OCaml 시험: 게시된 Shell 본문에 `disk_observation` 이 없다.
+- OCaml 시험: Shell·light·Tools 투영에 `disk_observation` 이 없다(`test/test_server_runtime_bootstrap.ml`).
+- OCaml 시험: `hostDisk` 는 관찰자가 재는 디렉터리를 읽고, `CanReadState` 가 없는 호출을 거절한다(`test/test_graphql_dashboard_shell.ml`).
+- 대시보드 하네스: 디스크 요청은 화면마다 S0 1 → 0, S1 8 → 1, S2 10 → 3 이다. Lanes 와 Pulse 가 같다.
+  - 빠진 요청은 모두 Shell 을 다시 만들 때마다 나가 304 로 끝나던 읽기다.
+  - 남은 요청은 디스크가 바뀐 단계 하나와 끊김마다 한 번이다. 놓친 갱신은 0 이다.
 
 ### 3.7 L5 — Shell 은 바뀐 때만 `shell` 로 알린다
 

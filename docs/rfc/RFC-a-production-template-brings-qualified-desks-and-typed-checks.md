@@ -3,7 +3,7 @@ rfc: "a-production-template-brings-qualified-desks-and-typed-checks"
 title: "제작 템플릿이 책상을 싣고, 책상은 앉을 자격을 묻고, 검사는 타입 있는 판정을 낸다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-16
+updated: 2026-12-17
 author: claude
 related: ["patchbay-stages-first-class-modules-across-bays", "keeper-group-is-a-config-file-that-names-its-goals", "a-patch-cable-connects-named-jacks-across-modules", "a-goal-states-its-measure-as-a-typed-value"]
 ---
@@ -436,7 +436,64 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - **검사 상자의 도구가 바뀌는 일**: masc 는 상자의 도구 버전을 고정하지 않는다. 사슬 중간에 상자 도구가 바뀌면 줄지 않는 실패로 보여 `check_stopped` 가 울릴 수 있다. 그때는 사람이 본다.
 - **모델 하한을 자격으로 둘지**: 단계마다 모델 등급 하한을 두는 흐름이 있다. masc 는 Provider·Model Free 가 원칙이다. 자리가 모델을 고르는 것이 그 원칙과 맞는지 따로 정한다. 원본에서는 이 하한이 설계가 고른 템플릿에 따라 바뀐다. 그룹 하나에 고정된 자격으로는 담기지 않으니, 정할 때 이 점을 같이 본다.
 - **책상 겸직**: §1.2 대로 Keeper 는 그룹 하나에 속하니, 한 Keeper 가 책상 둘을 맡을 수 없다. 작은 워크스페이스에서 불편하면 따로 다룬다.
-- **`domain:goals` 는 모든 Goal 에 울린다**: 내보내는 책상이 다른 흐름의 Goal 완료에도 깨어난다. 제작소 템플릿은 접수 책상이 Goal id 를 `concept-page-<요청 글 id>` 로, 기고문 편집국은 편집 책상이 `op-ed-<제안 글 id>` 로 짓게 하고, 내보내는 책상의 지시문이 그 접두어로 제 Goal 을 가린다. 가리는 것은 Keeper 이고, 깨어나는 턴은 그대로 든다. 케이블 필터가 필요하면 따로 다룬다.
+- **`domain:goals` 는 모든 Goal 에 울린다**: 내보내는 책상이 다른 흐름의 Goal 완료에도 깨어난다. 내보내는 책상은 사람이 확인한 증거 가운데 제 요청 게시판의 글로 제 Goal 을 알아본다(§9). 깨어나는 턴은 그대로 든다. Goal 완료는 사람이 확인할 때마다 한 번이라, 헛걸음은 확인 횟수를 넘지 않는다.
 - **Task 는 어느 Keeper 나 맡을 수 있다**: 접수 책상이 만든 설계 Task 를 설계 책상이 아닌 Keeper 가 맡으면, 그 판정은 맡은 Keeper 의 그룹에서 울리고 그림 책상은 깨지 않는다. 기고문 편집국의 초고 Task 도 같다. 케이블은 맡을 책상만 깨우고, Task 제목은 맡을 책상이 알아볼 머리말(「설계:」, 「초고:」)로 시작한다. Task 를 맡을 그룹에 묶는 일은 따로 다룬다.
 - **책상 사이 파일은 sha256 으로 넘긴다**: Keeper 의 작업 폴더는 서로 보이지 않는다. 앞 책상은 통과한 결과물을 `keeper_artifact_transfer` 의 export 로 작업공간 blob 저장소에 두고, 그 sha256 을 완료 메모에 적는다. 다음 책상은 materialize 로 그 sha256 의 바이트를 그대로 받는다. 파일이 모델을 거치지 않는다. 내보내는 책상은 사람이 확인한 Goal 증거의 `task:` 가 가리키는 Task 의 완료 메모에서 sha256 을 읽는다. 게시판 댓글은 누구나 덧붙일 수 있어서, 다시 승인된 결과물의 sha256 이 둘 적혀도 어느 것인지 가릴 수 없다.
 - **넘길 때 드는 시간**: 책상을 넘길 때마다 깨우는 시간과 판정 시간이 더 든다.
+
+## 9. 내보내는 책상은 확인된 증거로 제 요청을 알아본다 (2026-12-17 개정)
+
+기준 코드 좌표: `origin/main` `6446f5a333b`.
+
+### 9.1 계기
+
+- 접수 책상은 Goal id 를 `concept-page-<요청 글 id>` 로 짓는다. 기고문 편집국은 `op-ed-<제안 글 id>` 로 짓는다.
+- 처음 판의 내보내는 책상은 그 접두어로 제 Goal 을 가렸다. 요청 글 id 도 Goal id 에서 접두어를 떼어 얻었다.
+- 그래서 Goal id 가 두 지시문 사이의 문자열 약속이 됐다. 접수 책상의 모델이 id 를 조금만 다르게 지으면, 사람이 확인한 결과물이 내보내지지 않는다. 어디에도 실패가 남지 않는다.
+- 같은 접두어로 다른 Goal 을 만들면 내보내는 책상은 그 Goal 을 제 것으로 본다.
+- 요청 글 id 는 이미 타입 있는 사실로 있다. 책임 책상이 완료 검증을 요청하며 `board:<요청 글 id>` 와 `task:<결과 Task id>` 를 증거로 낸다. 사람은 그 증거를 보고 확인한다.
+
+### 9.2 정한 것
+
+- Goal id 는 같은 글을 두 번 접수하지 않게 하는 열쇠다(`if_absent`). 어느 책상도 Goal id 에서 뜻을 읽지 않는다.
+- 내보내는 책상은 깨어나면 `masc_goal_list` 에 goal_id 를 주어 그 Goal 을 지금 읽는다.
+  - 읽을 수 없으면 사람에게 묻는다.
+  - 지금 완료 상태가 아니면 확인 뒤 다시 열린 것이니 그만둔다.
+  - 검증 기록에 증거 칸이 아예 없으면 기록을 읽지 못한 것이니(`ledger_error`) 사람에게 묻는다.
+  - 증거 목록이 비었으면 증거 없이 확인된 Goal 이다. 완료 요청의 `evidence_refs` 는 안 내도 된다(`config/tools/masc_goal_transition.toml`). 요청 글이 없는 것으로 본다.
+- 확인된 증거(`verification.submitted_evidence`)의 `board:<id>` 마다 글을 읽는다. 제 요청 게시판(`board:concept-requests`, `board:op-ed-pitches`)의 글이 요청 글이다.
+  - 하나면 그 글이 요청이다.
+  - 없으면 제 Goal 이 아니니 아무것도 하지 않는다.
+  - 둘 이상이거나 읽을 수 없는 글이 있으면 사람에게 묻는다.
+- 결과물은 같은 증거의 `task:<id>` 가 가리키는 Task 의 완료 메모에서 sha256 으로 받는다. `task:` 가 하나가 아니면 사람에게 묻는다.
+- Keeper 는 이것들을 도구로 본다. `masc_goal_list` 는 goal_id 를 받으면 그 Goal 의 행을 통째로 싣는다(`lib/workspace_goals.ml:368-369`). 행에는 `verification.submitted_evidence` 가 있다(`lib/goal/goal_verification.ml` `record_to_yojson_for_goal`). `masc_board_post_get` 은 글의 hearth 를 `[🔥<hearth>]` 로 보인다(`lib/board_tool_adapter/board_tool_format.ml:245`).
+
+### 9.3 책상의 멈춤은 신호 하나에 건다
+
+- 한 턴은 큐에 든 신호를 여럿 싣는다. Patchbay 사건도 같이 실린다(`lib/keeper/keeper_heartbeat_stimulus_intake.ml` `ready_batch`).
+- 턴이 정상으로 끝나면 실린 신호는 모두 받은 것으로 처리된다(`lib/keeper/keeper_heartbeat_loop.ml:1746-1749`).
+- 그래서 지시문이 신호 하나 때문에 「턴을 끝낸다」고 하면, 같은 턴에 온 다른 신호가 소리 없이 버려진다. 다른 흐름의 Goal 완료와 제작소의 Goal 완료가 같은 턴에 오면, 제작소의 결과물이 내보내지지 않는다.
+- 책상의 멈춤은 「그 Goal(글, Task)은 그만둔다」로 쓴다. 턴을 언제 끝낼지는 책상 지시문이 정하지 않는다. 공용 Keeper 프롬프트가 이미 턴이 오면 미완료 요청과 진행 중인 일을 이어 가라고 한다(`config/prompts/keeper.md:19`).
+
+### 9.4 엔진은 바꾸지 않는다
+
+완료 사건이 확인된 증거를 싣고, 게시 케이블이 `has_ref:board_post` 로 거르는 길을 검토했다. 독립 리뷰가 아래를 찾아 고르지 않았다.
+
+- 사건은 행을 보낼 때의 검증 기록을 읽게 된다. 행은 실패나 재시작 뒤 다시 보내진다(`lib/patchbay_goal_producer.mli:67-81`). 그 사이 Goal 이 다시 열리면 확인이 `Completion_idle` 로 돌아가, 사건은 확인된 증거를 싣지 못한다(`lib/goal/goal_verification.ml:725-735`). 다시 확인되면 두 번째 증거가 첫 사건에 붙는다. 막으려면 Goal 사건 행이 확인 id 를 다시 읽어야 한다. 지금은 읽을 때 버린다(`lib/goal/goal_event_row.ml:455-457`).
+- 사건의 포인터가 늘면 walk 와 합의가 읽는 것도 는다. 둘은 포인터 하나라도 못 읽으면 멈춘다(`lib/patchbay_fusion_brief.ml:199-210`, `lib/patchbay_walk_host.ml:382-389`). Goal 완료에 이어 둔 walk 가 지워진 글 하나로 거절된다.
+- Goal 증거의 `fusion:<run>` 은 Keeper Fusion 의 게시글을 가리킨다. Patchbay 의 `Fusion_run_ref` 는 합의 요청 id 다(`lib/patchbay_fusion_host.ml:164`). 이름만 같은 다른 것이다.
+- Goal 증거는 `board:`·`fusion:`·`task:` 만 받는다(`lib/workspace_goals.ml:863-875`). `Task_ref` 를 실으면 `route_owner` 케이블이 저장 검사를 지난다. 하지만 엔진은 사건의 subject 인 Goal id 로 주인을 찾으니, 케이블은 `dispatch_one` 처럼 돈다(`lib/patchbay/patchbay_engine.ml:639-640`).
+- 이를 다 막아도 얻는 것은 헛걸음을 줄이는 것뿐이다. Goal 완료는 사람의 최종 확인으로만 일어난다(`docs/constitution.xml:46-48`). 헛걸음 하나는 내보내는 책상의 턴 하나와, Goal 읽기 한 번, 그 Goal 의 `board:` 증거 글 수만큼의 글 읽기다.
+
+지금의 기록을 읽는 Keeper 는 이것들을 겪지 않는다. 다시 열린 Goal 은 완료 상태가 아니니 넘어간다. 읽을 수 없는 글은 사람에게 묻는다.
+
+### 9.5 받아들인 한계
+
+- 다른 흐름의 Goal 에 읽을 수 없는 `board:` 증거가 있으면, 설치된 내보내는 책상마다 사람에게 한 번씩 묻는다. 제 것인지 모르는 채 넘어가면 확인된 결과물이 소리 없이 빠질 수 있어서, 묻는 쪽을 골랐다.
+- 게시판 주인이 요청 게시판을 지우면 그 게시판 글의 hearth 가 비워진다(`lib/board/board_deletion.ml:333`). 그 뒤 확인된 Goal 은 이 제작소의 것으로 보이지 않아 내보내지지 않는다. 게시판을 지우는 것은 제작소의 입구를 닫는 일로 본다.
+
+### 9.6 확인 방법
+
+- 템플릿 지시문 어디에도 Goal id 의 모양에서 뜻을 읽는 문장이 없다. `rg "접두어|를 뺀 나머지|로 시작하지 않으면" config/patch-templates` 가 0건이다.
+- 내보내는 책상의 지시문에 「턴을 끝낸다」가 없다.
+- 케이블은 바뀌지 않는다. `test/test_patchbay_workshop_templates.ml` 이 그대로 지난다.

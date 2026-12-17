@@ -9,7 +9,7 @@
 # 개념 설명 페이지 제작소와 같은 낱말(게시판 입구, 책상, 검사, 판정, Goal, 자격)만 씁니다.
 # 반려는 케이블 없이 masc 가 제출한 Keeper 에게 돌려보냅니다.
 # 검사 정의는 상자(runner)와 하네스(harness_sha256) 없이 실립니다. 운영자가 그룹 파일이나 saveKeeperGroup 으로 채웁니다.
-# domain:goals 는 워크스페이스의 모든 Goal 완료에 울립니다. 게재 책상의 지시문이 이 편집국의 Goal 인지 가립니다.
+# domain:goals 는 워크스페이스의 모든 Goal 완료에 울립니다. 게재 책상은 사람이 확인한 증거 가운데 board:op-ed-pitches 의 글로 이 편집국의 Goal 을 알아봅니다.
 # 책상 사이 파일은 keeper_artifact_transfer 의 export 가 준 sha256 으로 넘깁니다. Keeper 의 작업 폴더는 서로 보이지 않습니다.
 # 게재 책상은 사람이 확인한 Goal 증거의 초고 Task 완료 메모에서 sha256 을 읽습니다. 제안 글 댓글은 누구나 덧붙일 수 있습니다.
 

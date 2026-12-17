@@ -2097,9 +2097,12 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id
         | Gw.App_home_opened _ | Gw.App_context_changed _
         | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [], None)
       in
+      (* The record holds the text as already rendered for the Keeper, and
+         [submit_event] renders an event's wire text again: written back as
+         wire text, it renders to itself instead of decoding twice. *)
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
-        text=original.content_preview; ts=message.message_id; parent_user_id;
+        text=Slack_wire_text.escape original.content_preview; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
         team_id=event_team_id; sender_team_id=recovered_sender_team_id;
         context_entities=recovered_context_entities} in

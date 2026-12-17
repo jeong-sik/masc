@@ -43,6 +43,11 @@ type piece =
       (** A [<!…>] escape this module does not name, or a date without its
           fallback, exactly as written. *)
 
+val escape : string -> string
+(** Plain text as Slack writes it: [&], [<] and [>] as entities, nothing else
+    changed, so it holds no escape. [render ~user (escape s) = s] for every
+    [s]. *)
+
 val pieces : string -> piece list
 (** The text cut into pieces, in order. A [<] that does not open a
     well-formed escape is plain text: a user mention needs an id of at least

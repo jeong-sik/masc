@@ -58,6 +58,12 @@ let test_user_mentions () =
   check string "blank label is not a mention" "<@U1ALICE|> hi" (render "<@U1ALICE|> hi");
   check string "short id is not a mention" "<@U> hi" (render "<@U> hi")
 
+let test_escape_round_trips () =
+  List.iter
+    (fun s -> check string ("render (escape " ^ s ^ ")") s (render (W.escape s)))
+    [ ""; "a <@U1ALICE> &lt; b"; "<!channel> & <https://x|y>"; "#general @here" ];
+  check (list string) "escaped text mentions nobody" [] (W.user_ids (W.escape "<@U1ALICE>"))
+
 let test_malformed_brackets_are_text () =
   check string "unterminated escape" "tail <@U123" (render "tail <@U123");
   check string "spaced brackets" "plain @text < unrelated >" (render "plain @text < unrelated >");
@@ -75,6 +81,7 @@ let () =
         ; test_case "channels, groups, broadcasts" `Quick test_channels_groups_and_broadcasts
         ; test_case "dates and unknown specials" `Quick test_dates_and_unknown_specials
         ; test_case "user mentions" `Quick test_user_mentions
+        ; test_case "escape round trips" `Quick test_escape_round_trips
         ; test_case "malformed brackets" `Quick test_malformed_brackets_are_text
         ] )
     ]

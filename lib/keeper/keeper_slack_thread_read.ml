@@ -37,9 +37,9 @@ let message_json (message : Rest.history_message) : Yojson.Safe.t =
      @ optional "bot_id" message.Rest.bot_id
      @ optional "subtype" message.Rest.subtype
      @ optional "thread_ts" message.Rest.thread_ts
-     (* As a person reads it in Slack, entities decoded and links as Markdown;
-        a user mention keeps its wire form, which names the same id as
-        [user_id] does. *)
+     (* As a person reads it in Slack, entities decoded and links as Markdown.
+        A mention Slack labelled reads as [@label]; one without a label keeps
+        its wire form, so the mentioned user's id stays readable. *)
      @ [ ( "text"
          , `String
              (Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label)

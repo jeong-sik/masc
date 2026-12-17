@@ -66,6 +66,17 @@ let decode_entities s =
     Buffer.contents b
   end
 
+let escape s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | '&' -> Buffer.add_string b "&amp;"
+      | '<' -> Buffer.add_string b "&lt;"
+      | '>' -> Buffer.add_string b "&gt;"
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.contents b
+
 let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 let is_id s = (not (String.equal s "")) && String.for_all is_id_char s
 let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false

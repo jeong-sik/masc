@@ -1959,8 +1959,9 @@ let exact_addon_setup_cmd =
          [ `S Manpage.s_description
          ; `P
              "For candle-appraiser and hitl-auto-judge, it writes the package this masc carries to \
-              .masc/packages/<name>-<revision> when that folder does not exist, and \
-              builds the Docker image the package names. An existing folder is never \
+              .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
+              where <digest> names its contents, and builds the Docker image the package \
+              names. An existing folder is never \
               rewritten; one that holds other files is reported. An image that already \
               has the label of these files is not built again."
          ; `P

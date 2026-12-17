@@ -344,12 +344,17 @@ val handle_masc_workspace_with_outcome
     missing original execution remains unobserved rather than using [meta].
     [continuation_channel] is the channel of the running turn; a question
     asked with [masc_ask] in a Slack conversation records it as the place its
-    answer returns to. *)
+    answer returns to, and is shown there as a post of this Keeper, through the
+    Gate [gate_context] and [gate_grant] belong to. *)
 val handle_masc_misc_with_outcome
   : config:Workspace.config -> meta:keeper_meta
   -> source_context:Keeper_tool_call_log_context.turn_context option
   -> continuation_channel:Keeper_continuation_channel.t option
+  -> ?turn_ref:Ids.Turn_ref.t
+  -> ?gate_context:(unit -> Keeper_gate.causal_context)
+  -> ?gate_grant:Keeper_gate.cycle_grant
   -> name:string -> args:Yojson.Safe.t
+  -> unit
   -> Keeper_tool_execution.t
 
 (** [handle_masc_agent_timeline_with_outcome] is the

@@ -124,6 +124,7 @@ let call config name tool args =
     ~meta:(meta name)
     ~name:tool
     ~args
+    ()
 ;;
 
 let succeeded (result : Keeper_tool_execution.t) =

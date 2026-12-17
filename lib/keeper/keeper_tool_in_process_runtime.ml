@@ -3430,9 +3430,27 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
    extraction (2026-05-27) broke the Tool_agent_timeline → Keeper_*
    back edge that previously cycled Config → ... →
    Keeper_tool_in_process_runtime. *)
+(* The question goes out as any post of this Keeper does: the same binding
+   check, the same Gate and the same chat row. *)
+let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : Keeper_ask.ask) =
+  Keeper_ask_slack_message.post_args ask
+  |> Option.map (fun args ->
+    handle_surface_post_with_outcome
+      ~config
+      ~meta
+      ?turn_ref
+      ~continuation_channel:ask.continuation
+      ?gate_context
+      ?gate_grant
+      ~args
+      ()
+    |> Keeper_ask_slack_message.outcome_json)
+;;
+
 let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta)
     ~(source_context : Keeper_tool_call_log_context.turn_context option)
-    ~(continuation_channel : Keeper_continuation_channel.t option) ~name ~args =
+    ~(continuation_channel : Keeper_continuation_channel.t option)
+    ?turn_ref ?gate_context ?gate_grant ~name ~args () =
   let start_time = Tool_timing.start () in
   let turn_caller = Keeper_access.caller_of_keeper_turn meta.name in
   match
@@ -3508,6 +3526,7 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_dos_restore), None)
    | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
      Tool_misc.dispatch ?ask_source_turn_ref ?ask_continuation_channel:continuation_channel
+       ~post_ask_to_slack:(post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant)
        ~lane_access:(Lane_addon_sources.Keeper meta.name)
        ~browser_principal:(Lane_addon_call_context.Keeper meta.name)
        ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args)

@@ -1,0 +1,18 @@
+(** A recorded question as the Slack message that shows it, and what became of
+    that message (RFC a-keeper-asks-in-slack-and-a-button-answers D2).
+
+    The message is made from the record, so Slack shows what the dashboard
+    shows. It carries no button: an answer is given on the dashboard. *)
+
+val text : Keeper_ask.ask -> string
+(** Markdown. Where to answer comes first, so a question too long for one
+    Slack message loses its end and not that line. *)
+
+val post_args : Keeper_ask.ask -> Yojson.Safe.t option
+(** The [keeper_surface_post] arguments that put {!text} in the conversation
+    the question returns to. [None] when that is not a Slack conversation. *)
+
+val outcome_json : Keeper_tool_execution.t -> Yojson.Safe.t
+(** What the asking Keeper is told about the post: [posted],
+    [waiting_for_approval], [not_posted], or [unconfirmed] when the send may or
+    may not have reached Slack. The question is on record in every case. *)

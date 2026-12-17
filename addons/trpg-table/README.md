@@ -87,13 +87,17 @@ before and of the round being played, and what the table waits for. The
 package lays out every line (`screen.py`). The page puts each letter on the
 column the package counted for it, by the runs of wide letters the worker
 serves, so a line keeps its shape whatever the font. It draws nothing until
-it has read them, and a read that fails is made again when the page next
-shows a frame.
+it has read them and the themes, and a read that fails is made again when the
+page next shows a frame.
 
-A campaign is opened under a theme: `classic`, `dungeon`, `sea` or `space`,
-named by `trpg_open`'s `theme` and kept as a fact of the campaign. The page
-owns what each one looks like: paper, inks, the line of a rule, a motif
-(torches, waves, stars) and the dice.
+A campaign is opened under a theme and keeps it as a fact of the campaign.
+The `theme` input of `trpg_open` lists the themes there are.
+`screen/themes.json` holds them once: what each one looks like (paper, inks,
+the cells of a bar, the line of a rule, a motif and the dice), and which one a
+campaign that names none is played under. The worker offers the names it
+reads there, and the page draws by the same file. A frame under a theme or in
+an ink the page does not know is not drawn: the page says so under the
+canvas, which keeps what it shows.
 
 ### Frames and replay
 
@@ -140,6 +144,7 @@ machine, the port needs a tunnel of its own; this package opens none.
 | `/api/frames?after=<n>&limit=<1..100>` | The frames after line `n`, their edition, and how many lines the log holds |
 | `/api/live?after=<n>` | An event stream: `table` names the edition and how many lines it holds, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/api/wide` | The runs of code points the package counts as two columns |
+| `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
 The page is plain JavaScript modules with no build step, and it draws in 2D
 without WebAssembly.

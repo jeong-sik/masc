@@ -23,6 +23,7 @@ from frames import Frames, Page, Unreadable  # noqa: E402
 from rules import Ability  # noqa: E402
 from screen import lines, wide_letters  # noqa: E402
 from table import Log  # noqa: E402
+from themes import FILE  # noqa: E402
 from watch import LANE, PAGES, POLICY, SITE, Serving, Unavailable, Watch  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
@@ -128,6 +129,8 @@ class Served(unittest.TestCase):
                     {"Content-Type": mime, "Content-Security-Policy": POLICY, "X-Content-Type-Options": "nosniff",
                      "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",
                      "Cache-Control": "no-store"})
+        # The page draws by the file the worker reads the themes' names from.
+        self.assertEqual(SITE / PAGES["/themes.json"][0], FILE)
         # The page cannot be framed by another site, and runs only the scripts it is served with.
         self.assertIn("frame-ancestors 'none'", POLICY)
         self.assertIn("script-src 'self';", POLICY)

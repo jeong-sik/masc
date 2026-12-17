@@ -574,3 +574,68 @@ let body_decision stage = function
 
 let local_retry permitted reduced settled0 =
   (&&) ((&&) permitted reduced) settled0
+
+type 'id conversation_key =
+| SlackThread of 'id * 'id * 'id
+| DiscordChannel of 'id * 'id
+
+(** val same_conversation :
+    ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key ->
+    bool **)
+
+let same_conversation eq_id a b =
+  match a with
+  | SlackThread (t, c, r) ->
+    (match b with
+     | SlackThread (t', c', r') ->
+       (&&) ((&&) (eq_id t t') (eq_id c c')) (eq_id r r')
+     | DiscordChannel (_, _) -> false)
+  | DiscordChannel (g, c) ->
+    (match b with
+     | SlackThread (_, _, _) -> false
+     | DiscordChannel (g', c') -> (&&) (eq_id g g') (eq_id c c'))
+
+(** val same_reader :
+    ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key ->
+    bool -> bool -> bool -> bool **)
+
+let same_reader eq_id a b speaker binding lifetime =
+  (&&) ((&&) ((&&) (same_conversation eq_id a b) speaker) binding) lifetime
+
+type operation_record =
+| Unseen
+| Matching
+| Conflict
+| Unavailable_record
+
+type operation_path =
+| Queue_turn
+| Start_dialogue
+| Reuse_turn
+| Reuse_dialogue
+| Refuse_operation
+
+(** val route_operation :
+    operation_record -> operation_record -> bool -> operation_path **)
+
+let route_operation turn fork permitted =
+  match turn with
+  | Unseen ->
+    (match fork with
+     | Unseen -> if permitted then Start_dialogue else Queue_turn
+     | Matching -> Reuse_dialogue
+     | Conflict -> Refuse_operation
+     | Unavailable_record -> Refuse_operation)
+  | Matching ->
+    (match fork with
+     | Unseen -> Reuse_turn
+     | Matching -> Refuse_operation
+     | Conflict -> Refuse_operation
+     | Unavailable_record -> Refuse_operation)
+  | Conflict -> Refuse_operation
+  | Unavailable_record -> Refuse_operation
+
+(** val dialogue_grant : bool -> bool -> bool -> bool -> bool **)
+
+let dialogue_grant eligible0 bound reactive configured =
+  (&&) ((&&) ((&&) eligible0 bound) reactive) configured

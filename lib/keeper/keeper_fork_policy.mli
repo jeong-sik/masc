@@ -19,3 +19,8 @@ val allows_panel : t -> keeper:string -> uid:Keeper_id.Uid.t option ->
   reactive:bool -> installation:string -> output:string -> bool
 (** The registered identity must also have current reaction authority and
     an explicit grant for this installation and output. *)
+
+val allows_dialogue : t -> keeper:string -> uid:Keeper_id.Uid.t option ->
+  reactive:bool -> Keeper_fork_dialogue.address -> bool
+(** An exact channel entry in the original workspace. A Slack root
+    inherits its channel. A Discord thread needs its own channel id. *)

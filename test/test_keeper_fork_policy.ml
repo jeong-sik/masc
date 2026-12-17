@@ -83,6 +83,92 @@ let test_routes () =
     [[a; b]; [a; c]; [None; a]; [a; None]; [Some (C.unrouted "unknown")]]
 ;;
 
+module D = Keeper_fork_dialogue
+
+let conversation ?(workspace="team") ?(channel="news") ?(speaker="host")
+    ?(message="9") ?(receiver="bot") route =
+  D.address ~workspace ~channel ~speaker ~receiver ~message ~route |> Result.get_ok
+;;
+
+let slack = D.Slack {root="1";sender_team=Some "team";app=Shared}
+let discord = D.Discord {parent=None;binding=Exact}
+
+let test_conversations () =
+  let p = policy {|
+    [keepers.sangsu]
+    keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
+    slots = 2
+    [keepers.sangsu.slack]
+    team = ["news"]
+    [keepers.sangsu.discord]
+    guild = ["desk"]
+  |} in
+  let allowed ?(uid=uid) ?(reactive=true) =
+    Policy.allows_dialogue p ~keeper:"sangsu" ~uid ~reactive in
+  let a = conversation slack in
+  check bool "workspace and channel" true (allowed a);
+  check bool "still needs reaction authority" false (allowed ~reactive:false a);
+  check bool "still needs the bound identity" false (allowed ~uid:None a);
+  check bool "Discord has its own allowlist" true
+    (allowed (conversation ~workspace:"guild" ~channel:"desk" discord));
+  List.iter (fun route -> check bool "coordinates fail closed" false (allowed route))
+    [ conversation ~workspace:"guild" slack; conversation ~channel:"desk" slack
+    ; conversation discord; conversation ~workspace:"guild" ~channel:"desk" slack
+    ; conversation ~workspace:"guild" ~channel:"child" (Discord {parent=Some "desk";binding=Parent}) ];
+  check bool "distinct Slack channels may share a timestamp" false
+    (String.equal (D.operation a) (D.operation (conversation ~channel:"other" slack)));
+  check bool "a delivery copy shares the event" true
+    (String.equal (D.operation a) (D.operation (conversation slack)))
+;;
+
+let test_memory () =
+  let request ?(uid="keeper") a =
+    D.make a ~uid ~digest:"d" ~source:(`Assoc ["speaker",`String a.speaker])
+    |> Result.get_ok in
+  let a = conversation slack in
+  let b = conversation ~message:"10" slack in
+  let x = request a in
+  let reads ?(same_lifetime=true) y = D.same_reader x y ~same_lifetime in
+  check bool "next question in the thread" true (reads (request b));
+  check bool "old trace" false (reads ~same_lifetime:false (request b));
+  check bool "reused name" false (reads (request ~uid:"new" b));
+  let address_siblings =
+    [ conversation ~speaker:"narrator" slack; conversation ~receiver:"other-bot" slack
+    ; conversation (Slack {root="1";sender_team=Some "foreign";app=Shared})
+    ; conversation (Slack {root="1";sender_team=Some "team";app=Dedicated}) ] in
+  List.iter (fun peer ->
+    check bool "one queue for all participants" true (D.same_queue a peer);
+    check bool "private history remains separate" false (reads (request peer))) address_siblings;
+  let separate =
+    [ conversation discord; conversation ~channel:"sports" slack; conversation ~workspace:"other" slack
+    ; conversation (Slack {root="2";sender_team=Some "team";app=Shared}) ] in
+  List.iter (fun peer ->
+    check bool "independent room" false (D.same_queue a peer);
+    check bool "independent memory" false (reads (request peer))) separate;
+  let answer = "prepared reply" in
+  let proof = D.receipt x ~answer ~posted:"11" |> Result.get_ok in
+  check bool "one confirmed answer" true (D.verified x ~answer proof);
+  check bool "no substituted answer" false (D.verified x ~answer:"changed" proof);
+  List.iter (fun peer ->
+    let d = request peer in
+    check bool "lossless restart" true (D.of_json (D.to_json d) = Ok d);
+    check bool "no borrowed receipt" false (D.verified d ~answer proof))
+    (b :: address_siblings @ separate)
+;;
+
+let test_operation () =
+  let module L = Keeper_fork_laws in
+  let states = L.[Unseen;Matching;Conflict;Unavailable_record] in
+  List.iter (fun turn -> List.iter (fun fork -> List.iter (fun enabled ->
+    let expected = match turn,fork with
+      | L.Unseen,L.Unseen -> if enabled then L.Start_dialogue else L.Queue_turn
+      | L.Matching,L.Unseen -> L.Reuse_turn
+      | L.Unseen,L.Matching -> L.Reuse_dialogue
+      | _ -> L.Refuse_operation in
+    check bool "only one admission, even on a configuration change" true
+      (L.route_operation turn fork enabled = expected)) [true;false]) states) states
+;;
+
 let test_release () =
   let module L = Keeper_lifecycle_reservation in
   let base_path = Filename.temp_dir "keeper-fork-release" ".base" and keeper_name = "host" in
@@ -109,6 +195,9 @@ let () =
       [ test_case "keeper, installation and output" `Quick test_enrollment
       ; test_case "mixed input provenance" `Quick test_routes
       ; test_case "reject malformed policy" `Quick test_invalid
+      ; test_case "channel policy" `Quick test_conversations
+      ; test_case "conversation order and memory" `Quick test_memory
+      ; test_case "unique replay decision" `Quick test_operation
       ; test_case "release after resume" `Quick test_release
       ] ]
 ;;

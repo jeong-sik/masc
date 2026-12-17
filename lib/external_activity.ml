@@ -12,8 +12,8 @@ type outcome = Confirmed | Not_sent | Unconfirmed
 type interaction = Message | Ambient | Reply of outcome | Post of outcome
 type chat_source = External_activity_chat_source.t =
   | Attention of { event_id : string }
-  | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
-  | Tool_call of { execution_id : string }
+  | Operation_reply of { operation_id : string; turn_ref : string }
+  | Posted_message of { message_id : string }
 type detail_code =
   | Signature_invalid
   | Missing_credential
@@ -163,8 +163,8 @@ let indexes_v3 =
   ^ history_indexes ^ "PRAGMA user_version=3;"
 
 (* Renaming and dropping [activity] with foreign keys on would rewrite and
-   then cascade [chat_sources]. A v0 file never has that table: it is made
-   only by a write after the schema reached v3. *)
+   then cascade a reference table. A v0 file never has one: it is made only
+   by a write after the schema reached v3. *)
 let migrate_v0_to_v3 =
   "ALTER TABLE activity RENAME TO activity_v0;\n"
   ^ table_ddl "activity"
@@ -191,13 +191,15 @@ let private_file path =
   | _ -> Error Unavailable
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
 
-let table_exists db =
-  let* count = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
-    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='activity'" in
+let has_table db count_query =
+  let* count = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db count_query in
   match Sqlite3.Data.to_int64 count with
   | Some 0L -> Ok false
   | Some 1L -> Ok true
   | Some _ | None -> Error Unavailable
+
+let table_exists db =
+  has_table db "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='activity'"
 
 let ensure_schema db =
   let* () = exec db ~operation:"begin schema check" "BEGIN IMMEDIATE" in
@@ -271,9 +273,9 @@ let is_webhook_receipt_id value =
     | None -> false
 
 let source_fits source interaction = match source, interaction with
-  | Attention _, (Message | Ambient) | Reply_span _, Reply _ | Tool_call _, Post _ -> true
-  | Attention _, (Reply _ | Post _) | Reply_span _, (Message | Ambient | Post _)
-  | Tool_call _, (Message | Ambient | Reply _) -> false
+  | Attention _, (Message | Ambient) | Operation_reply _, Reply _ | Posted_message _, Post _ -> true
+  | Attention _, (Reply _ | Post _) | Operation_reply _, (Message | Ambient | Post _)
+  | Posted_message _, (Message | Ambient | Reply _) -> false
 
 let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
   let service, kind, state, label, installation, http, tenant_id = fields event in
@@ -302,7 +304,7 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
           | Keeper _, (Chat { channel = Telegram | Imessage; _ } | Webhook _)
           | Installation, (Chat _ | Webhook _) -> false in
         if not (External_activity_chat_source.valid source) then
-          (Log.Keeper.warn "external activity chat source left out: empty or unordered identifiers"; None)
+          (Log.Keeper.warn "external activity chat source left out: an empty identifier"; None)
         else if not fits then
           (Log.Keeper.warn "external activity chat source left out: it does not belong to a %s %s row" service kind;
            None)
@@ -716,21 +718,18 @@ let chat_sources ~base_path = function
   | [] -> Ok []
   | ids ->
       with_store ~base_path ~write:false ~missing:(Ok []) (fun db ->
-        let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
-          "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_sources'" in
-        match Sqlite3.Data.to_int64 exists with
-        | Some 0L -> Ok []
-        | Some 1L ->
-            let operation = "read chat sources" in
-            statement db ~operation (External_activity_chat_source.select (List.length ids)) (fun st ->
-              let* () = bind db st (List.map text ids) in
-              let rec collect found =
-                match Sql.step st with
-                | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
-                | Done -> Ok found
-                | Row ->
-                    match External_activity_chat_source.of_row st with
-                    | Some source -> collect ((Sqlite3.column_text st 0, source) :: found)
-                    | None -> Error (storage_failure ~operation ~detail:"a stored chat source has an unknown shape") in
-              collect [])
-        | Some _ | None -> Error Unavailable)
+        let* present = has_table db External_activity_chat_source.count_table in
+        if not present then Ok []
+        else
+          let operation = "read chat sources" in
+          statement db ~operation (External_activity_chat_source.select (List.length ids)) (fun st ->
+            let* () = bind db st (List.map text ids) in
+            let rec collect found =
+              match Sql.step st with
+              | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+              | Done -> Ok found
+              | Row ->
+                  match External_activity_chat_source.of_row st with
+                  | Some source -> collect ((Sqlite3.column_text st 0, source) :: found)
+                  | None -> Error (storage_failure ~operation ~detail:"a stored chat source has an unknown shape") in
+            collect []))

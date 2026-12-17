@@ -5,17 +5,23 @@
 type t =
   | Attention of { event_id : string }
       (** The Keeper's external-attention item for an inbound message. *)
-  | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
-      (** The operation journal events of one reply, both bounds inclusive. *)
-  | Tool_call of { execution_id : string }
-      (** The settled tool call that posted the message. *)
+  | Operation_reply of { operation_id : string; turn_ref : string }
+      (** The answer the operation wrote once to the Keeper's conversation,
+          from the turn whose answer the channel received. *)
+  | Posted_message of { message_id : string }
+      (** The conversation row a post wrote after it reached the channel. *)
 
 val valid : t -> bool
-(** Identifiers are non-empty and a reply's span is ordered. *)
+(** Identifiers are non-empty. *)
 
 val ddl : string
-(** Creates the reference table on the first write that carries a source.
-    It sits beside the activity table and never changes an existing row. *)
+(** Creates the reference table on the first write that carries a source. It
+    sits beside the activity table and never changes an existing row. The
+    table's shape is its own: the activity table's [user_version] stays as it
+    is, so an older binary keeps the store. *)
+
+val count_table : string
+(** Counts the reference table: 0 before the first sourced write, then 1. *)
 
 val insert : string
 

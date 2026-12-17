@@ -491,7 +491,7 @@ let identity_history () = in_workspace @@ fun base_path _ ->
   check string "first service label" "addCommentToJiraIssue" (field "remote_name" row)
 
 (* A source is an address of the Keeper's own record, kept in a table of its
-   own. The first write that carries one leaves format 3 rows, cursors,
+   own. The first write that carries one leaves earlier rows, cursors,
    decisions, service names and latest times as they were. *)
 let chat_sources () =
   in_workspace @@ fun base_path directory ->
@@ -504,9 +504,9 @@ let chat_sources () =
         ("PRAGMA foreign_keys=ON; " ^ query) in
       if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
       List.rev !rows) in
-  let sources () = values "SELECT kind,event_id,operation_id,first_seq,last_seq,execution_id FROM chat_sources ORDER BY kind" in
+  let sources () = values "SELECT kind,event_id,operation_id,turn_ref,message_id FROM message_sources ORDER BY kind" in
   let has_table () =
-    values "SELECT name FROM sqlite_master WHERE name='chat_sources'" <> [] in
+    values "SELECT name FROM sqlite_master WHERE name='message_sources'" <> [] in
   let discord interaction = A.Chat { channel = Discord { guild_id = Some "G" }; room = Some "general"; interaction } in
   let add ?source ?(owner = keeper) key at event = A.observe ~base_path ~owner ~key ~at ?source event in
   add "older" 2. (chat Message);
@@ -526,7 +526,7 @@ let chat_sources () =
   add ~source:attention "evt-1" 1. (chat Message);
   check bool "the first sourced write adds the table" true (has_table ());
   check (list (list (option string))) "an inbound row keeps its attention item"
-    [[Some "attention"; Some "evt-1"; None; None; None; None]] (sources ());
+    [[Some "attention"; Some "evt-1"; None; None; None]] (sources ());
   check bool "the newest page is unchanged" true (read ~base_path ~readers:[keeper] None = first);
   check bool "an older cursor still reads its rows" true
     (List.length (entries (read ~base_path ~readers:[keeper] (next first))) = List.length (entries rest) + 1);
@@ -541,23 +541,63 @@ let chat_sources () =
   add ~source:attention "wrong-kind" 6. (chat (Reply Confirmed));
   add ~source:attention "telegram" 6. (A.Chat { channel = Telegram; room = None; interaction = Message });
   add ~source:(A.Attention { event_id = "" }) "empty" 6. (chat Message);
-  add ~source:(A.Reply_span { operation_id = "op"; first_seq = 4; last_seq = 3 }) "backwards" 6. (discord (Reply Confirmed));
+  add ~source:(A.Operation_reply { operation_id = "op"; turn_ref = "" }) "no-turn" 6. (discord (Reply Confirmed));
   add ~owner:Installation ~source:attention "public" 6. (webhook Received);
   check int "a source that does not fit is left out, never its row" (before + 5) (rows ());
   check bool "and nothing points at those rows" true (sources () = first_source);
   (* The row and its source commit together or not at all. *)
-  ignore (values "ALTER TABLE chat_sources RENAME TO chat_sources_kept; CREATE TABLE chat_sources (x TEXT)");
+  ignore (values "ALTER TABLE message_sources RENAME TO message_sources_kept; CREATE TABLE message_sources (x TEXT)");
   add ~source:attention "rolled-back" 6. (chat Message);
   check int "a failed source write takes its row back" (before + 5) (rows ());
-  ignore (values "DROP TABLE chat_sources; ALTER TABLE chat_sources_kept RENAME TO chat_sources");
-  add ~source:(A.Reply_span { operation_id = "op"; first_seq = 3; last_seq = 9 }) "reply" 7. (discord (Reply Confirmed));
-  add ~source:(A.Tool_call { execution_id = "call-1" }) "post" 8. (discord (Post Not_sent));
+  ignore (values "DROP TABLE message_sources; ALTER TABLE message_sources_kept RENAME TO message_sources");
+  add ~source:(A.Operation_reply { operation_id = "op"; turn_ref = "trace#3" }) "reply" 7. (discord (Reply Confirmed));
+  add ~source:(A.Posted_message { message_id = "row-1" }) "post" 8. (discord (Post Confirmed));
   check (list (list (option string))) "replies and posts keep their own address"
-    [[Some "attention"; Some "evt-1"; None; None; None; None];
-     [Some "reply_span"; None; Some "op"; Some "3"; Some "9"; None];
-     [Some "tool_call"; None; None; None; None; Some "call-1"]] (sources ());
-  ignore (values "DELETE FROM activity WHERE id IN (SELECT activity_id FROM chat_sources WHERE kind='tool_call')");
+    [[Some "attention"; Some "evt-1"; None; None; None];
+     [Some "post"; None; None; None; Some "row-1"];
+     [Some "reply"; None; Some "op"; Some "trace#3"; None]] (sources ());
+  ignore (values "DELETE FROM activity WHERE id IN (SELECT activity_id FROM message_sources WHERE kind='post')");
   check int "a source goes with its row" 2 (List.length (sources ()))
+
+(* The first reference table, [chat_sources], is left to older binaries: the
+   store keeps format 3, so a rolled-back server still reads and writes it,
+   and this binary neither reads nor changes it. *)
+let first_reference_table_untouched () =
+  in_workspace @@ fun base_path directory ->
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let values query =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+      let rows = ref [] in
+      let rc = Sqlite3.exec db ~cb:(fun row _ -> rows := Array.to_list row :: !rows)
+        ("PRAGMA foreign_keys=ON; " ^ query) in
+      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+      List.rev !rows) in
+  A.observe ~base_path ~owner:keeper ~key:"old" ~at:1. (chat Message);
+  ignore (values {|
+    CREATE TABLE chat_sources (
+      activity_id TEXT PRIMARY KEY REFERENCES activity(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      event_id TEXT, operation_id TEXT, first_seq INTEGER, last_seq INTEGER, execution_id TEXT,
+      CHECK (CASE kind
+        WHEN 'attention' THEN event_id IS NOT NULL AND event_id <> ''
+          AND operation_id IS NULL AND first_seq IS NULL AND last_seq IS NULL AND execution_id IS NULL
+        ELSE 0 END)
+    ) STRICT;
+    INSERT INTO chat_sources(activity_id,kind,event_id) SELECT id,'attention','evt-old' FROM activity;|});
+  let old_id = match values "SELECT id FROM activity" with
+    | [[Some id]] -> id
+    | _ -> fail "one activity row" in
+  let first_table () = values "SELECT activity_id,kind,event_id FROM chat_sources" in
+  let before = first_table () in
+  check bool "a row known only to the first table has no source" true
+    (A.chat_sources ~base_path [old_id] = Ok []);
+  A.observe ~base_path ~owner:keeper ~key:"evt-new" ~at:2.
+    ~source:(A.Attention { event_id = "evt-new" }) (chat Message);
+  check (list (list (option string))) "the format stays 3" [[Some "3"]] (values "PRAGMA user_version");
+  check bool "the first table is unchanged" true (first_table () = before);
+  check (list (list (option string))) "the new source is in the new table" [[Some "evt-new"]]
+    (values "SELECT event_id FROM message_sources")
 
 let same_event_in_two_workspaces () =
   Eio_main.run @@ fun _ ->
@@ -688,6 +728,7 @@ let () =
                  test_case "overlapping time windows" `Quick interleaved;
                  test_case "private cursor" `Quick continuation;
                  test_case "webhook diagnostics and v0 migration" `Quick webhook_diagnostics_and_v0_migration;
-                 test_case "chat sources beside format 3" `Quick chat_sources;
+                 test_case "chat sources beside earlier rows" `Quick chat_sources;
+                 test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces]]

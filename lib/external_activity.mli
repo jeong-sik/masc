@@ -42,8 +42,8 @@ type event =
     again; see {!External_activity_chat_source}. *)
 type chat_source = External_activity_chat_source.t =
   | Attention of { event_id : string }
-  | Reply_span of { operation_id : string; first_seq : int; last_seq : int }
-  | Tool_call of { execution_id : string }
+  | Operation_reply of { operation_id : string; turn_ref : string }
+  | Posted_message of { message_id : string }
 
 val origin : channel -> string * string option
 (** The [service] and [tenant_id] a row of this channel is stored with. *)
@@ -60,8 +60,8 @@ val observe :
     [receipt_id] is accepted only on inbound webhook receipts and names the
     RBAC-protected receipt event ID, never payload bytes or secrets.
     [source] belongs only on a Keeper's Discord or Slack row of the matching
-    kind: [Attention] for a message or ambient observation, [Reply_span] for
-    a reply and [Tool_call] for a post. Any other source is logged and left
+    kind: [Attention] for a message or ambient observation, [Operation_reply]
+    for a reply and [Posted_message] for a post. Any other source is logged and left
     out, and the row is still recorded. A source is stored only with a new
     row, so a retry never rebinds it. *)
 

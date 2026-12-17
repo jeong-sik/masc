@@ -116,7 +116,32 @@ let ask_json (a : Keeper_ask.ask) =
              a.questions) );
     ]
 
-let handle_ask ?source_turn_ref ~tool_name ~start_time (ctx : context) : Tool_result.result option =
+(* Where the answer goes back to: the conversation the asking turn answers, so
+   a person who was asked in a Slack thread hears the Keeper go on in that
+   thread. Every open question is already on the dashboard, so a question
+   asked there, or by a turn that answers no conversation, comes back as the
+   Keeper's own work. *)
+let continuation_of_ask ~keeper_name turn_channel =
+  match turn_channel with
+  | Some
+      (( Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _
+       | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+       | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _ ) as
+       conversation) ->
+      conversation
+  | Some
+      ( Keeper_continuation_channel.Dashboard _
+      | Keeper_continuation_channel.Unrouted _ )
+  | None -> (
+      match Keeper_continuation_channel.keeper ~keeper_name with
+      | Ok channel -> channel
+      | Error detail ->
+          (* A keeper name the channel refuses is not a route we can
+             invent one for; record why rather than pick a surface. *)
+          Keeper_continuation_channel.unrouted detail)
+
+let handle_ask ?source_turn_ref ?continuation_channel ~tool_name ~start_time (ctx : context) :
+    Tool_result.result option =
   (* A Keeper reaches its tools under its keeper_name — there is no
      alias or nickname spelling to unwrap. A name the registry does not know
      fails the registry check, which is the honest answer for a caller that
@@ -153,14 +178,7 @@ let handle_ask ?source_turn_ref ~tool_name ~start_time (ctx : context) : Tool_re
           let context = string_option_field "context" ctx.arguments in
           let task_id = string_option_field "task_id" ctx.arguments in
           let goal_id = string_option_field "goal_id" ctx.arguments in
-          let continuation =
-            match Keeper_continuation_channel.keeper ~keeper_name with
-            | Ok channel -> channel
-            | Error detail ->
-                (* A keeper name the channel refuses is not a route we can
-                   invent one for; record why rather than pick a surface. *)
-                Keeper_continuation_channel.unrouted detail
-          in
+          let continuation = continuation_of_ask ~keeper_name continuation_channel in
           let ask_id = Random_id.prefixed ~prefix:"ask" ~bytes:8 in
           let asked_at = Time_compat.now () in
           match
@@ -270,6 +288,7 @@ let row_json (ask_id, ((a : Keeper_ask.ask), resolution)) =
       ("ask_id", `String ask_id);
       ("asked_at", `Float a.asked_at);
       ("context", match a.context with None -> `Null | Some c -> `String c);
+      ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
       ("questions", `List (List.map question_summary_json a.questions));
       ("resolution", resolution_json resolution);
     ]

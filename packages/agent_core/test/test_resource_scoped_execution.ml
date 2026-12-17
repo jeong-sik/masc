@@ -68,7 +68,7 @@ let contents rows = List.map (fun (row : Agent_tools.tool_execution_result) -> r
 
 let prepared_tool ?(parameters = []) ?(call_effect = fun _ -> Tool.Effect_possible)
     ?max_concurrency ~name prepare fallback =
-  Tool.create ~descriptor:(Tool.ordinary_descriptor_scoped ?max_concurrency ~call_effect ~prepare ())
+  Tool.create ~descriptor:(Tool.ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare ())
     ~name ~description:"fixture owned resource effect" ~parameters fallback
 ;;
 
@@ -831,6 +831,16 @@ let observe_maximum maximum active =
   if current > Atomic.get maximum then Atomic.set maximum current
 ;;
 
+let test_legacy_scoped_constructor_compatibility () =
+  let descriptor = Tool.ordinary_descriptor_scoped
+      ~call_effect:(fun _ -> Tool.Effect_possible)
+      ~prepare:(fun ~sw:_ _ -> Ok None) in
+  let tool = Tool.create ~descriptor ~name:"legacy-scoped"
+      ~description:"legacy scoped constructor" ~parameters:[]
+      (fun _ -> output "legacy") in
+  check (option int) "legacy scoped constructor stays unbounded" None (Tool.max_concurrency tool)
+;;
+
 let test_concurrency_limit_validation_and_wrappers () =
   let tool =
     Tool.create
@@ -924,6 +934,7 @@ let () =
       ; test_case "replacement handler invalidates stale preparation" `Quick test_replaced_handler_cannot_reuse_old_preparation
       ; test_case "unattempted sibling preserves original wave" `Quick test_unattempted_sibling_preserves_original_wave
       ; test_case "durable truth precedes current preparation" `Quick test_durable_truth_precedes_current_preparation
+      ; test_case "legacy scoped constructor compatibility" `Quick test_legacy_scoped_constructor_compatibility
       ; test_case "concurrency limit validation and wrappers" `Quick test_concurrency_limit_validation_and_wrappers
       ; test_case "plain concurrency uses smallest declared limit" `Quick test_plain_concurrency_uses_the_smallest_declared_limit
       ; test_case "scoped concurrency limit preserves order" `Quick test_scoped_concurrency_limit_preserves_order_without_overlap

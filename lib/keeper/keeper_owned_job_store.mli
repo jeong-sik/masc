@@ -22,6 +22,14 @@ type phase =
   | Cancelled_before_start of string option
   | Cancelled_unconfirmed_launch
 
+type start_action =
+  | Launch_prepared
+  | Reconcile_existing
+
+val start_action : phase -> cancel_requested:bool -> start_action
+(** Extracted decision for an exact repeated Start invocation. Only a fresh,
+    uncancelled Prepared record launches; every other record reconciles. *)
+
 type reconciliation_hold =
   | Backend_absent
   | Backend_unconfirmed

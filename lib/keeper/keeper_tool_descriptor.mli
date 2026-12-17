@@ -58,9 +58,10 @@ type execution =
     call is itself a multi-call execution unit. [Atomic_tool] runs
     one capability per call. [Composition_tool] runs one fixed, validated
     catalog plan inline. [Async_composition_tool] covers durable async
-    composition submissions and their status/cancel controls. This
-    axis is orthogonal to {!execution}: kind classifies what a call contains,
-    execution classifies how that call runs. *)
+    composition submissions and their status/cancel controls, plus owned-job
+    Start/Status/Cancel/Read_result actions. This axis is orthogonal to
+    {!execution}: kind classifies what a call contains, execution classifies
+    how that call runs. *)
 type tool_kind =
   | Atomic_tool
   | Composition_tool

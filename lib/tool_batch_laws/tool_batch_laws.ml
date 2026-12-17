@@ -146,7 +146,9 @@ let count_offset offset planned =
 (** val compute_batch_sizes :
     ('a1, 'a2) scoped_node list -> (int * int) list **)
 
-let compute_batch_sizes planned =
+let compute_batch_sizes planned = match planned with
+| [] -> []
+| _ :: _ ->
   map (fun offset -> (offset, (count_offset offset planned)))
     (seq 0 (Stdlib.Int.succ (max_offset planned)))
 

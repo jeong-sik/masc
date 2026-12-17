@@ -340,11 +340,9 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
                 if Store.source_to_json record.source <> Store.source_to_json reservation.source
                    || spec.argv <> argv || record.inputs <> inputs
                 then Error (Store.Invalid_authority "invocation binding differs from its original job journal")
-                else match record.phase with
-                  | Store.Prepared when not record.cancel_requested -> launch record
-                  | Store.Prepared | Store.Create_requested | Store.Created _ | Store.Start_requested _
-                  | Store.Running _ | Store.Exited _ | Store.Cancelled_before_start _
-                  | Store.Cancelled_unconfirmed_launch -> reconcile_settlement record in
+                else match Store.start_action record.phase ~cancel_requested:record.cancel_requested with
+                  | Store.Launch_prepared -> launch record
+                  | Store.Reconcile_existing -> reconcile_settlement record in
               finish ~tool_name:name ~start_time ~job_id result)))
   | Some {action=Tool_schemas_owned_job.Read_result;_} ->
       (match job_argument args with

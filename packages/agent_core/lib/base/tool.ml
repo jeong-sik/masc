@@ -71,11 +71,15 @@ let ordinary_descriptor_concurrent_when ?max_concurrency proves_read_only =
     }
 ;;
 
-let ordinary_descriptor_scoped ?max_concurrency ~call_effect ~prepare () =
+let ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare () =
   let max_concurrency = validate_max_concurrency max_concurrency in
   Ordinary_descriptor
     { admission = Resource_scoped prepare; call_effect
     ; prepared_for = None; max_concurrency }
+;;
+
+let ordinary_descriptor_scoped ~call_effect ~prepare =
+  ordinary_descriptor_scoped_with_limit ~call_effect ~prepare ()
 ;;
 
 let terminal_descriptor failure_effect = Terminal_descriptor failure_effect

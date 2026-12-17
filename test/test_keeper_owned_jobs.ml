@@ -2082,6 +2082,102 @@ let test_owned_job_logs_redact_secrets_before_blob_publication () =
       (String_util.contains_substring err_bytes "[REDACTED]")
   | _ -> fail "expected 2 output log artifacts"
 
+let test_deferred_read_result_and_nondeferral_controls () =
+  with_fixture @@ fun _env _initialize fixture ->
+  let config = Workspace.default_config fixture.base_path in
+  let call tool_use_id name args =
+    Masc.Keeper_owned_job_runtime.handle ~config ~meta:fixture.meta
+      ~source_context:None ~continuation_channel:None
+      ~tool_use_id:(Some tool_use_id) ~turn_ref:None ~trace_id:None ~name ~args
+  in
+  let completed label (result : Masc.Keeper_tool_execution.t) =
+    match result.disposition with
+    | Tool_result.Completed () -> ()
+    | Tool_result.Deferred () -> failf "%s unexpectedly deferred" label
+    | Tool_result.Failed _ -> failf "%s unexpectedly failed" label
+  in
+  let started = call "start-original" "keeper_job_start"
+      (`Assoc [ "argv", `List [ `String "fixture-program" ] ; "inputs", `List [] ]) in
+  completed "Start" started;
+  let id = started.raw_output |> Yojson.Safe.from_string |> member "job_id" |> to_string in
+  let before = calls fixture in
+  let pending = call "read-pending" "keeper_job_result" (argument id) in
+  (match pending.disposition with
+   | Tool_result.Deferred () ->
+     (match pending.deferred_kind with
+      | Some (Masc.Keeper_tool_execution.Owned_job_result_wait waiting) ->
+        check string "deferred result retains the original job id" id
+          (Store.Job_id.to_string waiting)
+      | Some (Masc.Keeper_tool_execution.Generic_deferred
+        | Masc.Keeper_tool_execution.External_effect_deferred _)
+      | None -> fail "pending owned job result used the wrong deferred kind")
+   | Tool_result.Completed () | Tool_result.Failed _ ->
+     fail "unfinished owned job completed instead of deferring");
+  check int "deferred read performs no backend effect" (List.length before)
+    (List.length (calls fixture));
+  completed "Status" (call "status-original" "keeper_job_status" (argument id));
+  completed "Cancel" (call "cancel-original" "keeper_job_cancel" (argument id))
+;;
+
+let test_store_transition_contract () =
+  with_fixture @@ fun _env _initialize fixture ->
+  let config = Workspace.default_config fixture.base_path in
+  let base_path = Store.canonical_base_path fixture.base_path |> store_value "canonical store test root" in
+  let job_id = Store.Job_id.fresh () in
+  let paths = Store.prepare_workspace ~base_path job_id [] |> store_value "store test workspace" in
+  let spec = Masc.Keeper_owned_job_backend.{ job_id = Store.Job_id.to_string job_id; keeper_name = fixture.meta.name
+    ; base_path; workspace_host_path = paths.workspace; argv = [ "fixture-program" ] } in
+  let preparation = Masc.Keeper_owned_job_backend.prepare ~config ~meta:fixture.meta
+      ~docker_config_path:paths.cli_config_dir spec
+    |> Result.map_error (fun error -> Store.Invalid_authority
+         (Masc.Keeper_owned_job_backend.error_to_string error))
+    |> store_value "store test backend preparation" in
+  let source : Store.source =
+    { task_id = None; turn_ref = None; tool_use_id = None; trace_id = None; keeper_turn_id = None }
+  in
+  let completion_channel = Keeper_continuation_channel.unrouted "store transition test" in
+  let record = Store.create ~base_path ~keeper_name:fixture.meta.name ~job_id ~source
+      ~completion_channel ~preparation ~inputs:[] |> store_value "store create" in
+  let record = Store.transition record ~phase:Store.Create_requested
+      ~cancel_requested:false ~outputs:None ~detail:None |> store_value "create intent" in
+  let record = Store.transition record ~phase:(Store.Created "job")
+      ~cancel_requested:false ~outputs:None ~detail:None |> store_value "created" in
+  let record = Store.transition record ~phase:(Store.Start_requested "job")
+      ~cancel_requested:false ~outputs:None ~detail:None |> store_value "start intent" in
+  let record = Store.transition record ~phase:(Store.Running "job")
+      ~cancel_requested:false ~outputs:None ~detail:None |> store_value "running" in
+  let record = Store.transition record
+      ~phase:(Store.Exited { container_id = "job"; exit_code = 0 })
+      ~cancel_requested:false ~outputs:None ~detail:None |> store_value "exited" in
+  let record = Store.transition record ~phase:record.phase
+      ~cancel_requested:false ~outputs:None ~detail:None
+    |> store_value "exact exited self transition" in
+  match Store.transition record
+      ~phase:(Store.Exited { container_id = "job"; exit_code = 1 })
+      ~cancel_requested:false ~outputs:None ~detail:None with
+  | Ok _ -> fail "exit code change was accepted as an exact self transition"
+  | Error (Store.Invalid_authority _) -> ()
+  | Error (Store.Corrupt _ | Store.Missing | Store.Conflict
+    | Store.Io_failed _ | Store.Commit_unconfirmed _) ->
+    fail "exit code change was rejected by the wrong failure path"
+;;
+
+let test_start_action_contract () =
+  check bool "fresh Prepared launches" true
+    (Store.start_action Store.Prepared ~cancel_requested:false = Store.Launch_prepared);
+  check bool "cancelled Prepared reconciles" true
+    (Store.start_action Store.Prepared ~cancel_requested:true = Store.Reconcile_existing);
+  List.iter
+    (fun phase ->
+       check bool "terminal phase reconciles without relaunch" true
+         (Store.start_action phase ~cancel_requested:false = Store.Reconcile_existing))
+    [ Store.Exited { container_id = "job"; exit_code = 0 }
+    ; Store.Cancelled_before_start (Some "job")
+    ; Store.Cancelled_before_start None
+    ; Store.Cancelled_unconfirmed_launch
+    ]
+;;
+
 let () = match Array.to_list Sys.argv with
   | [_;"--lose-native-parent-after-child-acceptance";base_path;draft_sha;run_id] ->
     lose_native_parent_after_child_acceptance base_path draft_sha run_id
@@ -2089,7 +2185,13 @@ let () = match Array.to_list Sys.argv with
   Printf.printf "owned_job_feature_transport=synthetic_docker_cli actual_public_handler=true actual_docker_execution=false\n%!";
   run "Keeper owned jobs"
     ["public lifecycle",
-      [ test_case "owned job logs redact secrets before tool_blobs publication" `Quick
+      [ test_case "deferred Read_result waits only for unfinished original" `Quick
+          test_deferred_read_result_and_nondeferral_controls
+      ; test_case "store transition preserves exact phase and exit code" `Quick
+          test_store_transition_contract
+      ; test_case "start action launches only fresh uncancelled Prepared" `Quick
+          test_start_action_contract
+      ; test_case "owned job logs redact secrets before tool_blobs publication" `Quick
           test_owned_job_logs_redact_secrets_before_blob_publication
       ; test_case "structured launch, original source, restart and artifact ownership" `Quick test_running_restart_exit_and_artifacts
       ; test_case "parent-directory alias retains original invocation, input and complete outputs" `Quick

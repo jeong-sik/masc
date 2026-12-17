@@ -50,6 +50,33 @@ type error =
   | Invalid_authority of string | Corrupt of string | Missing | Conflict
   | Io_failed of string | Commit_unconfirmed of string
 
+type start_action =
+  | Launch_prepared
+  | Reconcile_existing
+
+let phase_to_laws = function
+  | Prepared -> Tool_async_laws.Prepared
+  | Create_requested -> Tool_async_laws.Create_requested
+  | Created handle -> Tool_async_laws.Created handle
+  | Start_requested handle -> Tool_async_laws.Start_requested handle
+  | Running handle -> Tool_async_laws.Running handle
+  | Exited { container_id; exit_code } -> Tool_async_laws.Exited (container_id, exit_code)
+  | Cancelled_before_start handle -> Tool_async_laws.Cancelled_before_start handle
+  | Cancelled_unconfirmed_launch -> Tool_async_laws.Cancelled_unconfirmed_launch
+;;
+
+let outputs_to_laws = function
+  | None -> Tool_async_laws.No_outputs
+  | Some (Outputs_complete _) -> Tool_async_laws.Complete_outputs
+  | Some (Outputs_unavailable _) -> Tool_async_laws.Unavailable_outputs
+;;
+
+let start_action current ~cancel_requested =
+  match Tool_async_laws.decide_start (phase_to_laws current) cancel_requested with
+  | Tool_async_laws.Launch_prepared -> Launch_prepared
+  | Tool_async_laws.Reconcile_existing -> Reconcile_existing
+;;
+
 let error_to_string = function
   | Invalid_authority detail -> "job authority: " ^ detail
   | Corrupt detail -> "job journal corrupt: " ^ detail
@@ -211,12 +238,8 @@ let input_of_json value =
   let* path = decode_field fields "path" string in
   let* artifact = decode_field fields "artifact" artifact in Ok {path;artifact}
 
-let result_ready (record : record) = match record.phase, record.outputs with
-  | Exited _, Some _ | Running _, Some (Outputs_unavailable _)
-  | (Cancelled_before_start _ | Cancelled_unconfirmed_launch), None -> true
-  | (Prepared | Create_requested | Created _ | Start_requested _), _
-  | Running _, (None | Some (Outputs_complete _))
-  | Exited _, None | (Cancelled_before_start _ | Cancelled_unconfirmed_launch), Some _ -> false
+let result_ready (record : record) =
+  Tool_async_laws.result_ready (phase_to_laws record.phase) (outputs_to_laws record.outputs)
 
 let validate_record (record : record) =
   let spec = Backend.specification record.preparation in
@@ -298,18 +321,8 @@ let same_owner left right =
       completion_delivered=right.completion_delivered;cleanup=right.cleanup} right
 
 let phase_transition before after =
-  if before = after then true else match before, after with
-  | Prepared, (Create_requested | Cancelled_before_start None) -> true
-  | Create_requested, Created _ -> true
-  | Created id, Start_requested next -> id = next
-  | Created id, Cancelled_before_start (Some next) -> id = next
-  | Start_requested id, Running next -> id = next
-  | Start_requested id, Exited {container_id;_} -> id = container_id
-  | Running id, Exited {container_id;_} -> id = container_id
-  | (Create_requested | Created _ | Start_requested _ | Running _),
-    Cancelled_unconfirmed_launch -> true
-  | (Prepared | Create_requested | Created _ | Start_requested _ | Running _
-    | Exited _ | Cancelled_before_start _ | Cancelled_unconfirmed_launch), _ -> false
+  Tool_async_laws.phase_transition String.equal Int.equal
+    (phase_to_laws before) (phase_to_laws after)
 
 let follows previous next =
   previous.sequence < max_int && next.sequence = previous.sequence + 1

@@ -674,7 +674,12 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           )
           resourceCache.invalidateTopic('wiki')
           if (!result.savedPage) {
-            await fetchRelayQuery<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: savedSlug })
+            const reread = await fetchRelayQuery<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: savedSlug })
+            if (!reread.ok && mountedRef.current && isEpochCurrent(startEpoch)) {
+              const message = `저장은 됐지만(rev ${result.revision}) 페이지를 다시 읽지 못했습니다: ${reread.error.message}`
+              if (stillOnThisDraft) setSaveFeedback({ kind: 'err', message })
+              else pushShellToast(message, 'error')
+            }
           }
           await props.refreshIndex()
           if (leftView === 'lint') {

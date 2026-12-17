@@ -5,7 +5,7 @@
 
 (** Allocation takes nonnegative machine integers. The checked range
     bounds the successor, subtraction and all offsets before use. *)
-From Coq Require Import ExtrOcamlBasic ExtrOcamlNatInt.
+From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNatInt.
 From MascTaskLifecycle Require Import TaskLifecycleLaws.
 
 (* Parenthesize the standard natural subtraction realizer when inlined. *)

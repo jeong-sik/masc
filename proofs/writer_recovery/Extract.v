@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascWriterRecovery Require Import WriterRecoveryLaws.
 
 (* Counts and offsets have been validated before arithmetic. *)

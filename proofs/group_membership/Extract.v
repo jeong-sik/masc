@@ -1,7 +1,7 @@
 (** Only the decision is extracted. The protocol model and the lock order
     stay proof-only. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascGroupMembership Require Import GroupMembershipLaws.
 
 Unset Extraction Optimize.

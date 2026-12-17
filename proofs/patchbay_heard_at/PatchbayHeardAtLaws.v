@@ -11,7 +11,7 @@
       the membership test within one row, address-list deduplication, and
       trigger-envelope construction. *)
 
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 (** Source module kinds, abstracting the payloads the heard-at rule never

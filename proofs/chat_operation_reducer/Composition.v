@@ -2,7 +2,7 @@
     transaction. The ledger alone cannot decide a claim. Map rows before
     the optional batch freeze. Freezing may change the selected standalone
     row into a leader, never into an unclaimable batch member. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascReceiptWaitState Require ReceiptWaitStateLaws.
 From MascChatOperationReducer Require ChatOperationReducerLaws.
 Import ListNotations.
@@ -188,7 +188,7 @@ End Claim.
     The bit is present for a stored retry deadline or nonzero input
     restart time. [clear] models the successful CAS in the transaction.
     A second scan at this same time must leave the order unchanged. *)
-From Coq Require Import Sorting.Permutation.
+From Stdlib Require Import Sorting.Permutation.
 Module Clock.
 Definition item := (Claim.row * bool)%type.
 Definition due (i : item) :=

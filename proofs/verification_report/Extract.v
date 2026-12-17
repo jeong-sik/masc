@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascVerificationReport Require Import VerificationReportLaws.
 
 (* OCaml validates nonnegative inputs. Arithmetic is bounded before extraction. *)

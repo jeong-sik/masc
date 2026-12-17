@@ -3,7 +3,7 @@
     constructor branches so the extracted module compiles without fragile-match
     warnings under MASC's [-w +4+32+69 -warn-error +a] policy. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascReceiptWaitState Require Import ReceiptWaitStateLaws.
 
 Unset Extraction Optimize.

@@ -16,7 +16,7 @@
     - [ExtrOcamlBasic] mapping Rocq [bool], [list], [option], [prod], and
       [unit] to OCaml's built-in types. *)
 
-From Coq Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia.
 Import ListNotations.
 
 (** * Core parametric data types *)
@@ -284,8 +284,8 @@ Section Core.
 
 Variables actor task_id timestamp vrf_id text : Type.
 
-Local Notation st_t := (status actor timestamp vrf_id text).
-Local Notation dec_t := (decision actor task_id timestamp vrf_id text).
+Local Abbreviation st_t := (status actor timestamp vrf_id text).
+Local Abbreviation dec_t := (decision actor task_id timestamp vrf_id text).
 
 Definition claim_decision_for_status (st : st_t) :
   claim_decision actor timestamp vrf_id text :=

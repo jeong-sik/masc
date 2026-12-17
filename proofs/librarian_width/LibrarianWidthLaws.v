@@ -1,7 +1,7 @@
 (** Keeper Librarian width memory. Unit counts ignore empty spans.
     Ranges are head-relative, innermost first. Each level consumes
     only its own coordinate. *)
-From Coq Require Import Arith Bool Lia List.
+From Stdlib Require Import Arith Bool Lia List.
 Import ListNotations.
 Set Implicit Arguments.
 

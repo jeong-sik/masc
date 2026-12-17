@@ -24,7 +24,7 @@
     9. FIFO single-slot scheduler and timeout-without-release stuck refutation
     10. Cache claim contention, abandonment, settlement and owner progress *)
 
-From Coq Require Import Bool List Arith Lia.
+From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
 
 (** * 1. Extracted Cores: Eio_context Switch Resolution & Dashboard_cache Laws *)

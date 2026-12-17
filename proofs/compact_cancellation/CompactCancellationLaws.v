@@ -1,7 +1,7 @@
 (** A compact cancellation keeps two independent commitments. The
     operator supplies the original reason again. Project that request
     using the writer's encodings before acknowledging a replay. *)
-From Coq Require Import Bool Setoid.
+From Stdlib Require Import Bool Setoid.
 
 Record request (text generation : Type) := {
   operation : text;

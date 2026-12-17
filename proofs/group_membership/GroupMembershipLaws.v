@@ -25,7 +25,7 @@
     the writers of a Keeper file's contents take the manifest lock, which
     the dashboard config patch did not before (B5). *)
 
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 
 (** * The decision *)

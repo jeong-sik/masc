@@ -33,7 +33,7 @@
       playground leak satisfies [KeeperWorktreeKind] while violating
       [KeeperWorktreeOwner]). *)
 
-From Coq Require Import Bool List Arith.
+From Stdlib Require Import Bool List Arith.
 Import ListNotations.
 
 (** * 1. Core domain types and extracted policy functions *)

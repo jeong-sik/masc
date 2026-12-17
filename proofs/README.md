@@ -15,6 +15,8 @@ OCaml via `ExtrOcamlBasic`.
   Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for
   linux/amd64 only, so Apple silicon runs it under emulation. Direct mode uses
   the compilers on PATH. The JSON report records their actual versions.
+  Every Rocq compile treats deprecation warnings as errors (`-w +deprecated`),
+  so write `From Stdlib Require` and `Abbreviation`, not the Coq 8 forms.
   1. Check sources for unfinished proofs and declared assumptions, including
      `Admitted`, `admit`, `give_up`, axioms, parameters and conjectures.
   2. The compiler index identifies every named proof in the decision

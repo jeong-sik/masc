@@ -2,7 +2,7 @@
     converts provider Tool_contract values to these closed types and executes
     the returned plan without changing its durable wave coordinates. *)
 
-From Coq Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia.
 Import ListNotations.
 
 Inductive execution_mode : Type := Concurrent | Serial.

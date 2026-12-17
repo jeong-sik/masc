@@ -13,7 +13,7 @@
     ([S]), and Keeper names ([K]) are type parameters; the caller supplies
     their equality. *)
 
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 (** * Vocabulary *)

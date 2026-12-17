@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascCuratorNarrowing Require Import CuratorNarrowingLaws.
 
 (* All sizes come from OCaml lists and validated positive request limits.

@@ -3,7 +3,7 @@
     omitted. A Task may already be underway when the link is created.
     The Goal membership lock and the authoritative backlog read supply
     one pair of states. Deletion of either identity ends this history. *)
-From Coq Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia.
 From MascGoalPhase Require GoalPhaseLaws.
 From MascTaskLifecycle Require TaskLifecycleLaws.
 Import ListNotations.
@@ -42,9 +42,9 @@ Fixpoint current (log : list event) :=
 
 Section Pair.
 Context {actor task_id stamp verification text : Type}.
-Local Notation state := (T.status actor stamp verification text).
-Local Notation task_step := (T.step actor task_id stamp verification text).
-Local Notation task_trace := (T.trace actor task_id stamp verification text).
+Local Abbreviation state := (T.status actor stamp verification text).
+Local Abbreviation task_step := (T.step actor task_id stamp verification text).
+Local Abbreviation task_trace := (T.trace actor task_id stamp verification text).
 
 Inductive run : G.phase -> state -> bool -> list event ->
                 G.phase -> state -> bool -> Prop :=
@@ -140,7 +140,7 @@ Definition complete_work :=
   [Attach; Work (T.Ev_agent T.Claim); Work (T.Ev_agent T.Submit_for_verification);
    Work (T.Ev_verdict T.Verdict_approved)].
 
-Local Notation example_run := (@run nat nat nat nat nat).
+Local Abbreviation example_run := (@run nat nat nat nat nat).
 
 Lemma work_then_goal tail g :
   example_run (G.Paused G.Resume_executing) (T.Done 1 4 None) true
@@ -216,7 +216,7 @@ Definition held src := Forall (fun e => writes e <> src).
 
 Section Acquisition.
 Context {actor task_id stamp verification text : Type}.
-Local Notation path := (@run actor task_id stamp verification text).
+Local Abbreviation path := (@run actor task_id stamp verification text).
 
 Lemma concatenate g t b first h u c rest i v d :
   path g t b first h u c -> path h u c rest i v d ->
@@ -306,7 +306,7 @@ Module Creation.
 Section Batch.
 Context {goal actor stamp verification text : Type}.
 Variable phase : goal -> G.phase.
-Local Notation status := (T.status actor stamp verification text).
+Local Abbreviation status := (T.status actor stamp verification text).
 Definition allowed (request : option goal) :=
   match request with None => True | Some id => G.accepts_task (phase id) = true end.
 Definition new_rows first (requests : list (option goal)) : list (nat * status) :=
@@ -448,7 +448,7 @@ Definition endpoint p :=
 
 Section Submission.
 Context {actor task_id stamp verification text snapshot error : Type}.
-Local Notation state := (T.status actor stamp verification text).
+Local Abbreviation state := (T.status actor stamp verification text).
 Variable resolve : actor -> E.origin S.sandbox_profile snapshot error.
 Variable profile : snapshot -> S.sandbox_profile.
 Variable belongs : actor -> snapshot -> bool.

@@ -72,7 +72,7 @@ class CompositionReportTest(unittest.TestCase):
             (directory / "Assumptions.v").write_text(
                 f"From {logical} Require Import Rules.\nPrint Assumptions ok.\n")
             (directory / "Extract.v").write_text(
-                "From Coq Require Import ExtrOcamlBasic.\n"
+                "From Stdlib Require Import ExtrOcamlBasic.\n"
                 f"From {logical} Require Import Rules.\n"
                 f'Extraction "{suite}_laws.ml" accept.\n')
         registry.write_text("".join(rows[:-1]) + rows[-1].replace("\t1\n", "\t4\n"))

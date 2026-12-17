@@ -5,7 +5,7 @@
     An epoch is the identity of an allocation, never the diagnostic integer
     returned by [Fact_cell.generation]. The running process compares blocks
     by physical identity. A live reference prevents reuse of that block. *)
-From Coq Require Import List Arith Lia Bool.
+From Stdlib Require Import List Arith Lia Bool.
 Import ListNotations.
 Set Implicit Arguments.
 
@@ -78,7 +78,7 @@ Definition publish (epoch : nat) current change :=
 
 Theorem lost_settle_forgets seen epoch current r :
   seen < epoch -> publish epoch current (Append seen r) = Unfilled.
-Proof. intros H. cbn. assert (seen =? epoch = false) as E by (apply Nat.eqb_neq; lia). now rewrite E. Qed.
+Proof. intros H. cbn. assert ((seen =? epoch) = false) as E by (apply Nat.eqb_neq; lia). now rewrite E. Qed.
 
 Definition agrees (rows : list Row) cell :=
   forall v, cell = Filled v -> v = view rows.

@@ -1,7 +1,7 @@
 (** The Keeper resolves a tagged tool before running pre-hooks. Evidence
     here describes which branch supplied a result. It cannot be recovered
     from a successful JSON response or the label Handled alone. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascTaskLifecycle Require TaskLifecycleLaws.
 From MascToolDispatch Require ToolDispatchLaws.
 Import ListNotations.

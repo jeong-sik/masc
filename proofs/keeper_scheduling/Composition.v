@@ -4,7 +4,7 @@
     The second snapshot is after revalidation and placement of due rows.
     This path assumes a confirmed claim, an injective live token allocator,
     serialized mailbox transitions and the batch freeze contract of Claim. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascChatOperationReducer Require ChatOperationReducerLaws Composition.
 From MascKeeperScheduling Require KeeperSchedulingLaws.
 Import ListNotations.

@@ -1,7 +1,7 @@
 (** The append settles facts before calling the turn's publication hook.
     [link] projects the runtime and dated path of the actual appended row.
     It does not uniquely identify a row within that file. *)
-From Coq Require Import List Bool PeanoNat.
+From Stdlib Require Import List Bool PeanoNat.
 From MascTurnFsm Require TurnFsmLaws.
 From MascRowFacts Require RowFactsLaws.
 Import ListNotations.

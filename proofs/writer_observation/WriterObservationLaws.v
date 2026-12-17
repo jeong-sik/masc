@@ -1,7 +1,7 @@
 (** An observation covers the read, including time spent ranking the
     snapshot or walking the removal history. A quiet interval is fresh
     every time the writer returns to its mailbox. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

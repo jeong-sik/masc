@@ -1,7 +1,7 @@
 (** Response-level execution admission feeds the batch planner. A response
     outside the driver ToolUse branch produces no execution plan; an executable
     response uses exactly the underlying planner. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascToolDispatch Require ToolDispatchLaws.
 From MascToolBatch Require ToolBatchLaws.
 Import ListNotations.

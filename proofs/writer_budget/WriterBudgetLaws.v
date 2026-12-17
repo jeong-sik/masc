@@ -1,7 +1,7 @@
 (** A source-bound proposal is checked before publication. The ordinary
     writer has installed the row already, so only asks for consolidation.
     Every number in the decision is a nonnegative byte count. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

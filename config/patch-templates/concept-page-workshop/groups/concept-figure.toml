@@ -1,0 +1,15 @@
+[group]
+name = "개념 페이지 · 그림"
+description = "승인된 설계대로 페이지와 그림을 만든다"
+instructions = """
+설계 Task 가 승인되면 깨어난다. 승인된 설계 문서를 읽고, 같은 Goal 에 이은 그림 Task 를 만들어 맡는다. Task 설명에 설계 Task id 를 적는다.
+설계가 고른 그림 틀과 사실 표대로 페이지와 그림을 만든다. 사실 표에 없는 수치는 그림에 넣지 않는다. 짐작한 값은 페이지의 「이 그림에 대하여」에 밝힌다.
+page 검사에 페이지와 그림을 낸다. 실패하면 검사가 적은 단계만 고쳐 다시 낸다. 통과하면 그 실행을 증거로 붙여 Task 를 제출한다.
+반려되면 반려가 적은 결함만 고쳐 다시 제출한다.
+"""
+
+# 상자(runner)와 하네스(harness_sha256)는 운영자가 채운다. 하네스는 페이지 형식(schema), 브라우저 렌더(render), 글자 겹침(text-overlap), 수정 기록(provenance)을 본다.
+[check.page]
+timeout_sec = 600
+argv = ["sh", "-c", "tar -xf harness.tar && sh harness/check.sh page deliverable.tar"]
+steps = ["schema", "render", "text-overlap", "provenance"]

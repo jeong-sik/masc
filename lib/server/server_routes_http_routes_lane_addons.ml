@@ -22,14 +22,9 @@ let decode_slice_query fields =
       | [] -> Ok (`Assoc (List.rev acc))
       | (name, value) :: rest ->
           let* parsed = match name with
-            | "run_id" | "lane_id" | "instance_id" ->
+            | "run_id" | "lane_id" ->
                 if String.trim value = "" then Error (name ^ " must not be blank")
                 else Ok (`String value)
-            | "latest" ->
-                (match value with
-                 | "true" -> Ok (`Bool true)
-                 | "false" -> Ok (`Bool false)
-                 | _ -> Error "latest must be true or false")
             | "since" | "until" ->
                 (match float_of_string_opt value with
                  | Some value when Float.is_finite value -> Ok (`Float value)

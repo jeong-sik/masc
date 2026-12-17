@@ -2,7 +2,7 @@ name = "masc_lane_slice"
 description = """
 Query retained events and relationships across Lane Add-ons.
 
-Filters by run, lane, instance and wall-clock window. Source coverage and missing intervals are returned. With latest=true, instance_id is required and only its committed observation is read. A selected visible binding returns instance_id and observation_seq; sequence 0 is a complete empty screen. complete follows the retained query receipt and target-binding fault rather than runtime or worker-source status. An absent, unauthorized or run-mismatched target returns complete=false without those identity fields. A slice is a read view, not a new world-state authority."""
+Filters by run, lane and wall-clock window. Source coverage and missing intervals are returned. A slice is a read view, not a new world-state authority."""
 defer_loading = true
 
 [[params]]
@@ -14,16 +14,6 @@ description = "Optional exact recorded run scope."
 name = "lane_id"
 type = "string"
 description = "Optional exact lane identity."
-
-[[params]]
-name = "instance_id"
-type = "string"
-description = "Optional exact instance. Required when latest is true."
-
-[[params]]
-name = "latest"
-type = "boolean"
-description = "Read only the instance's committed observation and return its structured instance_id and observation_seq."
 
 [[params]]
 name = "since"

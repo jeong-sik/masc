@@ -128,26 +128,6 @@ member and accepts every fixed value. Those object nodes carry no keyword other
 than their structure, `title` and `description`. A package without row actions
 keeps its declaration revision.
 
-`presentation.screen` declares the package's screen as `{"lane": "<lane id>"}`.
-The rows of that lane are its lines: `fields.line` is the line's place from 1,
-`fields.text` the line, and `fields.ink` one of `white`, `grey`, `cyan`,
-`yellow`, `green`, `red`, `magenta`, `blue`, or null for the default. The
-Dashboard draws it under the selected attached instance's controls, the way it
-draws a machine's screen, and reads it again while it is open. The lines and
-their order are the package's own: nothing is drawn for it. A package without
-a screen keeps its declaration revision.
-
-For that screen the Dashboard calls `/api/v1/lane-addons/slice` with the exact
-`instance_id` and `latest=true`. The host reads only that binding's committed
-observation and returns its `instance_id` and `observation_seq` explicitly. In
-this mode `complete` follows the retained query receipt for that exact range,
-not runtime status, another binding, or worker-source availability; source
-coverage remains diagnostic. A fault in the target binding itself makes it
-incomplete. The identity fields appear only for a selected visible binding:
-an absent, unauthorized, or run-mismatched target has `complete=false` without
-them. Sequence 0 is a complete empty screen before the first commit. Without
-`latest`, the slice keeps its historical range and coverage behavior.
-
 The Dashboard renders declared readings under the selected attached instance
 (Lanes → Add-ons), scoped to the exact owning instance, with up to five rows
 per lane and the total when there are more. The package description appears

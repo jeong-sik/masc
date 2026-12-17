@@ -5,14 +5,17 @@ worker who is calling, and that name is the seat. One call shows a Keeper the
 scene, its character and the round; one call declares."""
 from __future__ import annotations
 
-from rules import Ability, Character
+from rules import Character
 from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Scene, Table
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
 
 TEXT: dict[str, object] = {"type": "string", "minLength": 1}
-ABILITY: dict[str, object] = {"type": "string", "enum": [ability.value for ability in Ability]}
+# A ruleset names its abilities, and a campaign is played by the one its log names, so no schema here
+# lists them: the host keeps these schemas from the worker's start, and the table checks what it is sent.
+ABILITY: dict[str, object] = {**TEXT, "description": f"The id of one ability of the table's ruleset, as {TABLE} "
+                                                     "names them"}
 # What a campaign opens with, as the OPEN tool and the worker's open action both take it.
 PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragraph"}
 LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
@@ -41,7 +44,7 @@ TOOLS = [
                 "round. At a table that takes seats as they declare, your first call seats you.",
           _closed({"round": ROUND,
                    "intent": {**TEXT, "description": "What the character sets out to do, in words"},
-                   "ability": {**ABILITY, "description": "The ability the character does it with"}},
+                   "ability": ABILITY},
                   ("round", "intent", "ability")),
           False),
     _tool(RESOLVE, "Close the round and ask for the next scene. The game master calls it once every character that "
@@ -56,16 +59,27 @@ TOOLS = [
 EFFECTS: dict[str, str] = {TABLE: "reads_only", TURN: "may_change", RESOLVE: "may_change", OPEN: "may_change"}
 
 
-def _member(member: Character, declared: frozenset[str]) -> dict[str, object]:
+def _member(table: Table, member: Character, declared: frozenset[str]) -> dict[str, object]:
     return {"seat": member.seat, "name": member.name, "operator": member.operator, "hp": member.hp,
-            "max_hp": member.max_hp, "down": member.down, "items": list(member.items),
+            "max_hp": table.max_hp_of(member), "down": member.down, "items": list(member.items),
             "abilities": member.abilities.to_json(), "declared": member.seat in declared}
+
+
+def _ruleset(table: Table) -> dict[str, object]:
+    """The rules the table plays by, in the campaign's language: the abilities
+    a declaration names by id, and the dice a check rolls."""
+    ruleset, language = table.ruleset, table.language
+    return {"name": ruleset.name, "title": ruleset.title.in_language(language),
+            "about": ruleset.about.in_language(language),
+            "abilities": [{"id": ability.id, "name": ability.name.in_language(language)}
+                          for ability in ruleset.abilities],
+            "dice": {"count": ruleset.dice.count, "sides": ruleset.dice.sides}}
 
 
 def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
     return {"seat": declaration.seat, "intent": declaration.intent,
-            "ability": None if declaration.ability is None else declaration.ability.value,
+            "ability": declaration.ability,
             "die": None if roll is None else roll.die, "total": None if roll is None else roll.total,
             "dc": None if roll is None else roll.dc, "success": None if roll is None else roll.success}
 
@@ -89,12 +103,12 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
     declared = table.declared_seats()
     return {
         "campaign": table.campaign_id, "premise": table.premise, "language": table.language,
-        "theme": table.theme,
+        "theme": table.theme, "ruleset": _ruleset(table),
         "round": table.round_no, "ended": table.ended, "seat": caller,
         "at_the_table": mine is not None, "seats_open": not table.closed, "your_turn": owed,
-        "you": None if mine is None else _member(mine, declared),
+        "you": None if mine is None else _member(table, mine, declared),
         "scene": None if table.scene is None else _scene(table.scene),
-        "party": [_member(member, declared) for member in table.characters],
+        "party": [_member(table, member, declared) for member in table.characters],
         "declarations": [_declaration(d) for d in table.declarations if d.round_no == table.round_no],
         "waiting_for": list(table.waiting_for()),
         "round_closed": table.resolving, "narration_pending": table.pending is not None,

@@ -4340,6 +4340,49 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a peer's refused walk does not refuse this save" true
         (save ~id:"third" (walk "imp") = []))
 
+(* A patch file put in the folder by hand never went through a save, so the
+   scan holds it to the walk laws a file can break. Who hosts a walk is not
+   written in the file, so the scan refuses nothing on it. *)
+let test_scanning_runs_the_walk_laws () =
+  with_temp_dir (fun config_root ->
+      Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+      let write ?(enabled = true) id walks =
+        Out_channel.with_open_bin
+          (Patchbay_toml.patch_file_path ~config_root ~id)
+          (fun file ->
+            output_string file
+              (Printf.sprintf
+                 "[patch]\nname = %S\nenabled = %b\noperator_authority = true\n%s"
+                 id enabled walks))
+      in
+      let walk keeper =
+        Printf.sprintf "[[walks]]\nid = \"imp-guest\"\nkeeper = %S\n" keeper
+      in
+      write "once" (walk "imp");
+      write "borrowed" (walk "pat");
+      write "twice" (walk "imp" ^ walk "imp");
+      write ~enabled:false "off" (walk "imp" ^ walk "imp");
+      let scan = Patchbay_toml.scan_dir ~config_root in
+      Alcotest.(check (list string)) "the patches the laws leave"
+        [ "borrowed"; "off"; "once" ]
+        (List.map
+           (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
+           scan.active_patches);
+      Alcotest.(check (list (triple string string string)))
+        "the patch that declares one walk twice is set aside, with the law"
+        [
+          ( "twice",
+            "walk_law",
+            Patchbay_walks.refusal_to_string
+              (Patch_walk_laws.Duplicate_walk ("twice", walk_slug "imp-guest")) );
+        ]
+        (List.map
+           (fun (row : Patchbay_toml.refused_patch) ->
+             ( row.id_or_file,
+               Patchbay_toml.refused_reason_to_string row.reason,
+               row.detail ))
+           scan.refused_patches))
+
 (* A walk runs a Keeper's persona and runtime (RFC §3.10), so a patch that
    declares one is written and deleted with Operator authority, as a patch
    with an in.act cable is. *)
@@ -4683,6 +4726,8 @@ let () =
             test_a_declared_walk_is_placed;
           Alcotest.test_case "a cable asks for the walk its patch declares"
             `Quick test_a_cable_asks_for_the_walk_its_patch_declares;
+          Alcotest.test_case "scanning runs the walk laws" `Quick
+            test_scanning_runs_the_walk_laws;
           Alcotest.test_case "saving runs the walk laws" `Quick
             test_saving_runs_the_walk_laws;
           Alcotest.test_case "a patch with walks is an Operator's" `Quick

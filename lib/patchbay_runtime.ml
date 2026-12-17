@@ -1451,6 +1451,7 @@ let read_patches ~config_root =
           | Patchbay_toml.Refused_invalid_toml
           | Patchbay_toml.Refused_invalid_schema
           | Patchbay_toml.Refused_invalid_graph
+          | Patchbay_toml.Refused_walk_law
           | Patchbay_toml.Refused_duplicate_id ->
               None)
         scan.refused_patches;

@@ -310,6 +310,9 @@ let check ~is_operator_keeper patches =
   in
   Laws.check equal_law_walk equal_guest_app decls cables
 
+(* Whether a host is an operator Keeper is not written in a patch file. *)
+let check_written patches = check ~is_operator_keeper:(fun (_ : string) -> true) patches
+
 let refused_walk : refusal -> law_walk = function
   | Laws.Duplicate_walk w
   | Laws.Host_not_operator w

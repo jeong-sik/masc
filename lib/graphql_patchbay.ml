@@ -1779,6 +1779,7 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       | Refused_invalid_toml
       | Refused_invalid_schema
       | Refused_invalid_graph
+      | Refused_walk_law
       | Refused_duplicate_id ->
         sanitize_host_paths ~base_path ~config_root ~access item.id_or_file
     in

@@ -57,11 +57,7 @@ export const keeperChannelBindingsQuery = graphql`
 
 export const KEEPER_CHANNEL_BINDINGS_KEY = 'keepers:channel-bindings'
 
-/**
- * What the server announces when a connector's bindings, names or state change. The observer also files
- * that announcement under `gate` and `connectors`; this read does not listen there, because `gate` carries
- * every Keeper's queue and approval changes too, and each of those would ask the server again.
- */
+/** What the server announces when a connector's bindings, names or state change. */
 export const CONNECTOR_TOPICS = ['gate_connector_changed'] as const
 
 const SIGNED_OUT = 'signed_out'

@@ -46,6 +46,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import { followReads, type ServerRead } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -589,7 +590,7 @@ const inboxReads = {
     key: 'work:inbox:channel-gate',
     label: 'Channel Gate 대기열',
     path: '/graphql',
-    topics: ['gate', 'approval:pending', 'approval:resolved', 'approval:summary_updated'],
+    topics: ['approval:pending', 'approval:resolved', 'approval:summary_updated'],
     decode: (): InboxGatePayload => {
       throw new Error('channel_gate reads via readInboxDashboardGate')
     },
@@ -631,6 +632,19 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
     case 'expired':
       return `${formatDuration(timeout.overdueSec)} 전에 대기 한도 지남 (대기 한도 ${formatDuration(timeout.timeoutSec)})`
   }
+}
+
+/**
+ * The server reads each list follows by the notices that name them (RFC a-notice-names-the-read-that-changed
+ * §3.4). The Channel Gate list reads the queue, the rules and both Gate modes together. The raw events in
+ * `topics` stay as well: their ids mark the rows they changed.
+ */
+const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> = {
+  tool_approval: ['tool_approvals'],
+  keeper_ask: ['keeper_asks'],
+  channel_gate: ['gate_queue', 'gate_policy'],
+  goal_confirmation: ['goals'],
+  schedule_failure: [],
 }
 
 const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
@@ -869,6 +883,14 @@ export function InboxTab(props: WorkspaceViewProps) {
       }
       queueRefresh(sources)
     })
+    const followed = [...new Set(availableSources.flatMap((source) => INBOX_SOURCE_READS[source]))]
+    const stopFollowing = followReads(followed, (due, cause) => {
+      // The reconnect listener below reads every list.
+      if (cause === 'maybe_behind' || !isEpochCurrent(epoch)) return
+      const sources = availableSources.filter((source) => INBOX_SOURCE_READS[source].some((read) => due.includes(read)))
+      for (const source of sources) resourceCache.invalidateKey(inboxReads[source].key)
+      queueRefresh(sources)
+    })
     const unsubResync = subscribeObserverResync((reason) => {
       invalidateSources()
       if (reason === 'observer_resync_required') queueRefresh(availableSources)
@@ -876,6 +898,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     const unsubReconnect = subscribeObserverReconnect(() => queueRefresh(availableSources))
     return () => {
       unsub()
+      stopFollowing()
       unsubResync()
       unsubReconnect()
       if (timer !== null) clearTimeout(timer)
@@ -1134,7 +1157,6 @@ export function InboxTab(props: WorkspaceViewProps) {
         : `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨`,
     })
     rereadHitlAfterDecision(['gate'])
-    resourceCache.invalidateTopic('gate')
     await loadInbox('manual', ['channel_gate'])
     void refreshPendingHitl()
   }
@@ -1153,7 +1175,6 @@ export function InboxTab(props: WorkspaceViewProps) {
       })
       if (!isEpochCurrent(epoch)) return
       setFeedback({ kind: 'ok', message: `Gate ${item.id} Auto-Judge 재시도를 요청했습니다.` })
-      resourceCache.invalidateTopic('gate')
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
@@ -1180,7 +1201,6 @@ export function InboxTab(props: WorkspaceViewProps) {
           ? `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨 · 감사 기록 저장 실패`
           : `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨`,
       })
-      resourceCache.invalidateTopic('gate')
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
@@ -1224,7 +1244,6 @@ export function InboxTab(props: WorkspaceViewProps) {
           message: `${label} Gate 모드: ${gateModeLabel(nextMode)}`,
         })
       }
-      resourceCache.invalidateTopic('gate')
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (selectEl) selectEl.value = prevMode

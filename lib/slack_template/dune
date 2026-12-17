@@ -1,6 +1,6 @@
 (include_subdirs no)
-(wrapped false)
 (library
+ (wrapped false)
  (name slack_template)
  (public_name masc.slack_template)
  (libraries yojson otoml masc.masc_core masc.embedded_config))

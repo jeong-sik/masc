@@ -57,11 +57,27 @@ let in_room address rows =
   List.exists (fun op -> Option.exists (Laws.same_conversation String.equal key) (room op)) rows
 ;;
 
-let waiting_in_room ~path address =
+(* A fork takes a message only while no ordinary turn of its room waits.
+   A turn of the room queued after that is either a message that an
+   earlier fork handed back, under that fork's operation id, or a later
+   message that the idle Keeper took itself. Only the first comes before
+   this fork's message. *)
+let returned_before ~path ~directory (row : Store.row) address =
+  let key = Keeper_fork_dialogue.key address in
+  let earlier (op : Keeper_chat_operation.t) =
+    if not (Option.exists (Laws.same_conversation String.equal key) (room op)) then Ok false
+    else
+      let operation = Keeper_chat_operation.Operation_id.to_string op.operation_id in
+      match Store.dialogue_record (Some row.database) ~directory ~keeper:row.input.keeper ~operation with
+      | Ok (Some fork) -> Ok (Int64.compare fork.ticket row.ticket < 0)
+      | Ok None -> Ok false
+      | Error error -> Error (Store.describe error) in
   match Chat.inspect_pending_inputs ~path with
-  | Ok (Some rows) -> Ok (in_room address rows)
   | Ok None -> Ok false
-  | Error _ as error -> error
+  | Error error -> Error (Chat.error_to_string error)
+  | Ok (Some ops) ->
+    List.fold_left (fun found op ->
+      Result.bind found (fun found -> if found then Ok true else earlier op)) (Ok false) ops
 ;;
 
 let pending_turn store address =

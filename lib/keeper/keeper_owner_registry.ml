@@ -1446,12 +1446,12 @@ let begin_stopping_all ~base_path =
     Ok results
 ;;
 
-let room_waits ~base_path ~keeper_name address =
+let earlier_message_waits ~base_path (row : Keeper_fork_store.row) address =
   match find_pool ~purpose:Admission base_path with
   | Error error -> Error (lookup_error_to_string error)
   | Ok pool ->
-    Keeper_fork_order.waiting_in_room ~path:(operation_store_path pool keeper_name) address
-    |> Result.map_error Keeper_chat_operation_store.error_to_string
+    Keeper_fork_order.returned_before ~path:(operation_store_path pool row.input.keeper)
+      ~directory:(Common.masc_dir_from_base_path ~base_path) row address
 ;;
 
 module For_testing = struct

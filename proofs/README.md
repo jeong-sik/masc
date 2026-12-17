@@ -139,7 +139,9 @@ room's answers in order and are written by hand in OCaml, not extracted: [the
 fork store](../lib/keeper_fork/keeper_fork_store.ml) lets a settled channel
 reply hold its room for the next fork until it joins, and [the fork
 service](../lib/keeper/keeper_fork_service.ml) hands a message back when an
-earlier message of its room waits for the Keeper's own turn.
+earlier fork of its room handed its message back and that message still waits
+in the Keeper's queue. A later message that the idle Keeper took itself does
+not send it back.
 
 After an asynchronous reservation check, `model_admission` requires the
 same active owner and station. A revoked reservation stays untouched.

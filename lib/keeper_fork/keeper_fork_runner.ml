@@ -666,7 +666,8 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
       let busy = ref 0 and blocked = ref [] in
       List.iter (fun (r : Store.row) ->
         if Keeper_fork_laws.occupied r.phase then incr busy;
-        if Store.held r || Keeper_fork_laws.occupied r.phase || not (absent r.id) then
+        if Store.holds_room ~trace ~uid:owner.uid r || Keeper_fork_laws.occupied r.phase
+           || not (absent r.id) then
           blocked := Keeper_fork.resource r.input :: !blocked;
         match r.input.source with
         | Panel p when Store.held r ->

@@ -168,17 +168,25 @@ let hand_back ~uid ~base_path ~database =
      | Owner.Ordinary_turn {existing=true;_} -> true
      | Ordinary_turn {existing=false;_} | Channel_fork _ -> false);
   check "one operation" ((Owner.operation_projection owner).queued_count=1);
-  let waits (d:D.t) = Registry.room_waits ~base_path ~keeper_name:keeper d.address |> require in
-  let _,later,_,_ = envelope ~uid ~network:`Slack ~root:"1.0" ~event:"1.1" ~speaker:"999" () in
-  let _,elsewhere,_,_ = envelope ~uid ~network:`Slack ~event:"2.0" () in
-  check "a later fork of the room sees the message waiting for the Keeper"
-    (waits later && not (waits elsewhere));
   check "the room waits for the fork to join" (not (Owner.operation_projection owner).has_claimable_queued);
   ignore (ok (S.accept_receipt db ~now:4. failed receipt));
   ignore (Owner.wake_operation_drain owner |> Result.map_error Owner.error_to_string |> require);
   check "then the turn can start" (Owner.operation_projection owner).has_claimable_queued;
   check "no transcript line from the fork"
-    (Chat.load_all_result ~base_dir:base_path ~keeper_name:keeper |> Result.get_ok = [])
+    (Chat.load_all_result ~base_dir:base_path ~keeper_name:keeper |> Result.get_ok = []);
+  let fork ?root ~event () =
+    let input,d,_,_ = envelope ~uid ~network:`Slack ?root ~event ~speaker:"999" () in
+    match ok (S.submit db ~now:5. input) with S.Created row | S.Existing row -> row,d in
+  let waits (row,(d:D.t)) = Registry.earlier_message_waits ~base_path row d.address |> require in
+  check "a later message of the room goes back behind the returned one"
+    (waits (fork ~root:"1.0" ~event:"1.1" ()));
+  let _,taken,_,_ = envelope ~uid ~network:`Slack ~root:"2.0" ~event:"2.1" () in
+  let operation_id,source,input = ordinary taken in
+  ignore (Registry.submit_connector_operation ~base_path ~keeper_name:keeper
+      ~operation_id ~source ~input ~offer:None
+    |> Result.map_error Registry.command_error_to_string |> require);
+  check "a later message the Keeper took itself sends no earlier one back"
+    (not (waits (fork ~event:"2.0" ())))
 ;;
 
 let transcript ~uid ~base_path ~database =

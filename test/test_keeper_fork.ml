@@ -93,7 +93,7 @@ let conversations db reopen path =
   let answered = delivery db (snd (dialogue ~speaker:"B" "2")) second "B's answer" in
   ignore (ack db answered);
   let restored = some (previous (find (reopen ()) follow.id)) in
-  check "the speaker's last confirmed message survives reopening and a delayed join"
+  check "the speaker's last confirmed message survives reopening"
     (restored.previous_id=a.id && restored.question=first.context && restored.answer="first answer");
   check "no read from the future" (previous first_running = None);
   check "distinct thread or application" (previous another = None && previous discord = None);

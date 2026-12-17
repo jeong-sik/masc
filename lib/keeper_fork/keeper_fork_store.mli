@@ -160,5 +160,8 @@ val receipt : row -> string option
 val held : row -> bool
 (** An unresolved send still holds its resource. Never a channel reply: no
     evidence could end that hold. *)
+val holds_room : trace:string -> uid:string option -> row -> bool
+(** The next fork of this row's resource waits: an unresolved send, or a
+    settled channel reply of this lifetime that has not joined yet. *)
 val ready_in_order : row list -> row list
 (** Ready results in settlement order, independent of unfinished siblings. *)

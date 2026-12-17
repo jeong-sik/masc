@@ -885,6 +885,8 @@ let awaits_join r =
      | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> false)
 ;;
 
+let holds_room ~trace ~uid r = held r || (awaits_join r && Fork.owned ~trace ~uid r.input)
+
 let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
@@ -895,9 +897,7 @@ let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
         List.fold_left (fun (busy, holds, reverse) r ->
           let key = Fork.resource r.input in
           let busy = if Laws.occupied r.phase then key :: busy else busy in
-          let holds =
-            if held r || (awaits_join r && Fork.owned ~trace ~uid r.input) then key :: holds
-            else holds in
+          let holds = if holds_room ~trace ~uid r then key :: holds else holds in
           match r.phase with
           | Waiting when Fork.owned ~trace ~uid r.input && not (Resources.mem seen key) ->
             (* A later ticket cannot inherit a missing preflight. *)

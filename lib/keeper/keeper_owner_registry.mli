@@ -404,14 +404,14 @@ val begin_stopping_all
     after each active child has joined its terminal persistence attempt. The
     fence refuses every lookup except the native call receipt commands above. *)
 
-val room_waits
+val earlier_message_waits
   :  base_path:string
-  -> keeper_name:string
+  -> Keeper_fork_store.row
   -> Keeper_fork_dialogue.address
   -> (bool, string) result
-(** Whether ordinary work of this Slack thread or Discord channel is queued
-    or running for the Keeper. A blocking read-only read of its queue, for a
-    channel fork that must not answer before it. *)
+(** Whether an earlier message of this Slack thread or Discord channel went
+    back from its fork to the Keeper's queue and still waits there. A
+    blocking read-only read, for a channel fork that must not answer first. *)
 
 val install_error_to_string : install_error -> string
 val lookup_error_to_string : lookup_error -> string

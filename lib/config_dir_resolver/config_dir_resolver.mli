@@ -215,13 +215,13 @@ val locks_dir : base_path:string -> string
 
 val config_patch_lock_path : base_path:string -> string
 (** [<base_path>/.masc/locks/config-patch.lock]. A dashboard config patch of
-    a Keeper or group file, and the GraphQL group save, group delete and
-    group assignment, hold this one lock from reading a file through writing
-    it back. All take the path from here, so none of them writes over a
-    change another made after its read. Writers outside this list do not
-    take it. Some of them, for example keeper_up, preset restore and Keeper
-    removal, write a Keeper file under the Keeper manifest lock; the group
-    assignment takes that lock too, after this one. *)
+    a Keeper or group file, the GraphQL group save, group delete and group
+    assignment, keeper_up and the Keeper declaration commit hold this one
+    lock from reading a file through writing it back. All take the path from
+    here, so none of them writes over a change another made after its read.
+    Writers that never store a group do not take it, for example preset
+    restore, which writes only instructions, and Keeper removal.
+    [Keeper_group_config.with_group_config_lock] gives the lock order. *)
 
 val packages_dir : base_path:string -> string
 (** [<base_path>/.masc/packages/]. Installed Lane Add-on package folders: the

@@ -73,6 +73,7 @@ type config_write =
 
 type refusal =
   | Profile_resolution_refused of string
+  | Group_refused of string
   | Shutdown_preflight_failed of string
   | Revision_conflict of Keeper_turn_up_config_persistence.conflict
   | Publication_rolled_back of string
@@ -86,6 +87,7 @@ let config_revision_conflict_code = "keeper_config_revision_conflict"
 
 let refusal_code = function
   | Profile_resolution_refused _ -> "keeper_config_profile_refused"
+  | Group_refused _ -> "keeper_config_group_refused"
   | Shutdown_preflight_failed _ -> "keeper_shutdown_preflight_failed"
   | Revision_conflict _ -> config_revision_conflict_code
   | Publication_rolled_back _ -> "keeper_config_publication_rolled_back"
@@ -101,6 +103,7 @@ let refusal_code = function
    reconciliation pair. *)
 let config_write_of_refusal = function
   | Profile_resolution_refused _
+  | Group_refused _
   | Shutdown_preflight_failed _
   | Revision_conflict _
   | Publication_rolled_back _ -> Config_unchanged
@@ -383,6 +386,7 @@ let refusal_error_json refusal =
   | Composite_reconciliation_required state ->
     composite_reconciliation_required_data state
   | Profile_resolution_refused detail
+  | Group_refused detail
   | Shutdown_preflight_failed detail
   | Publication_rolled_back detail
   | Failed_after_commit detail ->
@@ -695,6 +699,14 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
                  (Keeper_turn_up_config_persistence.Revision_conflict conflict) ->
                refused_with_data ~class_:Tool_result.Workflow_rejection
                  (Revision_conflict conflict)
+             | Error (Keeper_turn_up_config_persistence.Group_refused error) ->
+               (* The group this update stores names no group file. The commit
+                  checked it under the group config lock and wrote nothing. *)
+               let msg = Keeper_group_config.stored_group_error_to_string error in
+               Update_refused
+                 { result = tool_result_error ~class_:Tool_result.Policy_rejection msg
+                 ; refusal = Group_refused msg
+                 }
              | Error (Keeper_turn_up_config_persistence.Io_error detail) ->
                Otel_metric_store.inc_counter
                  Keeper_metrics.(to_string TurnUpUpdateFailures)

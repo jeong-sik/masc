@@ -394,7 +394,9 @@
   masc.patch_walk_store
   ; Keeper_check_verdict keeps a failure's steps in its [items], and
   ; Keeper_check_chain asks it whether a failure shrank.
-  masc.failure_progress_laws)
+  masc.failure_progress_laws
+  ; keeper_up and the declaration commit pick the group they check with it.
+  masc.group_membership_laws)
  (preprocess
   (pps
    ppx_deriving_yojson

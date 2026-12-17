@@ -468,8 +468,12 @@ let parse
     let remote_endpoint_res = parse_remote_endpoint args in
     let group_res = parse_group args in
     (* The group this call stores has to name a group file that exists and
-       reads. Whether the name resolves is decided here, like a
-       [remote_endpoint] name below, and not again by the callers. *)
+       reads. It is checked here so that a call naming no group file is
+       refused before the profile's preflight runs. The commit checks it
+       again under the group config lock
+       ([Keeper_turn_up_config_persistence.commit_configuration]), and that
+       check is the one that holds when the file is written: a group delete
+       can land between this one and the write. *)
     let group_res =
       match group_res with
       | Ok (true, Some group) -> (

@@ -334,18 +334,17 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         code, lines, prompts = await self.dry_run(a_song("Song songaaaaaa0", "Song songaaaaaa1"))
         self.assertEqual(code, 0)
         self.assertEqual([(line["chapter"], line["candidates"], line["agreed"], line["listed"]["pick"]["label"],
-                           line["reversed"]["pick"]["label"], line["listed"]["pick"]["track_id"])
+                           line["turned"]["pick"]["label"], line["listed"]["pick"]["track_id"])
                           for line in lines[:-1]],
-                         [(1, 4, True, "s0", "s3", "songaaaaaa0"), (2, 2, True, "s0", "s1", "songaaaaaa1")])
+                         [(1, 4, True, "s0", "s2", "songaaaaaa0"), (2, 2, True, "s0", "s1", "songaaaaaa1")])
         self.assertEqual(lines[-1] | {"slowest_ms": None},
                          {"summary": True, "refused_books": 0, "chapters": 2, "questions": 4, "answered": 4,
-                          "picked": 2, "agreed": 2, "slowest_ms": None, "timeout_seconds": 30, "pass": True})
+                          "agreed": 2, "slowest_ms": None, "timeout_seconds": 30, "pass": True})
         self.assertEqual(len(prompts), 4)
-        self.assertEqual([title for _label, title in listed_songs(prompts[0])],
-                         ["Song songaaaaaa0", "Song songaaaaaa0 (Official Video)", "Song songaaaaaa1",
-                          "Song songaaaaaa4"])
-        self.assertEqual(listed_songs(prompts[1]), [(f"s{n}", title) for n, (_label, title)
-                                                    in enumerate(reversed(listed_songs(prompts[0])))])
+        titles = [title for _label, title in listed_songs(prompts[0])]
+        self.assertEqual(titles, ["Song songaaaaaa0", "Song songaaaaaa0 (Official Video)", "Song songaaaaaa1",
+                                  "Song songaaaaaa4"])
+        self.assertEqual(listed_songs(prompts[1]), [(f"s{n}", title) for n, title in enumerate(titles[2:] + titles[:2])])
         for text in prompts[:2]:
             self.assertIn("piece A\npiece B", text)
             self.assertNotIn("piece C", text)
@@ -358,21 +357,55 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_model_that_names_a_place_in_the_list_fails_although_every_number_is_listed(self):
         code, lines, _prompts = await self.dry_run(a_place("s0"))
         self.assertEqual(code, 1)
-        self.assertEqual([(line["agreed"], line["listed"]["pick"]["track_id"], line["reversed"]["pick"]["track_id"])
+        self.assertEqual([(line["agreed"], line["listed"]["pick"]["track_id"], line["turned"]["pick"]["track_id"])
                           for line in lines[:-1]],
-                         [(False, "songaaaaaa0", "songaaaaaa4"), (False, "songaaaaaa1", "songaaaaaa4")])
-        self.assertEqual({k: lines[-1][k] for k in ("answered", "picked", "agreed", "pass")},
-                         {"answered": 4, "picked": 2, "agreed": 0, "pass": False})
+                         [(False, "songaaaaaa0", "songaaaaaa1"), (False, "songaaaaaa1", "songaaaaaa4")])
+        self.assertEqual({k: lines[-1][k] for k in ("answered", "agreed", "pass")},
+                         {"answered": 4, "agreed": 0, "pass": False})
+
+    def test_every_song_gets_a_new_number_in_the_second_order(self):
+        script = load_dry_run()
+        for n in range(1, 8):
+            tracks = [{"id": f"t{i}", "artist": "Kim", "title": f"Song {i}"} for i in range(n)]
+            songs = candidates(tracks, set())
+            other = script.turned(tracks, songs, set())
+            with self.subTest(n=n):
+                self.assertEqual(sorted(c.track_id for c in other), sorted(c.track_id for c in songs))
+                self.assertEqual([c.label for c in other], [c.label for c in songs])
+                moved = [a.track_id != b.track_id for a, b in zip(songs, other)]
+                self.assertEqual(moved, [n > 1] * n)
+
+    async def first_chapter(self, pick: Callable[[str], str]) -> dict:
+        _code, lines, _prompts = await self.dry_run(pick)
+        return lines[0]
+
+    @staticmethod
+    def by_first_song(first: str, other: str) -> Callable[[str], str]:
+        """Names `first` in a list that starts with song 0 and `other` in any other list."""
+        def pick(text: str) -> str:
+            songs = listed_songs(text)
+            return a_song(first if songs[0][1] == "Song songaaaaaa0" else other)(text)
+        return pick
 
     async def test_another_upload_of_the_same_song_counts_as_the_same_song(self):
-        # Song 3 is listed second, so the last upload of song 0 in each list is a different one.
-        def last_upload(text: str) -> str:
-            return next((label for label, title in reversed(listed_songs(text))
-                         if title.startswith("Song songaaaaaa0")), "s9")
-        _code, lines, _prompts = await self.dry_run(last_upload)
-        first = lines[0]
-        self.assertEqual((first["agreed"], first["listed"]["pick"]["track_id"], first["reversed"]["pick"]["track_id"]),
-                         (True, "songaaaaaa3", "songaaaaaa0"))
+        line = await self.first_chapter(self.by_first_song("Song songaaaaaa0", "Song songaaaaaa0 (Official Video)"))
+        self.assertEqual((line["agreed"], line["listed"]["pick"]["track_id"], line["turned"]["pick"]["track_id"]),
+                         (True, "songaaaaaa0", "songaaaaaa3"))
+
+    async def test_recordings_the_station_declares_equal_count_as_the_same_song_whatever_their_titles(self):
+        private(self.root / "station.toml", b'[station]\nname = "Test"\nsong_cooldown_hours = 1\n\n'
+                b'[[recordings]]\ntracks = ["songaaaaaa1", "songaaaaaa4"]\n')
+        line = await self.first_chapter(self.by_first_song("Song songaaaaaa1", "Song songaaaaaa4"))
+        self.assertEqual((line["agreed"], line["listed"]["pick"]["track_id"], line["turned"]["pick"]["track_id"]),
+                         (True, "songaaaaaa1", "songaaaaaa4"))
+
+    async def test_a_chapter_offered_one_song_never_agrees(self):
+        private(self.root / "station.toml", b'[station]\nname = "Test"\nsong_cooldown_hours = 1\n'
+                b'unavailable_youtube_embeds = ["songaaaaaa3", "songaaaaaa4"]\n')
+        code, lines, _prompts = await self.dry_run(a_song("Song songaaaaaa0", "Song songaaaaaa1"))
+        self.assertEqual([(line["candidates"], line["agreed"], line["turned"]["pick"]["track_id"])
+                          for line in lines[:-1]], [(2, True, "songaaaaaa0"), (1, False, "songaaaaaa1")])
+        self.assertEqual((code, lines[-1]["agreed"]), (0, 1))
 
     async def test_a_run_stops_when_its_list_runs_out(self):
         private(self.root / "station.toml", b'[station]\nname = "Test"\nsong_cooldown_hours = 1\n'
@@ -389,10 +422,10 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_picks_outside_the_list_fail_the_bar(self):
         code, lines, _prompts = await self.dry_run(a_place("s9"))
         self.assertEqual(code, 1)
-        self.assertEqual([(line["agreed"], line["listed"]["outcome"], line["reversed"]["outcome"])
+        self.assertEqual([(line["agreed"], line["listed"]["outcome"], line["turned"]["outcome"])
                           for line in lines[:-1]], [(False, "out_of_list", "out_of_list")] * 2)
-        self.assertEqual({k: lines[-1][k] for k in ("answered", "picked", "agreed", "pass")},
-                         {"answered": 4, "picked": 0, "agreed": 0, "pass": False})
+        self.assertEqual({k: lines[-1][k] for k in ("answered", "agreed", "pass")},
+                         {"answered": 4, "agreed": 0, "pass": False})
 
 
 class BarTests(unittest.TestCase):
@@ -403,8 +436,8 @@ class BarTests(unittest.TestCase):
 
     def judged(self, odd: list[tuple[Answer, Answer]], *, chapters: int = 17, refused_books: int = 0) -> bool:
         script = load_dry_run()
-        runs = [script.Chapter(listed, flipped, False) for listed, flipped in odd]
-        runs += [script.Chapter(self.PICKED, self.PICKED, True)] * (chapters - len(odd))
+        runs = [script.NotAgreed(listed, other) for listed, other in odd]
+        runs += [script.Agreed(self.PICKED, self.PICKED)] * (chapters - len(odd))
         return script.summary(runs, refused_books, 240)["pass"]
 
     def test_one_chapter_without_agreement_passes_and_two_do_not(self):
@@ -423,9 +456,11 @@ class BarTests(unittest.TestCase):
                 with self.subTest(miss=miss, odd=odd):
                     self.assertFalse(self.judged([odd]))
 
-    def test_a_refused_book_or_an_empty_run_fails(self):
+    def test_a_refused_book_an_empty_run_or_a_run_of_one_chapter_fails(self):
         self.assertFalse(self.judged([], refused_books=1))
         self.assertFalse(self.judged([], chapters=0))
+        self.assertFalse(self.judged([], chapters=1))
+        self.assertTrue(self.judged([], chapters=2))
 
 
 if __name__ == "__main__":

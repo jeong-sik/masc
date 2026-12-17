@@ -3,9 +3,9 @@
 
 The station's state is copied first, so the running station's database is
 only read. The reading list is loaded the way the station loads it, so the
-chapters are the ones it would read. Each chapter is asked once, one after
-another, twice: once with the candidates in the station's order and once
-with the list reversed, so every song but the middle one gets a new number.
+chapters are the ones it would read. Chapters are asked one after another,
+each twice: once with the candidates in the station's order and once with the
+back half of the list moved to the front, so every song gets a new number.
 The candidates are the songs a presenter played to the end on the
 channel in the last seven days, minus embeds marked unavailable and, when the
 station limits repeats, minus songs the repeat rule or a scheduled play holds
@@ -18,15 +18,18 @@ The station's own list can differ: it also drops songs held by scripts under
 review and songs that do not fit before the next hourly spot, and it resolves
 station clips recorded before an upgrade to the original song.
 
-A chapter agrees when both orders pick the same song; another upload of it
-counts as the same song. A model that reads the songs agrees; one that picks a
-place in the list does not, even though every number it gives is in the list.
+A chapter agrees when both orders pick the same song; another upload of it,
+by the station's own same-song rule, counts as the same song. A model that
+reads the songs agrees; one that picks a place in the list does not, even
+though every number it gives is in the list. A chapter offered one song has
+no second order, so it never agrees.
 
 Prints one JSON line per chapter, then a summary judged against the switch-on
 bar: no refused book, every question answered within the model's timeout, and
 at most one chapter that does not agree. A number outside the list and a
-broken reply leave a chapter without agreement. The bar is written for the whole
-list; a run limited with --book is judged the same way. An operator still
+broken reply leave a chapter without agreement, and a run of one chapter never
+passes. The bar is written for the whole list; a run limited with --book is
+judged the same way. An operator still
 reads the picks and approves them. Exits 1 when the bar is not met and 2 when
 the run could not start.
 """
@@ -91,18 +94,38 @@ def copy_state(state_dir: Path, into: Path) -> RadioStore:
 
 
 @dataclass(frozen=True, slots=True)
-class Chapter:
-    """One chapter asked in the station's order and in the reversed order."""
+class Agreed:
+    """Both orders named the same song."""
+
+    listed: Picked
+    turned: Picked
+
+
+@dataclass(frozen=True, slots=True)
+class NotAgreed:
+    """The orders named different songs, one of them gave no pick, or only one song was offered."""
 
     listed: Answer
-    flipped: Answer
-    agreed: bool
+    turned: Answer
 
 
-def same_song(store: RadioStore, station: StationConfig, listed: Answer, flipped: Answer) -> bool:
-    if not (isinstance(listed, Picked) and isinstance(flipped, Picked)):
-        return False
-    return flipped.song.track_id in expand(store, station, {listed.song.track_id}, set()).catalog
+type Chapter = Agreed | NotAgreed
+
+
+def turned(tracks: list[dict], songs: tuple[Candidate, ...], excluded: set[str]) -> tuple[Candidate, ...]:
+    """The same songs with the back half of the list first, numbered again: every song of two or more moves."""
+    by_id = {track["id"]: track for track in tracks}
+    order = [by_id[song.track_id] for song in songs]
+    half = (len(order) + 1) // 2
+    return candidates(order[half:] + order[:half], excluded)
+
+
+def compare(store: RadioStore, station: StationConfig, songs_offered: int,
+            listed: Answer, other: Answer) -> Chapter:
+    if (songs_offered > 1 and isinstance(listed, Picked) and isinstance(other, Picked)
+            and other.song.track_id in expand(store, station, {listed.song.track_id}, set()).catalog):
+        return Agreed(listed, other)
+    return NotAgreed(listed, other)
 
 
 def held_back(store: RadioStore, station: StationConfig, channel: str, now: float) -> set[str]:
@@ -127,32 +150,30 @@ def chapter_line(book: Book, index: int, songs_offered: int, chapter: Chapter) -
     return {
         "book": book.id, "title": book.title, "chapter": index + 1,
         "pieces": len(book.chapter_pieces(index)), "chapter_chars": len(chapter_text(book, index)),
-        "candidates": songs_offered, "agreed": chapter.agreed,
-        "listed": answer_line(chapter.listed), "reversed": answer_line(chapter.flipped),
+        "candidates": songs_offered, "agreed": isinstance(chapter, Agreed),
+        "listed": answer_line(chapter.listed), "turned": answer_line(chapter.turned),
     }
 
 
 def summary(chapters: list[Chapter], refused_books: int, timeout_seconds: int) -> dict:
-    answers = [a for c in chapters for a in (c.listed, c.flipped)]
+    answers = [a for c in chapters for a in (c.listed, c.turned)]
     answered = sum(1 for a in answers if not (isinstance(a, Missed) and a.miss in UNANSWERED))
-    agreed = sum(1 for c in chapters if c.agreed)
-    passed = (bool(chapters) and refused_books == 0 and answered == len(answers)
+    agreed = sum(1 for c in chapters if isinstance(c, Agreed))
+    passed = (len(chapters) > DISAGREEMENTS_ALLOWED and refused_books == 0 and answered == len(answers)
               and agreed >= len(chapters) - DISAGREEMENTS_ALLOWED)
     return {
         "summary": True, "refused_books": refused_books, "chapters": len(chapters),
-        "questions": len(answers), "answered": answered,
-        "picked": sum(1 for c in chapters if isinstance(c.listed, Picked)), "agreed": agreed,
+        "questions": len(answers), "answered": answered, "agreed": agreed,
         "slowest_ms": max((a.latency_ms for a in answers), default=None),
         "timeout_seconds": timeout_seconds, "pass": passed,
     }
 
 
 async def ask_both(model: ReadingSongModel, book: Book, index: int,
-                   listed: tuple[Candidate, ...], flipped: tuple[Candidate, ...]) -> tuple[Answer, Answer]:
+                   listed: tuple[Candidate, ...], other: tuple[Candidate, ...]) -> tuple[Answer, Answer]:
     text = chapter_text(book, index)
     first = await ask(model, prompt(book.title, book.author, text, listed), listed, timeout=model.timeout_seconds)
-    second = await ask(model, prompt(book.title, book.author, text, flipped), flipped,
-                       timeout=model.timeout_seconds)
+    second = await ask(model, prompt(book.title, book.author, text, other), other, timeout=model.timeout_seconds)
     return first, second
 
 
@@ -185,9 +206,8 @@ async def run(args: argparse.Namespace) -> int:
                     if not songs:
                         raise ValueError(f"No candidate songs left on {args.channel} for {book.id} "
                                          f"chapter {index + 1}")
-                    listed, flipped = await ask_both(model, book, index, songs,
-                                                     candidates(reversed(tracks), excluded))
-                    chapter = Chapter(listed, flipped, same_song(store, station, listed, flipped))
+                    listed, other = await ask_both(model, book, index, songs, turned(tracks, songs, excluded))
+                    chapter = compare(store, station, len(songs), listed, other)
                     if isinstance(listed, Picked) and station.limits_song_repeats:
                         excluded.update(expand(store, station, {listed.song.track_id}, set()).catalog)
                     chapters.append(chapter)

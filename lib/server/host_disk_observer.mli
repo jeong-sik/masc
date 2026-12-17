@@ -6,10 +6,10 @@
     [.masc] directory each time the previous measurement goes stale, every
     {!Keeper_disk_pressure.snapshot_ttl_sec} seconds.
     When the reading differs from the previous one, the fiber reports a
-    [host_disk] Dashboard observation for that workspace. The Shell read
-    model, which carries the reading, is rebuilt on it and announced as
-    [runtime_resolved] once published. Readers follow that announcement and
-    do not ask on a timer. *)
+    [host_disk] Dashboard observation for that workspace. Readers follow that
+    announcement and do not ask on a timer. They read [Query.hostDisk], which
+    answers from the same probe cache, so they get the reading the
+    announcement was made from. *)
 
 val install :
   state:Mcp_server.server_state -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit

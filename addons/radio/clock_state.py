@@ -13,7 +13,7 @@ from datetime import datetime
 import math
 from typing import TYPE_CHECKING
 
-from clock_model import Action, Air, Head, Occurrence, Panel, Regime, Slot, World
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World
 from models import PlaybackMode, PlayPurpose, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
 from station_breaks import timed_slot
@@ -270,6 +270,8 @@ class Reading:
     world: World
     # A presenter's question waits for the panel's answer before it airs (RFC §6.1, the report row).
     asked_ahead: bool
+    # The end that set `world.left`.
+    bound: Deadline
 
 
 def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
@@ -278,9 +280,10 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
 
     The tick has finished what had to end (`ended` is the segment that ended in
     this tick) and has not started anything new (RFC #60381 §3.5). `kept` is
-    programme music the clock ended before its own end to hand over to a line
-    (`AirEngine._music_exit`). The model plays music to its end (RFC §6.1, B6),
-    so for the model it is still on air.
+    a `[[gap]]` song the clock ended at a beat to hand over to a line
+    (`AirEngine._music_exit`). The model plays a station song to its end (RFC
+    §6.1, B6), so for the model it is still on air. The opening and the signal
+    keep their beat exits (§3.5), so they are never kept.
     """
     tz = st.tz()
     show, slot_start, slot_end = ch.current_show(now, tz)
@@ -297,13 +300,14 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
             panel = Panel.WAITING
         elif key is not None and air.pickup_holds_floor(ch.id, key, now):
             panel = Panel.PICKUP
-    deadlines: list[float] = [st.broadcast_day(now)[1]]
+    deadlines: list[tuple[float, Deadline]] = [(st.broadcast_day(now)[1], Deadline.DAY_END)]
     if ch.shows:
-        deadlines.append(slot_end)
+        deadlines.append((slot_end, Deadline.SLOT_END))
     if (timed := _next_timed_minute(st, now)) is not None:
-        deadlines.append(timed)
+        deadlines.append((timed, Deadline.TIMED_MINUTE))
     if window is not None:
-        deadlines.append(now + window)
+        deadlines.append((now + window, Deadline.ANSWER_WINDOW))
+    deadline, bound = min(deadlines, key=lambda end: end[0])
     listener = _listener(air, ch, st, show, slot_start, now)
     served, occurrence = _occurrence(air, ch, st, now)
     return Reading(served, World(
@@ -315,7 +319,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         turn=(turn := air._host_turns.get(ch.id)) is not None and turn.lock.locked(),
         panel=panel,
         air=on_air,
-        left=max(0, math.floor(min(deadlines) - now)),
+        left=max(0, math.floor(deadline - now)),
         opening=_opening(air, ch, show, host, listener, slot_start, slot_end, key, now),
         song=_song(air, ch, st, now),
         # The station has no edited news to fill with yet (RFC §6.1, last row).
@@ -325,4 +329,4 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,
         listener=listener,
-    ), asked_ahead)
+    ), asked_ahead, bound)

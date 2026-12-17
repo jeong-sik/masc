@@ -65,6 +65,15 @@ class Action(StrEnum):
     READ = "read"
 
 
+class Deadline(StrEnum):
+    """Which end set `left` (RFC #60381 §3.1). Not sent to the model; the shadow log records it."""
+
+    DAY_END = "day_end"
+    SLOT_END = "slot_end"
+    TIMED_MINUTE = "timed_minute"
+    ANSWER_WINDOW = "answer_window"
+
+
 def _seconds(value: int | None, name: str) -> None:
     if value is not None and value < 0:
         raise ValueError(f"{name} is negative")

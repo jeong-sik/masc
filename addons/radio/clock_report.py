@@ -27,13 +27,17 @@ from types import MappingProxyType
 from typing import assert_never
 
 from clock_decider import Unanswered
-from clock_model import Action, Air, Head, Occurrence, Panel, Refusal, Regime, Slot, World
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World
 from programme_music import MusicKind
 
-# The station's labels in `station_plays.category` that §6.1 names.
-# Notices are the reel's spoken kinds (station_breaks.py); interludes are programme music.
-NOTICES = frozenset({"bumper", "promo"})
+# The station's labels in `station_plays.category` that §6.1 names. Notices are
+# the reel's spoken kinds (station_breaks.py). `fit_handover` swaps an ID the slot
+# end would cut for the handover tone, so the tone is the same fill. A standby ID
+# from spots.json has no label. Interludes are programme music.
+IDS = frozenset({"bumper", "promo", "handover", None})
 INTERLUDES = frozenset({MusicKind.SIGNAL.value, MusicKind.GAP.value})
+# RFC #60381 §6 stage 1: three days of log.
+GATE_HOURS = 72
 
 FILLS = frozenset({Action.REPORT, Action.SONG, Action.NEWS, Action.READ})
 HOLDS = frozenset({Action.AMBIENCE, Action.SILENCE})
@@ -75,7 +79,9 @@ class Pair:
     number: int
     at: float
     channel: str
+    served: int
     world: World
+    bound: Deadline
     python: Action
     model: Action | Refusal | Unanswered
     started: Started | None
@@ -187,73 +193,82 @@ def read_line(number: int, text: str) -> Line:
     match rest:
         case {"state_error": str(error)}:
             return Fault(number, when, channel, error)
-        case {"world": world, "python": str(python), "model": model}:
+        case {"served": served, "world": world, "bound": bound, "python": str(python), "model": model}:
             state, chosen, answered = world_of(world), _member(Action, python), _model_of(model)
-            if state is None or chosen is None or answered is None:
+            served_, bound_ = _whole(served), _member(Deadline, bound)
+            if state is None or chosen is None or answered is None or served_ is None or bound_ is None:
                 return Unreadable(number, "a pair whose state or choices are not the model's")
             started = None
             if "started" in rest:
                 started = _started_of(rest["started"])
                 if started is None:
                     return Unreadable(number, "a start without its kind")
-            return Pair(number, when, channel, state, chosen, answered, started,
+            return Pair(number, when, channel, served_, state, bound_, chosen, answered, started,
                         "cut" in rest, rest.get("asked_ahead") is True)
         case _:
             return Unreadable(number, "neither a pair, a tick change nor a state error")
 
 
 def explains(row: Row, pair: Pair, model: Action) -> bool:
-    """Whether `row` of §6.1 describes this difference between the Python clock and the model."""
+    """Whether `row` of §6.1 describes this difference between the Python clock and the model.
+
+    Each predicate asks for what the row names on both sides. A loose one would
+    explain a state builder's mistake away, so a row whose evidence the log does
+    not carry stays narrow and the difference is left unexplained.
+    """
     w, p, m = pair.world, pair.python, model
     started = pair.started.air if pair.started is not None else None
     station = pair.started.station if pair.started is not None else None
+    due = w.occurrence is not None and w.occurrence.slot > pair.served
+    an_id = p is Action.TIMED and station in IDS
     match row:
         case Row.NOTICE_FILLS:
-            # A notice or a standby ID where no timed clip was due, or nothing while notices rest.
-            notice = p is Action.TIMED and w.occurrence is None and (station in NOTICES or station is None)
-            return (notice or p is Action.SILENCE) and m in FILLS | {Action.AMBIENCE}
+            # A notice or an ID where no timed clip is due, or nothing while notices rest.
+            return (an_id and not due and m in FILLS | HOLDS) or (p is Action.SILENCE and m in FILLS | {Action.AMBIENCE})
         case Row.INTERLUDE_AT_NOTICE:
             return (p is Action.SONG and station in INTERLUDES
-                    and ((m is Action.TIMED and w.occurrence is not None) or m in (FILLS | HOLDS) - {Action.SONG}))
+                    and ((m is Action.TIMED and due) or m in (FILLS | HOLDS) - {Action.SONG}))
         case Row.FREE_TIMED_MINUTE:
-            no_notice = (m is Action.TIMED and w.occurrence is not None and not w.occurrence.paid
-                         and p is not Action.TIMED)
-            crosses = ((p is Action.SONG and w.song is not None and w.song > w.left)
-                       or (p is Action.READ and w.part is not None and w.part > w.left))
-            return no_notice or crosses
+            unpaid = m is Action.TIMED and due and w.occurrence is not None and not w.occurrence.paid
+            length = w.song if p is Action.SONG else w.part if p is Action.READ else None
+            crosses = (pair.bound is Deadline.TIMED_MINUTE and length is not None and length > w.left
+                       and m in (FILLS | HOLDS) - {p})
+            return (unpaid and p is not Action.TIMED) or crosses
         case Row.RESERVE_DEFERRED:
             # Deferring with a notice instead is the first row.
             return m is Action.SONG and p is Action.SILENCE
         case Row.MUSIC_CUT_FOR_LINE:
-            return (pair.cut and w.air in (Air.SONG, Air.OPENING) and m is Action.CONTINUE
-                    and p in (Action.QUEUE, Action.PANEL))
+            return pair.cut and w.air is Air.SONG and m is Action.CONTINUE and p in (Action.QUEUE, Action.PANEL)
         case Row.FILL_WHILE_PANEL_WAITS:
-            return w.panel is Panel.WAITING and p in (Action.TIMED, Action.REPORT) and m in HOLDS | {Action.TIMED}
+            return w.panel is Panel.WAITING and (an_id or p is Action.REPORT) and m in HOLDS | {Action.TIMED}
         case Row.SONG_AFTER_DECLINE:
             return w.panel is Panel.PICKUP and p is Action.SONG and m in HOLDS
         case Row.NOTICES_AFTER_ANSWER:
             # After `panel_pickup_hold_seconds` the panel is `none` and a notice against a fill is the first row.
-            return p is Action.TIMED and w.panel is Panel.PICKUP and m in HOLDS
+            return w.panel is Panel.PICKUP and an_id and m in HOLDS
         case Row.TIMED_WAITS_FOR_TURN:
-            return m is Action.TIMED and p is not Action.TIMED and (w.turn or w.listener)
+            # 「대화가 열렸거나」 is the panel conversation; the presenter's turn lock alone changes nothing.
+            return (m is Action.TIMED and p is not Action.TIMED
+                    and (w.panel in (Panel.WAITING, Panel.PICKUP) or w.listener))
         case Row.STATION_AUDIO_FOR_LISTENER:
-            return w.listener and p in (Action.TIMED, Action.SONG) and m in HOLDS
+            return w.listener and (an_id or p is Action.SONG) and m in HOLDS
         case Row.TIMED_WAITS_FOR_NEWS:
-            return m is Action.TIMED and p is Action.QUEUE and started is Air.NEWS
+            return m is Action.TIMED and p is Action.QUEUE and started is Air.NEWS and w.head is Head.READY
         case Row.TURN_KEPT_FOR_REQUEST:
-            return p is Action.SILENCE and not w.listener and m not in HOLDS
+            # The request hold keeps fills out, not the queue or the panel.
+            return p is Action.SILENCE and not w.listener and m in FILLS
         case Row.OPENING_BLOCKED:
-            return m is Action.OPENING and p is not Action.OPENING
+            return m is Action.OPENING and p in (Action.SILENCE, Action.TIMED, Action.QUEUE)
         case Row.REPORT_WAITS:
-            return pair.asked_ahead and m is Action.REPORT and p is not Action.REPORT
+            return pair.asked_ahead and m is Action.REPORT and p in (Action.SILENCE, Action.TIMED, Action.SONG)
         case Row.NOTICE_FOR_PART:
-            return w.slot is Slot.READING and p is Action.TIMED and m in HOLDS
+            return w.slot is Slot.READING and an_id and m in HOLDS
         case Row.BOOK_FIRST:
             return p is Action.READ and m in (Action.REPORT, Action.SONG, Action.NEWS)
         case Row.HEAD_BEFORE_TIMED:
-            return m is Action.TIMED and p is Action.QUEUE
+            return m is Action.TIMED and p is Action.QUEUE and w.head is Head.READY
         case Row.EDITED_NEWS_UNUSED:
-            return m is Action.NEWS and p is not Action.NEWS
+            return m is Action.NEWS and p in (Action.SILENCE, Action.TIMED)
         case _:
             assert_never(row)
 
@@ -264,6 +279,8 @@ class Report:
     first: float | None
     last: float | None
     same: int
+    different: int
+    answered: Mapping[str, int]
     unanswered: Mapping[Unanswered, int]
     rows: Mapping[Row, tuple[int, ...]]
     unexplained: tuple[Pair, ...]
@@ -273,14 +290,29 @@ class Report:
     between: int
 
     @property
-    def explained(self) -> bool:
-        return not (self.unexplained or self.refused or self.faults or self.unreadable)
+    def hours(self) -> float:
+        return 0.0 if self.first is None or self.last is None else (self.last - self.first) / 3600
+
+    def failures(self) -> tuple[str, ...]:
+        """Why the log does not yet meet the stage 1 condition. Empty when it does."""
+        never = sum(self.unanswered.get(reason, 0) for reason in (Unanswered.OTHER_NAMES, Unanswered.NOT_RUNNABLE))
+        checks = (
+            (bool(self.unexplained), f"{len(self.unexplained)} differences no row of §6.1 explains"),
+            (bool(self.refused), f"{len(self.refused)} states the model refused"),
+            (bool(self.faults), f"{len(self.faults)} state errors"),
+            (bool(self.unreadable), f"{len(self.unreadable)} unreadable lines"),
+            (never > 0, f"{never} lines where the model could not be asked at all"),
+            (not self.answered, "no line the model answered"),
+            (self.hours < GATE_HOURS, f"{self.hours:.1f} of {GATE_HOURS} hours"),
+        )
+        return tuple(reason for failed, reason in checks if failed)
 
 
 def report(lines: list[Line]) -> Report:
     times = [line.at for line in lines if isinstance(line, Pair | Fault)]
     rows: dict[Row, list[int]] = {row: [] for row in Row}
     unanswered: Counter[Unanswered] = Counter()
+    answered: Counter[str] = Counter()
     same = 0
     unexplained: list[Pair] = []
     refused: list[Pair] = []
@@ -294,7 +326,9 @@ def report(lines: list[Line]) -> Report:
                 refused.append(line)
             case Action() as model if model is line.python:
                 same += 1
+                answered[line.channel] += 1
             case Action() as model:
+                answered[line.channel] += 1
                 matched = [row for row in Row if explains(row, line, model)]
                 for row in matched:
                     rows[row].append(line.number)
@@ -304,6 +338,7 @@ def report(lines: list[Line]) -> Report:
                 assert_never(line.model)
     return Report(
         lines=len(lines), first=min(times, default=None), last=max(times, default=None), same=same,
+        different=sum(answered.values()) - same, answered=MappingProxyType(dict(answered)),
         unanswered=MappingProxyType(dict(unanswered)),
         rows=MappingProxyType({row: tuple(numbers) for row, numbers in rows.items()}),
         unexplained=tuple(unexplained), refused=tuple(refused),
@@ -325,12 +360,13 @@ def _pair(pair: Pair) -> str:
 
 
 def render(result: Report) -> str:
-    span = 0.0 if result.first is None or result.last is None else (result.last - result.first) / 3600
     differences = sum(len(numbers) for numbers in result.rows.values())
     out = [
-        f"{result.lines} lines, {_when(result.first)} to {_when(result.last)} ({span:.1f} hours)",
-        "Each pair line is a change of the two choices, not a tick.",
-        f"same choice {result.same}, model unanswered {sum(result.unanswered.values())} "
+        f"{result.lines} lines, {_when(result.first)} to {_when(result.last)} ({result.hours:.1f} hours)",
+        "A line is written when the pair of choices changes, or when what explains a difference may change.",
+        f"answered by the model: same {result.same}, different {result.different}; per channel "
+        + ", ".join(f"{channel} {count}" for channel, count in sorted(result.answered.items())),
+        f"model unanswered {sum(result.unanswered.values())} "
         + ", ".join(f"{reason.value} {count}" for reason, count in sorted(result.unanswered.items())),
         f"between ticks {result.between}",
         f"explained by RFC #60381 §6.1 ({differences} matches; a line may match more than one row):",
@@ -345,6 +381,9 @@ def render(result: Report) -> str:
     out.extend(f"  line {fault.number} {_when(fault.at)} {fault.channel} {fault.error}" for fault in result.faults)
     out.append(f"unreadable lines {len(result.unreadable)}")
     out.extend(f"  line {bad.number} {bad.reason}" for bad in result.unreadable)
+    failures = result.failures()
+    out.append("stage 1 condition: met" if not failures else "stage 1 condition: not met")
+    out.extend(f"  {reason}" for reason in failures)
     return "\n".join(out)
 
 
@@ -359,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     result = report(read(args.log))
     print(render(result))
-    return 0 if result.explained else 1
+    return 0 if not result.failures() else 1
 
 
 if __name__ == "__main__":

@@ -11,15 +11,19 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from clock_model import Action, Air, Head, Occurrence, Panel, Regime, Slot, World
-from clock_report import Between, Fault, Pair, Row, Unreadable, main, read_line, report
+from clock_report import GATE_HOURS, Between, Fault, Pair, Row, Unreadable, main, read_line, report
 
 QUIET = World(regime=Regime.LIVE, occurrence=None, slot=Slot.HOSTED, head=Head.NONE, turn=False,
               panel=Panel.NONE, air=Air.NOTHING, left=1800, opening=None, song=200, news=None,
               report=None, part=None, ambience=False, listener=False)
 
 
-def line(world: World = QUIET, python: str = "song", model: object = "song", **extra: object) -> str:
-    return json.dumps({"at": 1_800_000_000.0, "channel": "main", "served": 0, "world": world.as_json(),
+START = 1_800_000_000.0
+
+
+def line(world: World = QUIET, python: str = "song", model: object = "song", *, at: float = START,
+         bound: str = "slot_end", **extra: object) -> str:
+    return json.dumps({"at": at, "channel": "main", "served": 0, "world": world.as_json(), "bound": bound,
                        "python": python, "model": model, **extra})
 
 
@@ -55,8 +59,8 @@ class ReadTests(unittest.TestCase):
 class RowTests(unittest.TestCase):
     def test_the_same_choice_and_an_unanswered_model_are_not_differences(self):
         result = report([read_line(1, line()), read_line(2, line(model={"unanswered": "late"}))])
-        self.assertEqual((result.same, sum(result.unanswered.values()), result.unexplained), (1, 1, ()))
-        self.assertTrue(result.explained)
+        self.assertEqual((result.same, result.different, sum(result.unanswered.values()), result.unexplained),
+                         (1, 0, 1, ()))
 
     def test_a_notice_filling_a_gap_is_the_first_row(self):
         notice = line(python="timed", model="song", started={"air": "timed", "station": "promo"})
@@ -78,12 +82,29 @@ class RowTests(unittest.TestCase):
 
     def test_a_song_crossing_the_timed_minute(self):
         tight = replace(QUIET, song=300, left=120)
-        self.assertEqual(rows(line(tight, python="song", model="silence")), [Row.FREE_TIMED_MINUTE])
+        self.assertEqual(rows(line(tight, python="song", model="silence", bound="timed_minute")),
+                         [Row.FREE_TIMED_MINUTE])
+        # Ending before the slot end or a panel answer is the model's own rule, not this row.
+        self.assertEqual(rows(line(tight, python="song", model="silence", bound="answer_window")), [])
 
-    def test_a_handover_sound_is_not_a_row(self):
-        handover = line(python="timed", model="song", started={"air": "timed", "station": "handover"})
-        self.assertEqual(rows(handover), [])
-        self.assertFalse(report([read_line(1, handover)]).explained)
+    def test_the_handover_tone_is_an_id(self):
+        handover = line(python="timed", model="silence", started={"air": "timed", "station": "handover"})
+        self.assertEqual(rows(handover), [Row.NOTICE_FILLS])
+
+    def test_a_builder_mistake_stays_unexplained(self):
+        # Each pair below means the state missed something the Python clock saw.
+        ready = replace(QUIET, head=Head.READY)
+        answer = replace(QUIET, panel=Panel.ANSWER_READY)
+        paid = replace(QUIET, occurrence=Occurrence(1_800_000_000, True))
+        ad = {"air": "timed", "station": "ad"}
+        for text in (line(ready, python="silence", model="queue"),
+                     line(answer, python="silence", model="panel"),
+                     line(replace(answer, song=200, left=150), python="song", model="panel", bound="timed_minute"),
+                     line(paid, python="queue", model="timed"),
+                     line(replace(QUIET, turn=True, occurrence=paid.occurrence), python="panel", model="timed"),
+                     line(replace(QUIET, opening=30), python="panel", model="opening"),
+                     line(replace(QUIET, slot=Slot.READING), python="timed", model="silence", started=ad)):
+            self.assertEqual(rows(text), [], text)
 
 
 class MainTests(unittest.TestCase):
@@ -96,16 +117,28 @@ class MainTests(unittest.TestCase):
                 status = main([str(path)])
         return status, out.getvalue()
 
-    def test_status_is_zero_only_when_everything_is_explained(self):
-        status, out = self.run_main(line(), line(python="silence", model="song"))
+    def test_status_is_zero_only_when_three_days_are_explained(self):
+        later = START + GATE_HOURS * 3600
+        status, out = self.run_main(line(), line(python="silence", model="song", at=later))
         self.assertEqual(status, 0, out)
-        self.assertIn("not explained 0", out)
-        status, out = self.run_main(line(python="opening", model="queue"))
+        self.assertIn("stage 1 condition: met", out)
+        status, out = self.run_main(line(), line(python="opening", model="queue", at=later))
         self.assertEqual(status, 1)
-        self.assertIn("line 1", out)
-        for bad in (line(model={"refused": "unknown key"}),
-                    json.dumps({"at": 1.0, "channel": "main", "state_error": "KeyError", "step": "read"}), "{"):
-            self.assertEqual(self.run_main(bad)[0], 1, bad)
+        self.assertIn("line 2", out)
+        for bad in (line(model={"refused": "unknown key"}, at=later),
+                    json.dumps({"at": later, "channel": "main", "state_error": "KeyError", "step": "read"}),
+                    line(model={"unanswered": "other_names"}, at=later), "{"):
+            self.assertEqual(self.run_main(line(), bad)[0], 1, bad)
+
+    def test_a_log_without_answers_or_days_does_not_pass(self):
+        later = START + GATE_HOURS * 3600
+        self.assertIn("no line the model answered", self.run_main()[1])
+        status, out = self.run_main(line(model={"unanswered": "late"}), line(model={"unanswered": "late"}, at=later))
+        self.assertEqual(status, 1)
+        self.assertIn("no line the model answered", out)
+        status, out = self.run_main(line(), line(at=START + 3600))
+        self.assertEqual(status, 1)
+        self.assertIn(f"1.0 of {GATE_HOURS} hours", out)
 
 
 if __name__ == "__main__":

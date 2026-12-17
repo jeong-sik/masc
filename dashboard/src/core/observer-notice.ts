@@ -73,7 +73,7 @@ export const TOPIC_READS: ReadsByName = {
   chat_operation: [],
   discord_reply: [],
   connector_inputs: [],
-  // The disk observer measured a change; `hostDisk` reads the probe cache it measured from.
+  // The disk observer measured a change; `hostDisk` measures the disk again on each read.
   host_disk: ['host_disk'],
 }
 

@@ -131,7 +131,7 @@ let with_fixture mode test =
       | Ok meta -> meta | Error detail -> fail detail in
     let artifact = match V.store_kept ~keeper_name:meta.name
         (Base64.decode_exn png) with
-      | Ok handle -> Multimodal.Vision_artifact_store.to_string handle
+      | Ok stored -> Multimodal.Vision_artifact_store.to_string stored.V.handle
       | Error detail -> fail detail in
     V.handle_with_outcome ~base_path:root ~sw ~clock:env#clock ~net:env#net
       ~meta ~args:(`Assoc ["artifact", `String artifact; "query", `String query]) () in
@@ -308,7 +308,7 @@ let test_frame_store_in_pool () =
   let bytes = Base64.decode_exn png in
   let handle =
     match V.store_frame ~keeper_name:"vision-fixture" bytes with
-    | Ok handle -> handle
+    | Ok stored -> stored.V.handle
     | Error detail -> fail detail
   in
   let store = Attachment_store.create ~base_path:root in

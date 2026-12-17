@@ -256,7 +256,7 @@ let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
     | `Assoc fields -> Ok (`Assoc (List.filter
         (fun (key,_) -> not (List.mem key ["browserCapabilities";"requiredActions"])) fields @ capability_fields))
     | _ -> Error "browser inventory response must be an object" in
-  let data value = Result.map (fun data -> data,None) value in
+  let data value = Result.map (fun data -> data,None,[]) value in
   match request.projection with
   | Raw -> data (Ok (annotate receipt.data))
   | Inventory ->
@@ -271,14 +271,17 @@ let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
         | Some options -> Browser_surface.native_capture_from ~binding:receipt.binding ~tab_id ~started ~options receipt.data in
       match keeper_name,capture with
       | Some keeper_name, `Assoc fields ->
-          let* persisted = Browser_screenshot.persist ?native_options:options ~base_path ~keeper_name capture in
+          let* persisted, stored = Browser_screenshot.persist ?native_options:options ~base_path ~keeper_name capture in
           (match List.assoc_opt "data" fields with
            | Some (`String image) ->
                Ok (persisted,
                  Some [Llm_provider.Types.Text (Yojson.Safe.to_string persisted);
-                   Llm_provider.Types.Image {media_type="image/png"; source=Llm_provider.Types.Base64 image}])
-           | Some _ | None -> Ok (persisted, None))
-      | Some keeper_name, _ -> data (Browser_screenshot.persist ?native_options:options ~base_path ~keeper_name capture)
+                   Llm_provider.Types.Image {media_type="image/png"; source=Llm_provider.Types.Base64 image}],
+                 [stored])
+           | Some _ | None -> Ok (persisted, None, [stored]))
+      | Some keeper_name, _ ->
+          Result.map (fun (persisted, stored) -> persisted, None, [stored])
+            (Browser_screenshot.persist ?native_options:options ~base_path ~keeper_name capture)
       (* A caller with no Keeper workspace gets the checked PNG back as an image
          block of this result, and the observation fields without its bytes.
          The content repeats the observation as text before the image, so a
@@ -289,11 +292,15 @@ let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
                let observed=`Assoc (List.filter (fun (key,_) -> key<>"data") fields) in
                Ok (observed,
                  Some [Llm_provider.Types.Text (Yojson.Safe.to_string observed);
-                   Llm_provider.Types.Image {media_type="image/png";source=Llm_provider.Types.Base64 image}])
+                   Llm_provider.Types.Image {media_type="image/png";source=Llm_provider.Types.Base64 image}],
+                 [])
            | Some _|None -> Error "screenshot lacks its image")
       | None,_ -> Error "screenshot must be an object"
 let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved ~keeper_name ~tool ~tool_name ~start_time json =
   let started=Mtime_clock.elapsed_ns () in
+  (* A screenshot is the one projection that stores a file; the call names it
+     beside its result. *)
+  let made = ref [] in
   let result=match prepare_request ~upload_paths tool json with
     | Error detail -> Legacy.make_input_err ~tool_name ~start_time detail
     | Ok request ->
@@ -367,7 +374,8 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
             | Error result -> result
             | Ok receipt ->
                 (match project ~base_path:config.Workspace.base_path ~keeper_name ~started request receipt with
-                 | Ok (data,content_blocks) ->
+                 | Ok (data,content_blocks,stored) ->
+                     made := stored;
                      Tool_result.make_ok ~tool_name ~start_time ~data:(annotate_goal goal_space data) ?content_blocks ?metadata:receipt.raw_result._meta ()
                  | Error detail ->
                      let effect_disposition=Tool_result.Proven_pre_effect in
@@ -379,4 +387,4 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                      Tool_result.make_err ~tool_name ~start_time
                      ~class_:Tool_result.Runtime_failure ~effect_disposition
                      ?metadata:receipt.raw_result._meta ~data detail)) in
-  restamp ~tool_name ~start_time result
+  restamp ~tool_name ~start_time result, !made

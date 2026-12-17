@@ -495,18 +495,24 @@ let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~t
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
     ~keeper_name:(Some meta.name) ~tool ~tool_name ~start_time:(Tool_timing.start ()) args
 
+let browser_execution ?upload_paths ~config ~meta ~tool ~tool_name args =
+  let result, made = browser_tool ?upload_paths ~config ~meta ~tool ~tool_name args in
+  Keeper_tool_execution.of_tool_result result
+  |> Keeper_tool_execution.with_made_attachments made
+
 let handle_browser_tabs_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Tabs ~tool_name:"masc_browser_tabs" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Tabs ~tool_name:"masc_browser_tabs" args
 ;;
 
 let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
   let start_time=Tool_timing.start () in
-  let result=browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args
-    |> Tool_misc_browser_lane.retain_read_result ~base_path:config.base_path
-      ~tool_name:"masc_browser_read" ~start_time args in
+  let result, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
+  let result = Tool_misc_browser_lane.retain_read_result ~base_path:config.base_path
+      ~tool_name:"masc_browser_read" ~start_time args result in
   match Tool_bridge.attach_artifact_manifest ~base_path:config.base_path result with
-  | Ok result -> Keeper_tool_execution.of_tool_result result
+  | Ok result ->
+    Keeper_tool_execution.of_tool_result result
+    |> Keeper_tool_execution.with_made_attachments made
   | Error error ->
       Log.Misc.error "browser result manifest persistence failed: %s" error.message;
       Keeper_tool_execution.failure
@@ -515,26 +521,22 @@ let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
 ;;
 
 let handle_browser_session_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Session ~tool_name:"masc_browser_session" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Session ~tool_name:"masc_browser_session" args
 ;;
 
 let handle_browser_interact_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
 ;;
 
 let handle_browser_goto_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args
 ;;
 
 
 let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.config) ~meta ~args =
   let invoke ?upload_paths () =
-    browser_tool ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
-      ~tool_name:"masc_browser_act" args
-    |> Keeper_tool_execution.of_tool_result in
+    browser_execution ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
+      ~tool_name:"masc_browser_act" args in
   match Browser_lane.Action.parse args with
   | Ok (Browser_lane.Action.On_tab {interaction=Upload {paths;_};_}) ->
     (match Keeper_browser_upload.with_staged_paths ?turn_sandbox_factory
@@ -4141,14 +4143,15 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
                 Keeper_tool_execution.failure ~class_
                   (Yojson.Safe.to_string (`Assoc ["ok", `Bool false;
                     "error", `String code; "failure_class", `String (Tool_result.tool_failure_class_to_string class_); "detail", `String detail]))
-            | Ok handle ->
-                let handle = Multimodal.Vision_artifact_store.to_string handle in
+            | Ok stored ->
+                let handle = Multimodal.Vision_artifact_store.to_string stored.Keeper_vision_tool.handle in
                 let args = `Assoc (("artifact", `String handle) :: List.remove_assoc "path" fields) in
                 let result = Keeper_vision_tool.handle_with_outcome ~base_path:config.base_path ?complete ?tool_use_id ?trace_id ?sw ?clock ?net ~meta ~args () in
                 (match result.disposition, result.data with
                  | Tool_result.Completed (), Some (`Assoc output) ->
                      Keeper_tool_execution.success_data
                        (`Assoc (("artifact", `String handle) :: ("source_path", `String path) :: List.remove_assoc "artifact" output))
+                     |> Keeper_tool_execution.with_made_attachments [ stored.attachment ]
                  | Tool_result.Completed (), (None | Some _) ->
                      Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
                        "Vision result omitted its structured success data."

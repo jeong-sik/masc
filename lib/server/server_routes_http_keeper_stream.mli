@@ -576,7 +576,6 @@ module For_testing : sig
 
   val canonical_user_attachment_ids : keeper_chat_stream_request -> string list
   val tool_result_attachment_ids :
-    base_path:string ->
     dated_store_root:Dated_jsonl.Store.root ->
     keeper_name:string ->
     execution_id:Ids.Execution_id.t ->

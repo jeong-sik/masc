@@ -992,6 +992,7 @@ let make_hooks
              ~artifact_refs:(retained_artifacts @ Keeper_tool_call_log.peek_file_change_artifact_refs ~invocation ())
              ?mcp_view
              ~mcp_images:(Keeper_tool_call_log.peek_mcp_images ~invocation ())
+             ~made_attachments:(Keeper_tool_call_log.peek_made_attachments ~invocation ())
              ~duration_ms
              ~model:(current_keeper_model !meta_ref)
              ?agent_name:tctx.agent_name

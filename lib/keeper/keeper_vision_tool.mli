@@ -116,18 +116,25 @@ val frames_dir : ?base_path:string -> keeper_name:string -> unit -> string
 (** Per-keeper subdirectory for ephemeral screen captures (MSX, DOS, browser)
     subject to bounded retention/rotation. *)
 
+type stored =
+  { handle : Multimodal.Vision_artifact_store.handle
+  ; attachment : Attachment_store.meta
+      (** The attachment the write kept the bytes as; a tool that stored them
+          names it among the attachments it made. *)
+  }
+
 val store_frame
   :  ?base_path:string
   -> keeper_name:string
   -> string
-  -> (Multimodal.Vision_artifact_store.handle, string) result
+  -> (stored, string) result
 (** Store a transient lane/browser frame under the bounded frames directory. *)
 
 val store_kept
   :  ?base_path:string
   -> keeper_name:string
   -> string
-  -> (Multimodal.Vision_artifact_store.handle, string) result
+  -> (stored, string) result
 (** Store a conversation or successfully analyzed frame without retention
     pruning. A successful analysis promotes verified frame bytes here before
     returning, so its handle survives frame rotation. *)

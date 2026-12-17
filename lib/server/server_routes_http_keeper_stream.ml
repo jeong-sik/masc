@@ -1571,51 +1571,40 @@ let canonical_user_attachment_ids (payload : keeper_chat_stream_request) =
     payload.user_blocks;
   List.rev !out
 
-let tool_result_attachment_ids ~base_path ~dated_store_root ~keeper_name ~execution_id =
+(* The attachments a tool call stored, as its committed row's typed
+   [made_attachments] field names them. The call's output text is never
+   scanned: an id a tool merely quoted is not a file it made. *)
+let tool_result_attachment_ids ~dated_store_root ~keeper_name ~execution_id =
   let store =
     Dated_jsonl.open_store
       (Dated_jsonl.Store.at dated_store_root Dated_jsonl.Store.Root.Tool_calls)
   in
+  let execution = Ids.Execution_id.to_string execution_id in
   match
-    Keeper_tool_call_index.by_execution_ids
-      ~store
-      ~keeper_name
-      ~execution_ids:[ Ids.Execution_id.to_string execution_id ]
+    Keeper_tool_call_index.by_execution_ids ~store ~keeper_name ~execution_ids:[ execution ]
   with
-  | Error _ -> []
+  | Error detail ->
+    Log.Server.warn
+      "keeper %s tool call %s: its row could not be read, so the files it made are not shown: %s"
+      keeper_name execution detail;
+    []
   | Ok rows ->
-    let att_store = Attachment_store.create ~base_path in
     let seen = Hashtbl.create 4 in
-    let out = ref [] in
-    List.iter
+    List.concat_map
       (fun row ->
-         let output_ids =
-           match Yojson.Safe.Util.member "output" row with
-           | `String s -> Attachment_store.extract_att_ids s
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ -> []
-         in
-         let typed_ids =
-           match Yojson.Safe.Util.member "typed_result" row with
-           | `Null -> []
-           | (`Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as json ->
-             Attachment_store.extract_att_ids (Yojson.Safe.to_string json)
-         in
-         List.iter
-           (fun attachment_id ->
-              if not (Hashtbl.mem seen attachment_id) then (
-                Hashtbl.add seen attachment_id ();
-                match Attachment_store.get_meta att_store ~id:attachment_id with
-                | Ok (Some meta) ->
-                  (match meta.origin with
-                   | Attachment_store.User_upload -> ()
-                   | Attachment_store.Tool_capture
-                   | Attachment_store.Model_generated
-                   | Attachment_store.Connector_inbound ->
-                     out := attachment_id :: !out)
-                | Ok None | Error _ -> ()))
-           (output_ids @ typed_ids))
-      rows;
-    List.rev !out
+         match Keeper_tool_call_log.made_attachments_of_row row with
+         | Ok ids -> ids
+         | Error detail ->
+           Log.Server.warn
+             "keeper %s tool call %s: its row names its files wrongly, so they are not shown: %s"
+             keeper_name execution detail;
+           [])
+      rows
+    |> List.filter (fun id ->
+      if Hashtbl.mem seen id then false
+      else (
+        Hashtbl.add seen id ();
+        true))
 
 (* [user_row_origin] and [submission] are required labelled arguments. Every
    caller presents the typed transcript provenance and execution ownership
@@ -1919,7 +1908,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                  ; tool_call_id
                  ; caption = None
                  })))
-      (tool_result_attachment_ids ~base_path ~dated_store_root
+      (tool_result_attachment_ids ~dated_store_root
          ~keeper_name:payload.name ~execution_id)
   in
   let on_tool_stream_observation observation =

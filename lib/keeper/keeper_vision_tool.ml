@@ -151,6 +151,14 @@ let attachment_store_of ?base_path () =
   in
   Attachment_store.create ~base_path:bp
 
+type stored =
+  { handle : Store.handle
+  ; attachment : Attachment_store.meta
+  }
+
+let stored_of_meta (meta : Attachment_store.meta) =
+  { handle = Store.of_string meta.sha256; attachment = meta }
+
 let store_frame ?base_path ~keeper_name bytes =
   let store = attachment_store_of ?base_path () in
   run_artifact_job ~label:"vision-attachment-store" (fun () ->
@@ -162,7 +170,7 @@ let store_frame ?base_path ~keeper_name bytes =
         store
         ~bytes
     with
-    | Ok meta -> Ok (Store.of_string meta.sha256)
+    | Ok meta -> Ok (stored_of_meta meta)
     | Error err -> Error (Attachment_store.put_error_to_string err))
 
 let store_kept ?base_path ~keeper_name bytes =
@@ -176,7 +184,7 @@ let store_kept ?base_path ~keeper_name bytes =
         store
         ~bytes
     with
-    | Ok meta -> Ok (Store.of_string meta.sha256)
+    | Ok meta -> Ok (stored_of_meta meta)
     | Error err -> Error (Attachment_store.put_error_to_string err))
 
 let keeper_name_of_vision_store_dir dir =
@@ -1319,7 +1327,7 @@ let handle_with_outcome
                       Keep the verified bytes before reporting a successful
                       analysis, even if rotation removed the frame meanwhile. *)
                    (match store_kept ?base_path ~keeper_name:meta.name bytes with
-                    | Ok handle -> execution_of_vision_outcome ~handle outcome
+                    | Ok stored -> execution_of_vision_outcome ~handle:stored.handle outcome
                     | Error detail ->
                       failed
                         ~failure_class:Tool_result.Runtime_failure

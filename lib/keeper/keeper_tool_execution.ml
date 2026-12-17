@@ -21,6 +21,7 @@ type t =
   ; terminal_effect_receipt : terminal_effect_receipt option
   ; file_change_evidence : Keeper_file_change_evidence.t option
   ; file_target : Keeper_file_target.t option
+  ; made_attachments : string list
   ; already_observed_by : Tool_dispatch.observer_id option
   }
 
@@ -47,6 +48,7 @@ let success raw_output =
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; made_attachments = []
   ; already_observed_by = None
   }
 ;;
@@ -65,6 +67,7 @@ let success_data ?metadata data =
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; made_attachments = []
   ; already_observed_by = None
   }
 ;;
@@ -83,6 +86,7 @@ let deferred_data ?(effect_disposition = Tool_result.Effect_outcome_unknown) ?me
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; made_attachments = []
   ; already_observed_by = None
   }
 ;;
@@ -101,6 +105,7 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; made_attachments = []
   ; already_observed_by = None
   }
 ;;
@@ -127,6 +132,7 @@ let failure
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; made_attachments = []
   ; already_observed_by = None
   }
 ;;
@@ -151,6 +157,7 @@ let failure_data
   ; terminal_effect_receipt = None
   ; file_change_evidence = None
   ; file_target = None
+  ; made_attachments = []
   ; already_observed_by = None
   }
 ;;
@@ -222,6 +229,13 @@ let with_retained_artifacts retained_artifacts result =
   { result with retained_artifacts }
 ;;
 
+let with_made_attachments stored result =
+  { result with
+    made_attachments =
+      result.made_attachments @ List.map (fun (meta : Attachment_store.meta) -> meta.id) stored
+  }
+;;
+
 let with_model_artifact model_artifact result =
   match result.disposition with
   | Tool_result.Completed () | Tool_result.Failed _ ->
@@ -259,6 +273,7 @@ let of_tool_result
     ; terminal_effect_receipt = None
     ; file_change_evidence = None
     ; file_target = None
+    ; made_attachments = []
     ; already_observed_by
     }
   | Tool_result.Deferred { metadata; content_blocks; _ } ->
@@ -274,6 +289,7 @@ let of_tool_result
     ; terminal_effect_receipt = None
     ; file_change_evidence = None
     ; file_target = None
+    ; made_attachments = []
     ; already_observed_by = None
     }
   | Tool_result.Failed { class_; _ } ->
@@ -289,6 +305,7 @@ let of_tool_result
     ; terminal_effect_receipt = None
     ; file_change_evidence = None
     ; file_target = None
+    ; made_attachments = []
     ; already_observed_by = None
     }
 ;;

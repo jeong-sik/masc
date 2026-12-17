@@ -229,12 +229,15 @@ let ask_context (ctx : context) arguments : Mcp_tool_runtime_ask.context =
 let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?post_ask_to_slack ?(lane_access = Lane_addon_sources.Unauthenticated)
     ?(browser_principal=Lane_addon_call_context.Anonymous) ?keeper_caller ?judged_keeper ctx ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
-  let browser tool=Browser_addon_tools.handle ~config:ctx.config ~access:lane_access
+  (* An MCP caller's row is written by the MCP call path, which the chat stream
+     does not read, so the stored screenshot is named only by the result's
+     attachment fields. A Keeper's own runtime names it in its row. *)
+  let browser tool=fst (Browser_addon_tools.handle ~config:ctx.config ~access:lane_access
     ~principal:browser_principal
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
     ~keeper_name:(match lane_access with Lane_addon_sources.Keeper name -> Some name
       | Operator_configuration|Unauthenticated -> None)
-    ~tool ~tool_name:name ~start_time:start args in
+    ~tool ~tool_name:name ~start_time:start args) in
   (* Lane ownership uses the verified Keeper principal. The session name is
      still the attribution for unrelated tools and operator calls. *)
   let lane_caller = match lane_access with

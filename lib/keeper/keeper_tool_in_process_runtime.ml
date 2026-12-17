@@ -1651,6 +1651,24 @@ let replay_connector_post_with_senders
         ?source:(Option.map (fun message_id -> External_activity.Posted_message { message_id }) row)
         (External_activity.Post outcome)
   in
+  (* A turn already stopped sends nothing. One stopped during the send may
+     have sent the message, and the timeline says so instead of showing
+     nothing. *)
+  let sending ~(observe : ?row:string -> External_activity.outcome -> unit) send =
+    Eio.Fiber.check ();
+    try send () with
+    | Eio.Cancel.Cancelled _ as exn ->
+      Eio.Cancel.protect (fun () -> observe Unconfirmed);
+      raise exn
+  in
+  (* The message is in the channel by now. A stop waits for the Keeper's
+     conversation and the timeline to have it. *)
+  let record_sent ~(observe : ?row:string -> External_activity.outcome -> unit) outcome append =
+    Eio.Cancel.protect (fun () ->
+      let row = append () in
+      observe ?row:(Result.to_option row) outcome;
+      Result.map ignore row)
+  in
   (* [effect_disposition] decides whether the keeper may correct and retry
      inside the same provider turn ({!Keeper_runtime_failure_route}: a proven
      pre-effect rejection must never reach the terminal effect boundary), so
@@ -1698,10 +1716,12 @@ let replay_connector_post_with_senders
        | None -> observe Not_sent; fail (Keeper_native_origin_reply.connector route)
            ~effect_disposition:Tool_result.Proven_pre_effect "native reply requires the runtime clock"
        | Some clock ->
-         match Keeper_native_origin_reply.send ~clock route ~content with
+         match sending ~observe (fun () ->
+           Keeper_native_origin_reply.send ~clock route ~content) with
          | Error detail -> observe Unconfirmed; fail (Keeper_native_origin_reply.connector route)
              ~effect_disposition:Tool_result.Effect_outcome_unknown detail
          | Ok () ->
+           Eio.Cancel.protect @@ fun () ->
            observe Confirmed;
            match Keeper_chat_store.append_assistant_message_result
              ~base_dir:config.Workspace.base_path ~keeper_name:meta.name ~content
@@ -1733,6 +1753,7 @@ let replay_connector_post_with_senders
         ~effect_disposition:Tool_result.Proven_pre_effect detail
     | Ok attachments ->
     let send_result =
+      sending ~observe @@ fun () ->
       match discord_send, attachments with
       | Some send, _ ->
         send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
@@ -1800,15 +1821,12 @@ let replay_connector_post_with_senders
                  (fun (chunk : Channel_gate_discord_state.posted_chunk) -> chunk.content)
                  (first :: rest))
           in
-          (match record_posted_text posted_text with
+          (match record_sent ~observe Unconfirmed (fun () -> record_posted_text posted_text) with
            | Error persist_detail ->
-             observe Unconfirmed;
              fail_partial Keeper_surface_post.discord_label
                (detail ^ "; local chat persistence of the posted part also failed: "
                 ^ persist_detail)
-           | Ok row ->
-             observe ~row Unconfirmed;
-             fail_partial Keeper_surface_post.discord_label detail))
+           | Ok () -> fail_partial Keeper_surface_post.discord_label detail))
      | Error (Channel_gate_discord_state.Voice_failed_after_text _ as post_error) ->
        (* Discord returned the text's id, so the text is in the channel: the
           Keeper is told so and the conversation records it, or posting the
@@ -1816,14 +1834,11 @@ let replay_connector_post_with_senders
        let detail =
          Format.asprintf "%a" Channel_gate_discord_state.pp_post_error post_error
        in
-       (match record_posted_text content with
+       (match record_sent ~observe Unconfirmed (fun () -> record_posted_text content) with
         | Error persist_detail ->
-          observe Unconfirmed;
           fail_partial Keeper_surface_post.discord_label
             (detail ^ "; local chat persistence of the text also failed: " ^ persist_detail)
-        | Ok row ->
-          observe ~row Unconfirmed;
-          fail_partial Keeper_surface_post.discord_label detail)
+        | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
      | Ok message_id ->
        let sent =
          Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
@@ -1833,15 +1848,15 @@ let replay_connector_post_with_senders
              ~mime_type:(Discord_rest_client.upload_media_type upload)
              ~size_bytes:(Discord_rest_client.upload_byte_size upload))
        in
-       (match record_posted_text ?blocks:(sent_file_blocks content sent) content with
+       (match
+          record_sent ~observe Confirmed (fun () ->
+            record_posted_text ?blocks:(sent_file_blocks content sent) content)
+        with
         | Error detail ->
-          observe Confirmed;
           fail_after_effect
             Keeper_surface_post.discord_label
             ("message sent, but local chat persistence failed: " ^ detail)
-        | Ok row ->
-          observe ~row Confirmed;
-          succeed Keeper_surface_post.discord_label ~message_id ())))
+        | Ok () -> succeed Keeper_surface_post.discord_label ~message_id ())))
   | Replay_slack_post
       { input; channel_id; thread_ts; content; blocks; mention_user_ids; files } ->
     with_connector_post_gate_execution
@@ -1932,6 +1947,7 @@ let replay_connector_post_with_senders
                       selection; refusing to send with a mismatched bot token"
              in
              let send_result =
+               sending ~observe @@ fun () ->
                match prepared_files with
                | [] ->
                  (match slack_send with
@@ -2000,15 +2016,6 @@ let replay_connector_post_with_senders
                   ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
                   (Keeper_chat_slack.keeper_reason send_error)
               | Ok (Ok message_id) ->
-                let surface, conversation_id =
-                  slack_post_chat_route
-                    ~base_dir:config.Workspace.base_path
-                    ~keeper_name:meta.name
-                    ?continuation_channel
-                    ~channel_id
-                    ~thread_ts
-                    ()
-                in
                 let sent =
                   List.map (fun (file : Slack_rest_client.upload_file_spec) ->
                     sent_file_block ~name:file.filename ~mime_type:file.content_type
@@ -2016,24 +2023,31 @@ let replay_connector_post_with_senders
                     prepared_files
                 in
                 (match
-                   Keeper_chat_store.append_assistant_message_result
-                     ~base_dir:config.Workspace.base_path
-                     ~keeper_name:meta.name
-                     ~content
-                     ~surface
-                     ?conversation_id
-                     ?turn_ref
-                     ?blocks:(sent_file_blocks content sent)
-                     ()
+                   record_sent ~observe Confirmed (fun () ->
+                     let surface, conversation_id =
+                       slack_post_chat_route
+                         ~base_dir:config.Workspace.base_path
+                         ~keeper_name:meta.name
+                         ?continuation_channel
+                         ~channel_id
+                         ~thread_ts
+                         ()
+                     in
+                     Keeper_chat_store.append_assistant_message_result
+                       ~base_dir:config.Workspace.base_path
+                       ~keeper_name:meta.name
+                       ~content
+                       ~surface
+                       ?conversation_id
+                       ?turn_ref
+                       ?blocks:(sent_file_blocks content sent)
+                       ())
                  with
                  | Error detail ->
-                   observe Confirmed;
                    fail_after_effect
                      Keeper_surface_post.slack_label
                      ("message sent, but local chat persistence failed: " ^ detail)
-                 | Ok row ->
-                   observe ~row Confirmed;
-                   succeed Keeper_surface_post.slack_label ?message_id ())))))
+                 | Ok () -> succeed Keeper_surface_post.slack_label ?message_id ())))))
 ;;
 
 let replay_connector_post_with_outcome

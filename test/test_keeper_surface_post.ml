@@ -2129,6 +2129,97 @@ let test_slack_files_args_and_replay () =
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           fail "missing Slack file must fail Proven_pre_effect"))
 
+(* A turn can be stopped while its post is on the way. A send that returned
+   stays in the Keeper's conversation and the timeline, and one that was cut
+   off is shown as unconfirmed instead of left out. *)
+let test_a_stopped_post_leaves_its_trace () =
+  let base_path = Filename.temp_dir "surface-post-stopped-" "" in
+  Masc_test_deps.with_workspace base_path
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "stopped-post-test"));
+       let meta =
+         match
+           Masc_test_deps.meta_of_json_fixture
+             (`Assoc [ "name", `String "replay-keeper"; "always_allow", `Bool true ])
+         with
+         | Ok meta -> meta
+         | Error detail -> fail detail
+       in
+       let continuation_channel =
+         Keeper_continuation_channel.discord ~guild_id:(Some "guild-42")
+           ~channel_id:"discord-channel-5" ~parent_channel_id:None ~thread_id:None
+           ~user_id:"100001" ()
+         |> Result.get_ok
+       in
+       let content = "회의록을 올렸어요" in
+       let replay =
+         Masc.Keeper_tool_in_process_runtime.Replay_discord_post
+           { input =
+               `Assoc
+                 [ "connector", `String "discord"
+                 ; "channel_id", `String "discord-channel-5"
+                 ; "content", `String content
+                 ; "mention_user_ids", `List []
+                 ]
+           ; channel_id = "discord-channel-5"
+           ; content
+           ; mention_user_ids = []
+           ; files = SP.Text_only
+           ; reply_to_message_id = None
+           }
+       in
+       let stopped_while_sending answer =
+         match
+           Eio.Cancel.sub (fun turn ->
+             Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+               ~config ~meta ~continuation_channel
+               ~discord_send:
+                 (fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+                      ~attachments:_ ->
+                    Eio.Cancel.cancel turn Stdlib.Exit;
+                    answer ())
+               replay)
+         with
+         | _ -> ()
+         | exception Eio.Cancel.Cancelled _ -> ()
+       in
+       let posts () =
+         let open Yojson.Safe.Util in
+         let readers = Option.to_list (Masc.External_activity.keeper meta.name) in
+         match Masc.External_activity.page ~base_path ~readers ~before:None with
+         | Error _ -> fail "could not read posted activity"
+         | Ok page ->
+           Masc.External_activity_message.enrich_page ~base_path page
+           |> member "entries" |> to_list
+           |> List.map (fun row ->
+                ( row |> member "state" |> to_string
+                , match member "message" row with
+                  | `Assoc _ as message -> message |> member "text" |> to_string_option
+                  | _ -> None ))
+           |> List.sort compare
+       in
+       let conversation () =
+         Store.load ~base_dir:base_path ~keeper_name:meta.name
+         |> List.map (fun (row : Store.chat_message) -> row.content)
+       in
+       let posted = list (pair string (option string)) in
+       stopped_while_sending (fun () ->
+         Eio.Fiber.check ();
+         Ok "discord-msg-1");
+       check posted "a send cut off is unconfirmed" [ "unconfirmed", None ] (posts ());
+       check (list string) "no one knows it was said" [] (conversation ());
+       stopped_while_sending (fun () -> Ok "discord-msg-2");
+       check posted "a message that went out shows what it said"
+         [ "confirmed", Some content; "unconfirmed", None ]
+         (posts ());
+       check (list string) "and the Keeper remembers saying it" [ content ] (conversation ()))
+
 let test_blocks_args_decode () =
   check bool "absent decodes to None" true
     (SP.blocks_of_args ~surface:"slack" (`Assoc []) = Ok None);
@@ -2748,6 +2839,8 @@ let () =
             test_assistant_message_persists_with_typed_surface;
           test_case "replay preserves Discord/Slack surface and conversation metadata" `Quick
             test_replay_connector_post_preserves_discord_and_slack_coordinates;
+          test_case "a stopped post leaves its trace" `Quick
+            test_a_stopped_post_leaves_its_trace;
           test_case "Slack post replay revalidates route after approval" `Quick
             test_slack_post_replay_revalidates_route_after_approval;
         ] );

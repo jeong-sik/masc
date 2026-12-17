@@ -655,11 +655,17 @@ let test_public_write_descriptors_limit_three_disjoint_edits () =
     ; Filename.concat root "limited-c/file", "c-before"
     ];
   let active = ref 0 and peak = ref 0 and completed = ref 0 in
+  (* The first two entrants wait for each other, so two writes overlap however
+     slowly the second one arrives. The short hold after that is the window in
+     which an unbounded scheduler would let the third write in as well. *)
+  let two_entered, resolve_two_entered = Eio.Promise.create () in
   let rows =
     FS.For_testing.with_before_write_authorization
       (fun () ->
          incr active;
          peak := max !peak !active;
+         if !active >= 2 then ignore (Eio.Promise.try_resolve resolve_two_entered () : bool);
+         Eio.Promise.await two_entered;
          Eio.Time.sleep env#clock 0.005;
          decr active;
          incr completed)

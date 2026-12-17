@@ -78,12 +78,6 @@ let declared_entries category =
     entry ~default:row.default_display row.env_name row.description)
 ;;
 
-let host_pressure_entries =
-  [
-    entry ~default:"false" Env_config_core.host_fd_pressure_poller_disabled_env_key
-      "Disable the host fd-pressure poller";
-  ]
-
 let runtime_entries =
   [
     entry ~default:"info" Log.level_env_key "Log level override";
@@ -162,7 +156,6 @@ let category_specs () =
     ( "runtime"
     , runtime_entries
       @ registry_entries Runtime_section
-      @ host_pressure_entries
       @ declared_entries "runtime" );
     "inference", local_runtime_entries;
     ( "keeper"

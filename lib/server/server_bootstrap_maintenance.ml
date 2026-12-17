@@ -668,14 +668,11 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   Shutdown.register ~name:"metrics_flush" ~priority:30 Metrics_store_eio.flush_pending;
   (* Host FD observation poller. It records sysmon WARN/CRIT signals through
      [Keeper_fd_pressure.engage_external] for health telemetry and never changes
-     Keeper scheduling. Disable the observer via
-     [MASC_HOST_FD_PRESSURE_POLLER_DISABLED=1]. *)
-  let poller_disabled = Env_config_core.host_fd_pressure_poller_disabled () in
-  if not poller_disabled then
-    Host_fd_pressure_poller.start
-      ~sw
-      ~clock
-      ~base_path:(Mcp_server.workspace_config state).base_path;
+     Keeper scheduling. *)
+  Host_fd_pressure_poller.start
+    ~sw
+    ~clock
+    ~base_path:(Mcp_server.workspace_config state).base_path;
   (* Free space has no change notification, so one fiber per workspace
      measures it and tells the readers when what they show would change. *)
   Host_disk_observer.install ~state ~sw ~clock;

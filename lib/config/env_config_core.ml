@@ -353,16 +353,6 @@ and masc_http_base_url_opt () =
   |> trim_opt
   |> Option.map strip_trailing_slashes
 
-(** {1 Host pressure integration} *)
-
-let host_fd_pressure_poller_disabled_env_key = "MASC_HOST_FD_PRESSURE_POLLER_DISABLED"
-
-(** Operator policy toggle for disabling host fd pressure polling.
-    @category Policies
-    @ops_class operator *)
-let host_fd_pressure_poller_disabled () =
-  get_bool ~default:false host_fd_pressure_poller_disabled_env_key
-
 (** {1 Core Path / Storage} *)
 
 (* http_base_url_env_key is defined above (before masc_http_base_url) so the

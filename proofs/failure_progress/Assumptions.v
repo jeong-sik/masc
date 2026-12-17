@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascFailureProgress Require Import FailureProgressLaws.
+From MascFailureProgress Require Composition.
 
 Print Assumptions mem_spec.
 Print Assumptions subset_spec.
@@ -35,3 +36,6 @@ Print Assumptions count_with_one_more.
 Print Assumptions a_failure_past_the_bound_has_not_shrunk.
 Print Assumptions after_the_first_failures_items_none_has_shrunk.
 Print Assumptions after_the_definitions_steps_none_has_shrunk.
+Print Assumptions Composition.a_pass_ends_the_chain.
+Print Assumptions Composition.the_rows_need_no_pass.
+Print Assumptions Composition.counted_rejections_within_the_first.

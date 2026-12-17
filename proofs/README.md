@@ -97,7 +97,7 @@ the product.
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` scopes walk outputs by patch | 67 |
-| `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | Not wired yet: [group check chains and Task flaw rejections](#failure-progress) read it | 32 |
+| `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 35 |
 
 ### Keeper fork
 
@@ -1056,6 +1056,14 @@ bound: until a pass, no failure written while the record reads has shrunk.
 None of them limits `Unread` failures. A failure names at least one item by
 its type. Order and repeats do not matter (`shrunk_respects_sets`), and the
 last of these theorems counts the first failure's different items.
+
+A Task's chain holds no pass. An approval makes the Task `Done`, and `Done`
+takes no later verdict, so the chain loses nothing:
+[`the_rows_need_no_pass`](failure_progress/Composition.v) shows that each
+rejection gets the progress that a chain with the approval as its pass gives
+it. [`counted_rejections_within_the_first`](failure_progress/Composition.v)
+bounds the counted rejections over the Task's whole life by the flaws that the
+first of them names. A release and a new claim keep the chain.
 
 The model cannot see whether its caller does the following:
 

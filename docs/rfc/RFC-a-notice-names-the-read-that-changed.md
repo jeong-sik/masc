@@ -543,8 +543,11 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 - GraphQL 루트 필드 `hostDisk: DashboardShellDiskObservation` 을 더한다. 권한은 `dashboardShell` 과 같은 `CanReadState` 다(`lib/graphql_api.ml:157`).
 - 값은 읽을 때마다 새로 잰다(`Keeper_disk_pressure.measured_json`). 경로는 관찰자와 같은 `Workspace.masc_dir` 다(`host_disk_observer.ml:15`). 푸는 함수는 `decode_disk_observation`(`graphql_dashboard_shell.ml:329`)이다.
   - probe 캐시는 거치지 않는다. 캐시는 probe 전에 시각을 적고, 끝난 뒤 칸을 조건 없이 덮는다(`keeper_disk_pressure.ml:224-236`). 두 probe 가 겹치면 먼저 시작해 늦게 끝난 쪽이 관찰자가 알린 값을 덮는다. 그러면 알림을 따른 읽기가 TTL 동안 알린 값보다 낡은 값을 읽는다.
-  - 읽을 때마다 재면 알림 뒤에 잰 값을 읽는다. 읽기 한 번에 statvfs 한 번이다. 이 읽기는 알림, 다시 연결, 탭이 다시 보일 때만 온다.
+  - 읽을 때마다 재면 알림 뒤에 잰 값을 읽는다. 읽기 한 번에 statvfs 한 번이다.
+  - 위 막대는 처음 붙을 때, 세션이 바뀔 때, 알림이 오거나 다시 연결될 때 읽는다. 탭이 보이거나 숨을 때와 실패한 전송을 다시 보낼 때도 읽는다. 시계로 묻지는 않는다.
   - Shell 이 없을 때의 대체 경로에 있던 probe(`graphql_dashboard_shell.ml:935-938`)는 지운다.
+- Infra 카드와 TUI 도 `host_disk` 를 따라 sandbox fleet 을 다시 읽는다(`sandboxes-tab.ts:306`, `lib/masc_tui/store/update_sse.ml:881`). fleet 답에 붙는 디스크(`server_dashboard_http_infra_sandboxes.ml:887-895`)도 같은 까닭으로 읽을 때마다 잰다.
+  - probe 캐시는 시계에 맞춰 읽는 두 곳만 쓴다. `/health`(`server_routes_http_runtime.ml:596`)와 관찰자(`host_disk_observer.ml:30`)다. 늦게 끝난 probe 가 덮어 쓴 값도 TTL 이 지나면 새로 잰 값으로 바뀐다.
 - Shell 의 `disk_observation` 칸을 지운다.
   - 이 칸은 Shell·light·Tools 가 함께 쓰는 fleet 필드에서 나온다(`lib/server/server_routes_http_runtime_health_fleet.ml:615-630`, 묶는 곳 `:747-788`).
   - 읽는 곳은 GraphQL `dashboardShell.diskObservation` 하나다(`graphql_dashboard_shell.ml:594-605`, 필드 `:1439-1442`). 그것을 고르는 질의는 ② 하나다(`shell-state.ts:599`). TUI 는 고르지 않는다(`lib/masc_tui` 0건).

@@ -724,9 +724,10 @@ export interface LaneAddonInstanceRow {
   }
 }
 
-/** A worker that runs now and takes calls: live, attached or observing, and known by its instance and incarnation. */
+/** A worker that runs now and takes calls: live, attached or observing, not being retired, and known by its
+ *  instance and incarnation. */
 export function isServingWorker(instance: LaneAddonInstanceRow): boolean {
-  return instance.runtime_presence === 'live'
+  return instance.runtime_presence === 'live' && instance.stopping === false
     && (instance.phase.kind === 'attached' || instance.phase.kind === 'observing')
     && !!instance.incarnation && !!instance.instance_id
 }

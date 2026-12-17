@@ -8,7 +8,7 @@ import type { LaneAddonInstanceRow } from './types'
 
 const instance: LaneAddonInstanceRow = {
   instance_id: 'selected', incarnation: 'selected', addon_id: 'listening-room', title: 'Listening room',
-  revision: 'installed', run_id: 'room', phase: { kind: 'attached' }, runtime_presence: 'live',
+  revision: 'installed', run_id: 'room', phase: { kind: 'attached' }, runtime_presence: 'live', stopping: false,
   action_schema: null, observation_seq: 1, rows_count: 0,
   package: { ui_category: 'voice_media', outputs: { playback: { lanes: ['program'] } } },
 }

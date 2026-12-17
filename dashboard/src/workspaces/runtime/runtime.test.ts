@@ -1905,7 +1905,9 @@ describe('workspaces/runtime', () => {
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
           title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
-          runtime_presence: detached ? 'retained' : 'live', phase: { kind: detached ? 'detached' : 'attached' },
+          ...(detached
+            ? { runtime_presence: 'retained', phase: { kind: 'detached' } }
+            : { runtime_presence: 'live', stopping: false, phase: { kind: 'attached' } }),
         }],
       })
       return jsonResponse({})
@@ -1985,7 +1987,7 @@ describe('workspaces/runtime', () => {
         rows: [], coverage: [], instances: [{
           instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
           title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
-          runtime_presence: 'live', phase: { kind: 'attached' },
+          runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
       })
       return jsonResponse({})
@@ -2035,7 +2037,7 @@ describe('workspaces/runtime', () => {
         rows: [], coverage: [], instances: [{
           instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
           title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
-          runtime_presence: 'live', phase: { kind: 'attached' },
+          runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
       })
       return jsonResponse({})
@@ -2256,7 +2258,7 @@ describe('workspaces/runtime', () => {
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: 'music-worker', incarnation: 'music-worker', addon_id: 'music-studio', run_id: 'music-studio',
           title: 'Music Studio', revision: oldRev, observation_seq: 1, rows_count: 1, action_schema: null,
-          runtime_presence: 'live', phase: { kind: 'attached' },
+          runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
       })
       return jsonResponse({})
@@ -3895,7 +3897,7 @@ describe('workspaces/runtime', () => {
     const privateCalls: unknown[] = []
     const otherPlayer = {
       instance_id: 'other', addon_id: 'gone', incarnation: 'other', title: 'Player', revision: 'r1',
-      run_id: 'other', runtime_presence: 'live', phase: { kind: 'attached' },
+      run_id: 'other', runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
       observation_seq: 1, rows_count: 0, action_schema: null,
       package: { ui_category: 'voice_media', outputs: { playback: {} } },
     }

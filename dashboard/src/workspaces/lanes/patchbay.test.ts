@@ -3553,7 +3553,7 @@ describe('PatchbayRack DOM integration', () => {
       }] },
       instances: [{
         instance_id: 'running', incarnation: 'first', addon_id: 'festival', run_id: 'east', title: 'FM',
-        revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', action_schema: null,
+        revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', stopping: false, action_schema: null,
         observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media', exported_tools: [] },
       }],
     }
@@ -3691,8 +3691,11 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('pb-preset-sheet-skip')).toBeNull()
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
     expect(submit().disabled).toBe(false)
-    await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, runtime_presence: 'retained' }] }) })
-    expect(submit().disabled).toBe(true)
+    // A worker the server is retiring still reads `attached`.
+    for (const gone of [{ stopping: true }, { runtime_presence: 'retained' as const }]) {
+      await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, ...gone }] }) })
+      expect(submit().disabled).toBe(true)
+    }
     expect(transport.saveGroup).not.toHaveBeenCalled()
     await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'second' }] }) })
     expect(submit().disabled).toBe(true)

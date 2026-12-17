@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const dashboard = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const ENTRIES = ['src/main.ts']
+// The service worker is built on its own (dev/service-worker-plugin.ts).
+const ENTRIES = ['src/main.ts', 'src/sw/service-worker.ts']
 const TEST_SUPPORT_DIRECTORIES = new Set(['test-support', 'fixtures'])
 const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 

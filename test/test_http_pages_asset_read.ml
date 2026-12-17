@@ -44,7 +44,7 @@ let test_dashboard_etag_of_body_content_hash () =
   check bool "changes when content changes" true (not (String.equal first second))
 ;;
 
-let http1_dashboard_asset_response path =
+let http1_dashboard_raw_response path =
   let router =
     Server_routes_http_routes_frontend.add_routes
       (Http.Router.create ())
@@ -85,7 +85,11 @@ let http1_dashboard_asset_response path =
   in
   feed 0;
   flush ();
-  let response = Buffer.contents response_buf in
+  Buffer.contents response_buf
+;;
+
+let http1_dashboard_asset_response path =
+  let response = http1_dashboard_raw_response path in
   let body_offset =
     try Some (Str.search_forward (Str.regexp_string "\r\n\r\n") response 0 + 4)
     with Not_found -> None
@@ -550,6 +554,52 @@ let test_load_still_refuses_links () =
       (Result.is_error (load_beneath ~root [ "target.js" ])))
 ;;
 
+(* The header block of a raw HTTP/1 response, names lowercased. *)
+let response_headers response =
+  let head =
+    match Str.search_forward (Str.regexp_string "\r\n\r\n") response 0 with
+    | offset -> String.sub response 0 offset
+    | exception Not_found -> failf "no header block in %S" response
+  in
+  List.filter_map
+    (fun line ->
+       match String.index_opt line ':' with
+       | None -> None
+       | Some colon ->
+         Some
+           ( String.lowercase_ascii (String.sub line 0 colon)
+           , String.trim (String.sub line (colon + 1) (String.length line - colon - 1)) ))
+    (String.split_on_char '\n' (String.concat "" (String.split_on_char '\r' head)))
+;;
+
+(* A browser registers a service worker only from a script answered with a
+   JavaScript type and no redirect, and checks it for an update on every
+   visit; the manifest is read the same way. *)
+let test_dashboard_root_files_answer_their_own_type_uncached () =
+  with_dashboard_asset_tree (fun asset_dir ->
+    let root = Filename.dirname asset_dir in
+    write_file (Filename.concat root "sw.js") "self.addEventListener('push', () => {})";
+    write_file (Filename.concat root "manifest.webmanifest") "{\"name\":\"MASC Dashboard\"}";
+    write_file (Filename.concat root "index.html") "<!doctype html><title>shell</title>";
+    List.iter
+      (fun (file, content_type, body) ->
+         let path = Pages.dashboard_root_file_path file in
+         let response = http1_dashboard_raw_response path in
+         check bool (path ^ " answers 200") true (String.starts_with ~prefix:"HTTP/1.1 200" response);
+         let headers = response_headers response in
+         check (option string) (path ^ " content-type") (Some content_type) (List.assoc_opt "content-type" headers);
+         check (option string) (path ^ " cache-control") (Some Pages.dashboard_index_cache_control)
+           (List.assoc_opt "cache-control" headers);
+         check bool (path ^ " sends the file, not the page shell") true
+           (String_util.contains_substring response body))
+      [ Pages.Service_worker, "application/javascript; charset=utf-8", "addEventListener('push'"
+      ; Pages.Web_app_manifest, "application/manifest+json", "MASC Dashboard"
+      ];
+    Unix.unlink (Filename.concat root "sw.js");
+    let status, (_ : string) = http1_dashboard_asset_response "/dashboard/sw.js" in
+    check int "a missing worker is a 404, not the page shell" 404 status)
+;;
+
 let test_dashboard_static_answers_only_the_listed_name () =
   with_dashboard_asset_tree (fun asset_dir ->
     write_file (Filename.concat asset_dir "index-48nnffcc.js") "bundle bytes";
@@ -847,6 +897,8 @@ let () =
         ] )
     ; ( "dashboard_etag"
       , [ test_case "body content hash" `Quick test_dashboard_etag_of_body_content_hash
+        ; test_case "the worker and manifest answer their own type, uncached" `Quick
+            test_dashboard_root_files_answer_their_own_type_uncached
         ] )
     ; ( "env_helper"
       , [ test_case "missing env restored as unset" `Quick

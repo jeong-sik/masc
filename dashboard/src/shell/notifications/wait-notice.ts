@@ -1,0 +1,70 @@
+/**
+ * What a browser notice of one wait carries, whether the page shows it or the
+ * service worker shows it for a push. Both use one tag per wait, so a later
+ * notice of the wait replaces an earlier one instead of stacking (WHATWG
+ * Notifications, "tag"), and one data shape, so a reopened page can find the
+ * notices of waits that ended.
+ *
+ * The path is the item's Inbox address. The server's push carries the same
+ * address (`inbox_path` in lib/server/server_operator_waiting.ml) as the page's
+ * `inboxItemPath`.
+ */
+
+/** The lists whose rows wait for a person, by the dashboard's names. */
+export type WaitSource = 'approvals' | 'asks' | 'gate' | 'planning'
+
+const WAIT_SOURCES: readonly WaitSource[] = ['approvals', 'asks', 'gate', 'planning']
+const WAIT_TAG_PREFIX = 'masc.wait:'
+const WAIT_KIND = 'wait'
+const OPEN_WAIT_KIND = 'open-wait'
+
+export interface WaitNoticeData {
+  readonly kind: typeof WAIT_KIND
+  readonly source: WaitSource
+  readonly path: string
+}
+
+/** What the service worker posts to a dashboard window when its notice is clicked. */
+export interface OpenWaitMessage {
+  readonly kind: typeof OPEN_WAIT_KIND
+  readonly path: string
+}
+
+export function waitNoticeTag(path: string): string {
+  return `${WAIT_TAG_PREFIX}${path}`
+}
+
+export function waitNoticeData(source: WaitSource, path: string): WaitNoticeData {
+  return { kind: WAIT_KIND, source, path }
+}
+
+export function openWaitMessage(path: string): OpenWaitMessage {
+  return { kind: OPEN_WAIT_KIND, path }
+}
+
+function field(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[name] : undefined
+}
+
+export function readWaitSource(value: unknown): WaitSource | null {
+  return WAIT_SOURCES.find((source) => source === value) ?? null
+}
+
+/** The path of an Inbox item: the dashboard's routes all start with a slash. */
+export function readWaitPath(value: unknown): string | null {
+  return typeof value === 'string' && value.startsWith('/') ? value : null
+}
+
+/** A notice's data when it is a wait's, else null: other notices keep theirs. */
+export function readWaitNoticeData(value: unknown): WaitNoticeData | null {
+  if (field(value, 'kind') !== WAIT_KIND) return null
+  const source = readWaitSource(field(value, 'source'))
+  const path = readWaitPath(field(value, 'path'))
+  return source === null || path === null ? null : waitNoticeData(source, path)
+}
+
+export function readOpenWaitMessage(value: unknown): OpenWaitMessage | null {
+  if (field(value, 'kind') !== OPEN_WAIT_KIND) return null
+  const path = readWaitPath(field(value, 'path'))
+  return path === null ? null : openWaitMessage(path)
+}

@@ -110,19 +110,21 @@ describe('what began to wait for a person', () => {
   })
 
   it('shows a browser notification whose click opens the item', () => {
-    const shown: { title: string; onclick: null | (() => void); close: () => void }[] = []
+    const shown: { title: string; options: NotificationOptions; onclick: null | (() => void); close: () => void }[] = []
     vi.stubGlobal('Notification', class {
       static permission = 'granted'
       onclick: null | (() => void) = null
       readonly close = vi.fn()
-      constructor(readonly title: string) { shown.push(this) }
+      constructor(readonly title: string, readonly options: NotificationOptions) { shown.push(this) }
     })
     pushPermission.value = 'granted'
     const open = vi.fn()
     setPushOpener(open)
-    readApprovals()
-    readApprovals(approval('ap-1'))
+    readApprovals(approval('ap-0'))
+    readApprovals(approval('ap-0'), approval('ap-1'))
     expect(shown.map((item) => item.title)).toEqual(['도구 승인 요청 · sangsu'])
+    // Another tab has seen other waits. The tag must not depend on them, or each tab shows its own.
+    expect(shown[0]!.options.tag).toBe(`masc.shell.notification:approval:tool:ap-1:${ASKED_AT}#1`)
     shown[0]!.onclick?.()
     expect(open).toHaveBeenCalledWith('/work/inbox/ap-1?source=tool_approval')
   })

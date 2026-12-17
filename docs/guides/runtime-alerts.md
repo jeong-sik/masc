@@ -22,7 +22,7 @@ server sees them again. The list does not report them as cleared.
 
 | Where | What it shows | What it needs |
 |---|---|---|
-| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. | macOS with `terminal-notifier` or `osascript` on the server's `PATH` |
+| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the dashboard screen that shows the account or the assignment. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
 | Dashboard | **Runtime** rows in the top bar's notifications, and a browser notification when the browser allows it | An Admin session |
 | A watcher you run | `GET /api/v1/runtime/alerts` | An Admin session |
 

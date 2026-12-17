@@ -1,0 +1,298 @@
+(* What begins to wait for the operator reaches the desktop of the server's
+   host: which waits count, that a start tells nothing, and the notice's words,
+   click target and removal. *)
+
+open Alcotest
+open Masc
+module Fixture = Masc_test_rbac_fixture
+module Queue = Keeper_approval_queue
+module Waiting = Server_operator_waiting
+
+let operator_keeper = "asker"
+let person_keeper = "worker-keeper"
+
+(* Long enough for a fiber to wake on an idle machine. *)
+let signal_wait_s = 5.0
+
+(* How long a case listens to show that nothing was told. *)
+let quiet_wait_s = 0.5
+
+let ok show = function
+  | Ok value -> value
+  | Error error -> fail (show error)
+;;
+
+let change_name change =
+  let began, item =
+    match change with
+    | Waiting.Began item -> "began", item
+    | Waiting.Ended item -> "ended", item
+  in
+  let of_item =
+    match item with
+    | Waiting.Question { ask_id; keeper_name; prompts } ->
+      Printf.sprintf "question %s of %s: %s" ask_id keeper_name (String.concat "|" prompts)
+    | Waiting.Held_tool_call { approval_id; keeper_name; tool_name } ->
+      Printf.sprintf "tool call %s of %s: %s" approval_id keeper_name tool_name
+    | Waiting.Gate_request { approval_id; keeper_name; tool_name } ->
+      Printf.sprintf "gate request %s of %s: %s" approval_id keeper_name tool_name
+    | Waiting.Goal_confirmation { goal_id; title } -> Printf.sprintf "goal %s: %s" goal_id title
+  in
+  began ^ " " ^ of_item
+;;
+
+(* An installation with an operator's Keeper and a person's, its Gate queue
+   loaded as a starting server loads it. *)
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Unix.realpath (Filename.temp_dir "operator-waiting-" "") in
+  let goal_hook = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set Workspace_hooks.on_goal_projection_mutation_fn goal_hook;
+      Queue.For_testing.reset_runtime_state ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+       Fixture.with_fixture ~base_path ~operator_keepers:[ operator_keeper ] (fun t ->
+         Fixture.create_person_keeper t ~owner:t.worker_user_id ~keeper_id:"keeper-w"
+           ~engine_name:person_keeper;
+         let config = Workspace.default_config base_path in
+         ignore (Workspace.init config ~agent_name:None);
+         Queue.For_testing.reset_runtime_state ();
+         ignore
+           (Queue.install_persistence ~base_path
+            |> ok Keeper_approval_queue_result.install_error_to_string);
+         Server_dashboard_http.install_goal_projection_observer ();
+         f ~clock:(Eio.Stdenv.clock env) ~base_path ~config))
+;;
+
+let watching ~clock ~config f =
+  let told = Eio.Stream.create max_int in
+  let take_within seconds =
+    Eio.Time.with_timeout clock seconds (fun () -> Ok (change_name (Eio.Stream.take told)))
+  in
+  Eio.Switch.run @@ fun sw ->
+  Waiting.install ~sw ~config ~tell_operator:(Eio.Stream.add told);
+  let expect label expected =
+    match take_within signal_wait_s with
+    | Ok change -> check string label expected change
+    | Error `Timeout -> failf "%s: nothing was told" label
+  in
+  let expect_quiet label =
+    match take_within quiet_wait_s with
+    | Ok change -> failf "%s: told %s" label change
+    | Error `Timeout -> ()
+  in
+  f ~expect ~expect_quiet
+;;
+
+let ask ~base_path ~keeper_name ask_id =
+  let question =
+    Keeper_ask.question ~question_id:"q1" ~header:"Route" ~prompt:"Which way?" ~choices:[]
+      ~mode:Keeper_ask.Single ~free_text:(Keeper_ask.Free_text_allowed { hint = None })
+    |> ok Keeper_ask.invalid_question_to_string
+  in
+  let continuation = ok Fun.id (Keeper_continuation_channel.dashboard ~thread_id:"thread-1") in
+  Keeper_ask.ask ~ask_id ~keeper_name ~questions:[ question ] ~continuation ~asked_at:1000.0 ()
+  |> ok Keeper_ask.invalid_ask_to_string
+  |> Keeper_ask_store.record_ask ~base_path
+  |> ok Fun.id
+;;
+
+let test_a_question_is_told_from_the_asking_to_its_end () =
+  with_workspace @@ fun ~clock ~base_path ~config ->
+  ask ~base_path ~keeper_name:operator_keeper "ask-before";
+  watching ~clock ~config @@ fun ~expect ~expect_quiet ->
+  ask ~base_path ~keeper_name:person_keeper "ask-of-a-person";
+  expect_quiet "a question open at the start, and one of a person's Keeper";
+  ask ~base_path ~keeper_name:operator_keeper "ask-1";
+  expect "asked" "began question ask-1 of asker: Which way?";
+  Keeper_ask_store.withdraw ~base_path ~keeper_name:operator_keeper ~ask_id:"ask-1"
+    ~reason:"no longer needed" ~now:1100.0
+  |> ok Keeper_ask_store.withdraw_failure_to_string;
+  expect "withdrawn" "ended question ask-1 of asker: Which way?";
+  expect_quiet "nothing else changed"
+;;
+
+let test_a_held_tool_call_is_told_until_it_is_decided () =
+  with_workspace @@ fun ~clock ~base_path ~config ->
+  watching ~clock ~config @@ fun ~expect ~expect_quiet:_ ->
+  let registry = Keeper_tool_approval_registry.shared () in
+  Eio.Switch.run @@ fun sw ->
+  Eio.Fiber.fork ~sw (fun () ->
+    ignore
+      (Keeper_tool_approval_registry.await ~base_path registry ~clock ~on_registered:ignore
+         ~keeper_name:operator_keeper ~tool_call_id:"call-1" ~approval_id:"approval-1"
+         ~tool_name:"deploy" ~args:"{}" ~question:"Deploy?" ~because:"policy"
+         ~timeout_sec:signal_wait_s));
+  expect "held" "began tool call approval-1 of asker: deploy";
+  check bool "the wait is answered" true
+    (Keeper_tool_approval_registry.settle ~base_path registry ~keeper_name:operator_keeper
+       ~tool_call_id:"call-1" ~approval_id:"approval-1" Keeper_tool_approval_registry.Approve);
+  expect "decided" "ended tool call approval-1 of asker: deploy"
+;;
+
+let submit ~base_path tool_name =
+  let submission : Keeper_approval_queue_result.pending_submission =
+    Queue.submit_pending ~keeper_name:operator_keeper ~tool_name
+      ~input:(`Assoc [ "call", `String tool_name ]) ~call_summary:None ~base_path
+      ~origin:Keeper_approval_origin.unavailable ()
+    |> ok Keeper_approval_queue_result.storage_error_to_string
+  in
+  submission.approval_id
+;;
+
+let test_a_gate_request_is_told_when_no_judge_takes_it () =
+  with_workspace @@ fun ~clock ~base_path ~config ->
+  let set_workspace_lane mode = ignore (ok Fun.id (Keeper_gate_mode.set config ~actor:"operator" mode)) in
+  set_workspace_lane Keeper_gate_mode.Auto_judge;
+  ignore
+    (ok Fun.id (Keeper_gate_mode.set_external config ~actor:"operator" Keeper_gate_mode.Manual));
+  watching ~clock ~config @@ fun ~expect ~expect_quiet ->
+  let for_the_judge = submit ~base_path "filesystem_write" in
+  expect_quiet "a request the Auto Judge takes";
+  let external_call = submit ~base_path Keeper_identity_gate.gate_operation in
+  expect "a call to an external service, whose lane is manual"
+    (Printf.sprintf "began gate request %s of asker: identity_call" external_call);
+  set_workspace_lane Keeper_gate_mode.Manual;
+  (* What the mode route sends after it stored the mode. *)
+  Sse.broadcast ~about:Sse_about.Workspace (`Assoc [ "type", `String "gate_mode_changed" ]);
+  expect "the judge no longer takes the first one"
+    (Printf.sprintf "began gate request %s of asker: filesystem_write" for_the_judge);
+  ignore
+    (Queue.resolve_with_policy ~base_path ~id:external_call
+       ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+       ~source:Keeper_approval_queue_rules_types.Human_operator ()
+     |> ok Queue.resolve_error_to_string);
+  expect "decided" (Printf.sprintf "ended gate request %s of asker: identity_call" external_call)
+;;
+
+let set_phase config (goal : Goal_store.goal) phase =
+  match
+    Goal_store.transact_goal config ~goal_id:goal.id (fun (current : Goal_store.goal) ->
+      Ok ({ current with phase }, ()))
+  with
+  | Ok _ -> ()
+  | Error error -> fail (Goal_store.write_error_to_string error)
+;;
+
+let test_a_goal_is_told_while_it_awaits_confirmation () =
+  with_workspace @@ fun ~clock ~base_path:_ ~config ->
+  watching ~clock ~config @@ fun ~expect ~expect_quiet ->
+  let goal =
+    match
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
+        ~title:"Ship it" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed" ()
+    with
+    | Ok (goal, _, _) -> goal
+    | Error error -> fail (Goal_store.write_error_to_string error)
+  in
+  expect_quiet "a Goal being worked on";
+  set_phase config goal Goal_phase.Awaiting_confirmation;
+  expect "its completion needs a person" (Printf.sprintf "began goal %s: Ship it" goal.id);
+  set_phase config goal Goal_phase.Completed;
+  expect "confirmed" (Printf.sprintf "ended goal %s: Ship it" goal.id)
+;;
+
+(* A fake terminal-notifier, the only program on PATH for the length of [f].
+   [started ()] gives the arguments of each start since the last call. *)
+let with_recording_notifier f =
+  let dir = Filename.temp_dir "operator-waiting-notifier-" "" in
+  let record = Filename.concat dir "argv" in
+  let notifier = Filename.concat dir "terminal-notifier" in
+  let end_of_start = "<end of start>" in
+  Out_channel.with_open_bin notifier (fun channel ->
+    Printf.fprintf channel "#!/bin/sh\nprintf '%%s\\n' \"$@\" '%s' >> '%s'\n" end_of_start record);
+  Unix.chmod notifier 0o700;
+  let path = Sys.getenv "PATH" in
+  Unix.putenv "PATH" dir;
+  let started () =
+    let lines = In_channel.with_open_bin record In_channel.input_lines in
+    Sys.remove record;
+    List.fold_right
+      (fun line starts ->
+         match starts with
+         | _ when String.equal line end_of_start -> [] :: starts
+         | argv :: rest -> (line :: argv) :: rest
+         | [] -> fail "an argument after the last start")
+      lines []
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "PATH" path;
+      Fs_compat.remove_tree dir)
+    (fun () -> f ~started)
+;;
+
+let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr:(Eio.Stdenv.process_mgr env)
+    ~clock:(Eio.Stdenv.clock env);
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  Unix.putenv Env_config_core.http_base_url_env_key "http://127.0.0.1:8935";
+  with_recording_notifier @@ fun ~started ->
+  (* terminal-notifier reads a value that starts with a bracket as a property
+     list unless a backslash, which it takes off, comes first. A NUL in an
+     argument would keep it from starting. *)
+  let question =
+    Waiting.Question
+      { ask_id = "ask-1"; keeper_name = operator_keeper; prompts = [ "[urgent] Which way?"; "When\000 exactly?" ] }
+  in
+  Waiting.tell_operator (Waiting.Began question);
+  let group =
+    match started () with
+    | [ [ "-title"; "\\MASC"; "-subtitle"; "\\Question from asker"
+        ; "-message"; "\\[urgent] Which way? / When  exactly?"; "-group"; group
+        ; "-open"; "http://127.0.0.1:8935/dashboard/#/work/inbox/ask-1"
+        ; "-sound"; "default" ] ] -> group
+    | starts -> failf "the notice: %s" (String.concat " ; " (List.map (String.concat " ") starts))
+  in
+  Waiting.tell_operator (Waiting.Ended question);
+  check (list (list string)) "the end takes the same notice away" [ [ "-remove"; group ] ]
+    (started ());
+  let opened item =
+    Waiting.tell_operator (Waiting.Began item);
+    match started () with
+    | [ argv ] ->
+      let rec after = function
+        | "-open" :: url :: _ -> url
+        | _ :: rest -> after rest
+        | [] -> fail "no click target"
+      in
+      after argv
+    | starts -> failf "%d notices" (List.length starts)
+  in
+  let inbox = "http://127.0.0.1:8935/dashboard/#/work/inbox/" in
+  check string "a held tool call" (inbox ^ "one?source=tool_approval")
+    (opened
+       (Waiting.Held_tool_call
+          { approval_id = "one"; keeper_name = operator_keeper; tool_name = "deploy" }));
+  check string "a Gate request" (inbox ^ "one?source=channel_gate")
+    (opened
+       (Waiting.Gate_request
+          { approval_id = "one"; keeper_name = operator_keeper; tool_name = "identity_call" }));
+  check string "a Goal" (inbox ^ "one?source=goal_confirmation")
+    (opened (Waiting.Goal_confirmation { goal_id = "one"; title = "Ship it" }))
+;;
+
+let () =
+  run
+    "operator_waiting"
+    [ ( "told"
+      , [ test_case "a question, from the asking to its end" `Quick
+            test_a_question_is_told_from_the_asking_to_its_end
+        ; test_case "a held tool call, until it is decided" `Quick
+            test_a_held_tool_call_is_told_until_it_is_decided
+        ; test_case "a Gate request no judge takes" `Quick
+            test_a_gate_request_is_told_when_no_judge_takes_it
+        ; test_case "a Goal, while it awaits confirmation" `Quick
+            test_a_goal_is_told_while_it_awaits_confirmation
+        ] )
+    ; ( "desktop"
+      , [ test_case "a notice opens the item and goes when the wait ends" `Quick
+            test_a_notice_opens_the_item_and_goes_when_the_wait_ends
+        ] )
+    ]
+;;

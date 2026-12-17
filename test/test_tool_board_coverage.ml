@@ -2027,47 +2027,14 @@ let test_board_curation_submit_roundtrips_to_read () =
     "Board has one high-priority routing item."
     Yojson.Safe.Util.(read_json |> member "summary" |> to_string)
 
-(* A fake terminal-notifier, the only program on PATH for the length of [f]:
-   it appends each argument it was started with to [argv_file], one per line. *)
-let with_recording_notifier f =
-  let dir =
-    Filename.concat (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc-test-board-notifier-%d" (Unix.getpid ()))
-  in
-  remove_path dir;
-  Unix.mkdir dir 0o700;
-  let argv_file = Filename.concat dir "argv" in
-  let notifier = Filename.concat dir "terminal-notifier" in
-  Out_channel.with_open_bin notifier (fun channel ->
-    Printf.fprintf channel
-      "#!/bin/sh\nfor a in \"$@\"; do printf '%%s\\n' \"$a\"; done >> '%s'\nexit 0\n"
-      argv_file);
-  Unix.chmod notifier 0o700;
-  let previous = Sys.getenv "PATH" in
-  Unix.putenv "PATH" dir;
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv "PATH" previous; remove_path dir)
-    (fun () ->
-      f (fun () ->
-        if Sys.file_exists argv_file
-        then In_channel.with_open_bin argv_file In_channel.input_all
-             |> String.split_on_char '\n'
-        else []))
-
-(* A post or comment sent in [body] is stored, and the SSE notification, the
-   activity record and the mention that follow the write carry the stored
-   text. They used to read the request's [content] by themselves, so a [body]
-   write was announced with an empty text and its mention reached nobody. *)
-let test_body_text_reaches_notification_activity_and_mention () =
+(* A post or comment sent in [body] is stored, and the SSE notification and the
+   activity record that follow the write carry the stored text. They used to
+   read the request's [content] by themselves, so a [body] write was announced
+   with an empty text. *)
+let test_body_text_reaches_notification_and_activity () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
-  Process_eio.init
-    ~cwd_default:(Eio.Stdenv.fs env)
-    ~proc_mgr:(Eio.Stdenv.process_mgr env)
-    ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
-  with_recording_notifier @@ fun notified_argv ->
   let state = Mcp_server.For_testing.create_state ~base_path:_test_base_path in
   let config = Mcp_server.workspace_config state in
   let agent_name = "body-writer" in
@@ -2108,17 +2075,13 @@ let test_body_text_reaches_notification_activity_and_mention () =
     (broadcast_content ~type_:"masc/board_post");
   Alcotest.(check string) "the post activity record carries the stored text" post_text
     (activity_content Event_kind.Board.Posted);
-  Alcotest.(check bool) "the post's mention is notified with the stored text" true
-    (List.mem post_text (notified_argv ()));
   let comment_text = "@body-reader the comment text travels in body" in
   ignore (runtime "masc_board_comment"
     (make_args [ "post_id", `String post_id; "body", `String comment_text ]));
   Alcotest.(check string) "the comment notification carries the stored text" comment_text
     (broadcast_content ~type_:"board_comment");
   Alcotest.(check string) "the comment activity record carries the stored text" comment_text
-    (activity_content Event_kind.Board.Commented);
-  Alcotest.(check bool) "the comment's mention is notified with the stored text" true
-    (List.mem comment_text (notified_argv ()))
+    (activity_content Event_kind.Board.Commented)
 
 let mcp_runtime_board_dispatch name args =
   let state = Mcp_server.For_testing.create_state ~base_path:_test_base_path in
@@ -4823,9 +4786,9 @@ let () =
             `Quick
             test_model_visible_board_maintenance_dispatches_in_process;
           Alcotest.test_case
-            "a body write's notification, activity record and mention carry its text"
+            "a body write's notification and activity record carry its text"
             `Quick
-            test_body_text_reaches_notification_activity_and_mention;
+            test_body_text_reaches_notification_and_activity;
           Alcotest.test_case "masc_board_close checks author permission" `Quick
             test_masc_board_close_requires_the_post_author;
           Alcotest.test_case "a former moderator cannot close or reopen" `Quick

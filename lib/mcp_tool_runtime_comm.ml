@@ -133,11 +133,6 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
       project_auxiliary "sse" (fun () ->
         (* masc/broadcast is a message to the workspace. *)
         Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification);
-      project_auxiliary "notification" (fun () ->
-        match mention with
-        | Some target ->
-          Notify.notify_mention ~from_agent ~target_agent:target ~message ()
-        | None -> ());
       project_auxiliary "audit" (fun () ->
         Audit_log.log_broadcast config ~agent_id:from_agent ~message_preview:message ());
       let data = Workspace_broadcast.broadcast_delivery_to_yojson delivery in

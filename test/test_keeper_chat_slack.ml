@@ -562,7 +562,11 @@ let test_message_body_preserves_reply_thread () =
   let open Yojson.Safe.Util in
   check string "channel retained" "C-thread" (body |> member "channel" |> to_string);
   check string "reply thread retained" "1710000000.123456"
-    (body |> member "thread_ts" |> to_string)
+    (body |> member "thread_ts" |> to_string);
+  check bool "links are not unfurled" false
+    (body |> member "unfurl_links" |> to_bool);
+  check bool "media is not unfurled" false
+    (body |> member "unfurl_media" |> to_bool)
 
 let session_status_name = function
   | Masc.Keeper_chat_slack.Session_processing -> "processing"

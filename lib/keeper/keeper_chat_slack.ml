@@ -352,7 +352,10 @@ let limit_blocks_for_slack blocks =
     take keep blocks @ [ omitted_blocks_notice (count - keep) ]
 
 let build_message_body ~channel ~content ~blocks ?thread_ts () =
-  let fields = [ ("channel", `String channel); ("text", `String content) ] in
+  let fields =
+    [ ("channel", `String channel); ("text", `String content) ]
+    @ Slack_rest_client.no_unfurl_fields
+  in
   let fields =
     match blocks with
     | [] -> fields

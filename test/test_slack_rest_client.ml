@@ -18,6 +18,13 @@ let field_string fields name =
       failf "field %s was not a string: %s" name (Yojson.Safe.to_string value)
   | None -> failf "missing field %s" name
 
+let field_bool fields name =
+  match List.assoc_opt name fields with
+  | Some (`Bool value) -> value
+  | Some value ->
+      failf "field %s was not a bool: %s" name (Yojson.Safe.to_string value)
+  | None -> failf "missing field %s" name
+
 let assoc_fields body =
   match Yojson.Safe.from_string body with
   | `Assoc fields -> fields
@@ -53,7 +60,9 @@ let test_build_post_message_request_body_with_thread () =
     (field_string fields "markdown_text");
   check_field_absent fields "text";
   check_field_absent fields "blocks";
-  check string "thread_ts" "1710000000.123456" (field_string fields "thread_ts")
+  check string "thread_ts" "1710000000.123456" (field_string fields "thread_ts");
+  check bool "links are not unfurled" false (field_bool fields "unfurl_links");
+  check bool "media is not unfurled" false (field_bool fields "unfurl_media")
 
 let test_parse_post_response_2xx_ok_returns_ts () =
   match R.parse_post_response ~status:200 ~body:{|{"ok":true,"ts":"171.42"}|} with

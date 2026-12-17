@@ -48,8 +48,8 @@ val release_shared_controller :
     admission through this call; no credential lock is acquired here. [None]
     means no visible installation declares the controller tool. One that
     declares it but is starting, stopping, detaching or failed is [Unavailable]
-    with its reason: its state may still hold the controller. Returned notices
-    must be published after credential admission ends. *)
+    with its reason: its state may still hold the controller. The returned
+    result preserves the worker's release outcome. *)
 
 val dos_event_batch : author:string -> Machine_addon_events.batch
 (** Lifecycle caller owns readiness and draining after credential admission. *)

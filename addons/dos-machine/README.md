@@ -9,7 +9,10 @@ The declared `skills` directory supplies DOS play instructions.
 The host uses private `lane_call`, controller snapshot and conditional release
 ports. It checks credentials, holder departure and handoff targets under its
 credential transaction; the worker rechecks the admitted holder before effects.
-Board events are relayed after credential admission ends. These ports assume
+Only a directed handoff's Board mention is relayed after credential admission
+ends. DOS MCP tool calls expose their existing success/failure outcomes through
+Patchbay. Boot faults remain visible in the result's `boot.status` and the
+worker's activity feed. These ports assume
 host-owned stdio and do not authenticate a public worker endpoint.
 
 MCP, Keeper, HTTP input, PNG/pad and invite-controller routes use the attached

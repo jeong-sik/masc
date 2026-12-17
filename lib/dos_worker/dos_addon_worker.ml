@@ -148,9 +148,9 @@ let create ~base_path ~max_reply_bytes () =
                   else Error "DOS handoff target differs from host admission"
               | Controller.Takes_controller | Controller.No_controller -> Ok () in
             (match admission.observed_holder, admission.release with
-             | Some departed, Some reason when not (String.equal departed actor) ->
+             | Some departed, Some _ when not (String.equal departed actor) ->
                  (match Machine.off_domain (fun () -> Dos_lane.release_left ~holder:departed
-                   ~announce:(Machine.announce ~author:actor (Machine.departure_notice departed reason))) with
+                   ~announce:ignore) with
                   | Ok true -> Ok true
                   | Ok false -> Error "DOS controller changed before release"
                   | Error error -> Error (Dos_lane.error_to_string error))
@@ -243,16 +243,15 @@ let create ~base_path ~max_reply_bytes () =
       let* call = Lane_addon_call_context.of_json (Option.value ~default:`Null arguments) in
       let* () = if call.tool = Controller.release_tool && call.arguments = `Assoc [] then Ok ()
         else Error "invalid controller-release envelope" in
-      let* by = match call.principal with
+      let* _by = match call.principal with
         | Keeper name | Authenticated_agent name | Host_actor name ->
             Validation.Id_shape.parse name |> Result.map (fun _ -> name)
         | Operator | Anonymous -> Error "controller release requires a named host principal" in
-      let* holder, reason = match call.controller with
+      let* holder, _reason = match call.controller with
         | Some {observed_holder=Some holder;release=Some reason;handoff_target=None} -> Ok (holder,reason)
         | _ -> Error "controller release requires a named holder and departure reason" in
       events := [];
-      let released = Machine.off_domain (fun () -> Dos_lane.release_left ~holder
-        ~announce:(Machine.announce ~author:by (Machine.departure_notice holder reason))) in
+      let released = Machine.off_domain (fun () -> Dos_lane.release_left ~holder ~announce:ignore) in
       Machine.flush_announcements ();
       let answer = match released with
         | Ok released -> json_response (`Assoc ["released", `Bool released])
@@ -294,12 +293,10 @@ let create ~base_path ~max_reply_bytes () =
           events := [];
           let start_time = Tool_timing.start () in
           let flush_events = ref false in
-          (* An exception still leaves the lines the call queued: a load or a
-             restore announces under the lane lock before anything else can
-             raise, and those lines belong to a machine that did change. They
-             go out with this call's events, with the failure as its answer.
-             Read-only and unauthorized calls never drain pending Board
-             announcements because the host only records events on
+          (* Only a directed handoff queues a Board event for the next
+             player. External MCP dispatch exposes ordinary tool outcomes as
+             Patchbay signals. Read-only and unauthorized calls do not drain
+             pending events because the host only records events on
              [Machine_changed] operations. *)
           let answer =
             match

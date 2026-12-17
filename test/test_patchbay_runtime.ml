@@ -1027,7 +1027,7 @@ let test_tool_dispatch_async_under_root_switch () =
   write_raw patch_path
     "[patch]\nname = \"Async Tool\"\ndescription = \"\"\nenabled = true\n\
      operator_authority = false\n\n\
-     [[cables]]\nid = \"c-async-tool\"\nfrom = \"tool:async_tool.out.succeeded\"\n\
+     [[cables]]\nid = \"c-async-tool\"\nfrom = \"tool:masc_dos_load.out.succeeded\"\n\
      to = \"keeper:asyncwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
   let delivered () = List.length (queued_events ~config "asyncwatch") in
@@ -1054,7 +1054,7 @@ let test_tool_dispatch_async_under_root_switch () =
       Eio.Switch.run (fun sw ->
           Eio_context.set_switch sw;
           let ok_res =
-            Tool_result.make_ok ~tool_name:"async_tool"
+            Tool_result.make_ok ~tool_name:"masc_dos_load"
               ~start_time:(Tool_timing.start ()) ()
           in
           Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled
@@ -1070,7 +1070,7 @@ let test_tool_dispatch_async_under_root_switch () =
       Eio.Switch.run (fun sw2 ->
           Eio_context.set_switch sw2;
           let ok_res2 =
-            Tool_result.make_ok ~tool_name:"async_tool"
+            Tool_result.make_ok ~tool_name:"masc_dos_load"
               ~start_time:(Tool_timing.start ()) ()
           in
           Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled

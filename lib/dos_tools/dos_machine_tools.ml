@@ -764,9 +764,9 @@ let resolve_program ?boot ~base_path name =
          | Error reason -> Error (Printf.sprintf "%s is unavailable: %s" trimmed reason)))
 ;;
 
-(* The board hears what happens on the shared machine, the way the MSX lane
-   announces its arcade. A refused post does not fail the tool — the machine
-   moved either way. *)
+(* A directed handoff's Board mention wakes the next player. DOS MCP tool
+   outcomes are observable through existing Patchbay signals. A refused
+   mention does not fail the tool — the machine moved either way. *)
 (* Announcements leave in the order the machine changed, without posting
    under the machine's lock. That lock is a stdlib Mutex and a board post can
    suspend its fiber (Eio mutexes, streams); another fiber on the same thread
@@ -871,20 +871,8 @@ let handle_load ~tool_name ~start_time ~base_path ~agent_name args =
            Dos_lane.load ~who:agent_name ~ledger_dir:(dos_dir ~base_path)
              ~saves_dir:(saves_dir ~base_path (String.trim name))
              ~checkpoint_dir:(checkpoints_dir ~base_path) ~previous_autosave:(previous_autosave_consent args)
-             ~program_name ~program_bytes
-             ~files
-             ~announce:
-               (announce ~author:agent_name
-                  (Printf.sprintf "%s 님이 %s 을(를) 띄웠습니다" agent_name program_name)))
+             ~program_name ~program_bytes ~files ~announce:ignore)
        in
-       (* The launch line above is queued even when the boot faults: the
-          machine is installed either way. Say the fault too, queued right
-          behind it so the board order matches the machine order. *)
-       (match loaded with
-        | Ok (_, Dos_lane.Boot_faulted _) ->
-          announce ~author:agent_name
-            (Printf.sprintf "%s 님이 띄운 %s 의 부팅에 실패했습니다" agent_name program_name) ()
-        | Ok (_, Dos_lane.Booted _) | Error _ -> ());
        after_announcing
          (of_lane_load ~base_path ~extra:[ core_field ] ~tool_name ~start_time loaded))
 ;;
@@ -1062,10 +1050,7 @@ let handle_inventory ~tool_name ~start_time ~base_path =
 let handle_eject ~tool_name ~start_time ~agent_name _args =
   after_announcing
     (match
-       off_domain
-         (Dos_lane.eject ~who:agent_name
-            ~announce:
-              (announce ~author:agent_name (Printf.sprintf "%s 님이 기계를 껐습니다" agent_name)))
+       off_domain (Dos_lane.eject ~who:agent_name ~announce:ignore)
      with
      | Ok () ->
        Tool_result.make_ok ~tool_name ~start_time
@@ -1091,14 +1076,16 @@ let pass_without_announcing ?(announce = announce) ~tool_name ~start_time ~base_
   match pass_target args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok to_ ->
-    let content =
+    let announce_handoff =
       match to_ with
-      | Some next -> Printf.sprintf "@%s 님 차례예요. %s 님이 DOS 조종권을 넘겼습니다" next agent_name
-      | None -> Printf.sprintf "%s 님이 DOS 조종권을 내려놓았습니다" agent_name
+      | Some next ->
+        announce ~author:agent_name
+          (Printf.sprintf "@%s 님 차례예요. %s 님이 DOS 조종권을 넘겼습니다" next agent_name)
+      | None -> ignore
     in
     of_lane ~base_path ~tool_name ~start_time
       (off_domain (fun () ->
-         Dos_lane.pass ~who:agent_name ~to_ ~announce:(announce ~author:agent_name content)))
+         Dos_lane.pass ~who:agent_name ~to_ ~announce:announce_handoff))
 ;;
 
 let handle_pass ~tool_name ~start_time ~base_path ~agent_name args =
@@ -1368,11 +1355,7 @@ let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
       off_domain (fun () ->
         Dos_lane.restore ~who:agent_name ~dir ~slot
           ~previous_autosave:(previous_autosave_consent args) ~ledger_dir:(dos_dir ~base_path)
-          ~saves_dir_of:(saves_dir ~base_path)
-          ~announce:
-            (announce ~author:agent_name
-               (Printf.sprintf "%s 님이 DOS 기계를 %s 체크포인트로 되돌렸습니다" agent_name
-                  (Machine_checkpoint.slot_to_string slot))))
+          ~saves_dir_of:(saves_dir ~base_path) ~announce:ignore)
     in
     after_announcing
       (of_lane ~base_path ~extra:[ slot_field slot; core_field ] ~tool_name ~start_time restored)

@@ -297,7 +297,9 @@ val commit_load :
   who:string -> prepared_load -> announce:(unit -> unit) ->
   (observation * boot, error) result
 (** Rechecks activity, current controller and the save snapshot's lane counter
-    under the lane lock before changing the ledger or installing the guest. *)
+    under the lane lock before changing the ledger or installing the guest.
+    A boot fault is returned as {!Boot_faulted} and recorded in
+    {!recent_activity}. *)
 
 val load :
   who:string ->

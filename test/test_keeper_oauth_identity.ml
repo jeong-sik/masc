@@ -141,6 +141,7 @@ let credential_source_to_string = function
   | Keeper_oauth_provider.Oauth_exchange -> "oauth_exchange"
   | Keeper_oauth_provider.Github_cli { hostname } -> "github_cli:" ^ hostname
   | Keeper_oauth_provider.No_credential -> "no_credential"
+  | Keeper_oauth_provider.Operator_bearer -> "operator_bearer"
 
 (* GitHub publishes no registration endpoint, and the Keeper's gh CLI already
    holds a token for github.com. The shipped file says so; if that line is
@@ -278,6 +279,47 @@ let test_no_credential_takes_the_default_account_only () =
        | Error message ->
            check Alcotest.bool "names the missing sign-in" true
              (contains_text ~sub:"no sign-in" message))
+
+(* A server that takes an API key the operator files in the Keeper's
+   secrets. Only the URL and an optional tail change between cases. *)
+let operator_bearer_toml ?(extra = "") ~mcp_url () =
+  Printf.sprintf
+    {|
+id = "apikeyfixture"
+label = "API Key Fixture"
+mcp_url = "%s"
+credential_source = "operator_bearer"
+access_token_env = "APIKEYFIXTURE_TOKEN"
+expires_at_env = "APIKEYFIXTURE_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.apikeyfixture/refresh_token"
+renew_before_sec = 600
+%s|}
+    mcp_url extra
+
+let test_operator_bearer_reads_over_https () =
+  let provider =
+    load_or_fail ~file_name:"apikeyfixture"
+      (operator_bearer_toml ~mcp_url:"https://mcp.apikey.example/mcp" ())
+  in
+  check str "credential source" "operator_bearer"
+    (credential_source_to_string provider.Keeper_oauth_provider.credential_source);
+  check Alcotest.bool "each account files its own token" true
+    (Keeper_oauth_provider.takes_several_accounts provider)
+
+(* The loopback exception is for a server with nothing to steal. A bearer
+   never travels over plain http. *)
+let test_operator_bearer_refuses_plain_http () =
+  List.iter
+    (fun url ->
+      expect_rejected ~why:("sends an operator's bearer to " ^ url) ~file_name:"apikeyfixture"
+        (operator_bearer_toml ~mcp_url:url ()))
+    [ "http://127.0.0.1:3845/mcp"; "http://mcp.apikey.example/mcp" ]
+
+let test_operator_bearer_refuses_an_oauth_table () =
+  expect_rejected ~why:"takes the operator's token and declares an OAuth client"
+    ~file_name:"apikeyfixture"
+    (operator_bearer_toml ~mcp_url:"https://mcp.apikey.example/mcp"
+       ~extra:"\n[oauth]\nclient_name = \"MASC\"\n" ())
 
 (* Appended after [authorize_params] a bare key lands inside that table, not
    at the top level, and the declaration would parse as if nothing was said.
@@ -3833,6 +3875,12 @@ let () =
             `Quick test_oauth_exchange_still_refuses_loopback_http;
           Alcotest.test_case "no_credential takes the default account only"
             `Quick test_no_credential_takes_the_default_account_only;
+          Alcotest.test_case "operator_bearer reads over https"
+            `Quick test_operator_bearer_reads_over_https;
+          Alcotest.test_case "operator_bearer refuses plain http"
+            `Quick test_operator_bearer_refuses_plain_http;
+          Alcotest.test_case "operator_bearer refuses an [oauth] table"
+            `Quick test_operator_bearer_refuses_an_oauth_table;
           Alcotest.test_case "unknown credential source is rejected"
             `Quick test_unknown_credential_source_is_rejected;
           Alcotest.test_case "github_cli source requires a host"

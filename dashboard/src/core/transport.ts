@@ -8,6 +8,7 @@
  * - Typed wire envelope unwrappers matching live OCaml serializers (`V2Envelope`, `OkData`, Flat).
  */
 
+import { OBSERVER_INSTANCE_HEADER } from '../lib/observer-protocol'
 import { ok, err, type Result } from '../lib/result'
 import {
   SERVER_BOOTING_CODE,
@@ -64,8 +65,8 @@ export interface ApiRequestOptions<T> {
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
-  /** Decode the body using the HTTP status associated with the payload. */
-  readonly decode?: (raw: unknown, status: number) => T
+  /** Instance and status belong to the bytes being decoded, including on 304 reuse. */
+  readonly decode?: (raw: unknown, status: number, observerInstance?: string | null) => T
   readonly envelope?: 'flat' | 'v2' | 'ok_data'
   /** Optional per-attempt total deadline (headers + body). Disabled (0) by default. */
   readonly timeoutMs?: number
@@ -81,6 +82,7 @@ export interface V2Envelope<T> {
 const UNSAFE_METHODS: ReadonlySet<HttpMethod> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 interface EtagCacheEntry {
+  readonly observerInstance: string | null
   readonly epoch: number
   readonly scopeGen: number
   readonly etag: string
@@ -89,6 +91,7 @@ interface EtagCacheEntry {
 }
 
 interface RawGetOutcome {
+  readonly observerInstance: string | null
   readonly status: number
   readonly ok: boolean
   readonly parsedBody: unknown
@@ -400,6 +403,7 @@ function decodeWirePayload<T>(
   status: number,
   parsedBody: unknown,
   opts: ApiRequestOptions<T>,
+  observerInstance: string | null,
 ): Result<T, ApiError> {
   let payload: unknown = parsedBody
   if (opts.envelope === 'v2') {
@@ -414,7 +418,7 @@ function decodeWirePayload<T>(
 
   if (opts.decode) {
     try {
-      return ok(opts.decode(payload, status))
+      return ok(opts.decode(payload, status, observerInstance))
     } catch (cause) {
       return err({
         kind: 'decode',
@@ -538,6 +542,7 @@ async function executeRequest<T>(
               putEtagEntry(fetchImpl, etagKey, validCachedEtag)
             }
             return ok({
+              observerInstance: validCachedEtag.observerInstance,
               status: validCachedEtag.status,
               ok: true,
               parsedBody: validCachedEtag.parsedBody,
@@ -589,6 +594,7 @@ async function executeRequest<T>(
                 epoch: startEpoch,
                 scopeGen: startScopeGen,
                 etag: responseEtag,
+                observerInstance: response.headers.get(OBSERVER_INSTANCE_HEADER),
                 parsedBody,
                 status: response.status,
               })
@@ -601,6 +607,7 @@ async function executeRequest<T>(
             status: response.status,
             ok: response.ok,
             parsedBody,
+            observerInstance: response.headers.get(OBSERVER_INSTANCE_HEADER),
             fromCache304: false,
           })
         } finally {
@@ -671,7 +678,7 @@ async function executeRequest<T>(
       if (!outcome.ok) {
         return err(httpFailure(outcome.status, outcome.parsedBody))
       }
-      return decodeWirePayload(outcome.status, outcome.parsedBody, opts)
+      return decodeWirePayload(outcome.status, outcome.parsedBody, opts, outcome.observerInstance)
     } finally {
       if (timeoutTimer !== null) clearTimeout(timeoutTimer)
       if (onAbortWait !== null) controller.signal.removeEventListener('abort', onAbortWait)
@@ -811,7 +818,7 @@ async function executeRequest<T>(
         bumpMutationGenFor(fetchImpl)
       }
 
-      return decodeWirePayload(response.status, parsedBody, opts)
+      return decodeWirePayload(response.status, parsedBody, opts, response.headers.get(OBSERVER_INSTANCE_HEADER))
     } finally {
       if (timeoutTimer !== null) clearTimeout(timeoutTimer)
       controller.signal.removeEventListener('abort', onParentAbort)

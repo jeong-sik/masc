@@ -369,6 +369,22 @@ describe('core/transport', () => {
     ])
   })
 
+  it('reports the observer identity of the parsed bytes on a 304', async () => {
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (new Headers(init?.headers).has('if-none-match')) return new Response(null, { status: 304 })
+      return new Response('{}', {
+        headers: { 'Content-Type': 'application/json', ETag: '"rev"', 'x-masc-sse-instance-id': 'workspace-a' },
+      })
+    })
+    const read = () => apiGet('/api/v1/dashboard/recent', {
+      fetchImpl, decode: (_raw, status, scope) => ({ status, scope }),
+    })
+    const expected = { ok: true, value: { status: 200, scope: 'workspace-a' } }
+    expect(await read()).toEqual(expected)
+    expect(await read()).toEqual(expected)
+    expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get('if-none-match')).toBe('"rev"')
+  })
+
   it('preserves ETag revalidation across unsafe mutations (304 on unchanged resource, 200 refresh on mutated resource)', async () => {
     const seenIfNoneMatch: Array<{ url: string; etag: string | null }> = []
     let gateRev = 1

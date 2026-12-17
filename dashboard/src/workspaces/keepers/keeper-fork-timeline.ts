@@ -157,7 +157,9 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
       ${row.ask_id && html`<dt>질문</dt><dd>${row.ask_id}</dd>`}
     </dl>
     ${channel && html`<p>같은 대화에 결과를 기록합니다. 이 기록은 부모 턴을 새로 열지 않습니다.</p>`}
-    ${row.held && html`<p className="kf-warning">전송 결과를 확인할 때까지 같은 대화의 후속 작업을 보류합니다.</p>`}
+    ${row.held && html`<p className="kf-warning">${channel
+      ? '전송 여부가 불확실해 같은 대화의 후속 작업이 보류 중입니다.'
+      : '전송 결과를 확인할 때까지 같은 대화의 후속 작업을 보류합니다.'}</p>`}
     ${!joined && row.last_handoff_error_at !== null && html`<p className="kf-warning">마지막 인계 오류 · ${showAt(row.last_handoff_error_at)}</p>`}
     ${row.station_state && html`<p>방송국 응답은 처리 당시 기록입니다. 송출 여부는 방송 기록에서 확인하세요.</p>`}
     <details><summary>분기 ID와 시각</summary>

@@ -71,6 +71,18 @@ val replayable_operation : string -> replayable option
     follows this: a "host replays this exact call" promise made over an
     unrecognized operation starves the approved effect silently. *)
 
+type lane =
+  | Workspace_lane
+  | External_service_lane
+
+val lane_of_operation : string -> lane
+(** The Gate lane whose mode decides an operation. A call into an attached
+    outside service ({!identity_call_gate_operation}) is decided under
+    {!Keeper_gate_mode.read_external}; every other operation under
+    {!Keeper_gate_mode.read}. A pending row keeps its operation as
+    [tool_name], so this also names the lane of a row. Every {!replayable}
+    operation is named, so a new one needs a lane before it compiles. *)
+
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run
   ; result : Masc_exec.Exec_dispatch.dispatch_result

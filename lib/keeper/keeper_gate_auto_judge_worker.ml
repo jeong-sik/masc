@@ -487,9 +487,10 @@ and drain_auto_judge_owner
     Error detail
 
 and drain_auto_judges ~base_path =
-  (* Every pending entry of this workspace is decided under the workspace
-     mode, so the sweep reads it once. An unreadable mode store is a loud
-     error, not an empty sweep. *)
+  (* The workspace mode decides whether the sweep runs at all, so it is read
+     once here. An unreadable mode store is a loud error, not an empty sweep.
+     Each entry's own lane is asked when its owner's entries are selected
+     ([ready_auto_judges_for_owner]). *)
   match Keeper_gate_mode.read ~base_path with
   | Error detail ->
     Log.Keeper.error

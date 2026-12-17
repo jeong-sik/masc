@@ -115,8 +115,12 @@ val standing : keeper_always_allow:bool -> request -> standing
     pending and record a recovery failure. Dispatch-uncertain, released,
     released-recovery-required, restart-quarantined, and quarantined entries
     never enter automatic restart recovery. Failed judgments are never retried
-    merely because a process restarted. Every recovery candidate id has an
-    explicit started, finalized, skipped, or failed outcome. *)
+    merely because a process restarted. An entry the judge may not take
+    ({!Keeper_gate_auto_judge_queue.judge_takes}: its own Gate lane or the
+    workspace lane is not in [Auto_judge]) is not a candidate: a person decides
+    it, even when its judgment was produced before the lane changed. Every
+    recovery candidate id has an explicit started, finalized, skipped, or
+    failed outcome. *)
 val resume_persisted_auto_judges :
   base_path:string -> auto_judge_resume_report
 
@@ -150,7 +154,7 @@ type auto_judge_retry_error =
   | Retry_row_lookup_failed of Keeper_approval_queue_result.storage_error
       (** The pending row could not be read. *)
   | Retry_not_auto_judge of string
-      (** The owner's effective mode is not auto_judge. *)
+      (** The workspace lane, or the entry's own lane, is not in auto_judge. *)
   | Retry_not_blocked of string
       (** The CAS predicate did not hold: the row is not a blocked summary. *)
   | Retry_cas_rejected of Keeper_approval_queue_result.exact_attempt_error

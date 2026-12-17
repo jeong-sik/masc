@@ -92,6 +92,27 @@ let replayable_operation operation =
   else None
 ;;
 
+type lane =
+  | Workspace_lane
+  | External_service_lane
+
+let lane_of_operation operation =
+  match replayable_operation operation with
+  | Some Replay_identity -> External_service_lane
+  | Some
+      ( Replay_write
+      | Replay_execute
+      | Replay_network_read
+      | Replay_connector_post
+      | Replay_connector_reaction
+      | Replay_connector_thread
+      | Replay_connector_slack_session
+      | Replay_voice_speak
+      | Replay_media_read
+      | Replay_code_query )
+  | None -> Workspace_lane
+;;
+
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run
   ; result : Masc_exec.Exec_dispatch.dispatch_result

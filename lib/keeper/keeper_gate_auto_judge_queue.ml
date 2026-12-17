@@ -52,7 +52,7 @@ type auto_judge_retry_error =
   | Retry_row_lookup_failed of Keeper_approval_queue_result.storage_error
       (** The pending row could not be read. *)
   | Retry_not_auto_judge of string
-      (** The owner's effective mode is not auto_judge. *)
+      (** The workspace lane, or the entry's own lane, is not in auto_judge. *)
   | Retry_not_blocked of string
       (** The CAS predicate did not hold: the row is not a blocked summary. *)
   | Retry_cas_rejected of Keeper_approval_queue_result.exact_attempt_error
@@ -69,7 +69,7 @@ let auto_judge_retry_error_to_string = function
     Keeper_approval_queue_result.storage_error_to_string detail
   | Retry_not_auto_judge keeper_name ->
     Printf.sprintf
-      "Auto Judge retry requires auto_judge mode for keeper %s"
+      "Auto Judge retry requires auto_judge mode on the workspace lane and on the approval's own lane for keeper %s"
       keeper_name
   | Retry_not_blocked approval_id ->
     "approval summary is not blocked or is already active: " ^ approval_id
@@ -254,6 +254,21 @@ let auto_judge_entry_has_start_reservation
   | ((Keeper_approval_queue_rules_types.Summary_not_requested | (Keeper_approval_queue_rules_types.Summary_available _ | Keeper_approval_queue_rules_types.Summary_failed _)), _, _) -> false
 ;;
 
+let judge_takes ~base_path =
+  let in_auto_judge = function
+    | Ok Keeper_gate_mode.Auto_judge -> true
+    | Ok (Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow) | Error (_ : string) -> false
+  in
+  let workspace = in_auto_judge (Keeper_gate_mode.read ~base_path) in
+  let external_service =
+    workspace && in_auto_judge (Keeper_gate_mode.read_external ~base_path)
+  in
+  fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+    match Keeper_gate_types.lane_of_operation entry.tool_name with
+    | Keeper_gate_types.Workspace_lane -> workspace
+    | Keeper_gate_types.External_service_lane -> external_service
+;;
+
 (* Sequence order is kept, but selection ranges over the entries Auto Judge can
    still start instead of testing only the FIFO head. A head that is not
    startable is not always transient. An entry whose judgment concluded in
@@ -286,9 +301,10 @@ let ready_auto_judges_for_owner
     - List.length (active_auto_judges_for_owner ~base_path ~keeper_name)
     |> max 0
   in
+  let takes = judge_takes ~base_path in
   let candidates =
     owner_auto_judges_in_fifo_order ~base_path ~keeper_name entries
-    |> List.filter startable
+    |> List.filter (fun entry -> takes entry && startable entry)
   in
   let rec take n acc = function
     | _ when n <= 0 -> List.rev acc

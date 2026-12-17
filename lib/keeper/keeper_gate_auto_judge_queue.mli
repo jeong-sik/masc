@@ -34,7 +34,7 @@ type auto_judge_retry_error =
   | Retry_row_lookup_failed of Keeper_approval_queue_result.storage_error
       (** The pending row could not be read. *)
   | Retry_not_auto_judge of string
-      (** The owner's effective mode is not auto_judge. *)
+      (** The workspace lane, or the entry's own lane, is not in auto_judge. *)
   | Retry_not_blocked of string
       (** The CAS predicate did not hold: the row is not a blocked summary. *)
   | Retry_cas_rejected of Keeper_approval_queue_result.exact_attempt_error
@@ -97,12 +97,27 @@ val owner_auto_judges_in_fifo_order :
 val auto_judge_entry_has_start_reservation :
   string -> Keeper_approval_queue_rules_types.pending_approval -> bool
 
+val judge_takes :
+  base_path:string -> Keeper_approval_queue_rules_types.pending_approval -> bool
+(** [judge_takes ~base_path] reads the modes of both Gate lanes once; the
+    function it returns says whether the Auto Judge may work on a pending row of
+    that workspace. It may when the row's own lane
+    ({!Keeper_gate_types.lane_of_operation}) is in [Auto_judge], and so is the
+    workspace lane, without which no judge runs. A lane whose mode cannot be
+    read keeps its rows for a person, as the Gate does when it defers.
+
+    Every path that starts, resumes or retries a judge asks this, because a row
+    a person must decide is stored in the same shape as one the judge may
+    take. *)
+
 val ready_auto_judges_for_owner :
   ?reserved_id:string ->
   base_path:string ->
   keeper_name:string ->
   Keeper_approval_queue_rules_types.pending_approval list ->
   Keeper_approval_queue_rules_types.pending_approval list
+(** Selection asks {!judge_takes} for each row, so a row whose lane is not in
+    [Auto_judge] is never selected. *)
 
 type auto_judge_drain_blocker =
   | Drain_owner_at_capacity of string list

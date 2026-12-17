@@ -327,16 +327,6 @@ let visibility_of_post store ~post_id =
   | Ok post -> Some post.visibility
   | Error _ -> None
 
-(* The non-positive MASC_BOARD_COMMENT_COUNT_CAP opt-out stays allowed, but
-   it must not stay silent (wool-nova FAIL issuecomment-5860167607, P2):
-   emit [Limits.cap_warning_message] once at JSONL backend load -- from
-   [init_jsonl] and from [backend]'s auto-initialization branch. *)
-let warn_comment_cap_once () =
-  match Board.Limits.cap_warning_message
-          ~cap:Board.Limits.comment_count_cap () with
-  | Some msg -> Log.BoardLog.warn "%s" msg
-  | None -> ()
-
 let workspace_result = function
   | Ok value -> Ok value
   | Error rejection ->
@@ -414,7 +404,6 @@ let init_jsonl ~base_path ~recipient_lookup () =
          let backend = Active (store, false, installed) in
          if Atomic.compare_and_set backend_state Uninitialized backend then (
            ensure_flusher_actor store;
-           warn_comment_cap_once ();
            Log.BoardLog.info "JSONL backend initialized";
            Ok ())
          else install ())
@@ -437,11 +426,8 @@ let started_backend () =
       Log.BoardLog.warn "backend() called before server init, auto-initializing JSONL";
       let store = Board.global () in
       let backend_val = Active (store, false, Lookup_not_installed) in
-      let won = Atomic.compare_and_set backend_state Uninitialized backend_val in
-      (* Same emission contract as [init_jsonl]: the call that performs the
-         Uninitialized -> Active transition warns once when the cap is off,
-         so the auto-init path cannot stay silent (wool-nova P2). *)
-      if won then warn_comment_cap_once ();
+      ignore
+        (Atomic.compare_and_set backend_state Uninitialized backend_val : bool);
       match Atomic.get backend_state with
       | Active (active_store, _, _) ->
           ensure_flusher_actor active_store;

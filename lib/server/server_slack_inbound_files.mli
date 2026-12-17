@@ -1,0 +1,64 @@
+(** The files a person posted with a Slack message, read when the turn
+    starts (RFC a-keeper-answers-slack-with-rich-blocks-and-files §3.5).
+
+    The gateway answers Slack within its 3-second window and puts only each
+    file's metadata on the operation. The turn downloads the files with the
+    app's bot token, stores them, and hands images as images and documents
+    and text as documents, the way a dashboard upload arrives. A file it
+    does not read gets one line saying why. *)
+
+type failure =
+  | Not_a_slack_turn  (** The operation's continuation is not Slack. *)
+  | Token_unavailable of string
+      (** No bot token for this channel: the app is gone, or the binding
+          no longer names this Keeper. *)
+  | No_download_url  (** The event named the file without a private URL. *)
+  | Unreadable_format
+      (** Not an image the model takes, a document or text. The turn does
+          not download a file whose declared type says so, and does not
+          store one whose bytes show it. *)
+  | Download_failed of string  (** What the request answered. *)
+  | Deadline_exceeded
+      (** The message's files share one request timeout; it ran out. *)
+  | Login_page
+      (** Slack answered [200 text/html]: a web page, not the file. *)
+  | Over_message_budget of { size : int option; left : int }
+      (** A message's images share [vision.max_image_bytes] and its
+          documents share one store upload; the files before this one left
+          [left] bytes. *)
+  | Same_bytes_as of string
+      (** An earlier file of the message, by Slack file ID, had the same
+          bytes; the turn reads them once. *)
+  | Not_stored of string  (** The attachment store refused the bytes. *)
+
+val reason : failure -> string
+
+type loaded =
+  { files : Keeper_chat_store.attachment list
+  ; failures : (Keeper_chat_operation_payload.slack_file * failure) list
+  }
+
+val load
+  :  base_path:string
+  -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
+  -> keeper_name:string
+  -> Keeper_chat_operation_payload.decoded_source
+  -> loaded
+(** Downloads the source's Slack files. The token comes from
+    {!Server_slack_delivery_token.await}, so through the shared app a channel no
+    longer bound to [keeper_name] reads nothing. Each failure is also logged as a warning,
+    with the file's ID and declared type. *)
+
+module For_testing : sig
+  val resolve
+    :  token:(unit -> (string, string) result)
+    -> download:
+         (token:string
+          -> url:string
+          -> max_bytes:int
+          -> (Slack_rest_client.downloaded_file, failure) result)
+    -> store:Attachment_store.t
+    -> created_by:string
+    -> Keeper_chat_operation_payload.slack_file list
+    -> loaded
+end

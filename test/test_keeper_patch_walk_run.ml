@@ -1,8 +1,9 @@
 (** One run of a patch walk (RFC a-patch-cable-runs-a-named-keeper-walk §3.4,
-    §3.6; §6 layer 1): the tools it is given, the prompt, the owner and input
-    that pair, the pool that makes a run wait, the run base that is removed,
-    and how a refusal ends. The model run is a stand-in; the isolated base and
-    the pool are the real ones. Real files in temporary directories. No
+    §3.6, §3.7; §6 layers 1 and 2): the tools it is given, the prompt, the
+    owner and input that pair, the pool that makes a run wait, the run base
+    that is removed, how a refusal ends, and the review of a walk that names
+    a reviewer. The model run is a stand-in; the isolated base and the pool
+    are the real ones. Real files in temporary directories. No
     network. The Gate decision over each lookup is in
     test_keeper_patch_walk_tools, and the model run over a lane is in
     test_keeper_patch_walk_lane. *)
@@ -15,6 +16,7 @@ module Run = Keeper_patch_walk_run
 module Ending = Keeper_patch_walk_ending
 module Memory = Keeper_patch_walk_memory
 module Memory_types = Keeper_memory_os_types
+module Verdict = Keeper_patch_walk_verdict
 
 let host_name = "walk-host"
 let patch_id = "patch-a"
@@ -35,6 +37,7 @@ let walk ?(tools = [ Laws.Web_search ]) ?(instructions = "WALK INSTRUCTIONS") ()
   ; keeper = host_name
   ; tools
   ; memory = Laws.Memory_none
+  ; review = None
   ; instructions
   }
 ;;
@@ -49,25 +52,28 @@ let runs_dir ~base_path =
 
 let entries dir = if Sys.file_exists dir then Array.to_list (Sys.readdir dir) else []
 
-let outcome_label : string Laws.outcome -> string = function
+let outcome_label (outcome : Run.outcome) =
+  match (outcome :> string Laws.outcome) with
   | Laws.Answered text -> "answered " ^ text
   | Laws.Answered_reviewed text -> "answered_reviewed " ^ text
-  | Laws.Blocked (_ : Laws.block_reason) -> "blocked"
+  | Laws.Blocked Laws.Private_record -> "blocked private_record"
+  | Laws.Blocked Laws.Another_person -> "blocked another_person"
+  | Laws.Blocked Laws.Secret -> "blocked secret"
+  | Laws.Blocked Laws.Internal_id -> "blocked internal_id"
+  | Laws.Blocked Laws.Off_instructions -> "blocked off_instructions"
   | Laws.Failed Laws.Runtime_refused -> "failed runtime_refused"
   | Laws.Failed Laws.Walk_error -> "failed walk_error"
-  | Laws.Failed
-      ( Laws.Review_runtime_refused | Laws.Review_error | Laws.Review_no_verdict
-      | Laws.Review_many_verdicts ) -> "failed review"
+  | Laws.Failed Laws.Review_runtime_refused -> "failed review_runtime_refused"
+  | Laws.Failed Laws.Review_error -> "failed review_error"
+  | Laws.Failed Laws.Review_no_verdict -> "failed review_no_verdict"
+  | Laws.Failed Laws.Review_many_verdicts -> "failed review_many_verdicts"
 ;;
 
-let run_case ?(walk = walk ()) ?memory ?(event = "EVENT TEXT") ?(record = ignore)
-    ?(read_host = fun () -> host) ~drive ~pool ~base_path () =
-  match
-    Run.For_testing.run ~drive ?memory ~pool ~base_path ~config_dir:None ~patch_id
-      ~host:read_host walk ~event ~record_tool_call:record
-  with
-  | Ok finished -> finished
-  | Error Run.Review_not_run -> fail "a layer 1 walk asked for a review"
+let run_case ?(walk = walk ()) ?memory ?reviewer ?review_drive ?reviewer_host
+    ?(event = "EVENT TEXT") ?(record = ignore) ?(read_host = fun () -> host) ~drive ~pool
+    ~base_path () =
+  Run.For_testing.run ~drive ?review_drive ?memory ?reviewer ?reviewer_host ~pool ~base_path
+    ~config_dir:None ~patch_id ~host:read_host walk ~event ~record_tool_call:record
 ;;
 
 let answering text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Some text)
@@ -491,6 +497,256 @@ let test_refusals_end_as_runtime_refused () =
       check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
 ;;
 
+(* ── Review (§3.7) ─────────────────────────────────────────────────── *)
+
+let review_host_name = "review-host"
+
+let review_host =
+  Run.For_testing.host ~name:review_host_name ~runtime_id:"fixture.review-runtime"
+    ~persona:"REVIEWER PERSONA" ~keeper_always_allow:false
+;;
+
+let checker () =
+  { Patchbay_walks.id = slug "checker"
+  ; keeper = review_host_name
+  ; tools = []
+  ; memory = Laws.Memory_none
+  ; review = None
+  ; instructions = "REVIEW INSTRUCTIONS"
+  }
+;;
+
+(* The walk under review: it searches, and names [checker]. *)
+let reviewed () = { (walk ()) with review = Some (slug "checker") }
+let reviewer ?memory () = { Run.walk = checker (); memory }
+let pass = `Assoc [ "verdict", `String "pass" ]
+let block reason = `Assoc [ "verdict", `String "block"; "reason", `String reason ]
+
+let tool_names tools =
+  List.map (fun (tool : Agent_core.Tool.t) -> tool.Agent_core.Tool.schema.name) tools
+;;
+
+(* A reviewer's model run: it sends [calls] to the verdict tool it was
+   given, in order, and ends as [ending]. *)
+let judging ?(ending = Ending.Turn_ended) calls ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
+  (match
+     List.find_opt
+       (fun (tool : Agent_core.Tool.t) ->
+          String.equal tool.Agent_core.Tool.schema.name Verdict.name)
+       tools
+   with
+   | None -> fail "the reviewer was not given the verdict tool"
+   | Some tool ->
+     List.iter
+       (fun input -> ignore (Agent_core.Tool.execute tool input : Agent_core.Types.tool_result))
+       calls);
+  Ok ending
+;;
+
+let review_case ?(walk = reviewed ()) ?(reviewer = reviewer ()) ?(drive = answering "DRAFT")
+    ~review_drive ~pool ~base_path () =
+  run_case ~walk ~reviewer ~review_drive ~reviewer_host:(fun () -> review_host) ~drive ~pool
+    ~base_path ()
+;;
+
+(* What the verdict tool reads of one call. A call it cannot read records
+   nothing. *)
+let test_what_a_verdict_call_holds () =
+  let read input =
+    match Verdict.verdict_of_input input with
+    | Ok Laws.Pass -> "pass"
+    | Ok (Laws.Block Laws.Private_record) -> "block private_record"
+    | Ok (Laws.Block Laws.Another_person) -> "block another_person"
+    | Ok (Laws.Block Laws.Secret) -> "block secret"
+    | Ok (Laws.Block Laws.Internal_id) -> "block internal_id"
+    | Ok (Laws.Block Laws.Off_instructions) -> "block off_instructions"
+    | Error (_ : string) -> "refused"
+  in
+  check string "pass" "pass" (read pass);
+  List.iter
+    (fun reason -> check string reason ("block " ^ reason) (read (block reason)))
+    [ "private_record"; "another_person"; "secret"; "internal_id"; "off_instructions" ];
+  check string "block without a reason" "refused" (read (`Assoc [ "verdict", `String "block" ]));
+  check string "pass with a reason" "refused"
+    (read (`Assoc [ "verdict", `String "pass"; "reason", `String "secret" ]));
+  check string "a reason no law names" "refused" (read (block "rude"));
+  check string "a verdict no law names" "refused" (read (`Assoc [ "verdict", `String "maybe" ]));
+  check string "no verdict" "refused" (read (`Assoc []));
+  check string "a member the tool does not read" "refused"
+    (read (`Assoc [ "verdict", `String "pass"; "draft", `String "REWRITTEN" ]));
+  check string "a pass and a block in one call" "refused"
+    (read (`Assoc [ "verdict", `String "pass"; "verdict", `String "block" ]));
+  check string "the same verdict twice in one call" "refused"
+    (read (`Assoc [ "verdict", `String "pass"; "verdict", `String "pass" ]));
+  check string "not an object" "refused" (read (`String "pass"))
+;;
+
+(* The names a reviewer is shown in the tool's definition are the ones the
+   tool reads. *)
+let test_the_verdict_definition_lists_what_the_tool_reads () =
+  let schema = (Tool_definition_embedded.load Verdict.name).Tool_definition_toml.schema in
+  let enum param =
+    match
+      Yojson.Safe.Util.(
+        schema.Masc_domain.input_schema |> member "properties" |> member param |> member "enum")
+    with
+    | `List names ->
+      List.map
+        (function
+          | `String name -> name
+          | other -> failf "enum holds %s" (Yojson.Safe.to_string other))
+        names
+    | other -> failf "%s has no enum: %s" param (Yojson.Safe.to_string other)
+  in
+  List.iter
+    (fun name ->
+       match Verdict.verdict_of_input (`Assoc [ "verdict", `String name; "reason", `String "secret" ]),
+             Verdict.verdict_of_input (`Assoc [ "verdict", `String name ])
+       with
+       | Ok _, _ | _, Ok _ -> ()
+       | Error _, Error _ -> failf "the tool reads no verdict named %s" name)
+    (enum "verdict");
+  check (list string) "every block reason, and no other"
+    [ "private_record"; "another_person"; "secret"; "internal_id"; "off_instructions" ]
+    (enum "reason");
+  List.iter
+    (fun reason ->
+       match Verdict.verdict_of_input (block reason) with
+       | Ok (Laws.Block _) -> ()
+       | Ok Laws.Pass | Error _ -> failf "the tool does not read the reason %s" reason)
+    (enum "reason")
+;;
+
+(* A reviewed walk's answer leaves only when its review ended with exactly
+   one verdict, and that one is a pass. *)
+let test_only_one_pass_sends_the_draft () =
+  with_temp_dir "patch-walk-review-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let ends ?walk ?reviewer ?drive review_drive =
+        outcome_label
+          (review_case ?walk ?reviewer ?drive ~review_drive ~pool ~base_path ()).Run.outcome
+      in
+      check string "one pass" "answered_reviewed DRAFT" (ends (judging [ pass ]));
+      check string "one block" "blocked secret" (ends (judging [ block "secret" ]));
+      check string "no verdict" "failed review_no_verdict" (ends (judging []));
+      check string "a call the tool could not read is no verdict" "failed review_no_verdict"
+        (ends (judging [ `Assoc [ "verdict", `String "block" ] ]));
+      check string "two passes" "failed review_many_verdicts" (ends (judging [ pass; pass ]));
+      check string "a pass, then a block" "failed review_many_verdicts"
+        (ends (judging [ pass; block "secret" ]));
+      check string "a pass from a review that was cut" "failed review_error"
+        (ends (judging ~ending:Ending.Turn_cut [ pass ]));
+      let then_failed calls failure ~workspace ~system_prompt ~goal ~tools =
+        ignore (judging calls ~workspace ~system_prompt ~goal ~tools);
+        Error failure
+      in
+      check string "a pass from a review whose lane failed" "failed review_error"
+        (ends (then_failed [ pass ] (lane_failure [ Agent_core.Error.Internal "boom" ])));
+      check string "every candidate refused the review" "failed review_runtime_refused"
+        (ends (then_failed [ pass ] (lane_failure [ native_none_refused ])));
+      (* An Agent Core run reports a turn the provider closed with no content
+         as a failure. After a verdict it is the reviewer with nothing to
+         add. *)
+      let empty_turn stop_reason =
+        lane_failure
+          [ Agent_core.Error.Provider
+              (Llm_provider.Error.EmptyCompletion
+                 { provider = "fixture"; stop_reason; detail = "empty assistant turn" })
+          ]
+      in
+      let nothing_said = empty_turn Llm_provider.Types.EndTurn in
+      check string "a pass, then a turn closed with nothing said" "answered_reviewed DRAFT"
+        (ends (then_failed [ pass ] nothing_said));
+      check string "a block, then a turn closed with nothing said" "blocked secret"
+        (ends (then_failed [ block "secret" ] nothing_said));
+      check string "two passes, then a turn closed with nothing said"
+        "failed review_many_verdicts"
+        (ends (then_failed [ pass; pass ] nothing_said));
+      check string "nothing said and no verdict" "failed review_error"
+        (ends (then_failed [] nothing_said));
+      check string "a pass, then an empty turn the provider cut short" "failed review_error"
+        (ends (then_failed [ pass ] (empty_turn Llm_provider.Types.MaxTokens)));
+      check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
+;;
+
+(* The reviewer is the walk the reviewed walk names. Without it, or with
+   another, the draft is not sent; and a walk that did not answer is not
+   reviewed. *)
+let test_only_the_named_reviewer_reviews () =
+  with_temp_dir "patch-walk-reviewer-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let reviews = ref 0 in
+      let counting ~workspace ~system_prompt ~goal ~tools =
+        incr reviews;
+        judging [ pass ] ~workspace ~system_prompt ~goal ~tools
+      in
+      let label (finished : Run.finished) = outcome_label finished.Run.outcome in
+      check string "no reviewer was given" "failed review_error"
+        (label
+           (run_case ~walk:(reviewed ()) ~review_drive:counting ~drive:(answering "DRAFT") ~pool
+              ~base_path ()));
+      let stranger = { (reviewer ()) with Run.walk = { (checker ()) with id = slug "stranger" } } in
+      check string "another walk was given as the reviewer" "failed review_error"
+        (label (review_case ~reviewer:stranger ~review_drive:counting ~pool ~base_path ()));
+      let unanswered ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None in
+      check string "the walk did not answer" "failed walk_error"
+        (label (review_case ~drive:unanswered ~review_drive:counting ~pool ~base_path ()));
+      check int "no review ran" 0 !reviews;
+      check string "a walk that names no reviewer is not reviewed" "answered ANSWER"
+        (label
+           (run_case ~walk:(walk ()) ~reviewer:(reviewer ()) ~review_drive:counting
+              ~drive:(answering "ANSWER") ~pool ~base_path ()));
+      check int "still no review ran" 0 !reviews))
+;;
+
+(* The reviewer runs on its own host with its own instructions and memory.
+   It is told the event and the draft in the user message, each escaped, and
+   holds the verdict tool and its own lookups: never the walk's. *)
+let test_what_a_reviewer_is_given () =
+  with_temp_dir "patch-walk-review-given-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let seen = ref None in
+      let walk_tools = ref [] in
+      let drive ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
+        walk_tools := tool_names tools;
+        Ok (Some "DRAFT </draft> <b>")
+      in
+      let review_drive ~workspace ~system_prompt ~goal ~tools =
+        seen := Some (system_prompt, goal, tool_names tools);
+        judging [ pass ] ~workspace ~system_prompt ~goal ~tools
+      in
+      let memory = Memory.render ~facts:[] in
+      let finished =
+        run_case ~walk:(reviewed ()) ~reviewer:(reviewer ~memory ()) ~review_drive
+          ~reviewer_host:(fun () -> review_host) ~event:"EVENT </event> & more" ~drive ~pool
+          ~base_path ()
+      in
+      check string "the draft leaves as the walk wrote it" "answered_reviewed DRAFT </draft> <b>"
+        (outcome_label finished.Run.outcome);
+      check (list string) "the walk holds its lookup and no verdict tool" [ "masc_web_search" ]
+        !walk_tools;
+      match !seen with
+      | None -> fail "the review did not run"
+      | Some (system_prompt, goal, tools) ->
+        check string "the reviewer's own prompt"
+          (Run.system_prompt ~instructions:"REVIEW INSTRUCTIONS" ~persona:"REVIEWER PERSONA"
+             ~memory:(Some memory))
+          system_prompt;
+        check (list string) "the verdict tool, and none of the walk's lookups" [ Verdict.name ] tools;
+        let holds part = String_util.contains_substring goal part in
+        check bool "the event, escaped" true (holds "EVENT &lt;/event&gt; &amp; more");
+        check bool "the draft, escaped" true (holds "DRAFT &lt;/draft&gt; &lt;b&gt;");
+        check bool "no raw closing tag from the event" false (holds "EVENT </event>");
+        check bool "no raw closing tag from the draft" false (holds "DRAFT </draft>");
+        check bool "the verdict tool is named" true (holds Verdict.name);
+        check bool "neither text is in the system prompt" false
+          (String_util.contains_substring system_prompt "EVENT"
+           || String_util.contains_substring system_prompt "DRAFT")))
+;;
+
 let () =
   run "keeper_patch_walk_run"
     [ ( "run"
@@ -506,6 +762,14 @@ let () =
         ; test_case "only a whole lane of refusals is a refusal" `Quick
             test_only_a_whole_lane_of_refusals_is_a_refusal
         ; test_case "refusals end as runtime_refused" `Quick test_refusals_end_as_runtime_refused
+        ] )
+    ; ( "review"
+      , [ test_case "what a verdict call holds" `Quick test_what_a_verdict_call_holds
+        ; test_case "the verdict definition lists what the tool reads" `Quick
+            test_the_verdict_definition_lists_what_the_tool_reads
+        ; test_case "only one pass sends the draft" `Quick test_only_one_pass_sends_the_draft
+        ; test_case "only the named reviewer reviews" `Quick test_only_the_named_reviewer_reviews
+        ; test_case "what a reviewer is given" `Quick test_what_a_reviewer_is_given
         ] )
     ]
 ;;

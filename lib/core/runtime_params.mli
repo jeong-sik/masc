@@ -99,7 +99,7 @@ val set_by_key_with_change :
 (** As [set_by_key], returning the prior and committed serialized values from
     the same mutex transaction. *)
 
-(** Clear override; reverts to env default.  Persists and audits the
+(** Clear override; reverts to the registered default.  Persists and audits the
     reversion when a base path is available. *)
 val clear : ?base_path:string -> ?actor:string -> 'a param -> unit
 

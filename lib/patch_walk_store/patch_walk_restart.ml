@@ -31,7 +31,7 @@ let scan ~masc_dir =
 type restart =
   | Restart_none of R.t
   | Restart_already_taken of R.t
-  | Restart_recover of { receipt : R.t; answer : A.answer_ref }
+  | Restart_recover of { receipt : R.t; result : R.walk_result }
   | Restart_rerun of R.t
   | Restart_resend of
       { receipt : R.t
@@ -69,7 +69,7 @@ let decide ~masc_dir ~receipt_id (r : R.t) =
   | L.Restart_rerun -> take ~masc_dir ~receipt_id r
   | L.Restart_recover -> (
     match stored with
-    | Some answer -> Ok (Restart_recover { receipt = r; answer })
+    | Some answer -> Ok (Restart_recover { receipt = r; result = R.answered answer })
     | None -> Io.disagrees ~receipt_id "recover was asked without a stored answer")
   | L.Restart_resend -> (
     match r.stage with

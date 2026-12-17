@@ -227,14 +227,9 @@ let table : slot SMap.t Atomic.t = Atomic.make SMap.empty
     before they can be reused.  Result: hit_ratio ~31% on a workload
     that should be cache-bound.
 
-    Raising the default to 256 keeps the timestamp-keyed entries from
-    crowding out the steady-state hot keys.  The env override remains
-    available (clamped to [16, 512]) for environments that want to
-    tune up or down. *)
-let max_entries =
-  match Sys.getenv_opt "MASC_DASHBOARD_CACHE_MAX_ENTRIES" with
-  | Some s -> (match int_of_string_opt (String.trim s) with Some v -> max 16 (min 512 v) | None -> 256)
-  | None -> 256
+    256 keeps the timestamp-keyed entries from crowding out the
+    steady-state hot keys. *)
+let max_entries = 256
 
 (** Make room before an absent [incoming_key] would exceed [max_entries], or
     shrink an already overfull table. Prefer expired or stale entries, then

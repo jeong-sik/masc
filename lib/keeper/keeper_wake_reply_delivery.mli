@@ -8,5 +8,5 @@
 
 (** The [[Reply delivery]] block for a turn woken with [origin_channel], the
     routable channel of the work that woke it, or [None] when the wake carries
-    none. *)
+    none. A Slack origin adds the [context.slack_drawing] section after it. *)
 val render : origin_channel:Keeper_continuation_channel.t option -> string

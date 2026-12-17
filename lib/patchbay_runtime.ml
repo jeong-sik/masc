@@ -1281,6 +1281,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
       ; walk
+      ; reviewer
       ; envelope
       ; cable_id
       ; ends
@@ -1292,7 +1293,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
               ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
               ~config ~exits:walk_exits
               ~headline:(note_sentence (envelope_note envelope))
-              ~patch_id ~walk envelope))
+              ~patch_id ~walk ~reviewer envelope))
 
 (* Runs the effects of one routing step in order, tells the screens, and
    answers each effect with what became of it. A delivery that is cancelled

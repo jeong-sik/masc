@@ -1,12 +1,27 @@
 (** One run of a walk a patch names (RFC a-patch-cable-runs-a-named-keeper-walk
-    §3.4, §3.6; §6 layer 1). The walk runs on its host Keeper's runtime as a
-    sessionless {!Keeper_turn_driver.run_patch_walk}, on a base of its own
-    under [<masc_dir>/patchbay/walk-runs], with the lookup tools of
-    {!Keeper_patch_walk_tools} and nothing else. The base is removed when the
-    run ends, however it ends. {!Patchbay_walk_host} calls this. *)
+    §3.4, §3.6, §3.7; §6 layers 1 and 2). The walk runs on its host Keeper's
+    runtime as a sessionless {!Keeper_turn_driver.run_patch_walk}, on a base
+    of its own under [<masc_dir>/patchbay/walk-runs], with the lookup tools of
+    {!Keeper_patch_walk_tools} and nothing else. A walk that names a reviewer
+    and answers is followed by that reviewer's run, on a base of its own
+    too. Each base is removed when its run ends, however it ends.
+    {!Patchbay_walk_host} calls this. *)
 
 type answer = string
 (** The walk's visible answer, never blank. *)
+
+type outcome = private answer Patch_walk_laws.outcome
+(** How a run ended. Only this module makes one, and only from
+    {!Patch_walk_laws.after_walk} and {!Patch_walk_laws.after_review}: an
+    [Answered_reviewed] read from a {!finished} is an answer its review
+    passed (§3.11). Read it with [(outcome :> answer Patch_walk_laws.outcome)]. *)
+
+type reviewer =
+  { walk : Patchbay_walks.walk
+      (** The walk that reviews, as its patch declares it. *)
+  ; memory : Keeper_patch_walk_memory.t option
+      (** The memory the reviewer is given, read when the walk was taken. *)
+  }
 
 type pool
 (** The runs that may go at once in this server. A run past the bound waits
@@ -27,16 +42,12 @@ val system_prompt :
     out. The event is never part of it: it goes in the user message. *)
 
 type finished =
-  { outcome : answer Patch_walk_laws.outcome
+  { outcome : outcome
   ; cleanup : (unit, Keeper_isolated_walk.cleanup_failure) result
-      (** Whether the run's base and its client folders were removed. A
+      (** Whether every base of the run and its client folders were removed:
+          the walk's, then the review's. The first one left is reported. A
           failure leaves them to the startup {!sweep}; the outcome stands. *)
   }
-
-type error =
-  | Review_not_run
-      (** {!Patch_walk_laws.after_walk} asked for a review. Layer 1 runs
-          none, and no walk it parses declares one. *)
 
 val run :
   pool:pool ->
@@ -44,9 +55,10 @@ val run :
   patch_id:string ->
   Patchbay_walks.walk ->
   memory:Keeper_patch_walk_memory.t option ->
+  reviewer:reviewer option ->
   event:string ->
   record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
-  (finished, error) result
+  finished
 (** Runs [walk] once on the text of [event], with [memory] when the walk
     keeps one: the memory read when the walk was taken, never read again
     here. The walk's [keeper] must be a
@@ -61,6 +73,44 @@ val run :
       ({!Keeper_patch_walk_ending.of_failure}): [Walk_refused], which
       {!Patch_walk_laws.after_walk} decides as [Failed Runtime_refused];
     - every other ending: [Walk_crashed], decided as [Failed Walk_error].
+
+    A walk that names no reviewer ends there. One that names a reviewer and
+    answered is reviewed in the same slot of [pool], and nothing of the draft
+    is in the outcome unless the review passed it:
+    - [reviewer] must be the walk [walk]'s [review] names. The reviewer runs
+      once, on its own [keeper], read as the walk's host was. Its system
+      prompt is {!system_prompt} over its own instructions, its host's
+      persona and its own memory. Its user message is the event and the
+      draft, in the wording of [keeper.patch_walk_review.message].
+    - Its tools are those {!Patch_walk_laws.stage_tools} offers the review
+      stage: {!Keeper_patch_walk_verdict} first, then the reviewer's own
+      lookups. A lookup is recorded with [record_tool_call] as the walk's
+      are.
+    - The run's ending maps to {!Patch_walk_laws.review_end}, which
+      {!Patch_walk_laws.after_review} decides. A run that ended its turn
+      ({!Keeper_patch_walk_ending.review_turn}): [Review_verdicts] of every
+      verdict the tool recorded, so exactly one [Pass] is
+      [Answered_reviewed], one [Block] is [Blocked], none is
+      [Failed Review_no_verdict] and more than one is
+      [Failed Review_many_verdicts]. They are all the verdicts of the
+      candidate that ended the turn: a lane candidate that recorded one and
+      then failed ends the lane, so that review failed, as below. A direct
+      API candidate is followed by another only while no candidate has
+      collected an assistant turn, and a verdict call comes after one. An
+      official client is followed by another only while it has entered no
+      tool whose effect is possible, and the verdict tool is one.
+    - A reviewer that recorded a verdict and then closed its turn with no
+      content ended its turn too
+      ({!Keeper_patch_walk_ending.ended_saying_nothing}), though the run
+      reports that empty turn as a failure: [Review_verdicts] of what it
+      recorded.
+    - A reviewer host that is not an operator Keeper or has no runtime, and
+      a lane whose every candidate refused: [Review_refused], decided as
+      [Failed Review_runtime_refused].
+    - Every other ending is [Review_crashed], decided as
+      [Failed Review_error]: a run cut before its turn ended, whatever it
+      had recorded; a lane that failed otherwise; no [reviewer], or one [walk] does
+      not name; a verdict tool or a message that could not be made.
     Must run in an Eio fiber. *)
 
 val sweep : base_path:string -> (unit, string) result
@@ -82,7 +132,15 @@ module For_testing : sig
        goal:string ->
        tools:Agent_core.Tool.t list ->
        (answer option, Keeper_turn_driver.patch_walk_failure) result) ->
+    ?review_drive:
+      (workspace:Keeper_isolated_walk.resolved_walk_base ->
+       system_prompt:string ->
+       goal:string ->
+       tools:Agent_core.Tool.t list ->
+       (Keeper_patch_walk_ending.review_turn, Keeper_turn_driver.patch_walk_failure) result) ->
     ?memory:Keeper_patch_walk_memory.t ->
+    ?reviewer:reviewer ->
+    ?reviewer_host:(unit -> host) ->
     pool:pool ->
     base_path:string ->
     config_dir:string option ->
@@ -91,9 +149,12 @@ module For_testing : sig
     Patchbay_walks.walk ->
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
-    (finished, error) result
+    finished
   (** {!run} with [host] in place of reading the walk's Keeper, called once
       the run has its slot, and [drive], when given, in place of the model
       run. [drive] answers [Ok (Some text)] for a complete visible answer and
-      [Ok None] for a run that ended without one. *)
+      [Ok None] for a run that ended without one. [review_drive] stands in
+      for the reviewer's model run the same way, and [reviewer_host] for
+      reading the reviewer's Keeper; without it the reviewer runs on
+      [host]. *)
 end

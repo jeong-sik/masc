@@ -123,10 +123,6 @@ class TallyTests(unittest.TestCase):
             "SELECT channel, hour_start, hidden, apple, source, seconds FROM listener_hours "
             "ORDER BY channel, hour_start, hidden, apple, source")]
 
-    def peaks(self) -> list[tuple]:
-        return [tuple(row) for row in self.store.db.execute(
-            "SELECT channel, hour_start, listening FROM listener_peaks ORDER BY channel, hour_start")]
-
     def test_time_goes_to_the_state_the_previous_report_carried(self):
         self.report(TAB_A, heard(), HOUR + 10)
         self.report(TAB_A, heard(hidden=True, source=ReceiverSource.STATION), HOUR + 70)
@@ -157,7 +153,6 @@ class TallyTests(unittest.TestCase):
             ("cinema", HOUR, 0, 0, "youtube", 60.0),
             ("main", HOUR, 0, 0, "youtube", 30.0),
         ])
-        self.assertEqual(self.peaks(), [("cinema", HOUR, 1), ("main", HOUR, 1)])
 
     def test_a_silent_tab_leaves_the_count_and_adds_no_guessed_time(self):
         self.report(TAB_A, heard(), HOUR)
@@ -167,15 +162,14 @@ class TallyTests(unittest.TestCase):
         self.report(TAB_A, heard(), gone + 5)
         self.assertEqual(self.hours(), [])
 
-    def test_counts_and_hourly_peak_follow_the_tabs_listening_now(self):
+    def test_counts_follow_the_tabs_listening_now(self):
         for key, changes in MIXED:
             self.tally.report(parse_report(body(receiver=key, **changes), str), now=HOUR, limits=LIMITS)
         counts = self.tally.counts(now=HOUR + 10, period=PERIOD)
         self.assertEqual((counts.listening, counts.hidden, counts.apple, counts.station), (4, 3, 1, 2))
         self.report(TAB_B, None, HOUR + 20)
-        self.report(TAB_A, heard(), HOUR + 30)
-        self.report(TAB_A, heard(), HOUR + 3600)
-        self.assertEqual(self.peaks(), [("cinema", HOUR, 1), ("main", HOUR, 3), ("main", HOUR + 3600, 1)])
+        counts = self.tally.counts(now=HOUR + 20, period=PERIOD)
+        self.assertEqual((counts.listening, counts.hidden, counts.apple, counts.station), (3, 2, 1, 1))
 
     def test_a_new_tab_beyond_the_limit_changes_nothing(self):
         two = ListenerLimits(period=PERIOD, tabs=2)
@@ -187,7 +181,7 @@ class TallyTests(unittest.TestCase):
         self.assertIs(self.report(TAB_A, heard(), HOUR + 60, two), Admission.COUNTED)
         self.assertIs(self.report(TAB_B, None, HOUR + 60, two), Admission.COUNTED)
         self.assertIs(self.report(TAB_C, heard(), HOUR + 61, two), Admission.COUNTED)
-        self.assertEqual(self.peaks(), [("main", HOUR, 2)])
+        self.assertEqual(self.tally.counts(now=HOUR + 61, period=PERIOD).listening, 2)
 
     def test_a_clock_that_moved_back_adds_nothing(self):
         self.report(TAB_A, heard(), HOUR + 100)

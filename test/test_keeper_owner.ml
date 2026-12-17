@@ -132,6 +132,7 @@ let noop_execution_settled ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ 
 ;;
 
 let noop_queued_operation_cancelled ~keeper_name:_ ~operations:_ = ()
+let noop_interrupted_by_restart ~keeper_name:_ ~operations:_ = ()
 
 let start_owner_with_executor_ready
       ?(now = fun () -> 42.0)
@@ -158,7 +159,8 @@ let start_owner_with_executor_ready
       (Option.map
          (fun execute ->
             Owner.{ ready = operation_ready; execute; on_execution_settled
-                  ; on_queued_operation_cancelled })
+                  ; on_queued_operation_cancelled
+                  ; on_interrupted_by_restart = noop_interrupted_by_restart })
          operation_executor)
     ~keeper_name
     ~initial_meta
@@ -3212,7 +3214,7 @@ let test_chat_interrupt_during_settle_has_nothing_to_cancel () =
       ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations ~execution:_ ->
           Eio.Promise.resolve mark_settling operations;
           Eio.Promise.await release)
-      ; on_queued_operation_cancelled = noop_queued_operation_cancelled
+      ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled
       }
   in
   let path = Filename.temp_file "keeper-owner-settle-stop-" ".sqlite3" in
@@ -4059,7 +4061,7 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
       ~now:(fun () -> 20.)
       ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> !ready); execute
                                     ; on_execution_settled = noop_execution_settled
-                                    ; on_queued_operation_cancelled = noop_queued_operation_cancelled })
+                                    ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled })
       ~keeper_name:"failed-claim"
       ~initial_meta:(Some (make_meta "failed-claim")) |> owner_ok in
   owner_cell := Some owner;
@@ -4254,6 +4256,77 @@ let test_startup_interrupts_running_without_requeue () =
          "restart never requeues Running"
          true
          (Option.is_none (owner_ok (Owner.claim_next_operation owner))))
+;;
+
+(* A restart hands the runner only the turns it cut off. An older Failed row
+   stays in [failed_operations_at_start] and never reaches the hook: a runner
+   that calls out once per row would repeat it on every start. *)
+let test_startup_hands_the_runner_only_what_it_interrupted () =
+  Eio_main.run @@ fun _env ->
+  let path = Filename.temp_file "keeper-owner-restart-hook-" ".sqlite3" in
+  Unix.unlink path;
+  Fun.protect
+    ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path)
+    (fun () ->
+       let older = operation_id "kmsg-failed-before-restart" in
+       let cut_off = operation_id "kmsg-running-at-restart" in
+       let store_ok = function
+         | Ok value -> value
+         | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
+       in
+       let seed = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+       ignore
+         (store_ok
+            (Keeper_chat_operation_store.submit seed ~now:1.0 ~operation_id:older
+               ~source:operation_source ~input:(operation_input "failed earlier")));
+       ignore (store_ok (Keeper_chat_operation_store.claim_next seed ~now:2.0));
+       ignore
+         (store_ok
+            (Keeper_chat_operation_store.fail_running seed ~now:3.0 ~operation_id:older
+               ~kind:Chat_operation.Turn_exception ~detail:"earlier failure" ~outcome_ref:None));
+       ignore
+         (store_ok
+            (Keeper_chat_operation_store.submit seed ~now:10.0 ~operation_id:cut_off
+               ~source:operation_source ~input:(operation_input "running at crash")));
+       ignore (store_ok (Keeper_chat_operation_store.claim_next seed ~now:11.0));
+       store_ok (Keeper_chat_operation_store.close seed);
+       let handed = ref [] in
+       let runner : Owner.operation_runner =
+         { ready = (fun ~keeper_name:_ -> false)
+         ; execute = (fun ~sw:_ ~keeper_name:_ ~claim:_ -> fail "a restart runs no turn")
+         ; on_execution_settled = noop_execution_settled
+         ; on_queued_operation_cancelled = noop_queued_operation_cancelled
+         ; on_interrupted_by_restart =
+             (fun ~keeper_name ~operations -> handed := (keeper_name, operations) :: !handed)
+         }
+       in
+       Eio.Switch.run @@ fun sw ->
+       let owner =
+         owner_ok
+           (Owner.start ~base_path:(Filename.dirname path)
+              ~sw
+              ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+              ~operation_store_path:path
+              ~session_root:(Filename.concat (Filename.dirname path) "traces")
+              ~now:(fun () -> 20.0)
+              ~operation_runner:(Some runner)
+              ~keeper_name:"restart-hook"
+              ~initial_meta:(Some (make_meta "restart-hook")))
+       in
+       check int "both Failed rows stay for the restart projection" 2
+         (List.length (Owner.failed_operations_at_start owner));
+       match !handed with
+       | [ (keeper_name, [ (operation : Chat_operation.t) ]) ] ->
+         check string "hook keeper" "restart-hook" keeper_name;
+         check bool "the hook gets the operation the restart cut off" true
+           (Chat_operation.Operation_id.equal operation.operation_id cut_off);
+         (match operation.state with
+          | Chat_operation.Failed
+              { failure = { kind = Chat_operation.Interrupted_by_restart; _ }; _ } -> ()
+          | state ->
+            fail ("the hook did not see the settled row: " ^ Chat_operation.state_to_string state))
+       | handed ->
+         failf "expected one hook call with one operation, got %d calls" (List.length handed))
 ;;
 
 let rec remove_tree path =
@@ -4781,7 +4854,7 @@ let test_startup_queued_waits_for_runner_readiness () =
                      { ready = (fun ~keeper_name:_ -> !ready)
                      ; execute
                      ; on_execution_settled = noop_execution_settled
-                     ; on_queued_operation_cancelled = noop_queued_operation_cancelled
+                     ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled
                      })
               ~keeper_name:"ready-after-registration"
               ~initial_meta:(Some (make_meta "ready-after-registration")))
@@ -5144,7 +5217,7 @@ let test_recovery_settles_an_orphaned_child_row_without_replay () =
     settled := (claimed_operation_id, execution) :: !settled in
   with_recovery_store ~sw ~keeper_name:"recovery-active"
     ~runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled
-      ; on_queued_operation_cancelled = noop_queued_operation_cancelled})
+      ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled})
     (fun owner _path ->
       let original = operation_id "kmsg-recovery-active" in
       ignore (owner_ok (Owner.submit_operation owner ~operation_id:original
@@ -5214,7 +5287,7 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
     settled := (claimed_operation_id, execution) :: !settled in
   with_recovery_store ~sw ~keeper_name:"recovery-native-call"
     ~runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled
-      ; on_queued_operation_cancelled = noop_queued_operation_cancelled})
+      ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled})
     (fun owner _path ->
       owner_ref := Some owner;
       let original = operation_id "kmsg-recovery-native-call" in
@@ -8442,7 +8515,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
             else if !attempts=3 then Eio.Promise.resolve finished_resolver ()
           | Some current when Chat_operation.Operation_id.equal current other -> Eio.Promise.resolve independent_resolver ()
           | Some current when Chat_operation.Operation_id.equal current queued -> Eio.Promise.resolve queued_finished_resolver ()
-          | Some _ | None -> ()); on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
+          | Some _ | None -> ()); on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
   Eio.Promise.resolve owner_resolver owner;
   Owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
   Eio.Promise.await blocked;
@@ -8574,7 +8647,7 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
             if !attempts=2 then Eio.Promise.resolve finished_resolver ()
           | Some current when Chat_operation.Operation_id.equal current other ->
             Eio.Promise.resolve independent_resolver ()
-          | Some _ | None -> ()); on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
+          | Some _ | None -> ()); on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
   Eio.Promise.resolve owner_resolver owner;
   Owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
   Eio.Promise.await deferred;
@@ -9236,6 +9309,8 @@ let () =
             "startup interrupts Running without requeue"
             `Quick
             test_startup_interrupts_running_without_requeue
+        ; test_case "startup hands the runner only what it interrupted" `Quick
+            test_startup_hands_the_runner_only_what_it_interrupted
         ; test_case "native restart and stale callback preserve Owner progress" `Quick test_startup_requeues_exact_native_call
         ; test_case "restart settlement with unproven writers keeps calls unproven" `Quick
             test_startup_settlement_with_unproven_writers_keeps_calls_unproven

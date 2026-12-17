@@ -159,6 +159,8 @@ let runtime_verification_challenge = "runtime_verification.challenge"
 let keeper_fleet_diagnose = "keeper.fleet.diagnose"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"
+let keeper_context_slack_drawing = "keeper.context.slack_drawing"
+let keeper_context_wake_slack_drawing = "keeper.context.wake_slack_drawing"
 let keeper_context_wake_reply_delivery_operator_view =
   "keeper.context.wake_reply_delivery_operator_view"
 let keeper_context_wake_reply_delivery_posts_to_origin =
@@ -799,6 +801,7 @@ let keeper_context_memory_os_recall_digest_more = "keeper.context.memory_os_reca
 let keeper_patch_walk_memory_header = "keeper.patch_walk_memory.header"
 let keeper_patch_walk_memory_more = "keeper.patch_walk_memory.more"
 let keeper_patch_walk_memory_empty = "keeper.patch_walk_memory.empty"
+let keeper_patch_walk_review_message = "keeper.patch_walk_review.message"
 let keeper_context_memory_os_recall_ordinary_empty = "keeper.context.memory_os_recall.ordinary_empty"
 let keeper_context_memory_os_recall_ordinary_absent = "keeper.context.memory_os_recall.ordinary_absent"
 let keeper_context_memory_os_recall_ordinary_unavailable = "keeper.context.memory_os_recall.ordinary_unavailable"

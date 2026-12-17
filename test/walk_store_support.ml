@@ -108,8 +108,12 @@ let restart_name = function
 let key ?(event = "evt-1") () =
   ok_s "key" (K.of_strings ~patch_id:"guests" ~walk_id:"imp-guest" ~event_id:event)
 
-let policy_with decl_hash =
-  ok_s "policy" (K.make_policy ~decl_hash ~tools:[ L.Web_search ] ~memory_rev:None)
+let policy_with ?review decl_hash =
+  ok_s "policy" (K.make_policy ~decl_hash ~tools:[ L.Web_search ] ~memory_rev:None ~review)
+
+(* A reviewer's own policy: no lookups, and no reviewer of its own. *)
+let reviewer_policy ?memory_rev decl_hash =
+  ok_s "reviewer policy" (K.make_policy ~decl_hash ~tools:[] ~memory_rev ~review:None)
 
 let policy = policy_with "decl-1"
 let input : R.input = { subject_key = "task-1"; text = "A question." }
@@ -117,8 +121,9 @@ let input_rev = R.input_rev input
 
 let claim ~masc_dir k = ok "claim" (Rc.claim ~masc_dir ~key:k ~policy ~input ~now)
 
-let write_answer ?(input_rev = input_rev) ?(policy = policy) ?(body = "hello") ~masc_dir k =
-  ok "write answer" (A.write ~masc_dir ~key:k ~input_rev ~policy ~body)
+let write_answer ?(input_rev = input_rev) ?(policy = policy) ?(body = "hello")
+    ?(review = A.Unreviewed) ~masc_dir k =
+  ok "write answer" (A.write ~masc_dir ~key:k ~input_rev ~policy ~body ~review)
 
 let settle ~masc_dir k result recipients =
   Rc.settle ~masc_dir ~key:k ~result ~recipients ~wiring_rev:"wiring-1" ~now:(now +. 1.)

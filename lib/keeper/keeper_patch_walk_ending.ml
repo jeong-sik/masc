@@ -2,9 +2,9 @@
 
 module Laws = Patch_walk_laws
 
-(* A complete visible answer, as a fork reads one: the run finished its
-   request and the provider ended its turn with readable text. *)
-let answer (named : Keeper_turn_driver.named_run_result) =
+(* The visible text of a run that finished its request, whose provider ended
+   its turn with no tool use left unread. It may be blank. *)
+let ended_text (named : Keeper_turn_driver.named_run_result) =
   let run = named.run_result in
   let response = run.response in
   match run.stop_reason with
@@ -12,10 +12,32 @@ let answer (named : Keeper_turn_driver.named_run_result) =
   | Completed _ ->
     (match response.stop_reason with
      | EndTurn | StopSequence ->
-       let text = String.trim (Agent_core.Types.visible_text_of_response response) in
-       if text = "" || response.unreadable_tool_uses <> [] then None else Some text
+       if response.unreadable_tool_uses <> []
+       then None
+       else Some (String.trim (Agent_core.Types.visible_text_of_response response))
      | StopToolUse | MaxTokens | Refusal | ContentFilter | RepetitionTruncation | PauseTurn
      | Compaction | ContextWindowExceeded | UnmatchedToolCalls | Unknown _ -> None)
+;;
+
+(* A complete visible answer, as a fork reads one. *)
+let answer named =
+  match ended_text named with
+  | None | Some "" -> None
+  | Some text -> Some text
+;;
+
+type review_turn =
+  | Turn_ended
+  | Turn_cut
+
+let review_turn named =
+  match ended_text named with
+  | Some (_ : string) -> Turn_ended
+  | None -> Turn_cut
+;;
+
+let ended_saying_nothing { Keeper_turn_driver.error; attempt_errors = _; held = _ } =
+  Keeper_turn_driver_try_provider.is_end_turn_empty_completion error
 ;;
 
 (* Whether one error says the walk may not run where it was tried. An account
@@ -83,8 +105,24 @@ let refused error =
 (* The lane returns one candidate's error, so the others are read too: a
    candidate that was rate limited before the last one refused, or one still
    waiting for its provider, could have run the walk later. *)
-let of_failure { Keeper_turn_driver.error; attempt_errors; held } : string Laws.walk_end =
+type lane_end =
+  | Lane_refused
+  | Lane_crashed
+
+let lane_end { Keeper_turn_driver.error; attempt_errors; held } =
   match held with
-  | _ :: _ -> Laws.Walk_crashed
-  | [] -> if List.for_all refused (error :: attempt_errors) then Laws.Walk_refused else Laws.Walk_crashed
+  | _ :: _ -> Lane_crashed
+  | [] -> if List.for_all refused (error :: attempt_errors) then Lane_refused else Lane_crashed
+;;
+
+let of_failure failure : string Laws.walk_end =
+  match lane_end failure with
+  | Lane_refused -> Laws.Walk_refused
+  | Lane_crashed -> Laws.Walk_crashed
+;;
+
+let review_of_failure failure : Laws.review_end =
+  match lane_end failure with
+  | Lane_refused -> Laws.Review_refused
+  | Lane_crashed -> Laws.Review_crashed
 ;;

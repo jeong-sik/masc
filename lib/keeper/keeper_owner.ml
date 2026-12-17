@@ -206,6 +206,8 @@ type operation_runner =
       unit
   ; on_queued_operation_cancelled :
       keeper_name:string -> operations:Chat_operation.t list -> unit
+  ; on_interrupted_by_restart :
+      keeper_name:string -> operations:Chat_operation.t list -> unit
   }
 
 type 'a autonomous_response =
@@ -1241,6 +1243,57 @@ let project_queued_cancellation t operation_id =
         | exn -> log_pending ("projection raised: " ^ Printexc.to_string exn)))
 ;;
 
+(* Every batch a restart settlement just failed, read back as committed. The
+   settlement interrupts a batch's head; the store fails its members with it. *)
+let interrupted_batches operation_store interrupted =
+  let open Result.Syntax in
+  let* reversed =
+    List.fold_left
+      (fun result (operation : Chat_operation.t) ->
+         let* reversed = result in
+         let* members =
+           Chat_operation_store.batch_operations operation_store
+             ~operation_id:operation.operation_id
+         in
+         Ok (List.rev_append members reversed))
+      (Ok []) interrupted
+  in
+  Ok (List.rev reversed)
+;;
+
+(* A restart settles the turns it cut off with no child, so no execution
+   settlement reaches the runner. Only what this settlement failed goes to
+   it: {!failed_operations_at_start} holds every Failed row, and a runner
+   that calls out once per row would repeat them on every start. A hook that
+   raises is logged; the Failed rows stand. *)
+let project_interrupted_by_restart ~operation_runner ~keeper_name operations =
+  match operation_runner, operations with
+  | None, _ | Some _, [] -> ()
+  | Some runner, _ :: _ ->
+    (try runner.on_interrupted_by_restart ~keeper_name ~operations with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn ->
+       Log.Keeper.error ~keeper_name "restart interruption projection raised: %s"
+         (Printexc.to_string exn))
+;;
+
+(* At start the read-back runs only for a runner, outside the startup reads:
+   a projection that cannot read its batches is logged, and the Owner still
+   starts on the Failed rows the settlement committed. *)
+let project_interrupted_at_start ~operation_runner ~keeper_name operation_store interrupted =
+  match operation_runner, interrupted with
+  | None, _ | Some _, [] -> ()
+  | Some _, _ :: _ ->
+    (match
+       run_operation_store ~label:"read restart-interrupted batches" (fun () ->
+         interrupted_batches operation_store interrupted)
+     with
+     | Error error ->
+       Log.Keeper.error ~keeper_name "restart interruption projection pending: %s"
+         (error_to_string (owner_error_of_operation_error error))
+     | Ok operations -> project_interrupted_by_restart ~operation_runner ~keeper_name operations)
+;;
+
 (* [settled] are the rows as read before settlement, still Running. Each batch
    is read back as committed, so the hook sees the Failed rows it projects.
    A projection that does not land is logged and stays retryable: the Failed
@@ -1657,14 +1710,17 @@ let start_impl
           Ok (recovery, pending, inherited))
         |> Result.map_error owner_error_of_operation_error
         |> Result.map (fun (recovery, pending, inherited) ->
-          projection, recovery, pending, inherited))
+          projection, recovery, pending, inherited, interrupted))
   in
   (match startup_result with
    | Error _ as error ->
      (* See startup failure path: preserve the original error; close is best-effort. *)
      ignore (Chat_operation_store.close operation_store : (unit, _) result);
      error
-   | Ok (initial_operation_projection, failed_at_start, pending_restart_calls, inherited_calls) ->
+   | Ok (initial_operation_projection, failed_at_start, pending_restart_calls, inherited_calls,
+         interrupted_at_start) ->
+  project_interrupted_at_start ~operation_runner ~keeper_name operation_store
+    interrupted_at_start;
   let closed_p, resolve_closed = Eio.Promise.create () in
   let t =
     { keeper_name
@@ -2567,13 +2623,7 @@ let start_impl
                       | Error error -> Error (record_operation_error t error)
                       | Ok projection ->
                         (match run_operation_store ~label:"read committed restart failures" (fun () ->
-                           let open Result.Syntax in
-                           let* reversed = List.fold_left (fun result (operation : Chat_operation.t) ->
-                             let* reversed = result in
-                             let* members = Chat_operation_store.batch_operations t.operation_store
-                                 ~operation_id:operation.operation_id in
-                             Ok (List.rev_append members reversed)) (Ok []) interrupted in
-                           Ok (List.rev reversed)) with
+                           interrupted_batches t.operation_store interrupted) with
                          | Error error -> Error (record_operation_error t error)
                          | Ok failed ->
                            let interrupted_here (observed : Chat_operation_store.restart_native_call) =
@@ -2593,6 +2643,8 @@ let start_impl
                            publish_operation_projection t projection;
                            Keeper_waiting_inventory_broadcast.changed ~base_path:t.base_path
                              ~keeper_name:t.keeper_name ~source:Keeper_waiting_inventory_broadcast.Chat_operation;
+                           project_interrupted_by_restart ~operation_runner:t.operation_runner
+                             ~keeper_name:t.keeper_name failed;
                            Ok failed)))
               with
               | Eio.Cancel.Cancelled _ as exn -> raise exn

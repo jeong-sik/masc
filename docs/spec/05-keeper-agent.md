@@ -357,8 +357,7 @@ durable 항목은 턴이 실어온 것을 그대로 보존하고 프롬프트만
 ... explicitly state 'Do NOT retry task-366'". Keeper 가 스스로 세운 제약이
 `thinking` 안에 있고, 그것이 거부의 근거가 된다. 전부 빼면 그 근거도 사라진다.
 
-그래서 개수를 `keeper.hitl.thinking_blocks`
-(`MASC_KEEPER_HITL_THINKING_BLOCKS`) 로 조절한다. 기본값 `0` 은 전부 제거이며,
+그래서 개수를 runtime parameter `keeper.hitl.thinking_blocks` 로 조절한다. 기본값 `0` 은 전부 제거이며,
 올리면 **가장 최근** 블록부터 남는다 — 자기 제약은 방금 쓴 것이고, 용량의
 대부분은 이미 지나간 사고다. 두 설정을 같은 durable 큐에 대고 비교할 수 있으므로,
 어느 값이 맞는지는 측정으로 정한다.
@@ -371,8 +370,8 @@ Keeper의 `ls`나 `gh auth status` 판정이 끝날 때까지 같은 Keeper의 �
 다음 판정을 직렬로 기다리게 하지 않는다. 다른 Keeper는 별도 owner이므로 서로의
 slot을 점유하지 않는다.
 
-한도는 runtime parameter `keeper.hitl.max_concurrent_per_keeper`
-(`MASC_KEEPER_HITL_MAX_CONCURRENT_PER_KEEPER`, 범위 1..16)로 조절한다. 이 값은
+한도는 runtime parameter `keeper.hitl.max_concurrent_per_keeper`(범위 1..16)로
+조절한다. 이 값은
 owner별 fan-out 한도이고, runtime/provider의 전역 concurrency 제한은 그대로 최종
 backpressure다. 이미 provider 응답이 끝났지만 durable completion이 확정되지 않은
 exact-output 행은 예외다. 이 persistence finalization barrier는 먼저 fsync-confirm한

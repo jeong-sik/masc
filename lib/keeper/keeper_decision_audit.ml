@@ -6,25 +6,6 @@
     @since Decision Audit Phase A2 (#6232) *)
 
 (* ================================================================ *)
-(* Cached observability configuration                               *)
-(* ================================================================ *)
-
-(* These values are read from tests and module-init code that can run before an
-   Eio scheduler exists, so they cannot depend on Eio.Lazy.  Use a
-   cross-context Atomic+Stdlib.Mutex memo rather than Stdlib.Lazy.force. *)
-let resolve_cached cache mu compute =
-  match Atomic.get cache with
-  | Some value -> value
-  | None ->
-      Mutex.protect mu (fun () ->
-        match Atomic.get cache with
-        | Some value -> value
-        | None ->
-            let value = compute () in
-            Atomic.set cache (Some value);
-            value)
-
-(* ================================================================ *)
 (* Types                                                            *)
 (* ================================================================ *)
 
@@ -68,14 +49,7 @@ let to_json (r : decision_record) : Yojson.Safe.t =
 (* Ring buffer                                                      *)
 (* ================================================================ *)
 
-let ring_capacity_cached : int option Atomic.t = Atomic.make None
-let ring_capacity_mu = Mutex.create ()
-
-let ring_capacity () =
-  max 1
-    (resolve_cached ring_capacity_cached ring_capacity_mu (fun () ->
-         Env_config_core.get_int ~default:50
-           "MASC_DECISION_AUDIT_RING_CAPACITY"))
+let ring_capacity = 50
 
 type ring = {
   buf : decision_record option array;
@@ -95,7 +69,7 @@ let get_or_create_ring name =
   match Hashtbl.find_opt rings name with
   | Some r -> r
   | None ->
-    let cap = ring_capacity () in
+    let cap = ring_capacity in
     let r = { buf = Array.make cap None; pos = 0; count = 0;
               unflushed = 0; last_flush_ts = Time_compat.now () } in
     Hashtbl.replace rings name r;

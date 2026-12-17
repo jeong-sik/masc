@@ -116,23 +116,7 @@ let transport_entries =
     Env_config_runtime.Transport.h2_snapshot_entry;
   ]
 
-let dashboard_entries =
-  [
-    entry ~default:"(none)" "MASC_DASHBOARD_CACHE_MAX_ENTRIES"
-      "Dashboard cache max entries (clamped 16-512)";
-    entry ~default:"48" "MASC_DASHBOARD_EXECUTION_REFRESH_TIMEOUT_S"
-      "Execution refresh timeout (floor 30, ceiling 300)";
-    entry ~default:"8" "MASC_DASHBOARD_TRANSPORT_HEALTH_TIMEOUT_S"
-      "Transport health timeout";
-  ]
-
 let channel_gate_entries = declared_entries "channel"
-
-let decision_entries =
-  [
-    entry ~default:"50" "MASC_DECISION_AUDIT_RING_CAPACITY"
-      "Decision audit ring buffer capacity";
-  ]
 
 (* The sandbox limits the registry holds (pids, nofile, memory, tmpfs) come in
    through [registry_entries]; these are the sandbox switches it does not. *)
@@ -175,12 +159,6 @@ let shutdown_entries =
       "Delay between the SSE shutdown notice and the cleanup hooks (seconds)";
   ]
 
-let sse_entries =
-  [
-    entry ~default:"(none)" "MASC_SSE_STREAM_CAPACITY"
-      "Per-client SSE event stream capacity (clamped 8-1024)";
-  ]
-
 let category_specs () =
   [
     ( "server"
@@ -193,14 +171,13 @@ let category_specs () =
     "storage", registry_entries Storage_section;
     ( "runtime"
     , runtime_entries
-      @ sse_entries @ registry_entries Runtime_section
+      @ registry_entries Runtime_section
       @ host_pressure_entries
       @ declared_entries "runtime" );
     "inference", local_runtime_entries;
     ( "keeper"
     , registry_entries Keeper_section @ keeper_sandbox_entries );
-    "keeper_execution", decision_entries;
-    "dashboard", dashboard_entries @ registry_entries Dashboard_section;
+    "dashboard", registry_entries Dashboard_section;
     "operations", registry_entries Operations_section;
     "channel", channel_gate_entries;
     "process", shutdown_entries;

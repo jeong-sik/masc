@@ -302,6 +302,8 @@ export interface PatchbayWalk {
   readonly tools: readonly string[]
   /** The value of the walk's `memory` key as the server read it: `none` or `digest`. */
   readonly memory: string
+  /** The id of the walk that reviews this walk's answers; `null` when it names none. */
+  readonly review: string | null
   readonly instructions: string
 }
 
@@ -1503,6 +1505,8 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`keeper = ${quoteTomlString(walk.keeper)}`)
     lines.push(`tools = ${renderTomlStringArray(walk.tools)}`)
     lines.push(`memory = ${quoteTomlString(walk.memory)}`)
+    // A walk saved without this line is no longer reviewed.
+    if (walk.review !== null) lines.push(`review = ${quoteTomlString(walk.review)}`)
     lines.push(`instructions = ${quoteTomlString(walk.instructions)}`)
   }
 

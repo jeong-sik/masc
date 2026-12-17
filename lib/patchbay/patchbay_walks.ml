@@ -6,6 +6,7 @@ type walk = {
   keeper : string;
   tools : Laws.walk_tool list;
   memory : Laws.memory_mode;
+  review : FC.slug option;
   instructions : string;
 }
 
@@ -29,6 +30,7 @@ type parse_error =
   | Unknown_tool of string
   | Duplicate_tool of string
   | Unknown_memory of string
+  | Invalid_review of string
 
 let parse_error_to_string = function
   | Unknown_key key -> Printf.sprintf "unknown key '%s'" key
@@ -48,6 +50,7 @@ let parse_error_to_string = function
       Printf.sprintf "memory: unknown value '%s' (expected one of: %s)" name
         (String.concat ", "
            (List.map memory_name Patch_walk_names.all_memory_modes))
+  | Invalid_review reason -> "review: " ^ reason
 
 let value_kind = function
   | Otoml.TomlString _ -> "string"
@@ -116,7 +119,7 @@ let tools_of_names names =
 
 let parse_walk entries =
   let ( let* ) = Result.bind in
-  let rec read id keeper tools memory instructions = function
+  let rec read id keeper tools memory review instructions = function
     | [] -> (
         match (id, keeper) with
         | None, (None | Some _) -> Error Missing_id
@@ -138,12 +141,21 @@ let parse_walk entries =
                   Option.to_result ~none:(Unknown_memory name)
                     (memory_of_name name)
             in
+            let* review =
+              match review with
+              | None -> Ok None
+              | Some raw ->
+                  Result.map Option.some
+                    (Result.map_error (fun reason -> Invalid_review reason)
+                       (FC.validate_slug raw))
+            in
             Ok
               {
                 id;
                 keeper;
                 tools;
                 memory;
+                review;
                 instructions = Option.value instructions ~default:"";
               })
     | (key, value) :: rest -> (
@@ -152,46 +164,81 @@ let parse_walk entries =
             if Option.is_some id then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read (Some v) keeper tools memory instructions rest
+              read (Some v) keeper tools memory review instructions rest
         | "keeper" ->
             if Option.is_some keeper then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read id (Some v) tools memory instructions rest
+              read id (Some v) tools memory review instructions rest
         | "tools" ->
             if Option.is_some tools then Error (Duplicate_key key)
             else
               let* v = expect_strings ~key value in
-              read id keeper (Some v) memory instructions rest
+              read id keeper (Some v) memory review instructions rest
         | "memory" ->
             if Option.is_some memory then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read id keeper tools (Some v) instructions rest
+              read id keeper tools (Some v) review instructions rest
+        | "review" ->
+            if Option.is_some review then Error (Duplicate_key key)
+            else
+              let* v = expect_string ~key value in
+              read id keeper tools memory (Some v) instructions rest
         | "instructions" ->
             if Option.is_some instructions then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read id keeper tools memory (Some v) rest
+              read id keeper tools memory review (Some v) rest
         | unknown -> Error (Unknown_key unknown))
   in
-  read None None None None None entries
+  read None None None None None None entries
 
+(* TOML has no value for "none", so a walk without a reviewer has no
+   [review] line. *)
 let to_toml ~quote walk =
+  let review =
+    match walk.review with
+    | None -> ""
+    | Some reviewer ->
+        Printf.sprintf "review = %s\n" (quote (FC.slug_to_string reviewer))
+  in
   Printf.sprintf
-    "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\nmemory = %s\ninstructions = %s\n"
+    "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\nmemory = %s\n%sinstructions = %s\n"
     (quote (FC.slug_to_string walk.id))
     (quote walk.keeper)
     (String.concat ", "
        (List.map (fun tool -> quote (walk_tool_name tool)) walk.tools))
     (quote (memory_name walk.memory))
+    review
     (quote walk.instructions)
 
+(* [digest_fields] writes each field after its length, so the two-field
+   list of a reviewed walk never frames to the bytes of a walk's own
+   fields. *)
 let declaration_hash walk =
-  Patch_walk_key.digest_fields
-    (FC.slug_to_string walk.id :: walk.keeper :: walk.instructions
-    :: memory_name walk.memory
-    :: List.map walk_tool_name (Laws.run_tools walk.tools))
+  let own =
+    Patch_walk_key.digest_fields
+      (FC.slug_to_string walk.id :: walk.keeper :: walk.instructions
+      :: memory_name walk.memory
+      :: List.map walk_tool_name (Laws.run_tools walk.tools))
+  in
+  match walk.review with
+  | None -> own
+  | Some reviewer ->
+      Patch_walk_key.digest_fields [ own; FC.slug_to_string reviewer ]
+
+type reviewer =
+  | Not_reviewed
+  | Reviewed_by of walk
+
+let reviewer walks walk =
+  match walk.review with
+  | None -> Ok Not_reviewed
+  | Some id -> (
+      match List.find_opt (fun other -> FC.equal_slug other.id id) walks with
+      | Some other -> Ok (Reviewed_by other)
+      | None -> Error id)
 
 type guest_app = |
 
@@ -205,15 +252,15 @@ let equal_law_walk ((patch_a, walk_a) : law_walk) ((patch_b, walk_b) : law_walk)
 let equal_guest_app (app : guest_app) (_ : guest_app) : bool =
   match app with _ -> .
 
-(* Review is read in the second part of §6 layer 2. Until then a walk has no
-   reviewer, so the law sees exactly that. *)
+(* A reviewer is a walk of the same patch, as every walk address resolves
+   only in the patch that declares it. *)
 let law_decl ~is_operator_keeper ~patch_id walk : law_walk Laws.walk_decl =
   {
     Laws.wd_id = (patch_id, walk.id);
     wd_host_is_operator = is_operator_keeper walk.keeper;
     wd_tools = walk.tools;
     wd_memory = walk.memory;
-    wd_review = None;
+    wd_review = Option.map (fun reviewer -> (patch_id, reviewer)) walk.review;
   }
 
 let walk_end_of_port = function
@@ -379,7 +426,7 @@ let refusal_to_string (refusal : refusal) =
   | Laws.Review_missing _ ->
       Printf.sprintf "%s names a reviewer the patch does not declare" walk
   | Laws.Reviewer_has_review _ ->
-      Printf.sprintf "%s reviews another walk and names a reviewer of its own" walk
+      Printf.sprintf "%s is named as a reviewer and names a reviewer of its own" walk
   | Laws.Reviewer_sends_outside _ ->
       Printf.sprintf
         "%s reviews another walk and holds a tool that sends text outside masc"

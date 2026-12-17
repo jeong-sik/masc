@@ -21,9 +21,11 @@ type restart =
       (** Claimed by this process, by its own claim or by an earlier take:
           the walk runs here already. Do nothing; above all, do not run the
           walk again. *)
-  | Restart_recover of { receipt : R.t; answer : Patch_walk_answer_store.answer_ref }
+  | Restart_recover of { receipt : R.t; result : R.walk_result }
       (** Claimed by another process, and its answer is stored: settle with
-          it. Do not run the walk. *)
+          [result], which names that answer as the store holds it,
+          [Answered_reviewed] for one its review passed. Run neither the
+          walk nor a review. *)
   | Restart_rerun of R.t
       (** Claimed by another process with no whole answer. This call took
           the walk: the receipt now names this process's incarnation, and

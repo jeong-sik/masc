@@ -284,10 +284,16 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 한 번에 세는 탭은 `listener_tab_limit`개까지입니다. 넘치는 새 탭은 503을 받고, 센 탭이 멈추거나 끊길 때까지 아무것도 바뀌지 않습니다.
 프록시 뒤에서는 모든 탭이 주소 하나를 같이 쓸 수 있어서, 한 주소는 1분에 그 두 배까지 보낼 수 있습니다.
 저장하는 것은 시간 단위 합계뿐입니다. `listener_hours`는 채널·시간·가림·Apple Music·출처별로
-들은 초를 더하고, 정각을 넘는 구간은 정각에서 나눕니다. `listener_peaks`는 채널마다 시간마다 한 번에 들은 탭 수의 최댓값을 남깁니다.
+들은 초를 더하고, 정각을 넘는 구간은 정각에서 나눕니다.
+방송국은 보고 주기마다 켜진 채널별로, 그리고 전체로 지금 듣는 탭 수를 잽니다.
+`listener_channel_samples`와 `listener_station_samples`는 시간마다 잰 횟수, 최소, 최대, 합계를 남깁니다. 아무도 안 들은 시간은 0으로 남습니다.
+워커가 시작하거나 집계를 켠 뒤 주기 세 번이 지나야 재기 시작합니다. 듣던 탭이 모두 한 번씩 보고할 시간입니다.
+워커나 집계가 꺼져 잰 적이 없는 시간은 행이 없습니다.
 키, 주소, 이름은 저장하지 않습니다. `radio/air` 관찰값에 `listeners`, `listeners_hidden`,
-`listeners_apple`, `listeners_station`이 붙어 운영자 대시보드에 나옵니다. 청취자 화면에는 나오지 않습니다.
-이 두 키가 없으면 탭은 아무것도 보내지 않고, `/listening`은 404로 답하며, 이 값들도 붙지 않습니다.
+`listeners_apple`, `listeners_station`과, 지난 한 시간의 `listeners_last_hour_low`, `listeners_last_hour_high`,
+`listeners_last_hour_average`가 붙어 운영자 대시보드에 나옵니다.
+Keeper는 `radio_listeners`로 최근 168시간까지 채널별·전체 기록을 읽습니다. 청취자 화면에는 어느 것도 나오지 않습니다.
+이 두 키가 없으면 탭은 아무것도 보내지 않고, `/listening`은 404로 답하며, 이 값들도 붙지 않고, `radio_listeners`는 거절됩니다.
 
 공개 재생기에서 재생이 거부된 영상을 확인했다면 `[station]`의
 `unavailable_youtube_embeds` 배열에 해당 영상의 ID 11자만 넣으세요. 기본값은 `[]`입니다.

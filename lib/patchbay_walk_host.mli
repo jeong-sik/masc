@@ -7,9 +7,12 @@
     event's id. The receipt is written before any model is called, with the
     text the walk is given. A walk with [memory = "digest"] is given its
     host's memory as it stood then ({!Keeper_patch_walk_memory}), and the
-    receipt keeps which memory that was. The answer is stored, then the receipt settles
-    with the cables the result goes out on, then the result is sent, then the
-    receipt is closed. An answer that cannot be stored ends the walk failed.
+    receipt keeps which memory that was. A walk that names a reviewer is
+    taken with it: the receipt keeps the reviewer's declaration, tools and
+    memory too, and the walk's answer is reviewed before it is an answer
+    (§3.7). The answer is stored, then the receipt settles with the cables
+    the result goes out on, then the result is sent, then the receipt is
+    closed. An answer that cannot be stored ends the walk failed.
     A cable that could not take the result is sent it again until the patch
     is edited; then it gets nothing. Every tool call is written to
     [calls.jsonl] in the folder of the receipt's answers
@@ -45,14 +48,17 @@ type ground = {
       (** Runs the work on a fiber that outlives the routing pass. *)
   memory : keeper:string -> (Keeper_patch_walk_memory.t, string) result;
       (** What a walk hosted by [keeper] is given of its memory now. Asked
-          only for a walk with [memory = "digest"]. *)
+          only for a walk with [memory = "digest"], a reviewer included. *)
   run :
     patch_id:string ->
     Patchbay_walks.walk ->
     memory:Keeper_patch_walk_memory.t option ->
+    reviewer:Keeper_patch_walk_run.reviewer option ->
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
-    (Keeper_patch_walk_run.finished, Keeper_patch_walk_run.error) result;
+    Keeper_patch_walk_run.finished;
+      (** The walk, and its review when it names a reviewer and answered
+          ({!Keeper_patch_walk_run.run}). *)
 }
 
 val live_ground : config:Workspace.config -> (ground, string) result
@@ -68,11 +74,20 @@ val dispatch_run :
   headline:string ->
   patch_id:string ->
   walk:Patchbay_walks.walk ->
+  reviewer:Patchbay_walks.reviewer ->
   Patchbay_signal.trigger_envelope ->
   Patchbay_passage.outcome
 (** Starts the walk one [Trigger_patch_walk] asks for. The walk is given
     [headline] and the records the event points at
     ({!Patchbay_fusion_brief.read}, which a deliberation is given too).
+    [reviewer] is the walk that reviews its answers, as the trigger names
+    it. The receipt fixes both: each one's declaration, tools and memory
+    ({!Patch_walk_key.policy}).
+
+    A walk that names a reviewer ends with [out.answered] only when its
+    review passed the answer: the answer is stored with that pass and the
+    receipt settles [Answered_reviewed]. A blocked draft, and a draft whose
+    review failed, is stored nowhere.
 
     The answer is what became of the request, for the passage record:
     - [Delivered] with the receipt id: the receipt was written and the walk
@@ -80,8 +95,8 @@ val dispatch_run :
     - [Already_held] with the receipt id: a receipt already named the event,
       so nothing was started. A result that receipt still owed is sent.
     - [Refused]: [ground] gave none, a record the event points at gave no
-      text, the host's memory could not be read, or the receipt could not be
-      read or written. No walk ran and no
+      text, the memory of the host or of the reviewer's host could not be
+      read, or the receipt could not be read or written. No walk ran and no
       [out.failed] rings.
     - [Not_delivered No_pointer]: the event carries no pointer. [ground] is
       not asked. *)
@@ -103,19 +118,21 @@ val recover :
 (** Takes up what a stopped server left, once at the start. A settled receipt
     sends its stored result again. A claimed one is decided by
     {!Patch_walk_restart.on_restart}:
-    - its answer is stored: the receipt settles with it, and no model is
-      called;
+    - its answer is stored: the receipt settles with it, as plain or as
+      passed by its review, and no model is called;
     - no whole answer is stored: the walk runs again with the text the
-      receipt keeps. When the patch is gone or disabled, has lost its
-      operator authority, or declares the walk otherwise than when it was
+      receipt keeps, and so does its review, since no draft is stored.
+      When the patch is gone or disabled, has lost its operator authority,
+      or declares the walk or its reviewer otherwise than when the walk was
       taken, no model is called and the walk ends failed ([walk_error]). A
       walk with [memory = "digest"] runs again only while its host's memory
-      is what the receipt recorded; once the memory has changed it ends
-      failed the same way.
+      is what the receipt recorded, and a reviewer with one only while its
+      host's is; once either memory has changed the walk ends failed the
+      same way.
 
     A receipt that cannot be taken up yet, because the patches, the server
-    switch or the host's memory are not there, stays listed for
-    {!publish_owed}. *)
+    switch, or the memory of the host or of the reviewer's host are not
+    there, stays listed for {!publish_owed}. *)
 
 val prune : config:Workspace.config -> retention_days:int -> unit
 (** Removes the answers and call records of closed receipts past

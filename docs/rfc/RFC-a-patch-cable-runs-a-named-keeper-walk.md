@@ -106,6 +106,8 @@ instructions = """
 - `memory`: `"none"` 또는 `"digest"`(§3.8). 적지 않으면 `none` 이다.
 - `instructions`: walk 의 지시문. 비워도 된다.
 - `review`: 검토자 walk 의 `id`(§3.7). 없으면 검토하지 않는다.
+  - TOML 에는 「없음」을 적는 값이 없다. 그래서 서버와 대시보드 편집기는 패치를 저장할 때 검토자가 없는 walk 에 `review` 줄을 쓰지 않는다.
+  - 서버와 편집기는 walk 한 개를 같은 칸, 같은 순서의 줄들로 쓴다. 편집기가 줄 하나를 빠뜨리면 그 칸은 기본값으로 읽힌다. `review` 가 빠지면 검토 없는 walk 가 된다. 그래서 두 쪽의 시험이 같은 파일(`test/fixtures/patchbay-walks-written.toml`)을 읽고, 자기가 쓴 줄들이 그 파일과 같은지 본다. 이 시험은 그 파일에 적힌 칸만 지킨다. 칸을 더하면 그 파일에도 더한다.
 - 모르는 칸은 케이블처럼 거절한다(`patchbay_toml.ml:740-846`).
 - 정의를 패치에 두는 까닭: 흐름과 제약을 한 파일에서 읽게 하려는 것이 사용자 결정이다. Fusion 프리셋은 여러 패치가 함께 쓰는 모델 조합이고, walk 는 한 흐름의 부품이다.
 
@@ -159,13 +161,17 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - 키는 `(patch id, walk id, event id)` 다. 같은 사건을 꽂는 케이블이 여럿이어도 영수증을 하나만 만든다. 그래서 Fusion 과 달리 케이블은 키에 넣지 않는다.
 - 단계: `Claimed { policy; input }` → `Settled of result` → `Emitted`.
   - `input`: walk 에 준 글과 사건의 주제. 가져갈 때 한 번 읽어 적는다. 답은 이 둘의 digest 에 묶인다. 다시 돌 때는 같은 글로 돈다. 그 사이 Task 나 글이 바뀌어도 다시 읽지 않는다. 사건이 가리키는 기록은 Fusion 심의와 같은 함수(`Patchbay_fusion_brief.read`)로 읽는다. 읽지 못하면 영수증을 만들지 않는다. 그 케이블의 통과 기록에 거절과 까닭을 남기고, `out.failed` 는 울리지 않는다.
-  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판. 선언 해시는 `id`, `keeper`, `instructions`, `memory`, `tools` 를 묶는다. 기억판은 walk 에 준 기억 블록의 sha256 이다(§3.8). 기억을 읽지 않는 walk 는 기억판이 없다.
-  - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
-  - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.
+  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판. 선언 해시는 `id`, `keeper`, `instructions`, `memory`, `tools` 를 묶고, 검토자를 적은 walk 는 검토자의 `id` 도 묶는다. 검토자가 선언한 내용은 이 해시에 없다. 기억판은 walk 에 준 기억 블록의 sha256 이다(§3.8). 기억을 읽지 않는 walk 는 기억판이 없다.
+    - 검토자를 적은 walk 의 정책에는 검토자의 정책도 들어간다. 검토자의 선언 해시, 도구 목록, 기억판이다. 검토자의 지시문이나 기억이 바뀌면 정책이 달라진다.
+  - `result` 는 `Answered of answer_ref | Answered_reviewed of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
+  - 답 파일은 일반 답인지 검토를 통과한 답인지 적는다. 검토자를 적은 walk 의 정책으로는 통과한 답만 저장할 수 있다. 검토자가 없는 walk 의 정책으로는 일반 답만 저장할 수 있다. 초안은 저장하지 않는다. 막힌 초안도, 검토가 실패한 초안도 답 저장소와 영수증에 남지 않는다. 검토자 실행의 base 는 실행이 끝나면 지운다. 공식 클라이언트가 자기 쪽에 세션을 남기는지는 클라이언트의 일이다(Claude Code 는 세션을 저장하지 않게 띄운다).
+    - 답 파일에는 영수증 키(패치, walk, 사건), 입력 판, 정책, 본문, 통과 표시가 함께 들어가고, ref 의 digest 는 그 전체의 것이다. 그래서 통과 표시는 그 사건, 그 입력, 그 선언과 검토자, 그 본문에만 붙는다.
+    - 받는 사람은 답 파일에 따로 적지 않는다. 통과 표시는 사건 하나에 묶인다. 그래서 손님 walk(3층)는 사건 하나가 받는 사람 하나를 정하게 만든다(§3.9).
+    - 영수증은 `Answered` 로 끝날 때 일반 답을, `Answered_reviewed` 로 끝날 때 통과한 답을 가리켜야 한다. 어긋나면 `Settled` 를 적지 않는다. 재시작 뒤에도 이 조합을 확인한다.
 - 답 본문은 walk 답 저장소에 먼저 쓰고, 그 ref 로 `Settled` 를 적는다. `out.answered` 는 그 ref 를 싣는다. ref 는 `walk_result` 포인터이고 `id` 는 영수증 id, `revision_digest` 는 답 파일의 digest 다. `out.blocked` 와 `out.failed` 는 까닭 코드만 싣고 포인터는 싣지 않는다. 저장소는 워크스페이스의 walk 폴더이고, 보관 일수는 TOML(`[patch_walks] answer_retention_days`)에 둔다. 서버가 하루에 한 번 지난 답 폴더를 지운다. 도구 호출 기록도 그 폴더에 있어 같이 지워진다. 영수증은 지우지 않는다.
 - 서버가 다시 켜지면 영수증 키와 입력·정책 판본이 일치하는 저장 결과부터 확인한다.
-  - `Claimed` 단계에서 저장을 마친 결과가 있으면 그 결과로 `Settled` 를 복구한다. 검토가 필요한데 초안만 저장됐다면 결과가 미완성이다. 완성된 결과가 없는 경우에만 다시 실행할 수 있다.
-  - 다시 돌릴 때는 패치가 그 walk 를 가져갈 때와 같게 선언해야 한다(선언 해시, 도구, 기억판이 영수증과 같다). 패치가 꺼졌거나, 지워졌거나, 운영자 권한을 잃었거나, 선언이 바뀌었으면 모델을 부르지 않고 `out.failed`(`walk_error`)로 끝낸다. 바뀐 선언으로 돈 답이 옛 영수증의 답으로 나가지 않게 하려는 것이다.
+  - `Claimed` 단계에서 저장을 마친 결과가 있으면 그 결과로 `Settled` 를 복구한다. 일반 답은 `Answered` 로, 통과한 답은 `Answered_reviewed` 로 복구한다. 초안은 저장하지 않으므로, 검토 도중에 멈춘 walk 는 저장된 결과가 없어 walk 부터 다시 돈다. 완성된 결과가 없는 경우에만 다시 실행할 수 있다.
+  - 다시 돌릴 때는 패치가 그 walk 를 가져갈 때와 같게 선언해야 한다(선언 해시, 도구, 기억판이 영수증과 같다). 검토자도 같아야 한다(검토자의 선언 해시, 도구, 기억판). 패치가 꺼졌거나, 지워졌거나, 운영자 권한을 잃었거나, 선언이 바뀌었으면 모델을 부르지 않고 `out.failed`(`walk_error`)로 끝낸다. 바뀐 선언으로 돈 답이 옛 영수증의 답으로 나가지 않게 하려는 것이다.
   - 패치를 못 읽거나 서버 스위치가 아직 없으면 그 영수증은 가져가지 않고 다음 유지보수 틱에 다시 본다.
   - `Settled` 인데 `Emitted` 가 아니면 저장된 결과와 같은 출력 사건 ID 로 전달을 다시 시도한다. walk 나 검토를 다시 실행하지 않는다.
 - 출력 사건 ID 는 영수증 키에서 정한다. `Settled` 에 수신처 목록과 배선 판본을 함께 남긴다. 수신처는 같은 ID 의 수락과 처리 항목을 함께 저장한다. 전송을 다시 시도해도 처리 항목은 수신처마다 최대 한 건이다.
@@ -183,22 +189,32 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   1. walk 지시문(`instructions`)
   2. `<persona>` Keeper 지시문
   3. `<keeper_memory>` 기억 요약(§3.8), 가져갈 때 정한 판
-- 검토자 walk 도 같은 순서다. 자기 지시문, 같은 Keeper 페르소나, 자기 `memory` 칸이 정한 기억이다.
+- 검토자 walk 도 같은 순서다. 검토자의 지시문, 검토자 `keeper` 의 페르소나, 검토자 `memory` 칸이 정한 기억이다.
+  - 검토자는 자기 `keeper` 칸에 적힌 운영 Keeper 의 런타임과 계정으로 돈다. 검토받는 walk 와 같은 Keeper 여도 되고 다른 Keeper 여도 된다.
 - 조회 도구는 `tools` 순서를 정렬해 고정한다. 검토자에게만 판정 도구를 맨 앞에 붙인다. 사건 내용과 초안은 사용자 메시지로만 들어간다.
+  - 검토자의 사용자 메시지는 `<event>` 와 `<draft>` 두 덩어리와 판정 안내다. 문구는 `config/prompts` 의 `patch_walk_review.message` 에 있다. 사건 글과 초안은 XML 이스케이프해서 넣는다. 초안에 `</draft>` 가 있어도 덩어리가 닫히지 않는다.
 - 같은 walk 의 실행들은 앞부분이 같다. 제공자의 프롬프트 캐시가 앞부분 내용으로 맞는다면 세션이 없어도 맞는다. 이것은 가설이고 §8 에서 잰다.
 - `run_named` 의 System 캐시는 기본으로 꺼져 있다(`keeper_turn_driver.ml:2411`). walk 는 `~cache_system_prompt:true` 로 부른다(`workspace_metric_hooks.ml:401`).
 - Keeper 의 보통 턴은 건드리지 않는다.
 
 ### 3.7 검토
 
-- `review` 가 있으면, walk 의 답이 나온 뒤 검토자 walk 가 한 번 돈다. 사용자 메시지로 사건 내용과 초안을 받는다.
-- 검토 실행기가 판정 도구 하나를 제공한다(`workspace_metric_hooks.ml:402-406`). 이 도구는 현재 초안에 대한 판정만 기록한다. `walk_tool` 과 TOML 의 `tools` 로는 지정할 수 없다. 일반 실행에는 제공하지 않는다.
+- `review` 가 있으면, walk 의 답이 나온 뒤 검토자 walk 가 한 번 돈다. 사용자 메시지로 사건 내용과 초안을 받는다. walk 가 답하지 못했으면 검토자는 돌지 않는다.
+  - 검토는 walk 와 같은 자리(`[patch_walks] max_concurrent` 의 한 칸)에서 이어 돈다. 임시 base 는 따로 쓰고, walk 의 base 를 지운 뒤에 만든다.
+- 검토 실행기가 판정 도구 하나를 제공한다. 이름은 `patch_walk_verdict` 이고 정의는 `config/tools/patch_walk_verdict.toml` 에 있다. 이 도구는 현재 초안에 대한 판정만 기록한다. 검토마다 새로 만든다. `walk_tool` 과 TOML 의 `tools` 로는 지정할 수 없다. 일반 실행에는 제공하지 않는다.
+  - 완료 검토(`workspace_metric_hooks.ml:402-406`)처럼 도구로 판정을 받지만, 그쪽의 `Tool_verdict` 출력 계약은 쓰지 않는다. 그 계약은 레인 없이 런타임 하나에 바로 묶인 실행에만 쓸 수 있고, walk 는 호스트 Keeper 의 레인으로 돈다.
+  - 입력은 `{"verdict":"pass"}` 또는 `{"verdict":"block","reason":"<사유>"}` 다. `block` 에 사유가 없거나, `pass` 에 사유가 있거나, 모르는 칸이 있으면 아무것도 기록하지 않고 호출이 실패한다. 모델은 다시 부를 수 있다.
   - 판정: `Pass | Block of block_reason`.
   - `block_reason` 은 닫힌 합이다: `Private_record | Another_person | Secret | Internal_id | Off_instructions`.
   - 검토를 마칠 때 유효한 판정이 하나 있어야 한다. `Block` 이면 `out.blocked` 에 사유만 싣는다.
+  - 판정은 검토자가 턴을 끝냈을 때만 센다. 중간에 끊긴 실행이나 레인이 실패한 실행은 그때까지 `Pass` 를 기록했어도 `out.failed`(`review_error`)다. 후보가 모두 거절했으면 `review_runtime_refused` 다.
+  - 판정을 기록한 검토자가 아무 내용 없이 턴을 끝내도(`end_turn`, 빈 응답) 턴을 끝낸 것으로 센다. 직접 API 실행은 빈 응답을 실패로 돌려주는데, 판정이 기록돼 있으면 그 실패를 턴 종료로 읽는다(`Keeper_patch_walk_ending.ended_saying_nothing`). 판정 없이 빈 응답이면 그대로 `review_error` 다.
+  - 세는 판정은 모두 턴을 끝낸 후보가 적은 것이다. 판정을 기록한 후보가 그 뒤에 실패하면 레인은 다음 후보로 넘어가지 않고 끝나고, 그 검토는 실패다(`review_error`. 불린 후보가 모두 거절 오류로 끝났으면 `review_runtime_refused`).
+    - 직접 API 후보: 레인은 어느 후보도 모델의 첫 응답을 받기 전일 때만 다음 후보에게 넘긴다(`Keeper_checkpoint_progress.same_run_retry_allowed`). 판정 도구 호출은 첫 응답 뒤에 온다.
+    - 공식 클라이언트 후보: 첫 응답을 받은 뒤에도 도구에 들어가지 않았으면 다음 후보로 넘어갈 수 있다. 판정 도구에 들어간 뒤 실패하면 효과가 있었을 수 있는 실행으로 막힌다(`Effect_attempted`).
   - 판정 누락은 `out.failed`(`review_no_verdict`)다. 판정이 두 번 이상이면 완료 검토의 처리 방식(`workspace_metric_hooks.ml:420-430`)에 따라 검토 전체를 실패로 끝낸다. 첫 판정이 `Pass` 여도 답을 보내지 않는다.
 - 검토를 지정하지 않은 일반 walk 는 답을 저장한 뒤 `out.answered` 로 내보낸다. 이 답에는 검토 통과 표시가 없으며 §3.9 의 손님 답장 잭은 받을 수 없다.
-- `Pass` 는 그 사건, 그 받는 사람, 그 초안에만 붙는다. 통과한 답은 `Reviewed_answer` 라는 따로 된 타입으로만 만들어진다. 이 타입은 `Pass` 판정에서만 만들 수 있다.
+- `Pass` 는 그 사건, 그 초안에만 붙는다(§3.5). 통과한 답은 `Answered_reviewed` 결과로만 나온다. 이 값은 `after_review` 가 `Pass` 하나를 보았을 때만 만든다. 실행 결과 타입(`Keeper_patch_walk_run.outcome`)은 그 모듈 밖에서 만들 수 없다(§3.11).
 - 검토자는 답을 고쳐 쓰지 않는다. 고친 글은 다시 검토해야 해서 길이 하나 더 생긴다.
 - 검토자 walk 에는 `review` 를 둘 수 없고, 어떤 케이블도 그 잭에 꽂을 수 없다. `in.run` 도, 출력 잭도 안 된다. 검토자는 다른 walk 안의 한 단계로만 돈다.
 - 검토자는 `sends_outside` 도구를 받지 않는다. 검토자는 막힌 초안도 읽는다. 그런 도구가 있으면 막힌 초안의 사적 기록이 검색어에 실려 나갈 수 있다.
@@ -231,7 +247,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - 그 walk 의 `out.answered` 는 같은 앱의 `slack:<app>.in.reply` 에만 꽂는다. `in.inbox`, 웹훅 `in.act:send`, 다른 walk 에 꽂지 않는다. 그 케이블도 하나뿐이다. 둘이면 한 손님에게 같은 답이 두 번 간다.
   - `in.inbox` 에 꽂으면 Librarian 이 그 줄을 읽고(`keeper_librarian_context_io.ml:39-47`), 그 사실이 기억 요약으로 다른 손님의 walk 에 들어간다.
 - `out.blocked` 와 `out.failed` 는 닫힌 코드만 실으므로 어디에 꽂아도 된다.
-- `slack:<app>.in.reply` 는 `Reviewed_answer` 만 받는다. 보내기 직전에 손님 허락을 다시 본다(손님 RFC §3.2).
+- `slack:<app>.in.reply` 는 검토를 통과한 답(`Answered_reviewed`)만 받는다. 보내기 직전에 손님 허락을 다시 본다(손님 RFC §3.2).
 - 한 손님 대화의 말은 도착 순서대로 하나씩 돈다. 손님 받은편지함의 가져가기·답하기 줄이 이 순서를 지킨다(손님 RFC §3.2).
 
 ### 3.10 저장할 때 보는 것
@@ -281,7 +297,7 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
 - Rocq 밖에 남는 것. 시험과 실측으로 본다.
   - TOML 읽기, 이름을 `walk_tool` 로 바꾸기, 케이블 끝을 walk 입력·손님 답장·walk 를 가진 Keeper 의 받은편지함·그 밖의 잭으로 나누기. 다른 Keeper 의 받은편지함과 그룹·Add-on·유틸리티 잭은 그 밖의 잭이다. 루프 검사와 운영자 권한(§3.10).
   - 손님 walk 의 입력을 그 손님의 대화, 사건 기록, 가져갈 때 정한 기억판으로만 만드는지. 한 손님 대화의 순서(§3.9).
-  - `Pass` 가 그 사건, 받는 사람, 초안 판본에 붙는지. 뽑은 OCaml 은 어떤 `outcome` 값이든 만들 수 있으므로, 쓰는 쪽은 `Answered_reviewed` 를 `after_review` 만 만드는 private 타입 뒤에 둔다. `after_walk` 와 `after_review` 를 잇는 일도 OCaml 이 한다.
+  - `Pass` 가 그 사건, 초안 판본에 붙는지(§3.5). 뽑은 OCaml 은 어떤 `outcome` 값이든 만들 수 있으므로, 쓰는 쪽은 `Answered_reviewed` 를 `after_review` 만 만드는 private 타입 뒤에 둔다. `after_walk` 와 `after_review` 를 잇는 일도 OCaml 이 한다.
   - 선언이 바뀐 뒤 새로 가져가는 walk 가 새 정책으로 도는지. 영수증의 정책 해시가 정한다. 수신처의 `allowed`(배선 판본, 손님 허락)와 `stored_complete` 를 읽는 일.
   - `walk_tool` 의 각 값이 실제로 읽기 전용이고 사적 기록을 읽지 않는지.
   - 영수증과 답 저장소 쓰기의 원자성. 영수증의 단계마다 현재 영수증에 대한 compare-and-set 한 번이고, 가져가기는 읽은 뒤 실행하지 않는다. 답 저장소는 `Settled` 전에, 그리고 다시 돌 때 또 쓰인다. 같은 영수증 키에 같은 출력 사건 ID 를 정하는 일, 수신처의 중복 제거와 수락 기록, `Emitted` 를 기록할 때 넘기는 수신처 상태를 저장소에서 읽는 일, 런타임 실행과 임시 base 격리, 파일 정리. 수락 직후 `Emitted` 기록 전에 재시작해 같은 ID 의 두 번째 전송이 새 처리 항목을 만들지 않는지 확인한다.

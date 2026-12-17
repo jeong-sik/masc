@@ -16,7 +16,8 @@ let test_key_ids () =
   ignore (Result.get_error (K.of_strings ~patch_id:"guests" ~walk_id:"imp" ~event_id:"  "));
   ignore (Result.get_error (K.of_strings ~patch_id:"Guests" ~walk_id:"imp" ~event_id:"e"));
   let twice =
-    ok_s "policy" (K.make_policy ~decl_hash:"d" ~tools:[ L.Web_search; L.Web_search ] ~memory_rev:None)
+    ok_s "policy" (K.make_policy ~decl_hash:"d" ~tools:[ L.Web_search; L.Web_search ] ~memory_rev:None
+         ~review:None)
   in
   Alcotest.(check int) "tools stored once" 1 (List.length twice.tools)
 

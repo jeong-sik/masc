@@ -876,6 +876,16 @@ let test_a_walks_end_is_the_event_of_its_receipt () =
             revision_digest = digest;
           };
         ] );
+      ( "an answer its review passed points at the stored answer too",
+        Patch_walk_receipt_record.Answered_reviewed answer,
+        S.Walk_answered,
+        [
+          {
+            FC.kind = FC.Walk_result_ref;
+            id = Patch_walk_key.receipt_id key;
+            revision_digest = digest;
+          };
+        ] );
       ( "a block carries its reason and no pointer",
         Patch_walk_receipt_record.Blocked Patch_walk_laws.Secret,
         S.Walk_blocked Patch_walk_laws.Secret,

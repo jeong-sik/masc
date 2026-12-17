@@ -405,7 +405,8 @@ let envelope : t -> S.trigger_envelope = function
   | Walk_finished { key; subject_key; result } ->
       let ending, refs =
         match result with
-        | Patch_walk_receipt_record.Answered answer ->
+        | Patch_walk_receipt_record.Answered answer
+        | Patch_walk_receipt_record.Answered_reviewed answer ->
             ( S.Walk_answered,
               [
                 pointer FC.Walk_result_ref
@@ -571,6 +572,7 @@ let walk_witnesses walk_id =
     (fun result -> Walk_finished { key; subject_key = "task-1"; result })
     [
       Patch_walk_receipt_record.Answered answer;
+      Patch_walk_receipt_record.Answered_reviewed answer;
       Patch_walk_receipt_record.Blocked Patch_walk_laws.Off_instructions;
       Patch_walk_receipt_record.Failed Patch_walk_laws.Walk_error;
     ]

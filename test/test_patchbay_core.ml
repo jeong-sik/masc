@@ -4141,7 +4141,9 @@ let test_walks_round_trip () =
      tools = [\"masc_web_search\"]\n\
      instructions = \"Answer \\\"briefly\\\".\\nCite the page.\"\n\
      [[walks]]\nid = \"quiet\"\nkeeper = \"imp\"\n\
-     [[walks]]\nid = \"recalls\"\nkeeper = \"imp\"\nmemory = \"digest\"\n"
+     [[walks]]\nid = \"recalls\"\nkeeper = \"imp\"\nmemory = \"digest\"\n\
+     [[walks]]\nid = \"checked\"\nkeeper = \"imp\"\nreview = \"checker\"\n\
+     [[walks]]\nid = \"checker\"\nkeeper = \"imp\"\n"
   in
   let expected : Patchbay_walks.walk list =
     [
@@ -4150,6 +4152,7 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [ Patch_walk_laws.Web_search ];
         memory = Patch_walk_laws.Memory_none;
+        review = None;
         instructions = "Answer \"briefly\".\nCite the page.";
       };
       {
@@ -4157,6 +4160,7 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_none;
+        review = None;
         instructions = "";
       };
       {
@@ -4164,6 +4168,23 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_digest;
+        review = None;
+        instructions = "";
+      };
+      {
+        id = walk_slug "checked";
+        keeper = "imp";
+        tools = [];
+        memory = Patch_walk_laws.Memory_none;
+        review = Some (walk_slug "checker");
+        instructions = "";
+      };
+      {
+        id = walk_slug "checker";
+        keeper = "imp";
+        tools = [];
+        memory = Patch_walk_laws.Memory_none;
+        review = None;
         instructions = "";
       };
     ]
@@ -4177,6 +4198,28 @@ let test_walks_round_trip () =
     (again.walks = expected);
   Alcotest.(check string) "the rendering is canonical" rendered
     (Patchbay_toml.to_toml_string again)
+
+(* The dashboard's patch editor writes these two walks with the same lines:
+   patchbay.test.ts holds its writer to this file too. A key of the file
+   that one writer drops, and a key one writer always writes that the file
+   lacks, fails here or there. A key written only when it is set is held
+   only once the file has it: add it there with the key. *)
+let test_walks_are_written_as_the_shared_file () =
+  let written =
+    In_channel.with_open_bin "fixtures/patchbay-walks-written.toml"
+      In_channel.input_all
+  in
+  let doc = must_parse_patch ~id:"p1" (walk_head ^ written) in
+  Alcotest.(check int) "both walks are read" 2 (List.length doc.walks);
+  let rendered = Patchbay_toml.to_toml_string doc in
+  let expected = "\n" ^ written in
+  let tail =
+    let wanted = String.length expected and length = String.length rendered in
+    if length >= wanted then String.sub rendered (length - wanted) wanted
+    else rendered
+  in
+  Alcotest.(check string) "the walks are written as the file, key for key"
+    expected tail
 
 let test_a_walk_table_refuses_what_it_does_not_take () =
   let s v = Otoml.TomlString v in
@@ -4199,9 +4242,12 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
   expect "memory given twice"
     (base @ [ ("memory", s "none"); ("memory", s "digest") ])
     (Patchbay_walks.Duplicate_key "memory");
-  expect "review is not read yet"
-    (base @ [ ("review", s "checker") ])
-    (Patchbay_walks.Unknown_key "review");
+  expect "a reviewer that is not a string"
+    (base @ [ ("review", Otoml.TomlBoolean true) ])
+    (Patchbay_walks.Not_a_string { key = "review"; got = "boolean" });
+  expect "review given twice"
+    (base @ [ ("review", s "checker"); ("review", s "checker") ])
+    (Patchbay_walks.Duplicate_key "review");
   expect "a key no walk has"
     (base @ [ ("model", s "x") ])
     (Patchbay_walks.Unknown_key "model");
@@ -4225,16 +4271,24 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
       Alcotest.failf "a Keeper name an address refuses: got %s"
         (Patchbay_walks.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "a Keeper name an address refuses was accepted");
+  (match
+     Patchbay_walks.parse_walk (base @ [ ("review", s "Not A Walk") ])
+   with
+  | Error (Patchbay_walks.Invalid_review _) -> ()
+  | Error other ->
+      Alcotest.failf "a reviewer id no walk can have: got %s"
+        (Patchbay_walks.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a reviewer id no walk can have was accepted");
   (* The patch reads the table the same way. *)
   match
     Patchbay_toml.parse_toml ~id:"p1"
-      (walk_head ^ guest_walk ^ "review = \"checker\"\n")
+      (walk_head ^ guest_walk ^ "model = \"x\"\n")
   with
   | Error (Patchbay_toml.Invalid_schema _) -> ()
   | Error other ->
-      Alcotest.failf "a patch walk with a reviewer: got %s"
+      Alcotest.failf "a patch walk with a key no walk has: got %s"
         (Patchbay_toml.parse_error_to_string other)
-  | Ok _ -> Alcotest.fail "a patch walk with a reviewer was accepted"
+  | Ok _ -> Alcotest.fail "a patch walk with a key no walk has was accepted"
 
 let test_a_declared_walk_is_placed () =
   let mounted =
@@ -4262,16 +4316,16 @@ let test_a_declared_walk_is_placed () =
   | Ok _ -> Alcotest.fail "a mounted walk the patch does not declare was accepted"
 
 (* A patch may carry cables into and out of a walk it declares. An event the
-   cable hears asks for the patch's own walk, with its declaration. *)
+   cable hears asks for the patch's own walk, with its declaration and the
+   walk that reviews it. *)
 let test_a_cable_asks_for_the_walk_its_patch_declares () =
-  let toml =
-    walk_head ^ guest_walk
-    ^ "[[cables]]\nid = \"ask\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
-       to = \"walk:imp-guest.in.run\"\n\
-       [[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
-       to = \"keeper:ana.in.inbox\"\n"
+  let cables =
+    "[[cables]]\nid = \"ask\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"walk:imp-guest.in.run\"\n\
+     [[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+     to = \"keeper:ana.in.inbox\"\n"
   in
-  let doc = must_parse_patch ~id:"p1" toml in
+  let doc = must_parse_patch ~id:"p1" (walk_head ^ guest_walk ^ cables) in
   with_temp_dir (fun config_root ->
       (match
          Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
@@ -4294,15 +4348,41 @@ let test_a_cable_asks_for_the_walk_its_patch_declares () =
       (envelope_with Patchbay_signal.Task_submitted)
     |> List.map (function
          | Patchbay_engine.Trigger_patch_walk
-             { patch_id; walk; cable_id; authority = Operator_declared; _ } ->
-             Printf.sprintf "%s by %s/%s"
+             { patch_id; walk; reviewer; cable_id; authority = Operator_declared; _ } ->
+             Printf.sprintf "%s by %s/%s%s"
                (Patchbay_first_class.slug_to_string walk.id)
                patch_id cable_id
+               (match reviewer with
+                | Patchbay_walks.Not_reviewed -> ""
+                | Patchbay_walks.Reviewed_by reviewer ->
+                    ", reviewed by "
+                    ^ Patchbay_first_class.slug_to_string reviewer.id)
          | _ -> "another effect")
   in
   Alcotest.(check (list string)) "the event asks for the walk"
     [ "imp-guest by p1/ask" ]
     (asked [ doc ]);
+  let reviewed =
+    must_parse_patch ~id:"p1"
+      (walk_head ^ guest_walk
+     ^ "review = \"check\"\n[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n"
+     ^ cables)
+  in
+  Alcotest.(check (list string))
+    "a walk that names a reviewer is asked for with it"
+    [ "imp-guest by p1/ask, reviewed by check" ]
+    (asked [ reviewed ]);
+  Alcotest.(check (list string))
+    "a walk whose reviewer the patch does not declare is not asked for" []
+    (asked
+       [ { reviewed with
+           walks =
+             List.filter
+               (fun (walk : Patchbay_walks.walk) ->
+                 not (String.equal (Patchbay_first_class.slug_to_string walk.id) "check"))
+               reviewed.walks
+         }
+       ]);
   Alcotest.(check (list string))
     "a patch without operator authority runs no walk" []
     (asked [ { doc with operator_authority = false } ])
@@ -4372,6 +4452,34 @@ let test_saving_runs_the_walk_laws () =
            ^ "[[cables]]\nid = \"sorry\"\nfrom = \"walk:imp-guest.out.failed\"\n\
               to = \"keeper:ana.in.inbox\"\n")
         = []);
+      (* A reviewer is a walk of the same patch that runs only as a step of
+         the walks it reviews (§3.7). *)
+      let reviewed = walk "imp" ^ "review = \"check\"\n" in
+      let checker extra =
+        "[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n" ^ extra
+      in
+      let check = walk_slug "check" in
+      Alcotest.(check bool) "a walk and the reviewer it names" true
+        (save ~id:"checked" (reviewed ^ checker "") = []);
+      Alcotest.(check bool) "a reviewer the patch does not declare" true
+        (save ~id:"unchecked" reviewed
+        = [ Patch_walk_laws.Review_missing ("unchecked", guest) ]);
+      Alcotest.(check bool) "a reviewer that names a reviewer of its own" true
+        (save ~id:"chain"
+           (reviewed
+           ^ checker "review = \"last\"\n"
+           ^ "[[walks]]\nid = \"last\"\nkeeper = \"imp\"\n")
+        = [ Patch_walk_laws.Reviewer_has_review ("chain", check) ]);
+      Alcotest.(check bool) "a reviewer with a search tool" true
+        (save ~id:"searches"
+           (reviewed ^ checker "tools = [\"masc_web_search\"]\n")
+        = [ Patch_walk_laws.Reviewer_sends_outside ("searches", check) ]);
+      Alcotest.(check bool) "a cable out of a reviewer" true
+        (save ~id:"wired"
+           (reviewed ^ checker ""
+           ^ "[[cables]]\nid = \"verdict\"\nfrom = \"walk:check.out.answered\"\n\
+              to = \"keeper:imp.in.inbox\"\n")
+        = [ Patch_walk_laws.Reviewer_wired ("wired", check) ]);
       (* The laws read enabled patches, as the loop check does. *)
       Alcotest.(check bool) "a patch that is off is not read by the laws" true
         (save ~enabled:false ~id:"off" (walk "pat") = []);
@@ -4418,9 +4526,13 @@ let test_scanning_runs_the_walk_laws () =
       write "recalls" (recalls ^ answers_to "imp");
       write "leaks" (recalls ^ "tools = [\"masc_web_search\"]\n");
       write "tells" (recalls ^ answers_to "ana");
+      let reviewed = walk "imp" ^ "review = \"check\"\n" in
+      write "checked"
+        (reviewed ^ "[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n");
+      write "unchecked" reviewed;
       let scan = Patchbay_toml.scan_dir ~config_root in
       Alcotest.(check (list string)) "the patches the laws leave"
-        [ "borrowed"; "off"; "once"; "recalls" ]
+        [ "borrowed"; "checked"; "off"; "once"; "recalls" ]
         (List.map
            (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
            scan.active_patches);
@@ -4433,6 +4545,8 @@ let test_scanning_runs_the_walk_laws () =
           refused "leaks" (Patch_walk_laws.Digest_sends_outside ("leaks", guest));
           refused "tells" (Patch_walk_laws.Digest_answer_elsewhere ("tells", guest));
           refused "twice" (Patch_walk_laws.Duplicate_walk ("twice", guest));
+          refused "unchecked"
+            (Patch_walk_laws.Review_missing ("unchecked", guest));
         ]
         (List.map
            (fun (row : Patchbay_toml.refused_patch) ->
@@ -4556,6 +4670,7 @@ let test_a_cable_as_the_walk_law_reads_it () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_none;
+        review = None;
         instructions = "";
       };
     ]
@@ -4786,6 +4901,8 @@ let () =
       ( "patchbay_walks",
         [
           Alcotest.test_case "[[walks]] round trip" `Quick test_walks_round_trip;
+          Alcotest.test_case "walks are written as the shared file" `Quick
+            test_walks_are_written_as_the_shared_file;
           Alcotest.test_case "a walk table refuses what it does not take"
             `Quick test_a_walk_table_refuses_what_it_does_not_take;
           Alcotest.test_case "a declared walk is placed" `Quick

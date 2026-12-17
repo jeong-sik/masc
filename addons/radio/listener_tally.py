@@ -1,22 +1,23 @@
 """Operator-only listener counts.
 
 A receiver tab reports its own listening state on the period the station sets.
-The tab key stays in memory only while that tab keeps reporting. The store
-keeps hourly listening time and the hourly peak, never a key, an address or a
-name.
+The tab key stays in memory only while that tab keeps reporting. Once a period
+the station samples how many tabs listen on each channel and in all. The store
+keeps hourly listening time and the hourly low, high and total of those
+samples, never a key, an address or a name.
 """
 
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 import re
 import sqlite3
 
-from models import ListenerLimits
+from models import LISTENER_REPORT_SECONDS_MIN, ListenerLimits
 
 SECONDS_PER_HOUR = 3600
 # Chrome may run a hidden, silent tab's repeating timer only once a minute, so
@@ -71,6 +72,21 @@ class ListenerCounts:
     hidden: int
     apple: int
     station: int
+
+
+@dataclass(frozen=True, slots=True)
+class HourRange:
+    """Samples of the listening count taken within one hour."""
+
+    hour_start: int
+    samples: int
+    low: int
+    high: int
+    total: int
+
+    @property
+    def average(self) -> float:
+        return self.total / self.samples
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,9 +168,6 @@ class ListenerTally:
                 break
             self._drop(key)
 
-    def _on_channel(self, channel: str) -> int:
-        return sum(n for state, n in self._states.items() if state.channel == channel)
-
     def report(self, report: ListenerReport, *, now: float, limits: ListenerLimits) -> Admission:
         """Add the time since this tab's previous report to the state it reported then."""
         self._forget_silent(now, limits.period)
@@ -168,9 +181,6 @@ class ListenerTally:
             if prior is not None:
                 for hour, seconds in hour_spans(prior.at, now):
                     self._add_seconds(prior.state, hour, seconds)
-            if state is not None:
-                moved = prior is None or prior.state.channel != state.channel
-                self._raise_peak(state.channel, hour_start(now), self._on_channel(state.channel) + int(moved))
         if prior is not None:
             self._drop(report.receiver)
         if state is not None:
@@ -199,11 +209,63 @@ class ListenerTally:
             (state.channel, hour, int(state.hidden), int(state.apple), state.source.value, seconds),
         )
 
-    def _raise_peak(self, channel: str, hour: int, listening: int) -> None:
-        self._db.execute(
-            """
-            INSERT INTO listener_peaks(channel, hour_start, listening) VALUES(?, ?, ?)
-            ON CONFLICT(channel, hour_start) DO UPDATE SET listening = max(listening, excluded.listening)
-            """,
-            (channel, hour, listening),
-        )
+    def sample(self, *, now: float, period: int, channels: Iterable[str]) -> None:
+        """Add the count listening now to this hour, for every channel named and in all."""
+        self._forget_silent(now, period)
+        per_channel: Counter[str] = Counter({channel: 0 for channel in channels})
+        for state, n in self._states.items():
+            per_channel[state.channel] += n
+        hour = hour_start(now)
+        with self._transaction():
+            self._db.execute(
+                """
+                INSERT INTO listener_station_samples(hour_start, samples, low, high, total) VALUES(?, 1, ?, ?, ?)
+                ON CONFLICT(hour_start) DO UPDATE SET samples = samples + 1, low = min(low, excluded.low),
+                    high = max(high, excluded.high), total = total + excluded.total
+                """,
+                (hour, len(self._tabs), len(self._tabs), len(self._tabs)),
+            )
+            self._db.executemany(
+                """
+                INSERT INTO listener_channel_samples(channel, hour_start, samples, low, high, total)
+                VALUES(?, ?, 1, ?, ?, ?)
+                ON CONFLICT(channel, hour_start) DO UPDATE SET samples = samples + 1, low = min(low, excluded.low),
+                    high = max(high, excluded.high), total = total + excluded.total
+                """,
+                [(channel, hour, n, n, n) for channel, n in per_channel.items()],
+            )
+
+    # Hourly ranges with hour_start from `first` to `last`. An hour without samples has no range.
+    def station_hours(self, *, first: int, last: int) -> tuple[HourRange, ...]:
+        return tuple(HourRange(*row) for row in self._db.execute(
+            "SELECT hour_start, samples, low, high, total FROM listener_station_samples "
+            "WHERE hour_start BETWEEN ? AND ? ORDER BY hour_start", (first, last)))
+
+    def channel_hours(self, *, first: int, last: int) -> Mapping[str, tuple[HourRange, ...]]:
+        channels: dict[str, list[HourRange]] = {}
+        for channel, *row in self._db.execute(
+                "SELECT channel, hour_start, samples, low, high, total FROM listener_channel_samples "
+                "WHERE hour_start BETWEEN ? AND ? ORDER BY channel, hour_start", (first, last)):
+            channels.setdefault(channel, []).append(HourRange(*row))
+        return {channel: tuple(rows) for channel, rows in channels.items()}
+
+
+class ListenerSampler:
+    """Samples once a period, after every listening tab has had time to report."""
+
+    def __init__(self) -> None:
+        self._ready_at: float | None = None
+
+    def tick(self, tally: ListenerTally, limits: ListenerLimits | None, channels: Iterable[str],
+             now: float) -> int:
+        """Sample if due and return the seconds until the next tick."""
+        if limits is None:
+            self._ready_at = None
+            return LISTENER_REPORT_SECONDS_MIN
+        if self._ready_at is None:
+            # After a restart, or when counting turns on, tabs arrive one report
+            # at a time. A sample before each had its chance would read low.
+            self._ready_at = now + limits.period * PERIODS_BEFORE_GONE
+        if now >= self._ready_at:
+            tally.sample(now=now, period=limits.period, channels=channels)
+        return limits.period

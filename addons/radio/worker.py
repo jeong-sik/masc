@@ -37,10 +37,12 @@ from hub import BroadcastHub
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
 from inputs import Refusal, fields, require_bool, require_enum, require_int, require_str
 from media_vault import ASSET_KINDS, ORIGINS
+from listener_tally import SECONDS_PER_HOUR, HourRange, ListenerSampler, hour_start
 from music_research import MUSIC_CHECK, MUSIC_SOURCES
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from models import (
     AIR_TICK_SECONDS,
+    LISTENER_REPORT_SECONDS_MIN,
     AskState,
     BreakState,
     ChannelConfig,
@@ -118,7 +120,10 @@ OPERATOR = closed({"tool": STR, "arguments": OBJ}, ("tool", "arguments"))
 
 # Strictly pure read-only tools (zero database writes or side effects).
 # radio_search and radio_media are excluded because search/register mutate persistent catalogs.
-READ_TOOLS = {"radio_studio_cue", "radio_scripts", "radio_status", "radio_requests", "radio_inbox", "radio_human_requests", "radio_agent_requests"}
+READ_TOOLS = {"radio_studio_cue", "radio_scripts", "radio_status", "radio_requests", "radio_inbox", "radio_human_requests", "radio_agent_requests",
+              "radio_listeners"}
+LISTENER_HOURS_DEFAULT = 24
+LISTENER_HOURS_MAX = 168
 QUEUE_REVISION = {
     "type": "string",
     "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
@@ -791,6 +796,18 @@ TOOL_SPECS = {
             "note": {**STR, "maxLength": 200},
         }, ("action",)),
     ),
+    "radio_listeners": (
+        "Read how many receiver tabs listened, hour by hour. Hours start on the UTC hour and are labelled in the "
+        "station's time zone. Each hour gives the lowest, highest and average count of tabs listening at the "
+        "samples taken once a report period, for the whole station and for each channel. An hour with no samples "
+        "is missing: the station or its counting was off. The current hour is incomplete. now gives the tabs "
+        "listening at this moment. older_hours_omitted counts the oldest hours left out to fit the reply; ask "
+        "for one channel or fewer hours to read them. Refused when the station does not count listeners.",
+        closed({
+            "hours": {"type": "integer", "minimum": 1, "maximum": LISTENER_HOURS_MAX},
+            "channel": STR,
+        }, ()),
+    ),
     "radio_voices": (
         "Operator-only speech profiles and private single-voice auditions.",
         closed({
@@ -1057,6 +1074,10 @@ class RadioWorker:
             heard = self.store.listeners.counts(now=now, period=limits.period)
             reading.update(listeners=heard.listening, listeners_hidden=heard.hidden,
                            listeners_apple=heard.apple, listeners_station=heard.station)
+            last = hour_start(now) - SECONDS_PER_HOUR
+            for r in self.store.listeners.station_hours(first=last, last=last):
+                reading.update(listeners_last_hour_low=r.low, listeners_last_hour_high=r.high,
+                               listeners_last_hour_average=round(r.average, 1))
         return {
             "rows": [{
                 "id": stable_id(NAME, int(now), reading),
@@ -1720,6 +1741,44 @@ class RadioWorker:
             if exchange is None or not self.air.thread_current(exchange["thread_id"], ch, now):
                 return None
         return exchange
+
+    def _listeners_payload(self, args) -> dict:
+        st = self.config.station
+        limits = st.listener_counts
+        if limits is None:
+            raise Refusal("listener_counts_off", "This station does not count listeners")
+        hours = require_int(args.get("hours", LISTENER_HOURS_DEFAULT), "hours",
+                            minimum=1, maximum=LISTENER_HOURS_MAX)
+        channel = st.channel(require_str(args["channel"], "channel", max_len=64)).id if "channel" in args else None
+        now = float(self.air.clock())
+        current = hour_start(now)
+        first = current - (hours - 1) * SECONDS_PER_HOUR
+        station_hours = self.store.listeners.station_hours(first=first, last=current)
+        channel_hours = self.store.listeners.channel_hours(first=first, last=current)
+        heard = self.store.listeners.counts(now=now, period=limits.period)
+        tz = st.tz()
+
+        def summary(r: HourRange) -> dict:
+            return {"low": r.low, "high": r.high, "average": round(r.average, 1), "samples": r.samples}
+
+        rows: dict[int, dict] = {}
+        for r in station_hours:
+            rows[r.hour_start] = {"station": summary(r), "channels": {}}
+        for cid, ranges in channel_hours.items():
+            if channel is not None and cid != channel:
+                continue
+            for r in ranges:
+                rows.setdefault(r.hour_start, {"channels": {}})["channels"][cid] = summary(r)
+        return {
+            "sample_seconds": limits.period,
+            "now": {"listening": heard.listening, "hidden": heard.hidden, "apple_music": heard.apple,
+                    "station_audio": heard.station},
+            "hours": [
+                {"hour": datetime.fromtimestamp(h, tz).isoformat(timespec="minutes"),
+                 "complete": h + SECONDS_PER_HOUR <= now, **rows[h]}
+                for h in sorted(rows)
+            ],
+        }
 
     def _inbox_payload(self, actor: str | None, channel_id: str | None, include_history: bool,
                        *, question_offset: int = 0, ask_id: str | None = None) -> dict:
@@ -2767,6 +2826,9 @@ class RadioWorker:
             return result
 
         match tool:
+            case "radio_listeners":
+                return self._listeners_payload(args)
+
             case "radio_status":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
                 reserve_only = require_bool(args.get("music_reserve_only", False), "music_reserve_only")
@@ -3768,6 +3830,21 @@ async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
         revision = updated
 
 
+async def listener_loop(air: AirEngine):
+    sampler = ListenerSampler()
+    while True:
+        wait = LISTENER_REPORT_SECONDS_MIN
+        try:
+            # Reading the station can reload dynamic channels from the store.
+            st = air.config.station
+            enabled = [ch.id for ch in st.channels if ch.enabled]
+            wait = sampler.tick(air.store.listeners, st.listener_counts, enabled, float(air.clock()))
+        except sqlite3.Error as exc:
+            # The next tick samples again; this hour keeps one sample fewer.
+            LOG.warning("Listener sample not stored (%s)", type(exc).__name__)
+        await asyncio.sleep(wait)
+
+
 async def prepare_handover(air: AirEngine, ffmpeg: str | None):
     # The HTTP listener and the clock must never wait for this optional render.
     air.handover_tone = await asyncio.to_thread(HandoverTone.prepare, ffmpeg)
@@ -3951,6 +4028,7 @@ async def run_station(args, sock):
             asyncio.create_task(traffic_loop(air, args.data_dir)),
             asyncio.create_task(reserve_loop(air, args.data_dir)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
+            asyncio.create_task(listener_loop(air)),
         ]
         if getattr(args, "dialogue_chime", False):
             tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))

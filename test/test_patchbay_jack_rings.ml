@@ -158,6 +158,7 @@ let rack_doc =
           keeper = "imp";
           tools = [];
           memory = Patch_walk_laws.Memory_none;
+          review = None;
           instructions = "";
         };
       ];

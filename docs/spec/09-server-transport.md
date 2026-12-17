@@ -209,7 +209,7 @@ type tool_profile =
 
 SSE는 per-session `Eio.Stream.t` mailbox 패턴으로 구현된다:
 
-1. SSE 연결 시 `Sse.register`가 session당 `Eio.Stream.t`를 생성한다. capacity 는 `MASC_SSE_STREAM_CAPACITY`(기본 256, 8~1024)다.
+1. SSE 연결 시 `Sse.register`가 session당 `Eio.Stream.t`를 생성한다. capacity 는 256이다.
 2. `broadcast`는 세션 종류, workspace instance와 payload 가시성에 맞는 수신자를 선택한다.
 3. `delivery_fanout_mutex` 안에서 이벤트 ID 할당, replay 기록, 선택한 세션들의 큐에 넣기를 순서대로 처리한다.
 4. 각 연결은 자기 큐를 읽어 HTTP 응답에 쓴다. 큐가 찬 연결은 mutex를 놓은 뒤 종료한다.
@@ -261,7 +261,7 @@ MCP 스트림의 `data`는 JSON-RPC 메시지다. Presence는 `event: presence`�
 
 MASC broadcast 스트림은 전달 이력을 보관한다.
 
-- 최근 이벤트를 replay buffer(`event_buffer`)에 둔다. 크기는 `MASC_SSE_REPLAY_BUFFER_SIZE`(기본 1000, 50~1000), TTL 은 300초다
+- 최근 이벤트를 replay buffer(`event_buffer`)에 둔다. 크기는 1000, TTL 은 300초다
 - 단일 사용자 observer는 응답의 `X-Masc-Sse-Instance-Id`와 `X-Masc-Sse-Replay`를 확인한다. 재연결 시 같은 인스턴스 ID와 마지막 이벤트의 `Last-Event-ID`를 함께 보낸다. 인스턴스가 바뀌었거나 보관 범위를 벗어났으면 스냅샷을 다시 읽는다.
 - 대시보드 observer는 서버가 커서에서 빠짐없이 이어 준 연결(`resumed`)이 아니면, 스트림이 붙기 전에 읽은 화면에 다시 읽으라고 알린다. 커서 없이 처음 붙은 연결(`fresh`)도 같다. 읽은 뒤 스트림이 붙기 전에 바뀐 것은 어떤 프레임도 알리지 않는다.
 - 2026-07-28의 `subscriptions/listen`은 요청 단위 스트림이다. 위 observer 커서의 적용 대상은 단일 사용자 MASC observer다.

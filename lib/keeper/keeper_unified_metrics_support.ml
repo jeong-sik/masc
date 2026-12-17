@@ -80,13 +80,8 @@ let turn_latency_bucket (latency_ms : int) : string =
 
 (* Default WARN threshold (10 minutes).  Picks up the 600-1200s
    and over_1200s buckets without firing on routine cloud-LLM
-   turns. Env-overridable. *)
-let long_turn_warn_threshold_ms_default = 600_000
-
-let long_turn_warn_threshold_ms () : int =
-  Env_config_core.get_int
-    ~default:long_turn_warn_threshold_ms_default
-    "MASC_KEEPER_LONG_TURN_WARN_MS"
+   turns. *)
+let long_turn_warn_threshold_ms = 600_000
 
 let record_turn_latency_bucket
     ~(keeper : string)
@@ -96,7 +91,7 @@ let record_turn_latency_bucket
     Keeper_metrics.(to_string TurnLatencyBucket)
     ~labels:[ ("keeper", keeper); ("bucket", bucket) ]
     ();
-  let threshold = long_turn_warn_threshold_ms () in
+  let threshold = long_turn_warn_threshold_ms in
   if latency_ms >= threshold then
     Log.Keeper.warn
       "[long-turn] keeper=%s latency_ms=%d (>= %d ms threshold) bucket=%s \

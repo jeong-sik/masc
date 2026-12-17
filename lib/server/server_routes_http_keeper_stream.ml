@@ -625,15 +625,12 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
       (source : Keeper_chat_operation_payload.decoded_source)
       (input : Keeper_chat_operation_payload.decoded_input) =
   let open Result.Syntax in
-  let with_images ~message images =
-    let blocks =
-      List.map (fun (image : Keeper_chat_store.attachment) ->
-        Keeper_multimodal_input.User_image (Attached
-          { attachment_id = image.id; name = image.name;
-            mime_type = image.mime_type; size = Some image.size })) images
-    in
-    { input with message; user_blocks = input.user_blocks @ blocks;
-      attachments = input.attachments @ images }
+  (* Each file gets the block its kind reads as: an image as an image, a
+     document or text as a document, the way a dashboard upload arrives. *)
+  let with_files ~message files =
+    { input with message;
+      user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files input.user_blocks;
+      attachments = input.attachments @ files }
   in
   match source.connector_attachments with
   | [] -> Ok (input, false)
@@ -646,18 +643,13 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     in
     (match row_id with
      | None ->
-       let has_discord, slack_ids =
-         List.fold_right
-           (fun attachment (has_discord, slack_ids) ->
-              match attachment with
-              | Keeper_chat_operation_payload.Discord_image _ ->
-                (true, slack_ids)
-              | Keeper_chat_operation_payload.Slack_image { attachment_id } ->
-                (has_discord, attachment_id :: slack_ids))
-           source.connector_attachments (false, [])
-       in
        let discord_images, discord_warnings =
-         if not has_discord then ([], [])
+         if not (List.exists
+                   (function
+                     | Keeper_chat_operation_payload.Discord_image _ -> true
+                     | Keeper_chat_operation_payload.Slack_file _ -> false)
+                   source.connector_attachments)
+         then ([], [])
          else
            let media =
              Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source
@@ -669,76 +661,18 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            in
            (media.images, warnings)
        in
-       let slack_images, slack_warnings =
-         match slack_ids with
-         | [] -> ([], [])
-         | _ :: _ ->
-           Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-             let att_store = Attachment_store.create ~base_path in
-             let rec collect images warnings = function
-               | [] -> (List.rev images, List.rev warnings)
-               | id :: rest ->
-                 let unavailable reason =
-                   Printf.sprintf "[Slack image %s unavailable: %s]" id reason
-                 in
-                 (match Attachment_store.get_meta att_store ~id with
-                  | Error err ->
-                    collect images
-                      (unavailable (Attachment_store.get_error_to_string err) :: warnings)
-                      rest
-                  | Ok None ->
-                    collect images
-                      (unavailable "attachment is missing from the local store" :: warnings)
-                      rest
-                  | Ok (Some (meta : Attachment_store.meta)) ->
-                    (match
-                       Attachment_store.can_keeper_read att_store
-                         ~keeper:keeper_name ~id_or_sha256:meta.id
-                     with
-                     | Error err ->
-                       collect images
-                         (unavailable (Attachment_store.get_error_to_string err) :: warnings)
-                         rest
-                     | Ok false ->
-                       collect images
-                         (unavailable "keeper is not permitted to read attachment" :: warnings)
-                         rest
-                     | Ok true ->
-                       (match meta.kind with
-                        | Attachment_store.Image ->
-                          (match Attachment_store.get_bytes att_store ~id:meta.id with
-                           | Ok (Some _) ->
-                             let attachment : Keeper_chat_store.attachment =
-                               { id = meta.id
-                               ; att_type = meta.kind
-                               ; name = Option.value meta.filename ~default:meta.id
-                               ; size = meta.bytes
-                               ; mime_type = meta.mime_type
-                               ; data = Attachment_store.url_of_id meta.id
-                               ; width = meta.width
-                               ; height = meta.height
-                               }
-                             in
-                             collect (attachment :: images) warnings rest
-                           | Ok None ->
-                             collect images
-                               (unavailable "attachment payload is missing" :: warnings)
-                               rest
-                           | Error err ->
-                             collect images
-                               (unavailable (Attachment_store.get_error_to_string err) :: warnings)
-                               rest)
-                        | Attachment_store.Audio | Attachment_store.Video
-                        | Attachment_store.Document ->
-                          collect images
-                            (unavailable "attachment is not a supported image" :: warnings)
-                            rest)))
-             in
-             collect [] [] slack_ids)
+       let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
+       let slack_warnings =
+         List.map
+           (fun ((file : Keeper_chat_operation_payload.slack_file), failure) ->
+              Printf.sprintf "[Slack file %s (%s) not read: %s]" file.file_id
+                (Option.value file.name ~default:"unnamed")
+                (Server_slack_inbound_files.reason failure))
+           slack.failures
        in
        let warnings = discord_warnings @ slack_warnings in
        let message = String.concat "\n" (input.message :: warnings) in
-       Ok (with_images ~message (discord_images @ slack_images), false)
+       Ok (with_files ~message (discord_images @ slack.files), false)
      | Some row_id ->
        Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
          let* captures =
@@ -753,8 +687,8 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
              if row.role = Keeper_chat_store.Role.User
                 && row.external_message_id = source.external_message_id
                 && row.surface = Some source.surface then Ok row
-             else Error "Accepted Discord image row differs from the original message"
-           | _ -> Error "Accepted Discord image row is missing or ambiguous"
+             else Error "Accepted connector attachment row differs from the original message"
+           | _ -> Error "Accepted connector attachment row is missing or ambiguous"
          in
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
@@ -763,7 +697,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            List.exists
              (function
                | Keeper_chat_operation_payload.Discord_image _ -> true
-               | Keeper_chat_operation_payload.Slack_image _ -> false)
+               | Keeper_chat_operation_payload.Slack_file _ -> false)
              source.connector_attachments
          in
          let rec rehydrate acc = function
@@ -771,26 +705,18 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            | (image : Keeper_chat_store.attachment) :: rest ->
              let trimmed_id = String.trim image.id in
              if Result.is_ok (Attachment_store.parse_id trimmed_id) then (
+               (* A Slack file gets its store ID when the turn first reads it,
+                  so the operation names only Slack's file IDs. The row, found
+                  as this message's user row above, is the record of what that
+                  read kept; the count still bounds it. *)
                if List.length acc >= admitted_count
                then
                  Error
                    (if has_discord_in_source then
                       "Accepted Discord image count exceeds original operation"
                     else
-                      "Accepted Slack image count exceeds original operation")
+                      "Accepted Slack file count exceeds original operation")
                else
-                 let* () =
-                   if has_discord_in_source then Ok ()
-                   else if
-                     List.exists
-                       (function
-                         | Keeper_chat_operation_payload.Slack_image { attachment_id } ->
-                           String.equal attachment_id trimmed_id
-                         | Keeper_chat_operation_payload.Discord_image _ -> false)
-                       source.connector_attachments
-                   then Ok ()
-                   else Error "Accepted Slack image was not admitted on the original operation"
-                 in
                  let* readable =
                    Attachment_store.can_keeper_read att_store ~keeper:keeper_name
                      ~id_or_sha256:trimmed_id
@@ -816,7 +742,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                  if List.exists (function
                       | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
                         String.equal attachment_id image.id
-                      | Keeper_chat_operation_payload.Slack_image _ -> false)
+                      | Keeper_chat_operation_payload.Slack_file _ -> false)
                       source.connector_attachments
                  then Ok () else Error "Accepted Discord image was not admitted on the original operation"
                in
@@ -835,7 +761,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                | None -> Error "Accepted Discord image payload is missing")
          in
          let* images = rehydrate [] (Option.value row.attachments ~default:[]) in
-         Ok (with_images ~message:row.content images, true)))
+         Ok (with_files ~message:row.content images, true)))
 ;;
 
 (* A passive quote counts as read once the ledger holds its operation as
@@ -3802,6 +3728,9 @@ let operation_runner ~state ~clock ~turn_reactions : Keeper_owner.operation_runn
   ; on_queued_operation_cancelled =
       (fun ~keeper_name ~operations ->
          on_queued_operation_cancelled ~base_path ~keeper_name ~operations;
+         Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
+  ; on_interrupted_by_restart =
+      (fun ~keeper_name ~operations ->
          Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
   }
 ;;

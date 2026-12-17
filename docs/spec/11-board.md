@@ -86,8 +86,8 @@ invariants.
 
 | 설정 항목 | 기본값 | 설명 |
 |-----------|--------|------|
-| `sweeper_interval_sec` | 10 | 스위퍼 실행 주기 (초, `MASC_BOARD_SWEEPER_INTERVAL_SEC`) |
-| `sweeper_batch_size` | 100 | 스위퍼 배치 크기 (`MASC_BOARD_SWEEPER_BATCH_SIZE`) |
+| `sweeper_interval_sec` | 10 | 스위퍼 실행 주기 (초) |
+| `sweeper_batch_size` | 100 | 스위퍼 배치 크기 |
 | `comment_count_cap` | 100 | 게시물당 최대 댓글 수 상한 |
 
 댓글 쓰기와 `masc_board_post_get`·`masc_board_list`·`masc_board_search`의 글 머리는

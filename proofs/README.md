@@ -72,7 +72,7 @@ the product.
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 156 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 167 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -184,6 +184,65 @@ preservation of a consumed identity. It bounds admissions and consumptions
 to one each per modeled history. It does not prove eventual delivery,
 execution of a parent turn or that a recording reached its audience.
 
+[RoomTurn](keeper_fork/Composition.v) follows a waiting chat turn from its
+room to the Owner's turn slot. A room is one Slack thread or one Discord
+channel. A channel fork answers one message of a room beside the Keeper's own
+turns. A fork of the Keeper's present lifetime holds its room until it joins.
+A fork of an earlier lifetime holds it only while it runs or sends. A send
+whose end is unknown keeps the room in both cases
+([Keeper_fork_order](../lib/keeper/keeper_fork_order.ml)). The store passes
+over the turns of a held room. Each reading of the queue takes one snapshot of
+the fork journal.
+
+- `starts_in_a_quiet_room`: a chat turn never starts in a room where an
+  earlier fork can still write. A send whose end is unknown counts as such a
+  fork.
+- `skipped_observation`: when [the Owner](../lib/keeper/keeper_owner.ml) looks
+  at its retry waits and does not read the queue again, the last reading has
+  no chat turn that can start. Each turn that only its room holds back waits
+  for a fork in that reading.
+- `unreadable_journal`: while the fork journal does not read, only a turn
+  without a room can start. If a turn waits only for its room, the Owner
+  reads again.
+- `next_takes_the_slot`: when no turn runs, the Owner is open for chat and a
+  chat turn can start, a
+  [chat child](#slot-selection-and-the-subsequent-claim) gets the slot now or
+  after one autonomous turn. `claim_reads_again` shows that this child takes
+  the first turn that can start in its own later reading.
+- `lost_answer`: the Owner asked the store to replace a retry wait and lost
+  the answer, so the store has the old wait or the new one. The Owner keeps
+  the same wait as the store, or it reads the queue again, or the turn waits
+  for a fork in the last reading.
+
+`RoomTurn` calls the extracted decisions from definitions that are written by
+hand: `free`, `scan`, `next`, `open` and `observes`. No check compares these
+with the store and the Owner. Their match was checked only by reading the
+code.
+
+These theorems assume that a channel fork is admitted in the same mailbox as
+a claim, and that [the fork runner](../lib/keeper_fork/keeper_fork_runner.ml)
+wakes the Owner when a fork leaves its room. When the Keeper's lifetime
+changes, the Owner reads the queue again without that wake. The theorems do
+not show that a fork ends. While the Keeper has no fork slots, a waiting fork
+of the present lifetime does not start, and it keeps its room. [The fork
+service](../lib/keeper/keeper_fork_service.ml) does not send for a channel
+fork yet, so a fork that starts ends without a send. Once the service sends, a
+send with an unknown end keeps the room: only a radio invitation can [prove
+that its destination closed](../lib/keeper_fork/keeper_fork_store.ml).
+
+[Grant](keeper_fork/Composition.v) follows a resolved approval that still
+waits in the queue. A [heartbeat](../lib/keeper/keeper_heartbeat_loop.ml) turn
+that took no approval's row looks only at the first ready one. It carries that
+approval when the warm-up is over, the approval is not a Slack one, and none
+of the turn's rows came from Slack or reports a finished fork. When the turn
+completes, stops at a checkpoint or fails after the provider answered, it
+records the approvals that it carried. An approved call with no recorded
+outcome yet is left out, and any other end records none (`recorded_iff`).
+`borrowed_iff` says exactly when such a turn records that first approval.
+`slack_approval_needs_its_row` shows that a heartbeat turn records a Slack
+approval only when it took that approval's own row. `carried` and `recorded`
+are written by hand too, and were checked against the code only by reading.
+
 The timeline proof models a growing history. A new pocket preserves the
 existing prefix, carries the original context and can arrive ahead of a
 slower independent sibling. An existing identity keeps the first pocket.
@@ -247,6 +306,8 @@ transaction. `from_selection` connects the two decisions without assuming
 the same queue head. `rechecked` includes a changed head, a paused
 Owner and a running row. `answered_turn` gives the alternating case for
 an original whose answer made it eligible behind waiting peers.
+The store also passes over a row whose room a [channel fork](#keeper-fork)
+holds. These theorems then speak of the rows that are left.
 
 The mailbox checks the child's token with the extracted `Permit.access`.
 It records the row before replying and holds the identity until settlement.

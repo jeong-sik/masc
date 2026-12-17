@@ -9,7 +9,11 @@
     and receipt. A destination can have closed since the request left.
     The revision at send time need not survive until this read. *)
 From Coq Require Import List Bool PeanoNat Lia.
+From MascReceiptWaitState Require ReceiptWaitStateLaws.
+From MascChatOperationReducer Require ChatOperationReducerLaws Composition.
+From MascKeeperScheduling Require KeeperSchedulingLaws Composition.
 From MascEventQueueTransition Require EventQueueTransitionLaws.
+From MascKeeperCycle Require KeeperCycleLaws.
 From MascKeeperFork Require KeeperForkLaws.
 
 Module F := KeeperForkLaws.
@@ -316,3 +320,385 @@ End Replacement.
 
 End Producer.
 End Handoff.
+
+(** Which waiting chat turn the Owner starts while channel forks hold rooms.
+    A room is one Slack thread or one Discord channel. A fork of the Keeper's
+    present lifetime holds its room until it joins. A fork of an earlier
+    lifetime holds it only while it runs or sends. A send whose end is unknown
+    holds it in both cases ([Keeper_fork_order]). The store passes over a row
+    that its own phase or receipts block, and a row whose room is held. It
+    starts the first row that is left
+    ([Keeper_chat_operation_store.claim_next]).
+
+    The Owner publishes such a scan and gives the free slot to a line with it
+    ([Keeper_owner]). The claim scans again and can find other rows and other
+    forks. One scan reads the fork journal at most once. [None] is a journal
+    that does not read. *)
+Module RoomTurn.
+Module R := MascReceiptWaitState.ReceiptWaitStateLaws.
+Module A := R.Admission.
+Module O := MascChatOperationReducer.ChatOperationReducerLaws.
+Module C := MascChatOperationReducer.Composition.Claim.
+Module S := MascKeeperScheduling.KeeperSchedulingLaws.
+Module Slot := MascKeeperScheduling.Composition.Handoff.
+
+Section Rooms.
+Context {id D R P Token : Type}.
+Variable eq_id : id -> id -> bool.
+Variable same : Token -> Token -> bool.
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+
+Record waiting := { turn : C.row; room : option (F.conversation_key id) }.
+
+(** [own] says that the fork belongs to the Keeper's present lifetime. *)
+Record fork := {
+  place : F.conversation_key id;
+  own : bool;
+  stage : F.phase D R P
+}.
+
+Definition holds f := F.room_predecessor (own f) (stage f).
+Definition held := option_map (fun forks => map place (filter holds forks)).
+Definition free journal w := F.may_claim_turn eq_id (room w) (held journal).
+
+(** The row that can start, and whether the scan passed over a row because
+    the journal did not read. *)
+Fixpoint scan journal rows :=
+  match rows with
+  | nil => (None, false)
+  | w :: rest =>
+      if C.eligible (turn w) then
+        if free journal w then (Some w, false)
+        else let (found, missing) := scan journal rest in
+             (found, negb (S.is_some_bool journal) || missing)
+      else scan journal rest
+  end.
+Definition next journal rows := fst (scan journal rows).
+
+(** Whether the Owner reads the queue again and offers the slot, when it
+    looks at its retry waits. [due] is a published deadline that passed.
+    [changed] is a wait that the store replaced just now. *)
+Definition observes journal rows due changed :=
+  F.retry_observation (snd (scan journal rows)) due changed
+    (S.is_some_bool (next journal rows)).
+
+(** The rows that the slot's own model reads. *)
+Definition open journal rows := map turn (filter (free journal) rows).
+
+Lemma next_is_first journal rows :
+  option_map turn (next journal rows) = C.first (open journal rows).
+Proof.
+  unfold next, open. induction rows as [|w rest IH]; [reflexivity|]. simpl.
+  destruct (C.eligible (turn w)) eqn:Can, (free journal w); simpl;
+    rewrite ?Can; try exact IH; try reflexivity.
+  destruct (scan journal rest). exact IH.
+Qed.
+
+Theorem next_iff journal rows w :
+  next journal rows = Some w <->
+  exists earlier later, rows = earlier ++ w :: later /\
+    C.eligible (turn w) = true /\ free journal w = true /\
+    Forall (fun x => C.eligible (turn x) = false \/ free journal x = false)
+      earlier.
+Proof.
+  unfold next. split.
+  - induction rows as [|x rest IH]; [discriminate|]. simpl.
+    destruct (C.eligible (turn x)) eqn:Can;
+      [destruct (free journal x) eqn:Free|].
+    + intro H. inversion H; subst. exists nil, rest. repeat split; auto.
+    + destruct (scan journal rest). simpl in *. intro H.
+      destruct (IH H) as (p & s & -> & Ready & Open & Past).
+      exists (x :: p), s. repeat split; auto.
+    + intro H. destruct (IH H) as (p & s & -> & Ready & Open & Past).
+      exists (x :: p), s. repeat split; auto.
+  - intros (p & s & -> & Ready & Open & Past).
+    induction Past as [|x p No _ IH]; simpl; [now rewrite Ready, Open|].
+    destruct (C.eligible (turn x)); [|exact IH].
+    destruct No as [No| ->]; [discriminate|].
+    destruct (scan journal (p ++ w :: s)). exact IH.
+Qed.
+
+(** A chat turn never starts in a room where an earlier fork can still write.
+    A send whose end is unknown counts as such a fork. *)
+Theorem starts_in_a_quiet_room journal rows w k :
+  next journal rows = Some w -> room w = Some k ->
+  exists forks, journal = Some forks /\
+    forall f, In f forks -> F.same_conversation eq_id k (place f) = true ->
+      own f = false /\ F.occupied (stage f) = false /\
+      F.quarantined (stage f) F.Unresolved = false.
+Proof.
+  rewrite next_iff. intros (p & s & _ & _ & Open & _) Room.
+  unfold free in Open. rewrite Room in Open.
+  destruct journal as [forks|]; [|discriminate].
+  exists forks. split; [reflexivity|]. intros f Here There.
+  destruct (holds f) eqn:Holds.
+  - assert (In (place f) (map place (filter holds forks))) as Busy
+      by now apply in_map, filter_In.
+    pose proof (proj1 (F.claim_respects_all_rooms eq_id k _) Open _ Busy).
+    congruence.
+  - unfold holds, F.room_predecessor in Holds.
+    now apply orb_false_iff in Holds as [[-> ->]%orb_false_iff ->].
+Qed.
+
+(** [f] is a fork that holds the room of [w]. *)
+Definition waits_for forks w f :=
+  In f forks /\ holds f = true /\
+  exists k, room w = Some k /\ F.same_conversation eq_id k (place f) = true.
+
+Lemma not_free forks w :
+  free (Some forks) w = false -> exists f, waits_for forks w f.
+Proof.
+  unfold free, F.may_claim_turn. simpl.
+  destruct (room w) as [k|] eqn:Room; [|discriminate].
+  rewrite negb_false_iff, existsb_exists. intros (p & Here & Same).
+  apply in_map_iff in Here. destruct Here as (f & <- & Here).
+  apply filter_In in Here. destruct Here as [Here Holds].
+  exists f. unfold waits_for. eauto.
+Qed.
+
+Lemma nothing_next journal rows w :
+  next journal rows = None -> In w rows -> C.eligible (turn w) = true ->
+  free journal w = false /\
+  (journal = None -> snd (scan journal rows) = true).
+Proof.
+  unfold next. induction rows as [|x rest IH]; [contradiction|]. simpl.
+  intros Nothing Here Can.
+  destruct (C.eligible (turn x)) eqn:Ready;
+    [destruct (free journal x) eqn:Free; [discriminate|]|].
+  - destruct (scan journal rest). simpl in *. split; [|now intros ->].
+    destruct Here as [->|Here]; [exact Free|]. now apply IH.
+  - destruct Here as [->|Here]; [congruence|]. auto.
+Qed.
+
+(** When the Owner looks and does not read the queue again, no turn misses the
+    slot. This reading has no turn that can start, and each turn that only its
+    room holds back waits for a fork that the reading names. *)
+Theorem skipped_observation journal rows due changed :
+  observes journal rows due changed = false ->
+  due = false /\ changed = false /\ next journal rows = None /\
+  forall w, In w rows -> C.eligible (turn w) = true ->
+    exists forks f, journal = Some forks /\ waits_for forks w f.
+Proof.
+  unfold observes, F.retry_observation. rewrite !orb_false_iff.
+  intros [[[Read ->] ->] Ready].
+  destruct (next journal rows) as [x|] eqn:Next; [discriminate|].
+  repeat split. intros w Here Can.
+  destruct (nothing_next _ _ _ Next Here Can) as [Held Unread].
+  destruct journal as [forks|]; [|now rewrite Unread in Read].
+  destruct (not_free _ _ Held) as [f Waits]. eauto.
+Qed.
+
+(** While the journal does not read, only a turn without a room can start.
+    One row that its role, phase and receipts let start is enough for the
+    Owner to read again, whatever the other reasons say. *)
+Theorem unreadable_journal rows due changed w :
+  In w rows -> C.eligible (turn w) = true ->
+  observes None rows due changed = true /\
+  forall x, next None rows = Some x -> room x = None.
+Proof.
+  intros Here Can. split.
+  - unfold observes, F.retry_observation.
+    destruct (next None rows) eqn:Next; [now rewrite orb_true_r|].
+    now rewrite (proj2 (nothing_next _ _ _ Next Here Can) eq_refl).
+  - intros x Next. destruct (room x) as [k|] eqn:Room; [|reflexivity].
+    destruct (starts_in_a_quiet_room _ _ _ _ Next Room) as (? & [=] & _).
+Qed.
+
+(** While some turn can start and the Owner is open for chat, a free slot goes
+    to the chat line now or after one turn of the other line. *)
+Theorem next_takes_the_slot choice last parked (token : Token) journal rows w :
+  next journal rows = Some w ->
+  let slot line := Slot.reserve token choice line true false
+    (open journal rows) parked in
+  slot last = S.Permit.Reserved token \/
+  slot last = S.Permit.Busy /\
+  slot (Some S.Sl_autonomous) = S.Permit.Reserved token.
+Proof.
+  intros Next slot.
+  unfold slot, Slot.reserve, Slot.winner, Slot.ready, C.select.
+  rewrite <- next_is_first, Next.
+  destruct choice, last as [[]|], parked; simpl; auto.
+Qed.
+
+(** The child that holds the slot gets the next row of its own reading. A
+    room that a fork took after the offer is passed over. *)
+Theorem claim_reads_again journal rows token :
+  Slot.take same (S.Permit.Reserved token) (Some token) true false
+    (open journal rows) = option_map turn (next journal rows).
+Proof.
+  unfold Slot.take, C.select. simpl.
+  now rewrite (proj2 (exact token token) eq_refl), next_is_first.
+Qed.
+
+Section Retry.
+Context {T : Type}.
+Variable eqb : T -> T -> bool.
+Hypothesis eqb_exact : forall x y, eqb x y = true <-> x = y.
+Variable cooling : T -> bool.
+
+(** The wait that the Owner still holds for one queued retry. It keeps a
+    replacement only while that has a deadline. *)
+Definition kept old proposed stored :=
+  match A.witness eqb old proposed stored with
+  | A.Discard => None
+  | A.Prior => Some old
+  | A.Replacement =>
+      match proposed with
+      | Some new => if cooling new then Some new else None
+      | None => None
+      end
+  end.
+
+(** The Owner asked the store to replace a wait, and the answer was lost. The
+    store holds the old wait or the new one. The retry is not forgotten: the
+    Owner holds the same wait as the store, or it reads the queue again, or
+    the turn waits for a fork that this reading names. *)
+Theorem lost_answer old new stored early journal rows w :
+  stored = old \/ stored = new ->
+  In w rows ->
+  C.role (turn w) <> O.Role_batch_member ->
+  ~ In R.Obs_pending (C.ledger (turn w)) ->
+  C.phase (turn w) = A.Retry (cooling stored && early) ->
+  kept old (Some new) (Some stored) = Some stored \/
+  observes journal rows false false = true \/
+  exists forks f, journal = Some forks /\ waits_for forks w f.
+Proof.
+  intros Which Here Role Clear Phase.
+  destruct (cooling stored) eqn:Cools.
+  - left. unfold kept, A.witness. destruct (eqb stored new) eqn:New.
+    + apply eqb_exact in New. subst. now rewrite Cools.
+    + destruct Which as [->| ->].
+      * now rewrite (proj2 (eqb_exact old old) eq_refl).
+      * now rewrite (proj2 (eqb_exact new new) eq_refl) in New.
+  - right. destruct (observes journal rows false false) eqn:Look; [auto|].
+    destruct (skipped_observation _ _ _ _ Look) as (_ & _ & _ & Waits).
+    right. apply Waits; [exact Here|].
+    apply C.eligible_iff. rewrite Phase. auto.
+Qed.
+End Retry.
+End Rooms.
+
+(** One thread, and a turn behind it that has no room. *)
+Theorem room_order_control :
+  let thread := F.SlackThread 1 2 3 in
+  let row n r :=
+    {| turn := C.make n O.Role_standalone A.Plain nil; room := r |} in
+  let inside := row 1 (Some thread) in
+  let outside := row 2 None in
+  let forks s : option (list (@fork nat unit unit unit)) :=
+    Some ({| place := thread; own := false; stage := s |} :: nil) in
+  let starts journal := next Nat.eqb journal (inside :: outside :: nil) in
+  starts (forks F.Running) = Some outside /\
+  starts (forks (F.Joined (F.Uncertain tt tt))) = Some outside /\
+  starts (forks F.Waiting) = Some inside /\
+  starts None = Some outside /\
+  observes Nat.eqb (forks F.Running) (inside :: nil) false false = false /\
+  observes (D := unit) (R := unit) (P := unit) Nat.eqb None (inside :: nil)
+    false false = true.
+Proof. repeat split. Qed.
+End RoomTurn.
+
+(** After the warm-up, a heartbeat turn that took no approval's row can carry
+    the first ready approval in the queue, unless that approval or one of the
+    turn's rows came from Slack, or a row reports a finished fork
+    ([select_hitl_resolutions]). A turn that completes, stops at a checkpoint
+    or fails after the provider answered records the approvals that it carried,
+    except an approved call that has no recorded outcome yet
+    ([settle_hitl_continuations]). A Slack approval belongs to its own
+    thread. *)
+Module Grant.
+Module E := MascKeeperCycle.KeeperCycleLaws.Exit.
+
+Section Turn.
+Context {Meta Route Approval : Type}.
+Variable slack : Approval -> bool.
+
+(** One admitted row. *)
+Record stimulus := {
+  resolved : option Approval;
+  in_slack : bool;
+  fork_done : bool
+}.
+
+Definition own_approvals := flat_map (fun s =>
+  match resolved s with Some a => a :: nil | None => nil end).
+
+(** [warm] is past the warm-up. [waiting] is the first ready approval in the
+    queue. If the batch's own approvals changed since admission, no turn runs
+    and none is carried. *)
+Definition carried (warm : bool) batch (waiting : option Approval) :=
+  match own_approvals batch with
+  | nil =>
+      if negb warm || existsb fork_done batch then nil else
+      match waiting with
+      | Some a =>
+          if F.allow_peek (existsb in_slack batch) (slack a) then a :: nil
+          else nil
+      | None => nil
+      end
+  | own => own
+  end.
+
+(** [settled] is false for an approved call that has no recorded outcome when
+    the turn ends. A rejected one has nothing to wait for
+    ([Keeper_approval_queue_delivery.settled_continuation_readiness]). *)
+Variable settled : Approval -> bool.
+Definition recorded (answered : Route -> bool) (x : E.outcome Meta Route)
+    (approvals : list Approval) :=
+  match E.continuation answered x with
+  | E.Pending => nil
+  | E.Recorded | E.After_answer _ => filter settled approvals
+  end.
+
+(** The ends that record what the turn carried. *)
+Definition settles (answered : Route -> bool) (x : E.outcome Meta Route) :=
+  (exists m, x = E.Completed m) \/ x = E.Checkpointed \/
+  exists r, x = E.Failed r /\ answered r = true.
+
+Theorem recorded_iff answered x approvals a :
+  In a (recorded answered x approvals) <->
+  In a approvals /\ settled a = true /\ settles answered x.
+Proof.
+  unfold recorded, settles. destruct x; simpl;
+    try destruct (answered route) eqn:Answer; simpl; rewrite ?filter_In; split;
+    intros; repeat match goal with
+    | H : _ /\ _ |- _ => destruct H
+    | H : _ \/ _ |- _ => destruct H
+    | H : exists _, _ |- _ => destruct H
+    end; try discriminate; try contradiction; eauto 7; congruence.
+Qed.
+
+(** When a turn that took no approval's row records the first ready one. The
+    heartbeat and the fork law say whether the turn carries it. The cycle law
+    says whether the turn's end records it. The turn does not look at an
+    approval behind the first one. *)
+Theorem borrowed_iff answered x warm batch a :
+  own_approvals batch = nil ->
+  In a (recorded answered x (carried warm batch (Some a))) <->
+  (warm = true /\ existsb fork_done batch = false /\
+   existsb in_slack batch = false /\ slack a = false) /\
+  settled a = true /\ settles answered x.
+Proof.
+  intro None_own. rewrite recorded_iff. unfold carried. rewrite None_own.
+  unfold F.allow_peek.
+  destruct warm, (existsb fork_done batch), (existsb in_slack batch), (slack a);
+    simpl; intuition congruence.
+Qed.
+
+(** However the turn ends, it records a Slack approval only when it took that
+    approval's own row. An approval that waits for another thread's turn stays
+    unrecorded. *)
+Theorem slack_approval_needs_its_row answered x warm batch waiting a :
+  In a (recorded answered x (carried warm batch waiting)) ->
+  slack a = true -> In a (own_approvals batch).
+Proof.
+  rewrite recorded_iff. intros [Carried _] Slack. unfold carried in Carried.
+  destruct (own_approvals batch); [|exact Carried].
+  destruct (negb warm || existsb fork_done batch); [contradiction|].
+  destruct waiting as [b|]; [|contradiction].
+  destruct (F.allow_peek _ _) eqn:Lent; [|contradiction].
+  apply F.peek_has_no_slack in Lent. destruct Lent as [_ Other].
+  destruct Carried as [->|[]]. congruence.
+Qed.
+End Turn.
+End Grant.

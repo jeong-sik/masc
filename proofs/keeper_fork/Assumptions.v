@@ -157,3 +157,14 @@ Print Assumptions unknown_alias_refused.
 Print Assumptions alias_migration.
 Print Assumptions unrelated_time_collision.
 Print Assumptions native_keys_converge.
+Print Assumptions Composition.RoomTurn.next_iff.
+Print Assumptions Composition.RoomTurn.starts_in_a_quiet_room.
+Print Assumptions Composition.RoomTurn.skipped_observation.
+Print Assumptions Composition.RoomTurn.unreadable_journal.
+Print Assumptions Composition.RoomTurn.next_takes_the_slot.
+Print Assumptions Composition.RoomTurn.claim_reads_again.
+Print Assumptions Composition.RoomTurn.lost_answer.
+Print Assumptions Composition.RoomTurn.room_order_control.
+Print Assumptions Composition.Grant.recorded_iff.
+Print Assumptions Composition.Grant.borrowed_iff.
+Print Assumptions Composition.Grant.slack_approval_needs_its_row.

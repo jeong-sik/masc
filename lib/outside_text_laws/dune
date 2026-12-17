@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision for a Keeper turn whose session read text
+;; someone other than its principal wrote (proofs/outside_text/OutsideTextLaws.v).
+
+(library
+ (name masc_outside_text_laws)
+ (public_name masc.outside_text_laws)
+ (wrapped false))

@@ -102,6 +102,7 @@ the product.
 | `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 42 |
 | `radio_clock` | `proofs/radio_clock/RadioClockLaws.v` | `lib/radio_clock_laws/radio_clock_laws.{ml,mli}` | `lib/radio_clock_wire/radio_clock_wire.ml`, run as `masc-radio-decide` (`bin/masc_radio_decide.ml`). The radio worker does not ask it yet; it starts to in a later part of stage 1 of the [radio core RFC](../docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md#6-이주-순서) | 22 |
 | `group_membership` | `proofs/group_membership/GroupMembershipLaws.v` | `lib/group_membership_laws/group_membership_laws.{ml,mli}` | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock | 14 |
+| `outside_text` | `proofs/outside_text/OutsideTextLaws.v` | `lib/outside_text_laws/outside_text_laws.{ml,mli}` | None yet. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it | 63 |
 
 ### Keeper fork
 

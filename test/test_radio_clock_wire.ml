@@ -108,10 +108,25 @@ let program () =
     [ W.names_line; action "song"; error "the line is not JSON"; action "ambience" ]
     lines
 
+(* The radio worker builds its names from its own types and refuses a
+   decider whose first line differs, so a change on one side alone would stop
+   every comparison in production. *)
+let python_names () =
+  let script =
+    "import sys; sys.path.insert(0, '../addons/radio'); import clock_model; print(clock_model.names_line())"
+  in
+  let out = Unix.open_process_args_in "python3" [| "python3"; "-I"; "-c"; script |] in
+  let lines = In_channel.input_lines out in
+  (match Unix.close_process_in out with
+   | Unix.WEXITED 0 -> ()
+   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "python3 did not exit 0");
+  Alcotest.(check (list string)) "names" [ W.names_line ] lines
+
 let () =
   Alcotest.run "radio_clock_wire"
     [ ( "wire",
         [ Alcotest.test_case "names are the names read" `Quick names_are_the_names_read;
           Alcotest.test_case "decisions" `Quick decisions;
           Alcotest.test_case "refusals" `Quick refusals;
-          Alcotest.test_case "program" `Quick program ] ) ]
+          Alcotest.test_case "program" `Quick program;
+          Alcotest.test_case "the radio worker writes the same names" `Quick python_names ] ) ]

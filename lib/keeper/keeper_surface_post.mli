@@ -146,8 +146,9 @@ val blocks_of_args :
 (** Decode the optional [blocks] tool argument: Slack Block Kit blocks for
     chat.postMessage. Slack-only. The array must be non-empty, carry at most
     {!max_rich_blocks} entries, and every entry must be a JSON object with a
-    non-empty string ["type"] member. Content stays the notification fallback
-    text. *)
+    non-empty string ["type"] member. No entry may carry, at any depth, an
+    [action_id] that {!Slack_ask_choice} reads as a question button. Content
+    stays the notification fallback text. *)
 
 type delivery_target =
   | Delivered_to_native of Keeper_native_origin_reply.t

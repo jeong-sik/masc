@@ -2261,6 +2261,61 @@ let test_blocks_args_decode () =
   | Error _ -> ()
   | Ok _ -> fail "more than max_rich_blocks blocks were accepted"
 
+(* A question button under words the Keeper chose would record an answer to a
+   question its reader never saw. *)
+let test_blocks_args_refuse_question_buttons () =
+  let button action_id =
+    `Assoc
+      [ "type", `String "button"
+      ; "action_id", `String action_id
+      ; "text", `Assoc [ "type", `String "plain_text"; "text", `String "yes" ]
+      ] in
+  let section_with_accessory accessory =
+    `Assoc
+      [ "type", `String "section"
+      ; "text", `Assoc [ "type", `String "mrkdwn"; "text", `String "Meet at three?" ]
+      ; "accessory", accessory
+      ] in
+  let actions elements =
+    `Assoc [ "type", `String "actions"; "elements", `List elements ] in
+  let decode blocks = SP.blocks_of_args ~surface:"slack" (`Assoc [ "blocks", `List blocks ]) in
+  let reserved = Slack_ask_choice.action_id in
+  List.iter
+    (fun (place, blocks) ->
+       match decode blocks with
+       | Error message ->
+         check bool (place ^ ": the refusal names the block and the tool to use") true
+           (String_util.contains_substring message "blocks[1]"
+            && String_util.contains_substring message "masc_ask")
+       | Ok _ -> fail (place ^ ": a question button was accepted"))
+    [ "in an actions block", [ block (); actions [ button "open_link"; button (reserved 2) ] ]
+    ; "as a section accessory", [ block (); section_with_accessory (button (reserved 1)) ]
+    ; ( "under a repeated key"
+      , [ block ()
+        ; `Assoc
+            [ "type", `String "actions"
+            ; "elements", `List []
+            ; "elements", `List [ button (reserved Slack_ask_choice.max_choices) ]
+            ] ] )
+    ];
+  match decode [ actions [ button "open_link" ]; section_with_accessory (button "masc_ask") ] with
+  | Ok (Some [ _; _ ]) -> ()
+  | Ok _ | Error _ -> fail "a button of the Keeper's own was refused"
+
+let test_question_button_positions_round_trip () =
+  let position = option int in
+  List.iter
+    (fun n ->
+       check position (string_of_int n) (Some n)
+         (Slack_ask_choice.position_of_action_id (Slack_ask_choice.action_id n)))
+    (List.init Slack_ask_choice.max_choices succ);
+  List.iter
+    (fun text -> check position text None (Slack_ask_choice.position_of_action_id text))
+    [ ""; "masc_ask_choice"; "masc_ask_choice:"; "masc_ask_choice:0"; "masc_ask_choice:01"
+    ; "masc_ask_choice:0x1"; "masc_ask_choice:1 "
+    ; Slack_ask_choice.action_id (Slack_ask_choice.max_choices + 1)
+    ]
+
 let test_resolve_explicit_thread_ts_wins_over_continuation () =
   let continuation_channel =
     match
@@ -2793,6 +2848,10 @@ let () =
             test_thread_ts_args_decode;
           test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode;
+          test_case "blocks cannot carry question buttons" `Quick
+            test_blocks_args_refuse_question_buttons;
+          test_case "question button positions round trip" `Quick
+            test_question_button_positions_round_trip;
           test_case "reply_to_message_id decode closes its domain" `Quick
             test_reply_to_message_id_args_decode;
           test_case "reaction arguments and approved input" `Quick

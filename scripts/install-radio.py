@@ -41,78 +41,29 @@ from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load
 from patchbay_signal import signing_key
 from voice import DialogueModel
 
-PACKAGE_FILES = (
-    "air.py",
-    "airplay.py",
-    "audio_files.py",
-    "chapter_break.py",
-    "daily_page.py",
-    "daily_studio.py",
-    "daily_view.py",
-    "panel_mix.py",
-    "editorial.py",
-    "external_intake.py",
-    "hub.py",
-    "human_bridge.py",
-    "inputs.py",
-    "listener_tally.py",
-    "listening.py",
-    "local_voice.py",
-    "media_vault.py",
-    "models.py",
-    "music_research.py",
-    "news_wire.py",
-    "patchbay_signal.py",
-    "programme_briefs.py",
-    "programme_music.py",
-    "public_receiver.py",
-    "radio_mcp.py",
-    "reading_clock.py",
-    "readings.py",
-    "receiver_breaks.py",
-    "report_excerpt.py",
-    "reserve_desk.py",
-    "reserve_music.py",
-    "say_live.py",
-    "search.py",
-    "shift_log.py",
-    "script_desk.py",
-    "song_rotation.py",
-    "spot_mix.py",
-    "spotify_bridge.py",
-    "stage.py",
-    "standby.py",
-    "station_breaks.py",
-    "station_service.py",
-    "store.py",
-    "studio_desk.py",
-    "studio_editor.py",
-    "traffic.py",
-    "voice.py",
-    "voice_buffer.py",
-    "voice_config.py",
-    "voice_desk.py",
-    "voice_meari.py",
-    "voice_server.py",
-    "voice_voxtream.py",
-    "weather_audio.py",
-    "weather_desk.py",
-    "weather_kma.py",
-    "weather_points.py",
-    "weather_voice.py",
-    "web.py",
-    "worker.py",
-    "skills/radio/SKILL.md",
-    "site/index.html",
-    "site/dial.css",
-    "site/app.js",
-    "site/report.js",
-    "site/player.js",
-    "site/listening.js",
-    "site/mixer.js",
-    "site/weather.js",
-    "site/mark.svg",
-)
+def discover_package_files(pkg_dir: Path = RADIO_PKG_DIR) -> tuple[str, ...]:
+    """Discover all runtime package files under addons/radio/ without a manual whitelist.
+
+    Excludes lane.toml (rendered separately), top-level Markdown documentation, and bytecode.
+    Refuses symlinks anywhere inside the package tree.
+    """
+    files: list[str] = []
+    for path in sorted(pkg_dir.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Refusing symlinked radio package file: {path}")
+        if not path.is_file():
+            continue
+        rel = path.relative_to(pkg_dir)
+        if ("__pycache__" in rel.parts
+                or path.suffix in (".pyc", ".pyo")
+                or path.name == ".DS_Store"
+                or rel.as_posix() == "lane.toml"
+                or (len(rel.parts) == 1 and path.suffix == ".md")):
+            continue
+        files.append(rel.as_posix())
+    if not files:
+        raise ValueError(f"No radio package files found under {pkg_dir}")
+    return tuple(files)
 
 
 def _quote(value: str) -> str:
@@ -280,7 +231,7 @@ def _package_digest(staging: Path) -> str:
     return h.hexdigest()
 
 
-def _release_source(staging: Path, manifest_source: bytes) -> str:
+def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[str, ...]) -> str:
     """Admit the exact inputs published by main, including the installer itself."""
     def git(*args: str) -> str:
         try:
@@ -300,7 +251,7 @@ def _release_source(staging: Path, manifest_source: bytes) -> str:
         "scripts/install-radio.py": Path(__file__).read_bytes(),
         "addons/protocol.py": (staging / "protocol.py").read_bytes(),
         "addons/radio/lane.toml": manifest_source,
-        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in PACKAGE_FILES},
+        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
     }
     # Compare the staged bytes, not just the worktree status after copying.
     tree = git("ls-tree", "-r", head, "--", *inputs)
@@ -766,14 +717,44 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
     return raw.resolve()
 
 
-def _preserve_venv_executable(raw_path: str, label: str) -> str:
-    """Return an absolute path without dereferencing a venv python symlink (preserves pyvenv.cfg)."""
-    abs_path = Path(os.path.abspath(raw_path))
-    parent_resolved = abs_path.parent.resolve(strict=True)
+def _normalize_homebrew_cellar(path: Path) -> Path:
+    """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
+    parts = path.parts
+    if len(parts) < 6 or parts[-2] != "bin":
+        return path
+    exe_name = parts[-1]
+    for idx in range(1, len(parts) - 3):
+        if parts[idx] == "Cellar":
+            prefix = Path(*parts[:idx])
+            formula = parts[idx + 1]
+            for stable in (prefix / "bin" / exe_name, prefix / "opt" / formula / "bin" / exe_name):
+                try:
+                    if stable.is_file() and os.access(stable, os.X_OK) and os.path.samefile(stable, path):
+                        return stable
+                except OSError:
+                    continue
+            break
+    return path
+
+
+def _stable_executable_path(raw_path: str, label: str, *, allow_which: bool = False) -> str:
+    """Return an absolute executable path without pinning versioned Homebrew Cellar paths
+    or dereferencing venv python symlinks (which must stay beside pyvenv.cfg)."""
+    candidate = raw_path
+    if allow_which and os.sep not in raw_path and (os.altsep is None or os.altsep not in raw_path):
+        found = shutil.which(raw_path)
+        if not found:
+            raise ValueError(f"{label} binary is not executable: {raw_path}")
+        candidate = found
+    abs_path = Path(os.path.abspath(os.path.expanduser(candidate)))
+    try:
+        parent_resolved = abs_path.parent.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"{label} is not an executable file: {raw_path}") from exc
     preserved = parent_resolved / abs_path.name
     if not preserved.is_file() or not os.access(preserved, os.X_OK):
         raise ValueError(f"{label} is not an executable file: {raw_path}")
-    return str(preserved)
+    return str(_normalize_homebrew_cellar(preserved))
 
 
 def install_radio(args) -> dict:
@@ -785,7 +766,7 @@ def install_radio(args) -> dict:
     origin = _validate_origin(args.origin) if args.origin else None
     local_channel = slug(args.local_channel, "local-channel") if args.local_channel else None
 
-    python_bin = _preserve_venv_executable(args.python or sys.executable, "python")
+    python_bin = _stable_executable_path(args.python or sys.executable, "python")
     station_socket = getattr(args, "station_socket", None)
     if station_socket is not None:
         station_socket = Path(station_socket)
@@ -802,15 +783,14 @@ def install_radio(args) -> dict:
         if len(os.fsencode(station_socket)) > limit:
             raise ValueError(f"Resolved station-socket path exceeds {limit} bytes")
 
-    ffmpeg_bin = None
-    if args.ffmpeg:
-        ff = Path(args.ffmpeg)
-        if not ff.is_file() or not os.access(ff, os.X_OK):
-            raise ValueError(f"ffmpeg binary is not executable: {args.ffmpeg}")
-        ffmpeg_bin = str(ff.resolve())
+    ffmpeg_bin = (
+        _stable_executable_path(args.ffmpeg, "ffmpeg", allow_which=True)
+        if args.ffmpeg
+        else None
+    )
 
     key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
-    voice_python = _preserve_venv_executable(args.voice_python, "voice-python") if args.voice_python else None
+    voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
     voice_model_dir = _validate_data_dir(args.voice_model_dir) if args.voice_model_dir else None
     data_dir = _validate_data_dir(args.data_dir) if args.data_dir else None
     music_dir = _validate_data_dir(args.music_dir) if args.music_dir else None
@@ -907,7 +887,8 @@ def install_radio(args) -> dict:
         shutil.copyfile(proto_src, staging / "protocol.py")
         os.chmod(staging / "protocol.py", 0o600)
 
-        for rel in PACKAGE_FILES:
+        package_files = discover_package_files(RADIO_PKG_DIR)
+        for rel in package_files:
             src = RADIO_PKG_DIR / rel
             if not src.is_file() or src.is_symlink():
                 raise ValueError(f"Missing radio package file: {rel}")
@@ -955,7 +936,7 @@ def install_radio(args) -> dict:
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             _keep_clock_owner(decl_path, station_socket, embedded_clock=args.embedded_clock)
-            release = None if args.dry_run else _release_source(staging, manifest_source)
+            release = None if args.dry_run else _release_source(staging, manifest_source, package_files)
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)
             preserve_patch = installed is not None and not getattr(args, "replace_patch", False)

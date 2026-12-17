@@ -191,6 +191,39 @@ class DiagnosticsTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.store.rows()
 
+    def test_installer_preserves_stable_homebrew_node_path_instead_of_cellar_version(self):
+        installer = MODULE.parents[2] / "scripts/install-music-studio-lane.py"
+        package_files = runpy.run_path(str(installer))["package_files"]
+        runtime = self.root.parent / ("d" * 64)
+        runtime.mkdir(parents=True)
+        launcher = runtime / "viewer.mjs"
+        for path in (launcher, runtime / ".installed", runtime / "studio-command.mjs"):
+            path.touch()
+        (runtime / MODULE.name).write_bytes(MODULE.read_bytes())
+
+        prefix = (self.root.parent / "homebrew").resolve()
+        cellar_node = prefix / "Cellar/node/26.3.0/bin/node"
+        stable_bin = prefix / "bin"
+        cellar_node.parent.mkdir(parents=True)
+        stable_bin.mkdir(parents=True)
+        cellar_node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        cellar_node.chmod(0o755)
+        stable_node = stable_bin / "node"
+        stable_node.symlink_to(Path("..") / "Cellar/node/26.3.0/bin/node")
+
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{stable_bin}{os.pathsep}{old_path}"
+        try:
+            files = package_files(launcher, self.root)
+        finally:
+            os.environ["PATH"] = old_path
+        manifest = tomllib.loads(files["lane.toml"].decode("utf-8"))
+        command = manifest["command"]
+        recorded_node = command[command.index("--node") + 1]
+        self.assertEqual(recorded_node, str(stable_node))
+        self.assertNotIn("Cellar", recorded_node)
+        self.assertNotIn("Cellar", command[0])
+
 
 if __name__ == "__main__":
     unittest.main()

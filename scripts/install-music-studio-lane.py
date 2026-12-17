@@ -13,12 +13,47 @@ import tempfile
 import tomllib
 
 
+def _normalize_homebrew_cellar(path: Path) -> Path:
+    """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
+    parts = path.parts
+    if len(parts) < 6 or parts[-2] != "bin":
+        return path
+    exe_name = parts[-1]
+    for idx in range(1, len(parts) - 3):
+        if parts[idx] == "Cellar":
+            prefix = Path(*parts[:idx])
+            formula = parts[idx + 1]
+            for stable in (prefix / "bin" / exe_name, prefix / "opt" / formula / "bin" / exe_name):
+                try:
+                    if stable.is_file() and os.access(stable, os.X_OK) and os.path.samefile(stable, path):
+                        return stable
+                except OSError:
+                    continue
+            break
+    return path
+
+
+def _stable_executable_path(raw_path: str, label: str) -> str:
+    """Return an absolute executable path without dereferencing symlinks into versioned Cellar dirs."""
+    abs_path = Path(os.path.abspath(os.path.expanduser(raw_path)))
+    try:
+        parent_resolved = abs_path.parent.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"{label} is not an executable file: {raw_path}") from exc
+    preserved = parent_resolved / abs_path.name
+    if not preserved.is_file() or not os.access(preserved, os.X_OK):
+        raise ValueError(f"{label} is not an executable file: {raw_path}")
+    return str(_normalize_homebrew_cellar(preserved))
+
+
 def package_files(companion, project_root):
     source = Path(__file__).resolve().parents[1] / "addons"
     package = source / "music-studio"
     node = shutil.which("node")
     if not node:
         raise ValueError("Install Node.js and the Music Studio companion first")
+    stable_node = _stable_executable_path(node, "node")
+    stable_python = _stable_executable_path(sys.executable, "python")
     runtime = companion.resolve(strict=True).parent
     if (not (runtime / ".installed").is_file() or not (runtime / "studio-command.mjs").is_file()
             or not (runtime / "viewer.mjs").samefile(companion)):
@@ -29,7 +64,7 @@ def package_files(companion, project_root):
     installed_module = runtime / "studio_diagnostics.py"
     if not installed_module.is_file() or installed_module.read_bytes() != diagnostic_module:
         raise ValueError("Update the installed Music Studio companion to match this Lane's diagnostic protocol")
-    argv = [sys.executable, "-B", "server.py", "--node", str(Path(node).resolve()),
+    argv = [stable_python, "-B", "server.py", "--node", stable_node,
             "--companion", str(runtime), "--project-root", str(project_root)]
     template = (package / "lane.toml").read_text()
     old = 'command = ["python3", "server.py"]'
@@ -41,12 +76,25 @@ def package_files(companion, project_root):
     metadata = tomllib.loads(manifest)
     if metadata["command"] != argv or metadata["revision"] != runtime.name:
         raise ValueError("Cannot encode worker paths in the Lane manifest")
-    return {"lane.toml": manifest.encode(), "protocol.py": (source / "protocol.py").read_bytes(),
-            "server.py": (package / "server.py").read_bytes(),
-            "arrangement_requests.py": (package / "arrangement_requests.py").read_bytes(),
-            "keeper_access.py": (package / "keeper_access.py").read_bytes(),
-            "studio_diagnostics.py": diagnostic_module,
-            "studio-action.mjs": (package / "studio-action.mjs").read_bytes()}
+    files = {
+        "lane.toml": manifest.encode(),
+        "protocol.py": (source / "protocol.py").read_bytes(),
+        "studio_diagnostics.py": diagnostic_module,
+    }
+    for path in sorted(package.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Refusing symlinked Music Studio package file: {path}")
+        if not path.is_file():
+            continue
+        rel = path.relative_to(package)
+        if ("__pycache__" in rel.parts
+                or path.suffix in (".pyc", ".pyo")
+                or path.name == ".DS_Store"
+                or rel.as_posix() == "lane.toml"
+                or (len(rel.parts) == 1 and path.suffix == ".md")):
+            continue
+        files[rel.as_posix()] = path.read_bytes()
+    return files
 
 
 def publish(root, files):
@@ -59,13 +107,17 @@ def publish(root, files):
         stage = Path(temporary) / "package"
         stage.mkdir()
         for name, data in files.items():
-            (stage / name).write_bytes(data)
+            dest = stage / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
         try:
             stage.rename(target)
         except OSError:
             if not target.is_dir():
                 raise
-    if target.is_symlink() or {file.name for file in target.iterdir()} != set(files):
+    if target.is_symlink() or {
+        p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()
+    } != set(files):
         raise ValueError(f"Unexpected files in Music Studio Lane package at {target}")
     if any((target / name).is_symlink() or (target / name).read_bytes() != data
            for name, data in files.items()):

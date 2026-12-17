@@ -77,12 +77,11 @@ let run_cmd cli_base_path =
        "store facts are read from the files each time: the BasePath lease just taken is not held");
   (* The stdio runtime opens a base path only after the
      same account mode judgment as the HTTP boot, right after the BasePath
-     lease. MASC_ALLOW_ANONYMOUS_MUTATIONS configures the HTTP surface only;
-     the stdio runtime never reads it, so it reports none. *)
+     lease. *)
   let config_dir = Env_config_core.masc_config_dir_opt () in
   let now_ms () = int_of_float (Eio.Time.now clock *. 1000.0) in
   let multi_account =
-    match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations:false with
+    match Authz_boot_mode_read.boot ~base_path ~config_dir with
     | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
       (match Authz_activation.resume_initial_operator ~booted:multi_account ~now_ms with
        | Ok () -> multi_account
@@ -103,7 +102,6 @@ let run_cmd cli_base_path =
            ~config_dir
            ~external_store:None
            ~operator_keepers
-           ~anonymous_mutations:false
            ~now_ms
        with
        | Error error ->
@@ -116,7 +114,7 @@ let run_cmd cli_base_path =
            "stdio auto-bootstrapped local operator workspace=%s enrolled_operator_keepers=%d"
            (Authz_types.Workspace_id.to_string bootstrapped.workspace_id)
            (List.length bootstrapped.operator_keepers);
-         (match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations:false with
+         (match Authz_boot_mode_read.boot ~base_path ~config_dir with
           | Ok (Authz_boot_mode_read.Multi_account multi_account) -> multi_account
           | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
             Log.Server.error

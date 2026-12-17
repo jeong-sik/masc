@@ -78,13 +78,6 @@ let declared_entries category =
     entry ~default:row.default_display row.env_name row.description)
 ;;
 
-let auth_entries =
-  [
-    entry ~default:"false" "MASC_ALLOW_ANONYMOUS_MUTATIONS"
-      "Refused at boot in unified Multi_account mode";
-  ]
-  @ declared_entries "auth"
-
 let host_pressure_entries =
   [
     entry ~default:"false" Env_config_core.host_fd_pressure_poller_disabled_env_key
@@ -164,7 +157,6 @@ let category_specs () =
     ( "server"
     , server_entries @ path_entries
       @ declared_entries "server" );
-    "auth", auth_entries;
     ( "transport"
     , transport_entries @ registry_entries Transport_section
       @ declared_entries "transport" );

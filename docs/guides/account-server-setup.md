@@ -86,8 +86,6 @@ with `masc dashboard --base-path <base>`. Every way in is in
     `https://<host>/auth/github/callback`.
   - Google: an OAuth client whose redirect URI is
     `https://<host>/auth/oidc/callback`.
-- `MASC_ALLOW_ANONYMOUS_MUTATIONS` unset in the shell that runs the commands
-  below and the server (boot fails closed whenever it is set).
 - One user and one home for every command below and the server.
   `masc auth bootstrap` writes an install record under
   `$XDG_CONFIG_HOME/masc/`, or `~/.config/masc/` when that is not set, and

@@ -7,14 +7,6 @@ let ( let* ) = Result.bind
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 let whoami_path = "/api/v1/auth/whoami"
 
-let anonymous_mutations () =
-  Result.map
-    Server_auth_config.allow_anonymous_mutations
-    (Result.map_error
-       Server_auth_config.resolve_error_to_string
-       (Server_auth_config.resolve (Server_auth_config.read_env ())))
-;;
-
 let resolve_workspace_base_path base_path =
   let normalized = Env_config.normalize_masc_base_path_input base_path in
   (try Fs_compat.mkdir_p normalized with
@@ -64,8 +56,8 @@ let confirm_listener listener =
   Upgrade.confirm listener |> Result.map_error (Upgrade.departure_sentence listener)
 ;;
 
-let ensure_bootstrapped_multi_account ~base_path ~config_dir ~anonymous_mutations =
-  match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations with
+let ensure_bootstrapped_multi_account ~base_path ~config_dir =
+  match Authz_boot_mode_read.boot ~base_path ~config_dir with
   | Error (first, rest) -> Error (String.concat "; " (first :: rest))
   | Ok (Authz_boot_mode_read.Multi_account booted) ->
     let* () = Authz_activation.resume_initial_operator ~booted ~now_ms in
@@ -84,10 +76,9 @@ let ensure_bootstrapped_multi_account ~base_path ~config_dir ~anonymous_mutation
            ~config_dir
            ~external_store:None
            ~operator_keepers
-           ~anonymous_mutations
            ~now_ms)
     in
-    (match Authz_boot_mode_read.boot ~base_path:bp ~config_dir ~anonymous_mutations with
+    (match Authz_boot_mode_read.boot ~base_path:bp ~config_dir with
      | Ok (Authz_boot_mode_read.Multi_account booted) -> Ok (`Bootstrapped booted)
      | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
        Error "auto-bootstrap completed but workspace still reads as unbootstrapped"
@@ -138,11 +129,10 @@ let verify_running_login ~clock ~base_path ~port listener =
 
 let login_offline ~base_path =
   with_lease ~base_path (fun () ->
-    let* anonymous_mutations = anonymous_mutations () in
     let config_dir = Env_config_core.masc_config_dir_opt () in
     Eio_main.run (fun _env ->
       Crypto_rng.ensure_default ();
-      let* ensured = ensure_bootstrapped_multi_account ~base_path ~config_dir ~anonymous_mutations in
+      let* ensured = ensure_bootstrapped_multi_account ~base_path ~config_dir in
       match ensured with
       | `Bootstrapped (_ : Authz_boot_mode_read.multi_account) -> Ok "bootstrapped"
       | `Existing (_ : Authz_boot_mode_read.multi_account) ->
@@ -317,11 +307,10 @@ let issue_pat_online ~clock ~base_path ~port ~expires_at_ms listener =
 
 let issue_pat_offline ~base_path ~expires_at_ms =
   with_lease ~base_path (fun () ->
-    let* anonymous_mutations = anonymous_mutations () in
     let config_dir = Env_config_core.masc_config_dir_opt () in
     Eio_main.run (fun _env ->
       Crypto_rng.ensure_default ();
-      let* ensured = ensure_bootstrapped_multi_account ~base_path ~config_dir ~anonymous_mutations in
+      let* ensured = ensure_bootstrapped_multi_account ~base_path ~config_dir in
       let booted =
         match ensured with
         | `Bootstrapped booted | `Existing booted -> booted

@@ -28,11 +28,11 @@ let error_to_string = function
     "the credential was not revoked: " ^ Authz_service_credential.error_to_string error
 ;;
 
-let open_zone ~base_path ~config_dir ~anonymous_mutations ~now_ms =
+let open_zone ~base_path ~config_dir ~now_ms =
   let* store_path =
     Result.map_error
       (fun error -> Not_active error)
-      (Authz_activation.active_store ~base_path ~config_dir ~anonymous_mutations)
+      (Authz_activation.active_store ~base_path ~config_dir)
   in
   Result.map_error
     (fun error -> Zone_not_opened error)
@@ -42,26 +42,26 @@ let open_zone ~base_path ~config_dir ~anonymous_mutations ~now_ms =
        ~store_path)
 ;;
 
-let issue ~base_path ~config_dir ~anonymous_mutations ~now_ms ~service =
+let issue ~base_path ~config_dir ~now_ms ~service =
   let* service_id =
     Result.map_error
       (fun error -> Service_id_invalid error)
       (Authz_types.Service_id.of_string service)
   in
-  let* zone = open_zone ~base_path ~config_dir ~anonymous_mutations ~now_ms in
+  let* zone = open_zone ~base_path ~config_dir ~now_ms in
   Result.map_error
     (fun error -> Not_issued error)
     (Authz_service_credential.issue zone ~service_id ~draw:(fun () ->
        Random_id.hex ~bytes:id_bytes))
 ;;
 
-let revoke ~base_path ~config_dir ~anonymous_mutations ~now_ms ~credential =
+let revoke ~base_path ~config_dir ~now_ms ~credential =
   let* credential_id =
     Result.map_error
       (fun error -> Credential_id_invalid error)
       (Authz_types.Service_credential_id.of_string credential)
   in
-  let* zone = open_zone ~base_path ~config_dir ~anonymous_mutations ~now_ms in
+  let* zone = open_zone ~base_path ~config_dir ~now_ms in
   Result.map_error
     (fun error -> Not_revoked error)
     (Authz_service_credential.revoke zone credential_id)
@@ -74,8 +74,8 @@ type listed =
   ; status : Authz_service_credential_state.status
   }
 
-let list ~base_path ~config_dir ~anonymous_mutations ~now_ms =
-  let* zone = open_zone ~base_path ~config_dir ~anonymous_mutations ~now_ms in
+let list ~base_path ~config_dir ~now_ms =
+  let* zone = open_zone ~base_path ~config_dir ~now_ms in
   Ok
     (List.map
        (fun ( credential_id

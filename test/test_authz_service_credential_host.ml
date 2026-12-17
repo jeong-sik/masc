@@ -64,7 +64,6 @@ let activate dirs =
       ~base_path:dirs.base
       ~config_dir:(Some dirs.config)
       ~external_store:dirs.store
-      ~anonymous_mutations:false
       ~now_ms
   with
   | Ok (_ : A.activated) -> ()
@@ -75,7 +74,6 @@ let issue dirs service =
   H.issue
     ~base_path:dirs.base
     ~config_dir:(Some dirs.config)
-    ~anonymous_mutations:false
     ~now_ms
     ~service
 ;;
@@ -84,13 +82,12 @@ let revoke dirs credential =
   H.revoke
     ~base_path:dirs.base
     ~config_dir:(Some dirs.config)
-    ~anonymous_mutations:false
     ~now_ms
     ~credential
 ;;
 
 let list dirs =
-  H.list ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false ~now_ms
+  H.list ~base_path:dirs.base ~config_dir:(Some dirs.config) ~now_ms
 ;;
 
 let ok_exn label = function

@@ -57,13 +57,8 @@ let ask_for_multi_account dirs =
     {|{}|}
 ;;
 
-let activate ?(anonymous_mutations = false) dirs =
-  A.activate
-    ~base_path:dirs.base
-    ~config_dir:(Some dirs.config)
-    ~external_store:dirs.store
-    ~anonymous_mutations
-    ~now_ms
+let activate dirs =
+  A.activate ~base_path:dirs.base ~config_dir:(Some dirs.config) ~external_store:dirs.store ~now_ms
 ;;
 
 let error_name : A.error -> string = function
@@ -189,16 +184,6 @@ let activation_succeeds_without_config_json_and_refuses_corrupt_config () =
     Alcotest.(check bool) "log written without config.json" true (Sys.file_exists (log_path dirs)))
 ;;
 
-(* Design 5.1 refuses Multi_account with anonymous mutations, and an activation
-   would leave an installation that does not boot. *)
-let a_boot_that_would_stop_writes_nothing () =
-  with_dirs (fun dirs ->
-    ask_for_multi_account dirs;
-    check_refused "anonymous mutations" "Boot_stops" (activate ~anonymous_mutations:true dirs);
-    Alcotest.(check bool) "no log" false (Sys.file_exists (log_path dirs));
-    Alcotest.(check bool) "no store" false (Sys.file_exists dirs.store))
-;;
-
 let a_second_activation_is_refused () =
   with_dirs (fun dirs ->
     ask_for_multi_account dirs;
@@ -213,7 +198,7 @@ let a_second_activation_is_refused () =
 (* ---- one more invitation ---- *)
 
 let invite dirs =
-  A.invite ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false ~now_ms
+  A.invite ~base_path:dirs.base ~config_dir:(Some dirs.config) ~now_ms
 ;;
 
 let invite_error_name : A.invite_error -> string = function
@@ -350,7 +335,6 @@ let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
         ~config_dir:(Some dirs.config)
         ~external_store:None
         ~operator_keepers:keepers
-        ~anonymous_mutations:false
         ~now_ms
     with
     | Error error ->
@@ -423,7 +407,6 @@ let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
            ~config_dir:(Some dirs.config)
            ~external_store:None
            ~operator_keepers:[]
-           ~anonymous_mutations:false
            ~now_ms))
 ;;
 
@@ -437,7 +420,6 @@ let current_installation dirs =
     Authz_boot_mode_read.boot
       ~base_path:dirs.base
       ~config_dir:(Some dirs.config)
-      ~anonymous_mutations:false
   with
   | Ok (Authz_boot_mode_read.Multi_account booted) -> booted
   | Ok (Needs_auto_bootstrap _) | Error _ ->
@@ -456,7 +438,6 @@ let credential_write_retry () =
         ~config_dir:(Some dirs.config)
         ~external_store:None
         ~operator_keepers:[]
-        ~anonymous_mutations:false
         ~now_ms
     in
     check_auto_refused
@@ -643,19 +624,8 @@ let auto_bootstrap_fails_closed_when_store_inside_base_path_or_not_fresh () =
          ~config_dir:(Some nested_config)
          ~external_store:None
          ~operator_keepers:[]
-         ~anonymous_mutations:false
          ~now_ms);
     Alcotest.(check bool) "no log written" false (Sys.file_exists (log_path dirs));
-    check_auto_refused
-      "anonymous_mutations refused"
-      "Auto_refused"
-      (A.auto_bootstrap
-         ~base_path:dirs.base
-         ~config_dir:(Some dirs.config)
-         ~external_store:None
-         ~operator_keepers:[]
-         ~anonymous_mutations:true
-         ~now_ms);
     (* After activation + log deletion, store still holds history -> Rewound_before_bootstrap *)
     ask_for_multi_account dirs;
     let (_ : A.activated) = activated_exn dirs in
@@ -668,7 +638,6 @@ let auto_bootstrap_fails_closed_when_store_inside_base_path_or_not_fresh () =
          ~config_dir:(Some dirs.config)
          ~external_store:None
          ~operator_keepers:[]
-         ~anonymous_mutations:false
          ~now_ms);
     (* P1 symlink check: a symlink at <base_path>/.masc/auth pointing to a same-UID
        directory must be rejected by both write_key and verify_key. *)
@@ -699,7 +668,6 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
         ~config_dir:(Some dirs.config)
         ~external_store:None
         ~operator_keepers:[]
-        ~anonymous_mutations:false
         ~now_ms
     with
     | Error error ->
@@ -881,10 +849,6 @@ let () =
             "corrupt config refused, missing config allowed"
             `Quick
             activation_succeeds_without_config_json_and_refuses_corrupt_config
-        ; Alcotest.test_case
-            "a boot that would stop"
-            `Quick
-            a_boot_that_would_stop_writes_nothing
         ; Alcotest.test_case "a second activation" `Quick a_second_activation_is_refused
         ] )
     ; ( "invite"

@@ -24,7 +24,6 @@ val error_to_string : error -> string
 val issue
   :  base_path:string
   -> config_dir:string option
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> service:string
   -> (Authz_credential_token.Service_credential.t, error) result
@@ -33,7 +32,6 @@ val issue
 val revoke
   :  base_path:string
   -> config_dir:string option
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> credential:string
   -> (unit, error) result
@@ -50,6 +48,5 @@ type listed =
 val list
   :  base_path:string
   -> config_dir:string option
-  -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> (listed list, error) result

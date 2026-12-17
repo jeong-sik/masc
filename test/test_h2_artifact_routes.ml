@@ -562,7 +562,7 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
   let dev_origin = "http://localhost:4173" in
   let same_origin = "http://localhost:8935" in
   let dev_config = match Server_auth_config.resolve
-      { allow_anonymous_mutations = None; loopback_dev_mutation_origins = dev_origin } with
+      { loopback_dev_mutation_origins = dev_origin } with
     | Ok config -> config | Error error -> fail (Server_auth_config.resolve_error_to_string error) in
   Server_auth.For_testing.restore_auth_config (Some dev_config);
   Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_auth_config None) (fun () ->

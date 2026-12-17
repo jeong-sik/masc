@@ -1,7 +1,6 @@
 (* The boot judgment of the unified Multi_account mode: every row of the
-   decision table, combined refusal reasons, and the two conditions outside the
-   table: a config.json that decodes and anonymous mutations off. No files,
-   clock, or network. *)
+   decision table, combined refusal reasons, and the condition outside the
+   table: a config.json that decodes. No files, clock, or network. *)
 
 module B = Authz_boot_mode
 module H = Authz_high_water
@@ -24,8 +23,7 @@ let store_unreadable = B.External_store_unreadable "install record corrupt"
 
 let off = B.Made_off Authz_state.empty
 
-let input ?(config = B.Decoded) ?(anonymous_mutations = false) log_mode high_water =
-  { B.config; log_mode; high_water; anonymous_mutations }
+let input ?(config = B.Decoded) log_mode high_water = { B.config; log_mode; high_water }
 ;;
 
 let expect_mode name expected i =
@@ -69,16 +67,9 @@ let test_unreadable_log_refuses () =
 
 let test_every_reason_is_returned () =
   expect_refused
-    "rewind, a config that does not decode and anonymous mutations"
-    [ B.Rewound_before_bootstrap
-    ; B.Config_unreadable "unknown field"
-    ; B.Anonymous_mutations_in_multi_account
-    ]
-    (input
-       ~config:(B.Not_decoded "unknown field")
-       ~anonymous_mutations:true
-       B.No_mode_event
-       matches);
+    "rewind and a config that does not decode"
+    [ B.Rewound_before_bootstrap; B.Config_unreadable "unknown field" ]
+    (input ~config:(B.Not_decoded "unknown field") B.No_mode_event matches);
   expect_refused
     "unreadable log and a config that does not decode"
     [ B.Authorization_log_unreadable "torn"; B.Config_unreadable "unknown field" ]
@@ -88,30 +79,18 @@ let test_every_reason_is_returned () =
 let test_conditions_outside_the_table () =
   let ready = input B.Made_multi_account matches in
   expect_refused
-    "anonymous mutations"
-    [ B.Anonymous_mutations_in_multi_account ]
-    { ready with anonymous_mutations = true };
-  expect_refused
     "a config that does not decode"
     [ B.Config_unreadable "duplicate field" ]
     { ready with config = B.Not_decoded "duplicate field" };
-  (* Fresh auto-bootstrap refuses the same two. *)
-  expect_refused
-    "fresh with anonymous mutations"
-    [ B.Anonymous_mutations_in_multi_account ]
-    (input ~anonymous_mutations:true B.No_mode_event absent);
+  (* Fresh auto-bootstrap refuses it too. *)
   expect_refused
     "fresh with a config that does not decode"
     [ B.Config_unreadable "unknown field" ]
     (input ~config:(B.Not_decoded "unknown field") B.No_mode_event absent);
   expect_refused
-    "uncertain with both"
-    [ B.Config_unreadable "unknown field"; B.Anonymous_mutations_in_multi_account ]
-    (input
-       ~config:(B.Not_decoded "unknown field")
-       ~anonymous_mutations:true
-       B.Made_multi_account
-       mismatch)
+    "uncertain with a config that does not decode"
+    [ B.Config_unreadable "unknown field" ]
+    (input ~config:(B.Not_decoded "unknown field") B.Made_multi_account mismatch)
 ;;
 
 let test_mode_events () =
@@ -158,7 +137,7 @@ let () =
         ; Alcotest.test_case "mode events" `Quick test_mode_events
         ] )
     ; ( "outside the table"
-      , [ Alcotest.test_case "config and anonymous mutations" `Quick
+      , [ Alcotest.test_case "config.json" `Quick
             test_conditions_outside_the_table
         ; Alcotest.test_case "check_config" `Quick test_check_config
         ] )

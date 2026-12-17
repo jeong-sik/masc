@@ -6092,7 +6092,6 @@ let local_operator_setup_resume_imp_directory_authorization () =
                 ~config_dir:(Some config)
                 ~external_store:None
                 ~operator_keepers:[]
-                ~anonymous_mutations:false
                 ~now_ms
             with
             | Ok booted -> booted

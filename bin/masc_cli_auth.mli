@@ -16,9 +16,7 @@
     that do not load refuse the command). It refuses when the address is not an
     http(s) origin with no path; [MASC_HOST] and [MASC_HTTP_PORT] are not read,
     because the server can listen elsewhere. It then runs the two steps of
-    {!Authz_activation}
-    with the anonymous-mutation setting of this process's environment, which a
-    server started from the same environment reads, and prints
+    {!Authz_activation} and prints
     {!Authz_activation.link} once on standard output. The link is printed
     nowhere else.
 

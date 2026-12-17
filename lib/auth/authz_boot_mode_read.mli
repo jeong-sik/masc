@@ -36,11 +36,7 @@ val read_config : base_path:string -> Authz_boot_mode.config
     hold no lease. *)
 val check_config : base_path:string -> (unit, Authz_boot_mode.refusal) result
 
-val input
-  :  base_path:string
-  -> config_dir:string option
-  -> anonymous_mutations:bool
-  -> Authz_boot_mode.input
+val input : base_path:string -> config_dir:string option -> Authz_boot_mode.input
 
 (** Why a boot does not go on. [Multi_account] with a high-water mark that is
     absent, does not match, or cannot be read is [AuthorizationUncertain]: no
@@ -122,7 +118,6 @@ type boot_state =
 val boot
   :  base_path:string
   -> config_dir:string option
-  -> anonymous_mutations:bool
   -> (boot_state, string * string list) result
 
 (** Validates a base path for a host-local CLI tool without opening

@@ -2144,11 +2144,10 @@ let judge_refusal_to_string = function
 let judge ~lease ~base_path =
   match Server_auth_config.resolve (Server_auth_config.read_env ()) with
   | Error error -> Error (Auth_config_refused error)
-  | Ok auth_config ->
+  | Ok (_ : Server_auth_config.t) ->
     let config_dir = Env_config_core.masc_config_dir_opt () in
-    let anonymous_mutations = Server_auth_config.allow_anonymous_mutations auth_config in
     let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.0) in
-    (match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations with
+    (match Authz_boot_mode_read.boot ~base_path ~config_dir with
      | Error (first, rest) -> Error (Account_mode_refused (first, rest))
      | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
        (match Authz_activation.resume_initial_operator ~booted:multi_account ~now_ms with
@@ -2166,7 +2165,6 @@ let judge ~lease ~base_path =
                ~config_dir
                ~external_store:None
                ~operator_keepers
-               ~anonymous_mutations
                ~now_ms
            with
            | Error error ->
@@ -2177,7 +2175,7 @@ let judge ~lease ~base_path =
                "auto-bootstrapped local operator workspace=%s enrolled_operator_keepers=%d"
                (Authz_types.Workspace_id.to_string bootstrapped.workspace_id)
                (List.length bootstrapped.operator_keepers);
-             (match Authz_boot_mode_read.boot ~base_path:bp ~config_dir ~anonymous_mutations with
+             (match Authz_boot_mode_read.boot ~base_path:bp ~config_dir with
               | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
                 Ok { booted = multi_account; lease }
               | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
@@ -2198,9 +2196,8 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
          (Authz_boot_mode_read.multi_account_base_path multi_account));
   (* Both read here, after runtime.toml is applied: the judgment runs before
      it, and the workspace's [transport] dev_mutation_origins and [otel] keys
-     are in that file. The judgment's own reading of the auth settings decided
-     the account mode; MASC_ALLOW_ANONYMOUS_MUTATIONS is not in runtime.toml,
-     so this reading agrees with it. *)
+     are in that file. The judgment's own reading only refused auth settings
+     that do not parse; this one is the policy the server serves with. *)
   let auth_config =
     match Server_auth_config.resolve (Server_auth_config.read_env ()) with
     | Ok auth_config -> auth_config

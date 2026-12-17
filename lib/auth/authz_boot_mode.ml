@@ -26,7 +26,6 @@ type input =
   { config : config
   ; log_mode : log_mode
   ; high_water : high_water
-  ; anonymous_mutations : bool
   }
 
 type mode =
@@ -39,7 +38,6 @@ type refusal =
   | Rewound_before_bootstrap
   | Accounts_turned_off
   | External_store_unreadable of string
-  | Anonymous_mutations_in_multi_account
   | Config_unreadable of string
 
 type high_water_column =
@@ -83,10 +81,9 @@ let multi_account_row : readable_log -> mode = function
 ;;
 
 let other_reasons input =
-  (match check_config input.config with
-   | Ok () -> []
-   | Error refusal -> [ refusal ])
-  @ if input.anonymous_mutations then [ Anonymous_mutations_in_multi_account ] else []
+  match check_config input.config with
+  | Ok () -> []
+  | Error refusal -> [ refusal ]
 ;;
 
 let judge input =
@@ -119,7 +116,5 @@ let refusal_to_string = function
   | External_store_unreadable detail ->
     "the install record or the external store cannot be read, so the boot cannot tell whether \
      the base path was restored to before its bootstrap: " ^ detail
-  | Anonymous_mutations_in_multi_account ->
-    "Multi_account refuses MASC_ALLOW_ANONYMOUS_MUTATIONS=true"
   | Config_unreadable detail -> "Multi_account needs a config.json that decodes: " ^ detail
 ;;

@@ -7,8 +7,8 @@
 
     Every workspace runs in [Multi_account] mode. The mode is decided once at
     boot from what was read before it: the mode that the last mode event of the
-    authorization log made, the external high-water mark ({!Authz_high_water}),
-    whether [config.json] decodes, and whether anonymous mutations are on.
+    authorization log made, the external high-water mark ({!Authz_high_water})
+    and whether [config.json] decodes.
     Every reason to refuse is returned, not only the first.
 
     It reads no file and writes none. {!Authz_boot_mode_read} reads the files,
@@ -47,14 +47,12 @@ type input =
   { config : config
   ; log_mode : log_mode
   ; high_water : high_water
-  ; anonymous_mutations : bool
-        (** [MASC_ALLOW_ANONYMOUS_MUTATIONS] is on. Always refused at boot. *)
   }
 
 type mode =
   | Auto_bootstrap_ready
       (** Fresh workspace ([No_mode_event] + [Authz_high_water.Absent]) with
-          a [config.json] that decodes and anonymous mutations off. Ready for
+          a [config.json] that decodes. Ready for
           {!Authz_activation.auto_bootstrap} or host-local
           [masc auth bootstrap]. *)
   | Multi_account
@@ -73,7 +71,6 @@ type refusal =
   | External_store_unreadable of string
       (** The install record or the external store cannot be read where the
           table needs to know whether the store holds an installation. *)
-  | Anonymous_mutations_in_multi_account
   | Config_unreadable of string
 
 (** Checks [config.json] for callers that hold no lease: [Ok ()] when it

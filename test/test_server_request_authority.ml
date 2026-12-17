@@ -16,9 +16,7 @@ let shipped_dev_origins = (Server_auth_config.read_env ()).loopback_dev_mutation
 let default_auth_config =
   resolve_auth_config
     Server_auth_config.
-      { allow_anonymous_mutations = None
-      ; loopback_dev_mutation_origins = shipped_dev_origins
-      }
+      { loopback_dev_mutation_origins = shipped_dev_origins }
 ;;
 
 let () =
@@ -80,22 +78,9 @@ let check_classification expected actual =
 ;;
 
 let test_auth_config_rejects_malformed_values () =
-  (match
-     Server_auth_config.resolve
-       { allow_anonymous_mutations = Some "sometimes"
-       ; loopback_dev_mutation_origins = shipped_dev_origins
-       }
-   with
-   | Error
-       (Server_auth_config.Malformed_boolean
-          { name = "MASC_ALLOW_ANONYMOUS_MUTATIONS"; raw = "sometimes" }) ->
-     ()
-   | Error _ | Ok _ -> fail "malformed anonymous-mutation flag was not rejected");
   match
     Server_auth_config.resolve
-      { allow_anonymous_mutations = None
-      ; loopback_dev_mutation_origins = "http://localhost:4173/path"
-      }
+      { loopback_dev_mutation_origins = "http://localhost:4173/path" }
   with
   | Error
       (Server_auth_config.Malformed_origin
@@ -109,15 +94,8 @@ let test_auth_config_rejects_malformed_values () =
 let test_auth_config_resolves_typed_policy () =
   let config =
     resolve_auth_config
-      { allow_anonymous_mutations = Some "on"
-      ; loopback_dev_mutation_origins = ""
-      }
+      { loopback_dev_mutation_origins = "" }
   in
-  check
-    bool
-    "anonymous mutations"
-    true
-    (Server_auth_config.allow_anonymous_mutations config);
   check
     int
     "explicit empty development allowlist"
@@ -136,7 +114,6 @@ let test_dev_origin_toml_matches_boot () =
     Config_boot_overrides.reset_for_tests ();
     Fs_compat.remove_tree root) @@ fun () ->
   Fs_compat.mkdir_p config_dir;
-  Masc_test_deps.with_process_env "MASC_ALLOW_ANONYMOUS_MUTATIONS" None @@ fun () ->
   let write raw =
     let text = Printf.sprintf "[transport]\ndev_mutation_origins = %S\n" raw in
     Out_channel.with_open_bin path (fun file -> output_string file text);
@@ -173,23 +150,6 @@ let test_dev_origin_toml_matches_boot () =
   accepted named_origins ["localhost"; "::1"];
   accepted ~override:"http://127.0.0.1:5199" named_origins ["127.0.0.1"];
   accepted ~override:"" named_origins []
-;;
-
-let test_auth_config_blank_anonymous_mutations_defaults_false () =
-  List.iter
-    (fun raw ->
-       let config =
-         resolve_auth_config
-           { allow_anonymous_mutations = Some raw
-           ; loopback_dev_mutation_origins = shipped_dev_origins
-           }
-       in
-       check
-         bool
-         (Printf.sprintf "blank %S is false" raw)
-         false
-         (Server_auth_config.allow_anonymous_mutations config))
-    [ ""; " \t " ]
 ;;
 
 let test_auth_config_identical_reinstall_is_idempotent () =
@@ -677,9 +637,7 @@ let check_origin_admission label expected request_authority headers =
 let test_auth_config_is_resolved_once_before_origin_admission () =
   let configured =
     resolve_auth_config
-      { allow_anonymous_mutations = None
-      ; loopback_dev_mutation_origins = "http://localhost:4173"
-      }
+      { loopback_dev_mutation_origins = "http://localhost:4173" }
   in
   (match Server_auth.configure configured with
    | Error Server_auth.Already_configured -> ()
@@ -1099,10 +1057,6 @@ let () =
             "runtime.toml development Origins match boot validation"
             `Quick
             test_dev_origin_toml_matches_boot
-        ; test_case
-            "blank anonymous mutations default false"
-            `Quick
-            test_auth_config_blank_anonymous_mutations_defaults_false
         ; test_case
             "identical policy reinstall is idempotent"
             `Quick

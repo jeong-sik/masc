@@ -1089,11 +1089,10 @@ let auth_cmd =
     let man =
       [ `S Manpage.s_description
       ; `P
-          "config.json must decode (it holds only the login clients), \
-           MASC_ALLOW_ANONYMOUS_MUTATIONS must be off in this shell, and the \
-           workspace must hold no authorization log and no external store \
-           yet. The command takes the workspace lease, so stop the server \
-           first."
+          "config.json must decode (it holds only the login clients), and \
+           the workspace must hold no authorization log and no external \
+           store yet. The command takes the workspace lease, so stop the \
+           server first."
       ; `P
           "The base URL must be the http(s) address the person opens; the link \
            is built on it. It is MASC_HTTP_BASE_URL when this shell sets it, \

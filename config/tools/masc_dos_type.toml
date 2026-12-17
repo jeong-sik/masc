@@ -6,8 +6,8 @@ Sends the characters in turn. For a name or a number a program is asking for; \
 a menu wants masc_dos_press, where the arrows and enter have names. A \
 character the US layout has no key for is refused before anything is typed. \
 By default each character waits for an empty keyboard poll over an unchanged \
-screen, and the last one until the screen is at rest: an empty poll in eight \
-50000-step readings since its last new screen. Neither proves a final \
+screen, and the last one until the screen is at rest: an empty poll in \
+twenty-four 50000-step readings since its last new screen. Neither proves a final \
 prompt. until_ready=false injects only the first character and runs the requested steps unless the program exits. The call \
 stops at 4000000 machine steps in total; keys_pressed says how many entered \
 the BIOS ring, and the remaining suffix is unsent. include_frame=true returns the screen after the last character."""
@@ -24,7 +24,7 @@ max_length = 256
 [[params]]
 name = "steps"
 type = "integer"
-description = "Machine-step budget per character. The screen cannot settle in fewer than 400000. Default 4000000."
+description = "Machine-step budget per character. The screen cannot settle in fewer than 1200000. Default 4000000."
 minimum = 1
 maximum = 4000000
 default = 4000000

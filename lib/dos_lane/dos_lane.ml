@@ -192,12 +192,14 @@ let settle_chunk = 50_000
 
 (* How many of those readings must find the keyboard polled and empty, with no
    new screen since the first of them, before a call hands the screen back as
-   settled. Measured on 삼국지3 with
-   tools/dos_settle_replay: the game often polls the keyboard over a still
-   message for six readings and then goes on by itself, so six or fewer stop
-   in front of what comes next. Its longer pauses, about twenty readings, are
-   still taken for rest. *)
-let rest_readings = 8
+   settled. Measured on 삼국지3 with tools/dos_settle_replay over 1,116 replayed
+   keys: the game polls the keyboard over a still message and then goes on by
+   itself, after six readings or after twenty to twenty-two. Eight stopped
+   in front of the next screen for 6.1% of the keys that came to rest;
+   twenty-four, two readings past the longest pause seen, for 0.8%. The cost
+   is a screen that keeps moving: 8.4% of keys, against 3.9%, run to the
+   call's step budget and come back unsettled. *)
+let rest_readings = 24
 
 type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
@@ -754,7 +756,7 @@ type stop =
          between screens already shown, so it is at rest too. A reading
          without a poll and without a new screen neither counts nor starts
          over: a program that halts between timer ticks polls once in about
-         131,000 steps. *)
+         131,000 steps, and comes to rest after about 3,100,000. *)
 
 (* Runs until [stops] answers true to a reading, or the budget is spent. *)
 let advance_watching st ~budget ~stops =

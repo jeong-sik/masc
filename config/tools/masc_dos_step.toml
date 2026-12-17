@@ -3,7 +3,7 @@ description = """
 Let the DOS machine run with no key pressed.
 
 Time is machine execution steps, including idle wait clocks. By default, \
-stops once the program has polled an empty keyboard in eight 50000-step \
+stops once the program has polled an empty keyboard in twenty-four 50000-step \
 readings since its last new screen. A longer game transition can look the \
 same; settled does not prove a final prompt. until_ready=false runs the machine-step budget unless the program exits and always reports \
 settled=false. Returns settled, steps_run, instructions_run, elapsed_cycles and input_requests; include_frame=true adds the screen."""
@@ -13,7 +13,7 @@ defer_loading = true
 [[params]]
 name = "steps"
 type = "integer"
-description = "Machine-step budget. The screen cannot settle in fewer than 400000. Default 4000000."
+description = "Machine-step budget. The screen cannot settle in fewer than 1200000. Default 4000000."
 minimum = 1
 maximum = 4000000
 default = 4000000

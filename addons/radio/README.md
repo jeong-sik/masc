@@ -75,17 +75,24 @@ participating Keepers through Patchbay cables.
   shown by `radio_status`. The default is off. Provider and catalog searches,
   direct links, requests and scheduled recordings keep their existing selection.
 
-  Set `listener_report_seconds` in `[station]` (10 to 600) to count listeners for
-  the operator. Each tuned receiver tab then sends `POST /listening` on that period
-  and when it stops, hides or shows. The report carries a random key made for this
-  page load, the channel, whether the tab is hidden, whether Apple Music is
-  connected, and the source playing now. The station keeps the key in memory and
-  drops a tab after two missed periods. It stores only hourly totals:
-  `listener_hours` sums listening seconds by channel, hidden, Apple Music and
-  source, and `listener_peaks` keeps the most tabs heard at once. No key, address
-  or name is stored. The `radio/air` observation adds `listeners`,
+  Set both `listener_report_seconds` (60 to 600) and `listener_tab_limit` (1 to
+  10000) in `[station]` to count listeners for the operator. One without the other
+  is a config error. Each tuned receiver tab then sends `POST /listening` on that
+  period, and at once when it tunes in, stops, changes channel, hides, shows,
+  returns from the back/forward cache or closes. The report carries a random key
+  made for this page load, the channel, whether the tab is hidden, whether Apple
+  Music is connected, and the source playing now. The station keeps the key in
+  memory and drops a tab after three missed periods; a browser may slow a hidden
+  tab's timer to once a minute. At most `listener_tab_limit` tabs are counted at
+  once: a new tab beyond it gets 503 and changes nothing until a counted tab stops
+  or goes silent. One address may send twice that many reports a minute, since
+  every tab can share one address behind a proxy. The station stores only hourly
+  totals: `listener_hours` sums listening seconds by channel, hour, hidden, Apple
+  Music and source, splitting a stretch at the hour, and `listener_peaks` keeps
+  the most tabs heard at once on each channel in each hour. No key, address or
+  name is stored. The `radio/air` observation adds `listeners`,
   `listeners_hidden`, `listeners_apple` and `listeners_station` for the operator
-  dashboard. Listener pages never show them. Without the key, receivers send
+  dashboard. Listener pages never show them. Without the keys, receivers send
   nothing, `/listening` answers 404 and these readings are absent.
 
   When you confirm an upload cannot play in the embedded player, list its

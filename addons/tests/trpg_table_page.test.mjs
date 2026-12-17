@@ -18,8 +18,9 @@ const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json
  */
 const LAYOUT = { columns: 78, wide: [], rule: '─', full: '█', empty: '░', limit: 100 }
 const UNOPENED = 'UNOPENED'
-/** The line the tray writes under a die once it has landed; a tumbling die has none. */
+/** What the worker tells of a die. The tray writes it once the die has landed; a tumbling die has none of it. */
 const LANDED = 'd20 17 +2 = 19'
+const CAME_OF = 'DC 12 success'
 /** A log longer than two pages: the page reads its first and its last page when it opens. */
 const LONG = 400
 
@@ -54,7 +55,7 @@ class Element {
  */
 function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme = 'classic', diceFrom = Infinity) {
   const dice = seq < diceFrom ? []
-    : [{ sides: 20, value: 17, modifier: 2, total: 19, dc: 12, success: true, round: seq, seat: 'kiri', ability: null }]
+    : [{ sides: 20, value: 17, round: seq, seat: 'kiri', told: [{ text: LANDED, ink: null }, { text: CAME_OF, ink: 'green' }] }]
   return { seq, at: seq, theme, language: 'en', lines: [{ text: `${edition}#${seq}`, ink: null }], dice }
 }
 
@@ -447,7 +448,7 @@ test('a die cut off mid-roll lands on what the log says', async () => {
   await page.fail()
   assert.deepEqual([page.canvas(), page.status(), page.drawn().includes(LANDED)], ['A.0#100', 'Failed to fetch', false])
   await page.animate()
-  assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#100', true])
+  assert.deepEqual([page.canvas(), page.drawn().slice(-2)], ['A.0#100', [LANDED, CAME_OF]])
 })
 
 test('a roll of a log the stream dropped does not draw over the frame of the new one', async () => {
@@ -481,7 +482,8 @@ test('every theme is drawn in its own colours, inside the canvas and around it, 
     // A rule, a bar of hit points, a line in each ink, and a die that won and one that lost.
     const lines = [{ text: '── party ──', ink: 'grey' }, { text: '██░░', ink: null },
       ...Object.keys(theme.inks).map((ink) => ({ text: ink, ink }))]
-    await page.hear('frame', { ...frame('A.0', seq, name), lines, dice: [won, { ...won, seat: 'brin', success: false }] })
+    const lost = { ...won, seat: 'brin', told: [{ text: 'd20 3 +0 = 3', ink: null }, { text: 'DC 12 failure', ink: 'red' }] }
+    await page.hear('frame', { ...frame('A.0', seq, name), lines, dice: [won, lost] })
     assert.deepEqual([page.status(), page.theme(), page.canvas()], ['', name, lines.map((line) => line.text).join('\n')])
     // The glow of a torch is no colour of the file: it is the only thing drawn in a gradient.
     const used = new Set(page.colours.filter((colour) => typeof colour !== 'object'))
@@ -498,9 +500,12 @@ test('a frame under a theme or in an ink the page does not know is said, and the
   assert.match(page.deck() ?? '', /^Frame 4 \/ 4/)
   await page.hear('frame', { ...frame('A.0', 5), lines: [{ text: 'odd', ink: 'teal' }] })
   assert.deepEqual([page.canvas(), page.status()], ['A.0#3', 'this page knows no ink teal: reload the page'])
+  const [die] = frame('A.0', 6, 'classic', 0).dice
+  await page.hear('frame', { ...frame('A.0', 6), dice: [{ ...die, told: [{ text: 'odd', ink: 'pink' }] }] })
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#3', 'this page knows no ink pink: reload the page'])
   // A frame the page knows is drawn, and nothing is said any more.
-  await page.hear('frame', frame('A.0', 6, 'space'))
-  assert.deepEqual([page.canvas(), page.status(), page.theme()], ['A.0#6', '', 'space'])
+  await page.hear('frame', frame('A.0', 7, 'space'))
+  assert.deepEqual([page.canvas(), page.status(), page.theme()], ['A.0#7', '', 'space'])
   // Nothing of a dropped log stays on the canvas, whatever the new one is played under.
   Object.assign(page.worker, { edition: 'B.0', total: 2, theme: 'garden' })
   await page.hear('table', { edition: 'B.0', total: 2 })

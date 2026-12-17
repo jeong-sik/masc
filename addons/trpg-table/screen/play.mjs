@@ -7,9 +7,9 @@
 /** @typedef {'white' | 'grey' | 'cyan' | 'yellow' | 'green' | 'red'} Ink */
 /** @typedef {{ text: string, ink: string | null }} Line */
 /**
- * A die as the log holds it: the value it landed on and what came of it.
- * @typedef {{ sides: number, value: number, modifier: number, total: number, dc: number, success: boolean,
- *   round: number, seat: string, ability: string | null }} Die
+ * A die as the log holds it: the value it landed on, whose roll of which round
+ * it is, and the lines that tell what came of it.
+ * @typedef {{ sides: number, value: number, round: number, seat: string, told: Line[] }} Die
  */
 /**
  * The screen after one line of the log (frames.py). `at` is when the line was written, in seconds.

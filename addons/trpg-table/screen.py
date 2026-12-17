@@ -12,7 +12,7 @@ import unicodedata
 from typing import Mapping
 
 from exports import OPEN
-from rules import DIE, Ability
+from rules import DIE, Ability, Check
 from table import Table
 from themes import Ink
 
@@ -66,6 +66,17 @@ EN = Words(
     failure="failure", waiting_for="Still to declare",
     abilities={"str": "STR", "dex": "DEX", "con": "CON", "int": "INT", "wis": "WIS", "cha": "CHA"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
+
+
+def words_of(table: Table) -> Words:
+    """The words in the table's language. A campaign may be told in a language
+    the screen has no words in; its screen is worded in English."""
+    return WORDS.get(table.language, EN)
+
+
+def came_of(words: Words, roll: Check) -> tuple[str, Ink]:
+    """The word for how a roll went, and its ink."""
+    return (words.success, Ink.GREEN) if roll.success else (words.failure, Ink.RED)
 
 
 def wide(char: str) -> bool:
@@ -160,20 +171,25 @@ def shown_rounds(table: Table) -> list[int]:
 
 
 def dice(table: Table | None) -> list[dict[str, object]]:
-    """Every die the screen shows, for the page to draw beside the lines that
-    tell it. A seat that held back rolled nothing."""
+    """Every die the screen shows, for the page to draw under the lines: the
+    value it landed on, whose roll of which round it is, and the lines that
+    tell what came of it. A seat that held back rolled nothing."""
     if table is None:
         return []
+    words = words_of(table)
     out: list[dict[str, object]] = []
     for round_no in shown_rounds(table):
         for declaration in (d for d in table.declarations if d.round_no == round_no):
             roll = declaration.roll
             if roll is None:
                 continue
+            word, ink = came_of(words, roll)
             out.append({"kind": "die", "sides": DIE, "value": roll.die, "modifier": roll.modifier,
                         "total": roll.total, "dc": roll.dc, "success": roll.success, "round": round_no,
                         "seat": declaration.seat,
-                        "ability": None if declaration.ability is None else declaration.ability.value})
+                        "ability": None if declaration.ability is None else declaration.ability.value,
+                        "told": [said(f"d{DIE} {roll.die} {roll.modifier:+d} = {roll.total}"),
+                                 said(f"{words.difficulty} {roll.dc} {word}", ink)]})
     return out
 
 
@@ -181,7 +197,7 @@ def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
         return [said(EN.title, Ink.CYAN), blank(), said(EN.no_campaign, Ink.GREY)]
-    words = WORDS.get(table.language, EN)
+    words = words_of(table)
     # Before the first scene no round is being played, so the title names none.
     title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
     out: list[Line] = [said(title, Ink.CYAN), rule(words.party)]
@@ -219,10 +235,9 @@ def lines(table: Table | None) -> list[Line]:
             if roll is None:
                 # The operator's seat holds back with the reason in its declaration.
                 continue
-            signed = f"+{roll.modifier}" if roll.modifier >= 0 else str(roll.modifier)
-            out.append(said(f"        d{DIE} {roll.die:>2} {signed:>3} = {roll.total:>3}   {words.difficulty} {roll.dc}"
-                            f"   {words.success if roll.success else words.failure}",
-                            Ink.GREEN if roll.success else Ink.RED))
+            word, ink = came_of(words, roll)
+            out.append(said(f"        d{DIE} {roll.die:>2} {roll.modifier:>+3d} = {roll.total:>3}"
+                            f"   {words.difficulty} {roll.dc}   {word}", ink))
     owing = table.undeclared()
     if owing:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))

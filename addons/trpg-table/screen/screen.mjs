@@ -22,8 +22,12 @@ import {
 /** @typedef {import('./play.mjs').Themes} Themes */
 /** @typedef {import('./play.mjs').Deck} Deck */
 /**
+ * A die with the colours the lines under it have under a theme.
+ * @typedef {{ die: Die, told: Coloured[] }} Cast
+ */
+/**
  * What the canvas shows: lines, laid out as the package said, and dice, under one theme.
- * @typedef {{ layout: Layout, theme: Theme, lines: Coloured[], dice: Die[] }} Picture
+ * @typedef {{ layout: Layout, theme: Theme, lines: Coloured[], dice: Cast[] }} Picture
  */
 // The worker that serves this page answers these requests too, from the same
 // package: the shapes are those frames.py and watch.py write.
@@ -38,6 +42,8 @@ import {
 const NARROW_FONT = '16px Menlo, "DejaVu Sans Mono", Consolas, "Courier New", monospace'
 const WIDE_FONT = '18px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Pretendard", sans-serif'
 const LABEL_FONT = '12px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
+/** How far apart the lines under a die are. */
+const LABEL_HEIGHT = 14
 const NUMERAL_FONT = '26px Menlo, "DejaVu Sans Mono", Consolas, monospace'
 const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
@@ -49,10 +55,10 @@ const STAR_SEED = 20261216
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
     forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '탁자가 아직 열리지 않았습니다',
-    reconnecting: '다시 잇는 중', success: '성공', failure: '실패', difficulty: '난이도', deck: '다시 보기 조작' },
+    reconnecting: '다시 잇는 중', deck: '다시 보기 조작' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
-    reconnecting: 'Reconnecting', success: 'success', failure: 'failure', difficulty: 'DC', deck: 'Replay controls' },
+    reconnecting: 'Reconnecting', deck: 'Replay controls' },
 }
 
 /**
@@ -366,14 +372,13 @@ function drawDie(/** @type {CanvasRenderingContext2D} */ context, /** @type {num
 /**
  * The dice under the lines. A die in [tumbling] shows the face it has at this
  * moment and says nothing of its total until it lands.
- * @param {CanvasRenderingContext2D} context @param {Die[]} dice @param {Theme} theme @param {number} width
+ * @param {CanvasRenderingContext2D} context @param {Cast[]} dice @param {Theme} theme @param {number} width
  * @param {number} top @param {Map<Die, ReturnType<typeof face>>} tumbling
  */
 function drawTray(context, dice, theme, width, top, tumbling) {
   const stride = DIE_SIZE + DIE_GAP
   const columns = trayColumns(width)
-  const said = words()
-  dice.forEach((die, index) => {
+  dice.forEach(({ die, told }, index) => {
     const left = DIE_GAP + (index % columns) * stride
     const cellTop = top + Math.floor(index / columns) * TRAY_HEIGHT
     const now = tumbling.get(die)
@@ -384,14 +389,12 @@ function drawTray(context, dice, theme, width, top, tumbling) {
     drawDie(context, left, cellTop + 22, now === undefined ? die.value : now.value, theme,
       now === undefined ? 0 : now.turn, now === undefined ? 0 : now.lift)
     if (now !== undefined && !now.landed) return
-    const signed = die.modifier >= 0 ? `+${die.modifier}` : String(die.modifier)
     context.font = LABEL_FONT
     context.textBaseline = 'top'
-    context.fillStyle = theme.inks.white
-    context.fillText(`d${die.sides} ${die.value} ${signed} = ${die.total}`, left, cellTop + 22 + DIE_SIZE + 2, stride)
-    context.fillStyle = die.success ? theme.inks.green : theme.inks.red
-    context.fillText(`${said.difficulty} ${die.dc} ${die.success ? said.success : said.failure}`, left,
-      cellTop + 22 + DIE_SIZE + 16, stride)
+    told.forEach(({ text, colour }, row) => {
+      context.fillStyle = colour
+      context.fillText(text, left, cellTop + 22 + DIE_SIZE + 2 + row * LABEL_HEIGHT, stride)
+    })
   })
 }
 
@@ -433,10 +436,14 @@ function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typ
   if (reader.textContent !== text) reader.textContent = text
 }
 
-/** The picture of [lines] and [dice] under [theme]. An ink the theme does not have is an error. */
+/**
+ * The picture of [lines] and [dice] under [theme]. An ink the theme does not
+ * have is an error, in a line and under a die alike.
+ */
 function pictureOf(/** @type {Layout} */ laid, /** @type {Theme} */ theme, /** @type {Line[]} */ lines,
   /** @type {Die[]} */ dice) {
-  return { layout: laid, theme, lines: coloured(theme, lines), dice }
+  return { layout: laid, theme, lines: coloured(theme, lines),
+    dice: dice.map((die) => ({ die, told: coloured(theme, die.told) })) }
 }
 
 /**

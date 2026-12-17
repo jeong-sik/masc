@@ -26,8 +26,7 @@ function python(/** @type {string} */ code) {
 
 /** @returns {import('../trpg-table/screen/play.mjs').Die} */
 function die(/** @type {Partial<import('../trpg-table/screen/play.mjs').Die>} */ fields = {}) {
-  return { sides: 20, value: 15, modifier: 2, total: 17, dc: 13, success: true, round: 1, seat: 'trpg-brin',
-    ability: 'str', ...fields }
+  return { sides: 20, value: 15, round: 1, seat: 'trpg-brin', told: [], ...fields }
 }
 
 /** @returns {import('../trpg-table/screen/play.mjs').Frame} */
@@ -56,8 +55,8 @@ test('a die tumbles the same way at every replay, and two dice tumble differentl
 
 test('the dice a line rolled are the ones the frame before did not show', () => {
   const brin = die()
-  const kiri = die({ seat: 'trpg-kiri', value: 4, total: 5, success: false })
-  const later = die({ round: 2, value: 11, total: 13 })
+  const kiri = die({ seat: 'trpg-kiri', value: 4 })
+  const later = die({ round: 2, value: 11 })
   assert.deepEqual(rolled(null, frame(1, [brin])), [brin])
   assert.deepEqual(rolled(frame(1, [brin]), frame(2, [brin, kiri])), [kiri])
   // The same seat in the next round rolled again.

@@ -251,6 +251,9 @@ steps = ["render", "title"]
 - masc 가 직접 본 상자 실패는 어느 잭도 울리지 않는다. 연결 거절, 올리기 실패(`box_failed`), 명령에 닿지 못함(`command_unreached`)이 그렇다. masc 는 이 실패를 기록하고 시작한 Keeper 에게 알린다.
 - `concept-page-workshop`·`op-ed-desk` 템플릿의 검사는 `timeout_sec`·`argv`·`steps` 를 싣는다.
   운영자는 `runner` 와 `harness_sha256` 만 채운다. 그 단계를 보는 하네스와, 하네스가 보는 형식을 적은 지시문도 운영자가 만든다.
+- 빈 칸은 그룹 카드에 「상자 미지정」「하네스 미지정」으로 보이고, 채우기 전에는 검사가 시작되지 않는다.
+  그룹 파일 `<base>/.masc/config/groups/<그룹 id>.toml` 을 고치거나, `saveKeeperGroup` 에 채운 정의 목록을 `checks` 로 보낸다.
+  masc 는 검사를 시작할 때마다 그룹 파일을 읽는다. 고친 뒤 서버를 다시 띄우지 않아도 된다.
 
 ## 6. 실행 사이에 상자 되돌리기
 

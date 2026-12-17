@@ -413,6 +413,16 @@ export interface PatchbayTemplate {
   readonly card: PatchbayTemplateCard | null
 }
 
+/** What a `[[walks]]` table may hold, as the server's walk laws list it. */
+export interface PatchbayWalkVocabulary {
+  /** Every name a walk's `tools` may hold. */
+  readonly tools: readonly string[]
+  /** Every value a walk's `memory` may take. */
+  readonly memories: readonly string[]
+  /** The Keepers a walk may borrow: the Operator Keepers. Empty for a caller who is not an operator. */
+  readonly hostKeepers: readonly string[]
+}
+
 export interface PatchbaySnapshot {
   readonly groups: readonly PatchbayGroup[]
   readonly refusedGroups: readonly PatchbayRefusedFile[]
@@ -428,6 +438,7 @@ export interface PatchbaySnapshot {
   /** Every out jack the server offers on this rack, with whether something rings it. */
   readonly outJacks: readonly PatchbayOutJack[]
   readonly configuredKeeperNames?: readonly string[]
+  readonly walkVocabulary?: PatchbayWalkVocabulary
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
   /** Why the server could not read the passage record the cables' last passes and queued rows come from; null when it read it. */

@@ -495,6 +495,9 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
+  walk_tool_names : string list;
+  walk_memory_names : string list;
+  walk_host_keeper_names : string list;
   ai_cover_available : bool;
   passage_record : passage_record_view;
 }
@@ -1695,6 +1698,18 @@ let is_operator_access = function
   | Lane_addon_sources.Operator_configuration -> true
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
 
+(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
+   §3.10). The authorization records decide it, as for a running turn of that
+   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
+let is_operator_keeper keeper_name =
+  match Keeper_access.caller_of_keeper_turn keeper_name with
+  | Keeper_access.Operator_keeper_turn -> true
+  | Keeper_access.Caller (_ : Auth_gate.authenticated)
+  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Keeper_access.Unresolved_turn
+  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
+      false
+
 let operator_fusion_policy ~base_path access =
   if is_operator_access access then Fusion_config_loader.load ~base_path
   else Ok Fusion_config.disabled
@@ -2282,6 +2297,14 @@ let load_snapshot ~(config : Workspace_utils.config)
                Patchbay_goal_producer.Unreadable (sanitize detail))
          goal_producer);
     configured_keeper_names = configured_keepers;
+    walk_tool_names = Patchbay_walks.all_tool_names;
+    walk_memory_names = Patchbay_walks.all_memory_names;
+    walk_host_keeper_names =
+      (* Only an operator saves a patch that declares a walk, so only the
+         operator's editor is told which Keepers a walk may borrow. *)
+      (if is_operator_access access
+       then List.filter is_operator_keeper configured_keepers
+       else []);
     ai_cover_available =
       is_operator_access access
       &&
@@ -2478,18 +2501,6 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
               |> Result.map_error (fun error -> "Fusion preset " ^ name ^ ": " ^
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
-
-(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10). The authorization records decide it, as for a running turn of that
-   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
-let is_operator_keeper keeper_name =
-  match Keeper_access.caller_of_keeper_turn keeper_name with
-  | Keeper_access.Operator_keeper_turn -> true
-  | Keeper_access.Caller (_ : Auth_gate.authenticated)
-  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
-  | Keeper_access.Unresolved_turn
-  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-      false
 
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
@@ -4608,6 +4619,18 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
+        ; Schema.field "walkToolNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.walk_tool_names)
+        ; Schema.field "walkMemoryNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.walk_memory_names)
+        ; Schema.field "walkHostKeeperNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.walk_host_keeper_names)
         ; Schema.field "aiCoverAvailable"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]

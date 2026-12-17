@@ -5470,6 +5470,9 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
+  walkToolNames: [String!]!
+  walkMemoryNames: [String!]!
+  walkHostKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
   passageRecord: PatchbayPassageRecord!
 }

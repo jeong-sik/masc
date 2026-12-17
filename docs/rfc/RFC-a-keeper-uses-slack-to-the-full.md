@@ -21,7 +21,7 @@ Keeper 가 답을 끝내도 받은 메시지에는 👀 만 남는다. 끝났는
 그리고 빠진 것을 층으로 나눠 채운다(§3, §5).
 「Fully」의 판정은 §2 표의 각 줄이다. 줄마다 확인 방법을 붙인다.
 
-- 근거 기준: 코드는 main `5bb50e69e5c` 에서 읽었다. 「로컬」은 커밋은 있지만 main 에 없는 가지다.
+- 근거 기준: 코드는 main `5bb50e69e5c` 에서 읽었다. 「PR #n」은 열려 있지만 main 에 없는 가지다.
 - Slack 문서는 2026-12-17 04:56~05:10 UTC 에 읽었다. 원본은 Slack 이 내는 전체 문서 묶음 `docs.slack.dev/llms-full-platform.txt`(2026-12-16 23:50 GMT 수정, 1,384쪽)이고, 네 쪽은 따로 열어 같은지 확인했다.
 - 이 RFC 는 `RFC-a-keeper-answers-slack-with-rich-blocks-and-files.md`(이하 리치 RFC)를 대체하지 않는다. 리치 RFC 의 층 1~6 은 그대로 이 RFC 의 층 표에 들어간다.
 - 사실 문장은 코드와 문서 묶음에 대조하는 독립 리뷰를 한 번 거쳤다(12-17). 그때 나온 P1 둘(§3.2, §3.6)과 P2 여덟을 이 판에 반영했다.
@@ -38,7 +38,8 @@ Keeper 가 답을 끝내도 받은 메시지에는 👀 만 남는다. 끝났는
 - **[사실]** Slack 은 앱 메시지의 링크를 기본으로 모두 가져가 펼친다. LLM 이 쓴 메시지는 펼침을 끄라고 권한다(security 문서, prompt injection 절). masc 는 어디서도 끄지 않는다.
 - **[결정]** 이모지는 둘 다 한다. masc 가 턴 상태를 반응으로 보이고, 사람이 단 반응은 Keeper 입력이 된다(사용자, 12-17).
 - **[결정]** 검색도 둘 다 한다. 웹 검색을 Slack 턴에서 바로 쓰고 출처를 보인다. Slack 안 검색 도구(Real-time Search)를 새로 만든다(사용자, 12-17).
-- **[제안]** 층으로 나눠 채운다(§5). 작은 안전 고침과 체감이 큰 것을 앞에 둔다. S1·R1a 는 로컬 커밋이 있다.
+- **[결정]** §7 의 여섯 질문에 사용자가 답했다(12-17). W2 는 미룬다. E1 이모지는 기본 다섯에 설정으로 더한다. 손님 파일은 손님 대화에서 읽고, 주인 턴에는 한 줄만 넘긴다.
+- **[제안]** 층으로 나눠 채운다(§5). 작은 안전 고침과 체감이 큰 것을 앞에 둔다. L1·5a·S1·R1a 는 Draft PR 이 열려 있다(#60315~#60318).
 
 ## 1. 무엇을 읽었나
 
@@ -73,7 +74,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 |---|---|---|---|
 | 받은 이미지 읽기 | `url_private` + 봇 토큰 | 됨. 3초 ack 안에서만 내려받는다 | F1 |
 | 받은 PDF·문서 읽기 | 같음 | 안 됨. 한 줄만 간다 | F1 |
-| 받은 텍스트·CSV 읽기 | 같음 | 안 됨. 저장소가 텍스트를 거절한다 | 5a(로컬), F1 |
+| 받은 텍스트·CSV 읽기 | 같음 | 안 됨. 저장소가 텍스트를 거절한다 | 5a(#60316), F1 |
 | Slack Connect 가린 파일 | `files.info` | 안 됨. 「details withheld」만 간다 | F1 |
 | 파일 보내기 | 3단계 업로드 | 됨. `keeper_surface_post attachment_ids` | — |
 | 블록과 파일을 한 메시지로 | `completeUploadExternal blocks` | 안 됨. 둘을 같이 주면 거절한다 | L2 |
@@ -93,9 +94,9 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 기능 | Slack 이 주는 것 | 지금 | 층 |
 |---|---|---|---|
 | 사람 멘션 | `<@U…>` 표기, `rich_text` `user` 요소 | 됨. `@이름` 으로 바꾼다 | — |
-| 채널·그룹 멘션, `@here` | `<#C…>`, `<!subteam^…>`, `<!here>` | 안 됨. 표기 글자 그대로 | R1a(로컬) |
-| 링크와 이름 | `<url\|label>` | 안 됨. 표기 글자 그대로 | R1a(로컬) |
-| HTML 개체 `&lt;` | Slack 이 `& < >` 셋만 바꾼다 | 안 됨. 그대로 간다 | R1a(로컬) |
+| 채널·그룹 멘션, `@here` | `<#C…>`, `<!subteam^…>`, `<!here>` | 안 됨. 표기 글자 그대로 | R1a(#60318) |
+| 링크와 이름 | `<url\|label>` | 안 됨. 표기 글자 그대로 | R1a(#60318) |
+| HTML 개체 `&lt;` | Slack 이 `& < >` 셋만 바꾼다 | 안 됨. 그대로 간다 | R1a(#60318) |
 | 코드·인용·목록·서식 | `text` 의 mrkdwn, `rich_text` 블록 | mrkdwn 으로 간다. 코드 언어는 빠진다 | R1b(잰 뒤) |
 | 메시지 고침·지움 | `message_changed`·`message_deleted` | 안 됨. ack 하고 버린다 | R1c |
 | 버튼 누름 | `block_actions` | 피드백·도구 승인 버튼만 됨 | L6 |
@@ -112,7 +113,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 카드·캐러셀 | `card`, `carousel` | Keeper 가 JSON 을 손으로 쓸 때만 | L3 |
 | 스트림 안 블록 | `appendStream` 의 `blocks` 조각 | 글 조각만 보낸다. 끝낼 때(`stopStream`)는 블록을 붙인다(`lib/gate/slack_chat_stream.ml:195`) | R2 |
 | 템플릿 | Block Kit 템플릿 분류 | 안 됨 | L3 |
-| 거절 이유 | `response_metadata.messages` | 로컬(층 1) | L1 |
+| 거절 이유 | `response_metadata.messages` | #60315(층 1) | L1 |
 
 ### 2.5 이모지
 
@@ -131,14 +132,14 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 |---|---|---|
 | Slack 쓰는 법을 담은 스킬 | 없다. 내장 스킬 10개 중 Slack API 용은 0개다 | K1 |
 | Slack 도구의 늦은 실림 | `keeper_surface_react` 빼고 모두 도구 검색을 거친다 | K1 |
-| LLM 이 쓴 메시지의 링크 펼침 | 끄지 않는다 | S1(로컬) |
+| LLM 이 쓴 메시지의 링크 펼침 | 끄지 않는다 | S1(#60317) |
 | masc 손님(계정 없는 Slack 사람)의 도구 | 손님 walk 는 도구가 없다 | 범위 밖(손님 RFC) |
 
 ## 3. 설계
 
 ### 3.1 S1 — LLM 이 쓴 메시지는 링크를 펼치지 않는다
 
-로컬 커밋 `4b59e02e188`(가지 `feat/slack-llm-posts-do-not-unfurl`).
+PR #60317(가지 `feat/slack-llm-posts-do-not-unfurl`).
 
 `chat.postMessage` 본문을 만드는 두 곳에 `unfurl_links=false`, `unfurl_media=false` 를 싣는다.
 `unfurl_app_links` 는 빼면 `unfurl_links` 를 따른다(chat.postMessage 문서).
@@ -174,14 +175,17 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 | `Cancelled` | ⏹️ `black_square_for_stop`(이름은 시험 워크스페이스에서 확인 필요) |
 
 - 상태는 닫힌 합이다. 짝은 빠짐없이 `match` 로 적는다.
+- **더하는 이모지**(사용자, 12-17): 운영자는 `runtime.toml` 의 `[slack.status_reactions]` 에 상태마다 이모지 이름 목록을 적어 더한다. 키는 `queued`·`running`·`succeeded`·`failed`·`cancelled` 다섯뿐이다. 다른 키가 있으면 설정을 읽을 때 거절한다. 적은 이모지는 기본 이모지 뒤에 같이 달린다. 기본 이모지는 빠지지 않는다.
+- 이름이 워크스페이스에 없는 이모지는 Slack 이 `invalid_name` 으로 거절한다. 반응 실패와 같이 로그와 지표만 남긴다.
 - 한 턴이 기다리던 메시지 여럿을 같이 가져가도 메시지마다 operation 이 따로 있다(`batch_membership`). 메시지마다 자기 상태를 받는다.
 - 사람 답을 기다리는 턴은 따로 상태가 없어 ⏳ 로 보인다. 승인 대기는 세션 상태 `suspended` 가 이미 보인다.
-- 바꿀 때는 새 반응을 먼저 달고 옛 반응을 뗀다. 끝 상태에 닿으면 👀 와 ⏳ 를 모두 뗀다.
+- 바꿀 때는 새 반응을 먼저 달고 옛 반응을 뗀다. 끝 상태에 닿으면 `Queued`·`Running` 의 이모지를 기본과 더한 것 모두 뗀다.
 - 반응은 보이기만 한다(projection). 달기·떼기가 실패하면 로그와 지표만 남기고 operation 상태는 그대로 둔다.
 - 떼기가 실패하면 ⏳ 가 ✅ 옆에 남는다. 다시 시도하지 않는다.
 - 같은 봇이 단 반응은 이름으로만 구별된다. Keeper 가 `keeper_surface_react` 로 단 ⏳ 도 끝날 때 떨어진다. 받아들이는 비용이다.
 - 한도: `reactions.add` 는 Tier 3, `reactions.remove` 는 Tier 2 다. 메시지 하나에 많아야 달기 셋(👀·⏳·끝 표시)·떼기 둘이다.
 - 붙일 자리는 operation 상태가 바뀌는 곳이다. 정확한 함수는 층을 시작할 때 코드에서 찾는다.
+- 이 층의 PR 은 K1 Slack 스킬에 「언제 반응으로 답하는가」 줄을 더한다. 스킬이 아직 main 에 없으면 PR 본문에 남은 일로 적는다.
 - Discord 도 👀 를 단다(`server_discord_in_process_gateway.ml:757`). 같은 표를 Discord 에 쓰는 일은 Slack 층이 선 뒤 따로 한다.
 
 ### 3.3 E2 — 사람이 단 반응이 Keeper 입력이 된다
@@ -197,7 +201,7 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
   - `users.info` 의 팀으로 채운다. 이 칸도 지금 없어 더한다.
   - 팀을 모르면 받지 않는다.
 - **무엇을 뜻하는지**: Keeper 가 정한다. masc 는 이모지 이름을 데이터로 넘기고 「✅ 면 승인」 같은 분기를 만들지 않는다.
-- **깨우기**: 새 규칙을 만들지 않고 있는 두 길에 싣는다.
+- **깨우기**(사용자 확인, 12-17): 새 규칙을 만들지 않고 있는 두 길에 싣는다.
   - Keeper 가 쓴 메시지에 단 반응은 사람이 Keeper 에게 보낸 입력이다. 멘션 메시지처럼 턴을 연다.
   - 다른 메시지에 단 반응은 멘션 없는 채널 메시지처럼 주변 기록(attention)으로만 남는다(`server_slack_in_process_gateway.ml:1991-2047`).
 - **대화 기록**: 지금 반응 줄은 `{emoji; reacted_message_id}` 다(`keeper_chat_types.mli:156-159`).
@@ -210,15 +214,18 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 
 리치 RFC §3.5 의 층 5a·5b 다. 설계는 그 RFC 를 따른다.
 
-- 5a(로컬 가지 `feat/attachment-text-contract`): 저장소가 UTF-8 텍스트를 받고, Keeper 는 256 KiB 까지 읽는다. 12-17 리뷰 P1(텍스트 첨부가 비밀 가림을 건너뜀)과 P2(`text/html` 문서가 provider 로 감)를 고쳤다.
+- 5a(PR #60316, 가지 `feat/attachment-text-contract`): 저장소가 UTF-8 텍스트를 받고, Keeper 는 256 KiB 까지 읽는다. 12-17 리뷰 P1(텍스트 첨부가 비밀 가림을 건너뜀)과 P2(`text/html` 문서가 provider 로 감)를 고쳤다.
 - 5b: 내려받기를 3초 ack 밖, 턴 시작으로 옮긴다. hard cut 으로 `connector_attachments` 를 `{kind:"slack_file"}` 로 바꾼다(사용자 결정 12-14).
 - 더하는 것: Slack Connect 가 가린 파일은 `files.info` 로 다시 읽는다.
 - 더하는 것: `keeper_surface_read mode=thread` 가 메시지마다 파일 id·이름·크기와 반응을 같이 준다. Keeper 는 그중 하나를 골라 읽을 수 있다.
-- 손님 파일을 어떻게 다룰지는 §7 질문 6 이다.
+- **손님 파일**(사용자, 12-17 「읽을 수 있으면 읽어야지」): 두 가지를 같이 한다.
+  - 손님 walk 는 손님이 올린 파일 내용을 읽는다. 손님 walk 에는 도구가 없어서, 파일 내용이 무엇을 시켜도 할 수 있는 일이 없다.
+  - 도구가 있는 주인 턴에는 손님 파일 내용을 넣지 않는다. 이름·종류·크기 한 줄만 넘긴다. 주인 턴이 스레드를 읽을 때 손님 파일이 프롬프트 주입 통로가 되지 않는다.
+  - 이것은 누가 올린 파일인지 알아야 한다. 지금 `Attachment_store.can_keeper_read`(`lib/attachment_store/attachment_store.mli:354`)는 Keeper 단위로만 가린다. 첨부 참조에 올린 사람이 손님인지를 담는다.
 
 ### 3.5 R1 — 사람이 쓴 그대로 Keeper 가 읽는다
 
-**R1a**(로컬 커밋 `e190fb07fdc`·`72a336d82f4`, 가지 `feat/slack-reads-rich-text`): Slack 표기를 사람이 보는 글로 바꾼다.
+**R1a**(PR #60318, 가지 `feat/slack-reads-rich-text`): Slack 표기를 사람이 보는 글로 바꾼다.
 
 - `Slack_wire_text`(옛 `Slack_mention`)가 표기를 모두 닫힌 합으로 읽는다. 사람·채널·그룹 멘션, `@here`·`@channel`·`@everyone`, 날짜, 링크, 모르는 특수 표기다.
 - 보이는 글: `#general`, `@here`, `[label](url)`, 날짜의 대체글. 글 조각의 `&amp; &lt; &gt;` 를 푼다.
@@ -270,7 +277,8 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 - **막는 규칙**: Slack 은 이 API 의 결과를 저장하거나 복사하지 말라고 한다.
   - masc 는 도구 결과를 대화 기록·도구 blob·기억에 남긴다.
   - 그래서 이 도구의 결과는 「그 provider 호출에만 보이고, 기록에는 채널·ts·permalink 만 남는」 새 결과 종류가 필요하다.
-  - 턴 기록 파이프라인을 바꾸는 일이라 §7 질문 1 의 답을 받은 뒤 시작한다.
+  - 턴 기록 파이프라인을 바꾸는 일이다. 사용자는 파이프라인을 바꾸지 않기로 했다(12-17). `keeper_fork` 로 우회할 수도 없다. fork 는 도구가 없고, 결과가 durable 턴으로 돌아온다.
+  - **그래서 W2 는 미룬다.** 저장하지 않는 도구 결과가 다른 까닭으로 생기면 다시 본다.
 
 ### 3.9 K1 — Slack 스킬과 도구 실림
 
@@ -306,12 +314,12 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| L1 | Slack 거절 이유를 Keeper 에게(리치 RFC 층 1). 로컬 가지 `feat/slack-refusal-reason-l1`, 리뷰 P2 둘 고침 | `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
-| 5a | 텍스트 첨부(리치 RFC 층 5a). 로컬 가지 `feat/attachment-text-contract`, 리뷰 P1·P2 고침 | 256 KiB 텍스트를 읽고, 1바이트 넘으면 거절 이유를 말한다. 비밀은 가려 저장된다 |
-| S1 | 링크 펼침 끄기. 로컬 커밋 | 보낸 본문 두 곳 모두 두 칸이 `false` 다. URL 이 든 Keeper 답에 미리보기가 없다 |
-| R1a | Slack 표기 읽기. 로컬 커밋 | `a &lt; b <#C1\|general> <!here> <https://x\|x 문서>` 가 `a < b #general @here [x 문서](https://x)` 로 Keeper 에게 간다. 스레드 읽기도 같다 |
-| E1 | 턴 상태 반응 | 채널 멘션 하나에 👀→⏳→✅ 가 차례로 보이고 끝나면 ✅ 만 남는다. 실패는 ❌, 멈춤은 ⏹️ 다. 반응 실패는 operation 상태를 바꾸지 않는다 |
-| F1 | 받은 파일 모두 읽기(리치 RFC 층 5b) | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다 |
+| L1 | Slack 거절 이유를 Keeper 에게(리치 RFC 층 1). #60315, 리뷰 P2 둘 고침 | `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
+| 5a | 텍스트 첨부(리치 RFC 층 5a). #60316, 리뷰 P1·P2 고침 | 256 KiB 텍스트를 읽고, 1바이트 넘으면 거절 이유를 말한다. 비밀은 가려 저장된다 |
+| S1 | 링크 펼침 끄기. #60317 | 보낸 본문 두 곳 모두 두 칸이 `false` 다. URL 이 든 Keeper 답에 미리보기가 없다 |
+| R1a | Slack 표기 읽기. #60318 | `a &lt; b <#C1\|general> <!here> <https://x\|x 문서>` 가 `a < b #general @here [x 문서](https://x)` 로 Keeper 에게 간다. 스레드 읽기도 같다 |
+| E1 | 턴 상태 반응 | 채널 멘션 하나에 👀→⏳→✅ 가 차례로 보이고 끝나면 ✅ 만 남는다. 실패는 ❌, 멈춤은 ⏹️ 다. `[slack.status_reactions]` 에 더한 이모지도 같이 달리고 떨어진다. 반응 실패는 operation 상태를 바꾸지 않는다 |
+| F1 | 받은 파일 모두 읽기(리치 RFC 층 5b) | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. 손님이 올린 CSV 는 손님 walk 가 읽고, 주인 턴의 스레드 읽기에는 이름·종류·크기 한 줄만 있다 |
 | E2 | 사람 반응을 입력으로 | Keeper 답에 👍 를 달면 Keeper 턴이 열리고 입력에 그 반응이 있다. 다른 메시지 반응은 주변 기록에만 있다. 다른 Keeper 앱의 E1 반응으로는 턴이 안 열린다 |
 | R2 | 차트(리치 RFC 층 2 포함) | ` ```chart ` 가 든 답이 한 메시지에 `data_visualization` 으로 그려진다 |
 | R1c | 고침·지움 기록 | 사람이 고친 메시지가 주변 기록에 새 글로 남는다. masc 가 고친 승인 글은 남지 않는다 |
@@ -319,14 +327,15 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 | K1 | Slack 스킬 | `keeper_capability_search` 가 「Slack 표」로 이 스킬을 찾는다 |
 | L3·L4·L6 | 템플릿, 턴을 끝내지 않는 블록 도구, 템플릿 버튼(리치 RFC 층 3·4·6) | 리치 RFC §5 의 확인 줄 |
 | R1b | `rich_text` 읽기 | 잰 결과가 PR 에 있다. 만들면 코드 언어가 Keeper 입력에 있다 |
-| W2 | Slack 안 검색 | §7 질문 1 의 답 뒤. 검색 결과 본문이 대화 기록·blob 어디에도 남지 않는다 |
+| W2 | Slack 안 검색 — 미룸(§3.8) | 저장하지 않는 도구 결과가 생긴 뒤. 검색 결과 본문이 대화 기록·blob 어디에도 남지 않는다 |
 | G1 | 그룹 DM | 그룹 DM 의 멘션에 Keeper 가 답한다 |
 
 순서의 까닭:
 
-- L1·5a·S1·R1a 는 코드와 리뷰가 끝났다. 올리기만 하면 된다.
+- L1·5a·S1·R1a 는 코드와 리뷰가 끝났다. Draft PR 이 열려 있다.
 - E1·F1 은 사용자가 Slack 에서 바로 느끼는 것이다.
-- R1b·W2 는 재거나 정할 것이 남아 있어 뒤에 둔다.
+- R1b 는 잴 것이 남아 있어 뒤에 둔다. W2 는 미뤘다.
+- R2 는 L4 가 main 에 들어간 뒤에 한다. 둘 다 답 글을 블록으로 만드는 `content_blocks_of_text` 를 고친다.
 
 각 층은 main 위의 짧은 stack 하나다. 빌드와 시험은 CI `test.yml` 대상 실행으로 한다.
 
@@ -339,15 +348,19 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
   - `dashboard/src/workspaces/settings/connector-slack-section.ts:824`: 「14개 Bot Scope·9개 이벤트」라는 고정 문구가 있다.
   - `docs/guides/slack-keeper-app.ko.md`, `docs/CONNECTOR-CONFIG-SCHEMA.md`.
 
-## 7. 열린 질문
+## 7. 사용자 답 (12-17)
 
-1. **W2 결과 보관**: Real-time Search 결과를 저장하지 않으려면 「그 호출에만 보이는 도구 결과」가 필요하다. 턴 기록 파이프라인을 바꿔 이것을 만들까, W2 를 미룰까?
-2. **E2 깨우기**: Keeper 가 쓴 메시지의 반응은 턴을 열고, 다른 메시지의 반응은 주변 기록으로만 남긴다. 이대로 할까?
-3. **Slack 데이터 보관**: Slack 에이전트 설계 문서는 메타데이터만 저장하라고 권한다. masc 는 Slack 대화와 첨부를 durable 하게 저장한다. 개인 워크스페이스에서 self-host 로 쓰는 지금은 현행을 유지할까?
-4. **E1 이모지**: 👀⏳✅❌⏹️ 다섯으로 할까?
-5. **§4 목록**: 지금 넣을 것이 있는가?
-6. **F1 손님 파일**: masc 계정 없는 Slack 손님이 올린 파일을 어떻게 다룰까?
-   - 지금 손님 대화는 도구 없는 walk 라 파일을 읽을 길이 없다.
-   - 위험은 도구가 있는 주인 턴에서 생긴다. 그 턴이 스레드를 읽을 때 손님 파일 내용이 같이 들어오면 프롬프트 주입 통로가 된다.
-   - 첨부 읽기 권한(`Attachment_store.can_keeper_read`, `lib/attachment_store/attachment_store.mli:354`)은 Keeper 단위로만 가린다. 누가 올렸는지는 보지 않는다.
-   - 후보: (a) 손님 파일 내용은 손님 walk 에서만 읽는다. (b) 주인 턴에는 손님 파일의 이름·종류·크기 한 줄만 넘긴다.
+| 질문 | 답 | 반영한 곳 |
+|---|---|---|
+| 1. W2 결과 보관 | 턴 기록 파이프라인은 바꾸지 않는다. W2 는 미룬다 | §3.8, §5 |
+| 2. E2 깨우기 | 이대로. Keeper 가 쓴 메시지의 반응은 턴을 열고, 다른 메시지의 반응은 주변 기록이다 | §3.3 |
+| 3. Slack 데이터 보관 | masc 기본(durable 저장)을 따른다 | 아래 |
+| 4. E1 이모지 | 기본 다섯(👀⏳✅❌⏹️)에 설정으로 더한다 | §3.2 |
+| 5. §4 목록 | 넣을 것 없다 | §4 그대로 |
+| 6. F1 손님 파일 | 읽을 수 있으면 읽는다. 후보 (a)·(b) 를 같이 한다 | §3.4 |
+
+질문 3 의 전제를 고친다. 이 RFC 초안은 「개인 워크스페이스에서 self-host 로 쓰는 지금」이라고 적었다. 실제로는 여러 사람이 함께 쓰는 워크스페이스에서도 쓴다. 그래도 답은 durable 저장이다.
+
+- 기간으로 지우는 보관 한도는 없다(코드 읽기, 12-17).
+- 지우는 길은 둘이다. 주인이 대화를 지우는 길(`lib/server/server_keeper_conversation_purge.ml`)과 참조가 끊긴 첨부를 지우는 길(`Attachment_store.delete_unreferenced`)이다.
+- Slack 주변 기록(attention)이 대화 지우기에 같이 지워지는지는 확인 필요다. 보관 한도가 필요해지면 별도 RFC 로 다룬다.

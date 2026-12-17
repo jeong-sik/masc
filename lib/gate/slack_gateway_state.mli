@@ -35,32 +35,23 @@ type envelope_kind =
           feedback buttons. *)
   | Ignored_env of string  (** Known envelope type we don't act on (slash_commands). *)
 
-(** Whether the app may see a file's metadata. Slack documents [visible] and
-    [check_file_info] but does not enumerate the field, so an unrecognised value
-    is carried through rather than folded into either known case. *)
-type file_access =
+(** {!Slack_file_object.access}. *)
+type file_access = Slack_file_object.access =
   | Visible
-  | Check_file_info  (** Slack Connect: metadata needs a separate files.info call. *)
+  | Check_file_info
   | Unknown_access of string
 
-(** A file on an inbound message. Slack guarantees only [id]: [name] may be null
-    for unnamed files, and [permalink]/[url_private]/[url_private_download]
-    need the files:read scope. Everything else is therefore optional rather
-    than required. *)
-type inbound_file =
+(** A file on an inbound message: {!Slack_file_object.t}. *)
+type inbound_file = Slack_file_object.t =
   { if_id : string
   ; if_name : string option
   ; if_mimetype : string option
-  ; if_size : int option  (** Bytes. *)
+  ; if_size : int option
   ; if_permalink : string option
   ; if_access : file_access option
   ; if_url_private : string option
   ; if_url_private_download : string option
   }
-
-val inbound_file_download_url : inbound_file -> string option
-(** Preferred private download URL for an inbound file:
-    [if_url_private_download] when present, otherwise [if_url_private]. *)
 
 (** The readable body of a message: its text, plus one line per file. A file
     posted with no message arrives with [text] empty, so the files are the whole

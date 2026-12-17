@@ -237,6 +237,25 @@ val conversations_info :
     [groups:read] (private) on the token; without them Slack answers
     [missing_scope], which is a typed {!Slack_api} error and not a crash. *)
 
+val files_info :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  file_id:string ->
+  unit ->
+  (Slack_file_object.t, error) result
+(** [files.info] for one file. An event in a Slack Connect channel names a
+    file by ID only ([file_access]: [check_file_info]); this answers the rest.
+    Needs [files:read]. *)
+
+val build_files_info_request :
+  token:string -> file_id:string -> string * (string * string) list * string
+
+val parse_files_info_response :
+  status:int -> body:string -> (Slack_file_object.t, error) result
+(** Classifies a [files.info] response as {!parse_users_info_response} does:
+    non-2xx HTTP status is [Http_status]; Slack's [ok=false] is [Slack_api]. *)
+
 val users_info :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

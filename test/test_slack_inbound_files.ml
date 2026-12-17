@@ -34,6 +34,7 @@ let url id = "https://files.slack.com/files-pri/T123-" ^ id ^ "/download/f"
 let failure_name = function
   | Files.Not_a_slack_turn -> "Not_a_slack_turn"
   | Files.Token_unavailable _ -> "Token_unavailable"
+  | Files.Details_unavailable _ -> "Details_unavailable"
   | Files.No_download_url -> "No_download_url"
   | Files.Unreadable_format -> "Unreadable_format"
   | Files.Download_failed _ -> "Download_failed"
@@ -62,8 +63,31 @@ let downloads answers =
   in
   requests, download
 
-let resolve ?(token = Ok "xoxb-test") ~download store files =
-  Files.For_testing.resolve ~token:(fun () -> token) ~download ~store ~created_by:"U123" files
+(* Answers [files.info] for each ID the test names, and counts the requests. *)
+let details answers =
+  let requests = ref [] in
+  let describe ~token ~file_id =
+    requests := (token, file_id) :: !requests;
+    match List.assoc_opt file_id answers with
+    | Some described -> Ok described
+    | None -> Error (Files.Details_unavailable "slack api: file_not_found")
+  in
+  requests, describe
+
+let described ?name ?mimetype ?size ?url if_id : Slack_file_object.t =
+  { if_id
+  ; if_name = name
+  ; if_mimetype = mimetype
+  ; if_size = size
+  ; if_permalink = None
+  ; if_access = Some Slack_file_object.Visible
+  ; if_url_private = url
+  ; if_url_private_download = None
+  }
+
+let resolve ?(token = Ok "xoxb-test") ?(describe = snd (details [])) ~download store files =
+  Files.For_testing.resolve ~token:(fun () -> token) ~describe ~download ~store
+    ~created_by:"U123" files
 
 let test_an_image_and_a_text_file_are_handed_on () =
   with_store @@ fun store ->
@@ -100,17 +124,66 @@ let test_an_image_and_a_text_file_are_handed_on () =
 let test_files_the_turn_does_not_read_are_not_downloaded () =
   with_store @@ fun store ->
   let requests, download = downloads [] in
+  let asked, describe = details [] in
   let loaded =
-    resolve ~download store
+    resolve ~describe ~download store
       [ file ~name:"bundle.zip" ~mimetype:"application/zip" ~url:(url "F1") "F1"
-      ; file ~name:"talk.mp3" ~mimetype:"audio/mpeg" ~url:(url "F2") "F2"
-      ; file ~name:"shot.png" ~mimetype:"image/png" "F3"
+      ; file ~name:"talk.mp3" ~mimetype:"audio/mpeg" "F2"
       ]
   in
   check (list pair) "each gets its reason"
-    [ "F1", "Unreadable_format"; "F2", "Unreadable_format"; "F3", "No_download_url" ]
+    [ "F1", "Unreadable_format"; "F2", "Unreadable_format" ]
     (failures loaded);
-  check int "no request was made" 0 (List.length !requests)
+  check int "no request was made" 0 (List.length !requests);
+  check int "and files.info was not asked" 0 (List.length !asked)
+
+(* A Slack Connect event carries the file's ID and nothing else. *)
+let test_a_withheld_file_is_read_through_files_info () =
+  with_store @@ fun store ->
+  let requests, download =
+    downloads
+      [ url "F1", (tiny_png, Some "image/png"); url "F2", ("a,b\n1,2\n", Some "text/csv") ]
+  in
+  let asked, describe =
+    details [ "F1", described ~name:"shot.png" ~mimetype:"image/png" ~url:(url "F1") "F1" ]
+  in
+  let loaded =
+    resolve ~describe ~download store
+      [ file "F1"; file ~name:"t.csv" ~mimetype:"text/csv" ~url:(url "F2") "F2" ]
+  in
+  check (list pair) "nothing failed" [] (failures loaded);
+  (match loaded.files with
+   | [ image; _ ] ->
+     check bool "the type files.info gave makes it an image" true
+       (image.att_type = Attachment_store.Image);
+     check string "and its name is kept" "shot.png" image.name
+   | _ -> fail "expected both files");
+  check (list pair) "only the file with no URL is asked about" [ "xoxb-test", "F1" ] !asked;
+  check int "both are downloaded" 2 (List.length !requests)
+
+let test_files_info_decides_what_a_withheld_file_is () =
+  with_store @@ fun store ->
+  let requests, download = downloads [] in
+  let maximum = Keeper_vision_tool.max_image_bytes () in
+  let _, describe =
+    details
+      [ "F1", described ~name:"bundle.zip" ~mimetype:"application/zip" ~url:(url "F1") "F1"
+      ; "F2", described ~mimetype:"image/png" ~size:(maximum + 1) ~url:(url "F2") "F2"
+      ; "F3", described ~name:"shot.png" ~mimetype:"image/png" "F3"
+      ]
+  in
+  let loaded = resolve ~describe ~download store [ file "F1"; file "F2"; file "F3"; file "F4" ] in
+  check (list pair) "each gets its reason"
+    [ "F1", "Unreadable_format"
+    ; "F2", "Over_message_budget"
+    ; "F3", "No_download_url"
+    ; "F4", "Details_unavailable"
+    ]
+    (failures loaded);
+  check (list (option string)) "a failure names the file as Slack described it"
+    [ Some "bundle.zip"; None; Some "shot.png"; None ]
+    (List.map (fun ((file : Payload.slack_file), _) -> file.name) loaded.failures);
+  check int "none is downloaded" 0 (List.length !requests)
 
 let test_a_login_page_is_not_the_file () =
   with_store @@ fun store ->
@@ -194,6 +267,10 @@ let () =
             test_an_image_and_a_text_file_are_handed_on
         ; test_case "files the turn does not read are not downloaded" `Quick
             test_files_the_turn_does_not_read_are_not_downloaded
+        ; test_case "a withheld file is read through files.info" `Quick
+            test_a_withheld_file_is_read_through_files_info
+        ; test_case "files.info decides what a withheld file is" `Quick
+            test_files_info_decides_what_a_withheld_file_is
         ; test_case "a login page is not the file" `Quick test_a_login_page_is_not_the_file
         ; test_case "opaque bytes are judged before the store keeps them" `Quick
             test_opaque_bytes_are_judged_before_the_store_keeps_them

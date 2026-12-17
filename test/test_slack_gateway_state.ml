@@ -696,7 +696,7 @@ let test_decode_file_with_everything () =
     Alcotest.(check (option string))
       "download_url prefers url_private_download"
       (Some "https://files.slack.com/files-pri/T1-F1/download/shot.png")
-      (S.inbound_file_download_url f)
+      (Slack_file_object.download_url f)
   | other -> failf "expected one file, got %d" (List.length other)
 
 let test_decode_file_download_url_falls_back_to_url_private () =
@@ -716,7 +716,7 @@ let test_decode_file_download_url_falls_back_to_url_private () =
     Alcotest.(check (option string))
       "falls back to url_private"
       (Some "https://files.slack.com/files-pri/T1-F4/photo.jpg")
-      (S.inbound_file_download_url f)
+      (Slack_file_object.download_url f)
   | other -> failf "expected one file, got %d" (List.length other)
 
 (* Only [id] is promised, so an id-only file is kept and described as best we

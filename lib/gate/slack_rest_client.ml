@@ -1,6 +1,6 @@
 (* Slack_rest_client — outbound Slack Web API (chat.postMessage, reactions.add,
-   auth.test, users.info, conversations.info, conversations.history and
-   conversations.replies).
+   auth.test, users.info, files.info, conversations.info,
+   conversations.history and conversations.replies).
 
    Thin wrapper over {!Masc_http_client.post_sync}, mirroring
    {!Discord_rest_client}. Slack uses a bot token ([xoxb-...]) for outbound
@@ -390,6 +390,36 @@ let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_conversations_info_response ~status ~body
+
+let build_files_info_request ~token ~file_id =
+  let url = "https://slack.com/api/files.info" in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  (url, headers, form_encode [ ("file", file_id) ])
+
+let parse_files_info_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
+    | Ok json ->
+      (match Gate_rest_json.bool_field "ok" json with
+       | Some true ->
+         (match Gate_rest_json.object_field "file" json with
+          | None -> Error (Other "ok=true but missing 'file'")
+          | Some file ->
+            (match Slack_file_object.decode (Gate_rest_json.to_yojson file) with
+             | Some file -> Ok file
+             | None -> Error (Other "ok=true but missing file.id")))
+       | Some false | None -> Error (refusal_of_answer json))
+
+let files_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
+  let (url, headers, body) = build_files_info_request ~token ~file_id in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_files_info_response ~status ~body
 
 let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =

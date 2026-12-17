@@ -4,8 +4,8 @@
 
     A folder template carries it as [<id>/card.toml]. The card is a file of its
     own: the patch file is read as a saved patch is, and a saved patch has no
-    place in the menu. A template with no card is offered all the same, and
-    the menu lists it with the server's other templates. *)
+    place in the menu. A [<id>.toml] template has no card, and the menu lists
+    it with the server's other templates. *)
 
 (** The section of the menu that lists the template. *)
 type category =

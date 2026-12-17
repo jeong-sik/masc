@@ -876,7 +876,8 @@ Keeper 의 도구 호출이 승인을 기다리면 승인 큐가 대기 행을 �
   - 카드는 순서(`order`), 분류(`category`), 짧은 이름(`short_label`), 요약(`summary`)을 적는다.
   - 출력 연결(`output_binding`)은 적지 않아도 된다. 값은 `chosen_installation` 하나다. 템플릿 케이블이 적은 Add-on 출력을, 적용할 때 운영자가 고른 실행 중인 설치에서 가져온다.
   - 카드의 분류와 출력 연결은 적힌 그대로 비교한다. 앞뒤 공백이 있으면 거절한다. 짧은 이름과 요약만 앞뒤 공백을 지운다.
-  - 서버가 읽지 못하는 카드는 그 템플릿을 거절한다. 카드가 없는 템플릿은 메뉴의 「서버 템플릿 · 꺼진 초안」에 보인다.
+  - 카드가 없거나 서버가 읽지 못하는 폴더 템플릿은 거절한다. 메뉴는 카드가 있는 템플릿만 그룹과 같이 적용한다. 카드 없이 실린 그룹은 쓸 길이 없다.
+  - `<id>.toml` 하나로 된 템플릿에는 카드도 그룹도 없다. 메뉴의 「서버 템플릿 · 꺼진 초안」에 보인다.
   - 카드를 패치 파일에 넣지 않는다. 같은 파서가 저장한 패치를 읽고, 저장한 패치에는 메뉴 자리가 없다.
 - 이 개정이 더하는 GraphQL 표면(§7.2 `produced`, §7.9 `templates`, §7.11 `Goal.measurements`)은 task-4486 의 id 권고를 따른다. `Node` 가 아닌 새 타입에 `id: String` 을 두지 않는다. 실체면 `Node` 를 구현하고, 아니면 `templateId` 처럼 이름 붙인 id 를 쓴다([RFC-a-client-asks-by-name-and-the-shape-is-written-once.md](RFC-a-client-asks-by-name-and-the-shape-is-written-once.md) §3.7).
 

@@ -337,8 +337,13 @@ let test_scan_reads_folder_templates () =
        [requires]\nidentity = [\"cloudflare\"]\n"
       name
   in
+  let card =
+    "[card]\norder = 1\ncategory = \"starter\"\nshort_label = \"책상\"\n\
+     summary = \"작업을 그룹에 넘깁니다.\"\n"
+  in
   let contents =
     [
+      ("patch-templates/desk/card.toml", card);
       ("patch-templates/desk/patch.toml", patch_to "writers");
       ("patch-templates/desk/groups/writers.toml", group "Writers");
       ("patch-templates/desk/groups/spare.toml", group "Spare");
@@ -416,8 +421,8 @@ let test_scan_reads_folder_templates () =
          (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason))
        scan.refused)
 
-(* A folder template may carry the card the dashboard's template menu shows. A
-   card the parser refuses refuses its template, as a broken group does. *)
+(* A folder template carries the card the dashboard's template menu shows. One
+   with no card, or with a card the parser refuses, is refused. *)
 let test_scan_reads_template_cards () =
   let patch name = Printf.sprintf "[patch]\nname = \"%s\"\n" name in
   let card extra =
@@ -429,7 +434,7 @@ let test_scan_reads_template_cards () =
     [
       ("patch-templates/desk/patch.toml", patch "desk");
       ("patch-templates/desk/card.toml", card "output_binding = \"chosen_installation\"\n");
-      ("patch-templates/plain/patch.toml", patch "plain");
+      ("patch-templates/cardless/patch.toml", patch "cardless");
       ("patch-templates/flat.toml", patch "flat");
       ("patch-templates/named/patch.toml", patch "named");
       ("patch-templates/named/card.toml", card "name = \"도구\"\n");
@@ -452,7 +457,6 @@ let test_scan_reads_template_cards () =
       ( "desk",
         [ "3"; "tools_addons"; "도구 감지"; "실패하면 구조 그룹을 깨웁니다."; "chosen_installation" ] );
       ("flat", [ "no card" ]);
-      ("plain", [ "no card" ]);
     ]
     (List.map
        (fun (t : Patchbay_templates.template) -> (t.patch.id, card_fields t.card))
@@ -469,6 +473,10 @@ let test_scan_reads_template_cards () =
         "duplicate_id",
         "both patch-templates/both.toml and patch-templates/both/ are shipped" );
       ("broken", "invalid_toml", card_detail "[card\n");
+      (* The menu applies a template with its groups from its card. *)
+      ( "cardless",
+        "io_error",
+        "config/patch-templates/cardless/card.toml is not in this build" );
       ("gone", "io_error", "config/patch-templates/gone/card.toml is not in this build");
       ( "headless",
         "io_error",

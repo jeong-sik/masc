@@ -127,28 +127,24 @@ let read_groups ~read ~template_id groups =
   in
   go [] groups
 
-let read_card ~read ~template_id = function
-  | None -> Ok None
-  | Some rel -> (
-      match read rel with
-      | None -> Error (Unreadable { template_id; file = rel })
-      | Some content -> (
-          match Patchbay_template_card.parse_toml content with
-          | Ok card -> Ok (Some card)
-          | Error error -> Error (Card_refused { template_id; error })))
+let read_card ~read ~template_id rel =
+  match read rel with
+  | None -> Error (Unreadable { template_id; file = rel })
+  | Some content -> (
+      match Patchbay_template_card.parse_toml content with
+      | Ok card -> Ok card
+      | Error error -> Error (Card_refused { template_id; error }))
 
 let read_folder ~read ~template_id ~patch ~groups ~card =
-  let patch_rel =
-    under_dir
-      (Printf.sprintf "%s/%s"
-         (Patchbay_first_class.slug_to_string template_id)
-         folder_patch_file)
+  (* A folder ships both files. One that is not listed is refused by its path. *)
+  let shipped file = function
+    | Some rel -> Ok rel
+    | None ->
+        let folder = Patchbay_first_class.slug_to_string template_id in
+        Error (Unreadable { template_id; file = under_dir (folder ^ "/" ^ file) })
   in
-  let* doc =
-    match patch with
-    | None -> Error (Unreadable { template_id; file = patch_rel })
-    | Some rel -> read_patch ~read ~template_id rel
-  in
+  let* patch_rel = shipped folder_patch_file patch in
+  let* doc = read_patch ~read ~template_id patch_rel in
   let* carried = read_groups ~read ~template_id groups in
   let carried =
     List.sort
@@ -171,8 +167,9 @@ let read_folder ~read ~template_id ~patch ~groups ~card =
     | Some group_id -> Error (Group_not_carried { template_id; group_id })
     | None -> Ok ()
   in
-  let* card = read_card ~read ~template_id card in
-  Ok { patch = doc; groups = carried; card }
+  let* card_rel = shipped folder_card_file card in
+  let* card = read_card ~read ~template_id card_rel in
+  Ok { patch = doc; groups = carried; card = Some card }
 
 (* One template id and the files that give it. *)
 type candidate = {

@@ -4357,7 +4357,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (t : template_view) -> t.template_groups)
         ; Schema.field "card"
             ~doc:
-              "The folder's card.toml. Null for a template that is a patch alone, for a folder with no card and for a fusion template; the menu lists such a template with the server's other templates."
+              "The folder's card.toml. Null for a template that is a patch alone, as a fusion template is; it carries no group, and the menu lists it with the server's other templates."
             ~typ:template_card_typ
             ~args:Arg.[]
             ~resolve:(fun _ (t : template_view) -> t.template_card)

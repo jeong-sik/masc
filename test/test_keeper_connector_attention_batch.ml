@@ -287,7 +287,7 @@ let connector_event_ids_of_queue queue =
   |> List.sort String.compare
 ;;
 
-let with_ctx keeper_name f =
+let with_ctx ?mode keeper_name f =
   Eio_main.run
   @@ fun env ->
   Masc_test_deps.ensure_rng_initialized ();
@@ -311,6 +311,8 @@ let with_ctx keeper_name f =
   @@ fun () ->
   let config = Workspace.default_config base_path in
   let meta = test_meta keeper_name in
+  let meta = match mode with
+    | None -> meta | Some activation_mode -> {meta with activation_mode} in
   ignore (Keeper_registry.For_testing.register ~base_path keeper_name meta);
   let ctx : _ Keeper_types_profile.context =
     { config
@@ -460,7 +462,7 @@ let test_fork_delivery_protects_one_source () =
   let store_result r = require (Result.map_error Store.describe r) in
   let route thread_id = Keeper_continuation_channel.dashboard ~thread_id |> require in
   List.iter (fun board_first ->
-    with_ctx "fork-returns" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    with_ctx ~mode:Keeper_activation_mode.On_demand "fork-returns" (fun ~base_path ~keeper_name ~meta ~ctx ->
       let directory = Common.masc_dir_from_base_path ~base_path in
       let store = store_result (Store.open_store ~directory) in
       let keeper = keeper_name and trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
@@ -494,6 +496,56 @@ let test_fork_delivery_protects_one_source () =
         let source = require (Keeper_fork_join.stimulus done_row ~receipt) in
         ignore (store_result (Store.change store ~now:4. done_row (Acknowledge receipt)));
         source in
+      let personal = fork "additional" None in
+      let carried =
+        let event : Q.patchbay_event =
+          { pe_event_id = "webhook:" ^ String.make 64 'd'; pe_sentence = "queued for the next tick"
+          ; pe_outcome=None; pe_operator_authority=false; pe_cue=None } in
+        Q.{post_id=patchbay_event_post_id event; urgency=Low; arrived_at=5.;
+           payload=Patchbay_event event} in
+      (match Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
+               ~base_path keeper_name personal with
+       | Stimulus_enqueued -> () | _ -> fail "additional completion not accepted");
+      let take ?(active = meta) expected =
+        let batch =
+          (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+             ~ctx ~meta_after_triage:active ~pending_board_events:[]).source_batch in
+        check (list string) "the other input stays queued" [expected.Q.post_id]
+          (List.map (fun (s:Q.stimulus) -> s.post_id) (Batch.stimuli batch));
+        List.iter (fun selection ->
+          Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+            ~base_path keeper_name ~applied_at:(Unix.gettimeofday ()) ~selection |> require |> ignore)
+          (Batch.selections batch) in
+      let flag = Env_config.KeeperReactive.enabled_env in
+      Config_boot_overrides.reset_for_tests ();
+      Config_boot_overrides.declare_file_owned [flag];
+      Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
+        Config_boot_overrides.set flag "false";
+        let status expected =
+          check bool "the queue reflects actual turn authority" true
+            (Patchbay_runtime.keeper_status ~base_path keeper = expected) in
+        let entry = Keeper_registry.get ~base_path keeper |> Option.get in
+        Atomic.set entry.fiber_wakeup false;
+        status Patchbay_engine.Member_idle;
+        Atomic.set entry.fiber_wakeup true;
+        status Patchbay_engine.Member_idle;
+        Atomic.set entry.fiber_wakeup false;
+        enqueue_exn ~base_path keeper_name carried;
+        check (list string) "a fresh queue offers the fork before carry"
+          [personal.post_id; carried.post_id]
+          (Keeper_registry_event_queue.intake_selections_result ~base_path keeper |> require
+           |> List.map (fun (s:Keeper_event_queue_state.pending_selection) -> s.source.post_id));
+        status Patchbay_engine.Member_idle;
+        take carried;
+        status Patchbay_engine.Member_idle;
+        let schedule = { (scheduled_wake_stimulus ~occurrence:1 ~arrived_at:6.)
+                         with urgency=Q.Normal } in
+        enqueue_exn ~base_path keeper_name schedule;
+        status Patchbay_engine.Member_busy;
+        take ~active:{meta with activation_mode = Keeper_activation_mode.Autonomous} schedule;
+        Config_boot_overrides.set flag "true";
+        status Patchbay_engine.Member_busy;
+        take personal);
       let a = route "first" and b = route "second" in
       let a1 = fork "a1" (Some a) and b1 = fork "b1" (Some b) in
       let a2 = fork "a2" (Some a) and private_result = fork "personal" None in
@@ -502,6 +554,13 @@ let test_fork_delivery_protects_one_source () =
         let c = Option.get (Q.fork_completion a1) in
         let other = {c with fk_id = String.make 64 'b'} in
         {a1 with post_id = Q.fork_completion_post_id other; payload = Fork_completed other} in
+      let eligible current =
+        Keeper_fork_workspace.may_wake ~base_path ~keeper ~enabled:true ~trace:current in
+      check bool "unmatched reference is retained but cannot make a group busy" false
+        (eligible trace unavailable);
+      check bool "another lifetime cannot take the completion" false
+        (eligible "recreated" a1);
+      check bool "current receipt can wake the member" true (eligible trace a1);
       let sources = if board_first then [board; a1; b1; a2; private_result]
         else [a1; board; b1; a2; private_result] in
       List.iter (fun source ->

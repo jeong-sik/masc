@@ -8,9 +8,11 @@ Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
+Extract Inlined Constant List.app => "Stdlib.List.append".
+Extract Inlined Constant List.filter => "Stdlib.List.filter".
 Extract Inlined Constant List.length => "Stdlib.List.length".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "keeper_fork_laws.ml" schedule eligible relevance_of occupied settled transition quarantined replay_delivery issue_allowed reserve prepared may_launch
+Extraction "keeper_fork_laws.ml" schedule eligible duty_first relevance_of occupied settled transition quarantined replay_delivery issue_allowed reserve prepared may_launch
   model_admission before_request question_guard next_grace lost_read recovery_committed can_recheck.

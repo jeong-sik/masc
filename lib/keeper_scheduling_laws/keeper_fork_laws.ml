@@ -24,14 +24,6 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
-(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
-
-let filter f =
-  let rec filter0 = function
-  | [] -> []
-  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
-  in filter0
-
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -307,7 +299,7 @@ let quarantined s obs =
     -> ('a1 * 'a2) option **)
 
 let schedule same slots busy holds waiting =
-  pick same slots busy (filter (free same holds) waiting)
+  pick same slots busy (Stdlib.List.filter (free same holds) waiting)
 
 (** val replay_delivery :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> delivery **)
@@ -360,6 +352,14 @@ let before_request previous check =
   match previous with
   | Some why -> Some why
   | None -> check ()
+
+(** val duty_first : ('a1 -> bool) -> bool -> 'a1 list -> 'a1 list **)
+
+let duty_first is_duty urgent rows =
+  if urgent
+  then Stdlib.List.append (Stdlib.List.filter is_duty rows)
+         (Stdlib.List.filter (fun x -> negb (is_duty x)) rows)
+  else rows
 
 (** val question_guard :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option **)

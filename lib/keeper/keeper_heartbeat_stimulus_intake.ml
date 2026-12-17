@@ -1069,7 +1069,24 @@ let intake
              true)
         selections
     in
-    admitted
+    (* A fork occupies the turn alone. With both reactions and spontaneous
+       work disabled, it cannot open that turn, even at a periodic boundary.
+       Let a ready schedule or carry supply its own authority. The actual
+       intake still selects, verifies and settles only what it observed. *)
+    let has_fork = List.exists (fun (s : Keeper_event_queue_state.pending_selection) ->
+        Option.is_some (Keeper_event_queue.fork_completion s.source)) admitted in
+    let defer_to_duty = has_fork
+      && not (Keeper_lifecycle_gate_env.enabled Reactive meta_after_triage) in
+    let carry_first = defer_to_duty
+      && not (Keeper_fork_workspace.may_open_alone meta_after_triage) in
+    let scheduled (s : Keeper_event_queue_state.pending_selection) =
+      Option.is_some (Keeper_event_queue.scheduled_wake s.source) in
+    let carry (s : Keeper_event_queue_state.pending_selection) =
+      Keeper_stimulus_wake_policy.carried s.source in
+    (* Scheduled input can start a turn before the periodic boundary.
+       A carried row with a different audience must not displace it. *)
+    Keeper_fork_laws.duty_first carry carry_first admitted
+    |> Keeper_fork_laws.duty_first scheduled defer_to_duty
   in
   let max_events = Env_config_keeper.KeeperAdmissionBounds.max_events () in
   let is_board_source (selection : Keeper_event_queue_state.pending_selection) =

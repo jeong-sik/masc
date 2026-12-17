@@ -23,15 +23,19 @@ let stimulus (row : Store.row) ~receipt =
   | (Some _ | None), _ -> Error "fork result has no matching settlement"
 ;;
 
-let pocket (row : Store.row) ~keeper ~trace ~post_id ~basis (c : Queue.fork_completion) =
+let validate (row : Store.row) ~keeper ~trace ~post_id (c : Queue.fork_completion) =
   let* expected = stimulus row ~receipt:c.fk_receipt in
   if not (String.equal keeper row.input.keeper && String.equal trace row.input.trace)
   then Error "fork belongs to another Keeper trace"
   else if not (String.equal post_id expected.post_id && expected.payload = Fork_completed c)
   then Error "fork receipt or destination changed"
-  else
-    match row.settled, Keeper_fork_laws.settled row.phase with
-    | Some (sequence, _), Some result ->
-      Ok (Keeper_fork.pocket row.input ~sequence ~basis result)
-    | None, _ | Some _, None -> Error "unsettled fork"
+  else Ok ()
+;;
+
+let pocket row ~keeper ~trace ~post_id ~basis c =
+  let* () = validate row ~keeper ~trace ~post_id c in
+  match row.settled, Keeper_fork_laws.settled row.phase with
+  | Some (sequence, _), Some result ->
+    Ok (Keeper_fork.pocket row.input ~sequence ~basis result)
+  | None, _ | Some _, None -> Error "unsettled fork"
 ;;

@@ -67,15 +67,36 @@ let start ?offer ~sw ~base_path ~prepare hooks =
       Printexc.raise_with_backtrace exn bt)
 ;;
 
+let lookup ~keeper runner (completion : Keeper_event_queue.fork_completion) =
+  let store = Keeper_fork_runner.store runner in
+  Eio_guard.run_in_systhread ~label:"fork-pocket" (fun () ->
+    Keeper_fork_store.get store ~keeper ~id:completion.fk_id)
+;;
+
+let may_open_alone meta =
+  Keeper_lifecycle_gate_env.enabled Reactive meta
+  || Keeper_lifecycle_gate_env.enabled Proactive meta
+;;
+
+let may_wake ~base_path ~keeper ~trace ~enabled stimulus =
+  match Keeper_event_queue.fork_completion stimulus with
+  | None -> true
+  | Some c ->
+    enabled && (match find ~base_path with
+     | None -> true
+     | Some runner ->
+       match lookup ~keeper runner c with
+       | Error _ -> true
+       | Ok None -> false
+       | Ok (Some row) ->
+         Result.is_ok (Keeper_fork_join.validate row ~keeper ~trace ~post_id:stimulus.post_id c))
+;;
+
 let read_pocket ~base_path ~keeper ~trace ~post_id (completion : Keeper_event_queue.fork_completion) =
   let ( let* ) = Result.bind in
   let* runner =
     find ~base_path |> Option.to_result ~none:"fork supervisor unavailable" in
-  let store = Keeper_fork_runner.store runner in
-  let* found =
-    Eio_guard.run_in_systhread ~label:"fork-pocket" (fun () ->
-      Keeper_fork_store.get store ~keeper ~id:completion.fk_id)
-    |> Result.map_error Keeper_fork_store.describe in
+  let* found = lookup ~keeper runner completion |> Result.map_error Keeper_fork_store.describe in
   let* row = Option.to_result ~none:"fork not found for this Keeper" found in
   let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
   Keeper_fork_join.pocket row ~keeper ~trace ~post_id ~basis completion

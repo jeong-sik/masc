@@ -71,3 +71,11 @@ Print Assumptions Composition.ReturnPath.withheld_through_walk.
 Print Assumptions Composition.ReturnPath.isolated.
 Print Assumptions Composition.ReturnPath.slug_only_mutant.
 Print Assumptions Composition.ReturnPath.declared_source.
+Print Assumptions Composition.WalkEnd.heard_at_itself.
+Print Assumptions Composition.WalkEnd.started_iff.
+Print Assumptions Composition.WalkEnd.every_recorded_cable_starts.
+Print Assumptions Composition.WalkEnd.no_later_receiver.
+Print Assumptions Composition.WalkEnd.edited_patch_gets_nothing.
+Print Assumptions Composition.WalkEnd.reader_follows.
+Print Assumptions Composition.WalkEnd.neither_check_alone.
+Print Assumptions Composition.WalkEnd.a_save_between_the_readings.

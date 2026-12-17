@@ -2059,7 +2059,7 @@ describe('PulseWorkspace DOM Integration', () => {
     }
   })
 
-  it('reads taskLoop again on reconnect and resync, and the refresh button ends only when that read does', async () => {
+  it('reads taskLoop again when the stream comes back, not when it drops, and the refresh button ends only when that read does', async () => {
     const reconnectListeners = new Set<() => void>()
     const resyncListeners = new Set<(reason: string) => void>()
     vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
@@ -2098,8 +2098,8 @@ describe('PulseWorkspace DOM Integration', () => {
       const url = String(input)
       if (url.includes('/graphql') && url.includes('pulseTaskLoopQuery')) {
         taskLoopCalls += 1
-        // The fourth read is the refresh button's: it stays out until released.
-        if (taskLoopCalls === 4) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
+        // The third read is the refresh button's: it stays out until released.
+        if (taskLoopCalls === 3) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
         return json({ data: { taskLoop: taskLoopOf(taskLoopCalls + 1) } })
       }
       if (url.includes('/graphql')) {
@@ -2119,22 +2119,17 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(taskLoopCalls).toBe(1)
 
     act(() => {
+      for (const listener of resyncListeners) listener('observer_eof')
       for (const listener of reconnectListeners) listener()
     })
     await waitFor(() => expect(verdicts()).toBe('승인 3 · 반려 0 (반려 0%)'))
     expect(taskLoopCalls).toBe(2)
 
-    act(() => {
-      for (const listener of resyncListeners) listener('observer_eof')
-    })
-    await waitFor(() => expect(verdicts()).toBe('승인 4 · 반려 0 (반려 0%)'))
-    expect(taskLoopCalls).toBe(3)
-
     // The button reads the card too, and says so until that read ends: the
     // rest of the screen answers well within the time the label stays up.
     const refreshButton = view.container.querySelector('button.refresh-btn') as HTMLButtonElement
     fireEvent.click(refreshButton)
-    await waitFor(() => expect(taskLoopCalls).toBe(4))
+    await waitFor(() => expect(taskLoopCalls).toBe(3))
     await new Promise((resolve) => setTimeout(resolve, REFRESH_MIN_BUSY_MS + 300))
     expect(refreshButton.textContent?.trim()).toBe(REFRESH_BUSY_LABEL)
 

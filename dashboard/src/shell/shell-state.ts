@@ -43,12 +43,8 @@ import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerif
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
 import { resourceCache } from '../core/resource-cache'
-import {
-  extractObserverTopics,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../core/observer'
+import { subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
+import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
@@ -781,8 +777,8 @@ function transportRetryDelayMs(failedReads: number): number {
  * Keep the top bar's reading current while the authenticated shell is visible.
  * The server measures the disk and rebuilds the Shell when what readers see
  * would change, then announces `runtime_resolved`. The reading is taken from
- * the Shell on that announcement, after a reconnect or a stream gap that may
- * have dropped one, and when the page becomes visible again. A read that fails
+ * the Shell on that announcement, after a reconnect that may have dropped one,
+ * and when the page becomes visible again. A read that fails
  * at the transport, or passes its deadline, is read again after the transport
  * backoff.
  */
@@ -869,18 +865,12 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
     updateHostDiskObservation(null)
     void refresh()
   })
-  const unsubFrames = subscribeObserverFrames((frame) => {
-    if (extractObserverTopics(frame).includes('runtime_resolved')) void refresh()
-  })
-  const unsubReconnect = subscribeObserverReconnect(onVisible)
-  const unsubResync = subscribeObserverResync(onVisible)
+  const stopFollowing = followReads(['host_disk'], () => { void refresh() })
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
     unsubAuth()
     unsubEpoch()
-    unsubFrames()
-    unsubReconnect()
-    unsubResync()
+    stopFollowing()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     retireRead()
   }
@@ -1213,6 +1203,14 @@ export const hasFastApprovalStripContent = computed<boolean>(
 )
 
 export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+/** The read behind each list, as the server's notices name it. */
+const HITL_SOURCE_READS: Readonly<Record<HitlSourceKey, ServerRead>> = {
+  approvals: 'tool_approvals',
+  asks: 'keeper_asks',
+  gate: 'gate_queue',
+  planning: 'goals',
+  verification: 'verification_requests',
+}
 interface InflightHitlSource {
   readonly controller: AbortController
   readonly epoch: number
@@ -1814,42 +1812,29 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     })
   })
 
-  const hitlTopicSources: Readonly<Record<string, readonly HitlSourceKey[]>> = {
-    approval: ['approvals', 'gate'],
-    approvals: ['approvals', 'gate'],
-    'approval:pending': ['approvals', 'gate'],
-    tool_approval: ['approvals'],
-    tool_approvals: ['approvals'],
-    ask: ['asks'],
-    asks: ['asks'],
-    keeper_ask: ['asks'],
-    keeper_asks: ['asks'],
-    gate: ['gate'],
-    gate_approval: ['gate'],
-    goal: ['planning'],
-    goals: ['planning'],
-    goal_projection_changed: ['planning'],
-    planning: ['planning'],
-    verification: ['verification'],
-    verification_requests: ['verification'],
-    pending_confirms_changed: ['approvals', 'planning'],
-  }
+  const unknownNames = new Set<string>()
+  const unsubUnknownNames = subscribeObserverFrames((frame) => {
+    const notice = readNotice(frame.data)
+    if (notice.kind !== 'unknown_name' || unknownNames.has(notice.name)) return
+    unknownNames.add(notice.name)
+    recordIncident({
+      severity: 'warn',
+      source: 'observer',
+      summary: `Observer notice with an unknown name: ${notice.name}`,
+      detail: '서버와 이 화면의 빌드가 다릅니다. 페이지를 다시 불러오세요. 그때까지는 이 알림이 올 때마다 목록을 모두 다시 읽습니다.',
+    })
+  })
+
   let hitlDebounceTimer: ReturnType<typeof setTimeout> | null = null
   const pendingHitlSources = new Set<HitlSourceKey>()
-
-  const unsubFrames = subscribeObserverFrames((frame) => {
-    const topics = extractObserverTopics(frame)
-    let matched = false
-    for (let i = 0; i < topics.length; i++) {
-      const mapped = hitlTopicSources[topics[i]!]
-      if (mapped) {
-        matched = true
-        for (let j = 0; j < mapped.length; j++) {
-          pendingHitlSources.add(mapped[j]!)
-        }
-      }
+  const stopFollowingHitl = followReads(Object.values(HITL_SOURCE_READS), (due, cause) => {
+    if (cause === 'maybe_behind') {
+      if (canAccessMemberWorkspace(authSession.peek())) void refreshPendingHitl(fetchImpl)
+      return
     }
-    if (!matched) return
+    for (const source of ALL_HITL_SOURCES) {
+      if (due.includes(HITL_SOURCE_READS[source])) pendingHitlSources.add(source)
+    }
     if (hitlDebounceTimer) return
     hitlDebounceTimer = setTimeout(() => {
       hitlDebounceTimer = null
@@ -1916,17 +1901,11 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     if (scope.canRead) void probeBuildConnectionInfo()
   })
 
-  const unsubReconnect = subscribeObserverReconnect(() => {
-    if (canAccessMemberWorkspace(authSession.peek())) {
-      void refreshPendingHitl(fetchImpl)
-    }
-  })
-
   return () => {
     stopHostDiskObservation()
     unsubResync()
-    unsubFrames()
-    unsubReconnect()
+    unsubUnknownNames()
+    stopFollowingHitl()
     unsubEpoch()
     unsubAuth()
     unsubBuildScope()

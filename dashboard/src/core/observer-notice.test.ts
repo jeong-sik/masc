@@ -1,0 +1,91 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as observer from './observer'
+import { DATASET_READS, followReads, readNotice, TOPIC_READS, type RereadCause, type ServerRead } from './observer-notice'
+
+const ATD = readFileSync(resolve(__dirname, '../../../lib/sse_event/sse_event.atd'), 'utf8')
+
+/** The names the server can put on the wire for one of its closed lists. */
+function namesOf(typeName: string): string[] {
+  const body = new RegExp(`\\ntype ${typeName} = \\[\\n([^\\]]*)\\]`).exec(ATD)?.[1]
+  if (body === undefined) throw new Error(`no type ${typeName} in sse_event.atd`)
+  const names = [...body.matchAll(/<json name="([^"]+)">/g)].map((match) => match[1] ?? '')
+  // A variant without a spelled name goes out under its OCaml name, which this reading would miss.
+  expect(names).toHaveLength(body.match(/^ {2}\| /gm)?.length ?? 0)
+  return names.sort()
+}
+
+const dataset = (name: unknown) => ({ type: 'workspace_dataset_changed', dataset: name })
+const topic = (name: unknown) => ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: name })
+
+describe('the tables of notice names', () => {
+  it('name every topic and dataset the server can send, and no other', () => {
+    expect(Object.keys(TOPIC_READS).sort()).toEqual(namesOf('dashboard_observation_topic'))
+    expect(Object.keys(DATASET_READS).sort()).toEqual(namesOf('workspace_dataset_named'))
+  })
+})
+
+describe('readNotice', () => {
+  it.each([
+    ['the patchbay dataset', dataset('patchbay'), ['patchbay']],
+    ['a topic', topic('gate'), ['tool_approvals', 'gate_queue']],
+    ['the Keeper questions event', { type: 'keeper_asks_changed', keeper: 'k1' }, ['keeper_asks']],
+    ['a change no read here answers to', topic('keeper_composite'), []],
+    // Sent beside the `gate` topic of the same commit, so it names no read of its own.
+    ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],
+    ['a frame that is not an object', 'ping', []],
+  ])('reads %s', (_label, data, reads) => {
+    expect(readNotice(data)).toEqual({ kind: 'reads', reads })
+  })
+
+  it.each([
+    ['a topic', topic('lamp_memory'), 'lamp_memory'],
+    ['a dataset', dataset('lamp_memory'), 'lamp_memory'],
+    ['a name every object has', dataset('toString'), 'toString'],
+    ['a topic frame without a topic', topic(undefined), 'undefined'],
+  ])('says the name is unknown for %s this build does not have', (_label, data, name) => {
+    expect(readNotice(data)).toEqual({ kind: 'unknown_name', name })
+  })
+})
+
+describe('followReads', () => {
+  const frames = new Set<observer.ObserverListener>()
+  const reconnects = new Set<() => void>()
+  const heard: Array<readonly [readonly ServerRead[], RereadCause]> = []
+  const send = (data: unknown) => {
+    for (const listener of frames) listener({ id: null, event: 'message', raw: '', data })
+  }
+
+  beforeEach(() => {
+    heard.length = 0
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frames.add(listener)
+      return () => { frames.delete(listener) }
+    })
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnects.add(listener)
+      return () => { reconnects.delete(listener) }
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('asks for the followed reads a notice names, and for all of them when it cannot tell', () => {
+    const stop = followReads(['gate_queue', 'goals'], (due, cause) => heard.push([due, cause]))
+
+    send(topic('gate'))
+    expect(heard.splice(0)).toEqual([[['gate_queue'], 'changed']])
+    send(dataset('patchbay'))
+    expect(heard).toEqual([])
+    send(dataset('lamp_memory'))
+    expect(heard.splice(0)).toEqual([[['gate_queue', 'goals'], 'changed']])
+    for (const listener of reconnects) listener()
+    expect(heard.splice(0)).toEqual([[['gate_queue', 'goals'], 'maybe_behind']])
+
+    stop()
+    expect([frames.size, reconnects.size]).toEqual([0, 0])
+  })
+})

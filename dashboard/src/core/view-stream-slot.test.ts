@@ -279,7 +279,7 @@ describe('core/observer & core/time-window', () => {
     expect(resolveObserverEndpoint(makeSignedOutSession())).toBeNull()
   })
 
-  it('parses SSE frames and transitions provenance to STREAM_GAP on observer_resync_required', async () => {
+  it('parses SSE frames, hands the gap frame to resync listeners, and shows STREAM_GAP once the stream ends', async () => {
     const parsed = observerFrame('board_changed', '{"type":"board_changed"}', '99')
     expect(parsed?.id).toBe('99')
     expect(parsed?.event).toBe('board_changed')

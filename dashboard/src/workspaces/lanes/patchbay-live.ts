@@ -14,28 +14,12 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import {
-  markViewSynced,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-  type ObserverFrame,
-} from '../../core/observer'
+import { markViewSynced } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import type { PatchbaySnapshot } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
-
-/** The `dataset` the server writes for `Workspace_dataset_event.Patchbay`. */
-export const PATCHBAY_DATASET = 'patchbay'
-
-/** The server's word that what `Query.patchbay` reads changed. */
-export function isPatchbayChange(frame: ObserverFrame): boolean {
-  const event = frame.data
-  if (typeof event !== 'object' || event === null) return false
-  const record = event as Record<string, unknown>
-  return record.type === 'workspace_dataset_changed' && record.dataset === PATCHBAY_DATASET
-}
 
 /**
  * What a caller with its own reasons to read asks of the reader. Each ask
@@ -54,7 +38,7 @@ export interface PatchbayRereads {
 
 /**
  * Reads the snapshot again on each patchbay change, and after the observer
- * stream reconnects or reports a gap, since a change may have been missed.
+ * stream comes back with a gap, since a change may have been missed.
  * One read runs at a time. Changes and asks heard while it runs start one
  * more read when it ends, so a burst costs two reads and the last one sees
  * the last change. A restart does not wait: it drops the read in flight and
@@ -125,18 +109,12 @@ export function usePatchbayLiveReread(
     const rereads: PatchbayRereads = { ask, restart, cancelPending }
     rereadsRef.current = rereads
     const readSoon = () => ask(asked)
-    const unsubscribeFrames = subscribeObserverFrames((frame) => {
-      if (isPatchbayChange(frame)) readSoon()
-    })
-    const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
-    const unsubscribeResync = subscribeObserverResync(readSoon)
+    const stopFollowing = followReads(['patchbay'], readSoon)
     return () => {
       disposed = true
       if (rereadsRef.current === rereads) rereadsRef.current = null
       inFlight?.abort()
-      unsubscribeFrames()
-      unsubscribeReconnect()
-      unsubscribeResync()
+      stopFollowing()
     }
   }, [transport, marksSynced])
   return useMemo(

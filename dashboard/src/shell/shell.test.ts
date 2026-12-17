@@ -21,6 +21,7 @@ import {
   stopObserverStream,
   viewProvenance,
 } from '../core/observer'
+import * as observer from '../core/observer'
 import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { resourceCache } from '../core/resource-cache'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
@@ -127,6 +128,47 @@ const EMPTY_ACTIVE_SCHEDULES = {
 
 function hitlJson(payload: object, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/** The five waiting lists the Shell reads, by operation name. */
+const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
+  'KeeperToolApprovalsQuery',
+  'KeeperAsksOpenQuery',
+  'DashboardGateQueueQuery',
+  'ShellPlanningAwaitingGoalsQuery',
+  'ShellVerificationRequestsQuery',
+])
+
+/** Installs the Shell for a signed-in admin with its frame listeners in hand, on fake timers. */
+async function shellOnNotices() {
+  vi.useFakeTimers()
+  const frames = new Set<observer.ObserverListener>()
+  const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+    frames.add(listener)
+    return () => { frames.delete(listener) }
+  })
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
+    hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {}))
+  authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+  const stopShell = installShellObservers(fetchImpl)
+  await vi.advanceTimersByTimeAsync(1_000)
+  return {
+    /** Sends one notice and lists, sorted, the waiting lists read in the second after it. */
+    async listsReadAfter(data: unknown): Promise<string[]> {
+      fetchImpl.mockClear()
+      for (const listener of [...frames]) listener({ id: null, event: 'message', raw: '', data })
+      await vi.advanceTimersByTimeAsync(1_000)
+      return fetchImpl.mock.calls
+        .map(([url]) => parseGateGraphqlRequest(String(url))?.op ?? '')
+        .filter((op) => WAITING_LIST_OPS.has(op))
+        .sort()
+    },
+    stop() {
+      stopShell()
+      spy.mockRestore()
+      vi.useRealTimers()
+    },
+  }
 }
 
 /** Counts `GET /api/v1/lane-addons` calls on the mocked fetch. */
@@ -899,6 +941,41 @@ describe('Proposal A+ Shell components', () => {
     await readNow
     expect(pendingAsks.value.map(ask => ask.askId)).toEqual(['ask-after'])
     expect(asksRequests).toBe(2)
+  })
+
+  it('reads each waiting list again on the notices that name it', async () => {
+    const shell = await shellOnNotices()
+    const topic = (name: string) =>
+      ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: name, scope: ['workspace'] })
+    try {
+      expect(await shell.listsReadAfter({ type: 'keeper_asks_changed', keeper_name: 'k1' })).toEqual(['KeeperAsksOpenQuery'])
+      expect(await shell.listsReadAfter({ type: 'workspace_dataset_changed', dataset: 'goals' }))
+        .toEqual(['ShellPlanningAwaitingGoalsQuery'])
+      expect(await shell.listsReadAfter(topic('verification_requests')))
+        .toEqual(['ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery'])
+      expect(await shell.listsReadAfter(topic('gate'))).toEqual(['DashboardGateQueueQuery', 'KeeperToolApprovalsQuery'])
+      // The mode events come with the `gate` topic of the same commit
+      // (lib/server/server_dashboard_observation_broadcast.ml:28-31 for a Keeper's approval mode,
+      // :35 for a lane's Gate mode), so they read nothing themselves.
+      expect(await shell.listsReadAfter({ type: 'keeper_tool_approval_mode_changed', keeper_name: 'k1' })).toEqual([])
+      expect(await shell.listsReadAfter({ type: 'gate_mode_changed' })).toEqual([])
+    } finally {
+      shell.stop()
+    }
+  })
+
+  it('reads every waiting list on a notice with a name this build lacks, and records the name once', async () => {
+    const shell = await shellOnNotices()
+    const unknownTopic = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'lamp_memory', scope: ['workspace'] }
+    const everyList = [...WAITING_LIST_OPS].sort()
+    try {
+      expect(await shell.listsReadAfter(unknownTopic)).toEqual(everyList)
+      expect(await shell.listsReadAfter(unknownTopic)).toEqual(everyList)
+      expect(historicalIncidents.value.filter((incident) =>
+        incident.summary === 'Observer notice with an unknown name: lamp_memory')).toHaveLength(1)
+    } finally {
+      shell.stop()
+    }
   })
 
   it('leaves an in-flight full refresh intact when a rejected source notifies', async () => {

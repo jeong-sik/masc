@@ -1168,7 +1168,8 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
 with `--decide <path to masc-radio-decide>` to compare the two first. Airing does
-not change. Before each channel's tick the worker sends the channel's state to
+not change. In each channel's tick, once what had to end has ended and before
+anything new starts, the worker sends the channel's state to
 `masc-radio-decide`. After the tick it appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
 model's choice changes. A segment that changed between two ticks, such as a
@@ -1176,6 +1177,12 @@ model's choice changes. A segment that changed between two ticks, such as a
 `decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
 missing, and the program starts again. A program built from another version
 names other keys on its first line and is never asked.
+
+`python3 clock_report.py <state folder>/clock-shadow.jsonl` reads the log.
+For each line where the two choices differ, it names the rows of the RFC's §6.1
+table that describe it. It lists every difference no row describes, every state the
+model refused, every state error and every line it cannot read. It exits with
+status 0 only when there are none.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than

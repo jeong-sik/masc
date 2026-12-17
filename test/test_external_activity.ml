@@ -798,6 +798,7 @@ let outgoing_messages () =
   let with_files = post ~blocks:[file "score.mid" "audio/midi" 14; file "cat.png" "image/png" 68]
       discord "악보와 그림이에요" in
   let on_slack = post slack "slack only" in
+  let fork_answer = post discord "fork 가 방에 남긴 답" in
   let add key at source interaction =
     A.observe ~base_path ~owner:keeper ~key ~at ~source
       (A.Chat { channel = Discord { guild_id = Some "G" }; room = None; interaction }) in
@@ -808,6 +809,8 @@ let outgoing_messages () =
   add "files" 3. (A.Posted_message { message_id = with_files }) (Post Confirmed);
   add "other service" 4. (A.Posted_message { message_id = on_slack }) (Post Confirmed);
   add "gone" 5. (A.Posted_message { message_id = "never-written" }) (Post Confirmed);
+  (* A fork's reply has no turn and names the row its answer wrote. *)
+  add "fork reply" 6. (A.Posted_message { message_id = fork_answer }) (Reply Confirmed);
   let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
   let status value = `Assoc ["status", `String value] in
   let shown ?attachments text =
@@ -818,7 +821,8 @@ let outgoing_messages () =
     `Assoc ["name", `String name; "media_type", `String media_type; "bytes", `Int bytes] in
   check (list string) "each outgoing row says what its own row says"
     (List.map Yojson.Safe.to_string
-       [ status "missing";
+       [ shown "fork 가 방에 남긴 답" ~attachments:[];
+         status "missing";
          status "withheld";
          shown "악보와 그림이에요"
            ~attachments:[attachment "score.mid" "audio/midi" 14; attachment "cat.png" "image/png" 68];

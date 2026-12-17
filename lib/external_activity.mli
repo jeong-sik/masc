@@ -61,9 +61,10 @@ val observe :
     RBAC-protected receipt event ID, never payload bytes or secrets.
     [source] belongs only on a Keeper's Discord or Slack row of the matching
     kind: [Attention] for a message or ambient observation, [Operation_reply]
-    for a reply and [Posted_message] for a post. Any other source is logged and left
-    out, and the row is still recorded. A source is stored only with a new
-    row, so a retry never rebinds it. *)
+    for a reply that a turn answered, and [Posted_message] for a post or for
+    a reply whose text has its own conversation row, such as a fork's answer.
+    Any other source is logged and left out, and the row is still recorded.
+    A source is stored only with a new row, so a retry never rebinds it. *)
 
 type error = Invalid_cursor | Unavailable
 type webhook_visibility = All | Problems | Hidden

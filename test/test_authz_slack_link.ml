@@ -163,7 +163,7 @@ let token_now =
   | None -> Alcotest.fail "the clock left the range of Ptime"
 ;;
 
-let proof account =
+let identity account =
   let claims =
     [ "iss", `String Oidc_slack.issuer
     ; "aud", `String client_id
@@ -185,6 +185,8 @@ let proof account =
   | Ok identity -> identity
   | Error error -> Alcotest.failf "the fixture token was refused: %s" (Oidc_slack.error_to_string error)
 ;;
+
+let proof account = Slack_account.of_id_token (identity account)
 
 let link ?(draw = drawing [ "link-1" ]) ?(account = alice_account) t ~person =
   match Sl.link t.zone ~person ~draw (proof account) with

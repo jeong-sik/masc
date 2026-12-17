@@ -1,0 +1,163 @@
+"""The lines of `clock-shadow.jsonl`, read back into the model's types.
+
+clock_shadow.py writes the log; clock_report.py judges it. A line whose keys or
+values are not the model's is `Unreadable`, never a default.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+import json
+from pathlib import Path
+
+from clock_decider import Unanswered
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World
+
+
+@dataclass(frozen=True, slots=True)
+class Started:
+    """What the Python clock started, as the shadow named it."""
+
+    air: Air
+    station: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Pair:
+    number: int
+    at: float
+    channel: str
+    served: int
+    world: World
+    bound: Deadline
+    python: Action
+    model: Action | Refusal | Unanswered
+    started: Started | None
+    cut: bool
+    asked_ahead: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Between:
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
+class Fault:
+    number: int
+    at: float
+    channel: str
+    error: str
+
+
+@dataclass(frozen=True, slots=True)
+class Unreadable:
+    number: int
+    reason: str
+
+
+type Line = Pair | Between | Fault | Unreadable
+
+
+def _member[E: StrEnum](kind: type[E], value: object) -> E | None:
+    return next((member for member in kind if member.value == value), None)
+
+
+def _whole(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _time(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _lengths_valid(*values: object) -> bool:
+    return all(value is None or _whole(value) is not None for value in values)
+
+
+def world_of(value: object) -> World | None:
+    """The state as the shadow wrote it, or None when a key or a value is not the model's."""
+    match value:
+        case {"regime": regime, "occurrence": occurrence, "slot": slot, "head": head, "turn": bool(turn),
+              "panel": panel, "air": air, "left": left, "opening": opening, "song": song, "news": news,
+              "report": report, "part": part, "ambience": bool(ambience), "listener": bool(listener),
+              **rest} if not rest:
+            pass
+        case _:
+            return None
+    match occurrence:
+        case None:
+            due = None
+        case {"slot": at, "paid": bool(paid), **rest} if not rest and _whole(at) is not None:
+            due = Occurrence(at, paid)
+        case _:
+            return None
+    regime_, slot_, head_ = _member(Regime, regime), _member(Slot, slot), _member(Head, head)
+    panel_, air_, left_ = _member(Panel, panel), _member(Air, air), _whole(left)
+    if (regime_ is None or slot_ is None or head_ is None or panel_ is None or air_ is None or left_ is None
+            or not _lengths_valid(opening, song, news, report, part)):
+        return None
+    return World(regime=regime_, occurrence=due, slot=slot_, head=head_, turn=turn, panel=panel_, air=air_,
+                 left=left_, opening=_whole(opening), song=_whole(song), news=_whole(news),
+                 report=_whole(report), part=_whole(part), ambience=ambience, listener=listener)
+
+
+def _model_of(value: object) -> Action | Refusal | Unanswered | None:
+    match value:
+        case str(name):
+            return _member(Action, name)
+        case {"refused": str(reason), **rest} if not rest:
+            return Refusal(reason)
+        case {"unanswered": str(name), **rest} if not rest:
+            return _member(Unanswered, name)
+        case _:
+            return None
+
+
+def _started_of(value: object) -> Started | None:
+    match value:
+        case {"air": str(air), "station": str() | None as station}:
+            kind = _member(Air, air)
+            return None if kind is None else Started(kind, station)
+        case _:
+            return None
+
+
+def read_line(number: int, text: str) -> Line:
+    try:
+        value: object = json.loads(text)
+    except ValueError:
+        return Unreadable(number, "not JSON")
+    match value:
+        case {"between_ticks": dict()}:
+            return Between(number)
+        case {"at": at, "channel": str(channel), **rest}:
+            pass
+        case _:
+            return Unreadable(number, "no time or channel")
+    when = _time(at)
+    if when is None:
+        return Unreadable(number, "no time or channel")
+    match rest:
+        case {"state_error": str(error)}:
+            return Fault(number, when, channel, error)
+        case {"served": served, "world": world, "bound": bound, "python": str(python), "model": model}:
+            state, chosen, answered = world_of(world), _member(Action, python), _model_of(model)
+            served_, bound_ = _whole(served), _member(Deadline, bound)
+            if state is None or chosen is None or answered is None or served_ is None or bound_ is None:
+                return Unreadable(number, "a pair whose state or choices are not the model's")
+            started = None
+            if "started" in rest:
+                started = _started_of(rest["started"])
+                if started is None:
+                    return Unreadable(number, "a start without its kind")
+            return Pair(number, when, channel, served_, state, bound_, chosen, answered, started,
+                        "cut" in rest, rest.get("asked_ahead") is True)
+        case _:
+            return Unreadable(number, "neither a pair, a tick change nor a state error")
+
+
+def read(path: Path) -> list[Line]:
+    with path.open(encoding="utf-8") as log:
+        return [read_line(number, text) for number, text in enumerate(log, start=1) if text.strip()]

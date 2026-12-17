@@ -1,6 +1,7 @@
 """Exercise the broadcast clock, not just the playlist reader."""
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -9,6 +10,9 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
+from clock_decider import Decider
+from clock_model import Action, Request
+from clock_shadow import LOG_NAME, ClockShadow
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -427,6 +431,46 @@ sha256 = "{self.master(500)}"
         guest = await self.at(signal["started_at"] + 2.25)
         self.assertEqual(guest["speaker"], "guest-c")
         self.assertTrue(guest["is_panel"])
+
+    def shadow(self) -> None:
+        class Continues(Decider):
+            async def ask(self, request: Request, timeout: float):
+                return Action.CONTINUE
+
+        self.air.shadow = ClockShadow(Continues("unused"), self.home / "state")
+
+    async def last_shadow_line(self) -> dict:
+        await self.air.shadow.settled()
+        rows = [json.loads(text) for text in (self.home / "state" / LOG_NAME).read_text().splitlines()]
+        return [row for row in rows if row.get("channel") == "cinema" and "python" in row][-1]
+
+    async def test_the_clock_shadow_lets_a_signal_keep_its_beat_exit(self):
+        self.shadow()
+        opened = await self.at(self.now)
+        await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")
+        await self.at(self.now + 1)
+        line = await self.at(opened["started_at"] + 3.5)
+        await self.at(line["ends_at"])
+        ask = self.store.open_panel_asks(channel="cinema")[0]
+        self.now += 2.09
+        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
+                                   consent=True, text="나무 문이 열렸어요.")
+        guest = await self.at(self.store.current_segment("cinema")["ends_at"])
+        self.assertTrue(guest["is_panel"])
+        # The opening and the signal end at a beat under the model too (RFC #60381 §3.5).
+        last = await self.last_shadow_line()
+        self.assertEqual((last["python"], last["world"]["air"], "cut" in last), ("panel", "nothing", False))
+
+    async def test_the_clock_shadow_keeps_a_gap_song_cut_for_a_line_on_air_for_the_model(self):
+        self.shadow()
+        t = await self.gap_reel()
+        song = await self.at(t)
+        self.now = t + 1
+        await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
+        self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
+        # The model plays a station song to its end (RFC #60381 §6.1, B6).
+        last = await self.last_shadow_line()
+        self.assertEqual((last["python"], last["world"]["air"], last["cut"]), ("queue", "song", song["id"]))
 
     async def test_panel_gets_the_next_beat_without_waiting_for_the_signal_to_end(self):
         opened = await self.at(self.now)

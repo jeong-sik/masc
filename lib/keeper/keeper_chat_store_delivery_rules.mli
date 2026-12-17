@@ -29,6 +29,11 @@ val validate_delivery_slot_owner :
 (** Validate the owner/slot pair before reads that may authorize an append.
     Autonomous keys accept only their binding and common tool slots. *)
 
+val fork_delivery_key :
+  receipt:string -> (Keeper_chat_delivery_identity.delivery_key, string) result
+
+val is_fork_provenance : Keeper_chat_delivery_identity.delivery_provenance -> bool
+
 val validate_delivery_fields :
   provenance:Keeper_chat_delivery_identity.delivery_provenance ->
   (string * Yojson.Safe.t) list -> (unit, string) result

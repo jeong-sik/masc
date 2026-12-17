@@ -241,3 +241,12 @@ val check_reply :
 val shares_destination :
   ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1 conversation_key
   option -> bool
+
+type 'd channel_line =
+| Spoken of 'd
+| Reply_failed
+| Reply_unknown
+| Reply_cancelled
+
+val channel_history :
+  ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) outcome -> 'a1 channel_line option

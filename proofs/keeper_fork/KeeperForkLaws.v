@@ -1416,3 +1416,59 @@ Proof.
   rewrite H0 in H. discriminate.
 Qed.
 End Handoff.
+
+(** A journaled transcript is readable as evidence but never a new
+    request. In particular an unknown send cannot publish a draft to
+    history, and a replay has no power to mint another answer. *)
+Inductive channel_line (D : Type) :=
+| Spoken (answer : D)
+| Reply_failed
+| Reply_unknown
+| Reply_cancelled.
+
+Arguments Spoken {D}.
+Arguments Reply_failed {D}.
+Arguments Reply_unknown {D}.
+Arguments Reply_cancelled {D}.
+
+Section Transcript.
+Context {D R P : Type}.
+Variable verified : D -> R -> bool.
+Definition channel_history (o : outcome D R P) : option (channel_line D) :=
+  match o with
+  | Proposed _ => None
+  | Applied d r => if verified d r then Some (Spoken d) else None
+  | Failed _ => Some Reply_failed
+  | Uncertain _ _ => Some Reply_unknown
+  | Cancelled => Some Reply_cancelled
+  end.
+
+Theorem history_requires_receipt o d :
+  channel_history o = Some (Spoken d) <->
+  exists r, o = Applied d r /\ verified d r = true.
+Proof.
+  split.
+  - destruct o as [|v r| | |]; simpl; try discriminate.
+    destruct (verified v r) eqn:E; [|discriminate].
+    intro H. inversion H; subst. exists r. auto.
+  - intros [r [-> E]]. simpl. now rewrite E.
+Qed.
+
+Theorem spoken_iff_confirmed s a d :
+  (exists o, reply_step verified s a = Some (Ready o) /\
+             channel_history o = Some (Spoken d)) <->
+  exists r, s = Dispatching d /\ a = Confirm r /\ verified d r = true.
+Proof.
+  split.
+  - intros [o [E H]]. apply history_requires_receipt in H.
+    destruct H as [r [-> _]]. exists r.
+    now apply (confirmed_reply_iff verified).
+  - intros [r H]. exists (Applied d r). split.
+    + now apply (confirmed_reply_iff verified).
+    + apply history_requires_receipt. exists r. tauto.
+Qed.
+
+Theorem unknown_drafts_irrelevant x y p q :
+  channel_history (Uncertain x p) = channel_history (Uncertain y q).
+Proof. reflexivity. Qed.
+End Transcript.

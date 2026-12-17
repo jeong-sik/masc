@@ -683,3 +683,19 @@ let shares_destination eq_id a b =
   | None -> (match b with
              | Some _ -> false
              | None -> true)
+
+type 'd channel_line =
+| Spoken of 'd
+| Reply_failed
+| Reply_unknown
+| Reply_cancelled
+
+(** val channel_history :
+    ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) outcome -> 'a1 channel_line option **)
+
+let channel_history verified = function
+| Proposed _ -> None
+| Applied (d, r) -> if verified d r then Some (Spoken d) else None
+| Failed _ -> Some Reply_failed
+| Cancelled -> Some Reply_cancelled
+| Uncertain (_, _) -> Some Reply_unknown

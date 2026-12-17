@@ -14,7 +14,8 @@ Extract Inlined Constant List.length => "Stdlib.List.length".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "keeper_fork_laws.ml" shares_destination
+Extraction "keeper_fork_laws.ml" channel_history
+  shares_destination
   check_reply
   same_conversation same_reader route_operation dialogue_grant
   body_decision local_retry

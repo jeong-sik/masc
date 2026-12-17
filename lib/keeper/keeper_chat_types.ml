@@ -143,6 +143,7 @@ type reaction =
 type disposition =
   | Conversation
   | Passive_row
+  | Fork_exchange
   | Reaction_row of reaction
 
 (* The passive rows a triggered turn quoted, recorded on its user row. The
@@ -209,9 +210,8 @@ type chat_message = {
          malformed persisted value is reported as a persistence read drop and
          reads as [None]; the row stays valid. *)
   disposition : disposition;
-      (* [Passive_row] only on a row written through the passive-context path;
-         [Conversation] on every other row, including rows written before this
-         field. *)
+      (* [Fork_exchange] rows stay scoped to their channel. Older
+         rows without a disposition are [Conversation]. *)
   passive_quote : passive_quote option;
       (* Present only on the user row of a delivery that quoted passive rows. *)
 }

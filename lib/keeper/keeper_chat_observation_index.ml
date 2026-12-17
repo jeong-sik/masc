@@ -78,7 +78,11 @@ let add index (message : chat_message) =
     { index with next_position = position + 1
     ; messages_rev = message :: index.messages_rev; first_positions }
   in
-  match message.role with
+  (* The journal owns both rows, including half-written batches. Keep
+     the cursor position and visible history without creating a parent
+     request or answering any of its operations. *)
+  if message.disposition = Fork_exchange then index
+  else match message.role with
   | Role.User ->
     { index with users = Position_map.add position message index.users
     ; direct_users =

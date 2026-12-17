@@ -25,7 +25,7 @@ let is_tool_message (msg : chat_message) = Role.equal msg.role Role.Tool
 let is_history_primary (msg : chat_message) =
   match msg.disposition with
   | Reaction_row _ -> false
-  | Conversation | Passive_row ->
+  | Conversation | Fork_exchange | Passive_row ->
     (match msg.role with
      | Role.User | Role.Assistant | Role.Request_failure -> true
      | Role.System | Role.Tool -> false)

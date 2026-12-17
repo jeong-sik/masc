@@ -164,10 +164,13 @@ type reaction =
     {!Keeper_world_observation_message_scope} leaves both out of the pending
     lanes and of the recent direct conversation. Transcript reads such as
     [keeper_surface_read] return them like any other row. A row with no
-    persisted disposition is [Conversation]. *)
+    persisted disposition is [Conversation]. [Fork_exchange] is a private
+    channel exchange already handled by the fork journal. Both slots are
+    visible as transcript evidence and are never input to the parent. *)
 type disposition =
   | Conversation
   | Passive_row
+  | Fork_exchange
   | Reaction_row of reaction
 
 (** The passive rows a triggered turn quoted, recorded on its user row.
@@ -268,9 +271,8 @@ type chat_message = {
           not merely cosmetic: it blocks every later append to that keeper's
           file until the row is repaired or removed. *)
   disposition : disposition;
-      (** [Passive_row] only on a row written through the passive-context
-          path; [Conversation] on every other row, including rows written
-          before this field. A persisted value that is not a known
+      (** A [Fork_exchange] stays scoped to the channel. Rows written
+          before dispositions are [Conversation]. A persisted value that is not a known
           disposition drops the row on the lenient read (reported as a
           persistence read drop) and fails the strict read with
           [Invalid_row_contract]: reading it as [Conversation] would show a

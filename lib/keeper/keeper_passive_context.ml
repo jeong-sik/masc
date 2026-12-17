@@ -33,7 +33,7 @@ let passive_rows ~conversation_id messages =
       match message.disposition with
       | Keeper_chat_store.Passive_row | Keeper_chat_store.Reaction_row _ ->
         in_conversation ~conversation_id message
-      | Keeper_chat_store.Conversation -> false)
+      | Keeper_chat_store.Conversation | Keeper_chat_store.Fork_exchange -> false)
     messages
 ;;
 
@@ -107,13 +107,13 @@ let ordering_message_id (row : Keeper_chat_store.chat_message) =
   match row.disposition with
   | Keeper_chat_store.Passive_row -> row.external_message_id
   | Keeper_chat_store.Reaction_row reaction -> Some reaction.reacted_message_id
-  | Keeper_chat_store.Conversation -> None
+  | Keeper_chat_store.Conversation | Keeper_chat_store.Fork_exchange -> None
 ;;
 
 let is_reaction (row : Keeper_chat_store.chat_message) =
   match row.disposition with
   | Keeper_chat_store.Reaction_row _ -> true
-  | Keeper_chat_store.Conversation | Keeper_chat_store.Passive_row -> false
+  | Keeper_chat_store.Conversation | Keeper_chat_store.Passive_row | Keeper_chat_store.Fork_exchange -> false
 ;;
 
 (* Messages and reactions are cut to the limit separately, so a burst of
@@ -222,7 +222,7 @@ let quoted_lines ~conversation_id (quote : Keeper_chat_store.passive_quote) mess
       let source =
         match row.disposition with
         | Keeper_chat_store.Reaction_row reaction -> Reaction reaction
-        | Keeper_chat_store.Passive_row | Keeper_chat_store.Conversation ->
+        | Keeper_chat_store.Passive_row | Keeper_chat_store.Conversation | Keeper_chat_store.Fork_exchange ->
           Message { message_id = row.external_message_id }
       in
       Ok

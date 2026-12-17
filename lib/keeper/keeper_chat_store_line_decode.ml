@@ -562,6 +562,10 @@ let parse_json_decoded ~file_path json : parsed_line =
         match scanned.disposition with
         | None -> Ok Conversation
         | Some (`String "passive") -> Ok Passive_row
+        | Some (`String "fork_exchange") ->
+          if mentions = [] && Option.exists is_fork_provenance delivery_provenance
+          then Ok Fork_exchange
+          else Error "channel exchange has no exact delivery or carries mentions"
         | Some (`Assoc _ as reaction) ->
           (* A reaction row is a user row. It is not the message the reaction was
              put on, so it may not carry a message id of its own. *)
@@ -587,8 +591,8 @@ let parse_json_decoded ~file_path json : parsed_line =
           (match disposition, parsed_role with
            | Ok Conversation, Some Role.User ->
              Result.map Option.some (passive_quote_of_json quote_json)
-           | Ok (Passive_row | Reaction_row _), Some Role.User
-           | ( Ok (Conversation | Passive_row | Reaction_row _)
+           | Ok (Passive_row | Fork_exchange | Reaction_row _), Some Role.User
+           | ( Ok (Conversation | Passive_row | Fork_exchange | Reaction_row _)
              , ( Some (Role.Assistant | Role.System | Role.Tool | Role.Request_failure)
                | None ) )
            | Error _, _ -> Error "passive_quote belongs only to a conversation user row")
@@ -603,7 +607,7 @@ let parse_json_decoded ~file_path json : parsed_line =
         | Some json ->
           let is_conversation = match row_kind with
             | Ok (Conversation, _) -> true
-            | Ok ((Passive_row | Reaction_row _), _) | Error _ -> false in
+            | Ok ((Passive_row | Fork_exchange | Reaction_row _), _) | Error _ -> false in
           let is_terminal_result =
             Option.exists (fun (provenance : Keeper_chat_delivery_identity.delivery_provenance) ->
               Keeper_chat_delivery_identity.transcript_slot_equal

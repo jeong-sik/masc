@@ -203,6 +203,7 @@ type reaction = Keeper_chat_types.reaction =
 type disposition = Keeper_chat_types.disposition =
   | Conversation
   | Passive_row
+  | Fork_exchange
   | Reaction_row of reaction
 
 (** See {!Keeper_chat_types.passive_quote}. *)
@@ -299,9 +300,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           not merely cosmetic: it blocks every later append to that keeper's
           file until the row is repaired or removed. *)
   disposition : disposition;
-      (** [Passive_row] only on a row written through the passive-context
-          path; [Conversation] on every other row, including rows written
-          before this field. A persisted value that is not a known
+      (** A [Fork_exchange] stays scoped to the channel. Rows written
+          before dispositions are [Conversation]. A persisted value that is not a known
           disposition drops the row on the lenient read (reported as a
           persistence read drop) and fails the strict read with
           [Invalid_row_contract]: reading it as [Conversation] would show a

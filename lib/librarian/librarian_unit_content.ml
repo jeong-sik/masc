@@ -181,7 +181,10 @@ let chat_rows ~keep path range start ~budget =
   byte_rows path range start ~budget
     ~decode:(fun ~at:(_ : int) row -> Keeper_chat_store_line_decode.parse_line_decoded ~file_path:path row)
     ~entry:(fun ~at parsed ->
-      if keep parsed then Some (Item ({ store = Chat; at }, Read_unit.Chat_row parsed)) else None)
+      match parsed.message with
+      | Some { disposition = Chat_types.Fork_exchange; _ } -> None
+      | Some { disposition = Conversation | Passive_row | Reaction_row _; _ } | None ->
+        if keep parsed then Some (Item ({ store = Chat; at }, Read_unit.Chat_row parsed)) else None)
     ~lacking:(fun range -> Unit.Chat_bytes range)
 ;;
 

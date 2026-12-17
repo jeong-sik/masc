@@ -297,12 +297,12 @@ let about = function
        Keeper_event_topic.of_keeper_name keeper_name
      | `Workspace | `Artifact _ -> Some Sse_about.Workspace)
 
-let announce_with_fields fields dataset =
+let send ~broadcast fields dataset =
   let name = dataset_name dataset in
   match
     Option.iter
       (fun about ->
-        Sse.broadcast_to ~about Sse.Observers
+        broadcast ~about
           (`Assoc
             ([ "type", `String event_type; "dataset", `String name ]
              @ keeper_field dataset @ fields
@@ -318,7 +318,13 @@ let announce_with_fields fields dataset =
     Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
       (Printexc.to_string exn)
 
+let announce_with_fields fields dataset =
+  send ~broadcast:(fun ~about json -> Sse.broadcast_to ~about Sse.Observers json) fields dataset
+
 let announce dataset = announce_with_fields [] dataset
+
+let announce_to_observer_sessions dataset =
+  send ~broadcast:Sse.broadcast_to_sse_observers [] dataset
 
 let announce_dashboard_observation ~scope topic =
   announce (Dashboard_observation { topic; scope })

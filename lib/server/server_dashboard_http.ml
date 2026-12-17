@@ -653,8 +653,10 @@ let install_goal_projection_observer () =
     Server_dashboard_http_core_cache.invalidate_planning_projections ~base_path ();
     Goal_projection_broadcast.changed ();
     (* The Dashboard's planning read, the goals awaiting confirmation among
-       them, follows this dataset. *)
-    Workspace_dataset_event.announce Workspace_dataset_event.Goals)
+       them, follows this dataset. Like [changed], it reaches the observer
+       sessions only: this runs under the writer's lock. *)
+    Workspace_dataset_event.announce_to_observer_sessions
+      Workspace_dataset_event.Goals)
 ;;
 
 (* Composite keeper JSON, goal collect_* helpers, and error taxonomy are

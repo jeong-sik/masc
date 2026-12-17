@@ -178,6 +178,13 @@ val announce : dataset -> unit
     [workspace_dataset_changed:<name>] and logged at WARN; the caller's next
     suspension point still sees a cancellation. *)
 
+val announce_to_observer_sessions : dataset -> unit
+(** {!announce} to the observer sessions only: no external subscriber's
+    callback runs. For a hook under a writer's lock that keeps external
+    callbacks out, as the Goal projection hook does
+    ({!Goal_projection_broadcast.changed}). The failure metric and
+    non-raising contract match {!announce}. *)
+
 val announce_dashboard_observation :
   scope:Sse_event.Types.dashboard_observation_scope ->
   Sse_event.Types.dashboard_observation_topic -> unit

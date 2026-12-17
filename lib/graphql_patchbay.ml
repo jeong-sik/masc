@@ -3078,15 +3078,15 @@ let checks_to_store ~kept checks =
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
       | Error _ as err -> err)
 
-(* Hold the same lock as a config patch of a group from the read of
-   omitted lists through replacement. Otherwise two saves that set different
-   lists can each write back the other's old list. *)
+(* Hold the lock a config patch of a group holds
+   ([Config_dir_resolver.config_patch_lock_path]) from the read of omitted
+   lists through replacement. Otherwise two saves that set different lists
+   can each write back the other's old list. *)
 let with_group_save_lock ~base_path store =
-  let dir = Config_dir_resolver.locks_dir ~base_path in
-  match ensure_dir dir with
+  let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
+  match ensure_dir (Filename.dirname lock_path) with
   | Error reason -> Error (Save_group_validation_failure reason)
   | Ok () -> (
-      let lock_path = Filename.concat dir "config-patch.lock" in
       match File_lock_eio.with_durable_lock_observed ~lock_path store with
       | File_lock_eio.Lock_not_acquired err ->
           Error

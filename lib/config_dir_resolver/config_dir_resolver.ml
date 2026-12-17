@@ -428,6 +428,9 @@ let locks_dirname = "locks"
 let locks_dir ~base_path =
   Filename.concat (masc_root ~base_path) locks_dirname
 
+let config_patch_lock_path ~base_path =
+  Filename.concat (locks_dir ~base_path) "config-patch.lock"
+
 let packages_dirname = "packages"
 
 let packages_dir ~base_path =

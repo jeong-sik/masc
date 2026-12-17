@@ -264,14 +264,21 @@ let valid_id id =
 let table_fields value =
   match value with
   | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> Some fields
-  | _ -> None
+  | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+  | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+  | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> None
 ;;
 
 let required_string doc field =
   match Otoml.find_opt doc (fun value -> value) [ field ] with
   | None -> Error (Missing_field field)
   | Some (Otoml.TomlString text) -> Ok text
-  | Some _ -> Error (Wrong_field_type { field; expected = "string" })
+  | Some
+      ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
+      | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ) ->
+    Error (Wrong_field_type { field; expected = "string" })
 ;;
 
 let optional_table doc field =
@@ -286,7 +293,12 @@ let optional_table doc field =
 let int_field fields name =
   match List.assoc_opt name fields with
   | Some (Otoml.TomlInteger number) -> Some number
-  | _ -> None
+  | Some
+      ( Otoml.TomlString _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
+      | Otoml.TomlTable _ | Otoml.TomlInlineTable _ )
+  | None -> None
 ;;
 
 let parse_slot (name, value) =
@@ -298,7 +310,11 @@ let parse_slot (name, value) =
       match List.assoc_opt "optional" fields with
       | None -> Ok false
       | Some (Otoml.TomlBoolean flag) -> Ok flag
-      | Some _ -> bad "optional"
+      | Some
+          ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+          | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
+          | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ) -> bad "optional"
     in
     let* kind =
       match List.assoc_opt "type" fields with
@@ -312,7 +328,12 @@ let parse_slot (name, value) =
          | Some _, Some _ | Some _, None | None, Some _ | None, None -> bad "min and max")
       | Some (Otoml.TomlString "rows") -> Ok Rows
       | Some (Otoml.TomlString kind) -> Error (Unknown_slot_kind { slot = name; kind })
-      | Some _ | None -> bad "type"
+      | Some
+          ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+          | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
+          | Otoml.TomlTable _ | Otoml.TomlInlineTable _ )
+      | None -> bad "type"
     in
     Ok { name; kind; optional }
 ;;
@@ -338,7 +359,9 @@ let json_of_toml value =
     | Otoml.TomlFloat number -> Some (`Float number)
     | Otoml.TomlBoolean flag -> Some (`Bool flag)
     | Otoml.TomlArray items -> Option.map (fun items -> `List items) (all_some go items)
-    | _ -> None
+    | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _ | Otoml.TomlTableArray _ | Otoml.TomlTable _
+    | Otoml.TomlInlineTable _ -> None
   in
   go value
 ;;

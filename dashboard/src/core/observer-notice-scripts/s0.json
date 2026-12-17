@@ -38,8 +38,9 @@
       "id": "s0.agent_core",
       "at_ms": 14000,
       "change": null,
-      "inputs": [{"kind": "input", "input": {"tag": "Agent_core", "keeper": "k1", "change": "Tool_completed"}}],
+      "inputs": [{"kind": "raw_event", "event": {"type": "agent_core:tool_completed", "event_type": "tool_completed", "ts_unix": 1797000014, "agent_name": "k1", "tool_name": "Execute", "payload": {"agent_name": "k1", "tool_name": "Execute"}}}],
       "frames": [
+        {"kind": "raw", "event": {"type": "agent_core:tool_completed", "event_type": "tool_completed", "ts_unix": 1797000014, "agent_name": "k1", "tool_name": "Execute", "payload": {"agent_name": "k1", "tool_name": "Execute"}}},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
@@ -50,8 +51,9 @@
       "id": "s0.telemetry_sample",
       "at_ms": 18000,
       "change": null,
-      "inputs": [{"kind": "input", "input": {"tag": "Telemetry_sample"}}],
+      "inputs": [{"kind": "raw_event", "event": {"type": "agent_core_telemetry_sample", "provider_id": "p1", "model_id": "m1", "ts_unix": 1797000018, "payload": {"recorded_at": 1797000018, "sample": {"provider_id": "p1", "model_id": "m1", "ttfb_ms": 300, "total_duration_ms": 1200, "serialization_ms": 1, "usage_reported": false, "input_tokens": null, "output_tokens": null, "throughput_tokens_per_s": null, "cost_usd": null, "cache_hit": null, "status": {"kind": "success"}, "retry_count": 0}}}}],
       "frames": [
+        {"kind": "raw", "event": {"type": "agent_core_telemetry_sample", "provider_id": "p1", "model_id": "m1", "ts_unix": 1797000018, "payload": {"recorded_at": 1797000018, "sample": {"provider_id": "p1", "model_id": "m1", "ttfb_ms": 300, "total_duration_ms": 1200, "serialization_ms": 1, "usage_reported": false, "input_tokens": null, "output_tokens": null, "throughput_tokens_per_s": null, "cost_usd": null, "cache_hit": null, "status": {"kind": "success"}, "retry_count": 0}}}},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "model_metrics"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
@@ -104,6 +106,7 @@
       "change": null,
       "inputs": [{"kind": "raw_event", "event": {"type": "approval_rules_changed"}}],
       "frames": [
+        {"kind": "raw", "event": {"type": "approval_rules_changed"}},
         {"kind": "notice", "topic": "gate"},
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "tools", "via": "tools"}

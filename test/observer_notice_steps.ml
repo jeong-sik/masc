@@ -67,32 +67,22 @@ let script_notice ~step frame =
   | Error detail -> failf "%s: %s is not a notice the server can send: %s" step
                       (Yojson.Safe.to_string wire) detail
 
-let agent_core_change ~step = function
-  | "Tool_completed" -> Input.Tool_completed
-  | "Tool_called" -> Input.Tool_called
-  | "Turn_completed" -> Input.Turn_completed
-  | other -> failf "%s: no Agent_core change %s in this test" step other
-
 let audit_event ~step = function
   | "Pending" -> Keeper_approval.Audit.Pending
   | "Resolved" -> Keeper_approval.Audit.Resolved
   | other -> failf "%s: no audit event %s in this test" step other
 
-(* An input the script gives as the server's own value: it reaches the server
-   only through an in-process hook, or, for [Agent_core], [Telemetry_sample] and
-   [Board], as a raw event whose payload the script leaves out. *)
+(* An input the script gives as the server's own value. It reaches the server
+   only through an in-process hook. [Board] is the exception: its event is a
+   JSON-RPC notification, which the script writes as the [board] frame. *)
 let hook_input ~step input =
   let text name = field_text input name in
   match text "tag" with
-  | "Agent_core" ->
-      Input.Agent_core
-        { keeper = Some (text "keeper"); change = agent_core_change ~step (text "change") }
   | "Board" -> Input.Board
   | "Keeper_approval_audit" ->
       Input.Keeper_approval_audit
         { keeper = text "keeper"; event = audit_event ~step (text "event") }
   | "Keeper_tool_call" -> Input.Keeper_tool_call { keeper = text "keeper" }
-  | "Telemetry_sample" -> Input.Telemetry_sample
   | "Workspace_agent_signal" -> Input.Workspace_agent_signal { agent = text "agent" }
   | other -> failf "%s: no input %s in this test" step other
 

@@ -2,6 +2,8 @@
  * The harness's expected requests on main (RFC a-notice-names-the-read-that-changed §5.2 item 3).
  * A layer PR changes only the steps whose requests it changes. Each step lists `read get/notModified`
  * for the five reads it sent between its time and the next step's; a read with no request is left out.
+ * The fake server sends a step's frames together; in the app a worker's notice (`via`) can come later and
+ * cost one more request.
  * `missed` lists `step read` pairs the harness counts as missed updates (T5). `disruptions` sums the
  * requests of S2's two disruptions (T6): the transport loss, and the replay gap from its EOF to the
  * resumed connection.

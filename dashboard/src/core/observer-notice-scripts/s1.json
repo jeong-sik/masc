@@ -34,11 +34,13 @@
       "inputs": [
         {"kind": "raw_event", "event": {"type": "approval:pending", "payload": {"keeper_name": "k1"}}},
         {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "raw_event", "event": {"type": "keeper_chat_appended", "name": "k1"}},
         {"kind": "input", "input": {"tag": "Keeper_approval_audit", "keeper": "k1", "event": "Pending"}}
       ],
       "frames": [
         {"kind": "raw", "event": {"type": "approval:pending", "payload": {"keeper_name": "k1"}}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "raw", "event": {"type": "keeper_chat_appended", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
         {"kind": "notice", "topic": "gate"},
         {"kind": "notice", "topic": "gate_tool_events"},
@@ -52,14 +54,21 @@
       "id": "s1.gate_resolve",
       "at_ms": 14000,
       "change": {"do": "gate_resolve", "keeper": "k1"},
+      "note": "The answer goes to k1 as a line on its event queue, and to its chat.",
       "inputs": [
         {"kind": "raw_event", "event": {"type": "approval:resolved", "payload": {"keeper_name": "k1"}}},
         {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k1"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "event_queue"}},
+        {"kind": "raw_event", "event": {"type": "keeper_chat_appended", "name": "k1"}},
         {"kind": "input", "input": {"tag": "Keeper_approval_audit", "keeper": "k1", "event": "Resolved"}}
       ],
       "frames": [
         {"kind": "raw", "event": {"type": "approval:resolved", "payload": {"keeper_name": "k1"}}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k1"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "event_queue"}},
+        {"kind": "raw", "event": {"type": "keeper_chat_appended", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
         {"kind": "notice", "topic": "gate"},
         {"kind": "notice", "topic": "gate_tool_events"},
@@ -88,12 +97,14 @@
       "inputs": [
         {"kind": "raw_event", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "running", "new_phase": "paused", "ts_unix": 1797000022}},
         {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000022}},
-        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000022}}
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000022}},
+        {"kind": "direct_commit", "producer": "keeper_registry", "topic": "attribution"}
       ],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "running", "new_phase": "paused", "ts_unix": 1797000022}},
         {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000022}},
         {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000022}},
+        {"kind": "notice", "topic": "attribution"},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k1"},
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
@@ -102,7 +113,7 @@
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
-      "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
+      "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), commits the transition's attribution (keeper_registry.ml:790-792), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
     },
     {
       "id": "s1.member_lamp_resume",
@@ -111,12 +122,14 @@
       "inputs": [
         {"kind": "raw_event", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "paused", "new_phase": "running", "ts_unix": 1797000026}},
         {"kind": "raw_event", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000026}},
-        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000026}}
+        {"kind": "raw_event", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000026}},
+        {"kind": "direct_commit", "producer": "keeper_registry", "topic": "attribution"}
       ],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_phase_changed", "name": "k1", "prev_phase": "paused", "new_phase": "running", "ts_unix": 1797000026}},
         {"kind": "raw", "event": {"type": "keeper_composite_changed", "name": "k1", "ts_unix": 1797000026}},
         {"kind": "raw", "event": {"type": "keeper_row_changed", "name": "k1", "ts_unix": 1797000026}},
+        {"kind": "notice", "topic": "attribution"},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k1"},
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
@@ -125,7 +138,7 @@
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
-      "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
+      "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), commits the transition's attribution (keeper_registry.ml:790-792), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
     },
     {
       "id": "s1.cable_line_in",

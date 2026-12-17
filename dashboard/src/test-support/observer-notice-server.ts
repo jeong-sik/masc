@@ -29,7 +29,6 @@ export interface ReadCount {
 }
 export type ReadCounts = Readonly<Record<ReadName, ReadCount>>
 
-const GIB = 1024 ** 3
 const TS_UNIX_BASE = 1_797_000_000
 
 const READ_BY_OPERATION: ReadonlyMap<string, ReadName> = new Map(
@@ -63,26 +62,11 @@ const READ_BODY: Readonly<Record<ReadName, () => unknown>> = {
   }),
   host_disk: () => ({
     data: {
-      dashboardShell: {
-        diskObservation: {
-          mascRoot: '/srv/.masc',
-          status: 'OK',
-          healthStatus: 'HEALTHY',
-          statusReasons: [],
-          exhaustionTotal: 0,
-          lastExhaustionTs: null,
-          filesystem: {
-            __typename: 'DashboardShellDiskFilesystemMeasured',
-            path: '/srv/.masc',
-            filesystem: '/dev/disk1',
-            mountedOn: '/',
-            totalBytes: String(100 * GIB),
-            usedBytes: String(40 * GIB),
-            availableBytes: String(60 * GIB),
-            capacityPercent: 40,
-            availablePercent: 60,
-          },
-        },
+      hostDisk: {
+        status: 'OK',
+        healthStatus: 'HEALTHY',
+        exhaustionTotal: 0,
+        filesystem: { __typename: 'DashboardShellDiskFilesystemMeasured', capacityPercent: 40 },
       },
     },
   }),

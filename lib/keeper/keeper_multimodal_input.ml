@@ -827,98 +827,121 @@ let hydrate_attachments ~base_path ~attachments blocks =
   add_missing existing block_refs
 
 type document_projection =
-  | Project_as_text
+  | Text_attachment of Text_format.t
   | Preserve_document
+  | Unsupported_document
+      (* A media type the attachment store does not name, such as
+         [text/html]: no reader takes it, and a provider document input
+         would refuse it, so the block is refused at intake. *)
 
-(* Catalog the text-like document kinds accepted by the dashboard composer.
-   This is the one untyped MIME boundary; control flow consumes the typed
-   [document_projection] below instead of branching on MIME strings. *)
-let text_document_media_types =
-  Set_util.StringSet.of_list
-    [ "text/plain"
-    ; "text/markdown"
-    ; "text/html"
-    ; "application/json"
-    ; "text/csv"
-    ]
-
+(* A text attachment (Text_format) enters history as a document block under
+   its canonical MIME type, and Keeper_media_reading's [builtin.text] reader
+   puts it into the turn within its inline bound, or names why it did not. *)
 let document_projection_of_media_type media_type =
-  if Set_util.StringSet.mem media_type text_document_media_types
-  then Project_as_text
-  else Preserve_document
+  match Attachment_store.mime_of_string media_type with
+  | Some (Attachment_store.Text format) -> Text_attachment format
+  | Some
+      ( Attachment_store.Image_png | Attachment_store.Image_jpeg
+      | Attachment_store.Image_webp | Attachment_store.Image_gif
+      | Attachment_store.Document _ | Attachment_store.Audio_mpeg
+      | Attachment_store.Audio_wav | Attachment_store.Audio_ogg
+      | Attachment_store.Audio_midi | Attachment_store.Audio_mp4
+      | Attachment_store.Audio_webm | Attachment_store.Video_mp4
+      | Attachment_store.Video_webm | Attachment_store.Video_quicktime ) ->
+    Preserve_document
+  | None -> Unsupported_document
 
-let text_block_of_document
+(* The reading of a document block names only its digest, so a text block
+   before it names the file: its name, attachment id, MIME type and size. *)
+let text_attachment_blocks
     ~(att : Keeper_chat_store.attachment)
     ~attachment_id
-    ~media_type
+    ~format
     data =
+  let media_type = Text_format.wire_mime format in
   match Base64.decode data with
   | Error (`Msg msg) ->
       Error
         (Printf.sprintf
-           "invalid base64 payload for textual document user block %S: %s"
+           "invalid base64 payload for text attachment user block %S: %s"
            attachment_id
            msg)
-  | Ok text ->
-      let sanitized = Safe_ops.sanitize_text_utf8 text in
-      if not (String.equal text sanitized) then
-        Error
-          (Printf.sprintf
-             "textual document user block %S is not valid UTF-8 text or contains unsupported control characters"
-             attachment_id)
-      else
-        let name =
-          match String.trim att.name with
-          | "" -> attachment_id
-          | name -> name
-        in
-        let metadata =
-          Yojson.Safe.to_string
-            (`Assoc
-              [ "kind", `String "user_attachment"
-              ; "name", `String name
-              ; "media_type", `String media_type
-              ])
-        in
-        Ok
-          (Llm_provider.Types.Text
-             (Printf.sprintf
-                "User-provided attachment metadata: %s\n\n%s"
-                metadata
-                text))
+  | Ok raw ->
+    (* An inline payload has not passed the attachment store's text rule;
+       one that is not text is the sender's error, not a reading to defer. *)
+    match Text_format.body_fault raw with
+    | Some Text_format.Not_utf8 ->
+      Error
+        (Printf.sprintf "text attachment user block %S is not valid UTF-8 text"
+           attachment_id)
+    | Some (Text_format.Control_byte { offset }) ->
+      Error
+        (Printf.sprintf
+           "text attachment user block %S contains unsupported control characters \
+            (byte %d)"
+           attachment_id offset)
+    | None ->
+      let name =
+        match String.trim att.name with
+        | "" -> attachment_id
+        | name -> name
+      in
+      let metadata =
+        Yojson.Safe.to_string
+          (`Assoc
+            [ "kind", `String "user_attachment"
+            ; "name", `String name
+            ; "attachment_id", `String attachment_id
+            ; "media_type", `String media_type
+            ; "bytes", `Int (String.length raw)
+            ])
+      in
+      Ok
+        [ Llm_provider.Types.Text
+            (Printf.sprintf "User-provided attachment metadata: %s" metadata)
+        ; Llm_provider.Types.document_block ~media_type
+            ~source:(Llm_provider.Types.Base64 data)
+        ]
+
+let document_blocks ~att ~attachment_id ~media_type data =
+  match document_projection_of_media_type media_type with
+  | Text_attachment format -> text_attachment_blocks ~att ~attachment_id ~format data
+  | Preserve_document ->
+      Ok
+        [ Llm_provider.Types.document_block ~media_type
+            ~source:(Llm_provider.Types.Base64 data)
+        ]
+  | Unsupported_document ->
+      Error
+        (Printf.sprintf
+           "document user block %S has media type %S, which no attachment \
+            type names"
+           attachment_id media_type)
 
 let document_block_to_agent_core ?base_path ~attachments media =
   match resolve_media_payload ?base_path ~attachments "document" media with
   | Error _ as error -> error
   | Ok (att, media_type, data) ->
-      (match document_projection_of_media_type media_type with
-       | Project_as_text ->
-           text_block_of_document
-             ~att
-             ~attachment_id:media.attachment_id
-             ~media_type
-             data
-       | Preserve_document ->
-           Ok
-             (Llm_provider.Types.document_block ~media_type
-                ~source:(Llm_provider.Types.Base64 data)))
+      document_blocks ~att ~attachment_id:media.attachment_id ~media_type data
 
 let attachment_block_to_agent_core ?base_path ~attachments (media : user_media_block) =
   match find_attachment ~attachments media.attachment_id with
   | Some att when not (String.equal (String.trim att.data) "") && not (is_attachment_url_ref att.data) ->
     (match user_block_of_attachment att with
      | User_image (Attached m) ->
-       media_block_to_agent_core ?base_path ~attachments "image"
-         (fun ~media_type ~data () ->
-            Llm_provider.Types.image_block ~media_type
-              ~source:(Llm_provider.Types.Base64 data))
-         m
+       Result.map (fun block -> [ block ])
+         (media_block_to_agent_core ?base_path ~attachments "image"
+            (fun ~media_type ~data () ->
+               Llm_provider.Types.image_block ~media_type
+                 ~source:(Llm_provider.Types.Base64 data))
+            m)
      | User_audio m ->
-       media_block_to_agent_core ?base_path ~attachments "audio"
-         (fun ~media_type ~data () ->
-            Llm_provider.Types.audio_block ~media_type
-              ~source:(Llm_provider.Types.Base64 data))
-         m
+       Result.map (fun block -> [ block ])
+         (media_block_to_agent_core ?base_path ~attachments "audio"
+            (fun ~media_type ~data () ->
+               Llm_provider.Types.audio_block ~media_type
+                 ~source:(Llm_provider.Types.Base64 data))
+            m)
      | User_document m | User_attachment m ->
        document_block_to_agent_core ?base_path ~attachments m
      | User_text _ | User_image (Url_ref _) | User_image (File_id_ref _) ->
@@ -929,28 +952,24 @@ let attachment_block_to_agent_core ?base_path ~attachments (media : user_media_b
     in
     (match kind with
      | Attachment_store.Image ->
-       Ok (Llm_provider.Types.image_block ~media_type ~source:(Llm_provider.Types.Base64 data))
+       Ok [ Llm_provider.Types.image_block ~media_type ~source:(Llm_provider.Types.Base64 data) ]
      | Attachment_store.Audio ->
-       Ok (Llm_provider.Types.audio_block ~media_type ~source:(Llm_provider.Types.Base64 data))
+       Ok [ Llm_provider.Types.audio_block ~media_type ~source:(Llm_provider.Types.Base64 data) ]
      | Attachment_store.Video ->
        let label =
          if String.trim att.name <> "" then att.name else media.attachment_id
        in
        Ok
-         (Llm_provider.Types.text_block
-            (Printf.sprintf
-               "[Video attachment: %s (%s, id=%s, url=%s). Stored for playback; raw video binary is not inlined into the model prompt (poster frame available at %s?poster=1).]"
-               label
-               media_type
-               media.attachment_id
-               att.data
-               att.data))
+         [ Llm_provider.Types.text_block
+             (Printf.sprintf
+                "[Video attachment: %s (%s, id=%s, url=%s). Stored for playback; raw video binary is not inlined into the model prompt (poster frame available at %s?poster=1).]"
+                label
+                media_type
+                media.attachment_id
+                att.data
+                att.data) ]
      | Attachment_store.Document ->
-       (match document_projection_of_media_type media_type with
-        | Project_as_text ->
-          text_block_of_document ~att ~attachment_id:media.attachment_id ~media_type data
-        | Preserve_document ->
-          Ok (Llm_provider.Types.document_block ~media_type ~source:(Llm_provider.Types.Base64 data))))
+       document_blocks ~att ~attachment_id:media.attachment_id ~media_type data)
 
 (* A reference image crosses as the native carrier form: the source's [Url] or
    [File_id] constructor holds the URL or file id verbatim and tells the
@@ -1012,7 +1031,7 @@ let to_agent_core_blocks ?base_path ~media_store ~attachments blocks =
           rest
     | User_document media :: rest -> (
         match document_block_to_agent_core ?base_path ~attachments media with
-        | Ok block -> loop (block :: acc) rest
+        | Ok blocks -> loop (List.rev_append blocks acc) rest
         | Error err -> Error err)
     | User_audio media :: rest -> (
         match
@@ -1026,7 +1045,7 @@ let to_agent_core_blocks ?base_path ~media_store ~attachments blocks =
         | Error err -> Error err)
     | User_attachment media :: rest -> (
         match attachment_block_to_agent_core ?base_path ~attachments media with
-        | Ok block -> loop (block :: acc) rest
+        | Ok blocks -> loop (List.rev_append blocks acc) rest
         | Error err -> Error err)
   in
   match loop [] blocks with

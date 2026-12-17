@@ -44,9 +44,69 @@ export const ALLOWED_VIDEO_TYPES: readonly string[] = [
   'video/quicktime',
 ]
 
+/**
+ * The declared MIME types the attachment store takes as text
+ * (`Text_format.of_mime` in `lib/media_format/text_format.ml`). There is no
+ * `text/*` wildcard; the server checks the bytes as UTF-8 text again.
+ */
+export const ALLOWED_TEXT_TYPES: readonly string[] = [
+  'text/plain',
+  'text/csv',
+  'text/tab-separated-values',
+  'text/markdown',
+  'application/json',
+  'text/yaml',
+  'application/yaml',
+  'application/toml',
+  'text/x-python',
+  'text/x-c',
+  'text/x-csrc',
+  'text/x-chdr',
+  'text/x-c++src',
+  'text/x-c++hdr',
+  'text/x-java',
+  'text/x-go',
+  'text/rust',
+  'text/x-ocaml',
+  'text/x-ruby',
+  'text/x-shellscript',
+  'application/x-shellscript',
+  'application/x-sh',
+  'application/sql',
+]
+
+/** The MIME type sent for a text file the browser declares no type for. */
+const TEXT_EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.json': 'application/json',
+  '.yaml': 'text/yaml',
+  '.yml': 'text/yaml',
+  '.toml': 'application/toml',
+  '.py': 'text/plain',
+  '.c': 'text/plain',
+  '.h': 'text/plain',
+  '.cpp': 'text/plain',
+  '.hpp': 'text/plain',
+  '.java': 'text/plain',
+  '.go': 'text/plain',
+  '.rs': 'text/plain',
+  '.ml': 'text/plain',
+  '.mli': 'text/plain',
+  '.rb': 'text/plain',
+  '.sh': 'text/plain',
+  '.sql': 'text/plain',
+}
+
+export const ALLOWED_TEXT_EXTENSIONS: readonly string[] = Object.keys(TEXT_EXTENSION_MIME_MAP)
+
 export const ALLOWED_ATTACHMENT_TYPES: readonly string[] = [
   ...ALLOWED_IMAGE_TYPES,
   ...ALLOWED_DOCUMENT_TYPES,
+  ...ALLOWED_TEXT_TYPES,
   ...ALLOWED_AUDIO_TYPES,
   ...ALLOWED_VIDEO_TYPES,
 ]
@@ -55,6 +115,8 @@ export const ATTACHMENT_INPUT_ACCEPT = [
   'image/*',
   ...ALLOWED_DOCUMENT_EXTENSIONS,
   ...ALLOWED_DOCUMENT_TYPES,
+  ...ALLOWED_TEXT_EXTENSIONS,
+  ...ALLOWED_TEXT_TYPES,
   'audio/*',
   'video/mp4',
   'video/webm',
@@ -84,6 +146,10 @@ const MIME_ALIAS_MAP: Readonly<Record<string, string>> = {
   'application/x-hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
   'application/vnd.hancom.hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
   'application/x-hwp+zip': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+  'application/x-yaml': 'text/yaml',
+  'text/x-yaml': 'text/yaml',
+  'text/x-markdown': 'text/markdown',
+  'text/x-python-script': 'text/x-python',
 }
 
 const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
@@ -113,6 +179,7 @@ const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
   '.m4v': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
+  ...TEXT_EXTENSION_MIME_MAP,
 }
 
 const BLOCKED_EXECUTABLE_TYPES = new Set([
@@ -253,7 +320,7 @@ export function validateAttachmentFile(
   }
 
   if (!ALLOWED_ATTACHMENT_TYPES.includes(mime)) {
-    return `${file.name || '파일'}: 지원하지 않는 형식입니다 (${mime}). PNG/JPEG/WebP/GIF, PDF·HWP·HWPX·DOC·DOCX·XLS·XLSX·PPT·PPTX 문서, MP3/WAV/OGG/MIDI/M4A/WebM 오디오, MP4/WebM/MOV 비디오만 가능합니다.`
+    return `${file.name || '파일'}: 지원하지 않는 형식입니다 (${mime}). PNG/JPEG/WebP/GIF, PDF·HWP·HWPX·DOC·DOCX·XLS·XLSX·PPT·PPTX 문서, TXT·CSV·TSV·MD·JSON·YAML·TOML·소스 코드 글 파일, MP3/WAV/OGG/MIDI/M4A/WebM 오디오, MP4/WebM/MOV 비디오만 가능합니다.`
   }
 
   if (file.size <= 0) {

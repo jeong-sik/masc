@@ -133,6 +133,17 @@ describe('attachment validation & boundary decoders', () => {
     expect(validateAttachmentFile({ name: 'huge.png', type: 'image/png', size: DEFAULT_MAX_ATTACHMENT_BYTES + 1 })).toContain('초과')
   })
 
+  it('accepts text files the attachment store takes as text and keeps refusing HTML', () => {
+    expect(validateAttachmentFile({ name: 'scores.csv', type: 'text/csv', size: 100 })).toBeNull()
+    expect(validateAttachmentFile({ name: 'notes.md', type: '', size: 100 })).toBeNull()
+    expect(resolveAttachmentMimeType({ name: 'notes.md', type: '' })).toBe('text/markdown')
+    expect(resolveAttachmentMimeType({ name: 'main.ml', type: 'application/octet-stream' })).toBe('text/plain')
+    expect(resolveAttachmentMimeType({ name: 'ci.yml', type: 'application/x-yaml' })).toBe('text/yaml')
+    expect(ATTACHMENT_INPUT_ACCEPT).toContain('.csv')
+    expect(validateAttachmentFile({ name: 'data.csv', type: 'text/html', size: 100 })).toContain('보안상')
+    expect(validateAttachmentFile({ name: 'page.txt', type: 'text/x-unlisted', size: 100 })).toContain('지원하지 않는 형식')
+  })
+
   it('decodes canonical AttachmentRef and rejects external or protocol-relative URLs', () => {
     const decoded = decodeAttachmentRef({
       id: ATT_ID_A,

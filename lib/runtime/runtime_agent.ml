@@ -396,13 +396,16 @@ let add_unique_string value values =
    "Binary formats such as .xlsx or .docx are not supported in document
    blocks". The Keeper reads the other eight Document_format formats into
    text for every runtime ([Keeper_media_reading]), so they ask no input
-   modality of a runtime and do not steer routing. One that reaches the
-   capability gate unread is refused there. A media type outside
-   Document_format keeps asking for document input. *)
+   modality of a runtime and do not steer routing. Text attachments
+   (Text_format) are read the same way, within the Keeper's inline text
+   bound. One that reaches the capability gate unread is refused there. A
+   media type outside both keeps asking for document input. *)
 let document_read_as_text ~media_type =
-  match Document_format.of_wire_mime (String.lowercase_ascii media_type) with
+  let media_type = String.lowercase_ascii media_type in
+  match Document_format.of_wire_mime media_type with
   | Some (Hwp | Hwpx | Doc | Docx | Xls | Xlsx | Ppt | Pptx) -> true
-  | Some Pdf | None -> false
+  | Some Pdf -> false
+  | None -> Option.is_some (Text_format.of_mime media_type)
 ;;
 
 let rec required_modalities_of_content_blocks

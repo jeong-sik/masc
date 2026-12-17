@@ -927,11 +927,10 @@ let document_input ~mime_type ~payload =
   in
   attachments, media
 
-let test_keeper_multimodal_input_projects_text_documents_as_text () =
+let test_keeper_multimodal_input_names_text_documents_for_the_reader () =
   let cases =
     [ "text/plain", "plain body"
     ; "text/markdown", "# heading"
-    ; "text/html", "<h1>heading</h1>"
     ; "application/json", {|{"ok":true}|}
     ; "text/csv", "name,value\nalpha,1"
     ]
@@ -941,26 +940,33 @@ let test_keeper_multimodal_input_projects_text_documents_as_text () =
        let attachments, media =
          document_input ~mime_type ~payload:(Base64.encode_string body)
        in
+       let media_store = Agent_core.History.Memory_store.create () in
        match
-         to_agent_core_blocks ~media_store:test_media_store ~attachments
+         to_agent_core_blocks ~media_store ~attachments
            [ Keeper_multimodal_input.User_document media ]
        with
-       | Ok [ Agent_core.Types.Text projected ] ->
+       | Ok
+           [ Agent_core.Types.Text naming
+           ; Agent_core.Types.Document
+               { media_type; source = Agent_core.Types.Stored stored }
+           ] ->
            let metadata =
              Yojson.Safe.to_string
                (`Assoc
                  [ "kind", `String "user_attachment"
                  ; "name", `String "notes.md"
+                 ; "attachment_id", `String "att-doc"
                  ; "media_type", `String mime_type
+                 ; "bytes", `Int (String.length body)
                  ])
            in
-           check string (mime_type ^ " exact projection")
-             (Printf.sprintf
-                "User-provided attachment metadata: %s\n\n%s"
-                metadata
-                body)
-             projected
-       | Ok _ -> fail (mime_type ^ " should project as one text block")
+           check string (mime_type ^ " naming block")
+             ("User-provided attachment metadata: " ^ metadata)
+             naming;
+           check string (mime_type ^ " stays a document") mime_type media_type;
+           check bool (mime_type ^ " the store holds the text") true
+             (media_store.get stored = Ok body)
+       | Ok _ -> fail (mime_type ^ " should be a naming block and a document block")
        | Error err -> fail (mime_type ^ " projection failed: " ^ err))
     cases
 
@@ -978,6 +984,23 @@ let test_keeper_multimodal_input_preserves_binary_document () =
   | Ok _ -> fail "PDF should remain one AGENT_CORE document block"
   | Error err -> fail ("PDF document projection failed: " ^ err)
 
+(* [text/html] is no attachment type: before 5a it was inlined as text; now a
+   provider document input would receive markup it refuses, so intake refuses
+   it and names the type. *)
+let test_keeper_multimodal_input_refuses_an_unnamed_document_type () =
+  let attachments, media =
+    document_input ~mime_type:"text/html"
+      ~payload:(Base64.encode_string "<h1>heading</h1>")
+  in
+  match
+    to_agent_core_blocks ~media_store:test_media_store ~attachments
+      [ Keeper_multimodal_input.User_document media ]
+  with
+  | Ok _ -> fail "text/html should not reach the provider as a document"
+  | Error err ->
+      check bool "the refusal names the media type" true
+        (string_contains err "text/html")
+
 let test_keeper_multimodal_input_rejects_invalid_text_document_payload () =
   let attachments, media =
     document_input ~mime_type:"text/markdown" ~payload:"%%%"
@@ -992,7 +1015,7 @@ let test_keeper_multimodal_input_rejects_invalid_text_document_payload () =
          (string_contains err "invalid base64 payload"));
   let invalid_utf8 = String.make 1 (Char.chr 0xff) |> Base64.encode_string in
   let attachments, media =
-    document_input ~mime_type:"text/html" ~payload:invalid_utf8
+    document_input ~mime_type:"text/markdown" ~payload:invalid_utf8
   in
   match
     to_agent_core_blocks ~media_store:test_media_store ~attachments
@@ -4888,10 +4911,12 @@ let () =
             test_keeper_multimodal_reference_falls_back_to_a_text_line;
           test_case "multimodal reference does not satisfy attachment referencing" `Quick
             test_keeper_multimodal_reference_does_not_satisfy_attachment_referencing;
-          test_case "multimodal input projects text documents as text" `Quick
-            test_keeper_multimodal_input_projects_text_documents_as_text;
+          test_case "multimodal input names text documents for the reader" `Quick
+            test_keeper_multimodal_input_names_text_documents_for_the_reader;
           test_case "multimodal input preserves binary documents" `Quick
             test_keeper_multimodal_input_preserves_binary_document;
+          test_case "multimodal input refuses an unnamed document type" `Quick
+            test_keeper_multimodal_input_refuses_an_unnamed_document_type;
           test_case "multimodal input rejects invalid text document payload" `Quick
             test_keeper_multimodal_input_rejects_invalid_text_document_payload;
           test_case "multimodal input accepts mixed-case data URL" `Quick

@@ -11,6 +11,10 @@ let reader_identity ~id ~revision =
   else Ok { id; revision }
 ;;
 
+type text_refusal =
+  | Output_too_large of { bytes : int; maximum : int }
+  | Not_text of Text_format.body_fault
+
 type reader_failure =
   | Temporary_file_failed
   | Temporary_write_failed
@@ -19,6 +23,7 @@ type reader_failure =
   | Pdf_failed of Verification_pdf_inspection.error
   | Document_refused of Document_renderer.refusal
   | Document_unavailable of Document_renderer.unavailable
+  | Text_refused of text_refusal
   | Empty_extraction
   | Empty_reading
 
@@ -257,6 +262,29 @@ let document_unavailable_reason : Document_renderer.unavailable -> string = func
   | Document_renderer.Cancelled -> "document_renderer_cancelled"
 ;;
 
+(* RFC a-keeper-answers-slack-with-rich-blocks-and-files §3.5 fixes this
+   bound in code: it is the resource boundary that keeps a 20 MiB text
+   attachment out of the turn context, an exception the constitution's
+   budget_gate names, not an operational setting. *)
+let max_inline_text_bytes = 256 * 1024
+
+(* A larger text is refused whole, never cut: half a CSV reads as a complete
+   one. The original stays in the attachment store. *)
+let read_text_attachment ~bytes =
+  let size = String.length bytes in
+  if size > max_inline_text_bytes
+  then Error (Text_refused (Output_too_large { bytes = size; maximum = max_inline_text_bytes }))
+  else (
+    match Text_format.body_fault bytes with
+    | Some fault -> Error (Text_refused (Not_text fault))
+    | None -> Ok (Text_format.strip_utf8_bom bytes))
+;;
+
+let text_refusal_reason = function
+  | Output_too_large _ -> "text_output_too_large"
+  | Not_text (Text_format.Not_utf8 | Text_format.Control_byte _) -> "text_not_utf8_text"
+;;
+
 let production_readers_with_runner ~document_runner ~base_path ~account_request ~kind ~media_type =
   match kind with
   | Audio ->
@@ -302,6 +330,8 @@ let production_readers_with_runner ~document_runner ~base_path ~account_request 
             (reader
                ~identity
                ~read:(extract_document ~document_runner:pinned_runner ~base_path ~format)))
+     | Some (Attachment_store.Text _) ->
+       Ok (reader ~identity:{ id = "builtin.text"; revision = "1" } ~read:read_text_attachment)
      | Some
          ( Attachment_store.Image_png
          | Attachment_store.Image_jpeg
@@ -358,6 +388,7 @@ let failure_to_string = function
      | Pdf_failed error -> pdf_reason error
      | Document_refused reason -> document_refusal_reason reason
      | Document_unavailable reason -> document_unavailable_reason reason
+     | Text_refused reason -> text_refusal_reason reason
      | Empty_extraction -> "empty_extraction"
      | Empty_reading -> "empty_reading")
 ;;

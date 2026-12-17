@@ -609,7 +609,7 @@ let test_attachment_dimensions_survive_the_reference_swap () =
       | other ->
         Alcotest.failf "expected a user row, got %d rows" (List.length other))
 
-let test_text_attachments_and_invalid_base64_preserved_in_tool_blob_store () =
+let test_text_attachments_are_redacted_wherever_they_are_stored () =
   let base_dir = temp_base_path "keeper-chat-store-text-att" in
   Fun.protect
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
@@ -663,17 +663,29 @@ let test_text_attachments_and_invalid_base64_preserved_in_tool_blob_store () =
           Alcotest.failf "expected Tool_output.Decoded reference for %s, got %S"
             att.K.name att.K.data
       in
+      (* Base64 UTF-8 text is a Text attachment now (RFC
+         a-keeper-answers-slack-with-rich-blocks-and-files §3.5); it is
+         redacted before the store keeps it. *)
+      let attachment_store = Attachment_store.create ~base_path:base_dir in
+      let stored_text att =
+        Alcotest.(check string) ("attachment " ^ att.K.name ^ " points at the store")
+          (Attachment_store.url_of_id att.K.id) att.K.data;
+        match Attachment_store.get_bytes attachment_store ~id:att.K.id with
+        | Ok (Some bytes) -> bytes
+        | Ok None -> Alcotest.failf "missing attachment bytes for %s" att.K.name
+        | Error _ -> Alcotest.failf "attachment read failed for %s" att.K.name
+      in
       match K.load ~base_dir ~keeper_name with
       | user :: _ ->
         (match (user : K.chat_message).attachments with
          | Some [ att_txt; att_md; att_json; att_bad ] ->
-           let stored_txt = decode_blob att_txt in
+           let stored_txt = stored_text att_txt in
            check_contains ~name:"notes.txt content preserved" ~needle:"plain note with" stored_txt;
            Alcotest.(check bool) "notes.txt secret redacted" false
              (String_util.contains_substring stored_txt secret);
            let stored_md = decode_blob att_md in
            Alcotest.(check string) "README.md raw text preserved" md_body stored_md;
-           let stored_json = decode_blob att_json in
+           let stored_json = stored_text att_json in
            check_contains ~name:"payload.json content preserved" ~needle:{|"ok":true|} stored_json;
            Alcotest.(check bool) "payload.json secret redacted" false
              (String_util.contains_substring stored_json secret);
@@ -5235,8 +5247,8 @@ let () =
             `Quick test_attachment_blob_failure_does_not_commit_chat;
           Alcotest.test_case "attachment dimensions survive the reference swap"
             `Quick test_attachment_dimensions_survive_the_reference_swap;
-          Alcotest.test_case "text attachments and invalid base64 survive in Tool_blob_store"
-            `Quick test_text_attachments_and_invalid_base64_preserved_in_tool_blob_store;
+          Alcotest.test_case "text attachments are redacted in the store and the blob store"
+            `Quick test_text_attachments_are_redacted_wherever_they_are_stored;
           Alcotest.test_case "provider and canonical ids stay separate" `Quick
             test_tool_identities_persist_and_project_separately;
           Alcotest.test_case "tool-only continuations omit assistant rows" `Quick

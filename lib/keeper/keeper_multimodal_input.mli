@@ -104,7 +104,8 @@ val to_agent_core_blocks :
     [File_id] source holding the URL or file id) so the serializers emit it
     as-is; nothing is fetched here.
 
-    Dashboard-supported text documents are base64-decoded and validated as
-    UTF-8 at this MASC boundary, then projected as AGENT_CORE [Text] blocks so provider
-    fallbacks do not need provider-specific file-input support. Binary and
-    provider-native documents remain AGENT_CORE [Document] blocks. *)
+    A text attachment ({!Text_format}) is base64-decoded and checked as
+    UTF-8 without binary control bytes at this MASC boundary. It stays a
+    [Document] block, preceded by a [Text] block naming its file, attachment
+    id, MIME type and size; {!Keeper_media_reading} reads it into the turn
+    within its inline bound. Other documents remain [Document] blocks. *)

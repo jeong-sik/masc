@@ -270,6 +270,67 @@ let test_security_rejections () =
     | Error err -> Alcotest.fail err)
 ;;
 
+(* Text has no signature: bytes no signature names are text only by the
+   closed rule of RFC a-keeper-answers-slack-with-rich-blocks-and-files §3.5. *)
+let test_text_acceptance () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let put ?declared_mime ~filename bytes =
+      A.put
+        ?declared_mime
+        ~filename
+        ~origin:A.User_upload
+        ~created_by:"alice"
+        ~retention:A.Durable
+        store
+        ~bytes
+    in
+    let accepted label ~expected_mime result =
+      match result with
+      | Ok (meta : A.meta) ->
+        Alcotest.(check string) (label ^ " mime") expected_mime meta.mime_type;
+        Alcotest.(check string)
+          (label ^ " kind")
+          "document"
+          (A.media_kind_to_string meta.kind);
+        Alcotest.(check string)
+          (label ^ " served as plain text")
+          "text/plain; charset=utf-8"
+          (A.served_content_type meta)
+      | Error err -> Alcotest.failf "%s refused: %s" label (A.put_error_to_string err)
+    in
+    let refused label ~expected result =
+      match result with
+      | Error err when err = expected -> ()
+      | Error err -> Alcotest.failf "%s: unexpected refusal %s" label (A.put_error_to_string err)
+      | Ok _ -> Alcotest.failf "%s was accepted" label
+    in
+    accepted "csv" ~expected_mime:"text/csv"
+      (put ~declared_mime:"text/csv" ~filename:"scores.csv" "team,score\nA,3\nB,1\n");
+    accepted "markdown with BOM" ~expected_mime:"text/markdown"
+      (put ~declared_mime:"text/markdown; charset=utf-8" ~filename:"notes.md"
+         "\xef\xbb\xbf# 회의 메모\n\n- 다음 주 배포\tTBD\r\n");
+    accepted "octet-stream UTF-8 text" ~expected_mime:"text/plain"
+      (put ~declared_mime:"application/octet-stream" ~filename:"main.ml"
+         "let () = print_endline \"hi\"\n");
+    refused "HTML-starting .md"
+      ~expected:(A.Forbidden_mime "text/html")
+      (put ~declared_mime:"text/markdown" ~filename:"notes.md"
+         "<!DOCTYPE html><html><body>login</body></html>");
+    refused "BOM before HTML"
+      ~expected:(A.Forbidden_mime "text/html")
+      (put ~filename:"notes.md" "\xef\xbb\xbf  <html><script>alert(1)</script></html>");
+    refused "NUL byte"
+      ~expected:(A.Unsupported_or_unknown_format { declared_mime = Some "text/plain" })
+      (put ~declared_mime:"text/plain" ~filename:"log.txt" "line one\x00line two\n");
+    refused "text/html named .csv"
+      ~expected:(A.Forbidden_mime "text/html")
+      (put ~declared_mime:"text/html" ~filename:"data.csv" "a,b\n1,2\n");
+    refused "unknown declared MIME"
+      ~expected:(A.Unsupported_or_unknown_format { declared_mime = Some "text/x-unlisted" })
+      (put ~declared_mime:"text/x-unlisted" ~filename:"data.txt" "a,b\n1,2\n"))
+;;
+
 (* Documents arrive by structure (Media_format): a client sends
    application/octet-stream and the store names the format. *)
 let zip members =
@@ -1529,6 +1590,7 @@ let () =
     [ ( "attachment_store"
       , [ Alcotest.test_case "magic sniffing and raster dimensions" `Quick test_magic_sniffing_and_dimensions
         ; Alcotest.test_case "security rejections (SVG/HTML/spoof/size/empty)" `Quick test_security_rejections
+        ; Alcotest.test_case "text by the closed acceptance rule" `Quick test_text_acceptance
         ; Alcotest.test_case "documents by structure, encrypted refusal" `Quick test_documents_by_structure
         ; Alcotest.test_case "put dedup wire JSON and integrity verification" `Quick test_put_dedup_wire_json_and_integrity
         ; Alcotest.test_case "ephemeral LRU pruning, multi-keeper pins, and promotion" `Quick test_ephemeral_lru_and_promotion

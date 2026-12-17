@@ -636,6 +636,7 @@ let is_png_mime = function
       | Attachment_store.Image_webp
       | Attachment_store.Image_gif
       | Attachment_store.Document _
+      | Attachment_store.Text _
       | Attachment_store.Audio_mpeg
       | Attachment_store.Audio_wav
       | Attachment_store.Audio_ogg

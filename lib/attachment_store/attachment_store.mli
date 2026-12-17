@@ -91,6 +91,8 @@ type supported_mime =
   | Image_webp
   | Image_gif
   | Document of Document_format.t
+  | Text of Text_format.t
+      (** UTF-8 text no signature names. Its {!media_kind} is [Document]. *)
   | Audio_mpeg
   | Audio_wav
   | Audio_ogg
@@ -213,6 +215,12 @@ val meta_to_wire_json : meta -> Yojson.Safe.t
     [id], [attachment_id], [sha256], [url], [mime_type], [kind], [bytes],
     [width], [height], [filename], [origin], [created_at_unix], [retention]. *)
 
+val served_content_type : meta -> string
+(** The [Content-Type] an HTTP response gives the raw bytes:
+    [application/octet-stream] for an opaque binary, [text/plain;
+    charset=utf-8] for {!Text}, which is never served as markup or script,
+    and the stored MIME type otherwise. *)
+
 val is_opaque_binary : meta -> bool
 (** [true] iff [meta] is an internal opaque binary persisted via {!put_opaque}
     ([mime_type = "application/octet-stream"]). HTTP responses MUST serve opaque
@@ -235,6 +243,10 @@ val put :
   (meta, put_error) result
 (** Verify, deduplicate, and atomically persist raw attachment bytes + metadata.
     Never stores base64 or runs text redaction on binary payloads.
+    Bytes no signature names are kept as {!Text} only when they are UTF-8
+    without binary control bytes, do not open with HTML or SVG markup, and
+    the declared MIME is absent, [application/octet-stream], or one
+    {!Text_format.of_mime} names; otherwise they are refused.
     Re-uploading existing bytes with [Durable] promotes an [Ephemeral] record to
     [Durable]; an existing [Durable] record is never downgraded. *)
 

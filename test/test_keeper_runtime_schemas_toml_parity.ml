@@ -31,6 +31,7 @@ let expected =
   ; "keeper_artifact_draft"
   ; "keeper_artifact_publish"
   ; "keeper_skill_validate"
+  ; "keeper_identity_link"
   ; "keeper_skill_publish"
   ; "keeper_skill_update"
   ; "masc_fusion"

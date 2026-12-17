@@ -10,6 +10,7 @@ module FC = Patchbay_first_class
 module S = Patchbay_signal
 module P = Patchbay_producer
 module Patchbay_templates = Masc.Patchbay_templates
+module Patchbay_template_card = Masc.Patchbay_template_card
 
 let shipped = Patchbay_templates.shipped ()
 
@@ -43,6 +44,26 @@ let refusal_key : Patchbay_templates.refusal -> string = function
   | Patchbay_templates.Group_not_carried { template_id; group_id } ->
       Printf.sprintf "not carried %s of %s" (FC.slug_to_string group_id)
         (FC.slug_to_string template_id)
+  | Patchbay_templates.Card_refused { template_id; error = _ } ->
+      "card " ^ FC.slug_to_string template_id
+
+(* A card as the file writes it, or that the template has none. *)
+let card_fields : Patchbay_template_card.t option -> string list = function
+  | None -> [ "no card" ]
+  | Some card ->
+      [
+        string_of_int card.order;
+        (match card.category with
+        | Starter -> "starter"
+        | Tools_addons -> "tools_addons"
+        | Operations -> "operations"
+        | Pipeline -> "pipeline");
+        card.short_label;
+        card.summary;
+        (match card.output_binding with
+        | None -> "no binding"
+        | Some Chosen_installation -> "chosen_installation");
+      ]
 
 let rec rm_rf path =
   match Unix.lstat path with
@@ -265,7 +286,7 @@ let test_scan_reports_what_it_cannot_offer () =
       ("graph", "invalid_graph", parse_detail "graph" graph);
       ( "patch-templates/nested/deep.toml",
         "invalid_filename",
-        "a template folder holds patch.toml and groups/<group>.toml" );
+        "a template folder holds patch.toml, card.toml and groups/<group>.toml" );
       ("patch-templates/notes.md", "invalid_filename", "a patch template is a .toml file");
     ]
     (List.map
@@ -394,6 +415,128 @@ let test_scan_reads_folder_templates () =
          in
          (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason))
        scan.refused)
+
+(* A folder template may carry the card the dashboard's template menu shows. A
+   card the parser refuses refuses its template, as a broken group does. *)
+let test_scan_reads_template_cards () =
+  let patch name = Printf.sprintf "[patch]\nname = \"%s\"\n" name in
+  let card extra =
+    "[card]\norder = 3\ncategory = \"tools_addons\"\n\
+     short_label = \" 도구 감지 \"\nsummary = \"실패하면 구조 그룹을 깨웁니다.\"\n"
+    ^ extra
+  in
+  let contents =
+    [
+      ("patch-templates/desk/patch.toml", patch "desk");
+      ("patch-templates/desk/card.toml", card "output_binding = \"chosen_installation\"\n");
+      ("patch-templates/plain/patch.toml", patch "plain");
+      ("patch-templates/flat.toml", patch "flat");
+      ("patch-templates/named/patch.toml", patch "named");
+      ("patch-templates/named/card.toml", card "name = \"도구\"\n");
+      ("patch-templates/broken/patch.toml", patch "broken");
+      ("patch-templates/broken/card.toml", "[card\n");
+      ("patch-templates/headless/card.toml", card "");
+      ("patch-templates/both.toml", patch "both");
+      ("patch-templates/both/card.toml", card "");
+      ("patch-templates/gone/patch.toml", patch "gone");
+    ]
+  in
+  (* Listed and not read, as a file that went away between the two. *)
+  let files = "patch-templates/gone/card.toml" :: List.map fst contents in
+  let scan =
+    Patchbay_templates.scan ~files ~read:(fun rel -> List.assoc_opt rel contents)
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "offered, with the card each carries"
+    [
+      ( "desk",
+        [ "3"; "tools_addons"; "도구 감지"; "실패하면 구조 그룹을 깨웁니다."; "chosen_installation" ] );
+      ("flat", [ "no card" ]);
+      ("plain", [ "no card" ]);
+    ]
+    (List.map
+       (fun (t : Patchbay_templates.template) -> (t.patch.id, card_fields t.card))
+       scan.templates);
+  let card_detail content =
+    match Patchbay_template_card.parse_toml content with
+    | Error error -> "card.toml: " ^ Patchbay_template_card.error_to_string error
+    | Ok (_ : Patchbay_template_card.t) -> Alcotest.failf "%S is a card" content
+  in
+  Alcotest.(check (list (triple string string string)))
+    "listed as"
+    [
+      ( "both",
+        "duplicate_id",
+        "both patch-templates/both.toml and patch-templates/both/ are shipped" );
+      ("broken", "invalid_toml", card_detail "[card\n");
+      ("gone", "io_error", "config/patch-templates/gone/card.toml is not in this build");
+      ( "headless",
+        "io_error",
+        "config/patch-templates/headless/patch.toml is not in this build" );
+      ("named", "invalid_schema", card_detail (card "name = \"도구\"\n"));
+    ]
+    (List.map
+       (fun refusal ->
+         let (r : Patchbay_toml.refused_patch) =
+           Patchbay_templates.to_refused_patch refusal
+         in
+         (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason, r.detail))
+       scan.refused)
+
+(* A card file the parser cannot read as a card is refused by kind. Free text
+   is trimmed; a category or binding name is compared as written. *)
+let test_card_refuses_what_it_cannot_read () =
+  let card ?(order = "order = 3\n") ?(category = "category = \"starter\"\n")
+      ?(short_label = "short_label = \"시작\"\n") ?(summary = "summary = \"한 줄 패치\"\n")
+      ?(extra = "") () =
+    "[card]\n" ^ order ^ category ^ short_label ^ summary ^ extra
+  in
+  let kind content =
+    match Patchbay_template_card.parse_toml content with
+    | Ok (_ : Patchbay_template_card.t) -> "card"
+    | Error (Invalid_toml _) -> "invalid_toml"
+    | Error (Invalid_schema _) -> "invalid_schema"
+  in
+  Alcotest.(check (list (pair string string)))
+    "read as"
+    [
+      ("a card", "card");
+      ("a card that binds its outputs", "card");
+      ("padded free text", "card");
+      ("a padded category", "invalid_schema");
+      ("a padded binding", "invalid_schema");
+      ("a category the type does not list", "invalid_schema");
+      ("a binding the type does not list", "invalid_schema");
+      ("an order written as text", "invalid_schema");
+      ("a blank short label", "invalid_schema");
+      ("no summary", "invalid_schema");
+      ("an unknown key", "invalid_schema");
+      ("no [card] table", "invalid_schema");
+      ("a second top-level table", "invalid_schema");
+      ("[card] as an array of tables", "invalid_schema");
+      ("[card] as a value", "invalid_schema");
+      ("not TOML", "invalid_toml");
+    ]
+    (List.map
+       (fun (name, content) -> (name, kind content))
+       [
+         ("a card", card ());
+         ("a card that binds its outputs", card ~extra:"output_binding = \"chosen_installation\"\n" ());
+         ("padded free text", card ~short_label:"short_label = \"  시작 \"\n" ());
+         ("a padded category", card ~category:"category = \" starter \"\n" ());
+         ("a padded binding", card ~extra:"output_binding = \" chosen_installation\"\n" ());
+         ("a category the type does not list", card ~category:"category = \"도구\"\n" ());
+         ("a binding the type does not list", card ~extra:"output_binding = \"radio_studio\"\n" ());
+         ("an order written as text", card ~order:"order = \"3\"\n" ());
+         ("a blank short label", card ~short_label:"short_label = \" \"\n" ());
+         ("no summary", card ~summary:"" ());
+         ("an unknown key", card ~extra:"name = \"시작\"\n" ());
+         ("no [card] table", "");
+         ("a second top-level table", card () ^ "[extra]\nkey = 1\n");
+         ("[card] as an array of tables", "[[card]]\norder = 3\n");
+         ("[card] as a value", "card = 3\n");
+         ("not TOML", "[card\n");
+       ])
 
 (* make-and-review, run under the role names it ships with. *)
 
@@ -529,7 +672,8 @@ let test_query_offers_the_shipped_templates () =
           ~query:
             "{ patchbay { templates { templateId patch { id cables { id } } \
              groups { id name description instructions goals \
-             requiredIdentities } } refusedTemplates { idOrFile } } }"
+             requiredIdentities } card { order category shortLabel summary \
+             outputBinding } } refusedTemplates { idOrFile } } }"
           ()
       in
       let unexpected what =
@@ -586,6 +730,47 @@ let test_query_offers_the_shipped_templates () =
                           [ "id"; "name"; "description"; "instructions" ]
                         @ ("goals" :: texts (field "goals" group))
                         @ ("requires" :: texts (field "requiredIdentities" group))) )));
+      (* The names the dashboard reads a card's closed types back by. *)
+      let wire_card : Patchbay_template_card.t option -> string list = function
+        | None -> [ "no card" ]
+        | Some card ->
+            [
+              string_of_int card.order;
+              (match card.category with
+              | Starter -> "STARTER"
+              | Tools_addons -> "TOOLS_ADDONS"
+              | Operations -> "OPERATIONS"
+              | Pipeline -> "PIPELINE");
+              card.short_label;
+              card.summary;
+              (match card.output_binding with
+              | None -> "no binding"
+              | Some Chosen_installation -> "CHOSEN_INSTALLATION");
+            ]
+      in
+      let read_card = function
+        | `Null -> [ "no card" ]
+        | card ->
+            [
+              (match field "order" card with
+              | `Int order -> string_of_int order
+              | _ -> unexpected "an integer order");
+              text (field "category" card);
+              text (field "shortLabel" card);
+              text (field "summary" card);
+              (match field "outputBinding" card with
+              | `Null -> "no binding"
+              | binding -> text binding);
+            ]
+      in
+      Alcotest.(check (list (pair string (list string))))
+        "cards"
+        (List.map
+           (fun (t : Patchbay_templates.template) -> (t.patch.id, wire_card t.card))
+           shipped.templates)
+        (patchbay |> field "templates" |> items
+        |> List.map (fun row ->
+               (text (field "templateId" row), read_card (field "card" row))));
       Alcotest.(check int)
         "refusedTemplates" 0
         (List.length (patchbay |> field "refusedTemplates" |> items)))
@@ -809,6 +994,10 @@ let () =
             test_scan_sorts_templates_by_id;
           Alcotest.test_case "reads folder templates" `Quick
             test_scan_reads_folder_templates;
+          Alcotest.test_case "reads template cards" `Quick
+            test_scan_reads_template_cards;
+          Alcotest.test_case "a card file it cannot read is refused by kind" `Quick
+            test_card_refuses_what_it_cannot_read;
         ] );
       ( "make-and-review",
         [

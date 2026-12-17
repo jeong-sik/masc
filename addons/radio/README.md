@@ -1141,7 +1141,7 @@ restarts. The default is 0 and the maximum is 3,600 seconds.
 To air one notice at set times instead, list minutes of the hour under
 `[station]`, for example `timed_minutes = [0, 30]`. Each minute opens an
 eight-minute window. The first gap inside it airs one station ID or promo
-ahead of any song. A timed advert or campaign that is due or has started in
+ahead of any song, if the channel has one that fits. A timed advert or campaign that is due or has started in
 that window takes its place. Notices rest at every other time, and
 introduced station originals and the music reserve below cover a quiet
 presenter, also while the next line is being prepared, reviewed or
@@ -2619,6 +2619,7 @@ off, station originals, automatic songs and the reserve song air in their
 usual order. A station original that has started plays to its end, so the
 presenter's next line follows it. A song the station chose leaves the
 conversation open, so a follow-up already in review still airs after it.
+A relief host may also introduce a song once the wait ends.
 The default 0 waits for the presenter
 without a limit. The maximum is 3,600 seconds. The wait while an
 invitation is live is not affected.

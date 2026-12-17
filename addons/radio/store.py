@@ -19,7 +19,7 @@ Patchbay outbox:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -1729,9 +1729,9 @@ class RadioStore:
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
-    # A reserve introduction or the song it announces. A skipped or failed one
-    # still counts as a decision about the queue.
-    _STATION_SONG = """(s.status IN ('queued','playing','finished') AND EXISTS (
+    # A reserve introduction or the song it announces. Skipping one is a decision
+    # about the queue. The station cancelling its own song is not.
+    _STATION_SONG = """(s.status != 'skipped' AND EXISTS (
         SELECT 1 FROM station_plays p WHERE p.category='reserve' AND p.segment_id=coalesce(
             (SELECT i.intro_segment_id FROM track_intros i WHERE i.track_segment_id=s.id), s.id)))"""
 
@@ -2683,12 +2683,14 @@ class RadioStore:
         )
         return {r[0] for r in matches}
 
-    def last_track_starts(self, channel: str) -> dict[str, float]:
-        """When each recording last started on this channel, whoever chose it."""
+    def last_track_starts(self, channel: str, ids: Iterable[str] | None = None) -> dict[str, float]:
+        """When each recording (or each one of `ids`) last started on this channel, whoever chose it."""
+        only = "" if ids is None else "AND track_id IN (SELECT value FROM json_each(?))"
+        args = (slug(channel, "channel"),) if ids is None else (slug(channel, "channel"), json.dumps(sorted(ids)))
         return dict(self.db.execute(
-            """SELECT track_id, max(started_at) FROM segments
-                WHERE channel=? AND kind='track' AND track_id IS NOT NULL AND started_at IS NOT NULL
-                GROUP BY track_id""", (slug(channel, "channel"),),
+            f"""SELECT track_id, max(started_at) FROM segments
+                WHERE channel=? AND kind='track' AND track_id IS NOT NULL {only} AND started_at IS NOT NULL
+                GROUP BY track_id""", args,
         ).fetchall())
 
     def aired_tracks(self, channel: str, since: float, until: float, *, replacing: str | None = None) -> set[str]:

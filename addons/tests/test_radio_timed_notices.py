@@ -78,6 +78,18 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertEqual(len(set(self.songs(started))), len(self.songs(started)))
         self.assertTrue(set(self.songs(started)) <= set(ids))
 
+    async def test_songs_keep_playing_in_a_window_without_a_notice_for_this_channel(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(*[200] * 18)
+        bumper = next(c for c in self.air.breaks.short if c.rotation.kind == "bumper")
+        elsewhere = StationClip(bumper.title, bumper.notice, bumper.filename, bumper.duration, None,
+                                Rotation("bumper", channels=("cinema",)))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [elsewhere, *self.air.breaks.music])
+        started = await self.broadcast(_kst_ts(16, 50) + 86400)
+        # The window from 16:30 to 16:38 has no notice to give, so songs go on inside it.
+        songs = self.minutes([s for s in started if s["kind"] == SegmentKind.TRACK])
+        self.assertTrue(any("16:30" <= m < "16:38" for m in songs), songs)
+
     async def test_the_longest_rested_song_returns_when_no_fresh_one_is_left(self):
         self.use(timed_minutes=[0, 30])
         await self.stock(400, 400, 400)

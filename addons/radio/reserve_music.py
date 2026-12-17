@@ -342,10 +342,9 @@ class MusicReserve:
         return self._longest_rested(air, channel, now, day, deadline) if air.config.station.timed_minutes else None
 
     @staticmethod
-    def _last_heard(air, aired: dict[str, float], track_id: str) -> float:
-        """The last start of this song on the channel, counting its other uploads."""
-        same = expand(air.store, air.config.station, {track_id}, set()).catalog
-        return max(aired[k] for k in same if k in aired)
+    def _same_song(air, track_id: str) -> set[str]:
+        """This recording and its other uploads."""
+        return expand(air.store, air.config.station, {track_id}, set()).catalog
 
     def _longest_rested(self, air, channel, now, day, deadline) -> tuple[Recording, float] | None:
         booked = self._booked(air, channel, now)
@@ -361,7 +360,7 @@ class MusicReserve:
         for tid in sorted(songs, key=aired.__getitem__):
             if aired[tid] >= since:
                 break
-            heard = self._last_heard(air, aired, tid)
+            heard = max(aired[k] for k in self._same_song(air, tid) if k in aired)
             if heard < since:
                 best, since = songs[tid], heard
         return (best, since) if best else None
@@ -370,8 +369,8 @@ class MusicReserve:
         tid = pick.recording.track_id
         if pick.last_heard is None:
             return tid not in self._held(air, channel, now)
-        return (tid not in self._booked(air, channel, now)
-                and self._last_heard(air, air.store.last_track_starts(channel), tid) == pick.last_heard)
+        heard = air.store.last_track_starts(channel, self._same_song(air, tid)).values()
+        return tid not in self._booked(air, channel, now) and max(heard, default=None) == pick.last_heard
 
     async def refresh(self, air, home):
         self.home = home
@@ -398,7 +397,7 @@ class MusicReserve:
                 continue
             opening = self._opening(air, ch, now)
             if opening is None:
-                if pick := self.prepared.pop(ch.id, None):
+                if (pick := self.prepared.pop(ch.id, None)) and st.timed_minutes:
                     self.aside[ch.id] = pick
                 continue
             day, deadline = opening.day, opening.deadline
@@ -449,6 +448,9 @@ class MusicReserve:
             air.report_ready(ch.id, "reserve")
 
     def _reopen(self, air, ch, pick: Pick, opening: Window, now: float) -> Pick | None:
+        # A new day frees songs again, so an early return is no longer needed.
+        if pick.window.day != opening.day:
+            return None
         clip = replace(pick.clip, rotation=Rotation("reserve", end=opening.deadline))
         pick = replace(pick, window=opening, clip=clip)
         return pick if self._can_start(air, ch, opening.programme, pick, now, now) else None

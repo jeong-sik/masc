@@ -4063,7 +4063,10 @@ class AirEngine:
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
         opening = None
-        notice_due = not timed_only and not missed_answer and self._notice_due(ch, st, now)
+        # The window's notice goes first only if this channel has one that fits now.
+        notice_due = (not timed_only and not missed_answer and self._notice_due(ch, st, now)
+                      and reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
+                                      recent_notices=None, for_start=for_start) is not None)
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)

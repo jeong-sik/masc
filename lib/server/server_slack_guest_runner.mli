@@ -40,8 +40,21 @@ val create
     start the inbox is logged with the Keeper name and the drain stops. *)
 val wake : t -> engine_name:string -> unit
 
-(** Wakes every Keeper that has a guest folder under [base_path], so what a
-    previous run left is closed or claimed again. Returns at once. *)
+(** The Keepers under [base_path] whose runtime folder holds a guest
+    folder, in name order, and the Keepers whose folders could not be read,
+    with why. Only a directory under the Keepers' runtime folder is a
+    Keeper's folder: a file beside them, such as [<keeper>.json], is
+    neither. [Error] when the runtime folder itself cannot be listed. *)
+type guest_folders =
+  { with_guests : string list
+  ; unreadable : (string * string) list
+  }
+
+val guest_folders : base_path:string -> (guest_folders, string) result
+
+(** Wakes every Keeper {!guest_folders} names, so what a previous run left
+    is closed or claimed again, and logs each unreadable one. Returns at
+    once. *)
 val wake_existing : t -> unit
 
 (** The server's runner: the sender gate's judgment and the host

@@ -46,33 +46,6 @@ function wikiPageRow(overrides: Record<string, unknown>): Record<string, unknown
   }
 }
 
-function wikiIndexPayload(pages: readonly Record<string, unknown>[]): Record<string, unknown> {
-  return {
-    pagesTotal: pages.length,
-    pagesReadable: pages.length,
-    pagesUnreadable: 0,
-    pages: {
-      totalCount: pages.length,
-      edges: pages.map((node) => ({ cursor: `cursor-${String(node.slug)}`, node })),
-      pageInfo: {
-        hasNextPage: false,
-        hasPreviousPage: false,
-        startCursor: pages.length > 0 ? `cursor-${String(pages[0]?.slug)}` : null,
-        endCursor: pages.length > 0 ? `cursor-${String(pages[pages.length - 1]?.slug)}` : null,
-      },
-    },
-    unreadablePages: [],
-    lint: {
-      totalFindings: 0,
-      logHoleSuppressed: false,
-      orphans: [],
-      counts: [],
-      duplicateTitleCandidates: [],
-      findings: [],
-    },
-  }
-}
-
 afterEach(() => {
   clearWorkspaceMediaCache()
   clearEmbedMetadataCache()
@@ -618,18 +591,19 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     }
   })
 
-  it('enriches multiple wiki & artifact embed cards with batched index lookups and skips fetches when unauthenticated', async () => {
+  it('enriches multiple wiki & artifact embed cards with batched slug lookups and skips fetches when unauthenticated', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const artId = `artifact-${'d'.repeat(32)}`
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('WikiEmbedIndexQuery')) {
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiPagesQuery')) {
         return Promise.resolve(new Response(JSON.stringify({
           data: {
-            wikiIndex: wikiIndexPayload([
+            wikiPages: [
               wikiPageRow({ slug: 'design-guide', title: 'Design Guide Title', summary: 'Core media contract', revision: 4 }),
               wikiPageRow({ slug: 'ops-runbook', title: 'Ops Runbook', summary: 'Deploy guide', revision: 2 }),
-            ]),
+              null,
+            ],
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
@@ -667,7 +641,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
       expect(fetchMock).toHaveBeenCalledTimes(0)
 
-      // Authenticated admin: enriches all 3 wiki cards via ONE GraphQL wikiIndex fetch + 1 GraphQL publishedArtifacts fetch
+      // Authenticated admin: enriches all 3 wiki cards via ONE GraphQL wikiPages fetch + 1 GraphQL publishedArtifacts fetch
       authSession.value = makeSignedInSession({ role: 'admin' })
       act(() => {
         bumpSessionEpoch()
@@ -685,7 +659,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(artCard?.textContent).toContain('HTML · rev 3')
       })
 
-      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('WikiEmbedIndexQuery'))
+      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeWikiPagesQuery'))
       const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeArtifactsQuery'))
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
@@ -744,12 +718,12 @@ describe('MarkdownContent workspace media & rich embeds', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('WikiEmbedIndexQuery')) {
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiPagesQuery')) {
         const pages = includeNewItems
           ? [wikiPageRow({ slug: 'brand-new-doc', title: 'Brand New Doc', summary: 'Freshly saved', revision: wikiRevision })]
-          : []
+          : [null]
         return Promise.resolve(new Response(JSON.stringify({
-          data: { wikiIndex: wikiIndexPayload(pages) },
+          data: { wikiPages: pages },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
       if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
@@ -811,7 +785,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(artCard?.textContent).not.toContain('아티팩트 없음')
       })
 
-      // 3. Even without explicit topic invalidation, TTL expiry (>15s) refreshes updated revision
+      // 3. A new Wiki hydration reads the latest revision without an index TTL.
       wikiRevision = 2
       nowMs += 16_000
       // Unmounted in a commit of its own: React merges two renders made in one act() into the last one.

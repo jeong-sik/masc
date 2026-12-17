@@ -121,7 +121,7 @@ describe('WikiTab body links', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlReq(url, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -133,10 +133,10 @@ describe('WikiTab body links', () => {
           },
         }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-a') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', body, pageALinks, pageALint) } }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-b') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-b') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-b', 'Body of page B', []) } }))
       }
       return Promise.resolve(jsonResponse({}))
@@ -305,7 +305,7 @@ describe('WikiTab body links', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       const gql = parseGraphqlReq(url, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -321,10 +321,10 @@ describe('WikiTab body links', () => {
           },
         }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-a') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Body of page A', []) } }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'constructor') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'constructor') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('constructor', 'Body of constructor page', []) } }))
       }
       if (url === '/api/v1/wiki/page-b' && method === 'PUT') {
@@ -334,7 +334,7 @@ describe('WikiTab body links', () => {
           message: 'revision mismatch',
         }), { status: 409, headers: { 'content-type': 'application/json' } }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-b') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-b') {
         const page = pageData('page-b', pageBBody, [])
         page.sha256 = pageBSha
         page.revision = pageBRev
@@ -526,7 +526,7 @@ describe('WikiTab body links', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       const gql = parseGraphqlReq(url, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: {
@@ -538,7 +538,7 @@ describe('WikiTab body links', () => {
           },
         }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-a') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Initial body', []) } }))
       }
       if (url === '/api/v1/wiki/page-a' && method === 'PUT') {
@@ -620,7 +620,7 @@ describe('WikiTab body links', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlReq(url, init)
-      if (gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiEmbedIndexQuery') {
+      if (gql?.op === 'WikiTabIndexQuery') {
         indexFetches += 1
         return Promise.resolve(jsonResponse({
           data: {
@@ -658,7 +658,7 @@ describe('WikiTab body links', () => {
           },
         }))
       }
-      if (gql?.op === 'WikiTabPageQuery' && typeof gql.variables.slug === 'string') {
+      if (gql?.op === 'WikiPageDetailQuery' && typeof gql.variables.slug === 'string') {
         const summary = allPages.find((page) => page.slug === gql.variables.slug)
         return Promise.resolve(jsonResponse({
           data: {
@@ -778,7 +778,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
           },
         }))
       }
-      if (url.startsWith('/graphql') && url.includes('WikiTabPageQuery')) {
+      if (url.startsWith('/graphql') && url.includes('WikiPageDetailQuery')) {
         return Promise.resolve(jsonResponse({
           data: {
             wikiPage: {
@@ -894,6 +894,6 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(container.textContent).toContain('Body content for page A.')
     expect(buttonLabels().some((label) => label.includes('새 페이지') || label.includes('CAS 편집'))).toBe(false)
     expect(viewOptions()).toEqual(['pages'])
-    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || url.includes('WikiTabLintQuery') || url.includes('WikiTabLogQuery'))).toBe(false)
+    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || url.includes('WikiTabLintQuery') || url.includes('WikiLogPanelQuery'))).toBe(false)
   })
 })

@@ -303,7 +303,6 @@ describe('WikiTab body links', () => {
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const method = (init?.method ?? 'GET').toUpperCase()
       const gql = parseGraphqlReq(url, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(jsonResponse({
@@ -327,12 +326,20 @@ describe('WikiTab body links', () => {
       if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'constructor') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('constructor', 'Body of constructor page', []) } }))
       }
-      if (url === '/api/v1/wiki/page-b' && method === 'PUT') {
-        capturedPutBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-        return Promise.resolve(new Response(JSON.stringify({
-          error: 'conflict_cas',
-          message: 'revision mismatch',
-        }), { status: 409, headers: { 'content-type': 'application/json' } }))
+      if (gql?.op === 'WikiTabSaveMutation') {
+        capturedPutBody = gql.variables.input as Record<string, unknown>
+        const latest = pageData('page-b', 'Server v2 body', [])
+        latest.revision = pageBRev
+        latest.sha256 = pageBSha
+        return Promise.resolve(jsonResponse({
+          data: {
+            saveWikiPage: {
+              __typename: 'SaveWikiPageConflict',
+              message: 'revision mismatch',
+              currentPage: latest,
+            },
+          },
+        }))
       }
       if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-b') {
         const page = pageData('page-b', pageBBody, [])
@@ -428,12 +435,12 @@ describe('WikiTab body links', () => {
     expect(capturedPutBody).toMatchObject({
       title: 'Edited Title B',
       summary: 'Edited Summary B',
-      source: 'research',
+      source: 'RESEARCH',
       tags: ['ops', 'cas'],
       body: 'Edited body of page B',
       note: 'switch tab note',
-      expected_sha256: 'sha-page-b-rev1',
-      expected_revision: 1,
+      expectedSha256: 'sha-page-b-rev1',
+      expectedRevision: 1,
     })
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
   })
@@ -524,7 +531,6 @@ describe('WikiTab body links', () => {
     let putCalled = false
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const method = (init?.method ?? 'GET').toUpperCase()
       const gql = parseGraphqlReq(url, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(jsonResponse({
@@ -541,19 +547,23 @@ describe('WikiTab body links', () => {
       if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Initial body', []) } }))
       }
-      if (url === '/api/v1/wiki/page-a' && method === 'PUT') {
+      if (gql?.op === 'WikiTabSaveMutation') {
         putCalled = true
+        const saved = pageData('page-a', 'Updated in Admin', [])
+        saved.revision = 2
+        saved.sha256 = 'sha-page-a-2'
         return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430005,
           data: {
-            page: 'page-a',
-            slug: 'page-a',
-            file: 'page-a.md',
-            revision: 2,
-            sha256: 'sha-page-a-2',
-            updated: '2026-11-24T06:00:00Z',
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'page-a',
+              revision: 2,
+              sha256: 'sha-page-a-2',
+              warnings: [],
+              missingMediaRefs: [],
+              savedPage: saved,
+            },
           },
         }))
       }
@@ -579,7 +589,7 @@ describe('WikiTab body links', () => {
     expect(container.querySelector('[data-testid="wiki-editor-file-input"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="wiki-embed-picker-trigger"]')).not.toBeNull()
 
-    // CAS Markdown PUT save works for Admin
+    // CAS GraphQL mutation works for Admin
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
     act(() => {
       textarea.value = 'Updated in Admin'

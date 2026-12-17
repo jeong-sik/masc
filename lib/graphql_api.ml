@@ -16600,13 +16600,15 @@ let save_wiki_action_typ =
       ; Schema.enum_value "UPDATED" ~value:Save_wiki_updated
       ]
 
+type save_wiki_validation = {
+  field : string option;
+  message : string;
+}
+
 type save_wiki_page_result =
   | Save_wiki_success of Wiki_page_save.saved * wiki_page_view
   | Save_wiki_conflict of Wiki_page_save.conflict * wiki_page_view option
-  | Save_wiki_validation of {
-      field : string option;
-      message : string;
-    }
+  | Save_wiki_validation of save_wiki_validation
   | Save_wiki_unavailable of string
 
 let save_wiki_page_success_typ =
@@ -16664,11 +16666,11 @@ let save_wiki_page_validation_failure_typ =
       [ Schema.field "field"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ failure -> failure.field)
+          ~resolve:(fun _ (failure : save_wiki_validation) -> failure.field)
       ; Schema.field "message"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ failure -> failure.message)
+          ~resolve:(fun _ (failure : save_wiki_validation) -> failure.message)
       ]
 
 let save_wiki_page_unavailable_typ =

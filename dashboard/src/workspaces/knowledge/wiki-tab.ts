@@ -624,11 +624,14 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           setSaveFeedback({ kind: 'err', message: `저장 실패: ${result.message}` })
           return
         case 'SaveWikiPageSuccess': {
+          const savedPage = wikiPageDetailData(
+            readInlineData<WikiPageDetail_inline$key>(wikiPageDetailInlineFragment, result.savedPage),
+          )
           const stillOnThisDraft = wasCreatingNew
             ? creatingNewRef.current
             : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey)
           if (stillOnThisDraft) {
-            preserveFeedbackSlugRef.current = result.slug
+            preserveFeedbackSlugRef.current = savedPage.slug
             resetUploadUi()
             setSaveFeedback(null)
           }
@@ -636,9 +639,9 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             setNewPageDraft(null)
             if (creatingNewRef.current) {
               setCreatingNew(false)
-              setSelectedSlug(result.slug)
+              setSelectedSlug(savedPage.slug)
             } else {
-              setOpenSlugs((prev) => (prev.includes(result.slug) ? prev : [...prev, result.slug]))
+              setOpenSlugs((prev) => (prev.includes(savedPage.slug) ? prev : [...prev, savedPage.slug]))
             }
           } else if (draftSlugKey) {
             setDraftsBySlug((prev) => {
@@ -647,10 +650,10 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               next.delete(draftSlugKey)
               return next
             })
-            if (stillOnThisDraft) setSelectedSlug(result.slug)
+            if (stillOnThisDraft) setSelectedSlug(savedPage.slug)
           }
           pushShellToast(
-            `${result.slug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
+            `${savedPage.slug} (rev ${savedPage.frontmatter.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
             'success',
           )
           resourceCache.invalidateTopic('wiki')

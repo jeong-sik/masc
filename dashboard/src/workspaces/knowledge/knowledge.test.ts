@@ -1178,42 +1178,64 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('STALE BODY A')
   })
 
-  it('Librarian Wiki recovers from PUT 409 conflict_cas with reload-and-diff', async () => {
+  it('Librarian Wiki recovers from a CAS conflict with the returned page and local diff', async () => {
     const putBodies: unknown[] = []
     let putCount = 0
     let pageVersion = 1
 
-    const makePage = (rev: number, sha: string, body: string) =>
-      gqlWikiPage('arch-notes', {
-        title: 'Architecture Notes',
-        summary: 'Core invariants',
-        revision: rev,
-        tags: ['core'],
-        sha256: sha,
-        bodyMarkdown: body,
-      })
+    const makePage = (rev: number, sha: string, body: string) => ({
+      id: btoa('WikiPage:arch-notes'),
+      slug: 'arch-notes',
+      file: 'arch-notes.md',
+      title: 'Architecture Notes',
+      summary: 'Core invariants',
+      source: 'OBSERVATION',
+      author: 'librarian',
+      created: '2026-11-20T00:00:00Z',
+      updated: '2026-11-24T05:00:00Z',
+      revision: rev,
+      tags: ['core'],
+      sha256: sha,
+      detail: { bodyMarkdown: body, outgoingLinks: [], embeds: [], backlinks: [], lintFindings: [] },
+    })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki/arch-notes') && init?.method === 'PUT') {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSaveMutation') {
         putCount += 1
-        putBodies.push(JSON.parse(String(init.body)))
+        putBodies.push(gql.vars.input)
         if (putCount === 1) {
           pageVersion = 2
-          return jsonResponse({ error: { code: 'conflict_cas', message: 'expected_sha256 mismatch' } }, 409)
+          return jsonResponse({
+            data: {
+              saveWikiPage: {
+                __typename: 'SaveWikiPageConflict',
+                message: 'expected_sha256 mismatch',
+                currentPage: makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2'),
+              },
+            },
+          })
         }
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430010,
-          data: { action: 'updated', slug: 'arch-notes', revision: 3, sha256: 'sha-v3', warnings: [] },
+          data: {
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'arch-notes',
+              revision: 3,
+              sha256: 'sha-v3',
+              warnings: [],
+              missingMediaRefs: [],
+              savedPage: makePage(3, 'sha-v3', 'Line 1\nMy Local Line 2'),
+            },
+          },
         })
       }
-      const gql = parseGraphqlOp(input, init)
       if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'arch-notes') {
-        return pageVersion === 1
+        const page = pageVersion === 1
           ? makePage(1, 'sha-v1', 'Line 1\nOriginal Line 2')
           : makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2')
+        return jsonResponse({ data: { wikiPage: page } })
       }
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
@@ -1247,16 +1269,16 @@ describe('workspaces/knowledge', () => {
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi(2)
 
-    // First PUT sends expected_sha256: 'sha-v1', expected_revision: 1 -> server responds 409 conflict_cas
+    // First mutation sends the original CAS values and returns the latest page in the same response.
     const saveBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('CAS 저장 (PUT)'),
+      b.textContent?.includes('CAS 저장'),
     ) as HTMLButtonElement
     saveBtn.click()
     await flushUi()
 
     expect(putBodies[0]).toMatchObject({
-      expected_sha256: 'sha-v1',
-      expected_revision: 1,
+      expectedSha256: 'sha-v1',
+      expectedRevision: 1,
       body: 'Line 1\nMy Local Line 2',
     })
 
@@ -1273,8 +1295,8 @@ describe('workspaces/knowledge', () => {
     await flushUi()
 
     expect(putBodies[1]).toMatchObject({
-      expected_sha256: 'sha-v2',
-      expected_revision: 2,
+      expectedSha256: 'sha-v2',
+      expectedRevision: 2,
       body: 'Line 1\nMy Local Line 2',
     })
   })
@@ -2859,24 +2881,46 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('기록된 Wiki 로그가 없습니다.')
   })
 
-  it('rejects non-object Wiki search items and clears stale pageDetail on malformed page decode', async () => {
+  it('rejects non-object Wiki search items and reports malformed save data while preserving the draft', async () => {
     let pageCalls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki/ops-runbook') && init?.method === 'PUT') {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSaveMutation') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430001,
           data: {
-            slug: 'ops-runbook',
-            revision: 2,
-            sha256: 'sha-2',
-            action: 'updated',
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'ops-runbook',
+              revision: 2,
+              sha256: 'sha-2',
+              warnings: [],
+              missingMediaRefs: [],
+              savedPage: {
+                id: btoa('WikiPage:ops-runbook'),
+                slug: 'ops-runbook',
+                file: 'ops-runbook.md',
+                title: 'Ops Runbook',
+                summary: 'Summary',
+                source: 'OBSERVATION',
+                author: 'sangsu',
+                created: '2026-11-25T00:00:00Z',
+                updated: '2026-11-26T00:00:00Z',
+                revision: 2,
+                tags: ['ops'],
+                sha256: 'sha-2',
+                detail: {
+                  bodyMarkdown: 'Updated body',
+                  outgoingLinks: [],
+                  embeds: [],
+                  backlinks: 'not-an-array',
+                  lintFindings: [],
+                },
+              },
+            },
           },
         })
       }
-      const gql = parseGraphqlOp(input, init)
       if (gql?.op === 'WikiSearchQuery') {
         return jsonResponse({
           data: {
@@ -2949,35 +2993,62 @@ describe('workspaces/knowledge', () => {
       expect(container.textContent).toContain('위키 검색 실패')
     })
 
-    // Trigger post-save page reload returning malformed backlinks and verify stale pageDetail is cleared
+    // Return malformed backlinks in the mutation and verify the decode failure replaces the prior detail.
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('CAS 편집'))!
     editBtn.click()
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('CAS 저장 (PUT)')
+      expect(container.textContent).toContain('CAS 저장')
     })
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장 (PUT)'))!
+      .find((b) => b.textContent?.includes('CAS 저장'))!
     saveBtn.click()
     await vi.waitFor(() => {
-      expect(pageCalls).toBe(2)
+      expect(pageCalls).toBe(1)
       expect(container.textContent).toContain('backlinks')
-      expect(container.textContent).not.toContain('Good body')
+      expect(container.textContent).toContain('Good body')
     })
   })
-  it('rejects Wiki page payload missing required metadata as a decode error and clears stale pageDetail', async () => {
+  it('rejects Wiki page payload missing required metadata as a decode error and preserves the draft', async () => {
     let pageCalls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki/ops-runbook') && init?.method === 'PUT') {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSaveMutation') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430002,
-          data: { slug: 'ops-runbook', revision: 2, sha256: 'sha-2', action: 'updated' },
+          data: {
+            saveWikiPage: {
+              __typename: 'SaveWikiPageSuccess',
+              action: 'UPDATED',
+              slug: 'ops-runbook',
+              revision: 2,
+              sha256: 'sha-2',
+              warnings: [],
+              missingMediaRefs: [],
+              savedPage: {
+                id: btoa('WikiPage:ops-runbook'),
+                slug: 'ops-runbook',
+                file: 'ops-runbook.md',
+                title: null,
+                summary: 'Summary',
+                source: 'OBSERVATION',
+                author: 'sangsu',
+                created: '2026-11-25T00:00:00Z',
+                updated: '2026-11-26T00:00:00Z',
+                revision: 2,
+                tags: [],
+                sha256: 'sha-2',
+                detail: {
+                  bodyMarkdown: 'Body without metadata',
+                  outgoingLinks: [],
+                  embeds: [],
+                  backlinks: [],
+                  lintFindings: [],
+                },
+              },
+            },
+          },
         })
       }
-      const gql = parseGraphqlOp(input, init)
       if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
         pageCalls += 1
         if (pageCalls === 1) {
@@ -3038,17 +3109,17 @@ describe('workspaces/knowledge', () => {
       .find((b) => b.textContent?.includes('CAS 편집'))!
     editBtn.click()
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('CAS 저장 (PUT)')
+      expect(container.textContent).toContain('CAS 저장')
     })
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장 (PUT)'))!
+      .find((b) => b.textContent?.includes('CAS 저장'))!
     saveBtn.click()
     await vi.waitFor(() => {
-      expect(pageCalls).toBe(2)
+      expect(pageCalls).toBe(1)
       const alert = container.querySelector('[role="alert"]')
       expect(alert?.textContent).toContain('title')
       expect(alert?.textContent).toContain('null')
-      expect(container.textContent).not.toContain('Stable initial body')
+      expect(container.textContent).toContain('Stable initial body')
     })
 
     // Wiki index pages: [null] must surface explicit decode alert instead of crashing or coercing to empty

@@ -47,7 +47,7 @@ type outcome =
     }
   | Unavailable of string
 
-let validation ?(kind = Validation_failed) field message =
+let validation ?(kind : validation_kind = Validation_failed) field message =
   Validation_failed { kind; field; message }
 
 let conflict ?current_sha256 ?current_revision message =

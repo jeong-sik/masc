@@ -69,6 +69,12 @@ let slack_operation ~team ~channel ~message =
   slack_prefix ^ hash (`List [text team; text channel; text message])
 ;;
 
+let slack_message_operation ~team ~channel ~message =
+  match team with
+  | Some team -> slack_operation ~team ~channel ~message
+  | None -> legacy_slack_operation ~message
+;;
+
 let operation a = match a.route with
   | Slack _ -> slack_operation ~team:a.workspace ~channel:a.channel ~message:a.message
   | Discord _ -> discord_operation ~message:a.message

@@ -801,9 +801,11 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
            ([None]). *)
       ; keeper_name
       ; content = text
-      ; idempotency_key = Printf.sprintf "slack-msg-%s" ts
-        (* Slack sends both [message] and [app_mention] for an @mention; keying
-           on the shared [ts] makes the gate's dedup collapse them to one turn. *)
+      ; idempotency_key =
+          Keeper_fork_dialogue.slack_message_operation ~team:team_id ~channel:channel_id
+            ~message:ts
+        (* Slack sends both [message] and [app_mention] for an @mention; both
+           name the same message, so they become one operation. *)
       ; metadata
       }
     in
@@ -832,16 +834,17 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
         ~mentions_bot:(mentions_bot || is_app_mention) ~route:"triggered"
         ~urgency
     in
-    let outcome =
+    let refused detail = msg.idempotency_key, Error (Channel_gate.Internal detail) in
+    let operation_id, outcome =
       match attention_event_id with
-      | Error detail -> Error (Channel_gate.Internal detail)
+      | Error detail -> refused detail
       | Ok original ->
         (match original_route original with
-         | Error (Gw.Retryable_refusal detail) -> Error (Channel_gate.Internal detail)
-         | Ok Ambient_route -> Error (Channel_gate.Internal "original Slack event belongs to ambient admission")
+         | Error (Gw.Retryable_refusal detail) -> refused detail
+         | Ok Ambient_route -> refused "original Slack event belongs to ambient admission"
          | Ok Triggered_route ->
            match restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original with
-           | Error (Gw.Retryable_refusal detail) -> Error (Channel_gate.Internal detail)
+           | Error (Gw.Retryable_refusal detail) -> refused detail
            | Ok ((stored_team, stored_channel, _, stored_user, stored_message), stored_mentioned) ->
              let stored_name = original.actor.display_name in
              let stored_channel_name = match original.conversation.surface with
@@ -852,9 +855,13 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
                |> List.remove_assoc "slack.team_id"
                |> List.remove_assoc "slack.mentions_bot"
                |> List.remove_assoc "mentions_bound_keeper" in
+             (* The turn is admitted under the stored message's name, so the
+                request carries that name and the receipt can find the turn. *)
              let msg = { msg with channel_user_id=stored_user;
                channel_user_name=Option.value stored_name ~default:stored_user;
                channel_workspace_id=Option.value stored_team ~default:"";
+               idempotency_key=Keeper_fork_dialogue.slack_message_operation ~team:stored_team
+                 ~channel:stored_channel ~message:stored_message;
                content=original.content_preview;
                metadata=metadata @ metadata_opt "slack.team_id" stored_team
                  @ metadata_bool "slack.mentions_bot" stored_mentioned
@@ -865,8 +872,10 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
                ~channel_name:stored_channel_name ~reply_to_thread_ts
                ~user_id:stored_user ~sender_team_id ~ts:stored_message
                ~source_has_attachments:(files <> []) ~attachments with
-             | Error detail -> Error (Channel_gate.Internal detail)
-             | Ok delivery -> Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg)
+             | Error detail -> msg.idempotency_key, Error (Channel_gate.Internal detail)
+             | Ok delivery ->
+               msg.idempotency_key,
+               Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg)
     in
     Some
       { channel_id
@@ -874,7 +883,7 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
       ; keeper_name
       ; matched = resolution.State.matched
       ; attention_event_id
-      ; operation_id = msg.idempotency_key
+      ; operation_id
       ; outcome
       }
 
@@ -965,8 +974,8 @@ let take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted =
   | Error detail ->
     Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reaction_error;
     Log.Server.warn
-      "slack receipt reaction not taken back (channel=%s keeper=%s operation=%s): %s"
-      channel_id keeper_name operation_id detail
+      "slack receipt reaction not taken back (channel=%s message=%s keeper=%s operation=%s): %s"
+      channel_id message_ts keeper_name operation_id detail
 
 (* Runs only after [accepted_receipt] answered [Durable_accepted], so the
    operation is in the Keeper's queue. The gateway's bot token is read here,
@@ -992,8 +1001,8 @@ let mark_receipt ~app ~clock ~base_dir accepted =
     Slack_observability.record_inbound_dispatch
       Slack_observability.Receipt_reaction_error;
     Log.Server.warn
-      "slack receipt reaction failed (channel=%s keeper=%s operation=%s): %s"
-      channel_id keeper_name operation_id detail
+      "slack receipt reaction failed (channel=%s message=%s keeper=%s operation=%s): %s"
+      channel_id message_ts keeper_name operation_id detail
 
 let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~base_dir ~team_id (ev : Gw.slack_event) =

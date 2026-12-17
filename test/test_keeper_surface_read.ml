@@ -494,21 +494,27 @@ let test_thread_result_lists_files_and_reactions () =
            {"ts":"1700000000.000100","user":"U1","text":"",
             "files":[{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":2048,
                       "url_private":"https://files.slack.com/files-pri/T1-F1/q3.pdf"},
-                     {"id":"F2","name":null}],
-            "reactions":[{"name":"eyes","count":3,"users":["U2","U3"]},{"users":["U4"]}]},
-           {"ts":"1700000001.000200","user":"U2","text":"plain"}]}|}
+                     {"id":"F2","name":null},{"name":"no-id.txt"}],
+            "reactions":[{"name":"eyes","count":3,"users":["U2","U3"]},
+                         {"users":["U4"]},{"name":"tada"}]},
+           {"ts":"1700000001.000200","user":"U2","text":"plain"},
+           {"ts":"1700000002.000300","user":"U3","text":"odd","files":null,"reactions":{}}]}|}
   in
   match to_list (member "data" json) with
-  | [ posted; plain ] ->
+  | [ posted; plain; odd ] ->
     check string "each file says what it is, not where"
       {|[{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":2048},{"id":"F2"}]|}
       (Yojson.Safe.to_string (member "files" posted));
-    check string "an entry that names no emoji is left out"
+    check string "an entry without a name or a count is left out"
       {|[{"name":"eyes","count":3,"users":["U2","U3"]}]|}
       (Yojson.Safe.to_string (member "reactions" posted));
     check bool "a message without either has neither field" true
-      (member "files" plain = `Null && member "reactions" plain = `Null)
-  | messages -> failf "expected two messages, got %d" (List.length messages)
+      (member "files" plain = `Null && member "reactions" plain = `Null);
+    check string "a list Slack did not send as one does not stop the read" "odd"
+      (to_string_j (member "text" odd));
+    check bool "and the message has neither field" true
+      (member "files" odd = `Null && member "reactions" odd = `Null)
+  | messages -> failf "expected three messages, got %d" (List.length messages)
 
 let test_thread_result_of_the_last_page_has_a_null_cursor () =
   let json =

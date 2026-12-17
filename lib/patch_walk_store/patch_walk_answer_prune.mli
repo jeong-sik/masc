@@ -7,7 +7,8 @@
     held by nothing, as a receipt is written before any answer of its key;
     it goes [retention_days] after the folder last changed. Receipts are
     never removed here: a receipt is what keeps a repeated event from
-    running its walk again. *)
+    running its walk again. A key's folder goes whole, with every file the
+    walk host keeps beside the answers (its tool-call record). *)
 
 type report =
   { removed : string list  (** Key hexes whose answers were removed. *)

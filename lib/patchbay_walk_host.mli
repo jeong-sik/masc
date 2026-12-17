@@ -13,8 +13,8 @@
     [calls.jsonl] in the folder of the receipt's answers
     ([<masc_dir>/patchbay/walk-answers/<key-hex>]) and to no Keeper's record.
 
-    A walk a stopped server cut keeps its receipt, and the same event finds
-    it held.
+    A walk a stopped server cut keeps its receipt: the same event finds it
+    held, and the next start takes it up ({!recover}).
 
     @stability Evolving *)
 
@@ -78,6 +78,33 @@ val dispatch_run :
     - [Not_delivered No_pointer]: the event carries no pointer. [ground] is
       not asked. *)
 
-val publish_owed : config:Workspace.config -> exits:exits -> unit
+val publish_owed :
+  ground:(unit -> (ground, string) result) ->
+  config:Workspace.config ->
+  exits:exits ->
+  unit
 (** Settles and sends again each result this process knows a receipt still
-    owes. It reads no receipt when none is owed. *)
+    owes, and takes up each receipt {!recover} left listed. It reads no
+    receipt when none is listed. *)
+
+val recover :
+  ground:(unit -> (ground, string) result) ->
+  config:Workspace.config ->
+  exits:exits ->
+  unit
+(** Takes up what a stopped server left, once at the start. A settled receipt
+    sends its stored result again. A claimed one is decided by
+    {!Patch_walk_restart.on_restart}:
+    - its answer is stored: the receipt settles with it, and no model is
+      called;
+    - no whole answer is stored: the walk runs again with the text the
+      receipt keeps. When the patch is gone or disabled, has lost its
+      operator authority, or declares the walk otherwise than when it was
+      taken, no model is called and the walk ends failed ([walk_error]).
+
+    A receipt that cannot be taken up yet, because the patches or the server
+    switch are not there, stays listed for {!publish_owed}. *)
+
+val prune : config:Workspace.config -> retention_days:int -> unit
+(** Removes the answers and call records of closed receipts past
+    [retention_days] ({!Patch_walk_answer_prune.prune}). Receipts stay. *)

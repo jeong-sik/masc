@@ -92,6 +92,7 @@ VM 이 따로 도는 상자라면 그 VM 안에 Keeper 계정이 없으면 된�
 3. masc 호스트에서 키를 만든다. 공개 키는 상자의 `/var/lib/masc-ssh/authorized_keys.masc-check` 에 넣는다.
 
    ```sh
+   install -d -m 0700 "<base>/.masc/ssh"
    ssh-keygen -t ed25519 -N '' -f <base>/.masc/ssh/checker.key
    ```
 
@@ -323,20 +324,11 @@ echo "reset $user: no process, no IPC object, no file outside a fresh home"
 - 커널 키링은 재지 않았다.
 
 masc 는 실행이 끝난 것을 상자에 알리지 않는다.
-실행 폴더는 1번 요청에서 생기고 5번 요청에서 지워진다. 5번 요청이 실패하면 폴더가 남는다.
-그래서 `.masc-checks` 안의 항목을 수정 시각으로 본다. 모든 항목이 가장 긴 실행 시간보다 오래됐으면 지금 도는 실행이 없다.
-가장 긴 실행은 요청 다섯 × (가장 큰 `timeout_sec` + `connect_timeout_sec` + 4초)다.
-아래는 `timeout_sec` 600, `connect_timeout_sec` 10 일 때의 타이머 본문이다. 이 타이머는 재지 않았다.
+실행 폴터는 1번 요청에서 생기고 5번 요청에서 지워진다. 5번 요청이 실패하면 폴터가 남는다.
+그래서 되돌림은 운영자가 새 제출을 막고 활성 실행이 없는 것을 확인한 뒤에만 한다. 수정 시각만으로 활성 실행이 없다고 판정하지 않는다. 일반 요청은 endpoint 세션 자리를 상한 없이 기다릴 수 있어서, 예상한 가장 긴 실행 시간이 지나도 대기 중인 실행이 있을 수 있다.
 
-```sh
-d=/srv/masc-check/.masc-checks
-longest_min=52  # 5 × (600 + 10 + 4) 초를 분으로 올림
-[ -d "$d" ] || exit 0
-[ -z "$(find "$d" -mindepth 1 -maxdepth 1 -mmin -"$longest_min")" ] || exit 0
-/usr/local/sbin/masc-check-reset
-```
+운영자는 새 제출을 막은 뒤 제출 대기열과 실행 기록의 모든 `run_id` 가 cleanup 까지 끝났는지 확인하고 `/usr/local/sbin/masc-check-reset` 을 손으로 부른다. 현재 runner 에는 shared lock 이 없으므로 임의의 lock file 이나 `flock` 을 활성 실행 없음의 증거로 쓰지 않는다. 모든 `run_id` 의 종료를 확인할 수 없으면 되돌리지 않는다. 자동 타이머로는 돌리지 않는다. 타이머가 있으면 대기 중인 요청도 멈출 수 있다.
 
-- 조건을 본 뒤 계정이 만료되기 전에 시작한 실행은 판정 없이 끝난다.
 - 검사 여럿이 한 상자에서 겹치면 실행끼리 `/tmp` 와 프로세스를 나눠 쓴다. 되돌림은 실행 사이에만 닿아서 겹친 실행은 떼지 못한다.
   겹침이 잦으면 상자가 비는 때가 드물어 되돌림도 늦어진다.
 - 실행마다 스냅숏에서 VM 을 되살리는 길도 있다. 이 길은 재지 않았다.

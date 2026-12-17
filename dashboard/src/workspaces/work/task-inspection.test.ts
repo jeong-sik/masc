@@ -17,6 +17,7 @@ function task(fields: Record<string, unknown> = {}): Record<string, unknown> {
     goalId: null,
     lifecycle: { __typename: 'TaskDone', assignee: 'sangsu' },
     unansweredRejection: null,
+    flawRejections: [],
     handoff: null,
     ...fields,
   }
@@ -81,6 +82,7 @@ describe('readTaskInspection', () => {
           cancelledBy: null,
           cancelReason: null,
           unansweredRejection: null,
+          flawRejections: { kind: 'read', rows: [] },
           handoff: { kind: 'absent' },
         },
       },

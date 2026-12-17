@@ -85,6 +85,7 @@ type approval_event =
 
 type event =
   | Observation_changed of Sse_event.Types.dashboard_observation_changed_payload
+  | Observation_topic_unknown of string
   | Dataset_changed of dataset_notice
   | Tui_dataset_changed of tui_dataset
   | Agent_core of agent_core_event
@@ -272,14 +273,24 @@ let decode_internal_agent_runs json =
   in
   Ok (Internal_agent_runs_changed registry)
 
+(* A server newer than this build names topics this build does not know. Such
+   a notice still says that something changed, so it is told apart from a
+   malformed one and the screen reads what it shows again (RFC
+   a-notice-names-the-read-that-changed §4.5). A known topic with a malformed
+   scope, a blank topic, or a topic that is not a string stays an error. *)
 let decode_observation json =
   let payload_json =
     if has_field json "payload" then member "payload" json else json
   in
-  let* payload =
-    Sse_event.dashboard_observation_changed_payload_of_json payload_json
-  in
-  Ok (Observation_changed payload)
+  match Sse_event.dashboard_observation_changed_payload_of_json payload_json with
+  | Ok payload -> Ok (Observation_changed payload)
+  | Error reason -> (
+      match required_nonblank_string payload_json "topic" with
+      | Ok name -> (
+          match Sse_event.dashboard_observation_topic_of_wire name with
+          | None -> Ok (Observation_topic_unknown name)
+          | Some _known -> Error reason)
+      | Error _ -> Error reason)
 
 (* The server adds dataset names over time. A name this build does not know
    names nothing it can read again, so the frame is passed over like a frame

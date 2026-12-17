@@ -1240,9 +1240,47 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let next = { m with runtime = rt } in
   (next, queue_cmds @ View_fetches.internal_agent_run_fetches next)
 
+(* A notice named a topic this build does not know: the server comes from
+   another build. The notice still says that something changed and not what, so
+   the screen reads what it shows again. The ledger names the topic once, so a
+   mismatch does not hide behind the reads and does not crowd the ledger on
+   every notice (RFC a-notice-names-the-read-that-changed §4.5). Either side
+   can be the older one, so the summary asks for one build on both. *)
+let unknown_topic_summary =
+  Say.make ~ko:"서버와 TUI 의 빌드가 다름 · 둘을 같은 빌드로 다시 띄우세요"
+    ~en:"Server and TUI builds differ · restart both from one build"
+
+(* The name comes from the wire, so %S keeps control characters escaped. *)
+let unknown_topic_detail name =
+  Printf.sprintf "%s topic %S"
+    (Sse_event.Workspace_dataset.kind_to_wire `Dashboard_observation)
+    name
+
+(* Every read the screen shows is asked again, with nothing marked stale.
+   Marking the domains stale also closes what the person opened and resets
+   paging, and a server of another build sends such names with most changes.
+   A hidden screen keeps what it last read until a notice comes while it is
+   shown. *)
+let apply_unknown_observation_topic (m : Model.t) name =
+  let m =
+    if Model.String_set.mem name m.unknown_observation_topics then m
+    else
+      Model.with_incident ~source:Health.Source_stream
+        ~summary:unknown_topic_summary ~detail:(unknown_topic_detail name)
+        ~status:Health.Retried
+        {
+          m with
+          unknown_observation_topics =
+            Model.String_set.add name m.unknown_observation_topics;
+        }
+  in
+  (m, View_fetches.fetches_for_current_view ~force:true m)
+
 let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
       apply_observation_changed ~now m payload
+  | Wire_observer.Observation_topic_unknown name ->
+      apply_unknown_observation_topic m name
   | Wire_observer.Dataset_changed notice -> apply_dataset_notice m notice
   | Wire_observer.Tui_dataset_changed dataset -> apply_tui_dataset m dataset
   | Wire_observer.Agent_core ev -> apply_agent_core m ev

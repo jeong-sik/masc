@@ -23,10 +23,11 @@ type dataset_notice = {
       (** The frame's optional [keeper] member. *)
 }
 (** A [workspace_dataset_changed] frame that names a dataset to read again. A
-    frame that names [dashboard_observation] is an [Observation_changed]. A
-    name outside [Sse_event.Types.workspace_dataset_kind], the empty string
-    included, is an [Other], like a frame type this build does not know; a
-    frame without a [dataset] string is an [Undecodable]. *)
+    frame that names [dashboard_observation] is an [Observation_changed], or
+    an [Observation_topic_unknown] when its topic is a name this build does
+    not know. A name outside [Sse_event.Types.workspace_dataset_kind], the
+    empty string included, is an [Other], like a frame type this build does
+    not know; a frame without a [dataset] string is an [Undecodable]. *)
 
 type tui_dataset =
   | Tui_infra_sandboxes
@@ -81,6 +82,10 @@ type approval_event =
 
 type event =
   | Observation_changed of Sse_event.Types.dashboard_observation_changed_payload
+  | Observation_topic_unknown of string
+      (** A [dashboard_observation] notice whose topic is a name this build
+          does not know: the server comes from another build. The notice
+          still says that something changed. *)
   | Dataset_changed of dataset_notice
   | Tui_dataset_changed of tui_dataset
   | Agent_core of agent_core_event

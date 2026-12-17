@@ -1520,6 +1520,53 @@ let test_gate_notices_read_by_name () =
         (after `Installation_asks (on_workspace ws)))
     [ Nav.Pulse; Nav.Runtime ]
 
+(* RFC a-notice-names-the-read-that-changed §4.5: a notice whose topic this
+   build does not know still says that something changed. The screen reads
+   what it shows again, even a slot that was fresh, and the ledger names each
+   such topic once. *)
+let test_unknown_topic_rereads_the_screen_and_records_the_name_once () =
+  let full_path = Cmd.get_request_path Cmd.Get_keepers_roster in
+  let settled, _ =
+    receive (on_workspace Nav.Pulse)
+      (roster_response t0 (roster_body ~total:1 [ keeper_record "alpha" "old" ]))
+  in
+  Alcotest.(check (list string)) "the settled roster plans no read" []
+    (roster_requests (View_fetches.fetches_for_current_view settled));
+  let named topic (m : Model.t) =
+    let detail = Printf.sprintf "dashboard_observation topic %S" topic in
+    List.length
+      (List.filter
+         (fun (incident : Health.incident) ->
+           Health.equal_incident_source incident.source Health.Source_stream
+           && String.equal incident.detail detail)
+         m.incidents.entries)
+  in
+  let unknown topic = Wire_observer.Observation_topic_unknown topic in
+  let once, first = deliver_notice (unknown "no_such_topic") settled in
+  Alcotest.(check (list string)) "the notice reads the shown roster again"
+    [ full_path ] (roster_requests first);
+  Alcotest.(check bool) "the rows stay shown, not stale, while the read is out"
+    false (Observed.is_stale once.fleet.keepers);
+  Alcotest.(check (option string)) "the rows keep their values while the read is out"
+    (Some "old") (runtime_of "alpha" once);
+  Alcotest.(check int) "the ledger names the topic" 1 (named "no_such_topic" once);
+  let answered, _ =
+    receive once
+      (roster_response (Clock.Mono.of_ns 11_000_000_000L)
+         (roster_body ~total:1 [ keeper_record "alpha" "new" ]))
+  in
+  Alcotest.(check (option string)) "the read's answer replaces the rows"
+    (Some "new") (runtime_of "alpha" answered);
+  let twice, again = deliver_notice (unknown "no_such_topic") once in
+  Alcotest.(check (list string)) "the same name reads again" [ full_path ]
+    (roster_requests again);
+  Alcotest.(check int) "the same name adds no entry" 1
+    (named "no_such_topic" twice);
+  let other, _ = deliver_notice (unknown "another_topic") twice in
+  Alcotest.(check int) "another name gets its own entry" 1
+    (named "another_topic" other);
+  Alcotest.(check int) "the first entry stays" 1 (named "no_such_topic" other)
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -1621,6 +1668,9 @@ let () =
       ( "gate notices",
         [ Alcotest.test_case "each Gate notice reads what it names" `Quick
             test_gate_notices_read_by_name ] );
+      ( "notice names this build lacks",
+        [ Alcotest.test_case "re-read the screen and record each name once" `Quick
+            test_unknown_topic_rereads_the_screen_and_records_the_name_once ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

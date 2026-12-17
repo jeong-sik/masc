@@ -19,6 +19,12 @@ val dashboard_observation_changed_payload_of_json
 (** Decode the shared topic contract. Unknown topics and non-null empty scope
     identifiers are rejected rather than interpreted as workspace changes. *)
 
+val dashboard_observation_topic_of_wire
+  : string -> Types.dashboard_observation_topic option
+(** The topic a [dashboard_observation] notice names. [None] for a word this
+    build does not know, so a reader can tell a topic a newer server added
+    from a malformed notice. *)
+
 (** Encode the typed [agent_failed] payload without an envelope. Adapter
     boundaries that own a richer canonical envelope can reuse the schema
     encoder without decoding or rebuilding its fields. *)

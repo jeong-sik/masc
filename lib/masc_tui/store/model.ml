@@ -2,6 +2,8 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+module String_set = Set.Make (String)
+
 type viewport = {
   cols : int;
   rows : int;
@@ -292,6 +294,7 @@ type t = {
   server_starting : server_starting option;
   attention : Attention.t;
   incidents : Incidents.t;
+  unknown_observation_topics : String_set.t;
   drafts : Drafts.t;
   fleet : Fleet_store.t;
   keeper_context : Keeper_context_store.t;
@@ -829,6 +832,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     server_starting = None;
     attention = Attention.empty;
     incidents = Incidents.empty;
+    unknown_observation_topics = String_set.empty;
     drafts = Drafts.empty;
     fleet = Fleet_store.set_wall_unix last_wall_unix Fleet_store.empty;
     keeper_context = Keeper_context_store.empty;

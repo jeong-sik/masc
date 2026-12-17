@@ -24,9 +24,4 @@
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 5px;
 }
-.pb-output-binding summary {
-  cursor: pointer;
-}
 .pb-output-binding p { margin: 0; }
-.pb-output-binding details > p { margin-top: var(--sp-2); }
-.pb-output-binding pre { white-space: pre-wrap; }

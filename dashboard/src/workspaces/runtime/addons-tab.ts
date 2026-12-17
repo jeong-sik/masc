@@ -111,7 +111,7 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
-import { KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
+import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 
@@ -550,9 +550,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
-    && selectedInstance.addon_id === 'music-studio'
-    && selectedInstance.runtime_presence === 'live'
-    && (selectedInstance.phase?.kind === 'attached' || selectedInstance.phase?.kind === 'observing')
+    && selectedInstance.addon_id === 'music-studio' && isServingWorker(selectedInstance)
   const music = useMusicInstallation(true, selectedLiveMusicStudio)
   const selectedActiveMusicLane = selectedLiveMusicStudio
     && selectedInstance !== null

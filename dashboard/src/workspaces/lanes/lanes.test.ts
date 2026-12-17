@@ -783,7 +783,7 @@ function relayPatch(
 
 function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], over: {
   readonly groups?: readonly unknown[]
-  readonly templates?: readonly { templateId: string; patch: ReturnType<typeof relayPatch> }[]
+  readonly templates?: readonly { templateId: string; patch: ReturnType<typeof relayPatch>; card?: unknown }[]
   readonly configuredKeeperNames?: readonly string[]
 } = {}): Response {
   return jsonResponse({
@@ -794,7 +794,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         unresolvedKeepers: [],
         patches,
         refusedPatches: [],
-        templates: (over.templates ?? []).map((template) => ({ groups: [], ...template })),
+        templates: (over.templates ?? []).map((template) => ({ groups: [], card: null, ...template })),
         refusedTemplates: [],
         availableTools: [],
         availableAddons: [],
@@ -1967,34 +1967,41 @@ describe('WorkflowsTab DOM integration', () => {
     forgetUnsavedPatch()
   })
 
-  it('takes the IT wiring from this server and never falls through to a saved patch on missing or invalid lessons', async () => {
+  it('takes the IT wiring and its card from this server and never falls through to a saved patch on missing or invalid lessons', async () => {
     const id = 'preset-it-studio'
     const template = relayPatch(id, { enabled: false, cables: [
       { from: 'domain:tasks.out.task_cancelled', to: 'group:triage.in.dispatch_one', route: [0, 1] },
       { from: 'group:triage.out.task_submitted', to: 'keeper:coordinator.in.inbox', route: [1, 2] },
       { from: 'tool:masc_board_post.out.succeeded', to: 'addon:telemetry/metrics-probe.in.refresh', route: [0, 1] },
     ] })
-    let supplied = true
+    let served: 'with card' | 'without card' | 'none' = 'with card'
+    const card = { order: 8, category: 'PIPELINE', shortLabel: '개발 흐름', summary: '작업 제출을 리뷰 그룹에 전달합니다.', outputBinding: null }
     stubServer({ patchbay: () => patchbayResponse([relayPatch(id)], {
-      templates: supplied ? [{ templateId: id, patch: template }] : [],
+      templates: served === 'none' ? [] : [{ templateId: id, patch: template, card: served === 'with card' ? card : null }],
     }) })
     navigate(patchbayPracticePath('it-studio'))
     await mount()
     const source = () => q('pb-jack-domain:tasks.out.task_cancelled')
     await waitFor(() => expect(source()).not.toBeNull())
+    // The lesson names its tab for what it is and explains the wiring with the template's own card.
+    expect(q('pb-practice-it-studio')?.textContent).toBe('서버 템플릿')
+    expect(container.textContent).toContain(`${card.shortLabel} 템플릿의 기본 배선에서는 ${card.summary}`)
     expect(q('pb-jack-group:triage.in.dispatch_one')).not.toBeNull()
     expect(q('pb-jack-group:triage.out.task_submitted')).not.toBeNull()
     expect(q('pb-jack-keeper:coordinator.in.inbox')).not.toBeNull()
     expect(q('pb-jack-tool:masc_board_post.out.succeeded')).not.toBeNull()
     expect(q('pb-jack-addon:telemetry/metrics-probe.in.refresh')).not.toBeNull()
     expect(q('pb-preset-apply')).toBeNull()
-    supplied = false
-    await pressRefresh()
-    await waitFor(() => expect(q('patchbay-error')).not.toBeNull())
-    expect(source()).toBeNull()
-    expect(q('patchbay-patch-select')).toBeNull()
-    await refreshSettled()
-    supplied = true
+    // A template the menu does not list, gone or served without its card, is no lesson.
+    for (const next of ['without card', 'none'] as const) {
+      served = next
+      await pressRefresh()
+      await waitFor(() => expect(q('patchbay-error')?.textContent).toBe(`이 서버의 템플릿 메뉴에 ${id}가 없습니다.`))
+      expect(source()).toBeNull()
+      expect(q('patchbay-patch-select')).toBeNull()
+      await refreshSettled()
+    }
+    served = 'with card'
     await pressRefresh()
     await waitFor(() => expect(source()).not.toBeNull())
     for (const path of [`${patchbayPath()}&practice=unknown`, `${patchbayPracticePath('example')}&patch=${id}`]) {

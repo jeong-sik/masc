@@ -10,7 +10,7 @@ import type { LaneAddonInstanceRow } from './types'
 
 const row: LaneAddonInstanceRow = {
   instance_id: 'installation', incarnation: 'live-instance', addon_id: 'odd-fm', title: 'Radio',
-  revision: 'installed', run_id: 'broadcast', phase: { kind: 'attached' }, runtime_presence: 'live',
+  revision: 'installed', run_id: 'broadcast', phase: { kind: 'attached' }, runtime_presence: 'live', stopping: false,
   action_schema: null, observation_seq: 1, rows_count: 0,
   package: { id: 'odd-fm', ui_category: 'voice_media',
     exported_tools: ['radio_speak', 'radio_status', 'radio_studio_cue', 'radio_studio_turn', 'radio_studio_review'] },

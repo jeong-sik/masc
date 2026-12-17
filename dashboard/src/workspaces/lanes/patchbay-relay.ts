@@ -33,7 +33,11 @@ import patchbayPatchFragment, {
   type PatchbayRelayPatch_patch$data,
   type PatchbayRelayPatch_patch$key,
 } from '../../__generated__/PatchbayRelayPatch_patch.graphql'
-import type { PatchbayRelayQuery } from '../../__generated__/PatchbayRelayQuery.graphql'
+import type {
+  PatchbayRelayQuery,
+  PatchbayTemplateCategory as RelayTemplateCategory,
+  PatchbayTemplateOutputBinding as RelayTemplateOutputBinding,
+} from '../../__generated__/PatchbayRelayQuery.graphql'
 import type { PatchbayRelayReseatQuery } from '../../__generated__/PatchbayRelayReseatQuery.graphql'
 import type { PatchbayRelaySaveKeeperGroupMutation } from '../../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
 import type { PatchbayRelaySavePatchMutation } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
@@ -82,6 +86,9 @@ import type {
   PatchbayRackLayout,
   PatchbayRefusedFile,
   PatchbaySnapshot,
+  PatchbayTemplateCard,
+  PatchbayTemplateCategory,
+  PatchbayTemplateOutputBinding,
   PatchbayToolPort,
   PatchbayUndelivered,
   PatchbayUnresolvedKeeper,
@@ -463,6 +470,13 @@ const patchbayRelayQuery = graphql`
             steps
           }
         }
+        card {
+          order
+          category
+          shortLabel
+          summary
+          outputBinding
+        }
       }
       refusedTemplates {
         idOrFile
@@ -802,6 +816,56 @@ function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null 
   }
 }
 
+// A name the schema adds fails to compile at `unlisted` until it is mapped; a name newer than
+// these artifacts arrives as `%future added value` and fails closed.
+function mapTemplateCategory(raw: RelayTemplateCategory): PatchbayTemplateCategory {
+  switch (raw) {
+    case 'STARTER':
+      return 'starter'
+    case 'TOOLS_ADDONS':
+      return 'tools_addons'
+    case 'OPERATIONS':
+      return 'operations'
+    case 'PIPELINE':
+      return 'pipeline'
+    case '%future added value':
+      throw new Error(`Unknown PatchbayTemplateCategory: ${raw}`)
+    default: {
+      const unlisted: never = raw
+      throw new Error(`Unknown PatchbayTemplateCategory: ${String(unlisted)}`)
+    }
+  }
+}
+
+function mapTemplateOutputBinding(raw: RelayTemplateOutputBinding | null | undefined): PatchbayTemplateOutputBinding | null {
+  switch (raw) {
+    case null:
+    case undefined:
+      return null
+    case 'CHOSEN_INSTALLATION':
+      return 'chosen_installation'
+    case '%future added value':
+      throw new Error(`Unknown PatchbayTemplateOutputBinding: ${raw}`)
+    default: {
+      const unlisted: never = raw
+      throw new Error(`Unknown PatchbayTemplateOutputBinding: ${String(unlisted)}`)
+    }
+  }
+}
+
+type RelayTemplateCard = NonNullable<PatchbayRelayQuery['response']['patchbay']['templates'][number]['card']>
+
+function mapTemplateCard(card: RelayTemplateCard | null | undefined): PatchbayTemplateCard | null {
+  if (card === null || card === undefined) return null
+  return {
+    order: card.order,
+    category: mapTemplateCategory(card.category),
+    shortLabel: card.shortLabel,
+    summary: card.summary,
+    outputBinding: mapTemplateOutputBinding(card.outputBinding),
+  }
+}
+
 function toGraphqlLaneArchetype(raw: LaneArchetype | null): PatchbayLaneArchetype | null {
   if (raw === null) return null
   switch (raw) {
@@ -1070,6 +1134,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
         requiredIdentities: [...group.requiredIdentities],
         checks: group.checks.map(mapGroupCheck),
       })),
+      card: mapTemplateCard(template.card),
     })),
     refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,

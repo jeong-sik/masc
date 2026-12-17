@@ -4,7 +4,7 @@ import { authSession, canManageWorkspaceContent, isEpochCurrent, resolveWorkspac
 import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord, isStringArray } from '../../lib/type-guards'
-import type { LaneAddonInstanceRow } from './types'
+import { isServingWorker, type LaneAddonInstanceRow } from './types'
 
 const endpoint = '/api/v1/lane-addons/operator'
 const name = Schema.NonEmptyString
@@ -37,8 +37,7 @@ export function radioVoiceCandidate(instance: LaneAddonInstanceRow) {
   return instance.package?.ui_category === 'voice_media'
     && isStringArray(tools) && tools.includes('radio_status') && tools.includes('radio_speak')
     && (!instance.package.id || instance.package.id === instance.addon_id)
-    && instance.runtime_presence === 'live' && (instance.phase.kind === 'attached' || instance.phase.kind === 'observing')
-    && !!instance.incarnation && !!instance.instance_id
+    && isServingWorker(instance)
 }
 
 export function radioStudioCandidate(instance: LaneAddonInstanceRow) {

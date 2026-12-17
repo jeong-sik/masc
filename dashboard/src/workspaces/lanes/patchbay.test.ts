@@ -3323,7 +3323,7 @@ describe('PatchbayRack DOM integration', () => {
       }],
       layout: { bays: [], cables: [] },
     }
-    return { templateId: 'make-and-review', patch, groups: [] }
+    return { templateId: 'make-and-review', patch, groups: [], card: null }
   }
   const openPresetMenu = async () => {
     await act(async () => {
@@ -3381,7 +3381,7 @@ describe('PatchbayRack DOM integration', () => {
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
       ],
     }
-    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [] }],
+    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }],
       outJacks: [{ jack: 'fusion:workshop.out.settled', produced: true }, { jack: 'fusion:workshop.out.degraded', produced: true }],
     }, { savedCalls })
     const click = async (selector: string) => {
@@ -3533,47 +3533,57 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
   })
 
-  async function mountStudioSheet(viewDraft?: PatchbayTransport['viewDraft']) {
+  // A running installation whose worker exports no tool the template's groups use: the binding
+  // reads outputs, never a package's tools or names. `studio-broken` is never rung.
+  type BindingSetup = { readonly presetId: string; readonly templates?: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
+  const STUDIO = { panel: 'addon:radio/radio.out.studio-discuss', editors: 'addon:radio/radio.out.studio-check' }
+  const STUDIO_SETUP: BindingSetup = {
+    presetId: 'preset-radio-studio',
+    outputs: ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review'],
+  }
+  async function mountBindingSheet(viewDraft?: PatchbayTransport['viewDraft'], setup: BindingSetup = STUDIO_SETUP) {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = { ...makeMockTransport(saved), viewDraft }
-    const outputs = ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review']
+    const { outputs } = setup
     const inventory: LaneAddonsPayload = {
       rows: [], coverage: [],
       configuration: { directory: '', complete: true, issues: [], declarations: [{
         id: 'festival', run_id: 'east', source_path: '', enabled: true, title: null, ui_category: 'voice_media',
         instance_id: 'running', source_revision: 'v1', desired_revision: 'v1',
         application: { kind: 'applied', instance_id: 'running' },
-        webhook_outputs: outputs.filter(id => id !== 'studio-unknown'),
       }] },
       instances: [{
         instance_id: 'running', incarnation: 'first', addon_id: 'festival', run_id: 'east', title: 'FM',
-        revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', action_schema: null,
-        observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media',
-          exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue', 'radio_studio_turn', 'radio_studio_review'] },
+        revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', stopping: false, action_schema: null,
+        observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media', exported_tools: [] },
       }],
     }
     const publish = (data: LaneAddonsPayload) =>
       resourceCache.fetch(LANE_ADDONS_CACHE_KEY, async () => ok(data), { reason: 'manual' })
     vi.spyOn(addonAddress, 'readLaneAddons').mockImplementation(() => publish(inventory))
-    await mountRack({ ...blankRackSnapshot(), availableAddons: [{
+    const snapshot = blankRackSnapshot()
+    await mountRack({ ...snapshot, templates: setup.templates ?? snapshot.templates, availableAddons: [{
       runId: 'east', installationId: 'festival', outputs, actions: [], inPorts: [], outPorts: outputs,
       outJacks: outputs.map(id => ({ jack: `addon:east/festival.out.${id}`, produced: id !== 'studio-broken' })),
     }] }, { transport, personalKeepers: new Set(['r-2']) })
-    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-radio-studio', 'pb-preset-apply']) {
+    for (const id of ['pb-preset-menu-btn', `pb-preset-${setup.presetId}`, 'pb-preset-apply']) {
       await act(async () => { fireEvent.click(q(id)!) })
     }
     const submit = () => q('pb-preset-sheet-submit') as HTMLButtonElement
-    const panel = within(container.querySelector<HTMLElement>('[aria-label="청음실 역할 연결"]')!)
-    const selectStation = () => {
-      const station = panel.getByRole('combobox', { name: '방송국' }) as HTMLSelectElement
-      fireEvent.change(station, { target: { value: station.options[1]!.value } })
+    const panel = within(container.querySelector<HTMLElement>('[aria-label="Add-on 출력 연결"]')!)
+    /** Gives one of the installation's outputs the place of one of the template's, or of none. */
+    const seatOutput = (output: string, jack: string) =>
+      fireEvent.change(panel.getByLabelText(output), { target: { value: jack } })
+    const selectInstallation = () => {
+      const installation = panel.getByRole('combobox', { name: '설치' }) as HTMLSelectElement
+      fireEvent.change(installation, { target: { value: installation.options[1]!.value } })
     }
-    return { submit, selectStation, panel, publish, inventory, transport, saved }
+    return { submit, selectInstallation, seatOutput, panel, publish, inventory, transport, saved }
   }
 
-  it('previews only the studio outputs selected for the patch that 적용 saves', async () => {
+  it('previews only the installation outputs selected for the patch that 적용 saves', async () => {
     const asked: Array<{ id: string; toml: string }> = []
-    const { selectStation, submit, panel, saved } = await mountStudioSheet(async (id, toml) => {
+    const { selectInstallation, submit, seatOutput, saved } = await mountBindingSheet(async (id, toml) => {
       asked.push({ id, toml })
       const studio = findPatchbayPreset('preset-radio-studio')!.patch
       if (!toml.includes('addon:east/festival.out.studio-outdoors')) {
@@ -3598,16 +3608,84 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent(fold, new Event('toggle'))
     })
     expect(asked).toEqual([])
-    selectStation()
+    selectInstallation()
     await waitFor(() => expect(asked.at(-1)?.toml).toContain('addon:east/festival.out.studio-check'))
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    seatOutput('studio-check', '')
     expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
     await waitFor(() => expect(fold.querySelector('.pc-src')?.textContent).toContain('festival'))
     expect(fold.querySelector('.pc-src')?.textContent).toContain('studio-panel')
     expect(asked).toHaveLength(2)
     await act(async () => { fireEvent.click(submit()) })
     expect(saved).toEqual([asked[1]])
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('binds an output by its id alone and keeps the template cables that do not start at an Add-on', async () => {
+    const studio = shippedPresetTemplates.find(t => t.templateId === 'preset-radio-studio')!
+    const editors = studio.patch.cables.find(cable => cable.toJack === 'group:studio-editors.in.dispatch_one')!
+    const handoff = { ...editors, id: 'handoff', fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:coordinator.in.inbox' }
+    const template: PatchbayTemplate = {
+      ...studio,
+      templateId: 'preset-chosen-sample',
+      patch: { ...studio.patch, id: 'preset-chosen-sample', cables: [{ ...editors, fromJack: 'addon:sample/sample.out.alpha' }, handoff] },
+    }
+    const { submit, selectInstallation, panel, saved } = await mountBindingSheet(undefined,
+      { presetId: 'preset-chosen-sample', templates: [template], outputs: ['alpha', 'beta'] })
+    selectInstallation()
+    expect((panel.getByLabelText('alpha') as HTMLSelectElement).value).toBe('addon:sample/sample.out.alpha')
+    expect((panel.getByLabelText('beta') as HTMLSelectElement).value).toBe('')
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.toml.match(/\[\[cables\]\]/g)).toHaveLength(2)
+    expect(saved[0]!.toml).toContain('from = "domain:tasks.out.task_submitted"')
+    expect(saved[0]!.toml).toContain('from = "addon:east/festival.out.alpha"')
+    expect(saved[0]!.toml).not.toContain('addon:sample/sample')
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('keeps every cable and group of a bound template, wherever its outputs lead', async () => {
+    const studio = shippedPresetTemplates.find(t => t.templateId === 'preset-radio-studio')!
+    const cable = (id: string, fromJack: string, toJack: string, held: Partial<PatchbayCable> = {}): PatchbayCable =>
+      ({ ...studio.patch.cables[0]!, id, fromJack, toJack, ...held })
+    const template: PatchbayTemplate = {
+      ...studio,
+      templateId: 'preset-table-sample',
+      groups: ['party', 'judges', 'gm', 'ops'].map(id => ({ ...studio.groups[0]!, id, name: id })),
+      patch: {
+        ...studio.patch,
+        id: 'preset-table-sample',
+        mounted: ['addon:table/table'],
+        cables: [
+          cable('scene', 'addon:table/table.out.scene', 'group:party.in.broadcast'),
+          cable('scene-log', 'addon:table/table.out.scene', 'keeper:scribe.in.inbox'),
+          cable('digest', 'addon:table/table.out.digest', 'group:party.in.broadcast',
+            { wake: 'CARRY', gate: 'not(group_has_idle:judges)' }),
+          // No output takes this place. The gate above still watches the judges, so only ops goes.
+          cable('alarm', 'addon:table/table.out.alarm', 'group:ops.in.dispatch_one'),
+          cable('alarm-judges', 'addon:table/table.out.alarm', 'group:judges.in.dispatch_one'),
+          cable('close', 'group:party.out.all_idle', 'group:gm.in.dispatch_one'),
+          cable('reread', 'group:gm.out.turn_closed', 'addon:table/table.in.refresh'),
+        ],
+      },
+    }
+    const { submit, selectInstallation, seatOutput, panel, transport, saved } = await mountBindingSheet(undefined,
+      { presetId: 'preset-table-sample', templates: [template], outputs: ['scene', 'digest', 'weather'] })
+    selectInstallation()
+    expect(panel.getByText(/비어 있는 자리/).textContent).toContain('alarm')
+    seatOutput('weather', 'addon:table/table.out.digest')
+    await act(async () => { fireEvent.click(submit()) })
+    const patch = parseCanonicalExamplePatchToml('preset-table-sample', saved[0]!.toml.replace(/^mounted = .*\n/m, ''))
+    expect(patch.cables.map(({ id, fromJack, toJack, wake, gate }) => [id, fromJack, toJack, wake, gate])).toEqual([
+      ['scene', 'addon:east/festival.out.scene', 'group:party.in.broadcast', 'NOW', null],
+      ['scene-log', 'addon:east/festival.out.scene', 'keeper:scribe.in.inbox', 'NOW', null],
+      ['digest', 'addon:east/festival.out.digest', 'group:party.in.broadcast', 'CARRY', 'not(group_has_idle:judges)'],
+      ['digest-1', 'addon:east/festival.out.weather', 'group:party.in.broadcast', 'CARRY', 'not(group_has_idle:judges)'],
+      ['close', 'group:party.out.all_idle', 'group:gm.in.dispatch_one', 'NOW', null],
+      ['reread', 'group:gm.out.turn_closed', 'addon:east/festival.in.refresh', 'NOW', null],
+    ])
+    expect(saved[0]!.toml).toContain('mounted = ["addon:east/festival"]')
+    expect(vi.mocked(transport.saveGroup).mock.calls.map(([group]) => group.id)).toEqual(['party', 'judges', 'gm'])
     act(() => { resourceCache.clearAll() })
   })
 
@@ -3642,31 +3720,37 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved).toEqual([asked[0]])
   })
 
-  it('binds private studio groups only to selected, produced outputs of the running station', async () => {
-    const { submit, selectStation, panel, publish, inventory, transport, saved } = await mountStudioSheet()
+  it('binds template groups only to selected, produced outputs of the running installation', async () => {
+    const { submit, selectInstallation, seatOutput, panel, publish, inventory, transport, saved } = await mountBindingSheet()
     expect(submit().disabled).toBe(true)
     expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
-    expect(panel.getByText(/\[studio\.floor\]/)).toBeTruthy()
-    selectStation()
-    expect(panel.getAllByRole('combobox')).toHaveLength(3)
+    selectInstallation()
+    // Every output the installation rings, in Patchbay's order; only the one the template names starts connected.
+    expect([...container.querySelectorAll('.pb-output-binding code')].map(code => code.textContent))
+      .toEqual(['studio-check', 'studio-outdoors', 'studio-unknown', 'script_review'])
+    expect(['studio-outdoors', 'studio-unknown', 'script_review']
+      .map(id => (panel.getByLabelText(id) as HTMLSelectElement).value)).toEqual(['', '', ''])
     await act(async () => { fireEvent.click(q('pb-preset-step-studio-editors')!) })
     expect((q('pb-preset-seat-studio-editors-r-2') as HTMLInputElement).disabled).toBe(true)
-    expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe('studio-editors')
+    expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe(STUDIO.editors)
     await toggleSeat(container, 'studio-editors', 'r-1')
     expect(q('pb-preset-sheet-skip')).toBeTruthy()
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    seatOutput('studio-check', '')
     expect(submit().disabled).toBe(true)
     expect(q('pb-preset-sheet-skip')).toBeNull()
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
     expect(submit().disabled).toBe(false)
-    await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, runtime_presence: 'retained' }] }) })
-    expect(submit().disabled).toBe(true)
+    // A worker the server is retiring still reads `attached`.
+    for (const gone of [{ stopping: true }, { runtime_presence: 'retained' as const }]) {
+      await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, ...gone }] }) })
+      expect(submit().disabled).toBe(true)
+    }
     expect(transport.saveGroup).not.toHaveBeenCalled()
     await act(async () => { await publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'second' }] }) })
     expect(submit().disabled).toBe(true)
-    selectStation()
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    selectInstallation()
+    seatOutput('studio-check', '')
+    seatOutput('studio-outdoors', STUDIO.panel)
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(1)
     expect(transport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'studio-panel', createOnly: true }))
@@ -3680,11 +3764,11 @@ describe('PatchbayRack DOM integration', () => {
     act(() => { resourceCache.clearAll() })
   })
 
-  it('keeps an editor assigned when a second studio output joins a different group', async () => {
-    const { submit, selectStation, panel, transport, saved } = await mountStudioSheet()
-    selectStation()
+  it('keeps an editor assigned when a second installation output joins a different group', async () => {
+    const { submit, selectInstallation, seatOutput, transport, saved } = await mountBindingSheet()
+    selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(2)
     expect(transport.setKeeperGroup).toHaveBeenCalledExactlyOnceWith('r-1', 'studio-editors')
@@ -3693,24 +3777,24 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('forgets an assignment once the last output to its group is removed', async () => {
-    const { submit, selectStation, panel, transport } = await mountStudioSheet()
-    selectStation()
+    const { submit, selectInstallation, seatOutput, transport } = await mountBindingSheet()
+    selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-editors' } })
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    seatOutput('studio-outdoors', STUDIO.editors)
+    seatOutput('studio-check', '')
     // The editors keep a step while one output still goes to them, and the Keeper keeps the seat.
     expect((q('pb-preset-seat-studio-editors-r-1') as HTMLInputElement).checked).toBe(true)
-    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
-    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: 'studio-editors' } })
+    seatOutput('studio-outdoors', STUDIO.panel)
+    seatOutput('studio-check', STUDIO.editors)
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(2)
     expect(transport.setKeeperGroup).not.toHaveBeenCalled()
     act(() => { resourceCache.clearAll() })
   })
 
-  it.each(['group', 'assignment'])('stops a studio apply if the worker changes during the %s write', async step => {
-    const { submit, selectStation, publish, inventory, transport } = await mountStudioSheet()
-    selectStation()
+  it.each(['group', 'assignment'])('stops a bound apply if the worker changes during the %s write', async step => {
+    const { submit, selectInstallation, publish, inventory, transport } = await mountBindingSheet()
+    selectInstallation()
     await toggleSeat(container, 'studio-editors', 'r-1')
     const replace = () => publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'replacement' }] })
     if (step === 'group') {
@@ -4502,7 +4586,12 @@ describe('PatchbayRack DOM integration', () => {
     const templateId = 'preset-it-studio'
     const snapshot = (toJack: string) => ({
       ...base,
-      templates: [{ templateId, patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] }, groups: [] }],
+      templates: [{
+        templateId,
+        patch: { ...seed, id: templateId, cables: [{ ...seed.cables[0]!, toJack }] },
+        groups: [],
+        card: findPatchbayPreset(templateId)!,
+      }],
     })
     const before = 'group:triage.in.dispatch_one'
     const after = 'group:escalation.in.dispatch_one'
@@ -6000,6 +6089,7 @@ describe('PatchbayRack DOM integration', () => {
         templateId: 'handoff-template',
         patch: { ...handoff, id: 'handoff-template', name: 'WKBL 넘겨주기 틀' },
         groups: [],
+        card: null,
       }
       await mountRack({ ...snap, templates: [template, ...shippedPresetTemplates] })
       // Every step starts in 보기, so each 편집 below comes from the patch shown, not from the last mode.
@@ -7010,34 +7100,24 @@ describe('PatchbayRack DOM integration', () => {
 })
 
 describe('patchbay-presets cartridge invariants', () => {
-  it('resolves only server-provided templates and preserves role metadata', () => {
+  it('lists the server templates that carry a card, in card order and then by id, with their roles', () => {
     expect(resolvePatchbayPresets([])).toEqual([])
     const template = shippedPresetTemplates[0]!
-    const [resolved] = resolvePatchbayPresets([template])
-    expect(resolved?.patch).toBe(template.patch)
-    expect(resolved?.groups).toBe(template.groups)
-    expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
+    const withCard = (templateId: string, order: number): PatchbayTemplate =>
+      ({ ...template, templateId, card: { ...template.card!, order } })
+    const presets = resolvePatchbayPresets([
+      withCard('c', 2),
+      { ...template, templateId: 'plain', card: null },
+      withCard('b', 1),
+      withCard('a', 2),
+    ])
+    expect(presets.map((preset) => [preset.id, preset.order])).toEqual([['b', 1], ['a', 2], ['c', 2]])
+    expect(presets[0]?.patch).toBe(template.patch)
+    expect(presets[0]?.groups).toBe(template.groups)
+    expect(presets[0]?.shortLabel).toBe(template.card!.shortLabel)
   })
 
-  it('validates all 15 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
-    expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
-      ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
-      ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
-      ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
-      ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
-      ['05', 'preset-addon-bidirectional', 'tools_addons', 'Add-on · 양방향 관측'],
-      ['06', 'preset-goal-campaign', 'operations', '검증 보고 · 승인 알림'],
-      ['07', 'preset-watch-radar', 'operations', '보드 순찰 · 유휴 갱신'],
-      ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
-      ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
-      ['10', 'preset-music-studio', 'pipeline', '음악 제작'],
-      ['11', 'preset-broadcast-station', 'pipeline', '방송국 운영'],
-      ['12', 'preset-radio-studio', 'pipeline', '비공개 청음실'],
-      ['13', 'preset-trpg-table', 'pipeline', 'TRPG 탁자'],
-      ['14', 'concept-page-workshop', 'pipeline', '개념 페이지 제작소'],
-      ['15', 'op-ed-desk', 'pipeline', '기고문 편집국'],
-    ])
-
+  it('validates every shipped preset: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     const seenArchetypes = new Set<string>()
     const seenCovers = new Set<string>()
 
@@ -7433,6 +7513,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     ],
                   },
                   groups: [],
+                  card: {
+                    order: 3,
+                    category: 'TOOLS_ADDONS',
+                    shortLabel: '만들고 검수하기',
+                    summary: '일꾼이 만든 것을 조정자가 검수합니다.',
+                    outputBinding: 'CHOSEN_INSTALLATION',
+                  },
                 },
               ],
               refusedTemplates: [{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: '' }],
@@ -7577,6 +7664,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.templates?.[0]?.patch.cables.map((c) => [c.fromJack, c.toJack])).toEqual([
       ['group:workers.out.verdict_approved', 'keeper:coordinator.in.inbox'],
     ])
+    expect(res.value.templates?.[0]?.card).toEqual({
+      order: 3,
+      category: 'tools_addons',
+      shortLabel: '만들고 검수하기',
+      summary: '일꾼이 만든 것을 조정자가 검수합니다.',
+      outputBinding: 'chosen_installation',
+    })
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
@@ -7978,25 +8072,12 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(omitted).not.toContain('archetype =')
     expect(omitted).not.toContain('cover =')
 
-    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.patch.archetype, p.patch.cover])).toEqual([
-      ['preset-starter-handoff', 'pipeline', 'design-atelier'],
-      ['preset-solo-workbench', 'solo', 'solo-workbench'],
-      ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
-      ['preset-tool-safety-audit', 'watch', 'security-vault'],
-      ['preset-addon-bidirectional', 'watch', 'data-prism'],
-      ['preset-goal-campaign', 'pipeline', 'schedule-chronos'],
-      ['preset-watch-radar', 'pipeline', 'radar-telemetry'],
-      ['preset-it-studio', 'pipeline', 'it-studio'],
-      ['preset-publishing-house', 'pipeline', 'publishing-house'],
-      ['preset-music-studio', 'pipeline', 'music-studio'],
-      ['preset-broadcast-station', 'pipeline', 'goal-campaign'],
-      ['preset-radio-studio', 'pipeline', 'music-studio'],
-      ['preset-trpg-table', 'pipeline', 'knowledge-archive'],
-      ['concept-page-workshop', 'pipeline', 'design-atelier'],
-      ['op-ed-desk', 'pipeline', 'publishing-house'],
-    ])
+    // Every shipped template names a kind and a cover the rack can draw; the values live in its TOML.
+    expect(PATCHBAY_PRESETS.length).toBeGreaterThan(0)
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
+      expect(preset.patch.archetype).not.toBeNull()
+      expect(isValidLaneCover(preset.patch.cover ?? '')).toBe(true)
     }
   })
 

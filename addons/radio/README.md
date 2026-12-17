@@ -2151,10 +2151,12 @@ writes to the programme queue.
    inspect `studio_outputs` in the dry run. Adding or renaming roles requires updated outputs
    and an updated running worker. An empty studio table adds no outputs. An installed output
    may have no cable.
-3. As admin, open **Patchbay → Presets → 12 비공개 청음실 → Apply** and select the running station.
-   The preset suggests groups for `floor`, `discuss` and `check`. Map your own installed outputs to
-   any of those groups or leave them disconnected. Only selected groups are used. Existing groups
-   keep their configuration and members. Assigning a Keeper moves it out of its previous group.
+3. As admin, open **Patchbay → Presets → 12 비공개 청음실 → Apply** and pick your station under **설치**.
+   The list names every running installation that rings an output, and the sheet every output the
+   picked one rings, so connect only the studio outputs. The preset suggests groups for `floor`, `discuss` and `check`.
+   Map your own installed outputs to any of those groups or leave them disconnected. Only selected
+   groups are used. Existing groups keep their configuration and members. Assigning a Keeper moves
+   it out of its previous group.
    This regular patch skips person-owned Keepers, so include an operator Keeper in each group.
    Make sure each recipient sees the studio tools from only one Radio installation. Duplicate
    tool names are unavailable to that Keeper. Check for duplicate routes and trusted recipients

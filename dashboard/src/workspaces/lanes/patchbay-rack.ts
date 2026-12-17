@@ -155,11 +155,10 @@ import {
   SILENT_JACK_WORD,
 } from './patchbay-model'
 import { usePresetOutputs } from './patchbay-preset-outputs'
-import { PatchbayPracticeBar } from './patchbay-practice'
+import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import {
   buildPresetPreviewGroups,
   findPatchbayPreset,
-  IT_DEV_PRESET,
   PATCHBAY_PRESET_CATEGORIES,
   resolvePatchbayPresets,
   type PatchbayPreset,
@@ -774,7 +773,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The patch that was being edited when the rack was last left, read once per mount.
   const [restored] = useState(() => practice === null ? unsavedPatch() : undefined)
   const [activePresetId, setActivePresetId] = useState<string | null>(
-    practice === 'it-studio' ? IT_DEV_PRESET.id : null,
+    practice === 'it-studio' ? IT_STUDIO_TEMPLATE_ID : null,
   )
   const serverTemplates = snapshot?.templates ?? []
   const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
@@ -1669,7 +1668,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
   // For a bound preset the displayed jacks are examples, not an editable draft.
-  const bindingPreview = activePreset?.outputBinding !== undefined
+  const bindingPreview = activePreset !== null && activePreset.outputBinding !== null
   const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || bindingPreview || draft === null)
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
@@ -2206,8 +2205,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return nextUniqueSlug(activePreset.patch.id, reserved)
   }, [activePreset, takenPatchIds, priorDraftId])
   const isDisabledCopy = protectsDraftId || (presetHasConflict && presetConflictMode === 'new')
-  // The sheet and the save share one document. Studio template jacks are examples
-  // until the user chooses a running installation and its outputs.
+  // The sheet and the save share one document. The Add-on jacks of a template that binds its
+  // outputs are examples until the user chooses a running installation and its outputs.
   const presetPatch = ((): PatchbayPatch | null => {
     if (activePreset === null || outputBlocked) return null
     const raw = outputs?.patch ??
@@ -2284,7 +2283,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const readyForWrite = () => {
       if (!outputs || outputs.stillCurrent(portsDuringApply.current)) return true
       setRefreshAfterPreset(true)
-      failPresetApply('방송국 또는 역할 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
+      failPresetApply('설치 또는 그 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
       return false
     }
     if (roster !== null) {
@@ -5331,7 +5330,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const practiceReady = snapshot !== null && draft !== null
   const practiceBar = practice === null ? null : html`
-    <${PatchbayPracticeBar} practice=${practice} cableCount=${cables.length} ready=${practiceReady} />
+    <${PatchbayPracticeBar}
+      practice=${practice}
+      cableCount=${cables.length}
+      ready=${practiceReady}
+      lessonCard=${practice === 'it-studio' ? activePreset : null}
+    />
   `
   if (practice !== null && !practiceReady) {
     return html`
@@ -5339,7 +5343,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         ${practiceBar}
         ${loading ? html`<p role="status">실습을 불러오는 중입니다.</p>` : html`
           <p className="pb-alert" role="alert" data-testid="patchbay-error">
-            ${loadError ?? '이 서버에서 IT 개발·배포 프리셋을 제공하지 않습니다.'}
+            ${loadError ?? `이 서버의 템플릿 메뉴에 ${IT_STUDIO_TEMPLATE_ID}가 없습니다.`}
           </p>
         `}
       </section>
@@ -6127,8 +6131,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         `
                       : archetypeBadge(activePreset.patch)}
                   </div>
-                  ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding
-                    ? '설치와 역할을 연결하려면 관리자 권한이 필요합니다.'
+                  ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding !== null
+                    ? '설치의 출력을 연결하려면 관리자 권한이 필요합니다.'
                     : '운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.'}</p>`}
                 </div>
               </div>
@@ -6147,8 +6151,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
               testId="pb-preset-diagram"
               draw=${() => presetPatch === null ? html`
                 <p className="pb-diagram-note" role="status">${outputs?.stale
-                  ? '방송국 상태를 다시 확인하면 그림이 보입니다.'
-                  : '방송국과 역할 출력을 선택하면 연결할 그림이 보입니다.'}</p>
+                  ? '설치 상태를 다시 읽으면 그림이 보입니다.'
+                  : '설치와 출력 연결을 고르면 그림이 보입니다.'}</p>
               ` : html`
                 <${RackDiagram}
                   key=${bindingPreview ? renderPatchToml(presetPatch) : presetPatch.id}
@@ -6227,7 +6231,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 roster=${roster}
                 saving=${saving || outputBlocked}
                 disabledNote=${(name: string) => personal(name)
-                  ? '개인 Keeper는 이 일반 패치에서 초대를 받을 수 없습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
+                  ? '이 일반 패치의 신호는 개인 Keeper에게 가지 않습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
                 qualificationOf=${(requires: readonly string[], name: string) =>
                   memberQualification(requires, identityRead, name)}
                 onChange=${setPresetChoices}
@@ -6372,7 +6376,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       data-testid=${props.canWrite && missingGroupIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
                     >
                       ${practice === 'course-1'
-                        ? '「신호 다시 보기」로 경로를 확인하거나 「IT 개발·배포」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
+                        ? '「신호 다시 보기」로 경로를 확인하거나 「서버 템플릿」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
                         : props.canWrite
                         ? missingGroupIds.length > 0
                           ? walkthroughKeepBlockedCopy(missingGroupIds, props.isAdmin)

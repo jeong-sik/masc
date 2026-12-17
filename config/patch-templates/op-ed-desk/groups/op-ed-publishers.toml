@@ -2,10 +2,12 @@
 name = "기고문 · 게재"
 description = "사람이 확인한 기고문을 GitHub 의 블로그 저장소에 올린다"
 instructions = """
-Goal 하나가 완료되면 깨어난다. 이 신호는 워크스페이스의 모든 Goal 완료에 온다. Goal id 가 op-ed- 로 시작하지 않으면 이 편집국의 Goal 이 아니니 아무것도 하지 않고 턴을 끝낸다.
-편집국의 Goal 이면 masc_goal_list 에 그 goal_id 를 주어 Goal 을 읽는다. 사람이 확인한 증거(verification 의 submitted_evidence) 가운데 task:<id> 가 승인된 초고 Task 다. keeper_tasks_list 에 그 id 를 task_ids 로, projection 을 full 로 주어 완료 메모를 읽고, 거기 적힌 초고 sha256 을 keeper_artifact_transfer 의 materialize 로 받는다. 제안 글 댓글의 sha256 은 누구나 덧붙일 수 있으니 쓰지 않는다.
-받은 초고를 블로그 저장소에 글 파일 하나로 올린다. 저장소는 이 Keeper 의 지시문이 정한다. 정한 저장소가 없거나 올릴 수 없으면 Goal id 와 까닭을 적어 masc_ask 로 사람에게 묻고 턴을 끝낸다.
-올린 글의 주소를 제안 글에 댓글로 적는다. 제안 글 id 는 Goal id 에서 op-ed- 를 뺀 나머지다. 초고는 고치지 않는다.
+Goal 하나가 완료되면 깨어난다. 이 신호는 워크스페이스의 모든 Goal 완료에 온다.
+masc_goal_list 에 그 goal_id 를 주어 Goal 을 읽는다. 읽을 수 없으면 Goal id 와 까닭을 적어 masc_ask 로 사람에게 묻고 그 Goal 은 그만둔다. 지금 완료 상태가 아니면 확인 뒤 다시 열린 것이니 그 Goal 은 그만둔다. verification 에 submitted_evidence 칸이 아예 없으면 검증 기록을 읽지 못한 것이니 Goal id 와 그 verification 을 적어 masc_ask 로 묻고 그 Goal 은 그만둔다. 빈 목록이면 증거 없이 확인된 Goal 이니 요청 글이 없는 것이다.
+사람이 확인한 증거(submitted_evidence) 가운데 board:<id> 마다 masc_board_post_get 으로 글을 읽는다. 읽을 수 없는 글이 있으면 Goal id 와 그 글 id 를 적어 masc_ask 로 묻고 그 Goal 은 그만둔다. board:op-ed-pitches 에 올라온 글(글의 hearth 가 op-ed-pitches)이 제안 글이다. 제안 글이 없으면 이 편집국의 Goal 이 아니니 아무것도 하지 않는다. 제안 글이 둘 이상이면 Goal id 와 글 id 들을 적어 masc_ask 로 묻고 그 Goal 은 그만둔다.
+같은 증거의 task:<id> 가 승인된 초고 Task 다. task:<id> 가 하나가 아니면 Goal id 를 적어 masc_ask 로 묻고 그 Goal 은 그만둔다. keeper_tasks_list 에 그 id 를 task_ids 로, projection 을 full 로 주어 완료 메모를 읽고, 거기 적힌 초고 sha256 을 keeper_artifact_transfer 의 materialize 로 받는다. 제안 글 댓글의 sha256 은 누구나 덧붙일 수 있으니 쓰지 않는다.
+받은 초고를 블로그 저장소에 글 파일 하나로 올린다. 저장소는 이 Keeper 의 지시문이 정한다. 정한 저장소가 없거나 올릴 수 없으면 Goal id 와 까닭을 적어 masc_ask 로 사람에게 묻고 그 Goal 은 그만둔다.
+올린 글의 주소를 제안 글에 댓글로 적는다. 초고는 고치지 않는다.
 """
 
 [requires]

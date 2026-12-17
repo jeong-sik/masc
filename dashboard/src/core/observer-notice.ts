@@ -39,8 +39,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_sandbox: [],
   keeper_turns: [],
   keeper_memory_health: [],
-  // Sent with every rebuilt Shell; the disk reading is a field of the Shell.
-  runtime_resolved: ['host_disk'],
+  runtime_resolved: [],
   model_metrics: [],
   runtime_observables: [],
   scheduled_automation: [],
@@ -74,7 +73,8 @@ export const TOPIC_READS: ReadsByName = {
   chat_operation: [],
   discord_reply: [],
   connector_inputs: [],
-  host_disk: [],
+  // The disk observer measured a change; `hostDisk` reads the probe cache it measured from.
+  host_disk: ['host_disk'],
 }
 
 /** `workspace_dataset_named`: a dataset was written. */

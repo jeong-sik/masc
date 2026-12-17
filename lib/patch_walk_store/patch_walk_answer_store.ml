@@ -18,12 +18,27 @@ let answer_ref ~key ~digest =
 
 let equal_answer_ref a b = K.equal a.key b.key && String.equal a.digest b.digest
 
+type review =
+  | Unreviewed
+  | Passed
+
 type answer =
   { answer_ref : answer_ref
   ; input_rev : string
   ; policy : K.policy
   ; body : string
+  ; review : review
   }
+
+let passed_name = "pass"
+
+(* An answer of a walk that names a reviewer is stored only once its one
+   verdict is [Pass]; an answer of a walk that names none was never
+   reviewed. *)
+let review_fits ~(policy : K.policy) review =
+  match (review, policy.review) with
+  | Unreviewed, None | Passed, Some _ -> true
+  | Unreviewed, Some _ | Passed, None -> false
 
 let answers_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "walk-answers"
@@ -35,19 +50,23 @@ let answer_path ~masc_dir r =
 
 (* The bytes are the canonical form: the same answer always serialises to
    the same bytes, so its digest names it. *)
-let encode ~key ~input_rev ~policy ~body =
+let encode ~key ~input_rev ~policy ~body ~review =
   Yojson.Safe.to_string
     (`Assoc
       ((("schema_version", `Int schema_version) :: K.to_fields key)
        @ [ ("input_rev", `String input_rev)
          ; ("policy", K.policy_to_yojson policy)
          ; ("body", `String body)
-         ]))
+         ]
+       @
+       match review with
+       | Passed -> [ ("review", `String passed_name) ]
+       | Unreviewed -> []))
   ^ "\n"
 
 let allowed_keys =
   [ "schema_version"; "patch_id"; "walk_id"; "event_id"; "input_rev"; "policy"
-  ; "body" ]
+  ; "body"; "review" ]
 
 let decode ~path (r : answer_ref) raw =
   let context = "walk_answer" in
@@ -60,7 +79,18 @@ let decode ~path (r : answer_ref) raw =
     let* policy_json = J.field ~context fields "policy" in
     let* policy = K.policy_of_yojson policy_json in
     let* body = J.req_string ~context fields "body" in
-    Ok (key, { answer_ref = r; input_rev; policy; body })
+    let* review =
+      match List.assoc_opt "review" fields with
+      | None -> Ok Unreviewed
+      | Some value ->
+        let* name = J.string ~context "review" value in
+        if String.equal name passed_name
+        then Ok Passed
+        else Error (Printf.sprintf "%s.review: unknown verdict %S" context name)
+    in
+    if review_fits ~policy review
+    then Ok (key, { answer_ref = r; input_rev; policy; body; review })
+    else Error (context ^ ".review: not what the policy's reviewer allows")
   in
   match parsed with
   | Error detail -> Error (E.Corrupt { path; detail })
@@ -83,11 +113,17 @@ let read ~masc_dir r =
         then decode ~path r raw
         else Error (E.Digest_mismatch { path; expected = r.digest; actual }))
 
-let write ~masc_dir ~key ~input_rev ~policy ~body =
+let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
   if J.is_blank input_rev
   then Error (E.Bad_input "walk answer input_rev must not be blank")
+  else if not (review_fits ~policy review)
+  then
+    Error
+      (E.Bad_input
+         "walk answer review must be Passed for a walk that names a reviewer \
+          and Unreviewed for one that names none")
   else
-    let bytes = encode ~key ~input_rev ~policy ~body in
+    let bytes = encode ~key ~input_rev ~policy ~body ~review in
     let r = { key; digest = K.sha256_hex bytes } in
     let path = answer_path ~masc_dir r in
     let* created = Patch_walk_store_write.create ~path bytes in
@@ -120,6 +156,10 @@ let find_complete ~masc_dir ~key ~input_rev ~policy =
   (* Several can be left by runs that each wrote an answer before any of
      them settled. Nothing was sent from any of them, as the receipt is
      still Claimed, so every restart takes the same one: the least digest. *)
-  match List.sort String.compare (List.map (fun a -> a.answer_ref.digest) matching) with
+  match
+    List.sort
+      (fun a b -> String.compare a.answer_ref.digest b.answer_ref.digest)
+      matching
+  with
   | [] -> Ok None
-  | digest :: _ -> Ok (Some { key; digest })
+  | least :: _ -> Ok (Some least)

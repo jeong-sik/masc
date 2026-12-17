@@ -82,8 +82,24 @@ let current ~masc_dir key =
   | Some r -> Ok r
   | None -> Error (E.Receipt_missing { receipt_id = K.receipt_id key })
 
+(* A stored answer says whether its review passed it; the result must say
+   the same. *)
+let kind_agrees (answer : A.answer) result =
+  match result with
+  | R.Answered _ -> (
+    match answer.review with
+    | A.Unreviewed -> true
+    | A.Passed -> false)
+  | R.Answered_reviewed _ -> (
+    match answer.review with
+    | A.Passed -> true
+    | A.Unreviewed -> false)
+  | R.Blocked _ | R.Failed _ -> false
+
 (* An answered result names an answer of this key, written for the claim's
-   input and policy, whose bytes still hash to the ref. *)
+   input and policy, whose bytes still hash to the ref. A walk that names a
+   reviewer has only passed answers stored for its policy, so its receipt
+   never takes a plain [Answered]. *)
 let check_answer ~masc_dir ~receipt_id (current : R.t) result =
   match R.answer_of result with
   | None -> Ok ()
@@ -99,6 +115,7 @@ let check_answer ~masc_dir ~receipt_id (current : R.t) result =
       let* answer = A.read ~masc_dir r in
       if String.equal answer.A.input_rev (R.input_rev current.claim.input)
          && K.equal_policy answer.A.policy current.claim.policy
+         && kind_agrees answer result
       then Ok ()
       else Error (E.Answer_off_claim { receipt_id })
 

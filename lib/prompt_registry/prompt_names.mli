@@ -510,6 +510,7 @@ val keeper_context_memory_os_recall_digest_more : string
 val keeper_patch_walk_memory_header : string
 val keeper_patch_walk_memory_more : string
 val keeper_patch_walk_memory_empty : string
+val keeper_patch_walk_review_message : string
 val keeper_context_memory_os_recall_ordinary_empty : string
 val keeper_context_memory_os_recall_ordinary_absent : string
 val keeper_context_memory_os_recall_ordinary_unavailable : string

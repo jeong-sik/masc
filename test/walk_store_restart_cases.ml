@@ -9,9 +9,11 @@ let test_restart_decisions () =
       let written = write_answer ~masc_dir stored in
       make_foreign ~masc_dir stored;
       (match restart ~masc_dir stored with
-       | Rs.Restart_recover { answer; _ } ->
+       | Rs.Restart_recover { result = R.Answered answer as result; _ } ->
          Alcotest.(check bool) "recovers the stored answer" true (A.equal_answer_ref answer written);
-         ignore (ok "settle with it" (settle ~masc_dir stored (R.Answered answer) []))
+         ignore (ok "settle with it" (settle ~masc_dir stored result []))
+       | Rs.Restart_recover { result = R.Answered_reviewed _ | R.Blocked _ | R.Failed _; _ } ->
+         Alcotest.fail "an answer no review passed was recovered as another result"
        | ( Rs.Restart_none _ | Rs.Restart_already_taken _ | Rs.Restart_rerun _
          | Rs.Restart_resend _ ) as other ->
          Alcotest.failf "stored answer: got %s" (restart_name other));
@@ -95,7 +97,65 @@ let test_tampered_answer () =
       expect_error "restart" "digest_mismatch" (Rs.on_restart ~masc_dir k);
       expect_error "settle" "digest_mismatch" (settle ~masc_dir k (R.Answered r) []);
       expect_error "rewrite over other bytes" "answer_conflict"
-        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello"))
+        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello" ~review:A.Unreviewed))
+
+(* A walk that names a reviewer has an answer stored only with its pass, and
+   a walk that names none never has one stored as passed. The receipt says
+   which it settled with, and a restart recovers the same. *)
+let test_a_reviewed_answer_is_stored_with_its_pass () =
+  with_masc_dir (fun masc_dir ->
+      let reviewed = policy_with ~review:(reviewer_policy "checker-1") "decl-1" in
+      Alcotest.(check bool) "a reviewer is part of the policy" false (K.equal_policy reviewed policy);
+      Alcotest.(check bool) "so is what the reviewer declares" false
+        (K.equal_policy reviewed (policy_with ~review:(reviewer_policy "checker-2") "decl-1"));
+      Alcotest.(check bool) "and the memory the reviewer was given" false
+        (K.equal_policy reviewed
+           (policy_with ~review:(reviewer_policy ~memory_rev:"mem-1" "checker-1") "decl-1"));
+      (match K.policy_of_yojson (K.policy_to_yojson reviewed) with
+       | Ok back -> Alcotest.(check bool) "the policy reads back" true (K.equal_policy back reviewed)
+       | Error detail -> Alcotest.fail detail);
+      Alcotest.(check bool) "a policy without a reviewer is written without the member" true
+        (match K.policy_to_yojson policy with
+         | `Assoc fields -> not (List.mem_assoc "review" fields)
+         | _ -> false);
+      Alcotest.(check bool) "a reviewer has no reviewer" true
+        (Result.is_error
+           (K.make_policy ~decl_hash:"decl-1" ~tools:[] ~memory_rev:None ~review:(Some reviewed)));
+      let k = key () in
+      ignore (ok "claim" (Rc.claim ~masc_dir ~key:k ~policy:reviewed ~input ~now));
+      expect_error "a draft is not stored" "bad_input"
+        (A.write ~masc_dir ~key:k ~input_rev ~policy:reviewed ~body:"hello" ~review:A.Unreviewed);
+      expect_error "a pass needs a reviewer" "bad_input"
+        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello" ~review:A.Passed);
+      Alcotest.(check bool) "nothing is stored yet" true
+        (Option.is_none (ok "find" (A.find_complete ~masc_dir ~key:k ~input_rev ~policy:reviewed)));
+      let passed = write_answer ~policy:reviewed ~review:A.Passed ~masc_dir k in
+      (match (ok "read" (A.read ~masc_dir passed)).review with
+       | A.Passed -> ()
+       | A.Unreviewed -> Alcotest.fail "the pass was not stored");
+      expect_error "a plain result over a passed answer" "answer_off_claim"
+        (settle ~masc_dir k (R.Answered passed) []);
+      make_foreign ~masc_dir k;
+      (match restart ~masc_dir k with
+       | Rs.Restart_recover { result = R.Answered_reviewed answer as result; _ } ->
+         Alcotest.(check bool) "recovers the passed answer" true (A.equal_answer_ref answer passed);
+         let settled = ok "settle with it" (settle ~masc_dir k result []) in
+         (match (read_receipt ~masc_dir settled.key).stage with
+          | R.Settled { settlement = { result = R.Answered_reviewed stored; _ }; _ } ->
+            Alcotest.(check bool) "the receipt reads back as reviewed" true
+              (A.equal_answer_ref stored passed)
+          | R.Settled { settlement = { result = R.Answered _ | R.Blocked _ | R.Failed _; _ }; _ }
+          | R.Claimed _ | R.Emitted _ -> Alcotest.fail "the receipt did not settle as reviewed")
+       | Rs.Restart_recover { result = R.Answered _ | R.Blocked _ | R.Failed _; _ } ->
+         Alcotest.fail "a passed answer was recovered as another result"
+       | ( Rs.Restart_none _ | Rs.Restart_already_taken _ | Rs.Restart_rerun _
+         | Rs.Restart_resend _ ) as other ->
+         Alcotest.failf "passed answer: got %s" (restart_name other));
+      let plain = key ~event:"plain" () in
+      ignore (claim ~masc_dir plain);
+      let unreviewed = write_answer ~masc_dir plain in
+      expect_error "a reviewed result over a plain answer" "answer_off_claim"
+        (settle ~masc_dir plain (R.Answered_reviewed unreviewed) []))
 
 let test_resend_checks_the_settled_answer () =
   with_masc_dir (fun masc_dir ->
@@ -128,4 +188,6 @@ let cases =
   ; Alcotest.test_case "a rerun is taken once" `Quick test_take_rerun
   ; Alcotest.test_case "resend checks the settled answer" `Quick test_resend_checks_the_settled_answer
   ; Alcotest.test_case "tampered answer is an error" `Quick test_tampered_answer
+  ; Alcotest.test_case "a reviewed answer is stored with its pass" `Quick
+      test_a_reviewed_answer_is_stored_with_its_pass
   ]

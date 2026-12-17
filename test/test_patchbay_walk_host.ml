@@ -1,10 +1,12 @@
-(** The walk a patch cable starts ([Masc.Patchbay_walk_host]), with a stand-in
-    for the model run. *)
+(** The walk a patch cable starts ([Masc.Patchbay_walk_host]), with stand-ins
+    for the model runs. The run that decides a walk's end from them is the
+    server's ([Masc.Keeper_patch_walk_run]). *)
 
 module Host = Masc.Patchbay_walk_host
 module Memory = Masc.Keeper_patch_walk_memory
 module Memory_types = Masc.Keeper_memory_os_types
 module Run = Masc.Keeper_patch_walk_run
+module Verdict = Masc.Keeper_patch_walk_verdict
 module Tools = Masc.Keeper_patch_walk_tools
 module Workspace = Masc.Workspace
 module FC = Patchbay_first_class
@@ -37,8 +39,11 @@ let create_task config title =
   | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
 
 (* Two walks of one host, a Gate that is always open, and [cables]. The
-   second walk reads its host's memory when [second_memory] says so. *)
-let patch_text ?(second = "Read the answer.") ?(second_memory = "none") cables =
+   second walk reads its host's memory when [second_memory] says so. With
+   [checker], the first walk names a third as its reviewer: that one is
+   hosted by another Keeper, reads its host's memory, and is told [checker]. *)
+let patch_text ?(second = "Read the answer.") ?(second_memory = "none") ?checker
+    cables =
   let cable (id, from, to_, wake) =
     Printf.sprintf
       "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = %S\nwhen = \"any\"\n\
@@ -48,10 +53,20 @@ let patch_text ?(second = "Read the answer.") ?(second_memory = "none") cables =
   "[patch]\nname = \"Walks\"\ndescription = \"\"\nenabled = true\n\
    operator_authority = true\n\n\
    [[utilities]]\nid = \"door\"\nkind = \"gate\"\ngate = \"true\"\n\n\
-   [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"masc_web_search\"]\n\
-   instructions = \"Answer.\"\n\n\
-   [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n"
+   [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"masc_web_search\"]\n"
+  ^ (match checker with
+     | None -> ""
+     | Some (_ : string) -> "review = \"checker\"\n")
+  ^ "instructions = \"Answer.\"\n\n\
+     [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n"
   ^ Printf.sprintf "memory = %S\ninstructions = %S\n\n" second_memory second
+  ^ (match checker with
+     | None -> ""
+     | Some instructions ->
+         Printf.sprintf
+           "[[walks]]\nid = \"checker\"\nkeeper = \"watcher\"\ntools = []\n\
+            memory = \"digest\"\ninstructions = %S\n\n"
+           instructions)
   ^ String.concat "" (List.map cable cables)
 
 let patch_id = "walks"
@@ -92,24 +107,73 @@ let task_event ~event_id ~task_id : S.trigger_envelope =
 let no_memory ~keeper:(_ : string) =
   Alcotest.fail "a walk that keeps no memory reads none"
 
-(* A run that answers with [outcome] and keeps the texts it was given, and
-   the memory it was given with each in [recalled]. *)
-let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref []) ~given
-    outcome () =
+(* How the model runs of one walk go: the walk's own, and its reviewer's
+   when the walk names one and answered. *)
+type model_runs =
+  | Answers of string  (** No reviewer is asked. *)
+  | No_answer
+  | Passed of string  (** The walk answers, and its reviewer passes that. *)
+  | Blocked of string
+      (** The walk answers, and its reviewer blocks that for this reason. *)
+
+let answers text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Some text)
+let no_answer ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None
+
+(* A reviewer's model run that sends [input] to the verdict tool it was
+   given, once. *)
+let judges input ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
+  match
+    List.find_opt
+      (fun (tool : Agent_core.Tool.t) ->
+        String.equal tool.Agent_core.Tool.schema.name Verdict.name)
+      tools
+  with
+  | None -> Alcotest.fail "the reviewer was not given the verdict tool"
+  | Some tool ->
+      ignore (Agent_core.Tool.execute tool input : Agent_core.Types.tool_result);
+      Ok Masc.Keeper_patch_walk_ending.Turn_ended
+
+let no_review ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+  Alcotest.fail "no reviewer is asked"
+
+(* The server's run with [runs] for its model runs. It keeps the texts it
+   was given, the memory it was given with each in [recalled], and the
+   reviewer in [reviewers]. *)
+let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref [])
+    ?(reviewers = ref []) ~base_path ~given runs () =
+  let pool = Run.For_testing.pool ~max_concurrent:1 in
+  let host () =
+    Run.For_testing.host ~name:"lead" ~runtime_id:"fixture.runtime" ~persona:""
+      ~keeper_always_allow:false
+  in
+  let drive, review_drive =
+    match runs with
+    | Answers text -> (answers text, no_review)
+    | No_answer -> (no_answer, no_review)
+    | Passed text -> (answers text, judges (`Assoc [ ("verdict", `String "pass") ]))
+    | Blocked reason ->
+        ( answers "a draft"
+        , judges
+            (`Assoc [ ("verdict", `String "block"); ("reason", `String reason) ]) )
+  in
   Ok
     { Host.fork = (fun work -> work ())
     ; memory
     ; run =
-        (fun ~patch_id:_ _ ~memory ~event ~record_tool_call ->
+        (fun ~patch_id walk ~memory ~reviewer ~event ~record_tool_call ->
           given := event :: !given;
           recalled := memory :: !recalled;
+          reviewers := reviewer :: !reviewers;
           List.iter record_tool_call calls;
-          Ok { Run.outcome; cleanup = Ok () })
+          Run.For_testing.run ~drive ~review_drive ?memory ?reviewer ~pool
+            ~base_path ~config_dir:None ~patch_id ~host walk ~event
+            ~record_tool_call)
     }
 
-let dispatch ~ground ~config ~exits ~walk envelope =
+let dispatch ?(reviewer = Patchbay_walks.Not_reviewed) ~ground ~config ~exits
+    ~walk envelope =
   Host.dispatch_run ~ground ~config ~exits ~headline:"The Task was submitted."
-    ~patch_id ~walk envelope
+    ~patch_id ~walk ~reviewer envelope
 
 let receipt ~config ~(walk : Patchbay_walks.walk) ~event_id =
   let key =
@@ -203,7 +267,9 @@ let test_one_event_runs_one_walk () =
   let task_id = create_task config "Ship the importer" in
   let envelope = task_event ~event_id:"ev-1" ~task_id in
   let given = ref [] in
-  let ground = ground ~calls:[ a_search ] ~given (Laws.Answered "ship it") in
+  let read = ref [] in
+  let ground_second = ground ~base_path ~given:read No_answer in
+  let ground = ground ~calls:[ a_search ] ~base_path ~given (Answers "ship it") in
   let row_id = delivered_row (dispatch ~ground ~config ~exits ~walk envelope) in
   (match !given with
   | [ event ] ->
@@ -252,17 +318,6 @@ let test_one_event_runs_one_walk () =
     | R.Claimed _ | R.Settled _ | R.Emitted _ -> Alcotest.fail "not answered"
   in
   let second = walk_named patch "second" in
-  let read = ref [] in
-  let ground_second () =
-    Ok
-      { Host.fork = (fun work -> work ())
-      ; memory = no_memory
-      ; run =
-          (fun ~patch_id:_ _ ~memory:_ ~event ~record_tool_call:_ ->
-            read := event :: !read;
-            Ok { Run.outcome = Laws.Failed Laws.Walk_error; cleanup = Ok () })
-      }
-  in
   let (_ : string) =
     delivered_row
       (dispatch ~ground:ground_second ~config ~exits ~walk:second
@@ -303,7 +358,7 @@ let nothing_left () = Alcotest.fail "no receipt waits to be taken up"
    with the same event. Once the patch is edited a waiting cable gets
    nothing. *)
 let test_only_waiting_cables_are_sent_again () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
   let cable id to_ = (id, "walk:lookup.out.answered", to_, "now") in
   let first =
     read_patch
@@ -335,7 +390,7 @@ let test_only_waiting_cables_are_sent_again () =
   let walk = walk_named first "lookup" in
   let task_id = create_task config "Ship the importer" in
   let given = ref [] in
-  let ground = ground ~given (Laws.Answered "ship it") in
+  let ground = ground ~base_path ~given (Answers "ship it") in
   (answer :=
      function
      | "a" -> Laws.Send_accepted
@@ -412,7 +467,7 @@ let stopped ~memory () =
     { Host.fork = (fun (_ : unit -> unit) -> ())
     ; memory
     ; run =
-        (fun ~patch_id:_ _ ~memory:_ ~event:_ ~record_tool_call:_ ->
+        (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           Alcotest.fail "a stopped server runs nothing")
     }
 
@@ -422,7 +477,7 @@ let stopped ~memory () =
    ends failed without a run. While the patches do not read, nothing is
    taken. *)
 let test_a_start_takes_up_left_walks () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
   let cables =
     [ ("tell", "walk:lookup.out.answered", "keeper:watcher.in.inbox", "now")
     ; ("second-sorry", "walk:second.out.failed", "keeper:alpha.in.inbox", "now")
@@ -463,11 +518,12 @@ let test_a_start_takes_up_left_walks () =
        ~key:stored.key
        ~input_rev:(R.input_rev stored.claim.input)
        ~policy:stored.claim.policy ~body:"kept from before"
+       ~review:Patch_walk_answer_store.Unreviewed
    with
   | Ok (_ : Patch_walk_answer_store.answer_ref) -> ()
   | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error));
   let given = ref [] in
-  let ground = ground ~given (Laws.Answered "ship it") in
+  let ground = ground ~base_path ~given (Answers "ship it") in
   wired := Error "a patch file is not read";
   Host.recover ~ground ~config ~exits;
   List.iter
@@ -523,7 +579,7 @@ let no_receipt ~config ~(walk : Patchbay_walks.walk) ~event_id =
    walk runs again only with the memory it was taken with: a host that has
    learnt or forgotten something since ends the walk failed without a run. *)
 let test_a_walk_reads_its_host_memory () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
   let patch =
     read_patch
       (patch_text ~second_memory:"digest"
@@ -550,7 +606,7 @@ let test_a_walk_reads_its_host_memory () =
     !now
   in
   let given = ref [] and recalled = ref [] in
-  let ground = ground ~memory ~recalled ~given (Laws.Answered "on Friday") in
+  let ground = ground ~memory ~recalled ~base_path ~given (Answers "on Friday") in
   let revs () =
     List.rev_map (Option.map (fun (memory : Memory.t) -> memory.rev)) !recalled
   in
@@ -615,6 +671,145 @@ let test_a_walk_reads_its_host_memory () =
     ]
     (List.sort compare !sent)
 
+(* A walk that names a reviewer is taken with it: the run is given the
+   reviewer with the memory of the reviewer's own host, and the receipt keeps
+   both. Its answer is stored and sent as one its review passed. A block
+   rings the blocked cable and stores nothing. After a stop, a passed answer
+   that was stored settles as reviewed without a run, and a walk whose
+   reviewer is declared otherwise since ends failed without one. *)
+let test_a_reviewed_walk_sends_only_a_passed_answer () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module A = Patch_walk_answer_store in
+  let masc_dir = Workspace.masc_dir config in
+  let cables =
+    [ ("tell", "walk:lookup.out.answered", "keeper:planner.in.inbox", "now")
+    ; ("held", "walk:lookup.out.blocked", "keeper:alpha.in.inbox", "now")
+    ; ("sorry", "walk:lookup.out.failed", "keeper:alpha.in.inbox", "now")
+    ]
+  in
+  let patch = read_patch (patch_text ~checker:"Check." cables) in
+  let walk = walk_named patch "lookup" and checker = walk_named patch "checker" in
+  let reviewer = Patchbay_walks.Reviewed_by checker in
+  let wired = ref patch in
+  let sent = ref [] in
+  let exits =
+    { Host.wiring = (fun ~patch_id:_ -> Ok (Some !wired))
+    ; send =
+        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
+          sent := (cable_ids, outcome) :: !sent;
+          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
+    }
+  in
+  let task_id = create_task config "Ship the importer" in
+  let event event_id = task_event ~event_id ~task_id in
+  let note = Memory.render ~facts:[ memory_fact "answers name no customer" ] in
+  let asked = ref [] in
+  let memory ~keeper =
+    asked := keeper :: !asked;
+    Ok note
+  in
+  let given = ref [] and reviewers = ref [] in
+  let ending runs = ground ~memory ~reviewers ~base_path ~given runs in
+  let ends event_id runs =
+    let (_ : string) =
+      delivered_row
+        (dispatch ~reviewer ~ground:(ending runs) ~config ~exits ~walk
+           (event event_id))
+    in
+    receipt ~config ~walk ~event_id
+  in
+  let stored_for (r : R.t) =
+    match
+      A.find_complete ~masc_dir ~key:r.key
+        ~input_rev:(R.input_rev r.claim.input) ~policy:r.claim.policy
+    with
+    | Ok found -> found
+    | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error)
+  in
+  let passed = ends "ev-pass" (Passed "ship it") in
+  Alcotest.(check (list string))
+    "the memory asked for is the reviewer's host's" [ "watcher" ] !asked;
+  (match !reviewers with
+  | [ Some { Run.walk = given_reviewer; memory = Some given_memory } ] ->
+      Alcotest.(check string)
+        "the run is given the reviewer" "checker"
+        (FC.slug_to_string given_reviewer.id);
+      Alcotest.(check string)
+        "with its own host's memory" note.rev given_memory.rev
+  | _ -> Alcotest.fail "the run was given no reviewer with its memory");
+  (match passed.claim.policy.review with
+  | Some (review : K.policy) ->
+      Alcotest.(check string)
+        "the receipt keeps the reviewer's declaration"
+        (Patchbay_walks.declaration_hash checker)
+        review.decl_hash;
+      Alcotest.(check (option string))
+        "and the memory the reviewer was given" (Some note.rev)
+        review.memory_rev
+  | None -> Alcotest.fail "the receipt keeps no reviewer");
+  check_statuses "the passed answer goes out" ("emitted", [ ("tell", "accepted") ])
+    passed;
+  (match (passed.stage, stored_for passed) with
+  | ( R.Emitted { settlement = { result = R.Answered_reviewed answer_ref; _ }; _ }
+    , Some { A.review = A.Passed; body; answer_ref = stored; _ } ) ->
+      Alcotest.(check string) "the answer is stored with its pass" "ship it" body;
+      Alcotest.(check bool)
+        "and the receipt points at it" true
+        (A.equal_answer_ref answer_ref stored)
+  | _ -> Alcotest.fail "the walk did not end with a stored, passed answer");
+  let blocked = ends "ev-block" (Blocked "secret") in
+  check_statuses "a block rings the blocked cable"
+    ("emitted", [ ("held", "accepted") ])
+    blocked;
+  (match blocked.stage with
+  | R.Emitted { settlement = { result = R.Blocked Laws.Secret; _ }; _ } -> ()
+  | _ -> Alcotest.fail "the walk did not end blocked for the reviewer's reason");
+  Alcotest.(check bool)
+    "a blocked draft is stored nowhere" true
+    (Option.is_none (stored_for blocked));
+  (* A stop between the take and the run. *)
+  let leave event_id =
+    let (_ : string) =
+      delivered_row
+        (dispatch ~reviewer ~ground:(stopped ~memory) ~config ~exits ~walk
+           (event event_id))
+    in
+    let left = receipt ~config ~walk ~event_id in
+    left_by_a_stopped_server ~config left;
+    left
+  in
+  let kept = leave "ev-kept" in
+  (match
+     A.write ~masc_dir ~key:kept.key ~input_rev:(R.input_rev kept.claim.input)
+       ~policy:kept.claim.policy ~body:"kept from before" ~review:A.Passed
+   with
+  | Ok (_ : A.answer_ref) -> ()
+  | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error));
+  let runs = List.length !given in
+  let again = ending (Passed "again") in
+  Host.recover ~ground:again ~config ~exits;
+  (match (receipt ~config ~walk ~event_id:"ev-kept").stage with
+  | R.Emitted { settlement = { result = R.Answered_reviewed (_ : A.answer_ref); _ }; _ }
+    -> ()
+  | _ -> Alcotest.fail "the stored answer did not settle as reviewed");
+  Alcotest.(check int) "without a run" runs (List.length !given);
+  let (_ : R.t) = leave "ev-changed" in
+  wired := read_patch (patch_text ~checker:"Check twice." cables);
+  Host.recover ~ground:again ~config ~exits;
+  Alcotest.(check int)
+    "a walk whose reviewer is declared otherwise runs nothing" runs
+    (List.length !given);
+  check_statuses "and ends failed" ("emitted", [ ("sorry", "accepted") ])
+    (receipt ~config ~walk ~event_id:"ev-changed");
+  Alcotest.(check (list (pair (list string) (option string))))
+    "each result went out once"
+    [ ([ "held" ], None)
+    ; ([ "sorry" ], None)
+    ; ([ "tell" ], Some "kept from before")
+    ; ([ "tell" ], Some "ship it")
+    ]
+    (List.sort compare !sent)
+
 let () =
   Alcotest.run "Patchbay_walk_host"
     [ ( "cable"
@@ -628,5 +823,9 @@ let () =
             test_a_start_takes_up_left_walks
         ; Alcotest.test_case "a walk reads its host memory" `Quick
             test_a_walk_reads_its_host_memory
+        ] )
+    ; ( "review"
+      , [ Alcotest.test_case "a reviewed walk sends only a passed answer" `Quick
+            test_a_reviewed_walk_sends_only_a_passed_answer
         ] )
     ]

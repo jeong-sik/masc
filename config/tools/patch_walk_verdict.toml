@@ -1,0 +1,23 @@
+name = "patch_walk_verdict"
+description = """
+Record your verdict on the draft you were given. Call it exactly once. \
+Example inputs: {\"verdict\":\"pass\"} or {\"verdict\":\"block\",\"reason\":\"private_record\"}. \
+pass: the draft is sent as it is. block: the draft is not sent, and only the reason is kept. \
+A review that ends with no verdict, or with more than one, fails and nothing is sent."""
+
+[[params]]
+name = "verdict"
+type = "string"
+required = true
+enum = ["pass", "block"]
+description = "pass to let the draft be sent, block to keep it from being sent."
+
+[[params]]
+name = "reason"
+type = "string"
+enum = ["private_record", "another_person", "secret", "internal_id", "off_instructions"]
+description = """
+Why the draft is blocked. Required with block, and left out with pass. \
+private_record: it quotes or reveals a private record. another_person: it tells about a person \
+other than the one it answers. secret: it holds a secret value. internal_id: it holds an internal id. \
+off_instructions: it does not follow the instructions the answer was written under."""

@@ -118,7 +118,8 @@ let test_least_digest_answer () =
       ignore (write_answer ~policy:(policy_with "decl-2") ~body:"third" ~masc_dir k);
       let least = if String.compare first.digest second.digest <= 0 then first else second in
       (match ok "find" (A.find_complete ~masc_dir ~key:k ~input_rev ~policy) with
-       | Some found -> Alcotest.(check string) "least digest" least.digest found.digest
+       | Some found ->
+         Alcotest.(check string) "least digest" least.digest found.answer_ref.digest
        | None -> Alcotest.fail "no answer found");
       Alcotest.(check bool) "another policy is not found" true
         (Option.is_none
@@ -126,8 +127,10 @@ let test_least_digest_answer () =
               (A.find_complete ~masc_dir ~key:k ~input_rev ~policy:(policy_with "decl-9"))));
       make_foreign ~masc_dir k;
       match restart ~masc_dir k with
-      | Rs.Restart_recover { answer; _ } ->
+      | Rs.Restart_recover { result = R.Answered answer; _ } ->
         Alcotest.(check string) "recovers with it" least.digest answer.digest
+      | Rs.Restart_recover { result = R.Answered_reviewed _ | R.Blocked _ | R.Failed _; _ } ->
+        Alcotest.fail "recovered as another result"
       | ( Rs.Restart_none _ | Rs.Restart_already_taken _ | Rs.Restart_rerun _
         | Rs.Restart_resend _ ) as other ->
         Alcotest.failf "got %s" (restart_name other))

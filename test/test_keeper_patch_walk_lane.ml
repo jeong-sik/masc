@@ -36,7 +36,8 @@ let walk =
   }
 ;;
 
-let outcome_label : string Laws.outcome -> string = function
+let outcome_label (outcome : Run.outcome) =
+  match (outcome :> string Laws.outcome) with
   | Laws.Answered text -> "answered " ^ text
   | Laws.Failed Laws.Runtime_refused -> "failed runtime_refused"
   | Laws.Failed Laws.Walk_error -> "failed walk_error"
@@ -172,14 +173,12 @@ let with_lanes f =
                     Run.For_testing.host ~name:"walk-host" ~runtime_id ~persona:"HOST PERSONA"
                       ~keeper_always_allow:false
                   in
-                  match
+                  let finished =
                     Run.For_testing.run ~pool ~base_path ~config_dir:None ~patch_id:"patch-a" ~host
                       walk ~event:"EVENT TEXT" ~record_tool_call:ignore
-                  with
-                  | Ok finished ->
-                    check bool "the run's base was removed" true (Result.is_ok finished.Run.cleanup);
-                    outcome_label finished.Run.outcome
-                  | Error Run.Review_not_run -> fail "a layer 1 walk asked for a review"
+                  in
+                  check bool "the run's base was removed" true (Result.is_ok finished.Run.cleanup);
+                  outcome_label finished.Run.outcome
                 in
                 f
                   { outcome_on; good; busy; waiting

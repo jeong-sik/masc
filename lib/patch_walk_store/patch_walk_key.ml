@@ -74,38 +74,58 @@ type policy =
   { decl_hash : string
   ; tools : Patch_walk_laws.walk_tool list
   ; memory_rev : string option
+  ; review : policy option
   }
 
-let make_policy ~decl_hash ~tools ~memory_rev =
+let make_policy ~decl_hash ~tools ~memory_rev ~review =
+  let blank_memory_rev =
+    match memory_rev with
+    | Some rev -> J.is_blank rev
+    | None -> false
+  in
+  let reviewer_is_reviewed =
+    match review with
+    | Some reviewer -> Option.is_some reviewer.review
+    | None -> false
+  in
   if J.is_blank decl_hash
   then Error "walk policy decl_hash must not be blank"
+  else if blank_memory_rev
+  then Error "walk policy memory_rev must not be blank"
+  else if reviewer_is_reviewed
+  then Error "walk policy review must not name a reviewer of its own"
   else
-    match memory_rev with
-    | Some rev when J.is_blank rev ->
-      Error "walk policy memory_rev must not be blank"
-    | Some _ | None ->
-      Ok { decl_hash; tools = Patch_walk_laws.run_tools tools; memory_rev }
+    Ok { decl_hash; tools = Patch_walk_laws.run_tools tools; memory_rev; review }
 
-let equal_policy a b =
+let rec equal_policy a b =
   String.equal a.decl_hash b.decl_hash
   && List.equal Patch_walk_laws.walk_tool_eqb a.tools b.tools
   && Option.equal String.equal a.memory_rev b.memory_rev
+  && Option.equal equal_policy a.review b.review
 
-let policy_to_yojson p =
+(* JSON has [null] for a walk without memory. A walk without a reviewer has
+   no [review] member. Receipts are never deleted, and one written when no
+   walk named a reviewer has no such member either: it reads as what it is,
+   the receipt of a walk without a reviewer. *)
+let rec policy_to_yojson p =
   `Assoc
-    [ ("decl_hash", `String p.decl_hash)
-    ; ( "tools"
-      , `List (List.map (fun t -> `String (Patch_walk_names.walk_tool_name t)) p.tools) )
-    ; ( "memory_rev"
-      , match p.memory_rev with
-        | Some rev -> `String rev
-        | None -> `Null )
-    ]
+    ([ ("decl_hash", `String p.decl_hash)
+     ; ( "tools"
+       , `List
+           (List.map (fun t -> `String (Patch_walk_names.walk_tool_name t)) p.tools) )
+     ; ( "memory_rev"
+       , match p.memory_rev with
+         | Some rev -> `String rev
+         | None -> `Null )
+     ]
+     @
+     match p.review with
+     | Some reviewer -> [ ("review", policy_to_yojson reviewer) ]
+     | None -> [])
 
-let policy_of_yojson json =
-  let context = "policy" in
+let rec policy_of ~context json =
   let* fields =
-    J.fields ~context ~allowed:[ "decl_hash"; "tools"; "memory_rev" ] json
+    J.fields ~context ~allowed:[ "decl_hash"; "tools"; "memory_rev"; "review" ] json
   in
   let* decl_hash = J.req_non_blank ~context fields "decl_hash" in
   let* items = J.req_list ~context fields "tools" in
@@ -117,11 +137,19 @@ let policy_of_yojson json =
       items
   in
   let* memory_rev = J.req_non_blank_option ~context fields "memory_rev" in
-  let* policy = make_policy ~decl_hash ~tools ~memory_rev in
+  let* review =
+    match List.assoc_opt "review" fields with
+    | None -> Ok None
+    | Some reviewer ->
+      Result.map Option.some (policy_of ~context:(context ^ ".review") reviewer)
+  in
+  let* policy = make_policy ~decl_hash ~tools ~memory_rev ~review in
   (* A stored list that is not in the laws' order was not written here. *)
   if List.equal Patch_walk_laws.walk_tool_eqb policy.tools tools
   then Ok policy
-  else Error "policy.tools: not in the walk laws' order"
+  else Error (context ^ ".tools: not in the walk laws' order")
+
+let policy_of_yojson json = policy_of ~context:"policy" json
 
 let to_fields key =
   [ ("patch_id", `String (FC.slug_to_string key.patch_id))

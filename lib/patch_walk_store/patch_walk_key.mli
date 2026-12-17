@@ -58,24 +58,37 @@ val hex_json_stems : string list -> string list
 (** The run policy a claim fixes: the hash of the walk declaration, the
     lookup tools the walk runs with, and the revision of the memory block
     the walk is given ([Keeper_patch_walk_memory.t.rev]). A walk that keeps
-    no memory has [memory_rev = None]. *)
+    no memory has [memory_rev = None]. [review] is the same three of the
+    walk that reviews this one's answers (RFC §3.7), fixed with the claim
+    too: a reviewer that is declared otherwise, or remembers otherwise, by
+    the time the walk would run again is not the reviewer the walk was
+    taken with. A walk that names no reviewer has [review = None], and a
+    reviewer's own policy never has one. *)
 type policy = private
   { decl_hash : string
   ; tools : Patch_walk_laws.walk_tool list
   ; memory_rev : string option
+  ; review : policy option
   }
 
 (** Stores [Patch_walk_laws.run_tools tools]: the declared tools in the
-    laws' fixed order, each once. Refuses a blank [decl_hash] or a blank
-    [memory_rev]. *)
+    laws' fixed order, each once. Refuses a blank [decl_hash], a blank
+    [memory_rev], and a [review] that has a [review] of its own. *)
 val make_policy :
   decl_hash:string ->
   tools:Patch_walk_laws.walk_tool list ->
   memory_rev:string option ->
+  review:policy option ->
   (policy, string) result
 
 val equal_policy : policy -> policy -> bool
+(** [decl_hash], [tools] and [memory_rev] ([null] for a walk without
+    memory), then [review] as the reviewer's policy. A walk without a
+    reviewer has no [review] member. *)
 val policy_to_yojson : policy -> Yojson.Safe.t
+
+(** Strict, as the receipt reader is: a [review] member, when present, is a
+    whole policy. *)
 val policy_of_yojson : Yojson.Safe.t -> (policy, string) result
 
 (** The three key fields as JSON object fields, in a fixed order. *)

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 import json
 import time
+from typing import Final, Literal
 
 from models import ReadingSongModel
 from reading_clock import song_credits
@@ -46,7 +47,7 @@ class Miss(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
-PICKED = "picked"
+PICKED: Final = "picked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,9 +81,9 @@ class Missed:
 type Answer = Picked | Missed
 
 
-def outcome(answer: Answer) -> str:
+def outcome(answer: Answer) -> Literal["picked"] | Miss:
     """The `model_outcome` the record keeps for this answer."""
-    return PICKED if isinstance(answer, Picked) else answer.miss.value
+    return PICKED if isinstance(answer, Picked) else answer.miss
 
 
 def _tags(track: dict) -> tuple[str, ...]:

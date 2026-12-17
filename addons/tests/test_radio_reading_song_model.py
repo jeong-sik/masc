@@ -242,8 +242,9 @@ def private(path: Path, data: bytes) -> None:
 class DryRunTests(unittest.IsolatedAsyncioTestCase):
     """The dry run asks for every chapter against a copy of the station (RFC #60115 §6).
 
-    One book reads in two chapters, A-B and C-D. Two presenter songs aired this
-    week; a third aired half an hour ago and the one-hour repeat rule holds it back.
+    One book reads in two chapters, A-B and C-D. Presenter songs 0 and 1 aired
+    this week, and so did another upload of song 0. Song 2 aired half an hour
+    ago and the one-hour repeat rule holds it back.
     The stand-in model always answers with one number.
     """
 
@@ -258,6 +259,7 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         store = RadioStore(self.root / "state")
         for n, ago in enumerate((7200, 5400, 1800)):
             self.aired(store, f"songaaaaaa{n}", now - ago)
+        self.aired(store, "songaaaaaa3", now - 4000, title="Song songaaaaaa0 (Official Video)")
         store.save_reading_measurements({})
         book = {
             "id": "unsu", "title": "Unsu", "author": "Hyeon Jin-geon", "author_died": 1943,
@@ -273,8 +275,8 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         private(self.root / "station.toml", b'[station]\nname = "Test"\nsong_cooldown_hours = 1\n')
         self.db = (self.root / "state" / "radio.sqlite3").read_bytes()
 
-    def aired(self, store: RadioStore, track: str, at: float):
-        store.upsert_track(track_id=track, source=TrackSource.YOUTUBE, artist="Kim", title=f"Song {track}",
+    def aired(self, store: RadioStore, track: str, at: float, *, title: str | None = None):
+        store.upsert_track(track_id=track, source=TrackSource.YOUTUBE, artist="Kim", title=title or f"Song {track}",
                            seconds=200, now=at)
         seg = store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=200.0, speaker="host-a",
                                     speaker_name="host-a", title=track, track_id=track,
@@ -311,7 +313,7 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         code, lines, prompts = await self.dry_run("s0")
         self.assertEqual(code, 0)
         self.assertEqual([(line["chapter"], line["candidates"], line["outcome"], line["pick"]["track_id"])
-                          for line in lines[:-1]], [(1, 2, "picked", "songaaaaaa0"), (2, 1, "picked", "songaaaaaa1")])
+                          for line in lines[:-1]], [(1, 3, "picked", "songaaaaaa0"), (2, 1, "picked", "songaaaaaa1")])
         self.assertEqual(lines[-1] | {"slowest_ms": None},
                          {"summary": True, "refused_books": 0, "chapters": 2, "answered": 2, "picked": 2,
                           "slowest_ms": None, "timeout_seconds": 30, "pass": True})
@@ -319,7 +321,14 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("piece C", prompts[0])
         self.assertIn("piece C\npiece D", prompts[1])
         self.assertNotIn("Song songaaaaaa2", "".join(prompts))
+        # Once song 0 airs, the repeat rule holds back its other upload too.
         self.assertNotIn("Song songaaaaaa0", prompts[1])
+
+    async def test_a_run_stops_when_its_list_runs_out(self):
+        private(self.root / "station.toml",
+                b'[station]\nname = "Test"\nsong_cooldown_hours = 1\nunavailable_youtube_embeds = ["songaaaaaa1"]\n')
+        with self.assertRaisesRegex(ValueError, "unsu chapter 2"):
+            await self.dry_run("s0")
 
     async def test_the_station_state_is_only_read(self):
         await self.dry_run("s0")

@@ -7,8 +7,10 @@ chapters are the ones it would read. Each chapter is asked once, one after
 another. The candidates are the songs a presenter played to the end on the
 channel in the last seven days, minus embeds marked unavailable and, when the
 station limits repeats, minus songs the repeat rule or a scheduled play holds
-back. Under that rule a song picked for one chapter also leaves the list for
-the chapters after it, as it would once aired.
+back. Under that rule a song picked for one chapter, and every upload of the
+same song, also leaves the list for the chapters after it, as it would once
+aired. A run whose list runs out before its last chapter stops: on air that
+chapter would ask no one.
 
 The station's own list can differ: it also drops songs held by scripts under
 review and songs that do not fit before the next hourly spot, and it resolves
@@ -44,7 +46,7 @@ from reading_song_model import (  # noqa: E402
     Answer, Miss, Missed, Picked, ask, candidates, chapter_text, outcome, prompt,
 )
 from readings import Book, load_readings_document  # noqa: E402
-from song_rotation import used_in_rotation  # noqa: E402
+from song_rotation import expand, used_in_rotation  # noqa: E402
 from store import RadioStore  # noqa: E402
 
 DB_NAME = "radio.sqlite3"
@@ -125,29 +127,30 @@ async def run(args: argparse.Namespace) -> int:
                 doc, readings_path.parent, store.audio_dir, year=datetime.fromtimestamp(now, station.tz()).year,
                 measurements=store.reading_measurements(), ffmpeg=args.ffmpeg,
             )
+            for refusal in readings.refused:
+                print(json.dumps({"refused": refusal.book_id or refusal.position, "reason": refusal.reason.value,
+                                  "detail": refusal.detail}, ensure_ascii=False), file=sys.stderr)
+            books = [b for b in readings.books if not args.book or b.id in args.book]
+            if args.book and len(books) != len(set(args.book)):
+                missing = sorted(set(args.book) - {b.id for b in books})
+                raise ValueError(f"No approved book named {', '.join(missing)}")
             tracks = store.hosted_tracks(args.channel, now - READING_SONG_LOOKBACK_SECONDS, now)
             excluded = held_back(store, station, args.channel, now)
+            answers: list[Answer] = []
+            for book in books:
+                for index in range(len(book.chapters)):
+                    songs = candidates(tracks, excluded)
+                    if not songs:
+                        raise ValueError(f"No candidate songs left on {args.channel} for {book.id} "
+                                         f"chapter {index + 1}")
+                    text = prompt(book.title, book.author, chapter_text(book, index), songs)
+                    answer = await ask(model, text, songs, timeout=model.timeout_seconds)
+                    if isinstance(answer, Picked) and station.limits_song_repeats:
+                        excluded.update(expand(store, station, {answer.song.track_id}, set()).catalog)
+                    answers.append(answer)
+                    print(json.dumps(chapter_line(book, index, len(songs), answer), ensure_ascii=False), flush=True)
         finally:
             store.close()
-    for refusal in readings.refused:
-        print(json.dumps({"refused": refusal.book_id or refusal.position, "reason": refusal.reason.value,
-                          "detail": refusal.detail}, ensure_ascii=False), file=sys.stderr)
-    books = [b for b in readings.books if not args.book or b.id in args.book]
-    if args.book and len(books) != len(set(args.book)):
-        missing = sorted(set(args.book) - {b.id for b in books})
-        raise ValueError(f"No approved book named {', '.join(missing)}")
-    if not candidates(tracks, excluded):
-        raise ValueError(f"No candidate songs on {args.channel} in the last seven days")
-    answers: list[Answer] = []
-    for book in books:
-        for index in range(len(book.chapters)):
-            songs = candidates(tracks, excluded)
-            text = prompt(book.title, book.author, chapter_text(book, index), songs)
-            answer = await ask(model, text, songs, timeout=model.timeout_seconds)
-            if isinstance(answer, Picked) and station.limits_song_repeats:
-                excluded.add(answer.song.track_id)
-            answers.append(answer)
-            print(json.dumps(chapter_line(book, index, len(songs), answer), ensure_ascii=False), flush=True)
     # A book left out of a --book run does not count against it.
     refused = 0 if args.book else len(readings.refused)
     result = summary(answers, refused, model.timeout_seconds)

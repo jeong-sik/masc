@@ -225,5 +225,25 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertNotIn("Cellar", command[0])
 
 
+    def test_installer_keeps_a_homebrew_cellar_venv_python_beside_its_pyvenv_cfg(self):
+        installer = MODULE.parents[2] / "scripts/install-music-studio-lane.py"
+        normalize = runpy.run_path(str(installer))["_normalize_homebrew_cellar"]
+        prefix = (self.root.parent / "homebrew").resolve()
+        base_python = prefix / "Cellar/python/3.12.8/bin/python3"
+        base_python.parent.mkdir(parents=True)
+        base_python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        base_python.chmod(0o755)
+        (prefix / "bin").mkdir()
+        (prefix / "bin/python3").symlink_to(Path("..") / "Cellar/python/3.12.8/bin/python3")
+        venv = prefix / "Cellar/studio/1.0/libexec"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text(f"home = {base_python.parent}\n", encoding="utf-8")
+        venv_python = venv / "bin/python3"
+        venv_python.symlink_to(base_python)
+
+        self.assertEqual(normalize(venv_python), venv_python)
+        self.assertEqual(normalize(base_python), prefix / "bin/python3")
+
+
 if __name__ == "__main__":
     unittest.main()

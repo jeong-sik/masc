@@ -306,5 +306,24 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("Cellar", recorded)
 
 
+    def test_voice_python_in_a_homebrew_cellar_venv_keeps_its_venv_path(self):
+        prefix = self.base / "homebrew"
+        base_python = prefix / "Cellar/python/3.12.8/bin/python3"
+        base_python.parent.mkdir(parents=True)
+        base_python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        base_python.chmod(0o755)
+        (prefix / "bin").mkdir()
+        (prefix / "bin/python3").symlink_to(Path("..") / "Cellar/python/3.12.8/bin/python3")
+        venv = prefix / "Cellar/voicetool/1.0/libexec"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text(f"home = {base_python.parent}\n", encoding="utf-8")
+        venv_python = venv / "bin/python3"
+        venv_python.symlink_to(base_python)
+
+        result = self.install("--voice-python", str(venv_python))
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        self.assertEqual(command[command.index("--voice-python") + 1], str(venv_python))
+
+
 if __name__ == "__main__":
     unittest.main()

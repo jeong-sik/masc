@@ -719,6 +719,11 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
 
 def _normalize_homebrew_cellar(path: Path) -> Path:
     """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
+    # A venv python is a symlink to its base interpreter, so samefile() matches
+    # <prefix>/bin/python3 too. That path has lost pyvenv.cfg, which Python looks
+    # for beside the executable or one directory up (PEP 405). Keep the venv path.
+    if (path.parent / "pyvenv.cfg").is_file() or (path.parent.parent / "pyvenv.cfg").is_file():
+        return path
     parts = path.parts
     if len(parts) < 6 or parts[-2] != "bin":
         return path

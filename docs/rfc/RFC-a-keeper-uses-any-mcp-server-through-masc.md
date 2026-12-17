@@ -48,9 +48,9 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 |---|---|---|
 | 서버 주소 | 서비스마다 `mcp_url`. `https://` 만 받는다(`lib/keeper_identity/keeper_oauth_provider.ml:174-178`) | L1a |
 | 자격 없이 붙기 | 없다. 자격은 `Oauth_exchange` 와 `Github_cli` 뿐이다. `Mcp_client.connect` 는 토큰을 꼭 받는다(`lib/mcp_client/mcp_client.mli:175`) | L1a |
-| 고정 헤더·환경변수 bearer | 없다 | L1b |
-| 켜고 끄기 | Keeper 마다 `identity/disabled.json` 만 있다. 선언에는 없다 | L1b |
-| 서비스별 시간 제한 | 전역 값만 있다(`config/runtime.toml` `[keeper_oauth]`) | L1b |
+| 고정 헤더·환경변수 bearer | 없다 | L1b(bearer 만) |
+| 켜고 끄기 | Keeper 마다 `identity/disabled.json` 이 있다. 선언에는 없다 | 유지(§4) |
+| 서비스별 시간 제한 | 전역 값만 있다(`config/runtime.toml` `[keeper_oauth]`) | 유지(§4) |
 | 로그인 입구 | 대시보드와 TUI 뿐이다. `Server_keeper_oauth.start` 를 부르는 곳은 대시보드 경로 하나다(`lib/server/server_dashboard_http_keeper_api_post.ml:226`) | L2 |
 | 붙이기 전 검사·CLI | 붙인 뒤 검사(`/oauth/check-tools`)만 있다. CLI 가 없다 | L3 |
 | 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3 |
@@ -71,8 +71,8 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 credential_source =
   | Oauth_exchange
   | Github_cli of { hostname }
-  | No_credential                      (* L1a *)
-  | Bearer_secret of { env : string }  (* L1b: Keeper 비밀 폴더의 값 *)
+  | No_credential    (* L1a *)
+  | Operator_bearer  (* L1b: 운영자가 Keeper 비밀에 넣은 값 *)
 ```
 
 #### L1a — 자격 없이 붙는다
@@ -105,10 +105,22 @@ credential_source =
 - `Mcp_client`: 자격 없이 연 세션의 어느 요청에도 `Authorization` 이 없다(`test/test_mcp_client.ml`).
 - 붙이기: 내장 Figma Desktop 선언이 discovery·등록·토큰 교환 없이 붙고, 도구 수를 돌려준다(`test/test_server_keeper_oauth_disconnect.ml`).
 
-#### L1b — 비밀 bearer, 켜고 끄기, 시간 제한
+#### L1b — 운영자가 넣은 bearer
 
-- `Bearer_secret` 은 값을 선언에 적지 않는다. 운영자가 그 Keeper 의 비밀 폴더에 넣은 값을 읽는다.
-- 선언에 `enabled`(기본 `true`)와 `request_timeout_sec`(없으면 전역 값)를 더한다.
+API 키로만 받는 MCP 서버가 많다. Hermes 는 `headers` 로, OpenClaw 는 bearer 로 싣는다.
+
+- 선언에 `credential_source = "operator_bearer"` 를 쓴다. `[oauth]` 표가 있으면 선언을 읽지 않는다.
+- 값은 선언에 적지 않는다. 운영자가 Keeper 설정 탭의 비밀 env 에 `access_token_env` 이름으로 넣는다. 이 입구는 이미 있다(`POST /api/v1/keepers/<name>/secrets`, `set_env`).
+  - 새 칸이 없다. OAuth 토큰이 놓이는 자리와 같은 자리를 읽는다(`presented_for`).
+  - 계정이 여럿이면 계정마다 파생된 이름(`<이름>__<계정>`)에 넣는다. 계정을 나누는 방식은 OAuth 와 같다.
+- 주소는 `https://` 만 받는다. loopback 예외는 `no_credential` 에만 있다. bearer 는 어떤 경로로 왔든 평문으로 보내지 않는다.
+- 붙이기는 L1a 와 같은 길이다. 브라우저 없이 도구 목록을 받는다. 토큰이 없으면 넣을 env 이름을 대며 거절하고, 서버에는 요청을 보내지 않는다.
+- masc 는 이 토큰을 만들지도 갱신하지도 폐기하지도 지우지도 않는다.
+  - 만료를 읽지 않는다. 401 이면 다시 붙이라고 답한다. 토큰을 바꾸는 사람은 운영자다.
+  - 떼면 도구만 사라진다. 운영자가 넣은 비밀은 그 자리에 남는다.
+- `Authorization` 말고 다른 헤더(`X-API-Key` 같은)를 원하는 서버는 다루지 않는다. MCP 인가 규격은 `Authorization: Bearer` 를 쓴다. 다른 헤더를 원하는 서버가 실제로 나오면 그때 더한다.
+
+확인: 선언 파서(https 받음, loopback·외부 http 거절, `[oauth]` 거절, 계정 여럿), 붙이기(넣은 토큰이 모든 요청에 실림, 토큰이 없으면 env 이름을 대고 서버에 요청하지 않음, 떼도 운영자 비밀이 남음).
 
 ### L2 — Keeper 가 대화 안에서 로그인 링크를 준다
 
@@ -156,6 +168,8 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 | `readOnlyHint` 로 Gate 통과 | 서버가 스스로 단 표시다. 권한의 근거가 아니다 |
 | Keeper 끼리 로그인 나눠 쓰기 | 붙인 계정이 Keeper 마다 달라야 손님·주인 경계가 남는다. Hermes 도 나누지 않는다 |
 | 패턴으로 도구 고르기 | 서버가 나중에 더한 도구가 말없이 들어온다. 정확한 이름 목록을 유지한다 |
+| 선언의 `enabled` | Keeper 마다 끄는 스위치(`identity/disabled.json`)가 이미 있다. 작업 공간 전체에서 끄려면 붙이지 않으면 된다. masc 는 새 필드를 없으면 저장된 사실이 깨질 때만 더한다 |
+| 서비스별 시간 제한 | 전역 값(`[keeper_oauth]`, `provider_call_deadline_sec`)이 있다. 서버마다 달라야 한다는 근거가 아직 없다 |
 
 ## 5. Slack 을 붙이는 순서 (코드 없음)
 

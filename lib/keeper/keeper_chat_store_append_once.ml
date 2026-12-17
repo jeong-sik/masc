@@ -155,13 +155,13 @@ type batch_step =
   | Committed of append_once_result * Keeper_chat_delivery_identity.transcript_slot list
   | Check_existing of (Keeper_chat_delivery_identity.transcript_slot * string) list
 
-let append_batch ~reuse ~reject_partial_after_result path ~delivery_key
+let append_batch ?verify_rows ~current ~reuse ~reject_partial_after_result path ~delivery_key
       ~result_slot lines =
   match validate_append_once_lines lines with
   | Error detail -> Error detail
   | Ok () ->
     (match
-       update_indexed_transcript path (fun index ->
+       update_indexed_transcript ?verify_rows path (fun index ->
       let inspect index =
         let open Result.Syntax in
         let* () = validate_autonomous_candidates index ~delivery_key lines in
@@ -224,7 +224,8 @@ let append_batch ~reuse ~reject_partial_after_result path ~delivery_key
              |> List.map (fun candidate -> Lazy.force candidate.line ^ "\n")
              |> String.concat ""
            in
-           (if additions = [] then None else Some payload),
+           if not (current ()) then None, Error "Keeper changed before transcript commit"
+           else (if additions = [] then None else Some payload),
            Ok (Committed (result, List.map (fun candidate -> candidate.transcript_slot) additions))))
      with
      | Private_file_succeeded result -> result
@@ -247,28 +248,28 @@ let append_batch ~reuse ~reject_partial_after_result path ~delivery_key
 
 let append_lines_once_with_added_slots ?(reject_partial_after_result = false) path ~delivery_key
       ~result_slot lines =
-  match append_batch ~reuse:(fun _ -> true) ~reject_partial_after_result path ~delivery_key ~result_slot lines with
+  match append_batch ~current:(fun () -> true) ~reuse:(fun _ -> true) ~reject_partial_after_result path ~delivery_key ~result_slot lines with
   | Ok (Committed (result,added)) -> Ok (result,added)
   | Ok (Check_existing _) -> Error "unexpected transcript verification"
   | Error _ as error -> error
 ;;
 
-let append_verified_once path ~delivery_key ~result_slot ~verify lines =
+let append_verified_once path ~delivery_key ~result_slot ~current ~verify lines =
   let open Result.Syntax in
-  let attempt approved =
+  let attempt ?verify_rows approved =
     let reuse observed =
       List.equal (fun (slot,id) (known,other) ->
         Keeper_chat_delivery_identity.transcript_slot_equal slot known && String.equal id other)
         approved (observed ()) in
-    append_batch ~reuse ~reject_partial_after_result:true path ~delivery_key ~result_slot lines in
+    append_batch ?verify_rows ~current ~reuse ~reject_partial_after_result:true path ~delivery_key ~result_slot lines in
   let* first = attempt [] in
   match first with
   | Committed (result,_) -> Ok result
   | Check_existing rows ->
-    (* Never load the transcript recursively from within its write lock.
-       The second write rechecks every slot and row id under that lock. *)
-    let* () = verify rows in
-    let* second = attempt rows in
+    (* Recheck bytes, slots and row ids under one lock. Only replays
+       pay the cost of scanning the entire file. *)
+    let verify_rows = verify rows in
+    let* second = attempt ~verify_rows rows in
     (match second with
      | Committed (result,_) -> Ok result
      | Check_existing _ -> Error "transcript slots changed during replay")

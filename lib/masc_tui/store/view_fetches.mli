@@ -6,6 +6,10 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val fetches_for_whole_screen : Model.t -> Cmd.t list
+(** Every read the screen shows, fresh or not: the current view's, and the
+    four the rail's attention count is built from, which every screen draws. *)
+
 val keeper_costs_window_minutes : int
 (** The window every [Get_keeper_costs] asks for, so one response serves each
     view that draws the costs. *)

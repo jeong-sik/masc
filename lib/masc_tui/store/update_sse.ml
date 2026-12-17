@@ -1259,8 +1259,9 @@ let unknown_topic_detail name =
 (* Every read the screen shows is asked again, with nothing marked stale.
    Marking the domains stale also closes what the person opened and resets
    paging, and a server of another build sends such names with most changes.
-   A hidden screen keeps what it last read until a notice comes while it is
-   shown. *)
+   The rail's attention count is on every screen, so its reads go out on
+   every screen too. A hidden screen keeps what it last read until a notice
+   comes while it is shown. *)
 let apply_unknown_observation_topic (m : Model.t) name =
   let m =
     if Model.String_set.mem name m.unknown_observation_topics then m
@@ -1274,7 +1275,7 @@ let apply_unknown_observation_topic (m : Model.t) name =
             Model.String_set.add name m.unknown_observation_topics;
         }
   in
-  (m, View_fetches.fetches_for_current_view ~force:true m)
+  (m, View_fetches.fetches_for_whole_screen m)
 
 let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->

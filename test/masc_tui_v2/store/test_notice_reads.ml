@@ -1567,6 +1567,35 @@ let test_unknown_topic_rereads_the_screen_and_records_the_name_once () =
     (named "another_topic" other);
   Alcotest.(check int) "the first entry stays" 1 (named "no_such_topic" other)
 
+(* The rail's attention count is drawn on every screen. An unknown name reads
+   its four lists wherever the person is, each once. *)
+let test_unknown_topic_reads_the_rail_on_every_screen () =
+  let rail =
+    List.map Cmd.get_request_path
+      [ Cmd.Get_asks { keeper = None; include_resolved = false };
+        Cmd.Get_tool_approvals; Cmd.Get_gate_pending; Cmd.Get_planning ]
+  in
+  List.iter
+    (fun (label, ws) ->
+      let _, cmds =
+        deliver_notice (Wire_observer.Observation_topic_unknown "no_such_topic")
+          (on_workspace ws)
+      in
+      let paths =
+        Cmd.flatten cmds
+        |> List.filter_map (function
+             | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
+             | _ -> None)
+      in
+      List.iter
+        (fun path ->
+          Alcotest.(check int)
+            (Printf.sprintf "%s reads %s once" label path)
+            1
+            (List.length (List.filter (String.equal path) paths)))
+        rail)
+    [ ("Keepers", Nav.Keepers); ("Pulse", Nav.Pulse) ]
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -1670,7 +1699,9 @@ let () =
             test_gate_notices_read_by_name ] );
       ( "notice names this build lacks",
         [ Alcotest.test_case "re-read the screen and record each name once" `Quick
-            test_unknown_topic_rereads_the_screen_and_records_the_name_once ] );
+            test_unknown_topic_rereads_the_screen_and_records_the_name_once;
+          Alcotest.test_case "read the rail's lists on every screen" `Quick
+            test_unknown_topic_reads_the_rail_on_every_screen ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

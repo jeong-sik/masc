@@ -11,7 +11,8 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from clock_model import Action, Air, Head, Occurrence, Panel, Regime, Slot, World
-from clock_report import GATE_HOURS, Between, Fault, Pair, Row, Unreadable, main, read_line, report
+from clock_log import Between, Fault, Pair, Unreadable, read_line
+from clock_report import GATE_HOURS, Row, main, report
 
 QUIET = World(regime=Regime.LIVE, occurrence=None, slot=Slot.HOSTED, head=Head.NONE, turn=False,
               panel=Panel.NONE, air=Air.NOTHING, left=1800, opening=None, song=200, news=None,

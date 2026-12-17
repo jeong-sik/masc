@@ -102,6 +102,7 @@ from reserve_desk import offer_music
 import reserve_desk
 from reserve_music import reserve_loop
 from station_breaks import load_breaks
+from station_settings import StationSettings
 from daily_studio import daily_loop
 from traffic import traffic_loop
 from weather_desk import weather_loop
@@ -128,7 +129,8 @@ QUEUE_REVISION = {
     "type": "string",
     "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
 }
-OPERATOR_ONLY_TOOLS = {"radio_studio", "radio_configure", "radio_voices", "radio_human_reply", "radio_agent_submit"}
+OPERATOR_ONLY_TOOLS = {"radio_studio", "radio_configure", "radio_voices", "radio_settings", "radio_human_reply",
+                       "radio_agent_submit"}
 CONFIGURE_ACTIONS = ("status", "reload", "open_channel", "close_channel", "set_schedule", "clear_schedule",
                      "redispatch_reserve")
 
@@ -817,6 +819,17 @@ TOOL_SPECS = {
             "text": {**STR, "maxLength": 80},
             "allow_paid": BOOL, "backchannel": BOOL, "preview_id": STR,
             "studio_line": closed({"revision": STR, "turn_id": STUDIO_CURSOR}, ("revision", "turn_id")),
+        }, ("action",)),
+    ),
+    "radio_settings": (
+        "Operator-only one-line [station] values from station.toml. status lists each value with the kind "
+        "its current value has; save takes the status revision and changed values, keeps every other line, "
+        "and refuses a result the station would not load.",
+        closed({
+            "action": {"type": "string", "enum": ["status", "save"]},
+            "revision": STR,
+            "values": {"type": "object", "minProperties": 1,
+                       "additionalProperties": {"type": ["boolean", "integer", "number", "string"]}},
         }, ("action",)),
     ),
     "radio_configure": (
@@ -3280,6 +3293,12 @@ class RadioWorker:
                     self.air.notify_change(None, "channel_config", category="config")
                 return result
 
+            case "radio_settings":
+                result = await StationSettings(self.config).invoke(args, mark_effect)
+                if args["action"] == "save":
+                    self.air.notify_change(None, "channel_config", category="config")
+                return result
+
             case "radio_configure":
                 return await self._handle_configure(args, mark_effect)
 
@@ -3327,10 +3346,13 @@ class RadioWorker:
                 result = {"status": "confirmed", "result": result}
                 if (args["tool"] in READ_TOOLS
                         or (args["tool"] == "radio_studio" and args["arguments"]["action"] == "status")
-                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "preview_result"))):
+                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "preview_result"))
+                        or (args["tool"] == "radio_settings" and args["arguments"]["action"] == "status")):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
                 if args["tool"] == "radio_voices":
                     return tool_result(result, summary="Radio voice settings")
+                if args["tool"] == "radio_settings":
+                    return tool_result(result, summary="Radio station settings")
                 if args["tool"] == "radio_studio":
                     return tool_result(result, summary="Private radio rehearsal")
             response = tool_result(result)

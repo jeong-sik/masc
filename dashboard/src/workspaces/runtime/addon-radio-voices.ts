@@ -1,8 +1,9 @@
-import { AudioLines, Check, ChevronDown, Headphones, RotateCw, Save, X } from 'lucide-react'
+import { AudioLines, Check, ChevronDown, Headphones, RotateCw, Save, Settings2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { RadioStudio } from './addon-radio-studio'
+import { StationSettingsDesk } from './addon-radio-station-settings'
 import { RadioVoicePlan } from './radio-voice-plan'
 import {
   bindRadioVoices, canUse, radioStudioCandidate, radioVoiceCandidate, RadioVoiceRetryable, type RadioVoiceModel, type RadioVoiceProfile,
@@ -53,9 +54,9 @@ function Player({ audio }: { audio: Blob }) {
   return html`<audio controls preload="metadata" aria-label="미리듣기 재생" ref=${ref} />`
 }
 
-type Room = 'voices' | 'studio'
+type Room = 'voices' | 'studio' | 'settings'
 
-function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: Room | null; suspended: boolean }) {
+function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: Exclude<Room, 'settings'> | null; suspended: boolean }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
   const [selected, select] = useState('')
   const [section, setSection] = useState<VoiceSection>('models')
@@ -269,6 +270,10 @@ function RadioConnection({ instance, epoch, unavailable, room }: Props & { room:
   useLayoutEffect(() => { usable.current = !unavailable }, [unavailable])
   const [connection, setConnection] = useState<RadioVoiceSession | null>(null)
   const [denied, setDenied] = useState(false)
+  const deskRoom = room === 'settings' ? null : room
+  // Mount the voice desk the first time voices or the studio open, then keep it so its draft survives a switch.
+  const [deskOpened, setDeskOpened] = useState(deskRoom !== null)
+  if (!deskOpened && deskRoom !== null) setDeskOpened(true)
   useLayoutEffect(() => {
     const lifetime = new AbortController()
     setConnection(bindRadioVoices(instance, epoch, lifetime.signal, () => {
@@ -280,7 +285,12 @@ function RadioConnection({ instance, epoch, unavailable, room }: Props & { room:
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
   if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
-  return html`<${Desk} session=${connection} room=${room} suspended=${!!unavailable} />`
+  return html`
+    ${deskOpened && html`<div hidden=${room === 'settings'}>
+      <${Desk} session=${connection} room=${deskRoom} suspended=${!!unavailable} />
+    </div>`}
+    ${room === 'settings' && html`<${StationSettingsDesk} session=${connection} />`}
+  `
 }
 
 export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
@@ -303,6 +313,11 @@ export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
           <${ChevronDown} size=${17} />
         </button>
       `}
+      <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'settings'} disabled=${unavailable}
+        onClick=${() => setExpanded(room === 'settings' ? false : 'settings')}>
+        <${Settings2} size=${19} /><strong>방송국 설정</strong><span>station.toml · 켜고 끄기 · 숫자 · 글자</span>
+        <${ChevronDown} size=${17} />
+      </button>
       ${expanded !== null && html`
         <div hidden=${!visible}>
           <${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}

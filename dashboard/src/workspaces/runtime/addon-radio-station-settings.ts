@@ -1,0 +1,107 @@
+import { Check, RotateCw, Save } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { html } from '../../lib/html'
+import {
+  draftOf, planOf, type SettingsDraft, type StationSetting, type StationSettings,
+} from './radio-station-settings'
+import type { RadioVoiceSession } from './radio-voices'
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : 'Radio 애드온의 응답을 확인하지 못했습니다.'
+}
+
+export function StationSettingsDesk({ session }: { session: RadioVoiceSession }) {
+  const [data, setData] = useState<StationSettings | null>(null)
+  const [draft, setDraft] = useState<SettingsDraft>({})
+  const [busy, setBusy] = useState<'loading' | 'saving' | null>('loading')
+  const [issue, setIssue] = useState('')
+  const [notice, setNotice] = useState('')
+  const lock = useRef(false)
+  const plan = data ? planOf(data, draft) : null
+  const changed = plan?.kind === 'valid' ? Object.keys(plan.values) : []
+  const invalid = plan?.kind === 'invalid' ? plan.keys : []
+  const dirty = !!data && JSON.stringify(draft) !== JSON.stringify(draftOf(data))
+
+  function edit(key: string, value: boolean | string) {
+    setDraft({ ...draft, [key]: value })
+    setIssue('')
+    setNotice('')
+  }
+  async function request(save: boolean) {
+    if (lock.current || !session.current()) return
+    if (save && (!data || plan?.kind !== 'valid' || !changed.length)) return
+    lock.current = true
+    setBusy(save ? 'saving' : 'loading')
+    setIssue('')
+    setNotice('')
+    try {
+      const fresh = save && data && plan?.kind === 'valid'
+        ? await session.saveSettings(data.revision, plan.values) : await session.settings()
+      if (!session.current()) return
+      setData(fresh)
+      setDraft(draftOf(fresh))
+      if (save) setNotice('저장했습니다. station.toml에 쓰고 방송국 설정을 다시 읽었습니다.')
+    } catch (error) {
+      if (session.current()) setIssue(message(error))
+    } finally {
+      lock.current = false
+      if (session.current()) setBusy(null)
+    }
+  }
+  useLayoutEffect(() => { void request(false) }, [session])
+
+  function row(item: StationSetting) {
+    const entry = draft[item.key]
+    const mark = { 'data-changed': changed.includes(item.key) || undefined, 'aria-invalid': invalid.includes(item.key) || undefined }
+    if (item.kind === 'boolean') {
+      return html`
+        <label key=${item.key} className="rs-switch" ...${mark}>
+          <input type="checkbox" checked=${entry === true}
+            onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(item.key, e.currentTarget.checked)} />
+          <bdi className="mono">${item.key}</bdi>
+        </label>
+      `
+    }
+    return html`
+      <label key=${item.key} className="rs-field" ...${mark}>
+        <bdi className="mono">${item.key}</bdi>
+        <input type="text" spellCheck=${false} value=${typeof entry === 'string' ? entry : ''}
+          inputMode=${item.kind === 'integer' ? 'numeric' : item.kind === 'number' ? 'decimal' : undefined}
+          onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(item.key, e.currentTarget.value)} />
+      </label>
+    `
+  }
+
+  const switches = data?.settings.filter(item => item.kind === 'boolean') ?? []
+  const fields = data?.settings.filter(item => item.kind !== 'boolean') ?? []
+  return html`
+    <div className="rv-desk rs-desk">
+      <div className="rv-head">
+        <p className="rv-hint">station.toml의 [station] 표에서 한 줄짜리 값만 보입니다.
+          목록, 채널, 편성표는 파일에서 고치세요.</p>
+        <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
+          <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 읽기' : '다시 읽기'}
+        </button>
+      </div>
+      ${issue && html`<p role="alert">${issue}</p>`}
+      ${data && !data.settings.length && html`<p>station.toml의 [station] 표에 한 줄짜리 값이 없습니다.</p>`}
+      ${data && data.settings.length > 0 && html`
+        <fieldset className="rv-form" disabled=${!!busy}>
+          ${switches.length > 0 && html`<div className="rs-switches" role="group" aria-label="켜고 끄는 설정">
+            ${switches.map(row)}</div>`}
+          ${fields.length > 0 && html`<div className="rs-fields" role="group" aria-label="숫자와 글자 설정">
+            ${fields.map(row)}</div>`}
+          ${invalid.length > 0 && html`<p role="alert">숫자를 확인해 주세요. ${invalid.join(', ')}</p>`}
+          <div className="rv-actions">
+            ${dirty && html`<button type="button" onClick=${() => { setDraft(draftOf(data)); setIssue('') }}>변경 취소</button>`}
+            <button className="rv-save" type="button" disabled=${!changed.length || invalid.length > 0}
+              onClick=${() => void request(true)}>
+              <${Save} size=${15} />${busy === 'saving' ? '저장 중' : changed.length ? `설정 ${changed.length}개 저장` : '설정 저장'}
+            </button>
+          </div>
+          ${notice && html`<p role="status" className="rv-ok"><${Check} size=${15} /> ${notice}</p>`}
+        </fieldset>
+      `}
+    </div>
+  `
+}

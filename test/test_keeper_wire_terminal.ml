@@ -418,7 +418,7 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
     ~now:(fun () -> 42.)
     ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true);
       execute; on_execution_settled
-      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
     ~keeper_name ~initial_meta:(Some meta)) in
   ignore (owner_ok (Owner.submit_operation owner ~operation_id
     ~source:(operation_source keeper_name)
@@ -502,7 +502,7 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
   Registry.install_from_store ~sw
     ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true);
       execute; on_execution_settled
-      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
   |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
   let owner = Registry.get ~base_path ~keeper_name
     |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in

@@ -264,6 +264,8 @@ type operation_runner =
       unit
   ; on_queued_operation_cancelled :
       keeper_name:string -> operations:Chat_operation.t list -> unit
+  ; on_interrupted_by_restart :
+      keeper_name:string -> operations:Chat_operation.t list -> unit
   }
 (** Typed admission for the durable operation drain. [ready] must be a
     non-yielding in-memory read. When it returns [false], the FIFO head remains
@@ -287,7 +289,17 @@ type operation_runner =
     never sees this settlement. [operations] is the cancelled operation's
     batch read back from this Owner's store: the operation alone, or every
     member the cancel settled with it. The same rules hold: no re-entry, no
-    new admission, idempotent projection whose failure undoes nothing. *)
+    new admission, idempotent projection whose failure undoes nothing.
+
+    [on_interrupted_by_restart] runs after a process restart settles the
+    turns it cut off: at {!start} for those it fails at once, and in
+    {!complete_restart_settlement} for those whose native-call journal it
+    read. No child ran, so [on_execution_settled] never sees them.
+    [operations] is every batch that settlement failed, read back from this
+    Owner's store, one after another: every row is Failed, none Running. It
+    is never an older Failed row: those are in {!failed_operations_at_start}.
+    At {!start} the hook runs before the Owner is returned or registered.
+    The same rules hold. *)
 
 type t
 

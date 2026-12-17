@@ -3803,6 +3803,9 @@ let operation_runner ~state ~clock ~turn_reactions : Keeper_owner.operation_runn
       (fun ~keeper_name ~operations ->
          on_queued_operation_cancelled ~base_path ~keeper_name ~operations;
          Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
+  ; on_interrupted_by_restart =
+      (fun ~keeper_name ~operations ->
+         Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
   }
 ;;
 

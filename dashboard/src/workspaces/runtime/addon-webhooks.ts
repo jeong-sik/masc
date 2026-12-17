@@ -15,6 +15,7 @@ import { apiGet, apiMutate, type ApiError } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
 import {
   describeWireType,
+  expectNullableStringField,
   expectRequiredArrayField,
   expectRequiredRecordField,
   expectRequiredStringField,
@@ -984,15 +985,6 @@ function expectOptionalBooleanField(record: Record<string, unknown>, field: stri
 function expectOptionalStringField(record: Record<string, unknown>, field: string, context: string): string | null {
   const value = record[field]
   if (value === undefined || value === null) return null
-  if (typeof value !== 'string') {
-    throw new Error(`${context}: "${field}" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
-  }
-  return value
-}
-
-function expectNullableStringField(record: Record<string, unknown>, field: string, context: string): string | null {
-  const value = record[field]
-  if (value === null) return null
   if (typeof value !== 'string') {
     throw new Error(`${context}: "${field}" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
   }

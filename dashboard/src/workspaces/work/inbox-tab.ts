@@ -92,6 +92,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview } from './approval-input-preview'
+import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -120,11 +121,6 @@ const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 
 // session may read, and a new empty array each render would start them again without end.
 const noInboxSources: readonly InboxSource[] = []
 const emptyRows: readonly never[] = []
-
-type AskAnswerDraft =
-  | { readonly kind: 'chose'; readonly choiceIds: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
 
 type GoalEvidenceRead = {
   readonly epoch: number
@@ -177,7 +173,6 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
         header: q.header,
         prompt: q.prompt,
         mode: q.mode,
-        allowFreeText: q.allowFreeText,
         freeTextHint: q.freeTextHint,
         choices: q.choices.map((c) => ({
           choiceId: c.choiceId,
@@ -781,7 +776,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [gateRejectReason, setGateRejectReason] = useState('')
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  const [askDrafts, setAskDrafts] = useState<Record<string, Record<string, AskAnswerDraft>>>({})
+  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
   const [goalRead, setGoalRead] = useState<GoalEvidenceRead | null>(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; message: string } | null>(null)
@@ -1249,34 +1244,17 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
     if (!canDecide('keeper_ask')) return
-    const draft = askDrafts[ask.askId] ?? {}
-    const missing = ask.questions.filter((q) => {
-      const resp = draft[q.questionId]
-      if (!resp) return true
-      if (resp.kind === 'wrote') return resp.text.trim() === ''
-      if (resp.kind === 'chose') return resp.choiceIds.length === 0
-      return false
-    })
-    if (missing.length > 0) {
-      setFeedback({ kind: 'err', message: `미응답 질문이 ${missing.length}개 있습니다.` })
+    const answered = answersOf(ask.questions, askDrafts[ask.askId] ?? EMPTY_ASK_DRAFT)
+    if (answered.kind === 'missing') {
+      setFeedback({ kind: 'err', message: `미응답 질문이 ${answered.count}개 있습니다.` })
       return
     }
-    const answers = ask.questions.map((q) => {
-      const resp = draft[q.questionId]!
-      if (resp.kind === 'chose') {
-        return { question_id: q.questionId, response: { kind: 'chose', choice_ids: resp.choiceIds } }
-      }
-      if (resp.kind === 'wrote') {
-        return { question_id: q.questionId, response: { kind: 'wrote', text: resp.text.trim() } }
-      }
-      return { question_id: q.questionId, response: { kind: 'skipped' } }
-    })
     setBusy(true)
     setFeedback(null)
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
       name: ask.keeper,
       ask_id: ask.askId,
-      answers,
+      answers: answered.answers,
     })
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
@@ -1356,18 +1334,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     resourceCache.invalidateTopic('goals')
     await loadInbox('manual', ['goal_confirmation'])
     void refreshPendingHitl()
-  }
-
-  const setQuestionDraft = (askId: string, questionId: string, next: AskAnswerDraft | null) => {
-    setAskDrafts((prev) => {
-      const currentAsk = { ...(prev[askId] ?? {}) }
-      if (next === null) {
-        delete currentAsk[questionId]
-      } else {
-        currentAsk[questionId] = next
-      }
-      return { ...prev, [askId]: currentAsk }
-    })
   }
 
   const auditColumns = useMemo<readonly DataTableColumn<GateResolvedAuditRow>[]>(() => [
@@ -1635,105 +1601,14 @@ export function InboxTab(props: WorkspaceViewProps) {
             </div>
             ${selectedEntry.item.context && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.context} />`}
             ${askReturnNote(selectedEntry.item.returnsTo) && html`<p className="wk-notice wk-notice--info">${askReturnNote(selectedEntry.item.returnsTo)}</p>`}
-            ${selectedEntry.item.questions.map((q) => {
-              const cur = askDrafts[selectedEntry.item.askId]?.[q.questionId]
-              const chosenIds = cur?.kind === 'chose' ? cur.choiceIds : []
-              const wroteText = cur?.kind === 'wrote' ? cur.text : ''
-              return html`
-                <section key=${q.questionId} className="wk-section">
-                  <div className="wk-section-head">
-                    <strong>${q.header}</strong>
-                    <span className="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>
-                  </div>
-                  <${MarkdownContent} class="wk-prose" text=${q.prompt} />
-                  ${q.choices.length > 0 && (() => {
-                    const hasDescriptions = q.choices.some((c) => Boolean(c.description))
-                    const toggleChoice = (choiceId: string, active: boolean) => {
-                      const nextIds = q.mode === 'single'
-                        ? (active ? [] : [choiceId])
-                        : active
-                          ? chosenIds.filter((id) => id !== choiceId)
-                          : [...chosenIds, choiceId]
-                      setQuestionDraft(
-                        selectedEntry.item.askId,
-                        q.questionId,
-                        nextIds.length === 0 ? null : { kind: 'chose', choiceIds: nextIds },
-                      )
-                    }
-                    return hasDescriptions
-                      ? html`
-                          <div className="wk-ask-choices">
-                            ${q.choices.map((c) => {
-                              const active = chosenIds.includes(c.choiceId)
-                              return html`
-                                <div key=${c.choiceId} className="wk-ask-choice-card" data-selected=${active ? 'true' : 'false'}>
-                                  <button
-                                    type="button"
-                                    className="wk-chip"
-                                    aria-pressed=${active}
-                                    onClick=${() => toggleChoice(c.choiceId, active)}
-                                  >
-                                    ${c.label}
-                                  </button>
-                                  ${c.description && html`<${MarkdownContent} class="wk-prose" text=${c.description} />`}
-                                </div>
-                              `
-                            })}
-                          </div>
-                        `
-                      : html`
-                          <div className="wk-chips">
-                            ${q.choices.map((c) => {
-                              const active = chosenIds.includes(c.choiceId)
-                              return html`
-                                <button
-                                  key=${c.choiceId}
-                                  type="button"
-                                  className="wk-chip"
-                                  aria-pressed=${active}
-                                  onClick=${() => toggleChoice(c.choiceId, active)}
-                                >
-                                  ${c.label}
-                                </button>
-                              `
-                            })}
-                          </div>
-                        `
-                  })()}
-                  <div className="wk-field">
-                    <label htmlFor=${`ask-text-${q.questionId}`}>직접 입력 ${q.freeTextHint ? `(${q.freeTextHint})` : '(선택)'}</label>
-                    <input
-                      id=${`ask-text-${q.questionId}`}
-                      type="text"
-                      className="wk-input"
-                      value=${wroteText}
-                      onInput=${(e: SyntheticEvent) => {
-                        const val = (e.target as HTMLInputElement).value
-                        setQuestionDraft(
-                          selectedEntry.item.askId,
-                          q.questionId,
-                          val === '' ? null : { kind: 'wrote', text: val },
-                        )
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      aria-pressed=${cur?.kind === 'skipped'}
-                      onClick=${() => setQuestionDraft(
-                        selectedEntry.item.askId,
-                        q.questionId,
-                        cur?.kind === 'skipped' ? null : { kind: 'skipped' },
-                      )}
-                    >
-                      ${cur?.kind === 'skipped' ? '건너뛰기 선택됨' : '이 질문 건너뛰기'}
-                    </button>
-                  </div>
-                </section>
-              `
-            })}
+            <${AskQuestionEditor}
+              questions=${selectedEntry.item.questions}
+              draft=${askDrafts[selectedEntry.item.askId] ?? EMPTY_ASK_DRAFT}
+              onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => {
+                const { askId } = selectedEntry.item
+                setAskDrafts((prev) => ({ ...prev, [askId]: withAnswer(prev[askId] ?? EMPTY_ASK_DRAFT, questionId, answer) }))
+              }}
+            />
             <${TargetLockedAction}
               target=${{
                 workspaceId: wsId,

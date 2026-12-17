@@ -766,7 +766,7 @@ describe('Proposal A+ Shell components', () => {
                   header: '확인',
                   prompt: 'Proceed?',
                   mode: 'SINGLE',
-                  freeText: { allowed: false, hint: null },
+                  freeText: { hint: null },
                   choices: [],
                 },
               ],

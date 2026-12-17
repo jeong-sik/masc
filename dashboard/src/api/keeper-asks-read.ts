@@ -46,7 +46,6 @@ const keeperAsksOpenQuery = graphql`
             prompt
             mode
             freeText {
-              allowed
               hint
             }
             choices {
@@ -220,7 +219,6 @@ export function mapRelayOpenKeeperAsksResult(
             header: typeof q.header === 'string' && q.header.trim() ? q.header : qid,
             prompt: qPrompt,
             mode,
-            allowFreeText: q.freeText?.allowed === true,
             freeTextHint: asNonEmptyString(q.freeText?.hint),
             choices,
           })

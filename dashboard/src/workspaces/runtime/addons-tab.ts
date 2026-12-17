@@ -36,9 +36,7 @@ import {
   subscribeObserverResync,
 } from '../../core'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
-import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
-  expectOptionalArrayField,
   expectOptionalRecordArrayField,
   expectWireRecord,
   isJsonRecord,
@@ -62,6 +60,7 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
+import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse } from './addon-asks'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import {
   type DetachTarget,
@@ -112,24 +111,9 @@ import type {
   WorkspaceViewProps,
 } from './types'
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
+import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
-
-function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
-  const ctx = 'GET /api/v1/lane-addons/asks'
-  const rec = expectWireRecord(raw, ctx)
-  const rawAsks = expectOptionalArrayField<unknown>(rec, 'asks', ctx)
-  const asks = rawAsks.map((ask, idx) => {
-    const askRec = expectWireRecord(ask, `${ctx} asks[${idx}]`)
-    const questions = expectOptionalRecordArrayField<LaneAddonAskRow['questions'][number]>(
-      askRec,
-      'questions',
-      `${ctx} asks[${idx}]`,
-    )
-    return { ...(askRec as unknown as LaneAddonAskRow), questions }
-  })
-  return { ...(rec as unknown as LaneAddonAsksResponse), asks }
-}
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
@@ -275,8 +259,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
-  const askPromptId = useId()
-  const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
+  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
+  /** The asks whose answers are on their way, by `addonAskKey`. Their cards may be drawn anew meanwhile. */
+  const [sendingAsks, setSendingAsks] = useState<ReadonlySet<string>>(new Set())
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
@@ -357,7 +342,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     spectatorOpener.current = null
     setCatalog(null)
     setPreview(null)
-    setAskAnswersByKey({})
+    setAskDrafts({})
+    setSendingAsks(new Set())
     setBanner(null)
     if (!canUseAddons) {
       catalogAbortRef.current?.abort()
@@ -738,39 +724,32 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
   }
 
-  // Exact OCaml contract (lib/server/server_routes_http_routes_lane_addons.ml:692-713,808):
-  // POST /api/v1/lane-addons/ask-answer with { declaration_id, ask_id, answers } requires CanAdmin
-  const handleAnswerAddonAsk = async (ask: LaneAddonAskRow) => {
+  // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
+  const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
     if (!hasAdminAddonAccess()) return
-    const submissions = (ask.questions ?? []).map((q, idx) => {
-      const qid = q.id ?? q.question_id ?? `q-${idx}`
-      const key = `${ask.ask_id}:${qid}`
-      const text = (askAnswersByKey[key] ?? '').trim()
-      return {
-        question_id: qid,
-        response: text.length > 0
-          ? { kind: 'wrote' as const, text }
-          : { kind: 'skipped' as const },
-      }
-    })
-    if (submissions.length === 0) {
-      setBanner({ kind: 'err', text: '응답할 질문 항목이 없습니다.' })
-      return
-    }
     const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
-      declaration_id: ask.declaration_id,
-      ask_id: ask.ask_id,
-      answers: submissions,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
-      return
+    const key = addonAskKey(ask)
+    setSendingAsks((prev) => new Set(prev).add(key))
+    try {
+      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
+        declaration_id: ask.declaration_id,
+        ask_id: ask.ask_id,
+        answers,
+      })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setBanner(null)
+        pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
+        await loadAddons('manual')
+      } else {
+        setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
+      }
+    } finally {
+      // A session that took over began with no answer on its way: the session effect emptied the set.
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setSendingAsks((prev) => new Set([...prev].filter((sent) => sent !== key)))
+      }
     }
-    setBanner(null)
-    pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
-    void loadAddons('manual')
   }
 
   // A catalog or preview still on its way must not reopen what was closed.
@@ -1623,52 +1602,22 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <div className="wka-h">
             <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
           </div>
-          ${scopedAsks.visible.map((ask, askIndex) => html`
-            <div key=${ask.ask_id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
-              <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
-              <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                declaration=${ask.declaration_id} · ask=${ask.ask_id}
-              </div>
-              ${(ask.questions ?? []).map((q, qIdx) => {
-                const qid = q.id ?? q.question_id ?? `q-${qIdx}`
-                const key = `${ask.ask_id}:${qid}`
-                const promptId = `${askPromptId}-${askIndex}-${qIdx}`
-                return html`
-                  <div key=${key} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                    <div id=${promptId}>
-                      <${MarkdownContent} text=${q.prompt ?? q.text ?? q.label ?? qid} />
-                    </div>
-                    ${canAdminAddons && html`
-                      <input
-                        type="text"
-                        aria-labelledby=${promptId}
-                        placeholder="응답 입력 (비우면 skipped)"
-                        value=${askAnswersByKey[key] ?? ''}
-                        onInput=${(e: SyntheticEvent) => setAskAnswersByKey((prev) => ({ ...prev, [key]: (e.target as HTMLInputElement).value }))}
-                        style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                      />
-                    `}
-                  </div>
-                `
-              })}
-              ${canAdminAddons
-                ? html`
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      style=${{ alignSelf: 'flex-start' }}
-                      onClick=${() => void handleAnswerAddonAsk(ask)}
-                    >
-                      질문 응답 제출
-                    </button>
-                  `
-                : !isAdmin && html`
-                    <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
-                      Add-on 질문 응답 제출은 관리자 전용입니다.
-                    </div>
-                  `}
-            </div>
-          `)}
+          ${scopedAsks.visible.map((ask) => {
+            const key = addonAskKey(ask)
+            return html`
+              <${AddonAskCard}
+                key=${key}
+                ask=${ask}
+                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
+                isAdmin=${isAdmin}
+                canAnswer=${canAdminAddons}
+                sending=${sendingAsks.has(key)}
+                onAnswer=${(questionId: string, answer: AskAnswerDraft | null) =>
+                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, answer) }))}
+                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+              />
+            `
+          })}
           ${scopedAsks.otherCount > 0 && html`
             <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
               다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있어요.

@@ -54,7 +54,6 @@ export interface DecodedKeeperAskQuestionWire {
   readonly header: string
   readonly prompt: string
   readonly mode: 'single' | 'multi'
-  readonly allowFreeText: boolean
   readonly freeTextHint: string | null
   readonly choices: readonly DecodedKeeperAskChoiceWire[]
 }
@@ -119,7 +118,6 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
         header: typeof q.header === 'string' && q.header.trim() ? q.header : qid,
         prompt,
         mode,
-        allowFreeText: ft?.allowed === true,
         freeTextHint: ft ? asNonEmptyString(ft.hint) : null,
         choices,
       })

@@ -85,7 +85,7 @@ export function gqlKeeperAsk(overrides: Record<string, unknown> = {}): Record<st
         header: '결정',
         prompt: '이 대로 갈까요',
         mode: 'SINGLE',
-        freeText: { allowed: false, hint: null },
+        freeText: { hint: null },
         choices: [],
       },
     ],
@@ -107,7 +107,6 @@ export function gqlKeeperAskFromRest(raw: Record<string, unknown>): Record<strin
       prompt: typeof q.prompt === 'string' ? q.prompt : '',
       mode: modeRaw === 'MULTI' ? 'MULTI' : 'SINGLE',
       freeText: {
-        allowed: ft?.allowed === true,
         hint: typeof ft?.hint === 'string' ? ft.hint : null,
       },
       choices: rawChoices.map((cRaw) => {

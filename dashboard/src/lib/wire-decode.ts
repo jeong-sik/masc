@@ -96,6 +96,20 @@ export function expectRequiredNumberField(
   return value
 }
 
+/** Text, or the `null` the server sends in its place. An omitted field is an error. */
+export function expectNullableStringField(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): string | null {
+  const value = record[field]
+  if (value === null) return null
+  if (typeof value !== 'string') {
+    throw new Error(`${context}: "${field}" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  return value
+}
+
 /** `null` when the field is omitted. A field that is sent must be a string. */
 export function expectOptionalStringField(
   record: Record<string, unknown>,

@@ -3950,7 +3950,10 @@ describe('workspaces/runtime', () => {
             ask_id: 'ask-9',
             asked_at: 1_700_000_000,
             context: null,
-            questions: [{ id: 'q-space', prompt: '**Workspace** name?' }],
+            questions: [{
+              question_id: 'q-space', header: 'Workspace', prompt: '**Workspace** name?',
+              mode: 'single', free_text: { allowed: true, hint: null }, choices: [],
+            }],
             resolution: { state: 'open' },
           }],
         })
@@ -3970,11 +3973,11 @@ describe('workspaces/runtime', () => {
     )
     const asksPanel = await vi.waitFor(() => {
       const panel = container.querySelector('[data-testid="lane-addon-asks-panel"]')
-      expect(panel?.querySelector('input[aria-labelledby]')).toBeInstanceOf(HTMLInputElement)
+      expect(panel?.querySelector('input[aria-describedby]')).toBeInstanceOf(HTMLInputElement)
       return panel!
     })
-    const input = asksPanel.querySelector('input[aria-labelledby]') as HTMLInputElement
-    const prompt = document.getElementById(input.getAttribute('aria-labelledby')!)
+    const input = asksPanel.querySelector('input[aria-describedby]') as HTMLInputElement
+    const prompt = document.getElementById(input.getAttribute('aria-describedby')!)
     expect(prompt?.querySelector('strong')?.textContent).toBe('Workspace')
     expect(prompt?.textContent?.trim()).toBe('Workspace name?')
     input.value = 'masc-prod'
@@ -5061,7 +5064,11 @@ describe('workspaces/runtime', () => {
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) {
         return jsonResponse({
-          asks: [{ declaration_id: 'decl-1', ask_id: 'ask-1', title: 'Operator Quiz', questions: [{ id: 'q1', prompt: 'Approve?' }] }],
+          asks: [{
+            declaration_id: 'decl-1', ask_id: 'ask-1', title: 'Operator Quiz', asked_at: 1_700_000_000, context: null,
+            questions: [{ question_id: 'q1', header: 'Approve', prompt: 'Approve?', mode: 'single', free_text: { allowed: true }, choices: [] }],
+            resolution: { state: 'open' },
+          }],
         })
       }
       if (url.startsWith('/api/v1/lane-addons')) {

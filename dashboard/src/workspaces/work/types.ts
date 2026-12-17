@@ -986,7 +986,6 @@ export interface AskQuestionItem {
   readonly header: string
   readonly prompt: string
   readonly mode: 'single' | 'multi'
-  readonly allowFreeText: boolean
   readonly freeTextHint: string | null
   readonly choices: readonly AskChoiceItem[]
 }

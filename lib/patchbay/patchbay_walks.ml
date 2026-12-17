@@ -5,6 +5,7 @@ type walk = {
   id : FC.slug;
   keeper : string;
   tools : Laws.walk_tool list;
+  memory : Laws.memory_mode;
   instructions : string;
 }
 
@@ -12,6 +13,15 @@ type walk = {
    codec (RFC a-patch-cable-runs-a-named-keeper-walk §3.2). *)
 let walk_tool_name = Patch_walk_names.walk_tool_name
 let walk_tool_of_name = Patch_walk_names.walk_tool_of_name
+
+let memory_name = function
+  | Laws.Memory_none -> "none"
+  | Laws.Memory_digest -> "digest"
+
+let memory_of_name = function
+  | "none" -> Some Laws.Memory_none
+  | "digest" -> Some Laws.Memory_digest
+  | (_ : string) -> None
 
 type parse_error =
   | Unknown_key of string
@@ -24,6 +34,7 @@ type parse_error =
   | Invalid_keeper of string
   | Unknown_tool of string
   | Duplicate_tool of string
+  | Unknown_memory of string
 
 let parse_error_to_string = function
   | Unknown_key key -> Printf.sprintf "unknown key '%s'" key
@@ -39,6 +50,10 @@ let parse_error_to_string = function
       Printf.sprintf "tools: unknown walk tool '%s' (expected one of: %s)" name
         (String.concat ", " (List.map walk_tool_name Laws.all_walk_tools))
   | Duplicate_tool name -> Printf.sprintf "tools: '%s' is listed twice" name
+  | Unknown_memory name ->
+      Printf.sprintf "memory: unknown value '%s' (expected one of: %s)" name
+        (String.concat ", "
+           (List.map memory_name [ Laws.Memory_none; Laws.Memory_digest ]))
 
 let value_kind = function
   | Otoml.TomlString _ -> "string"
@@ -107,7 +122,7 @@ let tools_of_names names =
 
 let parse_walk entries =
   let ( let* ) = Result.bind in
-  let rec read id keeper tools instructions = function
+  let rec read id keeper tools memory instructions = function
     | [] -> (
         match (id, keeper) with
         | None, (None | Some _) -> Error Missing_id
@@ -122,11 +137,19 @@ let parse_walk entries =
                 (FC.validate_keeper_name raw_keeper)
             in
             let* tools = tools_of_names (Option.value tools ~default:[]) in
+            let* memory =
+              match memory with
+              | None -> Ok Laws.Memory_none
+              | Some name ->
+                  Option.to_result ~none:(Unknown_memory name)
+                    (memory_of_name name)
+            in
             Ok
               {
                 id;
                 keeper;
                 tools;
+                memory;
                 instructions = Option.value instructions ~default:"";
               })
     | (key, value) :: rest -> (
@@ -135,37 +158,45 @@ let parse_walk entries =
             if Option.is_some id then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read (Some v) keeper tools instructions rest
+              read (Some v) keeper tools memory instructions rest
         | "keeper" ->
             if Option.is_some keeper then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read id (Some v) tools instructions rest
+              read id (Some v) tools memory instructions rest
         | "tools" ->
             if Option.is_some tools then Error (Duplicate_key key)
             else
               let* v = expect_strings ~key value in
-              read id keeper (Some v) instructions rest
+              read id keeper (Some v) memory instructions rest
+        | "memory" ->
+            if Option.is_some memory then Error (Duplicate_key key)
+            else
+              let* v = expect_string ~key value in
+              read id keeper tools (Some v) instructions rest
         | "instructions" ->
             if Option.is_some instructions then Error (Duplicate_key key)
             else
               let* v = expect_string ~key value in
-              read id keeper tools (Some v) rest
+              read id keeper tools memory (Some v) rest
         | unknown -> Error (Unknown_key unknown))
   in
-  read None None None None entries
+  read None None None None None entries
 
 let to_toml ~quote walk =
-  Printf.sprintf "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\ninstructions = %s\n"
+  Printf.sprintf
+    "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\nmemory = %s\ninstructions = %s\n"
     (quote (FC.slug_to_string walk.id))
     (quote walk.keeper)
     (String.concat ", "
        (List.map (fun tool -> quote (walk_tool_name tool)) walk.tools))
+    (quote (memory_name walk.memory))
     (quote walk.instructions)
 
 let declaration_hash walk =
   Patch_walk_key.digest_fields
     (FC.slug_to_string walk.id :: walk.keeper :: walk.instructions
+    :: memory_name walk.memory
     :: List.map walk_tool_name (Laws.run_tools walk.tools))
 
 type guest_app = |
@@ -180,14 +211,14 @@ let equal_law_walk ((patch_a, walk_a) : law_walk) ((patch_b, walk_b) : law_walk)
 let equal_guest_app (app : guest_app) (_ : guest_app) : bool =
   match app with _ -> .
 
-(* Memory and review are read in §6 layer 2. Until then a walk keeps no
-   memory and has no reviewer, so the law sees exactly that. *)
+(* Review is read in the second part of §6 layer 2. Until then a walk has no
+   reviewer, so the law sees exactly that. *)
 let law_decl ~is_operator_keeper ~patch_id walk : law_walk Laws.walk_decl =
   {
     Laws.wd_id = (patch_id, walk.id);
     wd_host_is_operator = is_operator_keeper walk.keeper;
     wd_tools = walk.tools;
-    wd_memory = Laws.Memory_none;
+    wd_memory = walk.memory;
     wd_review = None;
   }
 

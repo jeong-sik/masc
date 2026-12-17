@@ -56,8 +56,9 @@ val digest_fields : string list -> string
 val hex_json_stems : string list -> string list
 
 (** The run policy a claim fixes: the hash of the walk declaration, the
-    lookup tools the walk runs with, and the memory board revision. Layer 1
-    runs with [memory_rev = None]. *)
+    lookup tools the walk runs with, and the revision of the memory block
+    the walk is given ([Keeper_patch_walk_memory.t.rev]). A walk that keeps
+    no memory has [memory_rev = None]. *)
 type policy = private
   { decl_hash : string
   ; tools : Patch_walk_laws.walk_tool list

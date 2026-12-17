@@ -69,14 +69,20 @@ let with_slot pool f =
   Fun.protect ~finally:(fun () -> Eio.Semaphore.release pool) f
 ;;
 
-let system_prompt ~instructions ~persona =
+let system_prompt ~instructions ~persona ~memory =
   let part text =
     match String.trim text with
     | "" -> None
     | text -> Some text
   in
-  let persona = Option.map (fun text -> "<persona>\n" ^ text ^ "\n</persona>") (part persona) in
-  String.concat "\n\n" (List.filter_map Fun.id [ part instructions; persona ])
+  let tagged tag text = Printf.sprintf "<%s>\n%s\n</%s>" tag text tag in
+  let persona = Option.map (tagged "persona") (part persona) in
+  let memory =
+    Option.map
+      (fun (memory : Keeper_patch_walk_memory.t) -> tagged "keeper_memory" memory.text)
+      memory
+  in
+  String.concat "\n\n" (List.filter_map Fun.id [ part instructions; persona; memory ])
 ;;
 
 let walk_end_of_host_refusal : host_refusal -> answer Laws.walk_end = function
@@ -149,8 +155,8 @@ let walk_end_of_result ~patch_id ~walk = function
 
 (* [host] came from [resolve_host], or from a test standing in for it, so it
    is a registered operator Keeper. *)
-let run_on_host ~drive ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.walk) ~event
-    ~record_tool_call host =
+let run_on_host ~drive ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.walk) ~memory
+    ~event ~record_tool_call host =
   let decide = decide ~patch_id ~walk ~host_is_operator:true in
   let crashed detail =
     log_ending ~patch_id ~walk detail;
@@ -163,7 +169,9 @@ let run_on_host ~drive ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.
     ; record_tool_call
     }
   in
-  let system_prompt = system_prompt ~instructions:walk.instructions ~persona:host.persona in
+  let system_prompt =
+    system_prompt ~instructions:walk.instructions ~persona:host.persona ~memory
+  in
   let use workspace =
     match Tools.tools context walk.tools with
     | Error error -> crashed ("tools not built: " ^ Tool_bridge.schema_error_to_string error)
@@ -192,11 +200,13 @@ let run_on_host ~drive ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.
 
 (* The host is read once the run has its slot: a run can wait long for one,
    and it starts on the runtime, persona and switch the host has then. *)
-let run_with ~resolve ~drive ~pool ~base_path ~config_dir ~patch_id ~walk ~event ~record_tool_call =
+let run_with ~resolve ~drive ~pool ~base_path ~config_dir ~patch_id ~walk ~memory ~event
+    ~record_tool_call =
   with_slot pool (fun () ->
     match resolve () with
     | Ok host ->
-      run_on_host ~drive ~base_path ~config_dir ~patch_id ~walk ~event ~record_tool_call host
+      run_on_host ~drive ~base_path ~config_dir ~patch_id ~walk ~memory ~event
+        ~record_tool_call host
     | Error refusal ->
       log_ending ~patch_id ~walk (host_refusal_to_string refusal);
       decide
@@ -221,7 +231,7 @@ let drive_model ~patch_id ~(walk : Patchbay_walks.walk) ~host ~workspace ~system
   |> Result.map Keeper_patch_walk_ending.answer
 ;;
 
-let run ~pool ~config ~patch_id walk ~event ~record_tool_call =
+let run ~pool ~config ~patch_id walk ~memory ~event ~record_tool_call =
   run_with
     ~resolve:(fun () -> resolve_host ~config walk.Patchbay_walks.keeper)
     ~drive:(drive_model ~patch_id ~walk)
@@ -230,6 +240,7 @@ let run ~pool ~config ~patch_id walk ~event ~record_tool_call =
     ~config_dir:(Env_config_core.masc_config_dir_opt ())
     ~patch_id
     ~walk
+    ~memory
     ~event
     ~record_tool_call
 ;;
@@ -259,7 +270,8 @@ module For_testing = struct
 
   let pool = make_pool
 
-  let run ?drive ~pool ~base_path ~config_dir ~patch_id ~host walk ~event ~record_tool_call =
+  let run ?drive ?memory ~pool ~base_path ~config_dir ~patch_id ~host walk ~event
+      ~record_tool_call =
     let drive =
       match drive with
       | None -> drive_model ~patch_id ~walk
@@ -273,6 +285,7 @@ module For_testing = struct
       ~config_dir
       ~patch_id
       ~walk
+      ~memory
       ~event
       ~record_tool_call
   ;;

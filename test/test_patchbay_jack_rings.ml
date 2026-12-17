@@ -152,7 +152,15 @@ let rack_doc =
        ~cables:rack_cables)
     with
     walks =
-      [ { id = slug "imp-guest"; keeper = "imp"; tools = []; instructions = "" } ];
+      [
+        {
+          id = slug "imp-guest";
+          keeper = "imp";
+          tools = [];
+          memory = Patch_walk_laws.Memory_none;
+          instructions = "";
+        };
+      ];
   }
 
 (* The patches stored beside the rack. A running patch asks [far] for [go];

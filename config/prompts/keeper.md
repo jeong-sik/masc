@@ -705,6 +705,15 @@ Current ordinary memory digest (epoch revision={{revision}}; {{fact_count}} stor
 ### context.memory_os_recall.digest_more (vars: omitted)
 - ... (+{{omitted}} more fact(s) in this epoch; query with keeper_memory_search)
 
+### patch_walk_memory.header (vars: fact_count)
+What this Keeper remembers ({{fact_count}} fact(s)), as it stood when this walk was taken:
+
+### patch_walk_memory.more (vars: omitted)
+- ... (+{{omitted}} more fact(s) not shown)
+
+### patch_walk_memory.empty
+This Keeper remembers no facts.
+
 ### context.memory_os_recall.ordinary_empty
 No ordinary facts are current; earlier ordinary Recall facts are historical.
 

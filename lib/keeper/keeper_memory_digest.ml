@@ -67,6 +67,8 @@ let canonical_facts facts =
       if by_category <> 0 then by_category else String.compare a_id b_id)
 ;;
 
+let in_digest_order = canonical_facts
+
 (* The digest's own lines -- the header, the overflow pointer and the empty
    state -- are fragments under config/prompts. One compilation reads each of
    them once, against the variables its line supplies. What a reading holds

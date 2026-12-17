@@ -1708,6 +1708,9 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
          | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
        in
        let committed_runtime_commit = ref None in
+       let missing_target () =
+         error_result Env.Not_found (Printf.sprintf "%s does not exist" target_label)
+       in
        let run_patch () =
          let exists = Sys.file_exists target_path in
          if target = Target_keeper_create && exists
@@ -1726,8 +1729,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                  Printf.sprintf "[keeper]\nname = \"%s\"\n" (Toml_line_editor.escape_string name)
                in
                Ok ("", template)
-             | (Target_keeper _ | Target_group _), false ->
-               error_result Env.Not_found (Printf.sprintf "%s does not exist" target_label)
+             | (Target_keeper _ | Target_group _), false -> missing_target ()
              | Target_runtime, false -> Ok ("", "")
              | _, true ->
                (match Fs_compat.load_file target_path with
@@ -2187,6 +2189,51 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                    ("runtime config lock failed: " ^ detail)))
          | Target_keeper _ | Target_keeper_create | Target_group _ ->
            let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
+           (* A Keeper file is written under its manifest lock too. Every
+              server write of a Keeper file's contents but startup recovery
+              holds that lock while it reads the file it writes over and
+              while it writes. Without it, a preset restore that read the
+              file before this patch could write back a group this patch
+              changed, after a delete had removed that group's file
+              ([proofs/group_membership], B5). Lock order: the group config
+              lock, then this lock, then the runtime config lock that
+              [run_patch] takes for a runtime assignment. A patch of a
+              Keeper whose file is missing is refused before the lock, so an
+              unknown name leaves no lock file behind; [run_patch] checks
+              again under it. A create takes the lock first, as keeper_up
+              does, and a refused create leaves its lock file. *)
+           let run_patch_locked () =
+             match target with
+             | Target_group _ | Target_runtime -> run_patch ()
+             | Target_keeper _ when not (Sys.file_exists target_path) ->
+               missing_target ()
+             | Target_keeper _ | Target_keeper_create ->
+               (match Fs_compat.mkdir_p (Filename.dirname target_path) with
+                | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                | exception exn ->
+                  error_result
+                    Env.Store_unavailable
+                    ("config directory error: " ^ Printexc.to_string exn)
+                | () ->
+                  (match
+                     File_lock_eio.with_durable_lock_observed
+                       ~lock_path:(File_lock_eio.lock_file_path target_path)
+                       run_patch
+                   with
+                   | File_lock_eio.Lock_not_acquired error ->
+                     error_result
+                       Env.Store_unavailable
+                       ("Keeper manifest lock failed: "
+                        ^ File_lock_eio.durable_lock_error_to_string error)
+                   | File_lock_eio.Body_completed { value; release_error } ->
+                     Option.iter
+                       (fun error ->
+                         Log.Dashboard.warn
+                           "config patch: Keeper manifest lock release unconfirmed: %s"
+                           (File_lock_eio.durable_lock_error_to_string error))
+                       release_error;
+                     value))
+           in
            (match Fs_compat.mkdir_p (Filename.dirname lock_path) with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
             | exception exn ->
@@ -2194,7 +2241,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                 Env.Store_unavailable
                 ("lock directory error: " ^ Printexc.to_string exn)
             | () ->
-              (match File_lock_eio.with_durable_lock ~lock_path run_patch with
+              (match File_lock_eio.with_durable_lock ~lock_path run_patch_locked with
                | Ok res -> res
                | Error err ->
                  error_result

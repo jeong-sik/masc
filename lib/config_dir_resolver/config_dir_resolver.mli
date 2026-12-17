@@ -219,8 +219,14 @@ val config_patch_lock_path : base_path:string -> string
     assignment, keeper_up and the Keeper declaration commit hold this one
     lock from reading a file through writing it back. All take the path from
     here, so none of them writes over a change another made after its read.
-    Writers that never store a group do not take it, for example preset
-    restore, which writes only instructions, and Keeper removal.
+    Writers that leave the group as they find it do not take it, for example
+    preset restore, which sets only instructions, and Keeper removal. Every
+    server write of a Keeper file's contents, these included, holds that
+    file's manifest lock while it reads the file it writes over and while it
+    writes, so none of them writes back a group another one changed. Startup
+    recovery is the exception: it writes a journal's recorded bytes back
+    before the server takes requests, and a group delete refuses while such
+    a journal is pending.
     [Keeper_group_config.with_group_config_lock] gives the lock order. *)
 
 val packages_dir : base_path:string -> string

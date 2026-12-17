@@ -3080,8 +3080,8 @@ let checks_to_store ~kept checks =
      between and bring the group file back or join the group unseen. It
      also refuses while a Keeper config journal awaits recovery, because
      recovery writes a Keeper file back without this lock.
-   - An assignment holds it because the config patch writes Keeper files
-     under this lock alone.
+   - An assignment holds it from its group check through its write, like
+     keeper_up and the Keeper declaration commit.
    A Keeper file edited outside the server can still name a group with no
    file. Readers resolve it as [Keeper_group_config.Missing_group].
    A failed release is logged here; the write it followed stands. *)

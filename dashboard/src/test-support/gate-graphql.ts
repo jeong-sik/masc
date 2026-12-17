@@ -78,6 +78,7 @@ export function gqlKeeperAsk(overrides: Record<string, unknown> = {}): Record<st
     keeper: 'sangsu',
     askedAt: 1_796_960_000,
     context: null,
+    returnsTo: 'KEEPER',
     questions: [
       {
         questionId: 'q1',

@@ -54,6 +54,7 @@ import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observa
 import { refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
+import { askReturnNote } from '../../lib/ask-return-note'
 import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
   mapRelayApprovalQueuePhase,
@@ -170,6 +171,7 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
       keeper: ask.keeper,
       askedAt: ask.askedAt,
       context: ask.context,
+      returnsTo: ask.returnsTo,
       questions: ask.questions.map((q) => ({
         questionId: q.questionId,
         header: q.header,
@@ -1608,6 +1610,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
             </div>
             ${selectedEntry.item.context && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.context} />`}
+            ${askReturnNote(selectedEntry.item.returnsTo) && html`<p className="wk-notice wk-notice--info">${askReturnNote(selectedEntry.item.returnsTo)}</p>`}
             ${selectedEntry.item.questions.map((q) => {
               const cur = askDrafts[selectedEntry.item.askId]?.[q.questionId]
               const chosenIds = cur?.kind === 'chose' ? cur.choiceIds : []

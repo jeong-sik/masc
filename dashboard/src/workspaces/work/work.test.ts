@@ -1980,10 +1980,13 @@ describe('workspaces/work', () => {
       }
       if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({
-          data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
-            ask_id: 'release-question', keeper: 'reviewer',
-            questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
-          })]),
+          data: gqlKeeperAsksListData([{
+            ...gqlKeeperAskFromRest({
+              ask_id: 'release-question', keeper: 'reviewer',
+              questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
+            }),
+            returnsTo: 'SLACK_CONVERSATION',
+          }]),
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
@@ -2008,6 +2011,7 @@ describe('workspaces/work', () => {
 
     await openInbox('release-question')
     expect(target()).toBe('release-question')
+    expect(container.querySelector('.md-detail')?.textContent).toContain('그 대화에 있는 사람들이 볼 수 있습니다')
     await openInbox()
     expect(gateFilter.getAttribute('aria-pressed')).toBe('true')
     expect(target()).toBe('gate-b')

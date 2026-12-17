@@ -17,6 +17,7 @@ const query = graphql`
           taskId
           goalId
           context
+          returnsTo
           questions {
             questionId
             header

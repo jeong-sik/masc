@@ -19,6 +19,7 @@ describe('keeper-asks-read Relay mappers', () => {
           keeper: 'sangsu',
           askedAt: 1_796_960_000,
           context: 'Need operator decision',
+          returnsTo: 'SLACK_CONVERSATION',
           questions: [
             {
               questionId: 'q1',
@@ -52,6 +53,7 @@ describe('keeper-asks-read Relay mappers', () => {
           keeper: 'sangsu',
           askedAt: 1_796_960_001,
           context: null,
+          returnsTo: 'KEEPER',
           questions: [],
           resolution: { __typename: 'KeeperAskAnswered', answeredAt: 1_796_960_010 },
         },
@@ -60,6 +62,7 @@ describe('keeper-asks-read Relay mappers', () => {
           keeper: 'sangsu',
           askedAt: 1_796_960_002,
           context: null,
+          returnsTo: 'KEEPER',
           questions: [],
           resolution: { __typename: 'KeeperAskWithdrawn', withdrawnAt: 1_796_960_020 },
         },
@@ -68,6 +71,7 @@ describe('keeper-asks-read Relay mappers', () => {
           keeper: 'sangsu',
           askedAt: 1_796_960_003,
           context: null,
+          returnsTo: 'KEEPER',
           questions: [],
           resolution: { __typename: '%other' },
         },
@@ -83,6 +87,7 @@ describe('keeper-asks-read Relay mappers', () => {
       keeper: 'sangsu',
       askedAt: 1_796_960_000,
       context: 'Need operator decision',
+      returnsTo: 'SLACK_CONVERSATION',
       promptSummary: 'Pick target',
       questionCount: 3,
       questions: [

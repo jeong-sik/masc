@@ -87,6 +87,7 @@ const question = {
 }
 const ask = {
   askId: 'ask01', keeper: 'unattached', context: '주말 여행', taskId: null, goalId: null, askedAt: 400,
+  returnsTo: 'SLACK_CONVERSATION' as const,
   questions: [question], resolution: { __typename: 'KeeperAskOpen', open: true },
 }
 function network(options: {
@@ -235,6 +236,7 @@ describe('Keeper workspace connector timeline', () => {
     expect(send.closest('fieldset')?.disabled).toBe(false)
     expect(send.hasAttribute('disabled')).toBe(true)
     const card = within(send.closest('article')!)
+    card.getByText(/그 대화에 있는 사람들이 볼 수 있습니다/)
     fireEvent.click(card.getAllByRole('button', { name: '인천' })[0]!)
     fireEvent.click(card.getAllByRole('button', { name: '서울' })[0]!)
     fireEvent.click(card.getAllByRole('button', { name: '서울' })[1]!)
@@ -260,6 +262,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
     await view.findByText('답변 기록', { selector: '.ct-outcome' })
     expect(view.getAllByRole('article')[0]!.textContent).toContain('답변 기록')
+    expect(view.queryByText(/그 대화에 있는 사람들이 볼 수 있습니다/)).toBeNull()
     fireEvent.click(view.getByText(/질문과 선택 보기/))
     await view.findByText('직접 입력 · 본문 비공개')
     expect(view.getByText('건너뜀')).toBeTruthy()

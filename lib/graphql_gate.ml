@@ -31,6 +31,30 @@ type ask_scope =
   | Ask_scope_keeper
   | Ask_scope_fleet
 
+(* Where the turn an answer wakes may speak. An operator who answers on the
+   dashboard cannot see that conversation, and one that is not a direct message
+   has other readers. The route marks only direct messages: a channel, a group
+   DM and the app's Home tab all come without the mark, so they share one name.
+   [masc_ask] records only the asking Keeper or a Slack conversation; any other
+   route a row holds is named as such rather than shown as one of those. *)
+type ask_returns_to =
+  | Returns_to_keeper
+  | Returns_to_slack_direct_message
+  | Returns_to_slack_conversation
+  | Returns_elsewhere
+
+let ask_returns_to (ask : Keeper_ask.ask) =
+  match ask.continuation with
+  | Keeper_continuation_channel.Keeper _ -> Returns_to_keeper
+  | Keeper_continuation_channel.Slack { direct_messages_team_id = Some _; _ } ->
+      Returns_to_slack_direct_message
+  | Keeper_continuation_channel.Slack { direct_messages_team_id = None; _ } ->
+      Returns_to_slack_conversation
+  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+  | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+  | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Unrouted _ ->
+      Returns_elsewhere
+
 type ask_row_view =
   { ask_keeper : string
   ; ask_id : string
@@ -1696,6 +1720,16 @@ let make_fields (type ctx)
         ; Schema.enum_value "FLEET" ~value:Ask_scope_fleet
         ]
   in
+  let keeper_ask_returns_to_enum =
+    Schema.enum "KeeperAskReturnsTo"
+      ~values:
+        [ Schema.enum_value "KEEPER" ~value:Returns_to_keeper
+        ; Schema.enum_value "SLACK_DIRECT_MESSAGE"
+            ~value:Returns_to_slack_direct_message
+        ; Schema.enum_value "SLACK_CONVERSATION" ~value:Returns_to_slack_conversation
+        ; Schema.enum_value "ELSEWHERE" ~value:Returns_elsewhere
+        ]
+  in
   let keeper_ask_mode_enum =
     Schema.enum "KeeperAskMode"
       ~values:
@@ -1828,6 +1862,10 @@ let make_fields (type ctx)
             ~resolve:(fun _ (r : ask_row_view) -> r.ask.source_turn_ref)
         ; Schema.field "context" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask.context)
+        ; Schema.field "returnsTo"
+            ~typ:(Schema.non_null keeper_ask_returns_to_enum)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) -> ask_returns_to r.ask)
         ; Schema.field "taskId" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask.task_id)
         ; Schema.field "goalId" ~typ:Schema.string ~args:Arg.[]

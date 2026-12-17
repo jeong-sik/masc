@@ -20,7 +20,8 @@ import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPl
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
 import {
   asNonEmptyString, asSafeInt, isRecord,
-  type GoalItem, type RejectionDelivery, type TaskItem, type TaskStatus, type UnansweredRejection,
+  type FlawAuthorityKind, type GoalItem, type RejectionDelivery, type TaskFlaw, type TaskFlawProgress,
+  type TaskFlawRejection, type TaskFlawRejections, type TaskItem, type TaskStatus, type UnansweredRejection,
 } from './types'
 
 const taskSourcesGoalFragment = graphql`
@@ -96,6 +97,31 @@ const taskSourcesExecutionQuery = graphql`
           unansweredRejection {
             committedAt
             delivery
+          }
+          flawRejections {
+            verificationId
+            authorityKind
+            authorityActor
+            flaws {
+              id
+              description
+            }
+            progress {
+              __typename
+              ... on TaskFlawProgressFirst {
+                first
+              }
+              ... on TaskFlawProgressShrunk {
+                shrunk
+              }
+              ... on TaskFlawProgressNotShrinking {
+                previous {
+                  id
+                  description
+                }
+              }
+            }
+            rejectedAt
           }
           handoff {
             __typename
@@ -231,6 +257,58 @@ function mapRelayUnansweredRejection(raw: RelayTask['unansweredRejection']): Una
   return { kind: 'read', committedAtMs, delivery }
 }
 
+type RelayFlawRejection = RelayTask['flawRejections'][number]
+
+function mapRelayFlaws(raw: RelayFlawRejection['flaws']): readonly TaskFlaw[] {
+  return raw.map(({ id, description }) => ({ id, description }))
+}
+
+function mapRelayFlawAuthorityKind(kind: RelayFlawRejection['authorityKind']): FlawAuthorityKind | null {
+  switch (kind) {
+    case 'SYSTEM_LLM_AGENT': return 'system_llm_agent'
+    case 'HUMAN_OPERATOR': return 'human_operator'
+    default: {
+      const _exhaustive: '%future added value' = kind
+      void _exhaustive
+      return null
+    }
+  }
+}
+
+function mapRelayFlawProgress(raw: RelayFlawRejection['progress']): TaskFlawProgress | null {
+  switch (raw.__typename) {
+    case 'TaskFlawProgressFirst': return { kind: 'first' }
+    case 'TaskFlawProgressShrunk': return { kind: 'shrunk' }
+    case 'TaskFlawProgressNotShrinking':
+      return { kind: 'not_shrinking', previous: mapRelayFlaws(raw.previous) }
+    default: {
+      const _exhaustive: '%other' = raw.__typename
+      void _exhaustive
+      return null
+    }
+  }
+}
+
+/** A row this dashboard does not read makes the whole list unreadable, so
+ *  no chain is shown short. */
+function mapRelayFlawRejections(raw: RelayTask['flawRejections']): TaskFlawRejections {
+  const rows: TaskFlawRejection[] = []
+  for (const row of raw) {
+    const authorityKind = mapRelayFlawAuthorityKind(row.authorityKind)
+    const progress = mapRelayFlawProgress(row.progress)
+    if (authorityKind === null || progress === null) return { kind: 'unreadable' }
+    rows.push({
+      verificationId: row.verificationId,
+      authorityKind,
+      authorityActor: row.authorityActor,
+      flaws: mapRelayFlaws(row.flaws),
+      progress,
+      rejectedAt: row.rejectedAt,
+    })
+  }
+  return { kind: 'read', rows }
+}
+
 function mapRelayTaskHandoff(raw: RelayTask['handoff']): StoredHandoff {
   if (raw === null || raw === undefined) return { kind: 'absent' }
   switch (raw.__typename) {
@@ -281,6 +359,7 @@ function mapRelayTask(raw: RelayTask): TaskItem | null {
     cancelledBy: lifecycle.cancelledBy,
     cancelReason: lifecycle.cancelReason,
     unansweredRejection: mapRelayUnansweredRejection(raw.unansweredRejection),
+    flawRejections: mapRelayFlawRejections(raw.flawRejections),
     handoff: mapRelayTaskHandoff(raw.handoff),
   }
 }

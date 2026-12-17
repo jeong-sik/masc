@@ -1064,3 +1064,41 @@ Proof.
     intros H. inversion H. auto.
   - intros [-> [-> E]]. unfold read_proposal. now rewrite E.
 Qed.
+
+(** Turn progress and the immutable evidence at a call site are different
+    clocks. Reuse evidence only for a continuous owner and the live task.
+    An observed unassigned Keeper is distinct from an unavailable read. *)
+Section ScopeBasis.
+Context {task stamp : Type}.
+Variable same_task : task -> task -> bool.
+
+Definition retained_basis (continuous : bool) (expected : task)
+    (observed : option task) (source : option stamp) : option stamp :=
+  match observed with
+  | Some actual => if continuous && same_task expected actual then source else None
+  | None => None
+  end.
+
+Theorem retained_exact c expected observed source result :
+  retained_basis c expected observed source = Some result <->
+  c = true /\ source = Some result /\
+    exists actual, observed = Some actual /\ same_task expected actual = true.
+Proof.
+  destruct observed as [t|]; simpl.
+  - destruct (c && same_task expected t) eqn:E.
+    + apply andb_true_iff in E as [-> Match].
+      split; [intro H; eauto | tauto].
+    + split; [discriminate|].
+      intros [-> [_ [actual [Equal Match]]]]. inversion Equal; subst.
+      simpl in E. congruence.
+  - split; [discriminate|]. intros [_ [_ [t [H _]]]]. discriminate.
+Qed.
+
+Theorem replacement_forgets expected observed source :
+  retained_basis false expected observed source = None.
+Proof. destruct observed; reflexivity. Qed.
+
+Theorem unreadable_task_forgets continuous expected source :
+  retained_basis continuous expected None source = None.
+Proof. reflexivity. Qed.
+End ScopeBasis.

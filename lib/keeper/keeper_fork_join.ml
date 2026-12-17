@@ -59,7 +59,7 @@ let same_audience (a:Keeper_fork.input) (b:Keeper_fork.input) =
   | Panel _ | Panel_delivery _ -> false
 ;;
 
-let previous (row:Store.row) ~position ~basis =
+let previous (row:Store.row) ~position =
   let same_route = same_route row.input in
   let* peer = Store.previous_proposal row ~position ~same_route in
   match peer with
@@ -69,20 +69,30 @@ let previous (row:Store.row) ~position ~basis =
     | Some (sequence,_), Some result when Keeper_fork_laws.recallable same_audience
         (fun x y -> Int64.compare x y < 0) (Fun.const false)
         Private row.input peer.input position sequence peer.phase ->
-      Ok (Some (Keeper_fork.previous_pocket ~target:row.input peer.input ~sequence ~basis result))
+      Ok (Some (fun basis -> Keeper_fork.previous_pocket ~target:row.input peer.input ~sequence ~basis result))
     | _ -> Error (Store.Corrupt "unverified previous proposal")
 ;;
 
-let restore (row:Store.row) ~keeper ~trace ~post_id ~basis c =
-  let* current = pocket row ~keeper ~trace ~post_id ~basis c in
-  match row.input.source,row.settled,current with
-  | Thought _,Some (position,_),`Assoc fields ->
+let prepare (row:Store.row) ~keeper ~trace ~post_id c =
+  let* () = validate row ~keeper ~trace ~post_id c in
+  let* position,_ = Option.to_result ~none:"unsettled fork" row.settled in
+  let prior = match row.input.source with
+    | Thought _ -> previous row ~position
+    | Panel _ | Panel_delivery _ -> Ok None in
+  Ok (fun ~basis ->
+    let* current = pocket row ~keeper ~trace ~post_id ~basis c in
     (* The current receipt is mandatory. An unavailable prior must neither
        obstruct it nor cause a search for an older, superseded answer. *)
-    (match previous row ~position ~basis with
-     | Ok None -> Ok current
-     | Ok (Some prior) -> Ok (`Assoc (fields @ ["previous_proposal", prior]))
-     | Error _ -> Ok (`Assoc (fields @ ["previous_proposal_status", `String "unavailable"])))
-  | (Panel _ | Panel_delivery _),_,_ -> Ok current
-  | Thought _,_,_ -> Error "invalid thought settlement"
+    match prior,current with
+    | Ok None,_ -> Ok current
+    | Ok (Some render),`Assoc fields ->
+      Ok (`Assoc (fields @ ["previous_proposal",render basis]))
+    | Error _,`Assoc fields ->
+      Ok (`Assoc (fields @ ["previous_proposal_status", `String "unavailable"]))
+    | (Ok (Some _) | Error _),_ -> Error "invalid thought settlement")
+;;
+
+let restore row ~keeper ~trace ~post_id ~basis c =
+  let* project = prepare row ~keeper ~trace ~post_id c in
+  project ~basis
 ;;

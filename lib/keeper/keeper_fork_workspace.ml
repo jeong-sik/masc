@@ -92,13 +92,21 @@ let may_wake ~base_path ~keeper ~trace ~enabled stimulus =
          Result.is_ok (Keeper_fork_join.validate row ~keeper ~trace ~post_id:stimulus.post_id c))
 ;;
 
-let read_pocket ~base_path ~keeper ~trace ~post_id (completion : Keeper_event_queue.fork_completion) =
+let read_pocket ~config ~keeper ~trace ~post_id (completion : Keeper_event_queue.fork_completion) =
   let ( let* ) = Result.bind in
+  let base_path = config.Workspace.base_path in
+  let original = Keeper_registry.observe_current_owner ~base_path keeper in
   let* runner =
     find ~base_path |> Option.to_result ~none:"fork supervisor unavailable" in
   let* found = lookup ~keeper runner completion |> Result.map_error Keeper_fork_store.describe in
   let* row = Option.to_result ~none:"fork not found for this Keeper" found in
-  let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
-  Eio_guard.run_in_systhread ~label:"fork-recall" (fun () ->
-    Keeper_fork_join.restore row ~keeper ~trace ~post_id ~basis completion)
+  let* project = Eio_guard.run_in_systhread ~label:"fork-recall" (fun () ->
+    Keeper_fork_join.prepare row ~keeper ~trace ~post_id completion) in
+  let basis = match row.input.source with
+    | Thought _ -> Keeper_fork_basis.capture ~config row.input
+    | Panel _ | Panel_delivery _ -> Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
+  match original with
+  | Some (_,refresh) when Option.is_none (refresh ()) -> Error "fork owner changed during recall"
+  | Some _ -> project ~basis
+  | None -> project ~basis:None
 ;;

@@ -49,3 +49,8 @@
  (name bench_keeper_fork_recall)
  (modules bench_keeper_fork_recall)
  (libraries masc masc.keeper_runtime masc.keeper_fork unix yojson))
+
+(test
+ (name test_keeper_fork_basis)
+ (modules test_keeper_fork_basis)
+ (libraries masc masc_test_deps masc.keeper_fork goal_measure_fixture masc.goal_measure))

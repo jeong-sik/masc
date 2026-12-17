@@ -165,3 +165,7 @@ type exposure =
 val project_previous : basis -> bool -> bool -> exposure
 
 val read_proposal : bool -> bool -> ('a1, 'a2, 'a3) phase -> 'a1 option
+
+val retained_basis :
+  ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> 'a2 option -> 'a2
+  option

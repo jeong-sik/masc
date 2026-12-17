@@ -501,3 +501,13 @@ let read_proposal explicit authorized s =
            | Uncertain (_, _) -> None)
         | None -> None)
   else None
+
+(** val retained_basis :
+    ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> 'a2 option -> 'a2
+    option **)
+
+let retained_basis same_task continuous expected observed source =
+  match observed with
+  | Some actual ->
+    if (&&) continuous (same_task expected actual) then source else None
+  | None -> None

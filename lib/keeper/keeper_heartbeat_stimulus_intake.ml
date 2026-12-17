@@ -125,7 +125,7 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
   | Keeper_event_queue.Completion_authority_rejected rejection ->
     completion_rejection_intake ~config ~meta_after_triage stim rejection
   | Keeper_event_queue.Fork_completed completion ->
-    (match Keeper_fork_workspace.read_pocket ~base_path ~keeper:meta_after_triage.name
+    (match Keeper_fork_workspace.read_pocket ~config ~keeper:meta_after_triage.name
        ~trace:(Keeper_id.Trace_id.to_string meta_after_triage.runtime.trace_id)
        ~post_id:stim.post_id completion with
      | Ok pocket ->

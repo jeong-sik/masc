@@ -38,7 +38,7 @@ val may_wake :
     This is an observation only, never an acknowledgement. *)
 
 val read_pocket :
-  base_path:string -> keeper:string -> trace:string -> post_id:string ->
+  config:Workspace.config -> keeper:string -> trace:string -> post_id:string ->
   Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result
 (** Look up an immutable result in this workspace and project it against
     the current execution basis. Read failure leaves the stimulus pending. *)

@@ -14,6 +14,13 @@ val pocket :
 (** Check the original owner, trace, destination and receipt. Only an exact
     match can project a pocket against the supplied execution basis. *)
 
+val prepare :
+  Keeper_fork_store.row -> keeper:string -> trace:string -> post_id:string ->
+  Keeper_event_queue.fork_completion ->
+  (basis:string option -> (Yojson.Safe.t, string) result, string) result
+(** Complete the checked journal reads before asking the current owner
+    about the task. Applying the returned projection does not yield. *)
+
 val restore :
   Keeper_fork_store.row -> keeper:string -> trace:string -> post_id:string ->
   basis:string option -> Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result

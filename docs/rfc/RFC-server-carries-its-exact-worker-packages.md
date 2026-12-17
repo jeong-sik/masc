@@ -71,7 +71,7 @@ related: []
 
 ### 3.1 싣기 (D1)
 
-- `lib/embedded_carried_addons/` 가 `addons/keeper-librarian`, `addons/workspace-curator`, `addons/candle-appraiser`, `addons/hitl-auto-judge` 와 `addons/exact_worker.py`, `addons/protocol.py` 를 싣는다. `embedded_browser_addon` 과 같은 규칙으로, `.toml`·`.json`·`.py`·`Dockerfile` 만 싣는다.
+- `lib/embedded_exact_addons/` 가 `addons/keeper-librarian`, `addons/workspace-curator`, `addons/candle-appraiser`, `addons/hitl-auto-judge` 와 `addons/exact_worker.py`, `addons/protocol.py` 를 싣는다. `embedded_browser_addon` 과 같은 규칙으로, `.toml`·`.json`·`.py`·`Dockerfile` 만 싣는다.
 - 실은 package 마다 내용 digest 를 계산한다. 싣는 파일 이름과 바이트를 정렬해 SHA-256 으로 묶는다.
 
 ### 3.2 선언이 실은 package 를 부른다 (D2)
@@ -91,7 +91,7 @@ type package_source =
 
 ### 3.3 설치가 package 와 이미지를 놓는다 (D3)
 
-`masc carried-addon-setup --base-path <base>` 를 새로 둔다. `scripts/install-local-build.sh` 는 `browser-lane-setup` 다음에 늘 부른다. 릴리스 설치(`scripts/install.sh`)는 `--declared` 로 부른다. workspace 선언이 `package` 로 부르는 것만 설치하므로, Exact Add-on 을 쓰지 않는 workspace 는 이미지를 만들지 않는다(사용자 11-17 결정).
+`masc exact-addon-setup --base-path <base>` 를 새로 둔다. `scripts/install-local-build.sh` 는 `browser-lane-setup` 다음에 늘 부른다. 릴리스 설치(`scripts/install.sh`)는 `--declared` 로 부른다. workspace 선언이 `package` 로 부르는 것만 설치하므로, Exact Add-on 을 쓰지 않는 workspace 는 이미지를 만들지 않는다(사용자 11-17 결정).
 
 - 실은 package 마다 `<base>/.masc/packages/<id>-<revision>/` 를 쓴다. 폴더가 이미 있고 digest 가 같으면 아무것도 하지 않는다. digest 가 다르면 쓰지 않고 실패로 알린다. 같은 revision 이름에 다른 내용이 있다는 뜻이기 때문이다.
 - 폴더는 한 번 쓰면 바꾸지 않는다. 도는 worker 가 마운트한 폴더가 발밑에서 바뀌지 않는다.
@@ -154,8 +154,8 @@ S(n) 을 n 번째 서버 빌드, C(n) 을 그 빌드가 실은 package 묶음, p
 | 층 | 내용 | 닿는 곳 |
 |---|---|---|
 | L0 | D4. `exact_protocol` manifest 키와 서버 상수, `exact_outputs` 를 적은 여섯 manifest(실은 넷과 operator-quiz, operator-lesson)가 판을 적음 | `lib/lane_addon/lane_addon_manifest.ml`, `lane_addon_types.ml`, 여섯 `lane.toml` |
-| L1 | D1·D2. 싣기, `package` 선언 키와 `package_source` 합타입, 실은 package 풀기 | `lib/embedded_carried_addons/`, `lib/lane_addon/lane_addon_config.ml` |
-| L2 | D3. `masc carried-addon-setup`, 두 설치 스크립트, 붙일 때 이미지 label 확인 | `bin/main_eio.ml`, `lib/carried_addon_setup.ml`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/lane_addon/lane_addon_worker.ml` |
+| L1 | D1·D2. 싣기, `package` 선언 키와 `package_source` 합타입, 실은 package 풀기 | `lib/embedded_exact_addons/`, `lib/lane_addon/lane_addon_config.ml` |
+| L2 | D3. `masc exact-addon-setup`, 두 설치 스크립트, 붙일 때 이미지 label 확인 | `bin/main_eio.ml`, `lib/exact_addon_setup.ml`, `scripts/install-local-build.sh`, `scripts/install.sh`, `lib/lane_addon/lane_addon_worker.ml` |
 | L3 | §3.5. worker 시작 때 기록 판 훑기 | `addons/exact_worker.py` |
 | L4 | 안내서. 선언 예시를 `package = "<id>"` 로, 고정 package 는 판을 맞추라고 | `docs/guides/lane-addon-toml.md`, 네 README |
 

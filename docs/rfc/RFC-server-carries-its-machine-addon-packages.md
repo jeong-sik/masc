@@ -152,9 +152,10 @@ related: ["server-carries-its-exact-worker-packages", "an-installed-radio-statio
 - worker 는 S(n) 옆에 있는 것만 쓴다. host 패키지 폴더는 worker 를 그 자리에 깐 설치만 쓴다.
 - 그래서 새 서버가 뜬 뒤에는 도구 설명, worker, manifest, 스킬이 같은 빌드다. 12-11 과 12-17 의 짝은 생기지 않는다.
 - revision 을 올리지 않은 PR 도 새 폴더를 낸다. §1.4 의 실패가 없어진다.
-- 남는 틈은 셋이다.
+- 남는 틈은 넷이다.
   - 설치 뒤 서버를 다시 띄우기 전: 도는 서버는 옛 폴더를 쓰고, 옆의 worker 는 이미 새것이다. 그 사이 worker 가 다시 뜨면 새 worker 와 옛 manifest 가 짝을 이룬다. 지금도 있는 틈이다(§9 Q2).
   - `--no-browser-addon`: 이 설치는 옛 worker 를 남기고 경고만 한다(`install-local-build.sh` 914~928행). host 패키지는 쓰지 않는다. 그런데 같은 내용의 폴더가 앞선 설치로 이미 있으면, 새 서버는 그 폴더와 옛 worker 를 붙인다. 패키지 내용은 같고 worker 코드만 옛것이다.
+  - 릴리스 설치(`install.sh`)를 같은 prefix 에 덮을 때: 릴리스는 machine worker 를 깔지 않으므로 앞선 `install-local-build.sh` 의 worker 가 새 서버 옆에 남는다. 같은 내용의 폴더가 이미 있으면 새 서버가 그 폴더와 옛 worker 를 붙인다. `--no-browser-addon` 과 같은 꼴이고, 닫는 길은 Q3 이다.
   - 이미지 태그는 여전히 revision 이름이다. revision 을 올리지 않고 `Dockerfile` 을 바꾸면 새 설치가 같은 태그를 새 이미지로 옮긴다. 도는 옛 서버는 label 이 달라 다시 띄울 때까지 그 Exact worker 를 다시 시작하지 못한다. 막히는 쪽으로 실패하고, Exact RFC §3.3 이 공용 파일에 대해 받아들인 것과 같다.
 
 ## 5. 대안
@@ -217,6 +218,7 @@ related: ["server-carries-its-exact-worker-packages", "an-installed-radio-statio
 ## 9. 열린 질문
 
 - Q1. 명령 이름을 `carried-addon-setup` 으로 바꿔도 되나. §6 의 마지막 비용이 따른다. 이름을 그대로 두면 「exact」 가 Exact 가 아닌 패키지도 부르게 된다.
+  - 답(사용자, 12-18): 바꾼다. 옛 이름은 남기지 않는다.
 - Q2. §4 의 첫 틈(설치 뒤, 서버 재시작 전의 worker 재시작). 닫으려면 worker 실행 파일도 판마다 따로 둬야 한다. 이 RFC 범위 밖이다.
 - Q3. 릴리스 산출물에는 DOS·MSX worker 가 없다(`install-local-build.sh` 141~143행). 그 설치에서 DOS 를 쓰는 길은 이 RFC 범위 밖이다.
 - Q4. DOS·MSX 의 container 판(`lane.toml`, `Dockerfile`, `docs/examples/lane-addons/` 의 예시)을 계속 둘지는 이 RFC 가 정하지 않는다.

@@ -84,7 +84,8 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 - `host_process` 패키지의 worker는 masc 실행 파일 옆에서만 찾는다. `PATH`는 보지 않는다.
   옆에 없으면 붙지 않고, 「is not installed beside MASC」로 알린다. 다른 판의 worker가 `PATH`에
   있어도 쓰지 않는다.
-- `host_process` 패키지 선언도 `operator_authority = true`가 있어야 worker가 뜬다.
+- `host_process` 패키지는 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
+  「host_process execution requires operator configuration」으로 거절한다.
 - 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 label을 보지 않고 worker를 `PATH`에서 찾으며,
   revision도 그대로다.
   같은 폴더라도 `manifest_path`를 `package`로 바꾸면 revision이 바뀌어 worker를 새로 띄운다.

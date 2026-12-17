@@ -39,8 +39,9 @@ Detach/disable removes the worker, not its named volume. It does not save live
 CPU/RAM state automatically. Save a checkpoint and confirm its receipt before
 stopping a machine you want to resume. A replacement MSX worker starts
 unloaded; restore an explicit checkpoint after it becomes available. A
-replacement DOS worker picks the game up from its autosave, when one is
-there, before its first call.
+replacement DOS worker resumes its autosave before its first call when the
+machine was still running at that autosave: the mark `autosave.current` sits
+beside it. A machine that was ejected, exited or faulted starts unloaded.
 
 ## Run a machine as a host process
 
@@ -77,11 +78,15 @@ sources = []
   `scripts/install-local-build.sh --machine-workers` installs
   `masc-dos-addon-worker` and `masc-msx-addon-worker` beside the server, then
   writes both packages with `masc carried-addon-setup --host-packages`. A
-  later install that finds either worker beside the server builds and
-  replaces both without the option, and writes the packages again. A
-  declaration with `package` starts the worker only from beside the MASC
-  executable and never reads `PATH`. `masc-native-addon-launcher` must be
-  there too. Restart the server after the install.
+  later `install-local-build.sh` run that finds either worker beside the
+  server builds and replaces both without the option, and writes the
+  packages again. `scripts/install.sh` installs no machine worker, so a
+  release installed into the same prefix leaves the workers of the earlier
+  build beside the new server; run `install-local-build.sh` from the
+  server's commit again. A declaration with `package` starts the worker
+  only from beside the MASC executable and never reads `PATH`.
+  `masc-native-addon-launcher` is looked up beside MASC first, then on
+  `PATH`. Restart the server after the install.
 - **Switching from `manifest_path`:** change the line to
   `package = "dos-machine-host"` and keep `operator_authority = true`. The
   revision changes, so the worker is replaced once. Its state directory stays:

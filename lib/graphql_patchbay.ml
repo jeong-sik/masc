@@ -3077,7 +3077,9 @@ let checks_to_store ~kept checks =
      lists cannot write back each other's old list.
    - A delete holds it from the member check through the unlink, so no save,
      config patch, assignment, keeper_up or declaration commit can land in
-     between and bring the group file back or join the group unseen.
+     between and bring the group file back or join the group unseen. It
+     also refuses while a Keeper config journal awaits recovery, because
+     recovery writes a Keeper file back without this lock.
    - An assignment holds it because the config patch writes Keeper files
      under this lock alone.
    A Keeper file edited outside the server can still name a group with no
@@ -3172,7 +3174,7 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Delete_group_validation_failure reason
   | Ok valid_id -> (
-      let delete () =
+      let delete_unreferenced () =
         let referenced_by, unreadable =
           keeper_references_for_group ~exact_slug:false ~base_path valid_id
         in
@@ -3203,6 +3205,41 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
                   }
             | Error (Keeper_group_config.Delete_io_error msg) ->
                 Delete_group_validation_failure msg)
+      in
+      (* A Keeper config journal that awaits recovery writes its
+         before-image back on restart, and that file can name this group
+         while no Keeper file does now. Every journal is staged by a commit
+         that holds the group config lock, so none appears while this delete
+         holds it. [check_resolved] also confirms that a cleared journal
+         stays cleared. *)
+      let delete () =
+        let refused reason =
+          Delete_group_validation_failure
+            (Printf.sprintf "group '%s' cannot be deleted: %s"
+               (Patchbay_first_class.slug_to_string valid_id)
+               reason)
+        in
+        match
+          Keeper_config_journal.check_resolved
+            ~runtime_config_path:
+              (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+        with
+        | Ok () -> delete_unreferenced ()
+        | Error (Keeper_config_journal.Pending record) ->
+            refused
+              (Printf.sprintf
+                 "a Keeper configuration write awaits recovery (tx=%s \
+                  keeper=%s), and recovery may write that Keeper file back \
+                  naming this group; restart the server to recover"
+                 record.Keeper_config_journal.tx_id
+                 record.Keeper_config_journal.keeper_name)
+        | Error (Keeper_config_journal.Unreadable detail) ->
+            refused
+              ("the Keeper configuration journal cannot be read: " ^ detail)
+        | Error (Keeper_config_journal.Retirement_unconfirmed detail) ->
+            refused
+              ("clearing the Keeper configuration journal is unconfirmed: "
+             ^ detail)
       in
       match with_group_config_lock ~base_path delete with
       | Error reason -> Delete_group_validation_failure reason

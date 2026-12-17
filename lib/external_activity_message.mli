@@ -11,10 +11,13 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
     - [{"status":"shown", "author", "author_id", "text", "truncated"}]: the
       text is masked with the secrets the Keeper had when it arrived and with
       those it has now, like its conversation, then cut to a preview. It is
-      empty when the message had none, such as a lone attachment. A reply or
-      a post has no author: the Keeper wrote it. A post adds
-      [attachments], the files it sent as [{"name", "media_type", "bytes"}];
-      a row without the field did not record its files.
+      empty when the message had none, such as a lone attachment. It holds
+      the line per file the gateway adds for the Keeper only for a message
+      recorded before files were listed, which has no [attachments]. A reply or a
+      post has no author: the Keeper wrote it. A post and an inbound message
+      add [attachments], the files sent as [{"name", "media_type", "bytes"}],
+      each value [null] where the service gave none; a row without the field
+      did not record its files.
     - [{"status":"missing"}]: the record no longer holds the message, or a
       reply's answer is not written yet.
     - [{"status":"withheld"}]: the record names another Keeper, workspace,

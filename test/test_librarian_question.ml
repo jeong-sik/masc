@@ -188,6 +188,7 @@ let external_person_observation_keeps_its_scope () =
     ; content_ref = None
     ; received_at = 1_763_600_000.0
     ; metadata = []
+    ; attachments = None
     }
   in
   let unit (item : Attention.item) : Read_unit.t =

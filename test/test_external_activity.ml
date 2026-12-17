@@ -614,7 +614,7 @@ let same_event_in_two_workspaces () =
         external_message = None; source_label = "slack";
         actor = { actor_id = Some "U"; display_name = None;
                   authority = Keeper_chat_store.External; account = None };
-        urgency = Mention; content_preview; content_ref = None; received_at = 1.; metadata = [] } in
+        urgency = Mention; content_preview; content_ref = None; received_at = 1.; metadata = []; attachments = None } in
     match Attention.For_testing.record_with_clock ~now:(fun () -> 1.) ~base_path item with
     | `Recorded -> ()
     | `Duplicate _ | `Error _ -> fail "expected a new attention record" in
@@ -654,7 +654,7 @@ let chat_messages () =
         actor = { actor_id = Some "U"; display_name = Some "Mina";
                   authority = Keeper_chat_store.External; account = None };
         urgency = Direct_message; content_preview = content; content_ref = None;
-        received_at = 1.; metadata = [] } in
+        received_at = 1.; metadata = []; attachments = None } in
     match Attention.record ~base_path item with
     | `Recorded -> ()
     | `Duplicate _ | `Error _ -> fail "attention item not recorded" in
@@ -709,6 +709,58 @@ let chat_messages () =
   Sys.remove log;
   check bool "a deleted record takes its text with it" true
     (messages (enrich ()) = List.map (Option.map (fun _ -> `Assoc ["status", `String "missing"])) expected)
+
+(* An inbound row shows what was written, not the file lines the Keeper reads,
+   and lists the files beside it. *)
+let inbound_files () =
+  Eio_main.run @@ fun _ ->
+  let module Attention = Keeper_external_attention in
+  let base_path = Filename.temp_dir "external-activity-files-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let directory = Common.masc_dir_from_base_path ~base_path in
+  Unix.mkdir directory 0o700;
+  Unix.putenv Env_config_core.secret_dir_env_key "";
+  let secrets = List.fold_left Filename.concat directory ["secrets"; "studio"; "env"] in
+  Fs_compat.mkdir_p secrets;
+  let secret_file = Filename.concat secrets "SERVICE_KEY" in
+  Out_channel.with_open_bin secret_file (fun file -> output_string file "studio.private!");
+  let record id ~written content attachments =
+    let item : Attention.item =
+      { event_id = id; dedupe_key = id; keeper_name = "studio";
+        conversation = { conversation_id = "C"; surface = Surface_ref.Discord {
+          guild_id = Some "G"; channel_id = "C"; channel_name = Some "general";
+          parent_channel_id = None; thread_id = None } };
+        external_message = None; source_label = "discord";
+        actor = { actor_id = Some "U"; display_name = Some "Mina";
+                  authority = Keeper_chat_store.External; account = None };
+        urgency = Direct_message; content_preview = content; content_ref = None;
+        received_at = 1.; metadata = []; attachments } in
+    match Attention.record ~activity_text:written ~base_path item with
+    | `Recorded -> ()
+    | `Duplicate _ | `Error _ -> fail "attention item not recorded" in
+  let cat = Attention.attachment ~name:(Some "cat.png") ~media_type:(Some "image/png") ~bytes:(Some 68) in
+  let key = Attention.attachment ~name:(Some "studio.private!.txt") ~media_type:None ~bytes:None in
+  record "photo" ~written:"사진이에요" "사진이에요\n[file] cat.png (68 bytes, image/png)" (Some [cat]);
+  record "alone" ~written:"" "[file] cat.png (68 bytes, image/png)" (Some [cat]);
+  record "plain" ~written:"그냥 글" "그냥 글" (Some []);
+  record "named" ~written:"" "[file] studio.private!.txt" (Some [key]);
+  List.iteri (fun index key ->
+    A.observe ~base_path ~owner:keeper ~key ~at:(float_of_int (index + 1)) ~source:(A.Attention { event_id = key })
+      (A.Chat { channel = Discord { guild_id = Some "G" }; room = Some "general"; interaction = Message }))
+    ["photo"; "alone"; "plain"; "named"];
+  (* The name was masked when the file arrived: a secret taken away later
+     does not bring it back. *)
+  Sys.remove secret_file;
+  let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
+  let file = `Assoc ["name", `String "cat.png"; "media_type", `String "image/png"; "bytes", `Int 68] in
+  let masked = `Assoc ["name", `String "[REDACTED].txt"; "media_type", `Null; "bytes", `Null] in
+  let shown text files =
+    `Assoc ["status", `String "shown"; "author", `String "Mina"; "author_id", `String "U";
+            "text", `String text; "truncated", `Bool false; "attachments", `List files] in
+  check (list string) "the written text beside its files"
+    (List.map Yojson.Safe.to_string
+       [shown "" [masked]; shown "그냥 글" []; shown "" [file]; shown "사진이에요" [file]])
+    (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry)) (entries page))
 
 (* A reply shows the answer its operation wrote for the turn the channel
    received; a post shows the row it wrote and the files it sent. *)
@@ -798,4 +850,5 @@ let () =
                  test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
+                 test_case "inbound files beside the written text" `Quick inbound_files;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces]]

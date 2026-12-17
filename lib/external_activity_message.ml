@@ -7,7 +7,7 @@ module By_event = Map.Make (String)
    whole message is in the Keeper's conversation. *)
 let preview_bytes = 480
 
-type attachment = { name : string; media_type : string option; bytes : int option }
+type attachment = { name : string option; media_type : string option; bytes : int option }
 
 type message =
   | Shown of {
@@ -62,8 +62,12 @@ let message ~redact row items =
   | None -> if items = [] then Missing else Withheld
   | Some item ->
     let text, truncated = preview ~redact (Attention.activity_text item) in
+    let attachments = Option.map (List.map (fun (file : Attention.attachment) ->
+      { name = Option.map redact file.name; media_type = Option.map redact file.media_type;
+        bytes = file.bytes }))
+      item.attachments in
     Shown { author = Option.map redact item.actor.display_name; author_id = item.actor.actor_id;
-            text; truncated; attachments = None }
+            text; truncated; attachments }
 
 (* Only the operation's terminal answer is the Keeper's reply. A request
    failure shares that slot and a settled failure has its own; neither is
@@ -108,7 +112,7 @@ let sent_files ~redact (row : Keeper_chat_store.chat_message) =
   List.filter_map (fun block ->
     match block with
     | Keeper_chat_blocks.Attach { name; mime_type; size_bytes; _ } ->
-        Some { name = redact name; media_type = Option.map redact mime_type;
+        Some { name = Some (redact name); media_type = Option.map redact mime_type;
                bytes = size_bytes }
     | Text _ | Heading _ | Unordered_list _ | Callout _ | Table _ | Code _ | Mermaid _
     | Chart _ | Svg _ | Voice _ | Image _ | Link _ | Fusion _ | Status _ | Trace _
@@ -128,7 +132,7 @@ let outgoing ~redact row wanted conversation =
   | [ _ ] | _ :: _ :: _ -> Withheld
 
 let attachment_json { name; media_type; bytes } =
-  `Assoc ["name", `String name;
+  `Assoc ["name", (match name with Some value -> `String value | None -> `Null);
           "media_type", (match media_type with Some value -> `String value | None -> `Null);
           "bytes", (match bytes with Some value -> `Int value | None -> `Null)]
 

@@ -177,6 +177,7 @@ let test_personal_evidence_survives_replay () =
     ; content_ref = None
     ; received_at = 100.
     ; metadata = []
+    ; attachments = None
     }
   in
   let write source = Direct.remember_personal ~claim ~category:Types.Constraint source in

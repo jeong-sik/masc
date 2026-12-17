@@ -364,8 +364,18 @@ let slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts =
 let slack_attention_key ~channel_id ~ts =
   Printf.sprintf "slack:%s:%s" (slack_conversation_id ~channel_id) ts
 
+(* What the timeline lists for the message's files: never their permalink. *)
+let attention_attachments files =
+  List.map
+    (fun (file : Gw.inbound_file) ->
+       Keeper_external_attention.attachment ~name:file.if_name ~media_type:file.if_mimetype
+         ~bytes:file.if_size)
+    files
+
+(* [content] is what the Keeper reads, with a line per file; [text] is the
+   message before those lines, which the timeline shows beside the files. *)
 let record_external_attention ~activity_team_id ~base_dir ~keeper_name ~team_id ~channel_id
-    ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~mentions_bot
+    ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~text ~files ~mentions_bot
     ~route ~urgency =
   let surface =
     slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts
@@ -402,13 +412,14 @@ let record_external_attention ~activity_team_id ~base_dir ~keeper_name ~team_id 
         ]
         @ metadata_opt "slack_team_id" team_id
         @ metadata_opt "slack_thread_ts" thread_ts
+    ; attachments = Some (attention_attachments files)
     }
   in
   (* The event workspace may differ from the gateway's login. Keep the
      activity label separate from the durable attention and replay route. *)
   let* () =
     match Keeper_external_attention.record ?slack_activity_team_id:activity_team_id
-            ~base_path:base_dir item with
+            ~activity_text:text ~base_path:base_dir item with
     | `Recorded | `Duplicate _ -> Ok ()
     | `Error error ->
       Log.Server.warn "slack external attention record failed (channel=%s keeper=%s): %s"
@@ -801,7 +812,7 @@ let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
 
 let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
-    ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~files ~ts ~mentions_bot
+    ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
   record_event_workspace app team_id;
   match resolved_binding with
@@ -894,7 +905,7 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
     let attention_event_id =
       record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
         ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
-        ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text
+        ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~text:written_text ~files
         ~mentions_bot:(mentions_bot || is_app_mention) ~route:"triggered"
         ~urgency
     in
@@ -1073,6 +1084,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
       ; mentioned_user_ids = _; context_entities; sender_team_id } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
+    let written_text = text in
     let text = Gw.text_with_files ~text ~files in
     match bot_id with
     | Some _ ->
@@ -1087,17 +1099,19 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
         ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
-        ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~files ~ts ~mentions_bot
-        ~is_app_mention:false ~conversation ~context_entities)
+        ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
+        ~mentions_bot ~is_app_mention:false ~conversation ~context_entities)
   | Gw.App_mention
       { channel_id; thread_ts; user_id; text; ts; files; team_id = event_team_id; sender_team_id }
     ->
+    let written_text = text in
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
       ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
-      ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~files ~ts ~mentions_bot:true
+      ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~written_text ~files ~ts
+      ~mentions_bot:true
       ~is_app_mention:true
       ~conversation:None ~context_entities:[]
   | Gw.Reaction_added _ ->
@@ -2063,11 +2077,8 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
          remembered_user_name ~base_dir ~user_id
            (resolved_user_name ?user_directory ~user_id user_name)
        in
-       let text =
-         Gw.text_with_files
-           ~text:(render_text ?user_directory ?bot_user_id ~keeper_name text)
-           ~files
-       in
+       let written_text = render_text ?user_directory ?bot_user_id ~keeper_name text in
+       let text = Gw.text_with_files ~text:written_text ~files in
        if String.equal (String.trim text) "" then begin
          Slack_observability.record_ambient Slack_observability.Ambient_dropped_empty;
          Ok (Gw.Intentionally_ignored Gw.Empty_message)
@@ -2078,8 +2089,8 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
          let channel_name = resolve_channel_name ~base_dir ~token:(gateway_bot_token app) ~channel_id in
          let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
            ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
-           ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~mentions_bot
-           ~route:"ambient" ~urgency:Keeper_external_attention.Ambient
+           ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~text:written_text ~files
+           ~mentions_bot ~route:"ambient" ~urgency:Keeper_external_attention.Ambient
            |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
          let* _ = restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original in
          let* route = original_route original in
@@ -2347,7 +2358,12 @@ module For_testing = struct
   let submit_thread_message = submit_thread_message
   let app_bot_token = app_bot_token
   let suggested_prompts_for_keeper = suggested_prompts_for_keeper
-  let record_external_attention = record_external_attention ~activity_team_id:None
+  (* A message without files: the Keeper reads what was written. *)
+  let record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id ~channel_name
+      ~thread_ts ~ts ~user_id ~user_name ~content ~mentions_bot ~route ~urgency =
+    record_external_attention ~activity_team_id:None ~base_dir ~keeper_name ~team_id
+      ~channel_id ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~text:content
+      ~files:[] ~mentions_bot ~route ~urgency
   let resolve_event_identity = resolve_event_identity
 end
 

@@ -83,6 +83,15 @@ type actor = {
   account : account_evidence option;
 }
 
+type attachment = {
+  name : string option;
+  media_type : string option;
+  bytes : int option;
+}
+
+let attachment ~name ~media_type ~bytes =
+  { name; media_type; bytes = Option.bind bytes (fun bytes -> if bytes >= 0 then Some bytes else None) }
+
 type item = {
   event_id : string;
   dedupe_key : string;
@@ -96,6 +105,7 @@ type item = {
   content_ref : string option;
   received_at : float;
   metadata : (string * string) list;
+  attachments : attachment list option;
 }
 
 type record_result =
@@ -244,6 +254,48 @@ let actor_of_json json =
           account;
         }
 
+let attachment_to_json { name; media_type; bytes } =
+  `Assoc
+    (Json_util.string_field_if_present "name" name
+     @ Json_util.string_field_if_present "media_type" media_type
+     @ (match bytes with Some bytes -> [ ("bytes", `Int bytes) ] | None -> []))
+
+(* Written only by {!attachment_to_json}, so any other shape is refused. *)
+let attachment_of_json json =
+  let optional_string field =
+    match Json_util.assoc_member_opt field json with
+    | None -> Ok None
+    | Some (`String value) -> Ok (Some value)
+    | Some _ -> Error (Printf.sprintf "attachment %s is not a string" field)
+  in
+  match json with
+  | `Assoc _ ->
+      let* name = optional_string "name" in
+      let* media_type = optional_string "media_type" in
+      let* bytes =
+        match Json_util.assoc_member_opt "bytes" json with
+        | None -> Ok None
+        | Some (`Int bytes) when bytes >= 0 -> Ok (Some bytes)
+        | Some _ -> Error "attachment bytes is not a size"
+      in
+      Ok { name; media_type; bytes }
+  | _ -> Error "attachment is not an object"
+
+let attachments_of_json json =
+  match Json_util.assoc_member_opt "attachments" json with
+  | None -> Ok None
+  | Some (`List items) ->
+      let* attachments =
+        List.fold_right
+          (fun item acc ->
+            let* acc = acc in
+            let* attachment = attachment_of_json item in
+            Ok (attachment :: acc))
+          items (Ok [])
+      in
+      Ok (Some attachments)
+  | Some _ -> Error "attachments is not a list"
+
 let item_to_json item =
   `Assoc
     ([ ("event_id", `String item.event_id);
@@ -260,7 +312,10 @@ let item_to_json item =
     @ (match item.external_message with
       | None -> []
       | Some ref_ -> [ ("external_message", external_message_ref_to_json ref_) ])
-    @ Json_util.string_field_if_present "content_ref" item.content_ref)
+    @ Json_util.string_field_if_present "content_ref" item.content_ref
+    @ (match item.attachments with
+      | None -> []
+      | Some attachments -> [ ("attachments", `List (List.map attachment_to_json attachments)) ]))
 
 let item_of_json json =
   let* event_id = Json_util.require_string json "event_id" in
@@ -294,6 +349,7 @@ let item_of_json json =
     | Some obj -> Json_util.string_assoc_of_json obj
   in
   let* metadata = metadata in
+  let* attachments = attachments_of_json json in
   Ok
     {
       event_id;
@@ -308,6 +364,7 @@ let item_of_json json =
       content_ref = Json_util.assoc_string_opt "content_ref" json;
       received_at;
       metadata;
+      attachments;
     }
 
 let event_to_json = function
@@ -678,18 +735,27 @@ let activity_text item =
   List.assoc_opt activity_masked_key item.metadata
   |> Option.value ~default:item.content_preview
 
-let with_activity_facts ?slack_activity_team_id ~base_path item =
+let with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item =
   let team = match item.conversation.surface, slack_activity_team_id with
     | Slack { team_id; _ }, Some observed when team_id <> Some observed -> [activity_team_key, observed]
     | (Slack _ | Discord _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _), (Some _ | None) -> [] in
+  let redaction =
+    Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:item.keeper_name in
   let masked =
-    let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:item.keeper_name in
-    let text = Keeper_secret_redaction.redact_text redaction item.content_preview in
+    let written = Option.value activity_text ~default:item.content_preview in
+    let text = Keeper_secret_redaction.redact_text redaction written in
     if String.equal text item.content_preview then [] else [activity_masked_key, text] in
-  { item with metadata = item.metadata @ team @ masked }
+  (* A file name can hold a secret as the text can; the Keeper reads the
+     files from the text, so these names are only for display. *)
+  let mask = Option.map (Keeper_secret_redaction.redact_text redaction) in
+  let attachments =
+    Option.map (List.map (fun (file : attachment) ->
+      { file with name = mask file.name; media_type = mask file.media_type }))
+      item.attachments in
+  { item with metadata = item.metadata @ team @ masked; attachments }
 
-let record ?slack_activity_team_id ~base_path item =
-  match with_activity_facts ?slack_activity_team_id ~base_path item with
+let record ?slack_activity_team_id ?activity_text ~base_path item =
+  match with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
      is refused like any other failed write. *)

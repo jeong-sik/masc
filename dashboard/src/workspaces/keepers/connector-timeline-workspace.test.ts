@@ -1393,6 +1393,20 @@ describe('Keeper workspace connector timeline', () => {
     expect(originals.sort()).toEqual(['art', 'studio'])
   })
 
+  it('lists the files of an inbound message beside what was written', async () => {
+    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '', truncated: false,
+      attachments: [{ name: null, media_type: 'image/png', bytes: 68 }] }
+    const activity = vi.fn(() => activityPage([{ ...incoming, message: shown }]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const chip = await view.findByText('이름 없는 파일')
+    const row = chip.closest('article')!
+    expect(row.querySelector('.ct-message')?.textContent?.trim()).toBe('Mina')
+    expect(Array.from(row.querySelectorAll('.ct-file'), node => node.textContent?.replaceAll(/\s+/g, ' ').trim()))
+      .toEqual(['이름 없는 파일 68 B'])
+  })
+
   it('shows what the sender said under its row and says so when it cannot', async () => {
     const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '<b>시안</b> 확인 부탁해요', truncated: true }
     const activity = vi.fn(() => activityPage([
@@ -1436,7 +1450,7 @@ describe('Keeper workspace connector timeline', () => {
     expect(rows.map(row => Array.from(row.querySelectorAll('.ct-file'), flat))).toEqual([
       ['a.png 68 B', 'b.png 2.0 KB', 'c.png 1 B', 'd.png 1 B', '외 2개'], ['only.png 10 B'], [], [],
     ])
-    expect(rows[0]?.querySelector('.ct-files')?.getAttribute('aria-label')).toBe('보낸 파일 6개')
+    expect(rows[0]?.querySelector('.ct-files')?.getAttribute('aria-label')).toBe('첨부 파일 6개')
   })
 
   it('separates matching channel names by recorded workspace while leaving unscoped rows searchable', async () => {

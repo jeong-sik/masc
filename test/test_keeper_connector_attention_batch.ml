@@ -142,6 +142,7 @@ let connector_attention_stimulus
     ; content_ref = None
     ; received_at = arrived_at
     ; metadata = [ "route", "ambient" ]
+    ; attachments = None
     }
   in
   (match A.record ~base_path item with

@@ -69,6 +69,18 @@ type actor = {
       account reference without proving authorship of the original message. *)
 }
 
+type attachment = private {
+  name : string option;  (** [None] when the service gave the file no name. *)
+  media_type : string option;
+  bytes : int option;
+}
+(** A file that came with the message, as the gateway saw it. Its bytes and
+    address are not kept here. Made only by {!attachment}. *)
+
+val attachment : name:string option -> media_type:string option -> bytes:int option -> attachment
+(** A size below zero is not a size: it is kept as unknown, so every stored
+    file reads back. *)
+
 type item = {
   event_id : string;
   dedupe_key : string;
@@ -82,6 +94,9 @@ type item = {
   content_ref : string option;
   received_at : float;
   metadata : (string * string) list;
+  attachments : attachment list option;
+      (** The files of the message. [None] for an item recorded before the
+          gateway listed them, distinct from a message with none. *)
 }
 
 val original_message_account : item -> Connector_account_ref.t option
@@ -138,12 +153,18 @@ val dedup_window_bytes : int
     window, if any, and does not include earlier rows. Exposed for tests that
     need to size input past the window. *)
 
-val record : ?slack_activity_team_id:string -> base_path:string -> item -> record_result
+val record :
+  ?slack_activity_team_id:string -> ?activity_text:string -> base_path:string -> item ->
+  record_result
 (** [slack_activity_team_id] labels the Slack activity receipt. If omitted,
-    the activity uses the item's workspace when known. The item's routing
-    identity and text are stored as received. Its metadata also keeps a
-    workspace that differs from the item's, and the masked text when the
-    message held a secret, for {!activity_channel} and {!activity_text}.
+    the activity uses the item's workspace when known. [activity_text] is the
+    message as written, before the gateway added a line per file for the
+    Keeper; it defaults to [content_preview]. The item's routing identity and
+    text are stored as received; its files' names and media types are masked
+    with the Keeper's secrets. Its metadata also keeps a workspace that
+    differs from the item's, and [activity_text] masked with the Keeper's
+    secrets when that differs from [content_preview], for
+    {!activity_channel} and {!activity_text}.
 
     Appends [Recorded item] unless [event_id] already appears within the
     last {!dedup_window_bytes} of the log or in the one row crossing its
@@ -163,9 +184,11 @@ val activity_channel : item -> External_activity.channel option
 
 val activity_text : item -> string
 (** The message as the timeline may start from: masked with the secrets the
-    Keeper had when it arrived. A secret replaced since then is no longer
-    known to the redaction, so the text as received would show it. Secrets
-    added later still have to be masked by the reader. *)
+    Keeper had when it arrived, and, for an item that lists its files,
+    without the file lines the gateway added. An item recorded before files
+    were listed reads with those lines. A secret replaced since then is no longer known to the
+    redaction, so the text as received would show it. Secrets added later
+    still have to be masked by the reader. *)
 
 val attention_path : base_path:string -> keeper_name:string -> string
 

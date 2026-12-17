@@ -135,6 +135,7 @@ let external_attention_item ?(urgency = A.Ambient) ?(preview = "ambient TOKEN-12
     content_ref = None;
     received_at = 123.0;
     metadata = [ ("route", "ambient") ];
+    attachments = None;
   }
 
 (* Quiet observation: no mention / board / scope trigger and no task backlog, so

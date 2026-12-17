@@ -56,6 +56,7 @@ let item ?(dedupe_key = "discord:chan-1:msg-1") ?(keeper_name = "alpha")
     content_ref = None;
     received_at;
     metadata = [ ("fixture", "yes") ];
+    attachments = None;
   }
 
 let check_roundtrip name encode decode value =
@@ -80,6 +81,42 @@ let test_json_roundtrip () =
   check_roundtrip "item" A.item_to_json A.item_of_json att;
   check_roundtrip "recorded event" A.event_to_json A.event_of_json
     (A.Recorded att)
+
+(* The files of a message keep their own shape: an item from before they were
+   listed reads as not listing them, not as a message without files. *)
+let test_attachments_roundtrip () =
+  let files =
+    { (item ()) with
+      A.attachments =
+        Some
+          [ A.attachment ~name:(Some "cat.png") ~media_type:(Some "image/png") ~bytes:(Some 68);
+            A.attachment ~name:None ~media_type:None ~bytes:None ] }
+  in
+  Alcotest.(check (option int)) "a size below zero is unknown" None
+    (A.attachment ~name:None ~media_type:None ~bytes:(Some (-1))).A.bytes;
+  check_roundtrip "listed files" A.item_to_json A.item_of_json files;
+  check_roundtrip "no files" A.item_to_json A.item_of_json
+    { (item ()) with A.attachments = Some [] };
+  let without_field =
+    match A.item_to_json (item ()) with
+    | `Assoc fields -> `Assoc (List.remove_assoc "attachments" fields)
+    | json -> json
+  in
+  Alcotest.(check bool) "an older item lists no files" true
+    (Result.map (fun (decoded : A.item) -> decoded.attachments) (A.item_of_json without_field)
+     = Ok None);
+  let with_attachments value =
+    match A.item_to_json (item ()) with
+    | `Assoc fields -> `Assoc (("attachments", value) :: List.remove_assoc "attachments" fields)
+    | json -> json
+  in
+  List.iter
+    (fun (label, value) ->
+      Alcotest.(check bool) label true (Result.is_error (A.item_of_json (with_attachments value))))
+    [ ("a list is required", `String "cat.png");
+      ("an object per file", `List [ `String "cat.png" ]);
+      ("a name is a string", `List [ `Assoc [ ("name", `Int 1) ] ]);
+      ("a size is not negative", `List [ `Assoc [ ("bytes", `Int (-1)) ] ]) ]
 
 let with_temp_base name f =
   let base_path = temp_base_path name in
@@ -543,6 +580,7 @@ let () =
     [
       ( "json",
         [ Alcotest.test_case "surface/item/event roundtrip" `Quick test_json_roundtrip
+        ; Alcotest.test_case "attachments roundtrip" `Quick test_attachments_roundtrip
         ; Alcotest.test_case "account requires a matching origin" `Quick
             test_account_requires_matching_origin
         ]

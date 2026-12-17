@@ -721,6 +721,7 @@ let static_out_ports =
     Patchbay_first_class.Out_task_cancelled;
     Patchbay_first_class.Out_verdict_approved;
     Patchbay_first_class.Out_verdict_rejected;
+    Patchbay_first_class.Out_verdict_stopped;
 
     Patchbay_first_class.Out_group_all_idle;
     Patchbay_first_class.Out_check_passed;

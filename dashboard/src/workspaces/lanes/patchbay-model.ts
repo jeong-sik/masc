@@ -437,6 +437,7 @@ export type ParsedOutPort =
   | { readonly kind: 'task_claimed' | 'task_started' | 'task_done' | 'task_cancelled' }
   | { readonly kind: 'verdict_approved' }
   | { readonly kind: 'verdict_rejected' }
+  | { readonly kind: 'verdict_stopped' }
   | { readonly kind: 'turn_closed' }
   | { readonly kind: 'approval_requested' }
   | { readonly kind: 'approval_approved' }
@@ -514,7 +515,7 @@ export const DOMAIN_SOURCES: readonly {
   readonly ports: readonly string[]
 }[] = [
   { source: 'tasks', ports: ['task_submitted', 'task_created', 'task_claimed', 'task_started', 'task_done', 'task_cancelled', 'all'] },
-  { source: 'verifier', ports: ['verdict_approved', 'verdict_rejected'] },
+  { source: 'verifier', ports: ['verdict_approved', 'verdict_rejected', 'verdict_stopped'] },
   { source: 'board', ports: ['all'] },
 ]
 
@@ -754,6 +755,7 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
       case 'verifier':
         if (portRaw === 'verdict_approved') return { raw, owner, port: { kind: 'verdict_approved' } }
         if (portRaw === 'verdict_rejected') return { raw, owner, port: { kind: 'verdict_rejected' } }
+        if (portRaw === 'verdict_stopped') return { raw, owner, port: { kind: 'verdict_stopped' } }
         return null
       case 'board':
         return portRaw === 'post_published' || portRaw === 'comment_published' || portRaw === 'upvoted'
@@ -775,6 +777,8 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
       return { raw, owner, port: { kind: 'verdict_approved' } }
     case 'verdict_rejected':
       return { raw, owner, port: { kind: 'verdict_rejected' } }
+    case 'verdict_stopped':
+      return { raw, owner, port: { kind: 'verdict_stopped' } }
     case 'turn_closed':
       return { raw, owner, port: { kind: 'turn_closed' } }
     case 'approval_requested':
@@ -871,6 +875,7 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
       return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
+    case 'verdict_stopped':
       return ['verification', 'task', 'goal']
     case 'check_passed':
     case 'check_failed':
@@ -1814,6 +1819,8 @@ export function shortPortLabel(port: string): string {
       return '검증 승인'
     case 'verdict_rejected':
       return '검증 반려'
+    case 'verdict_stopped':
+      return '결함이 줄지 않은 반려'
     case 'turn_closed':
       return '턴 종료'
     case 'tick':

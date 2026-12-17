@@ -57,6 +57,7 @@ type out_port_kind =
   | Out_task_cancelled
   | Out_verdict_approved
   | Out_verdict_rejected
+  | Out_verdict_stopped
   | Out_group_all_idle
   | Out_goal_phase_changed
   | Out_goal_executing

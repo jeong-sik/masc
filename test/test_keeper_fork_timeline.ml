@@ -191,9 +191,20 @@ let restored_context ~base_path ~open_db ~child:_ =
       (fun () -> Sqlite3.Rc.check (Sqlite3.exec h stmt)) in
   sql "DROP INDEX fork_family_route; DROP INDEX fork_positions;";
   check "existing v1 receipts are found after upgrade" (previous last = known);
-  sql (Printf.sprintf "UPDATE forks SET digest='wrong' WHERE ticket=%Ld;
-                       UPDATE fork_events SET event='{' WHERE ticket=%Ld;" other.ticket future.ticket);
-  check "another route or future damage cannot block a verified proposal" (previous last = known);
+  sql (Printf.sprintf "UPDATE fork_events SET event='{' WHERE ticket=%Ld" future.ticket);
+  check "future damage cannot block a verified proposal" (previous last = known);
+  let unavailable () = J.member "previous_proposal_status" (receive last) = `String "unavailable" in
+  sql (Printf.sprintf "UPDATE forks SET digest='wrong' WHERE ticket=%Ld" other.ticket);
+  check "a corrupt interval cannot prove which route was edited" (unavailable ());
+  sql (Printf.sprintf "UPDATE forks SET digest='%s' WHERE ticket=%Ld" other.admission_digest other.ticket);
+  check "the repaired route is independent" (previous last = known);
+  sql (Printf.sprintf "UPDATE forks SET keeper='elsewhere' WHERE ticket=%Ld" prior.ticket);
+  check "a moved keeper column cannot hide a newer sibling" (unavailable ());
+  sql (Printf.sprintf "UPDATE forks SET keeper='%s' WHERE ticket=%Ld" keeper prior.ticket);
+  check "the original keeper is restored" (previous last = known);
+  let seq = fst (Option.get prior.settled) in
+  sql (Printf.sprintf {|UPDATE fork_events SET event='["refused","edited"]' WHERE sequence=%Ld|} seq);
+  check "a plausible refusal cannot bypass the original acknowledgement" (unavailable ());
   sql (Printf.sprintf "DROP INDEX fork_family_route; DROP INDEX fork_positions;
          UPDATE fork_events SET event='{' WHERE sequence=%Ld" (fst (Option.get prior.settled)));
   check "no superseded fallback after migration past a damaged result"

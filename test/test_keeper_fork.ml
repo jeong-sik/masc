@@ -121,6 +121,8 @@ let held_dialogue db reopen _ =
   let uncertain = step db sending (Writer_exited "lost receipt") in
   ignore (ack db uncertain);
   let recovered = reopen () in
+  check "station closure cannot forgive a lost connector receipt"
+    (S.confirm_closed recovered ~now:120. (find recovered start.id) "not evidence" = Error Invalid_transition);
   check "the lost reply holds its channel across restart" (S.held (find recovered start.id));
   let free = some (claim ~slots:3 recovered) in
   check "other channels remain usable" (free.id=peer.id && claim ~slots:3 recovered=None);
@@ -276,6 +278,74 @@ let hooks ~slots ~prepare ~deliver : Runner.hooks =
     capture = (fun _ -> failwith "unexpected delivery");
     panel = (fun ~owner:_ ~same_station:_ _ -> Runner.Prepared prepare); prepare=(fun ~owner:_ -> prepare); deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
+;;
+
+let interrupted_handoff db reopen _ =
+  let ready pair =
+    let pending = create db (fst pair) in
+    let r = some (claim db) in
+    check "claim the next input" (r.id = pending.id);
+    delivery db (snd pair) r "answer" in
+  let parent name =
+    let _ = create db (input name) in
+    let r = some (claim db) in
+    step db r (Propose (draft name)) in
+  let head = ready (dialogue "1") in
+  let follow = ready (dialogue ~speaker:"B" "2") in
+  let one = parent "one" in
+  let other = ready (dialogue ~root:"different" "3") in
+  let discord = ready (dialogue ~discord:true "4") in
+  let two = parent "two" in
+  let run ~outage =
+    let db = reopen () in
+    let observed = ref [] and started = ref false in
+    let complete, finish = Promise.create () in
+    let pending = if outage then [one;two;other;discord] else [head;follow] in
+    let deliver (r:S.row) ~receipt =
+      if r.id = head.id && outage then (
+        started := true;
+        (* A failed destination cannot acquire another room's turn. *)
+        Error "transcript offline")
+      else (observed := r.id :: !observed; Ok receipt) in
+    let changed ~keeper:_ =
+      if List.for_all (fun (r:S.row) -> Option.is_some (find db r.id).joined) pending
+         && (not outage || Option.is_some (find db head.id).last_delivery_failure)
+      then ignore (Promise.try_resolve finish () : bool) in
+    let prepare _ = Alcotest.fail "a handoff never invokes the model" in
+    Eio_main.run (fun env ->
+      Eio.Time.with_timeout_exn env#clock 10. (fun () ->
+        Eio.Switch.run (fun sw ->
+          let hooks = {(hooks ~slots:0 ~prepare ~deliver) with error=(fun ~keeper:_ _ -> ())} in
+          ignore (Runner.start ~changed ~sw db hooks);
+          Promise.await complete)));
+    let order a b =
+      List.rev !observed |> List.filter (fun id -> id=a.S.id || id=b.S.id) in
+    if outage then (
+      check "an unavailable transcript holds only its own next handoff"
+        (!started && order head follow = [] && (find db follow.id).joined=None);
+      check "parent order spans independently recorded replies" (order one two=[one.id;two.id]);
+      check "both other destinations returned exactly once"
+        (List.length !observed=4 && List.mem other.id !observed && List.mem discord.id !observed))
+    else check "the restarted transcript retains order across speakers"
+      (List.rev !observed=[head.id;follow.id]) in
+  run ~outage:true;
+  run ~outage:false
+;;
+
+let hidden_correction ~edit db _ path =
+  let first,auth = dialogue "1" in
+  ignore (create db first);
+  ignore (ack db (delivery db auth (some (claim db)) "superseded"));
+  let correction = create db (fst (dialogue "2")) in
+  ignore (ack db (step db correction Cancel));
+  let question = create db (fst (dialogue "3")) in
+  check "a cancellation is a barrier" (ok (S.previous_exchange question) = None);
+  let handle = Sqlite3.db_open path in
+  Sqlite3.Rc.check (Sqlite3.exec handle (Printf.sprintf
+    "UPDATE forks SET %s WHERE ticket=%Ld" edit correction.ticket));
+  check "a valid JSON edit moved the cancelled ticket" (Sqlite3.changes handle=1 && Sqlite3.db_close handle);
+  check "the surviving candidate cannot hide damage in its interval"
+    (match S.previous_exchange question with Error (Corrupt _) -> true | _ -> false)
 ;;
 
 let observer_is_not_an_owner db _ _ =
@@ -1004,7 +1074,12 @@ let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
     "conversations", [case "scope, transcript and replay" conversations;
-                      case "uncertain send blocks only one channel" held_dialogue];
+                      case "uncertain send blocks only one channel" held_dialogue;
+                      case "delayed handoff and recovery" interrupted_handoff;
+                      case "an edited route cannot hide a correction"
+                        (hidden_correction ~edit:"input=json_set(input,'$[2]','elsewhere')");
+                      case "a moved owner cannot hide a correction"
+                        (hidden_correction ~edit:"keeper='elsewhere'")];
     "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
                   Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];

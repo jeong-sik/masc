@@ -1373,3 +1373,46 @@ Theorem reply_refines_scoped s a next :
   reply_step s a = Some next -> step Scoped s a = Some next.
 Proof. unfold reply_step. destruct (check_reply s a); congruence. Qed.
 End Reply.
+
+(** Each canonical destination has one delivery in progress. Private
+    thoughts and station work all share the original parent queue. A
+    transcript follows its conversation across speakers. The journal still
+    assigns a single settlement sequence to all these destinations. *)
+Section Handoff.
+Context {id : Type}.
+Variable eq_id : id -> id -> bool.
+Local Notation target := (option (conversation_key id)).
+
+Definition shares_destination (a b : target) :=
+  match a,b with
+  | None,None => true
+  | Some x,Some y => same_conversation eq_id x y
+  | _,_ => false
+  end.
+
+Theorem parent_independent x :
+  shares_destination None (Some x) = false /\
+  shares_destination (Some x) None = false.
+Proof. split; reflexivity. Qed.
+
+Theorem delivery_order_for_dialogue a b :
+  shares_destination (Some a) (Some b) = true <->
+  same_conversation eq_id a b = true.
+Proof. reflexivity. Qed.
+
+Theorem same_reader_same_destination a b s d k :
+  same_reader eq_id a b s d k = true ->
+  shares_destination (Some a) (Some b) = true.
+Proof. rewrite reader_requires_order. simpl. tauto. Qed.
+
+Theorem blocked_handoff {ticket : Type} (busy : list target) (row : target * ticket) :
+  free (shares_destination) busy row = true ->
+  forall target0, In target0 busy -> shares_destination (fst row) target0 = false.
+Proof.
+  intros H t InT. unfold free in H.
+  destruct (shares_destination (fst row) t) eqn:E; [|reflexivity].
+  assert (existsb (shares_destination (fst row)) busy = true) by
+    (apply existsb_exists; exists t; auto).
+  rewrite H0 in H. discriminate.
+Qed.
+End Handoff.

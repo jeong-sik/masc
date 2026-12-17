@@ -202,8 +202,11 @@ let evolve r ~expected ~sequence ~now event =
            Ok { r with revision = sequence; last_delivery_failure = Some (now, detail) }
          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
       | Destination_closed proof ->
-        if held r then Ok { r with revision = sequence; resolution = Some proof }
-        else Error Invalid_transition
+        (* The station can prove its invitation is closed. A native send
+           has no such authority to resolve an unknown effect. *)
+        (match r.input.source with
+         | Panel _ when held r -> Ok {r with revision=sequence;resolution=Some proof}
+         | Dialogue _ | Thought _ | Panel_delivery _ | Panel _ -> Error Invalid_transition)
 ;;
 
 module Sql = Sqlite3
@@ -378,6 +381,8 @@ let install_positions db =
       WHERE json_valid(input) AND json_extract(input,'$[9][0]')='dialogue';
     CREATE INDEX IF NOT EXISTS fork_positions ON fork_events(ticket,sequence);
     CREATE INDEX IF NOT EXISTS fork_invalid_input ON forks(keeper) WHERE NOT json_valid(input);
+    CREATE INDEX IF NOT EXISTS fork_misowned ON forks(json_extract(input,'$[0]'),ticket)
+      WHERE json_valid(input) AND keeper IS NOT json_extract(input,'$[0]');
   |}
 ;;
 
@@ -493,6 +498,33 @@ let dialogue_record installed ~directory ~keeper ~operation =
   inspect_if_present installed ~directory ~missing:None verify
 ;;
 
+(* A valid JSON edit can move a newer ticket out of a routing index.
+   Verify the skipped interval before exposing the selected older answer.
+   Reads use the same transaction. The digest covers the exact v1 bytes. *)
+let verify_gap db ~keeper ~after ~before ~clock =
+  let range = match clock with
+    | `Admission -> "ticket > ? AND ticket < ?"
+    | `Settlement -> "ticket IN (SELECT ticket FROM fork_events WHERE sequence > ? AND sequence < ?)" in
+  let* moved = query db ({|
+      SELECT 1 FROM forks WHERE json_valid(input)
+       AND keeper IS NOT json_extract(input,'$[0]')
+       AND json_extract(input,'$[0]')=? AND |} ^ range ^ " LIMIT 1")
+      Data.[TEXT keeper;INT after;INT before] in
+  if moved <> [] then Error (Corrupt "fork owner changed between snapshots") else
+  statement db ("SELECT input,digest FROM forks WHERE keeper=? AND " ^ range)
+    Data.[TEXT keeper;INT after;INT before] (fun stmt ->
+      let rec check_next () =
+        let rc = Sql.step stmt in
+        if rc = Sql.Rc.DONE then Ok ()
+        else if rc <> Sql.Rc.ROW then Error (Unavailable (Sql.Rc.to_string rc))
+        else
+          let raw = Data.to_string_exn (Sql.column stmt 0) in
+          let digest = Agent_core_sha256.(to_hex (digest_string raw)) in
+          if String.equal digest (Data.to_string_exn (Sql.column stmt 1))
+          then check_next () else Error (Corrupt "fork history changed between snapshots") in
+      check_next ())
+;;
+
 type exchange = { previous_id : string; question : string; answer : string }
 
 let previous_exchange (row : row) =
@@ -523,7 +555,10 @@ let previous_exchange (row : row) =
            let same a b = D.same_reader a b ~same_lifetime in
            if Laws.recallable same (fun x y -> Int64.compare x y < 0)
                 (D.verified origin ~answer:draft.text) Scoped d origin row.ticket ticket phase
-           then Ok (Some {previous_id=id;question=input.context;answer=draft.text})
+           then (
+             let* () = verify_gap db ~keeper:current.keeper ~after:ticket ~before:row.ticket
+               ~clock:`Admission in
+             Ok (Some {previous_id=id;question=input.context;answer=draft.text}))
            else Ok None
          | None | Some (Proposed _ | Cancelled | Failed _ | Uncertain _) -> Ok None)
       | [{input={source=(Thought _ | Panel _ | Panel_delivery _);_};_}] | _ :: _ :: _ ->
@@ -569,42 +604,44 @@ let partition t db ~keeper =
 ;;
 
 let previous_proposal (row:row) ~position ~same_route =
-  (* Scan only routing keys and clocks, newest first. Decode actual events
-     on this route until the first proposal. Unknown input is not evidence
-     that it is safe to fall back to an older, superseded answer. *)
-  let classify db sequence =
-    let* event = query db "SELECT event FROM fork_events WHERE sequence=?" [Data.INT sequence] in
-    match event with
-    | [[|json|]] ->
-      let* parsed = Data.to_string_exn json |> Yojson.Safe.from_string |> event_of_json
-                   |> Result.map_error malformed in
-      (match parsed with
-       | Update (Propose _) -> Ok true
-       | Claim | Update (Cancel | Worker_stopped | Refused _ | Writer_exited _
-                        | Delivery_failed _ | Acknowledge _) -> Ok false
-       | Update (Capture _ | Begin_effect _ | Applied _ | Outcome_unknown _ | Destination_closed _) ->
-         Error (Corrupt "unexpected effect in a private fork"))
-    | _ -> Error (Corrupt "missing fork event") in
-  let rec find db stmt =
+  (* A later acknowledgement may belong to an older proposal. Replay
+     each ticket on this route at most once, including refusals, and stop
+     only when no remaining event can outrank the best settlement. *)
+  let seen = Hashtbl.create 8 in
+  let choose db = function
+    | None -> Ok None
+    | Some (sequence,peer) ->
+      let* () = verify_gap db ~keeper:row.input.keeper ~after:sequence ~before:position
+          ~clock:`Settlement in
+      Ok (Some peer) in
+  let rec find best db stmt =
     let rc = Sql.step stmt in
-    if rc = Sql.Rc.DONE then Ok None
+    if rc = Sql.Rc.DONE then choose db best
     else if rc <> Sql.Rc.ROW then Error (Unavailable (Sql.Rc.to_string rc))
     else
-      let* route = match Data.to_string (Sql.column stmt 2) with
-        | Some "null" -> Ok None
-        | Some "object" ->
-          Ok (Some (Yojson.Safe.from_string (Data.to_string_exn (Sql.column stmt 3))))
-        | Some _ | None -> Error (Corrupt "invalid previous route") in
       let sequence = Data.to_int64_exn (Sql.column stmt 1) in
-      let* matched = same_route route |> Result.map_error malformed in
-      let* chosen = if matched then classify db sequence else Ok false in
-      if not chosen then find db stmt
-      else
-        let ticket = Data.to_int64_exn (Sql.column stmt 0) in
-        let* candidates = select row.database db "WHERE f.ticket=?" [Data.INT ticket] in
-        (match candidates with
-         | [{settled=Some (prior,_);_} as peer] when Int64.equal prior sequence -> Ok (Some peer)
-         | _ -> Error (Corrupt "fork proposal position disagrees with receipt"))
+      let ticket = Data.to_int64_exn (Sql.column stmt 0) in
+      if Option.exists (fun (prior,_) -> sequence <= prior) best then choose db best
+      else if Hashtbl.mem seen ticket then find best db stmt
+      else (
+        Hashtbl.add seen ticket ();
+        let* route = match Data.to_string (Sql.column stmt 2) with
+          | Some "null" -> Ok None
+          | Some "object" ->
+            Ok (Some (Yojson.Safe.from_string (Data.to_string_exn (Sql.column stmt 3))))
+          | Some _ | None -> Error (Corrupt "invalid previous route") in
+        let* matched = same_route route |> Result.map_error malformed in
+        if not matched then find best db stmt
+        else
+          let* candidates = select row.database db "WHERE f.ticket=?" [Data.INT ticket] in
+          match candidates with
+          | [peer] ->
+            let best = match peer.settled,Laws.settled peer.phase with
+              | Some (prior,_),Some (Proposed _) when prior < position
+                  && Option.for_all (fun (old,_) -> old < prior) best -> Some (prior,peer)
+              | _, (None | Some (Proposed _ | Applied _ | Cancelled | Failed _ | Uncertain _)) -> best in
+            find best db stmt
+          | [] | _ :: _ :: _ -> Error (Corrupt "missing fork history"))
   in
   let i = row.input in
   read row.database (fun db ->
@@ -620,7 +657,7 @@ let previous_proposal (row:row) ~position ~same_route =
          AND f.keeper=? AND json_extract(f.input,'$[1]')=? AND json_extract(f.input,'$[2]')=?
          AND f.ticket<>? AND e.sequence<?
        ORDER BY e.sequence DESC|}
-      Data.[TEXT i.keeper; TEXT i.trace; TEXT i.parent; INT row.ticket; INT position] (find db))
+      Data.[TEXT i.keeper; TEXT i.trace; TEXT i.parent; INT row.ticket; INT position] (find None db))
 ;;
 
 let pending_for t ~keeper = read t (fun db -> partition t db ~keeper)

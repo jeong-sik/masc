@@ -237,3 +237,7 @@ type reply_check =
 val check_reply :
   ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) action ->
   reply_check
+
+val shares_destination :
+  ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1 conversation_key
+  option -> bool

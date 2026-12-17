@@ -34,17 +34,25 @@ class Themes(unittest.TestCase):
 
     def test_a_file_that_is_not_a_set_of_themes_is_an_error(self):
         name = THEMES[-1]
-        no_default, other_default, missing, extra, no_inks, more = (copy.deepcopy(self.file) for _ in range(6))
+        no_default, other_default, missing, extra, no_inks, more, odd_die, wide_frame, no_motif = (
+            copy.deepcopy(self.file) for _ in range(9))
         del no_default["default"]
         other_default["default"] = "garden"
         del obj(look(missing, name)["inks"], "inks")["red"]
         obj(look(extra, name)["inks"], "inks")["teal"] = "#008080"
         del look(no_inks, name)["inks"]
         more["names"] = []
+        # The page would not say: a canvas keeps the colour it had, two letters overlap in a cell, and a
+        # motif it does not draw leaves only the paper.
+        obj(look(odd_die, name)["die"], "die")["edge"] = "#ggg000"
+        look(wide_frame, name)["frame"] = "=="
+        look(no_motif, name)["motif"] = "rain"
         cases: tuple[tuple[object, str], ...] = (
             (no_default, "fields must be exactly"), (more, "fields must be exactly"),
             (other_default, "default theme must be one of"), (missing, f"{name}.inks"), (extra, f"{name}.inks"),
-            (no_inks, f"{name}.inks"), ({"default": name, "themes": {}}, "default theme must be one of"),
+            (no_inks, f"{name} fields must be exactly"), (odd_die, f"{name}.die.edge must be a colour"),
+            (wide_frame, f"{name}.frame must be one letter"), (no_motif, f"{name}.motif must be one of"),
+            ({"default": name, "themes": {}}, "default theme must be one of"),
             ({"default": name, "themes": [name]}, "must be an object"), ([], "must be an object"))
         for value, said in cases:
             with self.subTest(said=said), self.assertRaisesRegex(LogError, said):

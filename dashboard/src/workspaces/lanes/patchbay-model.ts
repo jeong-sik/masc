@@ -12,6 +12,7 @@ import {
   type LaneArchetype,
 } from './lane-identity'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
+import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
 
 export type { LaneArchetype }
@@ -1297,76 +1298,43 @@ export function classifyCableSignal(
   return 'trigger'
 }
 
-function splitTopLevelCommas(expr: string): readonly string[] | null {
-  const out: string[] = []
-  let depth = 0
-  let start = 0
-  for (let i = 0; i < expr.length; i += 1) {
-    const ch = expr[i]
-    if (ch === '(') depth += 1
-    else if (ch === ')') {
-      depth -= 1
-      if (depth < 0) return null
-    } else if (ch === ',' && depth === 0) {
-      out.push(expr.slice(start, i))
-      start = i + 1
-    }
-  }
-  if (depth !== 0) return null
-  out.push(expr.slice(start))
-  return out
-}
-
 export interface GateEvalContext {
   readonly groups: readonly PatchbayGroup[]
   readonly goalPhases?: ReadonlyMap<string, string>
 }
 
 export function evaluateGateState(raw: string | null, ctx: GateEvalContext): PatchbayGateState {
-  if (raw === null) return 'open'
-  const expr = raw.trim()
-  if (expr.length === 0 || expr === 'true') return 'open'
-  if (expr === 'false') return 'closed'
-  if (expr === 'approval_clear') return 'open'
+  const gate = parseGate(raw)
+  return gate === null ? 'dynamic' : gateState(gate, ctx)
+}
 
-  if (expr.startsWith('not(') && expr.endsWith(')')) {
-    const inner = evaluateGateState(expr.slice(4, -1), ctx)
-    if (inner === 'open') return 'closed'
-    if (inner === 'closed') return 'open'
-    return 'dynamic'
-  }
-
-  if (expr.startsWith('all(') && expr.endsWith(')')) {
-    const parts = splitTopLevelCommas(expr.slice(4, -1))
-    if (parts === null || parts.length === 0) return 'dynamic'
-    let sawDynamic = false
-    for (const part of parts) {
-      const state = evaluateGateState(part, ctx)
-      if (state === 'closed') return 'closed'
-      if (state === 'dynamic') sawDynamic = true
+function gateState(gate: Gate, ctx: GateEvalContext): PatchbayGateState {
+  switch (gate.kind) {
+    case 'const':
+      return gate.open ? 'open' : 'closed'
+    case 'approval_clear':
+      return 'open'
+    case 'not': {
+      const inner = gateState(gate.gate, ctx)
+      if (inner === 'dynamic') return 'dynamic'
+      return inner === 'open' ? 'closed' : 'open'
     }
-    return sawDynamic ? 'dynamic' : 'open'
+    case 'all': {
+      const states = gate.gates.map((item) => gateState(item, ctx))
+      if (states.includes('closed')) return 'closed'
+      return states.includes('dynamic') ? 'dynamic' : 'open'
+    }
+    case 'group_has_idle': {
+      const group = ctx.groups.find((g) => g.id === gate.groupId)
+      if (group === undefined) return 'dynamic'
+      return group.members.some((m) => m.status === 'IDLE') ? 'open' : 'closed'
+    }
+    case 'goal_phase': {
+      const actual = ctx.goalPhases?.get(gate.goalId)
+      if (actual === undefined) return 'dynamic'
+      return actual.toLowerCase() === gate.phase.toLowerCase() ? 'open' : 'closed'
+    }
   }
-
-  if (expr.startsWith('group_has_idle:')) {
-    const gid = expr.slice('group_has_idle:'.length).trim()
-    const group = ctx.groups.find((g) => g.id === gid)
-    if (group === undefined) return 'dynamic'
-    return group.members.some((m) => m.status === 'IDLE') ? 'open' : 'closed'
-  }
-
-  if (expr.startsWith('goal_phase:')) {
-    const rest = expr.slice('goal_phase:'.length)
-    const eq = rest.indexOf('=')
-    if (eq <= 0) return 'dynamic'
-    const goalId = rest.slice(0, eq).trim()
-    const expected = rest.slice(eq + 1).trim().toLowerCase()
-    const actual = ctx.goalPhases?.get(goalId)
-    if (actual === undefined) return 'dynamic'
-    return actual.toLowerCase() === expected ? 'open' : 'closed'
-  }
-
-  return 'dynamic'
 }
 
 export function wakeOptionsFor(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): typeof WAKE_OPTIONS {
@@ -1619,7 +1587,7 @@ export function filterPatchByGoal(
       const touchesGoal =
         srcKey === goalToken
         || cable.whenFilter === goalToken
-        || (cable.gate !== null && cable.gate.includes(`goal_phase:${goalId}=`))
+        || gateLeaves(cable.gate).some((leaf) => leaf.kind === 'goal_phase' && leaf.goalId === goalId)
         || (srcKey !== null && moduleKeys.has(srcKey))
         || (dstKey !== null && moduleKeys.has(dstKey))
       if (!touchesGoal) continue
@@ -1803,25 +1771,25 @@ export function humanGateLabel(
   raw: string | null,
   groupNameById?: ReadonlyMap<string, string>,
 ): string {
-  if (raw === null) return '항상 통과'
-  const expr = raw.trim()
-  if (expr === '' || expr === 'true') return '항상 통과'
-  if (expr === 'false') return '항상 차단'
-  if (expr === 'approval_clear') return APPROVAL_CLEAR_LABEL
-  if (expr.startsWith('group_has_idle:')) {
-    const gid = expr.slice('group_has_idle:'.length).trim()
-    const name = groupNameById?.get(gid) ?? gid
-    return `${name}에 쉬는 Keeper 있을 때`
+  const gate = parseGate(raw)
+  return gate === null ? (raw ?? '').trim() : gateLabel(gate, groupNameById)
+}
+
+function gateLabel(gate: Gate, groupNameById?: ReadonlyMap<string, string>): string {
+  switch (gate.kind) {
+    case 'const':
+      return gate.open ? '항상 통과' : '항상 차단'
+    case 'approval_clear':
+      return APPROVAL_CLEAR_LABEL
+    case 'group_has_idle':
+      return `${groupNameById?.get(gate.groupId) ?? gate.groupId}에 쉬는 Keeper 있을 때`
+    case 'goal_phase':
+      return `목표 ${gate.goalId}가 ${goalPhaseLabelKo(gate.phase)} 단계일 때`
+    case 'not':
+      return `제외: ${gateLabel(gate.gate, groupNameById)}`
+    case 'all':
+      return gateText(gate)
   }
-  if (expr.startsWith('not(') && expr.endsWith(')')) {
-    return `제외: ${humanGateLabel(expr.slice(4, -1), groupNameById)}`
-  }
-  if (expr.startsWith('goal_phase:')) {
-    const rest = expr.slice('goal_phase:'.length)
-    const eq = rest.indexOf('=')
-    if (eq > 0) return `목표 ${rest.slice(0, eq)}가 ${goalPhaseLabelKo(rest.slice(eq + 1))} 단계일 때`
-  }
-  return expr
 }
 
 export function shortPortLabel(port: string): string {
@@ -2365,75 +2333,52 @@ export interface ParsedGateExpr {
 }
 
 export function parseGateExpr(raw: string | null): ParsedGateExpr {
-  const trimmed = (raw ?? '').trim()
-  if (trimmed === '' || trimmed === 'true') {
-    return { kind: 'always_open', negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
+  const gate = parseGate(raw)
+  const form = (kind: ParsedGateKind, held: Partial<ParsedGateExpr> = {}): ParsedGateExpr => ({
+    kind, negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: (raw ?? '').trim(), ...held,
+  })
+  if (gate?.kind === 'const') return form(gate.open ? 'always_open' : 'always_closed')
+  const negated = gate?.kind === 'not'
+  const held = gate?.kind === 'not' ? gate.gate : gate
+  switch (held?.kind) {
+    case 'approval_clear':
+      return form('approval_clear', { negated })
+    case 'group_has_idle':
+      return form('group_has_idle', { negated, groupId: held.groupId })
+    case 'goal_phase':
+      return form('goal_phase', { negated, goalId: held.goalId, phase: held.phase })
+    // The editor has no controls for these, so it shows the text as it is.
+    case 'const':
+    case 'not':
+    case 'all':
+    case undefined:
+      return form('custom')
   }
-  if (trimmed === 'false') {
-    return { kind: 'always_closed', negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
-  }
-  let body = trimmed
-  let negated = false
-  if (body.startsWith('not(') && body.endsWith(')')) {
-    const inner = body.slice(4, -1).trim()
-    const parts = splitTopLevelCommas(inner)
-    if (parts !== null && parts.length === 1) {
-      body = inner
-      negated = true
-    }
-  }
-  if (body === 'approval_clear') {
-    return { kind: 'approval_clear', negated, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
-  }
-  if (body.startsWith('group_has_idle:')) {
-    const groupId = body.slice('group_has_idle:'.length).trim()
-    if (groupId.length > 0 && !groupId.includes(')') && !groupId.includes(',')) {
-      return { kind: 'group_has_idle', negated, groupId, goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
-    }
-  }
-  if (body.startsWith('goal_phase:')) {
-    const rest = body.slice('goal_phase:'.length)
-    const eq = rest.indexOf('=')
-    if (eq > 0 && !rest.includes(')') && !rest.includes(',')) {
-      const goalId = rest.slice(0, eq).trim()
-      const phase = rest.slice(eq + 1).trim()
-      if (goalId.length > 0 && phase.length > 0) {
-        return { kind: 'goal_phase', negated, groupId: '', goalId, phase, raw: trimmed }
-      }
-    }
-  }
-  return { kind: 'custom', negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
 }
 
 export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string | null {
-  let core: string
+  const unset = optional ? null : 'true'
+  const text = (gate: Gate) => gateText(expr.negated ? { kind: 'not', gate } : gate)
   switch (expr.kind) {
     case 'always_open':
-      return optional && !expr.negated ? null : (expr.negated ? 'false' : 'true')
+      return expr.negated ? 'false' : unset
     case 'always_closed':
       return expr.negated ? 'true' : 'false'
     case 'approval_clear':
-      core = 'approval_clear'
-      break
+      return text({ kind: 'approval_clear' })
     case 'group_has_idle': {
-      const gid = expr.groupId.trim()
-      if (gid.length === 0) return optional ? null : 'true'
-      core = `group_has_idle:${gid}`
-      break
+      const groupId = expr.groupId.trim()
+      return groupId === '' ? unset : text({ kind: 'group_has_idle', groupId })
     }
     case 'goal_phase': {
       const goalId = expr.goalId.trim()
-      const phase = expr.phase.trim() || DEFAULT_GOAL_PHASE
-      if (goalId.length === 0) return optional ? null : 'true'
-      core = `goal_phase:${goalId}=${phase}`
-      break
+      return goalId === ''
+        ? unset
+        : text({ kind: 'goal_phase', goalId, phase: expr.phase.trim() || DEFAULT_GOAL_PHASE })
     }
-    case 'custom': {
-      const custom = expr.raw.trim()
-      return custom.length === 0 ? (optional ? null : 'true') : custom
-    }
+    case 'custom':
+      return expr.raw.trim() || unset
   }
-  return expr.negated ? `not(${core})` : core
 }
 
 export type ParsedFilterKind =

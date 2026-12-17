@@ -11,6 +11,7 @@
  * The text has no state: the same patch and layout give the same text.
  */
 
+import { hasGate } from './patchbay-gate'
 import {
   humanFilterLabel,
   humanGateLabel,
@@ -98,11 +99,6 @@ function edgeLabel(cable: PatchbayCable, count: number, groupNameById: ReadonlyM
   if (hasGate(cable.gate)) parts.push(humanGateLabel(cable.gate, groupNameById))
   if (cable.excludeActor) parts.push('행위자 제외')
   return parts.join(' · ')
-}
-
-function hasGate(expr: string | null): boolean {
-  const gate = expr?.trim() ?? ''
-  return gate !== '' && gate !== 'true'
 }
 
 type EdgeLine = 'solid' | 'dotted' | 'thick'

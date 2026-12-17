@@ -8,6 +8,7 @@
  * sentence follow together.
  */
 
+import { everyGate, hasGate } from './patchbay-gate'
 import {
   cableRecordOf,
   classifyCableSignal,
@@ -34,17 +35,12 @@ type GateCable = Pick<PatchbayCable, 'fromJack' | 'gate'>
 function gateConditions(cable: GateCable, utilities: readonly PatchbayUtility[]): readonly string[] {
   const owner = parseOutJack(cable.fromJack)?.owner
   const source = owner?.kind === 'utility' ? utilities.find(u => u.id === owner.id) : undefined
-  const moduleGate = source?.kind === 'GATE' ? source.gate?.trim() : undefined
-  const cableGate = cable.gate?.trim()
-  const gates: string[] = []
-  if (moduleGate && moduleGate !== 'true') gates.push(moduleGate)
-  if (cableGate && cableGate !== 'true' && cableGate !== moduleGate) gates.push(cableGate)
-  return gates
+  const gates = [source?.kind === 'GATE' ? source.gate : null, cable.gate]
+  return [...new Set(gates.flatMap(gate => (gate !== null && hasGate(gate) ? [gate.trim()] : [])))]
 }
 
 export function cableGateExpr(cable: GateCable, utilities: readonly PatchbayUtility[]): string | null {
-  const gates = gateConditions(cable, utilities)
-  return gates.length > 1 ? `all(${gates.join(',')})` : gates[0] ?? null
+  return everyGate(gateConditions(cable, utilities))
 }
 
 export function cableGateState(

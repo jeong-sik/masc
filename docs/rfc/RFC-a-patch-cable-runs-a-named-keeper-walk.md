@@ -209,7 +209,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - 검토를 마칠 때 유효한 판정이 하나 있어야 한다. `Block` 이면 `out.blocked` 에 사유만 싣는다.
   - 판정은 검토자가 턴을 끝냈을 때만 센다. 중간에 끊긴 실행이나 레인이 실패한 실행은 그때까지 `Pass` 를 기록했어도 `out.failed`(`review_error`)다. 후보가 모두 거절했으면 `review_runtime_refused` 다.
   - 판정을 기록한 검토자가 아무 내용 없이 턴을 끝내도(`end_turn`, 빈 응답) 턴을 끝낸 것으로 센다. 직접 API 실행은 빈 응답을 실패로 돌려주는데, 판정이 기록돼 있으면 그 실패를 턴 종료로 읽는다(`Keeper_patch_walk_ending.ended_saying_nothing`). 판정 없이 빈 응답이면 그대로 `review_error` 다.
-  - 세는 판정은 모두 턴을 끝낸 후보가 적은 것이다. 판정을 기록한 후보가 그 뒤에 실패하면 레인은 다음 후보로 넘어가지 않고 끝나고, 그 검토는 실패다(`review_error`).
+  - 세는 판정은 모두 턴을 끝낸 후보가 적은 것이다. 판정을 기록한 후보가 그 뒤에 실패하면 레인은 다음 후보로 넘어가지 않고 끝나고, 그 검토는 실패다(`review_error`. 불린 후보가 모두 거절 오류로 끝났으면 `review_runtime_refused`).
     - 직접 API 후보: 레인은 어느 후보도 모델의 첫 응답을 받기 전일 때만 다음 후보에게 넘긴다(`Keeper_checkpoint_progress.same_run_retry_allowed`). 판정 도구 호출은 첫 응답 뒤에 온다.
     - 공식 클라이언트 후보: 첫 응답을 받은 뒤에도 도구에 들어가지 않았으면 다음 후보로 넘어갈 수 있다. 판정 도구에 들어간 뒤 실패하면 효과가 있었을 수 있는 실행으로 막힌다(`Effect_attempted`).
   - 판정 누락은 `out.failed`(`review_no_verdict`)다. 판정이 두 번 이상이면 완료 검토의 처리 방식(`workspace_metric_hooks.ml:420-430`)에 따라 검토 전체를 실패로 끝낸다. 첫 판정이 `Pass` 여도 답을 보내지 않는다.

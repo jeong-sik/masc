@@ -25,8 +25,11 @@ let member_string ~member (fields : (string * Yojson.Safe.t) list) =
     Error (Printf.sprintf "%s must be a string" member)
 ;;
 
-(* JSON lets a member stand twice, and a reader that takes the first would
-   record a pass from a call that also says block. *)
+(* JSON lets a member stand twice. Where the input reaches this tool as the
+   model wrote it, a call that repeats one is refused. A provider path that
+   reads tool arguments through [Llm_provider.Tool_call_input] has kept the
+   first of them before any tool is called, so there this tool is handed one
+   member and reads it. *)
 let each_member_once (fields : (string * Yojson.Safe.t) list) =
   let rec twice = function
     | [] -> Ok ()

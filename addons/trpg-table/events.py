@@ -152,19 +152,29 @@ def effect_to_json(effect: Effect) -> dict[str, object]:
     return {"seat": effect.seat, "hp_delta": effect.hp_delta, "item": effect.item}
 
 
+NO_LOSS = 0
+
+
 def effect_of_json(value: object) -> Effect:
-    """An effect names its seat and its lost hit points; an item gained may be left out."""
+    """An effect names its seat and what the scene did to it: hit points lost,
+    an item gained, or both. A seat that only gained an item names no
+    `hp_delta`: on a production table the model wrote one that way and a
+    schema that demanded the number refused the whole scene."""
     fields = obj(value, "effect")
-    if set(fields) == {"seat", "hp_delta", "item"}:
+    shape = set(fields)
+    if shape == {"seat", "hp_delta", "item"}:
         item = fields["item"]
         if item is not None and not isinstance(item, str):
             raise LogError("effect.item must be a string or null")
-    elif set(fields) == {"seat", "hp_delta"}:
-        item = None
+        lost = integer(fields["hp_delta"], "effect.hp_delta")
+    elif shape == {"seat", "hp_delta"}:
+        item, lost = None, integer(fields["hp_delta"], "effect.hp_delta")
+    elif shape == {"seat", "item"}:
+        item, lost = text(fields["item"], "effect.item"), NO_LOSS
     else:
-        raise LogError("effect fields must be exactly ['hp_delta', 'item', 'seat'] or ['hp_delta', 'seat']")
-    return Effect(seat=text(fields["seat"], "effect.seat"), hp_delta=integer(fields["hp_delta"], "effect.hp_delta"),
-                  item=item)
+        raise LogError("effect fields must be exactly ['hp_delta', 'seat'], ['item', 'seat'] or "
+                       "['hp_delta', 'item', 'seat']")
+    return Effect(seat=text(fields["seat"], "effect.seat"), hp_delta=lost, item=item)
 
 
 def character_to_json(member: Character) -> dict[str, object]:

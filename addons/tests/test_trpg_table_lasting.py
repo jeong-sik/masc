@@ -16,7 +16,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
-from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
+from projection import CHARACTERS, DECLARATIONS, SCENES, SCREEN, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Ability, Abilities, Check, Effect, Member, character  # noqa: E402
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
@@ -158,7 +158,7 @@ class Lasting(unittest.TestCase):
         table.declare("brin")
         self.assertEqual([r for r in rows(table.table()) if r["lane_id"] == SCENES], before)
         self.assertEqual(sorted({r["lane_id"] for r in rows(table.table())}),
-                         sorted((SCENES, CHARACTERS, DECLARATIONS, TABLE)))
+                     sorted((SCENES, CHARACTERS, DECLARATIONS, TABLE, SCREEN)))
         status = next(r for r in rows(table.table()) if r["lane_id"] == TABLE)
         self.assertEqual((status["fields"]["round"], status["fields"]["waiting_for"], status["fields"]["ended"]),
                          (1, ["kiri", "me"], None))

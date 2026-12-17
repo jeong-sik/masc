@@ -194,9 +194,36 @@ class Refusal(unittest.TestCase):
                          "the scene has exactly the fields ['dc', 'effects', 'ended', 'narration', 'prompt', "
                          "'situation']")
         self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin"}]}, self.table.table()),
-                         "effect fields must be exactly ['hp_delta', 'item', 'seat'] or ['hp_delta', 'seat']")
+                         "effect fields must be exactly ['hp_delta', 'seat'], ['item', 'seat'] or "
+                         "['hp_delta', 'item', 'seat']")
         self.assertEqual(draft_of({**OPENING, "effects": "none"}, self.table.table()), "effects is an array")
         self.assertIsInstance(draft_of(dict(OPENING), self.table.table()), Draft)
+
+    def test_a_seat_that_only_gains_an_item_names_no_hit_points(self):
+        # The production model wrote a scene this way and lost it to the schema.
+        gift = {"seat": "brin", "item": "떨어져 나온 자물쇠 핀"}
+        self.table.narrate(OPENING)
+        brin = self.table.table().member("brin")
+        assert brin is not None
+        self.table.declare("brin")
+        self.table.declare("kiri", Ability.INT)
+        ask_id = self.table.listed("ask")["request_id"]
+        assert self.table.flow.deliver(ask_id, said(ask_id, [
+            ("intent", {"kind": "wrote", "text": "자물쇠를 뜯어연다"}),
+            ("ability", {"kind": "chose", "choice_ids": ["dex"]})]), 3.0)
+        self.table.narrate({**OPENING, "effects": [gift, {"seat": "kiri", "hp_delta": -2, "item": None}]})
+        after = self.table.table()
+        self.assertIsNone(after.stall, after.stall.reason if after.stall else None)
+        brin_after, kiri_after = after.member("brin"), after.member("kiri")
+        assert brin_after is not None and kiri_after is not None
+        self.assertEqual((brin_after.hp, brin_after.items), (brin.hp, ("떨어져 나온 자물쇠 핀",)))
+        self.assertEqual((kiri_after.hp, kiri_after.items), (brin.hp - 2, ()))
+        # An effect that gives nothing is not one.
+        self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin", "item": None}]}, after),
+                         "effect.item must be a nonempty string")
+        self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin"}]}, after),
+                         "effect fields must be exactly ['hp_delta', 'seat'], ['item', 'seat'] or "
+                         "['hp_delta', 'item', 'seat']")
 
     def test_the_operator_ends_a_stalled_table(self):
         self.refused(answered("x", {**OPENING, "narration": " "}))

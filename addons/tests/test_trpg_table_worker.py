@@ -134,6 +134,10 @@ class OverStdio(unittest.TestCase):
         for name in EXPORTED:
             exported = next(tool for tool in listed if tool["name"] == name)
             self.assertEqual(exported["inputSchema"]["additionalProperties"], False, name)
+        # The package is a cartridge: it declares which lane is its screen, and publishes that lane.
+        presentation = json.loads(manifest["interface"]["presentation"])
+        self.assertEqual(presentation["screen"], {"lane": "trpg/screen"})
+        self.assertEqual({tool["name"] for tool in listed if tool["name"].startswith("trpg_")}, set(EXPORTED))
         effects = next(tool for tool in listed if tool["name"] == "lane_tool_effects")
         self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
         self.assertEqual(self.worker.call("lane_tool_effects", {})["structuredContent"],
@@ -151,7 +155,7 @@ class OverStdio(unittest.TestCase):
         opened = self.worker.act("open-1", OPEN)
         self.assertEqual(opened["status"], "confirmed")
         # after the open the table shows its characters and its status
-        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 2))
+        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 3))
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
@@ -179,8 +183,13 @@ class OverStdio(unittest.TestCase):
         resolution, = self.worker.requests()
         self.assertTrue(resolution["request_id"].endswith("-2-1"))
         self.assertFalse(self.worker.deliver(ask_id, {"status": "answered"}))
-        lanes = self.worker.lanes(self.worker.observe())
-        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/table"])
+        observed = self.worker.observe()
+        lanes = self.worker.lanes(observed)
+        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/screen", "trpg/table"])
+        # The host reads the screen as it reads the rest of the table: one row to a line, no identity twice.
+        identifiers = [row["id"] for row in observed["rows"]]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
+        self.assertEqual([row["fields"]["line"] for row in lanes["trpg/screen"]], list(range(1, len(lanes["trpg/screen"]) + 1)))
         status = lanes["trpg/table"][0]["fields"]
         # Every seat has declared round 1 and its resolution is asked for.
         self.assertEqual((status["round"], status["waiting_for"], status["ended"], status["narration_pending"]),
@@ -265,7 +274,12 @@ class OverStdio(unittest.TestCase):
         assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
         # The operator has no seat at a table a Keeper opened, so nobody is asked.
         self.assertEqual(self.worker.requests(), [])
-        seen = self.seen("trpg-kiri", "trpg_table", {})
+        read = self.worker.keeper("trpg-kiri", "trpg_table", {})
+        # A Keeper reads the text of a tool result and nothing else of it. The table is that
+        # text: with only a summary there, two production players saw no scene and did not act.
+        self.assertEqual((read["isError"], json.loads(read["content"][0]["text"]) == read["structuredContent"]),
+                         (False, True))
+        seen = read["structuredContent"]
         self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"], seen["scene"]["prompt"]),
                          (True, False, 1, "무엇을 합니까"))
         turned = self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
@@ -286,6 +300,8 @@ class OverStdio(unittest.TestCase):
         again = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "다시 찬다", "ability": "dex"})
         self.assertEqual((again["isError"], again["structuredContent"], again["_meta"]),
                          (True, {"code": "refused", "message": "trpg-kiri already declared this round"}, REFUSED))
+        # A refusal is read the same way: its reason is the text.
+        self.assertEqual(again["content"][0]["text"], "trpg-kiri already declared this round")
         # The game master closes the round, and the table that was dealt is dealt again after a restart.
         resolved = self.seen("trpg-gm", "trpg_resolve", {"round": 1})
         self.assertEqual((resolved["round_closed"], resolved["narration_pending"]), (True, True))

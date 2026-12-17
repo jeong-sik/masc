@@ -696,6 +696,8 @@ export interface LaneAddonInstanceRow {
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
+      /** The lane whose rows are the package's screen, one row to a line. */
+      readonly screen?: { readonly lane: string } | null
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown

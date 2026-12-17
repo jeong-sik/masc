@@ -11,12 +11,14 @@ import hashlib
 import json
 
 from rules import Ability
+from screen import lines
 from table import Declaration, Table
 
 SCENES = "trpg/scene"
 CHARACTERS = "trpg/characters"
 DECLARATIONS = "trpg/declarations"
 TABLE = "trpg/table"
+SCREEN = "trpg/screen"
 
 
 def _row(lane: str, subject: str, title: str, observed_at: float, fields: dict[str, object],
@@ -66,4 +68,10 @@ def rows(table: Table | None) -> list[dict[str, object]]:
         out.append(_row(DECLARATIONS, f"{campaign}/{declaration.round_no}/{declaration.seat}",
                         f"{declaration.seat} · round {declaration.round_no}", declaration.at,
                         {**_declaration(declaration), "campaign": campaign}, kind="event"))
+    # The table as a screen, one row to a line. No output selects this lane: it
+    # changes with every declaration, and a cable from it would wake the party
+    # each time a seat declares.
+    for number, line in enumerate(lines(table), start=1):
+        out.append(_row(SCREEN, f"{campaign}/screen/{number}", f"Screen line {number}", table.at,
+                        {"campaign": campaign, "line": number, "text": line["text"], "ink": line["ink"]}))
     return out

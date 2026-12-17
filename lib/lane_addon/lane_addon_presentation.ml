@@ -10,10 +10,15 @@ type reading = {
   lane_id : string; path : string list; label : string;
   unit : string option; format : format;
 }
-type t = { description : string option; readings : reading list; actions : row_action list }
+type t = {
+  description : string option;
+  readings : reading list;
+  actions : row_action list;
+  screen : string option;
+}
 type row_value = Present of Yojson.Safe.t | Absent | Wrong_shape
 type reading_refusal = Field_absent | Field_wrong_shape | Format_mismatch
-let empty = {description=None; readings=[]; actions=[]}
+let empty = {description=None; readings=[]; actions=[]; screen=None}
 open Result.Syntax
 let text = function
   | `String value when String.trim value <> ""
@@ -68,15 +73,23 @@ let row_action value =
   match List.find_opt (fun (name,_) -> List.mem_assoc name from_row) fixed with
   | Some (name,_) -> Error ("presentation action member is both fixed and read from the row: " ^ name)
   | None -> Ok {lane_id;label;fixed;from_row}
+(* The lane whose rows are the package's screen. The rows are the package's
+   own: what one holds is between it and the screen that draws it. *)
+let screen value =
+  let* fields = object_ ["lane"] value in
+  get fields "lane" text
 let has_duplicates compare values =
   List.length values <> List.length (List.sort_uniq compare values)
 let of_json value =
-  let* fields = object_ ["description";"readings";"actions"] value in
+  let* fields = object_ ["description";"readings";"actions";"screen"] value in
   let* description = optional fields "description" in
   let* readings = match List.assoc_opt "readings" fields with
     | None -> Ok [] | Some value -> array reading value in
   let* actions = match List.assoc_opt "actions" fields with
     | None -> Ok [] | Some value -> array row_action value in
+  let* screen = match List.assoc_opt "screen" fields with
+    | None | Some `Null -> Ok None
+    | Some value -> Result.map Option.some (screen value) in
   let compare_identity (l1, p1) (l2, p2) =
     let c = String.compare l1 l2 in
     if c <> 0 then c else List.compare String.compare p1 p2
@@ -87,13 +100,13 @@ let of_json value =
   then Error "duplicate presentation reading"
   else if has_duplicates compare_label (List.map (fun (a : row_action) -> a.lane_id,a.label) actions)
   then Error "duplicate presentation action label in one lane"
-  else Ok {description;readings;actions}
+  else Ok {description;readings;actions;screen}
 let strings values = `List (List.map (fun s -> `String s) values)
 let row_action_to_json (a : row_action) =
   `Assoc ["lane_id",`String a.lane_id; "label",`String a.label; "fixed",`Assoc a.fixed;
     "from_row",`Assoc (List.map (fun (name,path) -> name, strings path) a.from_row)]
-(* [actions] is written only when a package declares one, so a package
-   without row actions keeps the declaration revision it had before the key
+(* [actions] and [screen] are written only when a package declares one, so a
+   package without them keeps the declaration revision it had before the keys
    existed. *)
 let to_json t =
   let optional = function None -> `Null | Some value -> `String value in
@@ -101,6 +114,7 @@ let to_json t =
     `Assoc ["lane_id",`String r.lane_id;"path",strings r.path;
       "label",`String r.label;"unit",optional r.unit;"format",`String (match r.format with
         Text -> "text" | Number -> "number" | Boolean -> "boolean" | Json -> "json")]) t.readings)]
+    @ (match t.screen with None -> [] | Some lane -> ["screen",`Assoc ["lane",`String lane]])
     @ (match t.actions with [] -> [] | actions -> ["actions",`List (List.map row_action_to_json actions)]))
 let resolve path fields =
   let rec step value = function

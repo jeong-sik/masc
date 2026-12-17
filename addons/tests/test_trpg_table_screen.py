@@ -1,0 +1,229 @@
+"""The table as a screen (addons/trpg-table/screen.py): lines of text a Dashboard
+draws the way it draws a machine's screen, and the rows that carry them."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+import tomllib
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
+
+from flow import Flow, Prompts, Refused  # noqa: E402
+from rules import Ability, Abilities, Member  # noqa: E402
+from projection import SCREEN, rows  # noqa: E402
+import screen  # noqa: E402
+from screen import WIDTH, lines, wrap  # noqa: E402
+from table import Log  # noqa: E402
+
+PROMPTS = Prompts("You are the game master.")
+SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+OPENING = {"narration": "축축한 지하 감옥. 두 도적은 흘림 건초 위에서 정신을 차린다. 머리가 울리고 입맛이 쓰다.",
+           "situation": "녹슨 감방 문의 자물쇠가 자유와의 마지막 걸림돌이다.", "dc": 13,
+           "prompt": "각각 무엇을 하려 합니까?", "effects": [], "ended": False}
+HURT = {"narration": "키리가 쓰러진다.", "situation": "어둠.", "dc": 10, "prompt": "무엇을 합니까?",
+        "effects": [{"seat": "kiri", "hp_delta": -6}], "ended": False}
+SECOND = {"narration": "브린의 어깨에 문이 열린다.", "situation": "간수의 발소리가 가까워진다.", "dc": 15,
+          "prompt": "어디로 갑니까?", "effects": [{"seat": "trpg-brin", "hp_delta": -4, "item": "rope"}], "ended": False}
+
+
+def answered(request_id: str, output: object) -> dict[str, object]:
+    return {"status": "answered", "output": output}
+
+
+class Wrap(unittest.TestCase):
+    def test_a_line_is_never_wider_than_the_screen(self):
+        text = "두 도적이 지하 감옥에서 깨어난다. 기억나는 마지막 장면은 술집이다. " * 6
+        wrapped = wrap(text)
+        self.assertGreater(len(wrapped), 1)
+        self.assertTrue(all(screen.width(line) <= WIDTH for line in wrapped), [screen.width(line) for line in wrapped])
+        # Only the spaces a line broke at are gone: every letter is still there, in order.
+        self.assertEqual("".join(wrapped).replace(" ", ""), text.replace(" ", ""))
+
+    def test_a_word_without_spaces_breaks_anywhere_and_nothing_is_lost(self):
+        # A wide letter takes two columns, so a line holds half as many of them.
+        self.assertEqual(wrap("가" * (WIDTH + 6), WIDTH), ["가" * (WIDTH // 2)] * 2 + ["가" * 6])
+        self.assertEqual(wrap("a" * (WIDTH + 1), WIDTH), ["a" * WIDTH, "a"])
+        self.assertEqual(wrap("ab " * 60, 7), ["ab ab"] * 30)
+        self.assertEqual(wrap(""), [""])
+        self.assertEqual(wrap("one two\nthree"), ["one two", "three"])
+
+
+class Screen(unittest.TestCase):
+    def play(self) -> Flow:
+        flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", (), 1.0)))
+        listed = flow.listing()[0]["request_id"]
+        assert flow.deliver(listed, answered("x", OPENING), 2.0)
+        for seat in ("trpg-brin", "trpg-kiri"):
+            outcome = flow.declare(seat, "문을 찬다", Ability.STR, 3.0)
+            assert not isinstance(outcome, Refused), outcome
+            flow.log.append(list(outcome))
+        flow.log.append(list(flow.resolve(4.0)))  # type: ignore[arg-type]
+        listed = flow.listing()[0]["request_id"]
+        assert flow.deliver(listed, answered("x", SECOND), 5.0)
+        return flow
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+
+    def test_no_campaign_is_a_screen_too(self):
+        self.assertEqual([line["text"] for line in lines(None)],
+                         ["TRPG table", "", "No campaign is open. The game master opens one with trpg_open."])
+
+    def test_a_played_table_shows_the_party_the_scene_the_dice_and_what_it_waits_for(self):
+        table = self.play().table()
+        self.assertIsNotNone(table)
+        shown = lines(table)
+        self.assertTrue(all(screen.width(str(line["text"])) <= WIDTH for line in shown))
+        text = [str(line["text"]) for line in shown]
+        self.assertEqual(text[0], "TRPG 탁자  ·  라운드 2")
+        # Each character, its health and what it carries.
+        member = table.member("trpg-brin")
+        assert member is not None
+        scores = " ".join(f"{screen.KO.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
+        self.assertEqual(text[2], f"  trpg-brin  HP {screen.health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
+                                  f"  {scores}")
+        self.assertIn("      도구: rope", text)
+        # The scene being played, the question it asks and the round before it.
+        self.assertEqual(text[8:10], ["", "  " + SECOND["narration"]])
+        self.assertIn(screen.fitting("  라운드 1  ", OPENING["narration"])[0], text)
+        self.assertIn("  상황: " + SECOND["situation"], text)
+        self.assertIn("  질문: " + SECOND["prompt"], text)
+        # The dice of the round, with the table's word for how each went.
+        # The round before is on the screen with its dice, under its own number.
+        self.assertIn("  라운드 1", text)
+        self.assertEqual(sum(str(line["text"]).startswith("        d20 ") for line in shown), 2)
+        for declaration in (d for d in table.declarations if d.round_no == 1):
+            roll = declaration.roll
+            assert roll is not None
+            signed = f"+{roll.modifier}" if roll.modifier >= 0 else str(roll.modifier)
+            expected = f"        d20 {roll.die:>2} {signed:>3} = {roll.total:>3}   난이도 13   " + (
+                "성공" if roll.success else "실패")
+            self.assertIn(expected, text)
+            self.assertEqual(next(line for line in shown if line["text"] == expected)["ink"], "green" if roll.success else "red")
+        # Nothing is owed and the round is open: no status line, but the seats that still owe one.
+        self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
+        self.assertIn("  선언을 기다리는 자리: trpg-brin, trpg-kiri", text)
+
+    def test_the_screen_says_what_the_table_waits_for(self):
+        flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", (), 1.0)))
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
+        # An open round with nothing owed says nothing: the closing rule is the last line.
+        self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
+        flow.log.append(list(flow.sit("me", "나", SCORES, 3.5)))
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 운영자의 답을 기다리는 중")
+        # The round is closed with the operator's seat still owing: the screen keeps saying so.
+        flow.log.append(list(flow.resolve(4.0)))
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 운영자의 답을 기다리는 중")
+        ask = flow.listing()[0]["request_id"]
+        assert flow.deliver(ask, {"status": "answered", "responder": {"name": "operator"}, "answered_at": 4.5, "answers": [
+            {"question_id": ask + "intent", "response": {"kind": "skipped"}},
+            {"question_id": ask + "ability", "response": {"kind": "skipped"}}]}, 4.5)
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 다음 장면을 낭독하는 중")
+        # Nobody but the operator sits here, so the scene costs nothing.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**SECOND, "effects": []}), 5.0)
+        shown = [str(line["text"]) for line in lines(flow.table())]
+        self.assertEqual(shown.index("  라운드 1") + 1, shown.index("    me  holds back and does nothing this round"))
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 운영자의 답을 기다리는 중")
+        assert flow.deliver(flow.listing()[0]["request_id"], {
+            "status": "answered", "responder": {"name": "operator"}, "answered_at": 6.0, "answers": [
+                {"question_id": flow.listing()[0]["request_id"] + "intent", "response": {"kind": "skipped"}},
+                {"question_id": flow.listing()[0]["request_id"] + "ability", "response": {"kind": "skipped"}}]}, 6.0)
+        # At a table opened with nobody, an answer closes nothing: the round waits to be told.
+        self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
+        flow.log.append(list(flow.resolve(6.5)))
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 다음 장면을 낭독하는 중")
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**SECOND, "effects": [], "ended": True}), 7.0)
+        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 끝: story_concluded")
+
+    def test_a_character_at_zero_hit_points_is_shown_down_in_red(self):
+        frail = Abilities(str=10, dex=10, con=3, int=10, wis=10, cha=10)
+        stout = Abilities(str=10, dex=10, con=14, int=10, wis=10, cha=10)
+        flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        flow.log.append(list(flow.open("request-1", "premise", "ko", (
+            Member("brin", "브린", False, stout), Member("kiri", "키리", False, frail)), 1.0)))
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
+        for seat in ("brin", "kiri"):
+            outcome = flow.declare(seat, "문을 찬다", Ability.STR, 3.0)
+            assert not isinstance(outcome, Refused), outcome
+            flow.log.append(list(outcome))
+        # Every seat declared, so the table opened with its party asks for the next scene by itself.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", HURT), 4.0)
+        table = flow.table()
+        self.assertIsNotNone(table)
+        shown = lines(table)
+        kiri = next(line for line in shown if str(line["text"]).startswith("  키리  HP"))
+        self.assertEqual((kiri["ink"], str(kiri["text"]).rstrip().split("  ")[-1]), ("red", "쓰러짐"))
+        self.assertIn(str(kiri["text"]).split("HP ")[1].split(" ")[0], (screen.EMPTY * 10,))
+        text = [str(line["text"]) for line in shown]
+        self.assertIn("  선언을 기다리는 자리: brin", text)
+        self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
+
+
+class Edges(unittest.TestCase):
+    """A line is never wider than the screen, whatever it has to hold."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+
+    def test_no_line_runs_off_the_screen_and_nothing_is_lost(self):
+        stout = Abilities(str=10, dex=10, con=18, int=10, wis=10, cha=10)
+        items = ("녹슨 단검", "금화 서른 닢", "밧줄 열 뼘", "기름 등불", "낡은 지도", "동그란 방패")
+        long_name = "trpg-" + "verylongkeepername" * 4
+        party = (*(Member(f"seat-{number}", f"도적{number}", False, stout) for number in range(5)),
+                 Member(long_name, "긴이름", False, stout))
+        flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", party, 1.0)))
+        # Scenes told without a space: one cannot be cut at a word.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "narration": "가" * 200}), 2.0)
+        for member in party:
+            outcome = flow.declare(member.seat, "문을 찬다", Ability.STR, 3.0)
+            assert not isinstance(outcome, Refused), outcome
+            flow.log.append(list(outcome))
+        # A scene told without a space, that hands every seat more than one line holds.
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {
+            **OPENING, "narration": "나" * 300, "situation": "다" * 120, "prompt": "라" * 90,
+            "effects": [{"seat": member.seat, "hp_delta": 0, "item": item}
+                        for member, item in zip(party, items, strict=True)]}), 4.0)
+        table = flow.table()
+        self.assertIsNotNone(table)
+        self.assertIsNone(table.stall, table.stall.reason if table.stall else None)
+        shown = [str(line["text"]) for line in lines(table)]
+        # The fullest lines are the rules, which fill the screen exactly.
+        self.assertEqual(max(screen.width(text) for text in shown), WIDTH)
+        compact = "".join(shown).replace(" ", "")
+        for fact in (*items, "다" * 120, "라" * 90, long_name):
+            self.assertIn(fact.replace(" ", ""), compact)
+        # A line that tells what it is counts its own label: the history line is filled to the edge, not past it.
+        history = next(text for text in shown if text.startswith("  라운드 1  "))
+        self.assertEqual((screen.width(history), history), (WIDTH, "  라운드 1  " + "가" * 33))
+
+
+class Rows(unittest.TestCase):
+    def test_the_screen_is_one_lane_one_row_to_a_line_and_no_output_rings_it(self):
+        with tempfile.TemporaryDirectory() as state:
+            flow = Flow(Log(Path(state)), PROMPTS, lambda _request: True)
+            flow.log.append(list(flow.open("request-1", "premise", "en", (), 1.0)))
+            table = flow.table()
+            shown = [row for row in rows(table) if row["lane_id"] == SCREEN]
+        self.assertEqual([row["fields"]["line"] for row in shown], list(range(1, len(shown) + 1)))
+        self.assertEqual(len({row["id"] for row in shown}), len(shown))
+        self.assertEqual([row["fields"]["text"] for row in shown], [line["text"] for line in lines(table)])
+        self.assertTrue(all(row["kind"] == "value" for row in shown))
+        manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
+        selected = [lane for output in manifest["world"]["outputs"].values() for lane in output["lanes"]]
+        self.assertNotIn(SCREEN, selected)
+
+
+if __name__ == "__main__":
+    unittest.main()

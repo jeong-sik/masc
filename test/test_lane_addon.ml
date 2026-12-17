@@ -760,6 +760,92 @@ let test_retained_record_is_released_only_by_its_recorded_engine () =
     check string "the release names the engine" "engine-a" (member "engine" release |> text "id");
     check string "the release names the container" container (text "container_id" release))
 
+let test_latest_slice_reads_only_the_named_committed_observation () =
+  with_fixture (fun env _sw config dir _state ->
+    let clock = Eio.Stdenv.clock env in
+    let id = attach config dir "good" in
+    await clock (fun () -> int "observation_seq" (instance config id) = 1);
+    ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String id]));
+    await clock (fun () -> int "observation_seq" (instance config id) = 2);
+    let committed = int "observation_seq" (instance config id) in
+    let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    write (Filename.concat (Filename.concat root "bindings") (Store.digest "broken-sibling" ^ ".json")) "{broken sibling";
+    let latest = unwrap (dispatch config Runtime.Slice
+      ["instance_id", `String id; "latest", `Bool true]) in
+    check string "the host names the selected instance" id (text "instance_id" latest);
+    check Alcotest.int "the host names the committed observation" committed (int "observation_seq" latest);
+    check bool "an unrelated damaged binding cannot veto the selected observation" true
+      (member "complete" latest |> Yojson.Safe.Util.to_bool);
+    let prefix = Printf.sprintf "%s/%d/" id committed in
+    let rows = member "rows" latest |> Yojson.Safe.Util.to_list in
+    check bool "only rows from the committed observation remain" true
+      (rows <> [] && List.for_all (fun row -> String.starts_with ~prefix (text "id" row)) rows);
+    let coverage_sources = member "coverage" latest |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
+    check bool "runtime observation status is not a screen coverage veto" false (List.mem id coverage_sources);
+    let replace key value fields = (key, value) :: List.remove_assoc key fields in
+    let empty_id = "empty-screen" in
+    let empty_fields = instance config id |> Yojson.Safe.Util.to_assoc
+      |> replace "instance_id" (`String empty_id)
+      |> replace "incarnation" (`String empty_id)
+      |> replace "observation_seq" (`Int 0) in
+    let store = Store.create ~root in
+    unwrap (Store.save_binding store ~instance_id:empty_id (`Assoc empty_fields));
+    let empty = unwrap (dispatch config Runtime.Slice
+      ["instance_id", `String empty_id; "latest", `Bool true]) in
+    check string "the empty screen names its instance" empty_id (text "instance_id" empty);
+    check Alcotest.int "the empty screen names sequence zero" 0 (int "observation_seq" empty);
+    check bool "sequence zero is a complete empty screen" true
+      (member "complete" empty |> Yojson.Safe.Util.to_bool
+       && member "rows" empty = `List []);
+    let mismatched = unwrap (dispatch config Runtime.Slice
+      ["run_id", `String "another-run"; "instance_id", `String id; "latest", `Bool true]) in
+    check bool "a run mismatch exposes no committed identity" true
+      (member "complete" mismatched |> Yojson.Safe.Util.to_bool = false
+       && member "observation_seq" mismatched = `Null);
+    let whole = unwrap (dispatch config Runtime.Slice []) in
+    check bool "the whole historical slice still reports the damaged sibling" false
+      (member "complete" whole |> Yojson.Safe.Util.to_bool);
+    check bool "the historical slice has no latest identity" true
+      (member "observation_seq" whole = `Null);
+    unwrap (Store.remove_binding store ~instance_id:empty_id);
+    detach config id;
+    await_phase clock config id "detached")
+
+let test_latest_slice_keeps_the_damaged_recovering_binding_fault () =
+  with_fixture (fun env _sw config dir state ->
+    let clock = Eio.Stdenv.clock env in
+    let id = attach config dir "good" in
+    await clock (fun () -> int "observation_seq" (instance config id) = 1);
+    detach config id;
+    await_phase clock config id "detached";
+    let captured = instance config id in
+    Runtime.For_testing.reset ();
+    let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    let store = Store.create ~root in
+    let fields = Yojson.Safe.Util.to_assoc captured in
+    unwrap (Store.save_binding store ~instance_id:id
+      (`Assoc (("phase", Types.phase_to_json Types.Attached)
+        :: ("lifecycle", Lifecycle.state_to_json Lifecycle.Attached)
+        :: List.remove_assoc "lifecycle" (List.remove_assoc "phase" fields))));
+    Fake.point_at state.world (Fake.docker "engine-b");
+    Runtime.For_testing.with_cleanup_writer (fun ~store:_ ~instance_id:_ -> function
+      | None -> Error "terminal cleanup removal must not run"
+      | Some _ -> Error "terminal cleanup publication refused")
+      (fun () -> detach_refused config id);
+    await_phase clock config id "failed";
+    (* Recovery supplies readable pending fields even though the binding file
+       itself no longer parses. That own-file fault must survive the overlay. *)
+    write (Filename.concat (Filename.concat root "bindings") (Store.digest id ^ ".json")) "{broken target";
+    let latest = unwrap (dispatch config Runtime.Slice
+      ["instance_id", `String id; "latest", `Bool true]) in
+    check bool "recovery supplies its pending rows" false (member "rows" latest = `List []);
+    check string "the pending recovery identity remains visible" id (text "instance_id" latest);
+    check Alcotest.int "the pending recovery sequence remains visible" 1 (int "observation_seq" latest);
+    check bool "the damaged target binding vetoes its recovered latest rows" false
+      (member "complete" latest |> Yojson.Safe.Util.to_bool);
+    let coverage_sources = member "coverage" latest |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
+    check bool "the target's own unreadable coverage is retained" true (List.mem id coverage_sources))
+
 let test_request_refusals_preserve_runtime_failure_distinction () =
   with_fixture (fun _env _sw config dir _state ->
     let dispatch operation fields = Lane_addon_runtime.dispatch
@@ -788,6 +874,7 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
       ~config ~operation:Runtime.Act (`Assoc action_fields));
     rejected "invalid slice timestamp" (dispatch Runtime.Slice ["since", `String "bad"]);
     rejected "reversed slice range" (dispatch Runtime.Slice ["since", `Int 2; "until", `Int 1]);
+    rejected "latest slice requires an instance" (dispatch Runtime.Slice ["latest", `Bool true]);
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     Fs_compat.mkdir_p root;
     write (Filename.concat root "bindings") "a file cannot be a binding directory";
@@ -2839,6 +2926,10 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;
+  test_case "latest slice reads only the named committed observation" `Quick
+    test_latest_slice_reads_only_the_named_committed_observation;
+  test_case "latest slice keeps the damaged recovering binding fault" `Quick
+    test_latest_slice_keeps_the_damaged_recovering_binding_fault;
   test_case "MCP attribution never authorizes private Lane reads" `Quick
     test_mcp_attribution_does_not_authorize_private_lane;
   test_case "Fleet service isolates blocked recipients, later admissions and cancellation" `Quick

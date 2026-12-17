@@ -73,6 +73,16 @@ The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `export`.
 A row action, **Next scene**, on the table's row sends `resolve` for the round
 the row shows.
 
+## The screen
+
+The table draws itself. Every observation publishes the lane `trpg/screen`,
+one row to a line: the party with its hit points and what it carries, the
+scene being played, the dice of the round before and of the round being
+played, and what the table waits for. The manifest names that lane as the
+package's screen (`interface.presentation.screen`), so the Dashboard shows it
+under the worker's controls, the way it shows a machine's screen. The lines
+are the package's own, and the screen is text: it has no pictures.
+
 ## Outputs and effects for more cables
 
 - `scene` selects `trpg/scene`. It changes once a round, so a cable from it
@@ -178,8 +188,8 @@ table shows `narration_pending` and nobody is asked.
 
 ## What this package does not do
 
-- It draws nothing and makes no sound. A picture needs a Keeper woken by a
-  cable from the `table` output.
+- It makes no sound and no pictures. The screen is lines of text. A picture
+  needs a Keeper woken by a cable from the `table` output.
 - It has no screen of its own. The table is read in Lanes, in Approvals and
   through the tools.
 - The operator's seat is one. Only an operator token answers its question.

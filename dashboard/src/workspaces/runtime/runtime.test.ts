@@ -1996,6 +1996,56 @@ describe('workspaces/runtime', () => {
     expect(navigate).toHaveBeenCalledWith('/lanes/addons/studio-a/studio')
   })
 
+  it('watches a package that declares a screen the way a machine is watched, and reads nothing for one that does not', async () => {
+    const id = 'table-worker'
+    let declaresScreen = false
+    const sliceReads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/slice?')) {
+        sliceReads.push(url)
+        return jsonResponse({ instance_id: id, observation_seq: 1, complete: true, coverage: [], rows: [{
+          id: `${id}/1/line-1`, lane_id: `${id}/trpg/screen`, observed_at: 1, fields: { line: 1, text: 'TRPG 탁자  ·  라운드 1', ink: 'cyan' },
+        }] })
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [{ id: 'table-a', source_path: '/cfg/lane-addons/table-a.toml', enabled: true, instance_id: id, source_revision: 'src', desired_revision: 'rev', application: { kind: 'applied', instance_id: id } }],
+        },
+        rows: [], coverage: [], instances: [{
+          instance_id: id, incarnation: id, addon_id: 'trpg-table', run_id: 'trpg-table',
+          title: 'TRPG table', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
+          runtime_presence: 'live', phase: { kind: 'attached' },
+          package: { presentation: { description: null, readings: [], screen: declaresScreen ? { lane: 'trpg/screen' } : null } },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="table-a" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => expect(container.textContent).toContain('TRPG table 제어'))
+      // The card of a package without a screen is its controls, and nothing reads a screen.
+      expect(container.querySelector('[data-testid="addon-screen-card"]')).toBeNull()
+      expect(container.querySelector('[data-testid="addon-screen"]')).toBeNull()
+      expect(sliceReads).toEqual([])
+      expect(Array.from(container.querySelectorAll('button')).some((entry) => entry.textContent?.trim() === '실시간 관전')).toBe(false)
+
+      // The tab reads the declaration again and the package now declares a screen.
+      declaresScreen = true
+      const refresh = Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '새로고침')
+      expect(refresh).toBeDefined()
+      await act(() => refresh!.click())
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-screen"]')?.getAttribute('data-state')).toBe('live'))
+      expect(sliceReads).toEqual(['/api/v1/lane-addons/slice?run_id=trpg-table&lane_id=table-worker%2Ftrpg%2Fscreen&instance_id=table-worker&latest=true'])
+      expect(container.querySelector('[data-testid="addon-screen-text"]')?.textContent).toBe('TRPG 탁자  ·  라운드 1')
+      expect(Array.from(container.querySelectorAll('button')).some((entry) => entry.textContent?.trim() === '실시간 관전')).toBe(true)
+    } finally {
+      // The screen is read again while it is open; close it before the next test.
+      render(null, { container })
+    }
+  })
+
   /** Puts back the route signal and the location hash a test found, for a test that moves them. */
   function keepRoute(): () => void {
     const hash = window.location.hash

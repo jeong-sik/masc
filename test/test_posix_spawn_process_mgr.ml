@@ -231,6 +231,37 @@ let spawn_keeps_the_installed_sigchld_handler ~spawn_and_wait () =
   | Sys.Signal_ignore -> fail "the spawn left SIGCHLD ignored"
 ;;
 
+external start_sigchld_on_another_thread : unit -> unit
+  = "masc_test_sigchld_on_another_thread_start"
+
+external join_sigchld_on_another_thread : unit -> unit
+  = "masc_test_sigchld_on_another_thread_join"
+
+(* A SIGCHLD that landed just before the scheduler blocked was recorded and
+   woke nothing, so a child's exit went unseen until the next timer (eio 1.3,
+   ocaml-multicore/eio#956). Here the signal lands on another thread while the
+   scheduler is blocked, which leaves the same state every time. Both managers
+   reap through the condition awaited here, and the handler is the one a spawn
+   installs. The timer is the only other thing that can wake the loop. A late
+   handler runs as soon as the timer wakes it and the condition still wins, so
+   the case reads how long the wait took, not which side ended it. *)
+let test_sigchld_wakes_a_blocked_scheduler () =
+  Eio_main.run
+  @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let next_timer_seconds = 10. in
+  Sys.set_signal Sys.sigchld Sys.Signal_default;
+  Posix_spawn_detached.ensure_sigchld_handler ();
+  let started = Eio.Time.now clock in
+  start_sigchld_on_another_thread ();
+  Fun.protect ~finally:join_sigchld_on_another_thread (fun () ->
+    Eio.Fiber.first
+      (fun () -> Eio.Condition.await_no_mutex Eio_unix.Process.sigchld)
+      (fun () -> Eio.Time.sleep clock next_timer_seconds));
+  check bool "woken by the signal, not by the timer" true
+    (Eio.Time.now clock -. started < next_timer_seconds /. 2.)
+;;
+
 let manager_child_runs_to_its_end sw =
   match Eio.Process.await (Eio.Process.spawn ~sw Posix_spawn_process_mgr.mgr [ "/bin/echo"; "hi" ]) with
   | `Exited code -> check int "exit code" 0 code
@@ -912,6 +943,8 @@ let () =
     ; ( "own dependencies"
       , [ test_case "awaits without the backend's SIGCHLD handler" `Quick
             test_await_without_the_backends_sigchld_handler
+        ; test_case "a SIGCHLD wakes a blocked scheduler" `Quick
+            test_sigchld_wakes_a_blocked_scheduler
         ; test_case "a spawn keeps the SIGCHLD handler it finds" `Quick
             (spawn_keeps_the_installed_sigchld_handler
                ~spawn_and_wait:manager_child_runs_to_its_end)

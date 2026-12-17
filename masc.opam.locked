@@ -224,8 +224,16 @@ pin-depends: [
     "git+https://github.com/anyang-keepers/ocaml-cohttp.git#9963da4c028b5681ff96eeeaa9b276d6be60c507"
   ]
   [
+    "eio.1.3"
+    "git+https://github.com/jeong-sik/eio.git#3e27abc8e5384c623d27c8973f032990a0af510a"
+  ]
+  [
+    "eio_linux.1.3"
+    "git+https://github.com/jeong-sik/eio.git#3e27abc8e5384c623d27c8973f032990a0af510a"
+  ]
+  [
     "eio_posix.1.3"
-    "git+https://github.com/jeong-sik/eio.git#3a8ab387d748bcc8d8ae682cfb0ec7da2c9544b7"
+    "git+https://github.com/jeong-sik/eio.git#3e27abc8e5384c623d27c8973f032990a0af510a"
   ]
   [
     "mcp_protocol.1.3.0"

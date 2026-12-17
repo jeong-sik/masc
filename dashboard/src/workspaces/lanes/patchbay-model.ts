@@ -292,7 +292,8 @@ export interface PatchbayRackLayout {
   readonly cables: readonly PatchbayRoutedCable[]
 }
 
-/** A walk the patch declares: one `[[walks]]` table. No walk runs yet. */
+/** A walk the patch declares: one `[[walks]]` table. The host can run it;
+ * this model carries no run state. */
 export interface PatchbayWalk {
   readonly id: string
   /** The Operator Keeper whose persona and runtime the walk borrows. */

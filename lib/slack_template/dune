@@ -1,0 +1,5 @@
+(include_subdirs no)
+(library
+ (name slack_template)
+ (public_name masc.slack_template)
+ (libraries yojson otoml))

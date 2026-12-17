@@ -53,3 +53,6 @@ val seal :
 
 val encrypt : subscription_keys -> plaintext -> (string, Mirage_crypto_ec.error) result
 (** {!seal} with a random salt and a new sender key pair. *)
+
+val exchange_error_to_string : Mirage_crypto_ec.error -> string
+(** One line for a log, so a caller need not name the curve library. *)

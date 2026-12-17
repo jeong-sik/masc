@@ -1768,7 +1768,7 @@ let activate_owner_state
    let web_push =
      Server_web_push.teller
        ~dir:(Filename.concat (Workspace.masc_dir config) Web_push_file.dir_name)
-       ~post:(Server_web_push.http_post ~net) ~admin_of:Server_web_push.zone_admin_of
+       ~post:(Server_web_push.http_post ~net ~clock) ~admin_of:Server_web_push.zone_admin_of
        ~now:Time_compat.now
    in
    Server_operator_waiting.install ~sw ~config

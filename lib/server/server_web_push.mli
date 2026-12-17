@@ -17,7 +17,10 @@ type admin =
 
 type response =
   | Status of int
-  | No_response of string  (** refused before sending, or no answer *)
+  | Refused_host of Outbound_address.host_refusal
+      (** The endpoint's host is local, private or does not resolve: nothing
+          was connected to. *)
+  | No_response of string  (** the request failed or was not answered in time *)
 
 type post =
   endpoint:Web_push_subscription.endpoint -> headers:(string * string) list -> body:string -> response
@@ -57,10 +60,14 @@ val teller :
     less than an hour left. [Ended] sends nothing. Every failure is logged
     with the push service's origin and never the endpoint. *)
 
-val http_post : net:Eio_context.eio_net -> post
+val request_timeout_seconds : float
+(** Ten: a push service that does not answer in time is a [No_response]. *)
+
+val http_post : net:Eio_context.eio_net -> clock:float Eio.Time.clock_ty Eio.Resource.t -> post
 (** Connects only to the addresses {!Outbound_address.resolve_allowed_host}
-    admits: an endpoint on loopback or a private network is refused without
-    a connection. Ten seconds per request. *)
+    admits: an endpoint on loopback or a private network is
+    [Refused_host] without a connection. Each request ends within
+    {!request_timeout_seconds} on [clock]. The response body is not kept. *)
 
 val zone_admin_of : string -> admin
 (** Reads the published authorization zone: [Admin] when the user holds

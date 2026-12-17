@@ -11,6 +11,7 @@ type admin =
 
 type response =
   | Status of int
+  | Refused_host of Outbound_address.host_refusal
   | No_response of string
 
 type post =
@@ -29,12 +30,17 @@ let outcome_of_response = function
   (* RFC 8292 section 4.2: the token or its key was refused. *)
   | Status ((401 | 403) as status) -> Refused_signature status
   | Status status -> Failed (Printf.sprintf "status %d" status)
+  | Refused_host refusal -> Failed (Outbound_address.host_refusal_to_string refusal)
   | No_response detail -> Failed detail
 ;;
 
 let ttl_seconds = 24 * 60 * 60
 let token_refresh_seconds = 60. *. 60.
-let request_timeout_sec = 10.
+let request_timeout_seconds = 10.
+
+(* A push service answers with an empty body or a short error; nothing reads
+   it, so a longer one is not kept. *)
+let response_body_limit = 4096
 
 (* The longest prefix of [text] of at most [bytes] octets that does not split
    a UTF-8 character. *)
@@ -87,12 +93,13 @@ let headers ~topic ~(authorization : Web_push_vapid.authorization) =
 
 let send ~post ~plaintext ~headers (subscription : Subscription.t) =
   match Web_push_encryption.encrypt subscription.keys plaintext with
-  | Error error -> Failed (Format.asprintf "%a" Mirage_crypto_ec.pp_error error)
+  | Error error -> Failed (Web_push_encryption.exchange_error_to_string error)
   | Ok body -> (
     match post ~endpoint:subscription.endpoint ~headers ~body with
     | response -> outcome_of_response response
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception exn -> Failed (Printexc.to_string exn))
+    (* The exception's arguments may hold the endpoint: log only its name. *)
+    | exception exn -> Failed ("the request raised " ^ Printexc.exn_slot_name exn))
 ;;
 
 type decision =
@@ -210,28 +217,32 @@ let teller ~dir ~post ~admin_of ~now =
 
 (* Pool texts name the push service's origin, never a path. A text that may
    carry the request itself is left out: the endpoint is a credential. *)
-let failure_text = function
-  | Masc_http_client.Pool_unavailable as failure -> Masc_http_client.failure_to_string failure
+let response_of_failure = function
+  | Masc_http_client.Pool_unavailable as failure ->
+    No_response (Masc_http_client.failure_to_string failure)
+  (* The answer came; only its body, which nothing reads, was too long. *)
+  | Masc_http_client.Request_failed (Pool.Body_limit_exceeded { status; limit = (_ : int) }) ->
+    Status status
   | Masc_http_client.Request_failed
-      (( Pool.Connect_failed _ | Pool.Connect_held_back _ | Pool.Timed_out _ | Pool.Idle_timed_out _
-       | Pool.Body_limit_exceeded _ ) as error) -> Pool.request_error_to_string error
+      ((Pool.Connect_failed _ | Pool.Connect_held_back _ | Pool.Timed_out _ | Pool.Idle_timed_out _)
+       as error) -> No_response (Pool.request_error_to_string error)
   | Masc_http_client.Request_failed (Pool.Exchange_failed (_ : string)) ->
-    "the exchange failed after connecting"
+    No_response "the exchange failed after connecting"
   | Masc_http_client.Request_failed (Pool.Invalid_request (_ : Pool.invalid_request)) ->
-    "the request was refused before sending"
+    No_response "the request was refused before sending"
 ;;
 
-let http_post ~net ~endpoint ~headers ~body =
+let http_post ~net ~clock ~endpoint ~headers ~body =
   let url = Subscription.endpoint_to_string endpoint in
   match Outbound_address.resolve_allowed_host ~net (Uri.of_string url) with
-  | Error refusal -> No_response (Outbound_address.host_refusal_to_string refusal)
+  | Error refusal -> Refused_host refusal
   | Ok resolved_addresses -> (
     match
-      Masc_http_client.request ~timeout_sec:request_timeout_sec ~resolved_addresses ~method_:`POST
-        ~url ~headers ~body ()
+      Masc_http_client.request ~clock ~timeout_sec:request_timeout_seconds
+        ~max_body_bytes:response_body_limit ~resolved_addresses ~method_:`POST ~url ~headers ~body ()
     with
     | Ok response -> Status response.status
-    | Error failure -> No_response (failure_text failure))
+    | Error failure -> response_of_failure failure)
 ;;
 
 let zone_admin_of account =

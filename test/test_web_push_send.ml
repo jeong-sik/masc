@@ -172,6 +172,8 @@ let test_each_answer_keeps_or_removes () =
         match answer with
         | Server_web_push.Status status -> string_of_int status
         | Server_web_push.No_response detail -> detail
+        | Server_web_push.Refused_host refusal ->
+          Masc.Outbound_address.host_refusal_to_string refusal
       in
       Alcotest.(check (list string)) label (if kept then [ saved.id ] else []) (listed_ids dir))
     Server_web_push.
@@ -235,6 +237,9 @@ let test_a_long_body_is_cut_on_a_character () =
   teller ~dir post (Waiting.Began long);
   let text = decrypt (List.hd !requests).body in
   Alcotest.(check bool) "fits one push" true (String.length text <= Web_push_encryption.max_plaintext_bytes);
+  (* A cut lands at most two octets short: the rest of a three-octet character. *)
+  Alcotest.(check bool) "cut no shorter than it must be" true
+    (String.length text >= Web_push_encryption.max_plaintext_bytes - 2);
   let body = Yojson.Safe.Util.(to_string (member "body" (Yojson.Safe.from_string text))) in
   Alcotest.(check bool) "valid UTF-8" true (String.is_valid_utf_8 body);
   Alcotest.(check bool) "a prefix of the question" true (String.starts_with ~prefix:body prompt);
@@ -244,7 +249,7 @@ let test_a_long_body_is_cut_on_a_character () =
 let test_a_local_endpoint_is_never_connected () =
   in_dir
   @@ fun ~env (_ : string) ->
-  let post = Server_web_push.http_post ~net:(Eio.Stdenv.net env) in
+  let post = Server_web_push.http_post ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) in
   List.iter
     (fun endpoint ->
       match
@@ -254,7 +259,8 @@ let test_a_local_endpoint_is_never_connected () =
                (Web_push_subscription.endpoint_of_string endpoint))
           ~headers:[] ~body:""
       with
-      | Server_web_push.No_response (_ : string) -> ()
+      | Server_web_push.Refused_host (_ : Masc.Outbound_address.host_refusal) -> ()
+      | Server_web_push.No_response detail -> Alcotest.failf "%s was tried: %s" endpoint detail
       | Server_web_push.Status status -> Alcotest.failf "%s answered %d" endpoint status)
     [ "https://127.0.0.1/push"; "https://localhost/push"; "https://[::1]/push"; "https://10.0.0.1/push" ]
 ;;

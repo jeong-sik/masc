@@ -13,8 +13,15 @@ import hashlib
 import secrets
 from typing import TYPE_CHECKING, assert_never
 
+from models import speech_label, spoken
+
 if TYPE_CHECKING:
     from readings import Book, Piece
+
+# The song's one-line introduction: about 60 characters for a long title.
+READING_SONG_WORDS_MAX = 160
+# A chapter's song is one a presenter played to the end on the channel within this window.
+READING_SONG_LOOKBACK_SECONDS = 7 * 24 * 3600
 
 
 class ReadingRole(StrEnum):
@@ -214,6 +221,19 @@ def chapter_end(books: tuple[Book, ...], bodies: tuple[ReadingPlay, ...],
 def song_words(artist: str, title: str) -> str:
     """The station's one line before the song. It needs no particle chosen by the title's last sound."""
     return f"책을 잠시 덮고 노래 한 곡 듣겠습니다. {artist}의 {title}."
+
+
+def song_credits(track: dict) -> tuple[str, str] | None:
+    """The song's display label and its spoken introduction, or None if the catalogue's names cannot be spoken.
+
+    Two artist/title pairs can share a display label when one contains ' - '.
+    """
+    try:
+        words = spoken(song_words(speech_label(track["artist"]), speech_label(track["title"])),
+                       READING_SONG_WORDS_MAX)
+    except ValueError:
+        return None
+    return f"{track['artist']} - {track['title']}", words
 
 
 @dataclass(frozen=True, slots=True)

@@ -82,7 +82,7 @@ from chapter_break import (
 )
 from reading_clock import (
     PreparedReading, ReadingCue, ReadingEnd, SongAnnounced, SongMissing, SongPick, SongPlan, SongReady,
-    body_read, chapter_end, next_cue, plan_origin, song_words,
+    READING_SONG_LOOKBACK_SECONDS, body_read, chapter_end, next_cue, plan_origin, song_credits,
 )
 from readings import Book, Readings
 from programme_briefs import ProgrammeBriefs
@@ -102,21 +102,6 @@ HANDOVER_SECONDS = 4 * 60
 # A guest reads them as thread_history and a host as panel_thread.
 THREAD_HISTORY_TURNS = 10
 # A chapter's song comes from what presenters played on the channel this week (RFC #59600 §2.3).
-READING_SONG_LOOKBACK_SECONDS = 7 * 24 * 3600
-# The song's one-line introduction: about 60 characters for a long title.
-READING_SONG_WORDS_MAX = 160
-
-
-def _reading_song_credits(track: dict) -> tuple[str, str] | None:
-    """Two artist/title pairs can share a display label when one contains ' - '."""
-    try:
-        words = spoken(song_words(speech_label(track["artist"]), speech_label(track["title"])),
-                       READING_SONG_WORDS_MAX)
-    except ValueError:
-        return None
-    return f"{track['artist']} - {track['title']}", words
-
-
 def _safe_unlink(path: Path):
     try:
         path.unlink(missing_ok=True)
@@ -3652,7 +3637,7 @@ class AirEngine:
         pick = plan.pick
         track = self.store.get_track(pick.track_id)
         if (track is None or track["seconds"] <= 0 or pick.track_id in st.unavailable_youtube_embeds
-                or _reading_song_credits(track) != (pick.title, pick.words)
+                or song_credits(track) != (pick.title, pick.words)
                 or voice_stamp(self.store.audio_dir, plan.audio_file) is None
                 or not self._unit_fits(ch, st, at, plan.seconds + float(track["seconds"]), slot_end, pick.programme)
                 or pick.track_id in self.scripts.reserved_tracks(ch.id, at)):
@@ -3708,7 +3693,7 @@ class AirEngine:
         track = self.store.get_track(plan.pick.track_id)
         if (track is None or track["seconds"] <= 0
                 or self.scripts.played_recently(ch.id, plan.pick.track_id, now)
-                or _reading_song_credits(track) != (plan.pick.title, plan.pick.words)):
+                or song_credits(track) != (plan.pick.title, plan.pick.words)):
             return None
         # Catalogue times are whole seconds. Keep the promised song through a
         # fractional tick at the hard cut, but never move a scheduled ad.
@@ -3751,7 +3736,7 @@ class AirEngine:
         if (not body or body["channel"] != channel or body["programme_key"] != intro["programme_key"]
                 or body["ends_at"] is None or not bodies or bodies[0].segment_id != after
                 or not body_read(bodies[0], bodies[1] if len(bodies) > 1 else None)
-                or not track or _reading_song_credits(track) != (intro["title"], intro["text"])):
+                or not track or song_credits(track) != (intro["title"], intro["text"])):
             return
         pick = SongPick(intro["programme_key"], after, body["ends_at"], track_id, intro["title"],
                         float(track["seconds"]), intro["text"])
@@ -3845,7 +3830,7 @@ class AirEngine:
             for track in self.store.hosted_tracks(ch.id, at - READING_SONG_LOOKBACK_SECONDS, now):
                 if track["id"] in reserved or track["id"] in passed:
                     continue
-                credits = _reading_song_credits(track)
+                credits = song_credits(track)
                 if credits is None:
                     continue
                 title, words = credits

@@ -1,0 +1,308 @@
+"""The local model names a song for the chapter just read (RFC #60115 §4.3, §4.6).
+
+Only a number from the list the model was sent becomes a pick. A prompt that
+filled the context window, a broken reply, a slow server and an unreachable one
+each have their own outcome, and none of them becomes a pick.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+
+TESTS_DIR = Path(__file__).resolve().parent
+ADDONS_DIR = TESTS_DIR.parent
+RADIO_DIR = ADDONS_DIR / "radio"
+for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from aiohttp import web  # noqa: E402
+from aiohttp.test_utils import TestServer  # noqa: E402
+
+from models import ReadingSongModel, SegmentKind, StationConfig, TrackSource  # noqa: E402
+from reading_song_model import (  # noqa: E402
+    Candidate, ModelOutcome, ask, candidates, judge, prompt, request_body,
+)
+from store import RadioStore  # noqa: E402
+
+DRY_RUN = ADDONS_DIR.parent / "scripts" / "radio-reading-song-dry-run.py"
+
+KEYS = {
+    "reading_song_model": "qwen3:8b",
+    "reading_song_url": "http://127.0.0.1:11434",
+    "reading_song_timeout_seconds": 240,
+    "reading_song_context_tokens": 16384,
+}
+CONTEXT = 16384
+SONGS = (
+    Candidate("s0", "t-rain", "장범준", "소리 없는 비가 내린다", ("ballad",)),
+    Candidate("s1", "t-perfect", "Lou Reed", "Perfect Day", ("rock", "1972")),
+)
+
+
+def station(**keys) -> StationConfig:
+    return StationConfig._parse_station_doc({"station": {"name": "Test", **keys}})
+
+
+def envelope(answer: object, *, tokens: int | None = 11564) -> bytes:
+    body: dict = {"model": "qwen3:8b", "response": answer if isinstance(answer, str) else json.dumps(answer),
+                  "done": True}
+    if tokens is not None:
+        body["prompt_eval_count"] = tokens
+    return json.dumps(body).encode()
+
+
+class ConfigTests(unittest.TestCase):
+    def test_without_a_model_the_station_asks_no_one_and_keeps_its_identity(self):
+        cfg = station()
+        self.assertIsNone(cfg.reading_song)
+        self.assertNotIn("reading_song", cfg._revision_fields())
+
+    def test_the_four_keys_name_the_model_and_change_the_identity(self):
+        cfg = station(**KEYS)
+        self.assertEqual(cfg.reading_song, ReadingSongModel("qwen3:8b", "http://127.0.0.1:11434", 240, 16384))
+        self.assertNotEqual(cfg.revision, station().revision)
+
+    def test_a_partial_set_is_refused_rather_than_filled_in(self):
+        for missing in KEYS:
+            keys = {k: v for k, v in KEYS.items() if k != missing}
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
+                station(**keys)
+
+    def test_the_server_address_is_a_bare_http_server(self):
+        for url in ("ftp://127.0.0.1:11434", "http://127.0.0.1:11434/api/generate",
+                    "http://user:secret@127.0.0.1:11434", "http://127.0.0.1:11434?x=1", "127.0.0.1:11434", 11434):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                station(**{**KEYS, "reading_song_url": url})
+        self.assertEqual(station(**{**KEYS, "reading_song_url": "http://127.0.0.1:11434/"}).reading_song.url,
+                         "http://127.0.0.1:11434")
+
+
+class CandidateTests(unittest.TestCase):
+    def test_excluded_and_unspeakable_songs_are_left_out_and_the_rest_numbered_in_order(self):
+        tracks = [
+            {"id": "a", "artist": "Artist A", "title": "Song A", "tags_json": json.dumps([f"t{i}" for i in range(9)])},
+            {"id": "b", "artist": "Artist B", "title": "Song B", "tags_json": "[]"},
+            {"id": "c", "artist": "Artist C", "title": "https://example.com/x", "tags_json": "[]"},
+            {"id": "d", "artist": "Artist D", "title": "Song D", "tags_json": "not json"},
+        ]
+        result = candidates(tracks, {"b"})
+        self.assertEqual([(c.label, c.track_id) for c in result], [("s0", "a"), ("s1", "d")])
+        self.assertEqual(result[0].tags, ("t0", "t1", "t2", "t3", "t4"))
+        self.assertEqual(result[1].tags, ())
+
+    def test_the_prompt_numbers_songs_and_never_names_a_track_id(self):
+        text = prompt("운수 좋은 날", "현진건", "새침하게 흐린 품이 눈이 올 듯하더니", SONGS)
+        self.assertIn("s1 | Lou Reed | Perfect Day | rock, 1972", text)
+        self.assertIn("현진건 「운수 좋은 날」", text)
+        self.assertNotIn("t-perfect", text)
+
+    def test_the_request_asks_for_one_json_answer_without_thinking(self):
+        body = request_body(ReadingSongModel("qwen3:8b", "http://h", 240, CONTEXT), "p")
+        self.assertEqual(body, {"model": "qwen3:8b", "prompt": "p", "stream": False, "format": "json",
+                                "think": False, "options": {"temperature": 0.2, "num_ctx": CONTEXT}})
+
+
+class JudgeTests(unittest.TestCase):
+    def test_a_number_from_the_list_is_the_pick_and_its_reason_is_kept(self):
+        answer = judge(envelope({"pick": " s1 ", "why": "  달빛과\n밤의 분위기  "}), SONGS, CONTEXT, 82000)
+        self.assertEqual((answer.outcome, answer.pick, answer.why, answer.prompt_tokens, answer.latency_ms),
+                         (ModelOutcome.PICKED, SONGS[1], "달빛과 밤의 분위기", 11564, 82000))
+
+    def test_a_number_outside_the_list_is_not_a_pick(self):
+        for pick in ("s2", "t-perfect", "Perfect Day", ""):
+            with self.subTest(pick=pick):
+                answer = judge(envelope({"pick": pick, "why": "x"}), SONGS, CONTEXT, 1)
+                self.assertEqual((answer.outcome, answer.pick, answer.why), (ModelOutcome.OUT_OF_LIST, None, "x"))
+
+    def test_a_reply_that_is_not_the_asked_json_is_bad_json(self):
+        cases = {
+            "envelope": b"<html>",
+            "envelope list": b"[]",
+            "no response": json.dumps({"prompt_eval_count": 10}).encode(),
+            "response": envelope('{"pick": "s0"'),
+            "response list": envelope([]),
+            "pick number": envelope({"pick": 0}),
+        }
+        for name, reply in cases.items():
+            with self.subTest(name), self.subTest(reply=reply):
+                answer = judge(reply, SONGS, CONTEXT, 1)
+                self.assertEqual((answer.outcome, answer.pick), (ModelOutcome.BAD_JSON, None))
+
+    def test_a_prompt_that_filled_the_window_is_cut_even_with_a_listed_pick(self):
+        for tokens in (CONTEXT, CONTEXT + 1):
+            with self.subTest(tokens=tokens):
+                answer = judge(envelope({"pick": "s0"}, tokens=tokens), SONGS, CONTEXT, 1)
+                self.assertEqual((answer.outcome, answer.pick, answer.prompt_tokens),
+                                 (ModelOutcome.TRUNCATED, None, tokens))
+        self.assertEqual(judge(envelope({"pick": "s0"}, tokens=CONTEXT - 1), SONGS, CONTEXT, 1).outcome,
+                         ModelOutcome.PICKED)
+
+    def test_a_reply_without_a_token_count_is_judged_on_its_answer(self):
+        answer = judge(envelope({"pick": "s0"}, tokens=None), SONGS, CONTEXT, 1)
+        self.assertEqual((answer.outcome, answer.prompt_tokens), (ModelOutcome.PICKED, None))
+
+
+type Handler = Callable[[web.Request], Awaitable[web.Response]]
+
+
+async def serve(case: unittest.IsolatedAsyncioTestCase, handler: Handler) -> str:
+    """A stand-in model server on a free local port."""
+    app = web.Application()
+    app.router.add_post("/api/generate", handler)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    case.addAsyncCleanup(server.close)
+    return str(server.make_url("")).rstrip("/")
+
+
+class AskTests(unittest.IsolatedAsyncioTestCase):
+    async def serve(self, handler: Handler) -> str:
+        return await serve(self, handler)
+
+    def model(self, url: str) -> ReadingSongModel:
+        return ReadingSongModel("qwen3:8b", url, 240, CONTEXT)
+
+    async def test_the_server_reply_is_judged(self):
+        seen: list[dict] = []
+
+        async def handler(request: web.Request) -> web.Response:
+            seen.append(await request.json())
+            return web.Response(body=envelope({"pick": "s0", "why": "비"}), content_type="application/json")
+
+        url = await self.serve(handler)
+        answer = await ask(self.model(url), "the prompt", SONGS, timeout=5)
+        self.assertEqual((answer.outcome, answer.pick, answer.why), (ModelOutcome.PICKED, SONGS[0], "비"))
+        self.assertEqual(seen, [request_body(self.model(url), "the prompt")])
+
+    async def test_a_slow_server_times_out(self):
+        async def handler(_request: web.Request) -> web.Response:
+            await asyncio.sleep(5)
+            return web.Response(body=envelope({"pick": "s0"}))
+
+        url = await self.serve(handler)
+        answer = await ask(self.model(url), "p", SONGS, timeout=0.2)
+        self.assertEqual((answer.outcome, answer.pick), (ModelOutcome.TIMEOUT, None))
+        self.assertLess(answer.latency_ms, 4000)
+
+    async def test_an_error_status_or_a_closed_port_is_unavailable(self):
+        async def handler(_request: web.Request) -> web.Response:
+            return web.Response(status=500, body=envelope({"pick": "s0"}))
+
+        url = await self.serve(handler)
+        self.assertEqual((await ask(self.model(url), "p", SONGS, timeout=5)).outcome, ModelOutcome.UNAVAILABLE)
+        closed = url.rsplit(":", 1)[0] + ":1"
+        self.assertEqual((await ask(self.model(closed), "p", SONGS, timeout=5)).outcome, ModelOutcome.UNAVAILABLE)
+
+
+
+def private(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+
+
+class DryRunTests(unittest.IsolatedAsyncioTestCase):
+    """The dry run asks for every chapter against a copy of the station (RFC #60115 §6).
+
+    One book reads in two chapters, A-B and C-D. Two presenter songs aired this
+    week; a third aired half an hour ago and the one-hour repeat rule holds it back.
+    """
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.data = self.root / "data"
+        (self.data / "readings").mkdir(mode=0o700, parents=True)
+        self.lengths: dict[str, float] = {}
+        now = time.time()
+        store = RadioStore(self.root / "state")
+        for n, ago in enumerate((7200, 5400, 1800)):
+            self.aired(store, f"songaaaaaa{n}", now - ago)
+        store.save_reading_measurements({})
+        book = {
+            "id": "unsu", "title": "Unsu", "author": "Hyeon Jin-geon", "author_died": 1943,
+            "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
+            "intro": self.recording("unsu intro", 1), "resume": self.recording("unsu resume", 4),
+            "pieces": [self.recording(f"piece {text}", 60) for text in "ABCD"],
+            "chapters": [{"start": start, "opening": self.recording(f"chapter {n}", 4)}
+                         for n, start in enumerate((0, 2), 1)],
+        }
+        store.save_reading_measurements(self.lengths)
+        store.close()
+        private(self.data / "readings.json", json.dumps({"version": 2, "books": [book]}).encode())
+        private(self.root / "station.toml", b'[station]\nname = "Test"\nsong_cooldown_hours = 1\n')
+        self.db = (self.root / "state" / "radio.sqlite3").read_bytes()
+
+    def aired(self, store: RadioStore, track: str, at: float):
+        store.upsert_track(track_id=track, source=TrackSource.YOUTUBE, artist="Kim", title=f"Song {track}",
+                           seconds=200, now=at)
+        seg = store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=200.0, speaker="host-a",
+                                    speaker_name="host-a", title=track, track_id=track,
+                                    programme_key="earlier", now=at)
+        self.assertIsNotNone(store.start_segment(seg["id"], at))
+        store.finish_segment(seg["id"], now=at + 200)
+
+    def recording(self, text: str, seconds: float) -> dict:
+        data = b"ID3" + text.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        private(self.data / "readings" / f"{digest}.mp3", data)
+        self.lengths[f"reading-{digest}.mp3"] = float(seconds)
+        return {"sha256": digest, "seconds": seconds, "text": text}
+
+    async def dry_run(self, pick: str) -> tuple[int, list[dict], list[str]]:
+        prompts: list[str] = []
+
+        async def handler(request: web.Request) -> web.Response:
+            prompts.append((await request.json())["prompt"])
+            return web.Response(body=envelope({"pick": pick, "why": "비"}), content_type="application/json")
+
+        spec = importlib.util.spec_from_file_location("radio_reading_song_dry_run", DRY_RUN)
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        args = script.argparse.Namespace(
+            readings=self.data / "readings.json", state_dir=self.root / "state",
+            station_config=self.root / "station.toml", channel="main", book=None, model="qwen3:8b",
+            url=await serve(self, handler), timeout_seconds=30, context_tokens=CONTEXT, ffmpeg=None,
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = await script.run(args)
+        return code, [json.loads(line) for line in out.getvalue().splitlines()], prompts
+
+    async def test_every_chapter_is_asked_once_with_its_own_text(self):
+        code, lines, prompts = await self.dry_run("s1")
+        self.assertEqual(code, 0)
+        self.assertEqual([(line["chapter"], line["candidates"], line["outcome"], line["pick"]["track_id"])
+                          for line in lines[:-1]], [(1, 2, "picked", "songaaaaaa1"), (2, 2, "picked", "songaaaaaa1")])
+        self.assertEqual(lines[-1] | {"slowest_ms": None},
+                         {"summary": True, "chapters": 2, "answered": 2, "picked": 2, "slowest_ms": None,
+                          "timeout_seconds": 30, "pass": True})
+        self.assertIn("piece A\npiece B", prompts[0])
+        self.assertNotIn("piece C", prompts[0])
+        self.assertIn("piece C\npiece D", prompts[1])
+        self.assertNotIn("Song songaaaaaa2", "".join(prompts))
+        self.assertEqual((self.root / "state" / "radio.sqlite3").read_bytes(), self.db)
+
+    async def test_picks_outside_the_list_fail_the_bar(self):
+        code, lines, _prompts = await self.dry_run("s9")
+        self.assertEqual(code, 1)
+        self.assertEqual([line["outcome"] for line in lines[:-1]], ["out_of_list", "out_of_list"])
+        self.assertEqual((lines[-1]["answered"], lines[-1]["picked"], lines[-1]["pass"]), (2, 0, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -67,6 +67,7 @@ PACKAGE_FILES = (
     "public_receiver.py",
     "radio_mcp.py",
     "reading_clock.py",
+    "reading_song_model.py",
     "readings.py",
     "receiver_breaks.py",
     "report_excerpt.py",

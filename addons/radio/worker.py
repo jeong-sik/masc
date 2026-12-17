@@ -797,11 +797,12 @@ TOOL_SPECS = {
         }, ("action",)),
     ),
     "radio_listeners": (
-        "Read how many receiver tabs listened, hour by hour, in the station's time zone. Each hour gives the "
-        "lowest, highest and average count of tabs listening at the samples taken once a report period, for the "
-        "whole station and for each channel. An hour with no samples is missing: the station or its counting "
-        "was off. The current hour is incomplete. now gives the tabs listening at this moment. "
-        "Refused when the station does not count listeners.",
+        "Read how many receiver tabs listened, hour by hour. Hours start on the UTC hour and are labelled in the "
+        "station's time zone. Each hour gives the lowest, highest and average count of tabs listening at the "
+        "samples taken once a report period, for the whole station and for each channel. An hour with no samples "
+        "is missing: the station or its counting was off. The current hour is incomplete. now gives the tabs "
+        "listening at this moment. older_hours_omitted counts the oldest hours left out to fit the reply; ask "
+        "for one channel or fewer hours to read them. Refused when the station does not count listeners.",
         closed({
             "hours": {"type": "integer", "minimum": 1, "maximum": LISTENER_HOURS_MAX},
             "channel": STR,
@@ -1074,7 +1075,7 @@ class RadioWorker:
             reading.update(listeners=heard.listening, listeners_hidden=heard.hidden,
                            listeners_apple=heard.apple, listeners_station=heard.station)
             last = hour_start(now) - SECONDS_PER_HOUR
-            for r in self.store.listeners.hours(first=last, last=last).station:
+            for r in self.store.listeners.station_hours(first=last, last=last):
                 reading.update(listeners_last_hour_low=r.low, listeners_last_hour_high=r.high,
                                listeners_last_hour_average=round(r.average, 1))
         return {
@@ -1751,7 +1752,9 @@ class RadioWorker:
         channel = st.channel(require_str(args["channel"], "channel", max_len=64)).id if "channel" in args else None
         now = float(self.air.clock())
         current = hour_start(now)
-        record = self.store.listeners.hours(first=current - (hours - 1) * SECONDS_PER_HOUR, last=current)
+        first = current - (hours - 1) * SECONDS_PER_HOUR
+        station_hours = self.store.listeners.station_hours(first=first, last=current)
+        channel_hours = self.store.listeners.channel_hours(first=first, last=current)
         heard = self.store.listeners.counts(now=now, period=limits.period)
         tz = st.tz()
 
@@ -1759,9 +1762,9 @@ class RadioWorker:
             return {"low": r.low, "high": r.high, "average": round(r.average, 1), "samples": r.samples}
 
         rows: dict[int, dict] = {}
-        for r in record.station:
+        for r in station_hours:
             rows[r.hour_start] = {"station": summary(r), "channels": {}}
-        for cid, ranges in record.channels.items():
+        for cid, ranges in channel_hours.items():
             if channel is not None and cid != channel:
                 continue
             for r in ranges:
@@ -3830,14 +3833,15 @@ async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
 async def listener_loop(air: AirEngine):
     sampler = ListenerSampler()
     while True:
-        st = air.config.station
-        enabled = [ch.id for ch in st.channels if ch.enabled]
+        wait = LISTENER_REPORT_SECONDS_MIN
         try:
+            # Reading the station can reload dynamic channels from the store.
+            st = air.config.station
+            enabled = [ch.id for ch in st.channels if ch.enabled]
             wait = sampler.tick(air.store.listeners, st.listener_counts, enabled, float(air.clock()))
         except sqlite3.Error as exc:
             # The next tick samples again; this hour keeps one sample fewer.
             LOG.warning("Listener sample not stored (%s)", type(exc).__name__)
-            wait = st.listener_counts.period if st.listener_counts else LISTENER_REPORT_SECONDS_MIN
         await asyncio.sleep(wait)
 
 

@@ -97,6 +97,23 @@ def _read_page(envelope, result, args, *, operator, limit):
     return best
 
 
+def _newest_hours(envelope, result, limit):
+    """Keep the newest hours of a listener record that fit the escaped MCP frame."""
+    page = result["structuredContent"]
+    rows = page["hours"]
+    low, high = 0, len(rows) - 1
+    best = result  # Preserve the frame error if not even the newest hour fits.
+    while low <= high:
+        kept = (low + high) // 2
+        candidate = {**result, **tool_result({**page, "hours": rows[len(rows) - kept:],
+                                              "older_hours_omitted": len(rows) - kept})}
+        if len(frame_bytes({**envelope, "result": candidate})) <= limit:
+            best, low = candidate, kept + 1
+        else:
+            high = kept - 1
+    return best
+
+
 async def response(worker, raw, name, version, *, limit=None):
     request_id = None
     try:
@@ -137,6 +154,12 @@ async def response(worker, raw, name, version, *, limit=None):
                     # Keep the original read intact if the optional link alone
                     # would push a newsroom page over the negotiated frame limit.
                     result = {**result, **tool_result({k: v for k, v in page.items() if k != "my_reserve_request"})}
+                elif (limit is not None and tool == "lane_call" and isinstance(args, dict)
+                      and args.get("tool") == "radio_listeners" and result.get("isError") is False
+                      and len(frame_bytes({**envelope, "result": result})) > limit):
+                    # Many channels over many hours can outgrow the frame. The
+                    # newest hours stay; one channel or fewer hours reads the rest.
+                    result = _newest_hours(envelope, result, limit)
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
         return {**envelope, "result": result}

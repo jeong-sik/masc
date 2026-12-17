@@ -90,12 +90,6 @@ class HourRange:
 
 
 @dataclass(frozen=True, slots=True)
-class ListenerHours:
-    station: tuple[HourRange, ...]
-    channels: Mapping[str, tuple[HourRange, ...]]
-
-
-@dataclass(frozen=True, slots=True)
 class _Heard:
     state: Listening
     at: float
@@ -241,17 +235,19 @@ class ListenerTally:
                 [(channel, hour, n, n, n) for channel, n in per_channel.items()],
             )
 
-    def hours(self, *, first: int, last: int) -> ListenerHours:
-        """Hourly ranges with hour_start from `first` to `last`. An hour without samples has no range."""
-        station = tuple(HourRange(*row) for row in self._db.execute(
+    # Hourly ranges with hour_start from `first` to `last`. An hour without samples has no range.
+    def station_hours(self, *, first: int, last: int) -> tuple[HourRange, ...]:
+        return tuple(HourRange(*row) for row in self._db.execute(
             "SELECT hour_start, samples, low, high, total FROM listener_station_samples "
             "WHERE hour_start BETWEEN ? AND ? ORDER BY hour_start", (first, last)))
+
+    def channel_hours(self, *, first: int, last: int) -> Mapping[str, tuple[HourRange, ...]]:
         channels: dict[str, list[HourRange]] = {}
         for channel, *row in self._db.execute(
                 "SELECT channel, hour_start, samples, low, high, total FROM listener_channel_samples "
                 "WHERE hour_start BETWEEN ? AND ? ORDER BY channel, hour_start", (first, last)):
             channels.setdefault(channel, []).append(HourRange(*row))
-        return ListenerHours(station, {channel: tuple(rows) for channel, rows in channels.items()})
+        return {channel: tuple(rows) for channel, rows in channels.items()}
 
 
 class ListenerSampler:

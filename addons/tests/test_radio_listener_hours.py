@@ -17,6 +17,7 @@ from listener_tally import (
     PERIODS_BEFORE_GONE, SECONDS_PER_HOUR, HourRange, Listening, ListenerReport, ListenerSampler, ReceiverSource,
 )
 from models import LISTENER_REPORT_SECONDS_MIN, ListenerLimits, LiveConfig
+import radio_mcp
 from search import TrackSearcher
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -61,22 +62,22 @@ class SampleTests(Desk):
         self.tune(TABS[0], "main", HOUR + 3590)
         self.tune(TABS[3], "main", HOUR + 3590)
         self.sample(HOUR + 3600)
-        record = self.tally.hours(first=HOUR, last=HOUR + 3600)
-        self.assertEqual(record.station, (HourRange(HOUR, 2, 1, 3, 4), HourRange(HOUR + 3600, 1, 2, 2, 2)))
+        station = self.tally.station_hours(first=HOUR, last=HOUR + 3600)
+        self.assertEqual(station, (HourRange(HOUR, 2, 1, 3, 4), HourRange(HOUR + 3600, 1, 2, 2, 2)))
         # A channel with no tab reads 0. A tab on a channel not named still has its channel counted.
-        self.assertEqual(dict(record.channels), {
+        self.assertEqual(dict(self.tally.channel_hours(first=HOUR, last=HOUR + 3600)), {
             "cinema": (HourRange(HOUR, 2, 0, 0, 0), HourRange(HOUR + 3600, 1, 0, 0, 0)),
             "late": (HourRange(HOUR, 1, 1, 1, 1),),
             "main": (HourRange(HOUR, 2, 1, 2, 3), HourRange(HOUR + 3600, 1, 2, 2, 2)),
         })
-        self.assertEqual(record.station[0].average, 2.0)
-        self.assertEqual(self.tally.hours(first=HOUR + 3600, last=HOUR + 3600).station,
+        self.assertEqual(station[0].average, 2.0)
+        self.assertEqual(self.tally.station_hours(first=HOUR + 3600, last=HOUR + 3600),
                          (HourRange(HOUR + 3600, 1, 2, 2, 2),))
 
     def test_a_silent_tab_is_out_of_the_sample(self):
         self.tune(TABS[0], "main", HOUR)
         self.sample(HOUR + PERIOD * PERIODS_BEFORE_GONE + 1)
-        self.assertEqual(self.tally.hours(first=HOUR, last=HOUR).station, (HourRange(HOUR, 1, 0, 0, 0),))
+        self.assertEqual(self.tally.station_hours(first=HOUR, last=HOUR), (HourRange(HOUR, 1, 0, 0, 0),))
 
 
 class SamplerTests(Desk):
@@ -86,14 +87,14 @@ class SamplerTests(Desk):
         self.assertEqual(sampler.tick(self.tally, None, ["main"], HOUR), LISTENER_REPORT_SECONDS_MIN)
         self.assertEqual(sampler.tick(self.tally, LIMITS, ["main"], HOUR), PERIOD)
         sampler.tick(self.tally, LIMITS, ["main"], HOUR + ready - 1)
-        self.assertEqual(self.tally.hours(first=HOUR, last=HOUR).station, ())
+        self.assertEqual(self.tally.station_hours(first=HOUR, last=HOUR), ())
         sampler.tick(self.tally, LIMITS, ["main"], HOUR + ready)
         sampler.tick(self.tally, None, ["main"], HOUR + ready + 60)
         sampler.tick(self.tally, LIMITS, ["main"], HOUR + ready + 120)
         sampler.tick(self.tally, LIMITS, ["main"], HOUR + 2 * ready + 119)
-        self.assertEqual(self.tally.hours(first=HOUR, last=HOUR).station[0].samples, 1)
+        self.assertEqual(self.tally.station_hours(first=HOUR, last=HOUR)[0].samples, 1)
         sampler.tick(self.tally, LIMITS, ["main"], HOUR + 2 * ready + 120)
-        self.assertEqual(self.tally.hours(first=HOUR, last=HOUR).station[0].samples, 2)
+        self.assertEqual(self.tally.station_hours(first=HOUR, last=HOUR)[0].samples, 2)
 
 
 class KeeperAndCardTests(unittest.IsolatedAsyncioTestCase):
@@ -173,6 +174,17 @@ class KeeperAndCardTests(unittest.IsolatedAsyncioTestCase):
                                  "channels": {channels[0]: second}}])
         self.assertTrue((await self.listeners(worker, hours=169))["isError"])
         self.assertTrue((await self.listeners(worker, channel="nowhere"))["isError"])
+
+        # A frame too small for both hours keeps the newer one and says how many were left out.
+        args = {"tool": "radio_listeners", "arguments": {"hours": 2}, "caller": {"kind": "keeper", "name": "host-a"}}
+        raw = radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                     "params": {"name": "lane_call", "arguments": args}})
+        newest = {**result, "hours": result["hours"][1:], "older_hours_omitted": 1}
+        limit = len(radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": 1, "result": radio_mcp.tool_result(newest)}))
+        frame = await radio_mcp.response(worker, raw, "radio", "test", limit=limit)
+        self.assertEqual(frame["result"]["structuredContent"], newest)
+        whole = await radio_mcp.response(worker, raw, "radio", "test", limit=limit * 2)
+        self.assertEqual(whole["result"]["structuredContent"], result)
 
 
 if __name__ == "__main__":

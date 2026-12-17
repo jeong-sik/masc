@@ -89,7 +89,7 @@ from programme_briefs import ProgrammeBriefs
 from programme_music import MusicKind, Opening, ProgrammeMusic, Signal
 from reserve_music import MusicReserve
 from standby import Standby
-from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
+from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening, timed_slot
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, DialogueVoices, HandoverTone, SpeechTiming, VoiceSynthesizer, voice_stamp
@@ -1181,11 +1181,14 @@ class AirEngine:
 
     def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
-        entries = self.store.playout_identity(channel)
+        # With timed notices a station song covers a presenter at work, so it
+        # leaves their decision about the queue valid, as a notice would.
+        entries = self.store.playout_identity(channel, station_songs=not st.timed_minutes)
         ch = st.channel(channel)
         key = self._programme_key(ch, now)
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
+        cover = self.store.station_songs(eligible) if st.timed_minutes else set()
         current = self.current_air(ch, now)
         # Automatic fill leaves the next opening unchanged unless it runs
         # all the way to signoff. Unscheduled channels have no signoff.
@@ -1196,7 +1199,7 @@ class AirEngine:
         revision = identity(
             "radio-queue-v3", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
-            key, current_id, eligible,
+            key, current_id, [sid for sid in eligible if sid not in cover],
         )
         return revision, len(eligible)
 
@@ -3930,16 +3933,31 @@ class AirEngine:
                                              station_revision=st.revision)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
+        """The notices that must not start now."""
+        if st.timed_minutes:
+            if not self.breaks:
+                return None
+            slot = timed_slot(st.timed_minutes, now, st.tz())
+            if slot is not None:
+                before = math.nextafter(slot, -math.inf)
+                if (not self.store.recent_notices(ch.id, before) and not self.store.recent_timed_starts(ch.id, before)
+                        and not self.reserve.due_spot(self, ch, now, None)):
+                    return None
+            return {clip.filename for clip in self.breaks.short}
         if st.notice_repeat_seconds:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
+
+    def _notice_due(self, ch: ChannelConfig, st: StationConfig, now: float) -> bool:
+        """An unused window gives its notice the next cut, ahead of a song that would run past it."""
+        return bool(st.timed_minutes) and self._recent_notices(ch, st, now) is None
 
     def _review_waits_for_notice(self, ch: ChannelConfig, st: StationConfig, question: dict,
                                  now: float, lead: float) -> bool:
         # Resting notices leave the mic quiet, but do not end a private invitation.
         # The caller rechecks the original preparation deadline on every cut.
         reel = self.breaks
-        if not st.notice_repeat_seconds or not reel or reel.suspended:
+        if not st.rests_notices or not reel or reel.suspended:
             return False
         ask = self.store.question_for_segment(question["id"])
         if not ask or ask["state"] != AskState.OPEN or not ask["reply_review_id"]:
@@ -3955,14 +3973,14 @@ class AirEngine:
         # A working reel taking a deliberate pause is not an emergency.
         # An unavailable reel must still be able to use the standby ID.
         reel = self.breaks
-        return bool(st.notice_repeat_seconds and reel and not reel.suspended and reel.select(
+        return bool(st.rests_notices and reel and not reel.suspended and reel.select(
             ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(), opening=opening,
         ))
 
     def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool | None:
         """True during a notice rest, None once a clip is ready but the clock hasn't advanced."""
         st = self.config.station
-        if not st.notice_repeat_seconds or ch.id not in self._idle_since or not self.breaks:
+        if not st.rests_notices or ch.id not in self._idle_since or not self.breaks:
             return False
         if self._stop_grace(self.store.stopped_at(ch.id), st, now):
             return False
@@ -4045,6 +4063,10 @@ class AirEngine:
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
         opening = None
+        # The window's notice goes first only if this channel has one that fits now.
+        notice_due = (not timed_only and not missed_answer and self._notice_due(ch, st, now)
+                      and reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
+                                      recent_notices=None, for_start=for_start) is not None)
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
@@ -4055,7 +4077,8 @@ class AirEngine:
                 return timed
             # A declined question frees a booked slot. Keep the requested
             # music or notice ahead of optional reports and reserve songs.
-            if not missed_answer and not timed_only and not reading and queued is None and not reel.suspended:
+            if (not missed_answer and not timed_only and not notice_due and not reading
+                    and queued is None and not reel.suspended):
                 report = self._report(ch, now, left)
                 if report:
                     opening = reel.missed_opening(
@@ -4087,6 +4110,7 @@ class AirEngine:
             except sqlite3.Error:
                 LOG.warning("No station history available on %s", ch.id)
                 music_first = False
+            music_first = music_first and not notice_due
             # If no lawful short route exists, preserve the station's normal
             # rotation (including deliberate rests) rather than add dead air.
             played_at = None
@@ -4103,7 +4127,7 @@ class AirEngine:
                                        played_at=played_at, held=held, opening=window, for_start=for_start)
                     if clip:
                         return clip
-                    if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):
+                    if not music and not st.timed_minutes and self._notice_on_hold(ch, st, now, slot_end, opening=window):
                         # The interval alone cannot authorize a fallback song.
                         break
         return None
@@ -4155,12 +4179,18 @@ class AirEngine:
                     clip = self._report(ch, now, panel_lead)
             if timed_only and not clip:
                 return None
+
+            def fitting_notice():
+                notice = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
+                                     recent_notices=self._recent_notices(ch, st, now), for_start=True)
+                return notice if notice and notice.duration <= panel_lead else None
+
+            if not clip and self._notice_due(ch, st, now):
+                clip = fitting_notice()
             if not clip and not reading and (reserve := self.reserve.hint(self, ch.id, now)):
                 if started := self._take_reserve(ch, key, now, reserve):
                     return started
-            if not clip:
-                clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
-                                   recent_notices=self._recent_notices(ch, st, now), for_start=True)
+            clip = clip or fitting_notice()
             if clip and clip.duration > panel_lead:
                 clip = None
         else:
@@ -4242,7 +4272,7 @@ class AirEngine:
         # A substitute cannot close the presenter's conversation. An accepted
         # answer reserves the mic before its first sample sets the pickup marker.
         return (self._guest_turn_pending(ch, programme, now)
-                or self.store.panel_pickup_pending(ch.id, programme)
+                or self.pickup_holds_floor(ch.id, programme, now)
                 or any(line["is_panel"] and self._matches_programme(line, ch, programme, now)
                        for line in self.store.queued_ownership(ch.id)))
 

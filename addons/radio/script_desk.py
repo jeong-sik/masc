@@ -1398,14 +1398,15 @@ class ScriptDesk:
         """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot."""
         if self.store.mode() != PlaybackMode.LIVE:
             return False
+        # With timed notices a station song covers the wait. It does not take the presenter's slot.
+        if self.store.queued_song(channel, station_songs=not self.air.config.station.timed_minutes):
+            return True
         return self.db.execute(
-            """SELECT 1 FROM segments WHERE channel=? AND status=? AND kind=?
-               UNION ALL
-               SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+            """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?,?) AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
                  AND s.script_id IS NOT ?
                LIMIT 1""",
-            (channel, SegmentStatus.QUEUED, SegmentKind.TRACK, channel, State.REVIEW, State.CHANGES, replacing_script),
+            (channel, State.REVIEW, State.CHANGES, replacing_script),
         ).fetchone() is not None
 
     def check_unreserved(self, channel: str, track_id: str, now: float, *, replacing_script: str | None = None):
@@ -1724,7 +1725,10 @@ class ScriptDesk:
         row = self._queued(seg["id"])
         # The operator may have enabled rotation while an introduction
         # was waiting. Cancel the pair before announcing an unavailable song.
-        if self.air.config.station.limits_song_repeats:
+        # With timed notices the reserve applied the rotation when it chose its
+        # song, and may have returned one early because nothing fresh was left.
+        station = self.air.config.station
+        if station.limits_song_repeats and not (station.timed_minutes and self.store.station_songs([seg["id"]])):
             song = (self.store.song_for_intro(channel, seg["id"]) if seg["kind"] == SegmentKind.VOICE else None)
             track_id = song[1] if song else seg["track_id"]
             if track_id and self.played_recently(channel, track_id, now):

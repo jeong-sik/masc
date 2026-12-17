@@ -6,7 +6,7 @@ can take it, and only paired with an already approved and aired recording.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 import logging
@@ -144,6 +144,8 @@ class Pick:
     recording: Recording
     clip: StationClip
     stamp: AudioStamp
+    # Set when no fresh song fits: the last start of a song returning inside its rotation window.
+    last_heard: float | None = None
 
 
 def _approved(store, channel, before, script=None):
@@ -180,6 +182,8 @@ class MusicReserve:
         self.home = home
         self.plan = None
         self.prepared: dict[str, Pick] = {}
+        # Voiced introductions whose opening closed before they could air.
+        self.aside: dict[str, Pick] = {}
         self.retry = {}
 
     def _read_policy(self) -> Policy | None:
@@ -193,6 +197,7 @@ class MusicReserve:
         if plan != self.plan:
             self.plan = plan
             self.prepared.clear()
+            self.aside.clear()
             self.retry.clear()
 
     def _opening(self, air, ch, now, *, booking=False) -> Window | None:
@@ -212,12 +217,18 @@ class MusicReserve:
                                       or not shift or shift["status"] != ShiftStatus.ON_AIR))):
             return None
         key = air._programme_key(ch, now)
-        if not key or (not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds):
+        if not key:
             return None
-        turn = air._host_turns.get(ch.id)
-        if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
+        # With timed notices, nothing else covers a presenter who is still
+        # preparing. The song plays out and the prepared line follows it.
+        if not st.timed_minutes:
+            turn = air._host_turns.get(ch.id)
+            if ((not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds)
+                    or (turn and turn.lock.locked())
+                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))):
+                return None
+        if ((air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.listener_has_priority(ch, now, for_fill=True)
-                or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
                 or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
@@ -227,14 +238,15 @@ class MusicReserve:
         head = air.store.next_queued(ch.id)
         if head:
             if (not head["thread_id"]
-                    or (not booking and air.store.panel_reserve_used(ch.id, head["id"]))):
+                    or (not booking and not st.timed_minutes and air.store.panel_reserve_used(ch.id, head["id"]))):
                 return None
             ask = air.store.question_for_segment(head["id"])
             if not ask or head["started_at"] is not None:
                 return None
             # Returning from a song may leave room for a timed booking, but
             # never makes a second song eligible within the same discussion.
-            if ask["turn_index"] == 1:
+            # With timed notices, any song that ends inside the wait may cover it.
+            if ask["turn_index"] == 1 or (st.timed_minutes and not booking):
                 if not music or not plan.before_panel:
                     return None
             elif not booking or not air._discussion_opening(st, ask):
@@ -263,13 +275,23 @@ class MusicReserve:
         return expand(air.store, air.config.station, set(), masters, match_credits=False).catalog
 
     @staticmethod
-    def _held(air, channel, now):
+    def _reserved(air, channel, now):
         reserved = air.scripts.pending_tracks(channel, now)
         if air.config.station.request_hold_seconds:
             reserved = reserved | air.store.pending_request_tracks(channel)
+        return reserved
+
+    @staticmethod
+    def _held(air, channel, now):
         held = used_in_rotation(air.store, air.config.station, air.breaks, channel, now,
-                                reserved=reserved, include_today=True).catalog
+                                reserved=MusicReserve._reserved(air, channel, now), include_today=True).catalog
         return held | MusicReserve._station_tracks(air)
+
+    @staticmethod
+    def _booked(air, channel, now):
+        """Songs someone is about to play, and the station's own recordings."""
+        booked = MusicReserve._reserved(air, channel, now) | air.store.scheduled_tracks(channel)
+        return expand(air.store, air.config.station, booked, set()).catalog | MusicReserve._station_tracks(air)
 
     @staticmethod
     def _playable(air, ids):
@@ -310,10 +332,45 @@ class MusicReserve:
                 counts["curation"] = view
         return counts
 
-    def _choose(self, air, channel, now, day, deadline):
+    def _choose(self, air, channel, now, day, deadline) -> tuple[Recording, float | None] | None:
         songs = self.inventory(air, channel, now, day, self.plan.min_seconds).fitting(now, deadline)
         choices = list(songs)
-        return songs[secrets.choice(choices)] if choices else None
+        if choices:
+            return songs[secrets.choice(choices)], None
+        # With timed notices the alternative is silence, so the song that has
+        # rested longest returns early. The inventory still reports an empty supply.
+        return self._longest_rested(air, channel, now, day, deadline) if air.config.station.timed_minutes else None
+
+    @staticmethod
+    def _same_song(air, track_id: str) -> set[str]:
+        """This recording and its other uploads."""
+        return expand(air.store, air.config.station, {track_id}, set()).catalog
+
+    def _longest_rested(self, air, channel, now, day, deadline) -> tuple[Recording, float] | None:
+        booked = self._booked(air, channel, now)
+        songs = {}
+        for song in _approved(air.store, channel, day):
+            if (song.track_id not in booked and song.seconds >= self.plan.min_seconds
+                    and now + song.seconds + AIR_TICK_SECONDS < deadline):
+                songs.setdefault(song.track_id, song)
+        songs = {k: songs[k] for k in self._playable(air, songs)}
+        aired = air.store.last_track_starts(channel)
+        # The song that just played never follows itself.
+        best, since = None, max(aired.values(), default=-math.inf)
+        for tid in sorted(songs, key=aired.__getitem__):
+            if aired[tid] >= since:
+                break
+            heard = max(aired[k] for k in self._same_song(air, tid) if k in aired)
+            if heard < since:
+                best, since = songs[tid], heard
+        return (best, since) if best else None
+
+    def _rotation_allows(self, air, channel, pick: Pick, now) -> bool:
+        tid = pick.recording.track_id
+        if pick.last_heard is None:
+            return tid not in self._held(air, channel, now)
+        heard = air.store.last_track_starts(channel, self._same_song(air, tid)).values()
+        return tid not in self._booked(air, channel, now) and max(heard, default=None) == pick.last_heard
 
     async def refresh(self, air, home):
         self.home = home
@@ -340,17 +397,26 @@ class MusicReserve:
                 continue
             opening = self._opening(air, ch, now)
             if opening is None:
-                self.prepared.pop(ch.id, None)
+                if (pick := self.prepared.pop(ch.id, None)) and st.timed_minutes:
+                    self.aside[ch.id] = pick
                 continue
             day, deadline = opening.day, opening.deadline
             pick = self.prepared.get(ch.id)
             if pick and pick.window == opening and self.hint(air, ch.id, now):
                 continue
-            self.prepared.pop(ch.id, None)
-            self.retry[ch.id] = now + min(plan.after_seconds, 60)
-            song = self._choose(air, ch.id, now, day, deadline)
-            if not song:
+            pick = self.prepared.pop(ch.id, None) or self.aside.get(ch.id)
+            self.aside.pop(ch.id, None)
+            # A presenter who speaks often closes each opening within seconds.
+            # Voice one introduction and keep it for the next opening it fits.
+            if pick and (again := self._reopen(air, ch, pick, opening, now)):
+                self.prepared[ch.id] = again
+                air.report_ready(ch.id, "reserve")
                 continue
+            self.retry[ch.id] = now + min(plan.after_seconds, 60)
+            choice = self._choose(air, ch.id, now, day, deadline)
+            if not choice:
+                continue
+            song, last_heard = choice
             when = datetime.fromtimestamp(song.heard, st.tz())
             credit = plan.credits.get(song.track_id)
             if credit and credit.match != f"{song.artist} - {song.title}":
@@ -378,8 +444,16 @@ class MusicReserve:
                     or not (stamp := voice_stamp(air.store.audio_dir, name))):
                 continue
             clip = StationClip(st.name, text, name, duration, None, Rotation("reserve", end=deadline))
-            self.prepared[ch.id] = Pick(opening, st.revision, song, clip, stamp)
+            self.prepared[ch.id] = Pick(opening, st.revision, song, clip, stamp, last_heard)
             air.report_ready(ch.id, "reserve")
+
+    def _reopen(self, air, ch, pick: Pick, opening: Window, now: float) -> Pick | None:
+        # A new day frees songs again, so an early return is no longer needed.
+        if pick.window.day != opening.day:
+            return None
+        clip = replace(pick.clip, rotation=Rotation("reserve", end=opening.deadline))
+        pick = replace(pick, window=opening, clip=clip)
+        return pick if self._can_start(air, ch, opening.programme, pick, now, now) else None
 
     def hint(self, air, channel, now):
         pick = self.prepared.get(channel)
@@ -396,10 +470,10 @@ class MusicReserve:
         window = self._opening(air, ch, now, booking=True)
         if not window or not window.question:
             return None
-        return self._due_spot(air, ch, now, remaining)
+        return self.due_spot(air, ch, now, remaining)
 
     @staticmethod
-    def _due_spot(air, ch, now, remaining):
+    def due_spot(air, ch, now, remaining):
         return air.breaks.select(
             ch.id, music=False, timed=True, now=now, tz=air.config.station.tz(), remaining=remaining,
             last_slot=air.store.last_station_slot(ch.id),
@@ -436,7 +510,7 @@ class MusicReserve:
             # A spot added during the intro cannot rely on that later cut.
             timed = air.breaks.next_timed_at(ch.id, now, air.config.station.tz())
             if (timed is not None and now + seg["duration"] + AIR_TICK_SECONDS > timed
-                    or self._due_spot(air, ch, now, row[0] - now)):
+                    or self.due_spot(air, ch, now, row[0] - now)):
                 return True
         return (not self._fits(air, ch, now, seg["duration"], row[0])
                 or seg["track_id"] in self._station_tracks(air)
@@ -453,7 +527,7 @@ class MusicReserve:
                 and self._opening(air, ch, now) == window
                 and self._fits(air, ch, start, duration, window.deadline)
                 and song.track_id in self._playable(air, [song.track_id])
-                and song.track_id not in self._held(air, ch.id, now)
+                and self._rotation_allows(air, ch.id, pick, now)
                 and next(_approved(air.store, ch.id, window.day, song.script), None) == song)
 
     def ready_at_cut(self, air, ch, key, now: float, cut: float) -> bool:

@@ -2343,6 +2343,22 @@ id = "lounge"''',
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["text"], "How much faster?")
 
+    async def test_cover_song_is_allowed_once_the_wait_for_the_presenter_ends(self):
+        self._write_station(STATION_TOML.replace("[station]", "[station]\npanel_pickup_hold_seconds = 200", 1))
+        self.config.reload_strict()
+        await self._panel_conversation()
+        for _ in range(2):
+            self.clock.advance(8)
+            await self.air.tick()
+        signoff = self.clock()
+        self.clock.advance(90)
+        await self.air.tick()
+        self.assertTrue(await self._standby_speech_only())
+        key = self.air._programme_key(self.config.station.channel("main"), self.clock())
+        self.clock.advance(signoff + 200 - self.clock())
+        self.assertTrue(self.store.panel_pickup_pending("main", key))
+        self.assertFalse(await self._standby_speech_only())
+
     async def test_cover_song_cannot_pass_an_unanswered_question(self):
         await self._panel_conversation(answer=False)
         args = self._cover_song()
@@ -2388,7 +2404,7 @@ id = "lounge"''',
             return rendered
 
         with (patch.object(self.voice, "synthesize", side_effect=render),
-              patch.object(self.store, "panel_pickup_pending", side_effect=lambda *_: ready)):
+              patch.object(self.air, "pickup_holds_floor", side_effect=lambda *_: ready)):
             result = await self._keeper("relief-e", "radio_standby_reply", args)
         self.assertTrue(ready)
         self.assertTrue(result.get("isError"), result)

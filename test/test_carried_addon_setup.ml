@@ -1,6 +1,6 @@
 open Alcotest
 open Masc
-module Setup = Exact_addon_setup
+module Setup = Carried_addon_setup
 module Carried = Lane_addon_carried
 
 let write path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
@@ -34,7 +34,7 @@ esac
 let state_key image = String.map (function '/' | ':' -> '_' | c -> c) image
 
 let with_workspace f =
-  let root = Filename.temp_dir "exact-addon-setup-" "" in
+  let root = Filename.temp_dir "carried-addon-setup-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let state = Filename.concat root "docker-state" in
     Unix.mkdir state 0o700;
@@ -195,7 +195,7 @@ let a_relative_base_path_is_refused () =
   | Ok _ -> fail "a relative base path was used"
 
 let () =
-  run "Exact_addon_setup"
+  run "Carried_addon_setup"
     [ ( "setup",
         [ test_case "installs every package once" `Quick installs_every_package_once;
           test_case "host packages are written only when asked" `Quick

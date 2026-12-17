@@ -1054,7 +1054,7 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   let carried = Lane_addon_carried.Hitl_auto_judge in
   let folder = unwrap (Lane_addon_carried.folder ~packages carried) in
   declare "package = \"hitl-auto-judge\"\n";
-  refused "a carried package that is not installed" ["is not installed"; folder; "masc exact-addon-setup"];
+  refused "a carried package that is not installed" ["is not installed"; folder; "masc carried-addon-setup"];
   ignore (place_carried packages carried);
   let declaration = unwrap (load_declaration ~path) in
   check string "the declaration resolves to the installed folder"

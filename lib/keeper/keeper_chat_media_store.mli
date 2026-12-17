@@ -28,12 +28,8 @@ type media_category =
   | Document
   | Other
 
-(** [media_type] (IANA type from the AGENT_CORE media block) -> file extension; unknown
-    types fall back to ["bin"]. *)
-val ext_of_media_type : string -> string
-
 (** [media_type] -> broad {!media_category}; unknown types are [Other]. Single SSOT
-    with {!ext_of_media_type} / {!content_type_of_ext}. *)
+    with {!content_type_of_ext}. *)
 val category_of_media_type : string -> media_category
 
 (** File extension (no leading dot) -> HTTP content-type; unknown ->

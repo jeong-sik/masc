@@ -963,7 +963,41 @@ type pending_media_upload =
 
 let local_media_url_prefix = "/api/v1/media/"
 let max_pending_media_uploads = Slack_rest_client.max_files_per_upload
-let max_pending_media_bytes = Attachment_store.default_max_video_bytes
+
+(* Why a file the reply could carry stays behind. *)
+type withheld =
+  | Not_an_attachment of string
+  | Kept_for_explicit_post of Attachment_store.origin
+  | Empty_file
+  | Too_large of { bytes : int; limit : int }
+  | Not_readable_by_keeper
+  | Store_failed of string
+  | Not_stored
+
+let log_withheld ~keeper_name ~token = function
+  | Kept_for_explicit_post origin ->
+    (* Tool captures, uploads and inbound files leave only through an
+       explicit keeper_surface_post. *)
+    Log.Keeper.info
+      "keeper_chat_slack: %s reply keeps %s behind: a %s file is sent only by keeper_surface_post"
+      keeper_name token (Attachment_store.origin_to_string origin)
+  | Not_an_attachment detail ->
+    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: not an attachment id: %s"
+      keeper_name token detail
+  | Empty_file ->
+    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the file is empty" keeper_name token
+  | Too_large { bytes; limit } ->
+    Log.Keeper.warn
+      "keeper_chat_slack: %s reply skips %s: %d bytes is over the %d byte reply limit"
+      keeper_name token bytes limit
+  | Not_readable_by_keeper ->
+    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the Keeper may not read it"
+      keeper_name token
+  | Store_failed detail ->
+    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: %s" keeper_name token detail
+  | Not_stored ->
+    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the file is no longer stored"
+      keeper_name token
 
 let is_valid_audio_token token =
   let len = String.length token in
@@ -1137,7 +1171,7 @@ let extract_local_media_token_from_url ?base_url raw_url =
 
 let load_local_attachment ~base_path ~keeper_name ~title token =
   match Attachment_store.parse_id_or_sha256 (String.trim token) with
-  | Error _ -> None
+  | Error detail -> Error (Not_an_attachment detail)
   | Ok sha256 ->
     let store = Attachment_store.create ~base_path in
     (match Attachment_store.get_meta_by_sha256 store ~sha256 with
@@ -1147,44 +1181,53 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
           connector images stay behind explicit gated [connector_post] calls so
           private screenshots and inbound images are never silently uploaded. *)
        (match meta.origin with
-        | Attachment_store.User_upload
-        | Attachment_store.Tool_capture
-        | Attachment_store.Connector_inbound -> None
+        | (Attachment_store.User_upload
+          | Attachment_store.Tool_capture
+          | Attachment_store.Connector_inbound) as origin ->
+          Error (Kept_for_explicit_post origin)
         | Attachment_store.Model_generated ->
-          if meta.bytes <= 0 || meta.bytes > max_pending_media_bytes then None
+          let limit = Attachment_store.max_video_bytes () in
+          if meta.bytes <= 0 then Error Empty_file
+          else if meta.bytes > limit then Error (Too_large { bytes = meta.bytes; limit })
           else
             (match
                Attachment_store.can_keeper_read store ~keeper:keeper_name
                  ~id_or_sha256:meta.sha256
              with
-           | Ok true ->
-             (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
-              | Ok (Some bytes) when String.length bytes > 0 ->
-                let filename =
-                  match meta.filename with
-                  | Some name when String.trim name <> "" -> name
-                  | Some _ | None ->
-                    meta.sha256 ^ "."
-                    ^ Keeper_chat_media_store.ext_of_media_type meta.mime_type
-                in
-                Some
-                  { dedup_key = "att:" ^ meta.sha256
-                  ; filename
-                  ; title
-                  ; content_type = meta.mime_type
-                  ; bytes
-                  ; fallback_block = None
-                  }
-              | Ok (Some _ | None) | Error _ -> None)
-           | Ok false | Error _ -> None))
-     | Error _ -> None
+             | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
+             | Ok false -> Error Not_readable_by_keeper
+             | Ok true ->
+               (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
+                | Error error ->
+                  Error (Store_failed (Attachment_store.get_error_to_string error))
+                | Ok None -> Error Not_stored
+                | Ok (Some bytes) when String.length bytes = 0 -> Error Empty_file
+                | Ok (Some bytes) ->
+                  let filename =
+                    match meta.filename with
+                    | Some name when String.trim name <> "" -> name
+                    | Some _ | None ->
+                      meta.sha256
+                      ^ (match Attachment_store.mime_of_string meta.mime_type with
+                         | Some mime -> Attachment_store.extension_of_mime mime
+                         | None -> "")
+                  in
+                  Ok
+                    { dedup_key = "att:" ^ meta.sha256
+                    ; filename
+                    ; title
+                    ; content_type = meta.mime_type
+                    ; bytes
+                    ; fallback_block = None
+                    })))
+     | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
      | Ok None ->
        (match Keeper_chat_media_store.file_path_of_token ~base_dir:base_path ~token:sha256 with
-        | None -> None
+        | None -> Error Not_stored
         | Some path ->
           (match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
            | Some bytes ->
-             Some
+             Ok
                { dedup_key = "att:" ^ sha256
                ; filename = Filename.basename path
                ; title
@@ -1192,7 +1235,15 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                ; bytes
                ; fallback_block = None
                }
-           | None -> None)))
+           | None -> Error Not_stored)))
+
+(* The file the reply carries, or [None] with the reason logged. *)
+let reply_attachment ~base_path ~keeper_name ~title token =
+  match load_local_attachment ~base_path ~keeper_name ~title token with
+  | Ok item -> Some item
+  | Error withheld ->
+    log_withheld ~keeper_name ~token withheld;
+    None
 
 let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
   let token = String.trim token in
@@ -1220,7 +1271,7 @@ let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
            ; fallback_block = None
            }
        | None -> None)
-    | None -> load_local_attachment ~base_path ~keeper_name ~title token
+    | None -> reply_attachment ~base_path ~keeper_name ~title token
 
 module String_map = Map.Make (String)
 
@@ -1287,6 +1338,15 @@ let adapter_loop_with_transport
   let answer_turn = ref None in
   let acc_blocks = ref [] in
   let acc_media : pending_media_upload list ref = ref [] in
+  (* Files no reply will carry are named in the log, never dropped unseen. *)
+  let drop_pending_media ~because =
+    List.iter
+      (fun (item : pending_media_upload) ->
+         Log.Keeper.warn "keeper_chat_slack: %s reply drops %s: %s" keeper_name
+           item.filename because)
+      !acc_media;
+    acc_media := []
+  in
   let merge_pending (existing : pending_media_upload)
       (incoming : pending_media_upload) =
     { existing with
@@ -1322,7 +1382,7 @@ let adapter_loop_with_transport
       let next_bytes = current_bytes + String.length item.bytes in
       if
         List.length !acc_media >= max_pending_media_uploads
-        || next_bytes > max_pending_media_bytes
+        || next_bytes > Attachment_store.max_video_bytes ()
       then (
         Log.Keeper.warn
           "keeper_chat_slack: skipping queued media %s (count=%d bytes=%d)"
@@ -1341,7 +1401,7 @@ let adapter_loop_with_transport
     | Some token ->
       (match base_path with
        | Some bp ->
-         (match load_local_attachment ~base_path:bp ~keeper_name ~title token with
+         (match reply_attachment ~base_path:bp ~keeper_name ~title token with
           | Some item ->
             (match upload_file with
              | Some _ -> queue_media { item with fallback_block }
@@ -2444,7 +2504,8 @@ let adapter_loop_with_transport
         settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
         let media_fallbacks, uploaded_media, first_media_error =
           if !settled_by_effect then (
-            acc_media := [];
+            drop_pending_media
+              ~because:"keeper_surface_post ended the turn; that post names the files it sends";
             ([], false, None))
           else flush_pending_media ()
         in
@@ -2540,7 +2601,7 @@ let adapter_loop_with_transport
         draft := Keeper_chat_reply_draft.empty;
         answer_turn := None;
         acc_blocks := [];
-        acc_media := [];
+        drop_pending_media ~because:"a new run started before this one finished";
         ownership := Keeper_chat_response_ownership.create ();
         loop ()
     | Agent_core_runtime_attempt_started _ ->
@@ -2555,7 +2616,7 @@ let adapter_loop_with_transport
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;
         acc_blocks := [];
-        acc_media := [];
+        drop_pending_media ~because:"the runtime attempt restarted";
         loop ()
     | Tool_call_start _ | Native_tool_start _ ->
         (* The open response turned into a tool call: its text was narration
@@ -2729,15 +2790,18 @@ let adapter_loop_with_transport
         acc_blocks := add_block !acc_blocks (link_block_json ~url ~title ~description);
         loop ()
     | Attachment_emitted { attachment_id; role; tool_call_id = _; caption } ->
+        (* A tool's files come from the call's own record of what it stored,
+           so the reply carries the images, voice and music this turn made.
+           The asker's upload is never sent back. *)
         (match role with
-         | Keeper_chat_events.Attachment_user
-         | Keeper_chat_events.Attachment_tool -> ()
+         | Keeper_chat_events.Attachment_user -> ()
+         | Keeper_chat_events.Attachment_tool
          | Keeper_chat_events.Attachment_assistant ->
            (match upload_file, base_path with
             | Some _, Some bp ->
               let title = Option.map redact caption in
               (match
-                 load_local_attachment ~base_path:bp ~keeper_name ~title
+                 reply_attachment ~base_path:bp ~keeper_name ~title
                    attachment_id
                with
                | Some item -> queue_media item

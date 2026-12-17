@@ -38,7 +38,7 @@ type media_category =
 (* Single source of truth for the media types the store names, serves, and
    classifies: [ext] is the on-disk extension, [content_type] the canonical IANA
    type served for that ext, and [category] the reload block type. Deriving
-   [ext_of_media_type] / [content_type_of_ext] / [category_of_media_type] from one
+   [content_type_of_ext] / [category_of_media_type] from one
    table avoids three parallel media-type match arms drifting apart. *)
 type known_media = {
   media_type : string;
@@ -85,15 +85,6 @@ let known_storage_exts =
   if List.exists (String.equal "bin") exts then exts else exts @ [ "bin" ]
 
 let normalize s = String.lowercase_ascii (String.trim s)
-
-(* [media_type] (an IANA type from the AGENT_CORE media block) -> file extension. Unknown
-   types fall back to [bin]; the content-type served is re-derived from the ext so
-   the two stay consistent. *)
-let ext_of_media_type media_type =
-  let m = normalize media_type in
-  match List.find_opt (fun k -> String.equal k.media_type m) known_media with
-  | Some k -> k.ext
-  | None -> "bin"
 
 let category_of_media_type media_type =
   let m = normalize media_type in

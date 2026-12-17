@@ -4,9 +4,14 @@
 // frame's text in #reader, so the frames here carry their edition and number
 // as their only line. The words the canvas draws are kept for each draw.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
+import { cssOf } from '../trpg-table/screen/play.mjs'
 
 const PAGE = new URL('../trpg-table/screen/screen.mjs', import.meta.url)
+/** The themes as the worker serves them. @type {import('../trpg-table/screen/play.mjs').Themes} */
+const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json', import.meta.url), 'utf-8'))
 const UNOPENED = 'UNOPENED'
 /** The line the tray writes under a die once it has landed; a tumbling die has none. */
 const LANDED = 'd20 17 +2 = 19'
@@ -67,6 +72,10 @@ async function load(/** @type {string} */ name,
   const draws = []
   /** @type {string[]} */
   let words = []
+  /** Every colour the canvas was told to draw in. @type {unknown[]} */
+  const colours = []
+  /** The colours the page was given around the canvas, by the names screen.css reads. @type {Record<string, string>} */
+  const around = {}
   /** @type {((now: number) => void)[]} */
   let painting = []
   /** @type {Map<string, Element>} */
@@ -83,7 +92,11 @@ async function load(/** @type {string} */ name,
             draws.push(words)
             words = []
           } : () => {},
-    set: (kept, key, value) => { kept[key] = value; return true },
+    set: (kept, key, value) => {
+      if (key === 'fillStyle' || key === 'strokeStyle') colours.push(value)
+      kept[key] = value
+      return true
+    },
   })
   elements.set('screen', Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => context }))
   const later = (/** @type {() => void} */ run, /** @type {number} */ ms) => setTimeout(run, ms).unref()
@@ -94,7 +107,10 @@ async function load(/** @type {string} */ name,
     HTMLSelectElement: class extends Element {},
     HTMLButtonElement: class extends Element {},
     document: { getElementById: (/** @type {string} */ id) => elements.get(id) ?? null, documentElement: { lang: '' },
-      title: '', body: { dataset: {} }, visibilityState: seen ? 'visible' : 'hidden',
+      title: '', visibilityState: seen ? 'visible' : 'hidden',
+      body: { dataset: {}, style: {
+        setProperty: (/** @type {string} */ name, /** @type {string} */ colour) => { around[name] = colour },
+      } },
       addEventListener: (/** @type {string} */ name, /** @type {() => void} */ listener) => {
         if (name === 'visibilitychange') seeing.push(listener)
       } },
@@ -134,6 +150,7 @@ async function load(/** @type {string} */ name,
   /** What the worker answers to [url] now. */
   const served = (/** @type {string} */ url) => {
     if (url === '/api/wide') return { wide: [] }
+    if (url === '/themes.json') return THEMES
     const query = new URL(url, 'http://127.0.0.1').searchParams
     const after = Number(query.get('after'))
     const last = Math.min(worker.total, after + Number(query.get('limit')))
@@ -150,7 +167,9 @@ async function load(/** @type {string} */ name,
     canvas: () => elements.get('reader')?.textContent,
     deck: () => elements.get('where')?.textContent,
     status: () => elements.get('status')?.textContent,
-    theme: () => globalThis.document.body.dataset.theme,
+    colours,
+    /** The theme the page around the canvas is dressed in. */
+    theme: () => Object.keys(THEMES.themes).find((name) => isDeepStrictEqual(cssOf(THEMES.themes[name]), around)),
     /** The words of the last draw. */
     drawn: () => draws[draws.length - 1] ?? [],
     /** Frames read from the worker so far, counted by their requests. */
@@ -288,7 +307,7 @@ test('a failed read of another edition leaves nothing of the old log on the canv
   Object.assign(page.worker, { edition: 'B.0', total: 2, theme: 'classic' })
   await page.hear('table', { edition: 'B.0', total: 2 })
   await page.fail()
-  assert.deepEqual([page.canvas(), page.theme(), page.status()], ['', 'classic', 'Failed to fetch'])
+  assert.deepEqual([page.canvas(), page.theme(), page.status()], ['', THEMES.default, 'Failed to fetch'])
   // The next frame of the stream is drawn, and the failure goes.
   await page.hear('frame', frame('B.0', 3))
   assert.deepEqual([page.canvas(), page.status()], ['B.0#3', ''])
@@ -439,19 +458,62 @@ test('a die of a dropped log lands, and goes when the read answers with yet anot
   assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#100', true])
   Object.assign(page.worker, { edition: 'C.0', total: 600, theme: 'space' })
   await page.answer()
-  assert.deepEqual([page.canvas(), page.theme()], ['', 'classic'])
+  assert.deepEqual([page.canvas(), page.theme()], ['', THEMES.default])
 })
 
-test('the page draws nothing before it has the wide letters, and reads them until a read works', async () => {
+test('every theme is drawn in its own colours, inside the canvas and around it, and the themes are read once', async () => {
+  const page = await open('themes', { edition: 'A.0', total: 1 })
+  let seq = 1
+  for (const [name, theme] of Object.entries(THEMES.themes)) {
+    seq += 1
+    page.colours.length = 0
+    const [won] = frame('A.0', seq, name, 0).dice
+    // A rule, a bar of hit points, a line in each ink, and a die that won and one that lost.
+    const lines = [{ text: '── party ──', ink: 'grey' }, { text: '██░░', ink: null },
+      ...Object.keys(theme.inks).map((ink) => ({ text: ink, ink }))]
+    await page.hear('frame', { ...frame('A.0', seq, name), lines, dice: [won, { ...won, seat: 'brin', success: false }] })
+    assert.deepEqual([page.status(), page.theme(), page.canvas()], ['', name, lines.map((line) => line.text).join('\n')])
+    // The glow of a torch is no colour of the file: it is the only thing drawn in a gradient.
+    const used = new Set(page.colours.filter((colour) => typeof colour !== 'object'))
+    const own = new Set([theme.paper, theme.bar, ...Object.values(theme.inks), ...Object.values(theme.die)])
+    assert.deepEqual([...used].sort(), [...own].sort(), name)
+  }
+  assert.equal(page.made.filter((url) => url === '/themes.json').length, 1)
+})
+
+test('a frame under a theme or in an ink the page does not know is said, and the canvas keeps what it shows', async () => {
+  const page = await open('unknown', { edition: 'A.0', total: 3 })
+  await page.hear('frame', frame('A.0', 4, 'garden'))
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#3', 'this page knows no theme garden: reload the page'])
+  assert.match(page.deck() ?? '', /^Frame 4 \/ 4/)
+  await page.hear('frame', { ...frame('A.0', 5), lines: [{ text: 'odd', ink: 'teal' }] })
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#3', 'this page knows no ink teal: reload the page'])
+  // A frame the page knows is drawn, and nothing is said any more.
+  await page.hear('frame', frame('A.0', 6, 'space'))
+  assert.deepEqual([page.canvas(), page.status(), page.theme()], ['A.0#6', '', 'space'])
+  // Nothing of a dropped log stays on the canvas, whatever the new one is played under.
+  Object.assign(page.worker, { edition: 'B.0', total: 2, theme: 'garden' })
+  await page.hear('table', { edition: 'B.0', total: 2 })
+  await page.answerAll()
+  assert.deepEqual([page.canvas(), page.theme(), page.status()],
+    ['', THEMES.default, 'this page knows no theme garden: reload the page'])
+})
+
+test('the page draws nothing before it has the wide letters and the themes, and reads each until a read works', async () => {
   const page = await load('letters', { edition: 'A.0', total: 3 })
   assert.deepEqual(page.reads.map((read) => read.url), ['/api/wide'])
   await page.fail()
   assert.deepEqual([page.canvas(), page.status()], ['', 'Failed to fetch'])
   await page.hear('table', { edition: 'A.0', total: 3 })
   assert.equal(page.canvas(), '')
+  await page.answer()
+  assert.deepEqual(page.reads.map((read) => read.url), ['/themes.json'])
+  await page.refuse(0, 'not from this screen')
+  assert.deepEqual([page.canvas(), page.status(), page.drawn()], ['', 'not from this screen', []])
+  await page.hear('table', { edition: 'A.0', total: 3 })
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.status()], ['A.0#3', ''])
-  assert.equal(page.made.filter((url) => url === '/api/wide').length, 2)
+  for (const path of ['/api/wide', '/themes.json']) assert.equal(page.made.filter((url) => url === path).length, 2, path)
 })
 
 test('an empty log whose first read failed shows the unopened table once a read works', async () => {

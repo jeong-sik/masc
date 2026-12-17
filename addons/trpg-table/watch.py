@@ -32,7 +32,8 @@ SITE = Path(__file__).resolve().parent / "screen"
 PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/screen.mjs": ("screen.mjs", "text/javascript; charset=utf-8"),
          "/play.mjs": ("play.mjs", "text/javascript; charset=utf-8"),
-         "/screen.css": ("screen.css", "text/css; charset=utf-8")}
+         "/screen.css": ("screen.css", "text/css; charset=utf-8"),
+         "/themes.json": ("themes.json", "application/json; charset=utf-8")}
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # The most frames one page of a replay holds.

@@ -9,15 +9,21 @@
 // drops what it holds when the name changes, and only the stream changes it.
 import {
   CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, TRAY_HEIGHT,
-  arrived, cells, deck, face, inkOf, live, pause, play, rebased, rolled, rolls, screenSize, seek, step,
+  arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek, step,
   themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
 
 /** @typedef {import('./play.mjs').Frame} Frame */
 /** @typedef {import('./play.mjs').Die} Die */
 /** @typedef {import('./play.mjs').Line} Line */
+/** @typedef {import('./play.mjs').Coloured} Coloured */
 /** @typedef {import('./play.mjs').Theme} Theme */
+/** @typedef {import('./play.mjs').Themes} Themes */
 /** @typedef {import('./play.mjs').Deck} Deck */
+/**
+ * What the canvas shows: lines and dice under one theme.
+ * @typedef {{ theme: Theme, lines: Coloured[], dice: Die[] }} Picture
+ */
 // The worker that serves this page answers these requests too, from the same
 // package: the shapes are those frames.py and watch.py write.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
@@ -80,8 +86,6 @@ const buttons = {
   live: /** @type {HTMLButtonElement} */ (element('live')),
 }
 const still = window.matchMedia('(prefers-reduced-motion: reduce)')
-/** The theme of a canvas that shows no campaign: the unopened table, or nothing. */
-const PLAIN = themeOf('classic')
 
 /** @type {Map<number, Frame>} */
 const frames = new Map()
@@ -111,8 +115,9 @@ let shown = -1
  */
 let problem = null
 /**
- * Why a read of the page's own failed. The next read that works clears it,
- * and so does the stream naming the edition.
+ * Why the page cannot show the frame the deck is on: a read of its own failed,
+ * or the frame names a theme or an ink the page does not know. The next frame
+ * shown clears it, and so does the stream naming the edition.
  * @type {string | null}
  */
 let misread = null
@@ -128,16 +133,56 @@ let beat
 /** Until the worker says which letters are wide, none is. */
 let isWide = wideBy([])
 /**
- * The read of the letters the worker counts two columns wide, once it is made.
- * @type {Promise<void> | null}
+ * The themes, once they are read.
+ * @type {Themes | null}
  */
-let letters = null
+let themes = null
 
 /** @returns {typeof WORDS.en} */
 function words() {
   const frame = frames.get(state.at)
   return frame !== undefined && frame.language === 'ko' ? WORDS.ko : WORDS.en
 }
+
+/** What the worker answers to [path]. A refusal is an error that says why. */
+async function answerTo(/** @type {string} */ path) {
+  const response = await fetch(path)
+  if (!response.ok) throw new Error(/** @type {Problem} */ (await response.json()).problem)
+  return /** @type {unknown} */ (await response.json())
+}
+
+/**
+ * A read that is made once. One that works is kept; one that fails is made
+ * again at the next call.
+ * @template T
+ * @param {() => Promise<T>} read
+ * @returns {() => Promise<T>}
+ */
+function once(read) {
+  /** @type {Promise<T> | null} */
+  let made = null
+  return () => {
+    made ??= read().catch((/** @type {unknown} */ error) => {
+      made = null
+      throw error
+    })
+    return made
+  }
+}
+
+/**
+ * Reads the letters the worker counts two columns wide. The page draws
+ * nothing before: it would count every letter one column.
+ */
+const readLetters = once(async () => {
+  isWide = wideBy(/** @type {WideLetters} */ (await answerTo('/api/wide')).wide)
+})
+
+/** Reads what each theme looks like. The page draws nothing before: it has no colour of its own. */
+const readThemes = once(async () => {
+  themes = /** @type {Themes} */ (await answerTo('/themes.json'))
+  return themes
+})
 
 /**
  * Reads frames [after + 1] onwards. Answers how many lines the log holds, or
@@ -147,9 +192,7 @@ function words() {
  * @returns {Promise<number | null>}
  */
 async function readPage(after) {
-  const response = await fetch(`/api/frames?after=${after}&limit=${PAGE_LIMIT}`)
-  if (!response.ok) throw new Error(/** @type {Problem} */ (await response.json()).problem)
-  const page = /** @type {FramePage} */ (await response.json())
+  const page = /** @type {FramePage} */ (await answerTo(`/api/frames?after=${after}&limit=${PAGE_LIMIT}`))
   unopened = page.unopened
   edition ??= page.edition
   if (page.edition !== edition) return null
@@ -188,23 +231,6 @@ async function frameAt(seq, wanted = () => true) {
   return frames.get(seq) ?? null
 }
 
-/**
- * Reads the letters the worker counts two columns wide. A read that works is
- * kept; one that fails is made again at the next call. The page draws nothing
- * before: it would count every letter one column.
- */
-function readLetters() {
-  letters ??= (async () => {
-    const answer = await fetch('/api/wide')
-    if (!answer.ok) throw new Error(/** @type {Problem} */ (await answer.json()).problem)
-    isWide = wideBy(/** @type {WideLetters} */ (await answer.json()).wide)
-  })().catch((/** @type {unknown} */ error) => {
-    letters = null
-    throw error
-  })
-  return letters
-}
-
 /** A fixed sequence, so the stars of a theme stand in the same places at every draw. */
 function drawMotif(/** @type {CanvasRenderingContext2D} */ context, /** @type {Theme} */ theme, /** @type {number} */ width,
   /** @type {number} */ bottom) {
@@ -239,10 +265,10 @@ function drawMotif(/** @type {CanvasRenderingContext2D} */ context, /** @type {T
       context.fillRect(Math.floor(at(2) * width), Math.floor(at(3) * bottom), at(4) < 0.12 ? 2 : 1, 1)
     }
     context.globalAlpha = 1
-  }
+  } else if (theme.motif !== 'none') throw new Error(`the page draws no motif ${theme.motif}`)
 }
 
-function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {Line[]} */ lines, /** @type {Theme} */ theme) {
+function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {Coloured[]} */ lines, /** @type {Theme} */ theme) {
   context.textBaseline = 'middle'
   context.textAlign = 'center'
   // A screen sets the font thousands of times; it is set again only when it changes.
@@ -273,7 +299,7 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {L
         font = wanted
       }
       // Any other rule takes the theme's own mark.
-      context.fillStyle = code === RULE ? theme.inks.grey : inkOf(theme, line.ink)
+      context.fillStyle = code === RULE ? theme.inks.grey : line.colour
       context.fillText(code === RULE ? theme.frame : char, left + (span * CELL_WIDTH) / 2, middle + 1)
     }
   })
@@ -363,9 +389,8 @@ function drawTray(context, dice, theme, width, top, tumbling) {
   })
 }
 
-/** Draws [lines] and [dice] under [theme]; the dice in [tumbling] are mid-roll. */
-function draw(/** @type {Line[]} */ lines, /** @type {Die[]} */ dice, /** @type {Theme} */ theme,
-  /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
+/** Draws a picture; the dice in [tumbling] are mid-roll. */
+function draw(/** @type {Picture} */ { theme, lines, dice }, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
   paints += 1
   const { width, height, linesBottom } = screenSize(lines.length, dice.length)
   const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1))
@@ -396,17 +421,30 @@ function draw(/** @type {Line[]} */ lines, /** @type {Die[]} */ dice, /** @type 
   context.strokeStyle = theme.inks.grey
   context.lineWidth = 1
   context.strokeRect(2.5, 2.5, width - 5, height - 5)
-  document.body.dataset.theme = theme.name
+  for (const [name, colour] of Object.entries(cssOf(theme))) document.body.style.setProperty(name, colour)
   const text = lines.map((line) => line.text).join('\n')
   if (reader.textContent !== text) reader.textContent = text
 }
 
+/** The picture of [lines] and [dice] under [theme]. An ink the theme does not have is an error. */
+function pictureOf(/** @type {Theme} */ theme, /** @type {Line[]} */ lines, /** @type {Die[]} */ dice) {
+  return { theme, lines: coloured(theme, lines), dice }
+}
+
+/**
+ * Takes what is of a dropped log off the canvas. A page that has not read the
+ * themes has drawn nothing yet.
+ */
+function blank() {
+  if (themes !== null) draw(pictureOf(themeOf(themes, themes.default), [], []), new Map())
+}
+
 /**
  * Shows frame [seq]. Moving one frame forward rolls the dice that frame's line
- * rolled. The frame counts as shown once the page holds it. A read that fails,
- * or that answers for another edition, leaves the canvas as it was, or blank
- * when the frame on it is of a dropped edition; the next move shows the frame
- * again.
+ * rolled. The frame counts as shown once the page holds it and knows its theme
+ * and its inks. A read that fails or answers for another edition, and a theme
+ * or an ink the page does not know, leave the canvas as it was, or blank when
+ * the frame on it is of a dropped edition; the next move shows the frame again.
  */
 async function show(/** @type {number} */ seq) {
   const previous = shown
@@ -415,45 +453,44 @@ async function show(/** @type {number} */ seq) {
   const current = () => mine === rolling
   /** @type {Frame | null} */
   let frame = null
+  /** @type {Picture | null} */
+  let found = null
   try {
     await readLetters()
-    if (seq > 0) frame = await frameAt(seq, current)
-    // The unopened table comes with a read of the frames.
-    else if (unopened.length === 0) await readFrom(0)
+    const known = await readThemes()
+    if (seq > 0) {
+      frame = await frameAt(seq, current)
+      if (frame !== null) found = pictureOf(themeOf(known, frame.theme), frame.lines, frame.dice)
+    } else {
+      // The unopened table comes with a read of the frames. No campaign names its theme.
+      if (unopened.length === 0) await readFrom(0)
+      found = pictureOf(themeOf(known, known.default), unopened, [])
+    }
   } catch (error) {
     if (!current()) return
     misread = error instanceof Error ? error.message : String(error)
-    // A page that dropped the frames of another log leaves none of them on the canvas.
-    if (shown === -1) draw([], [], PLAIN, new Map())
+    if (shown === -1) blank()
     render()
     return
   }
   // A newer show() owns the canvas.
   if (!current()) return
-  if (seq === 0) {
-    shown = 0
-    misread = null
-    render()
-    draw(unopened, [], PLAIN, new Map())
-    return
-  }
   // No frame came: the worker serves another edition, which the stream names, or its log did not have
-  // the frame yet. A page that dropped the frames of another log leaves none of them on the canvas.
-  if (frame === null) {
-    if (shown === -1) draw([], [], PLAIN, new Map())
+  // the frame yet.
+  if (found === null) {
+    if (shown === -1) blank()
     return
   }
+  const picture = found
   shown = seq
   misread = null
   // The words and the time of day under the deck come from the frame, which the page may hold only now.
   render()
-  const shownFrame = frame
-  const theme = themeOf(shownFrame.theme)
   // The frame before is the one on the canvas, which the page holds unless it dropped the frames.
   const before = previous > 0 && rolls(previous, seq) ? frames.get(previous) ?? null : null
-  const fresh = before === null || still.matches ? [] : rolled(before, shownFrame)
+  const fresh = before === null || frame === null || still.matches ? [] : rolled(before, frame)
   if (fresh.length === 0) {
-    draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+    draw(picture, new Map())
     return
   }
   const duration = ROLL_MS / state.speed
@@ -464,13 +501,13 @@ async function show(/** @type {number} */ seq) {
     // A newer show() stops the roll. While nothing else is drawn, the dice show what the log says.
     if (!current()) {
       if (paints !== painted) return
-      draw(shownFrame.lines, shownFrame.dice, theme, new Map())
+      draw(picture, new Map())
       // The frame is on the canvas now, unless it is of a log the page dropped: that is no frame of the page's.
       if (shown !== -1) shown = seq
       return
     }
     const elapsed = now - started
-    draw(shownFrame.lines, shownFrame.dice, theme, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
+    draw(picture, new Map(fresh.map((die) => [die, face(die, elapsed, duration)])))
     shown = seq
     painted = paints
     if (elapsed < duration) requestAnimationFrame(roll)

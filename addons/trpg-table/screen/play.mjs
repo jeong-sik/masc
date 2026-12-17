@@ -1,10 +1,10 @@
 // @ts-check
-// The table's screen as numbers and choices: what each theme looks like,
+// The table's screen as numbers and choices: which colour every line has,
 // which column every letter takes, how a die tumbles before it lands, and
 // which frame the deck shows. Nothing here draws: screen.mjs draws what this
 // decides, and node runs the tests on it (addons/tests/trpg_table_screen.test.mjs).
 
-/** @typedef {'white' | 'grey' | 'cyan' | 'yellow' | 'green' | 'red' | 'magenta' | 'blue'} Ink */
+/** @typedef {'white' | 'grey' | 'cyan' | 'yellow' | 'green' | 'red'} Ink */
 /** @typedef {{ text: string, ink: string | null }} Line */
 /**
  * A die as the log holds it: the value it landed on and what came of it.
@@ -16,9 +16,19 @@
  * @typedef {{ seq: number, at: number, theme: string, language: string, lines: Line[], dice: Die[] }} Frame
  */
 /**
- * @typedef {{ name: string, paper: string, inks: Readonly<Record<Ink, string>>, bar: string, frame: string,
+ * What a theme looks like: its paper, its inks, the cells of a bar of hit
+ * points, the letter of a rule, what is drawn behind the lines, and its dice.
+ * @typedef {{ paper: string, inks: Readonly<Record<Ink, string>>, bar: string, frame: string,
  *   motif: 'none' | 'torch' | 'waves' | 'stars',
  *   die: { face: string, facet: string, edge: string, numeral: string } }} Theme
+ */
+/**
+ * themes.json: every theme by its name, and the one of a campaign that names none.
+ * @typedef {{ default: string, themes: Readonly<Record<string, Theme>> }} Themes
+ */
+/**
+ * A line with the colour its ink has under a theme.
+ * @typedef {{ text: string, colour: string }} Coloured
  */
 
 /** The screen is as wide as a text mode of 80 columns, and no shorter than 25 lines. */
@@ -49,46 +59,31 @@ const FACE_CHANGES = 14
 /** How many whole turns a die makes while it tumbles. */
 const TURNS = 3
 
-/** @type {Readonly<Record<Ink, string>>} */
-const TEXT_INKS = Object.freeze({
-  white: '#aaaaaa', grey: '#666666', cyan: '#55ffff', yellow: '#ffff55',
-  green: '#55ff55', red: '#ff5555', magenta: '#ff55ff', blue: '#5555ff',
-})
-
-/** The looks a campaign is played under. The names are themes.THEMES. */
-export const THEMES = /** @type {Readonly<Record<string, Theme>>} */ (Object.freeze({
-  classic: {
-    name: 'classic', paper: '#000000', inks: TEXT_INKS, bar: '#aaaaaa', frame: '─', motif: 'none',
-    die: { face: '#d9d9d9', facet: '#bfbfbf', edge: '#3a3a3a', numeral: '#1c1c1c' },
-  },
-  dungeon: {
-    name: 'dungeon', paper: '#050300',
-    inks: { white: '#cfc8bc', grey: '#6e655a', cyan: '#ffb000', yellow: '#ffe08a', green: '#9ad14f', red: '#ff6a3d', magenta: '#ff9ad5', blue: '#c9a0ff' },
-    bar: '#ffb000', frame: '─', motif: 'torch',
-    die: { face: '#eadfc6', facet: '#d6c5a0', edge: '#4a3f2a', numeral: '#2a2216' },
-  },
-  sea: {
-    name: 'sea', paper: '#00121f',
-    inks: { white: '#dbe9f2', grey: '#5f8394', cyan: '#7fffd4', yellow: '#cfefff', green: '#7fffd4', red: '#ff9a62', magenta: '#ffb7e0', blue: '#9fd4ff' },
-    bar: '#7fffd4', frame: '≈', motif: 'waves',
-    die: { face: '#d1a84e', facet: '#b98c35', edge: '#3a2a10', numeral: '#1f1707' },
-  },
-  space: {
-    name: 'space', paper: '#0a0016',
-    inks: { white: '#e4daf5', grey: '#7a6c9c', cyan: '#c9a0ff', yellow: '#ffd6f6', green: '#7fd0ff', red: '#ff6fb5', magenta: '#ff9ad5', blue: '#b39dff' },
-    bar: '#c9a0ff', frame: '·', motif: 'stars',
-    die: { face: '#22345c', facet: '#182647', edge: '#7fd0ff', numeral: '#eef6ff' },
-  },
-}))
-
-/** The theme a frame names. The log only holds names the package knows. */
-export function themeOf(/** @type {string} */ name) {
-  return Object.hasOwn(THEMES, name) ? THEMES[name] : THEMES.classic
+/**
+ * The theme a frame names. The worker that wrote the frame knows every theme
+ * in its themes.json, so a name this page does not know came from another
+ * package than the page: the tab was open while the worker changed.
+ */
+export function themeOf(/** @type {Themes} */ { themes }, /** @type {string} */ name) {
+  if (!Object.hasOwn(themes, name)) throw new Error(`this page knows no theme ${name}: reload the page`)
+  return themes[name]
 }
 
-/** The colour of [ink] under [theme]. A line without an ink is white. */
+/** The colour of [ink] under [theme]. A line that names no ink is plain text, which is white. */
 export function inkOf(/** @type {Theme} */ theme, /** @type {string | null} */ ink) {
-  return ink !== null && Object.hasOwn(theme.inks, ink) ? theme.inks[/** @type {Ink} */ (ink)] : theme.inks.white
+  if (ink === null) return theme.inks.white
+  if (!Object.hasOwn(theme.inks, ink)) throw new Error(`this page knows no ink ${ink}: reload the page`)
+  return theme.inks[/** @type {Ink} */ (ink)]
+}
+
+/** [lines], each with the colour its ink has under [theme]. */
+export function coloured(/** @type {Theme} */ theme, /** @type {readonly Line[]} */ lines) {
+  return lines.map(({ text, ink }) => ({ text, colour: inkOf(theme, ink) }))
+}
+
+/** The colours of the page around the canvas, by the names screen.css gives them. */
+export function cssOf(/** @type {Theme} */ theme) {
+  return { '--paper': theme.paper, '--ink': theme.inks.white, '--dim': theme.inks.grey, '--accent': theme.inks.cyan }
 }
 
 /**

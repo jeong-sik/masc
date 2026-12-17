@@ -1,0 +1,153 @@
+module Access = Keeper_fork_access
+module D = Keeper_fork_dialogue
+module Fork = Keeper_fork
+module Store = Keeper_fork_store
+module Runner = Keeper_fork_runner
+module Capture = External_activity_capture
+module Reactions = Server_slack_turn_reactions
+module Discord = Channel_gate_discord_state
+
+let ( let* ) = Result.bind
+let check condition message = if condition then Ok () else Error message
+
+let compose ~base_path ~keeper (address : D.address) raw =
+  let* decision = Keeper_fork_reply.of_text raw in
+  match decision with
+  | Hand_over reason -> Error ("left to the Keeper's own turn: " ^ reason)
+  | Reply text ->
+    let secrets = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper in
+    let text =
+      Keeper_secret_redaction.redact_text secrets text
+      |> Observability_redact.redact_text |> String.trim in
+    let* () = check (text <> "") "the answer is empty without its secrets" in
+    let wire, limit = match address.route with
+      | Slack _ ->
+        Keeper_chat_slack.markdown_of_text ~mentionable:[address.speaker] text,
+        Slack_rest_client.message_text_limit
+      | Discord _ -> text, Discord_rest_client.message_content_limit in
+    let* () = check (snd (Discord_rest_client.split_at_codepoint wire ~limit) = "")
+        "the answer does not fit in one message" in
+    Ok (text, wire)
+;;
+
+let slack_failure (error : Slack_rest_client.error) =
+  let detail = Format.asprintf "%a" Slack_rest_client.pp_error error in
+  match error with
+  (* Slack answers 429 before it runs the method. *)
+  | Http_status { code; _ } when code = Slack_rest_client.http_too_many_requests ->
+    Runner.Not_applied detail
+  | Network _ | Http_status _ | Slack_api _ | Other _ ->
+    match Keeper_chat_slack.effect_disposition error with
+    | Proven_pre_effect -> Runner.Not_applied detail
+    | Proven_post_effect | Effect_outcome_unknown -> Runner.Unconfirmed detail
+;;
+
+let discord_failure (error : Discord.send_error) =
+  let detail = Format.asprintf "%a" Discord.pp_send_error error in
+  match error with
+  | Missing_token -> Runner.Not_applied detail
+  | Rest_error why when Discord_rest_client.rejected_before_effect why -> Runner.Not_applied detail
+  | Rest_error _ | Partially_posted _ -> Runner.Unconfirmed detail
+;;
+
+let check_discord_binding ~keeper ~parent (address : D.address) =
+  match Discord.resolve_keeper_for_recorded_channel_result ~channel_id:address.channel
+          ~parent_channel_id:parent ~guild_id:(Some address.workspace) with
+  | Ok (Some binding) when String.equal binding.keeper_name keeper -> Ok ()
+  | Ok (Some _ | None) -> Error "the Discord channel no longer belongs to this Keeper"
+  | Error why -> Error (Discord.binding_lookup_error_to_string why)
+;;
+
+(* The journal read comes last. A stop that commits during the other checks
+   is then still seen. *)
+let may_send ~base_path (row : Store.row) ~binding =
+  let* runner = Keeper_fork_workspace.find ~base_path
+      |> Option.to_result ~none:"the fork supervisor is no longer serving" in
+  let* _ = Access.recheck ~base_path row.input in
+  let* () = binding () in
+  let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-intent" (fun () ->
+      Store.can_issue (Runner.store runner) row Authorized)
+    |> Result.map_error Store.describe in
+  check allowed "the fork reservation is no longer active"
+;;
+
+(* Slack can still be loading its app files. Wait for the token before the
+   intent is durable, where a stop ends the wait. *)
+let sender ~clock ~keeper (address : D.address) wire =
+  let channel_id = address.channel in
+  match address.route with
+  | Slack { root; _ } ->
+    let* token = Server_slack_delivery_token.await ~keeper_name:keeper ~channel_id
+        ~direct_messages_team_id:None
+      |> Result.map_error Slack_app.token_error_to_string in
+    Ok ((fun () -> Ok ()), (fun () ->
+      Slack_rest_client.send_message ~clock ~token ~channel_id ~text:wire ~thread_ts:root ()
+      |> Result.map_error slack_failure))
+  | Discord { parent; _ } ->
+    Ok ((fun () -> check_discord_binding ~keeper ~parent address), (fun () ->
+      Discord.send_message ~clock ~channel_id ~content:wire ~reply_to_message_id:address.message ()
+      |> Result.map_error discord_failure))
+;;
+
+let observer ~base_path (row : Store.row) (d : D.t) =
+  let keeper = row.input.keeper in
+  let* source = Keeper_fork_channel.validate ~keeper ~message:row.input.context d in
+  let channel : External_activity.channel = match d.address.route with
+    | Slack _ -> Capture.post_channel `Slack ~channel_id:d.address.channel
+                   (Some source.continuation_channel)
+    | Discord _ -> Discord { guild_id = Some d.address.workspace } in
+  let observe = Capture.chat ~base_path ~keeper ?room:(Capture.room source.surface)
+      ~key:row.id channel in
+  Ok (fun outcome -> observe (External_activity.Reply outcome))
+;;
+
+let reply ~clock ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
+  let keeper = row.input.keeper in
+  let* text, wire = compose ~base_path ~keeper d.address decided.text in
+  let* binding, send = sender ~clock ~keeper d.address wire in
+  let* observe = observer ~base_path row d in
+  let issue sending =
+    match may_send ~base_path sending ~binding with
+    | Error why -> Runner.Not_applied why
+    | Ok () ->
+      match send () with
+      | Error (Runner.Unconfirmed _ as unknown) -> observe Unconfirmed; unknown
+      | Error ((Not_applied _ | Confirmed _) as settled) -> settled
+      | Ok posted ->
+        observe Confirmed;
+        match D.receipt d ~answer:text ~posted with
+        | Ok receipt -> Runner.Confirmed receipt
+        | Error why -> Runner.Unconfirmed why in
+  Ok ({decided with text}, issue)
+;;
+
+let final_mark : Fork.outcome -> Reactions.mark option = function
+  | Applied _ -> Some Answered
+  | Uncertain _ -> Some Failed
+  | Cancelled -> Some Stopped
+  (* The Keeper's own turn answers this message and marks it. *)
+  | Failed _ | Proposed _ -> None
+;;
+
+let settled reactions (row : Store.row) =
+  match row.input.source, Fork.Laws.settled row.phase with
+  | Dialogue { address = { route = Slack _; channel; message; _ }; _ }, Some outcome ->
+    Option.iter
+      (Reactions.show reactions ~keeper_name:row.input.keeper
+         { channel_id = channel; message_ts = message; direct_messages_team_id = None })
+      (final_mark outcome)
+  | Dialogue { address = { route = Slack _; _ }; _ }, None
+  | Dialogue { address = { route = Discord _; _ }; _ }, _
+  | (Thought _ | Panel _ | Panel_delivery _), _ -> ()
+;;
+
+let channel ~sw ~clock ~base_path : Keeper_fork_service.channel =
+  let reactions = Reactions.start ~sw ~clock in
+  { reply = reply ~clock ~base_path; settled = settled reactions }
+;;
+
+module For_testing = struct
+  let compose = compose
+  let slack_failure = slack_failure
+  let discord_failure = discord_failure
+end

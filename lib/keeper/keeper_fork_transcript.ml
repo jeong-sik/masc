@@ -12,10 +12,9 @@ let terminal d (outcome:Keeper_fork.outcome) =
   let verified (draft:Keeper_fork.draft) = D.verified d ~answer:draft.text in
   match Keeper_fork_laws.channel_history verified outcome with
   | Some (Spoken draft) -> Ok (Chat.Role.Assistant,draft.text)
-  | Some Reply_failed -> Ok (Chat.Role.Request_failure,"채널 답변을 전달하지 못했습니다.")
   | Some Reply_unknown -> Ok (Chat.Role.Request_failure,"채널 답변의 전달 여부를 확인하지 못했습니다.")
   | Some Reply_cancelled -> Ok (Chat.Role.Request_failure,"채널 답변을 취소했습니다.")
-  | None -> Error "channel answer has no matching confirmation"
+  | None -> Error "channel answer has no transcript line"
 ;;
 
 (* Ignore only identities freshly minted for this append. Compare the

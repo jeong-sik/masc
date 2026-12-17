@@ -182,6 +182,7 @@ let keeper_official_client_resume = "keeper.official_client.resume"
 let keeper_slack_guest = "keeper.slack_guest"
 let keeper_fork = "keeper.fork"
 let keeper_fork_panel = "keeper.fork.panel"
+let keeper_fork_channel = "keeper.fork.channel"
 
 let eval_calibration_few_shot = "eval.calibration.few_shot"
 let eval_calibration_few_shot_example = "eval.calibration.few_shot.example"

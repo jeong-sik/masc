@@ -398,9 +398,7 @@ let deliver t (r : Store.row) =
      | Ok proof when String.equal receipt proof ->
        let now = t.hooks.now () in
        (match t.hooks.io.run (fun () -> Store.accept_receipt t.store ~now r proof) |> committed t with
-        | Ok joined ->
-          if not (Store.held joined) then released t joined;
-          true
+        | Ok joined -> released t joined; true
         | Error error -> write_error t r error)
      | Ok _ | Error _ ->
        let detail = match result with

@@ -51,6 +51,10 @@ val start : sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
 (** One fiber on [sw] applies projections in the order they were asked for,
     so a turn's [Working] lands before its end. *)
 
+val show : t -> keeper_name:string -> target -> mark -> unit
+(** Queues one mark for a message that no chat operation answers, such as
+    one that a channel fork answered. Never waits on Slack. *)
+
 val project : t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
 (** Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
     waits on Slack: the Keeper's Owner calls this while it settles a turn.

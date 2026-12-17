@@ -57,7 +57,10 @@ let describe = function
 
 let ( let* ) = Result.bind
 let held r =
-  Laws.quarantined r.phase
+  let channel = match r.input.source with
+    | Dialogue _ -> true
+    | Thought _ | Panel _ | Panel_delivery _ -> false in
+  Laws.held channel r.phase
     (match r.resolution with None -> Unresolved | Some _ -> Destination_closed)
 ;;
 
@@ -202,8 +205,8 @@ let evolve r ~expected ~sequence ~now event =
            Ok { r with revision = sequence; last_delivery_failure = Some (now, detail) }
          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
       | Destination_closed proof ->
-        (* The station can prove its invitation is closed. A native send
-           has no such authority to resolve an unknown effect. *)
+        (* The station can prove its invitation is closed. No chat service
+           can, and an unknown channel reply holds nothing. *)
         (match r.input.source with
          | Panel _ when held r -> Ok {r with revision=sequence;resolution=Some proof}
          | Dialogue _ | Thought _ | Panel_delivery _ | Panel _ -> Error Invalid_transition)

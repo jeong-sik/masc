@@ -158,5 +158,7 @@ val receipt : row -> string option
     sequence. None until settlement. Only the destination's confirmation
     of this identity permits [Acknowledge]. *)
 val held : row -> bool
+(** An unresolved send still holds its resource. Never a channel reply: no
+    evidence could end that hold. *)
 val ready_in_order : row list -> row list
 (** Ready results in settlement order, independent of unfinished siblings. *)

@@ -74,6 +74,11 @@ val send_message_with_blocks :
     default). Logs errors via [Log.Keeper.warn]
     and returns the outcome. *)
 
+val markdown_of_text : mentionable:string list -> string -> string
+(** [text] redacted for Slack's [markdown_text]. A [<@ID>] stays a mention
+    when [ID] is in [mentionable]. Every other [<@...>] and [<!...>] is
+    escaped and shows as text. *)
+
 val message_blocks_of_text :
   mention_user_ids:string list -> string -> Yojson.Safe.t list
 (** Prepend one visible mrkdwn mention section to

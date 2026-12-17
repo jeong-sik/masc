@@ -124,7 +124,7 @@ let record ~base_path ~keeper ~operation ~alias =
   else S.dialogue_record installed ~directory ~keeper ~operation
 ;;
 
-let decide ~keeper ~offer ~operation_id ~digest ~ordinary ~(turn:Op.t option) ~(fork:S.row option) store =
+let decide ~keeper ~busy ~offer ~operation_id ~digest ~ordinary ~(turn:Op.t option) ~(fork:S.row option) store =
   let operation = Id.to_string operation_id in
   let conflict () = Error (Chat.Idempotency_conflict operation_id) in
   let matches observed = if String.equal digest observed then L.Matching else L.Conflict in
@@ -139,7 +139,8 @@ let decide ~keeper ~offer ~operation_id ~digest ~ordinary ~(turn:Op.t option) ~(
       then Keeper_fork_order.pending_turn store o.dialogue.address
       else conflict ()
     | None,_,_ | Some _,Some _,_ | Some _,None,Some _ -> Ok false in
-  match L.native_route ordinary channel (Option.is_some offer) pending with
+  let returned = Option.exists (fun (row:S.row) -> L.handed_back row.phase) fork in
+  match L.native_route ordinary channel returned (Option.is_some offer) busy pending with
   | Queue_turn -> Ok (Queue operation_id)
   | Start_dialogue ->
     (match offer with Some o -> Ok (Start o) | None -> conflict ())
@@ -150,7 +151,7 @@ let decide ~keeper ~offer ~operation_id ~digest ~ordinary ~(turn:Op.t option) ~(
   | Refuse_operation -> conflict ()
 ;;
 
-let choose ~base_path ~keeper ~offer ~operation_id ~source ~input store =
+let choose ~base_path ~keeper ~busy ~offer ~operation_id ~source ~input store =
   let* scoped,alias = original ~operation_id ~source in
   let* digest = Op.admission_digest ~source ~input |> Result.map_error invalid in
   let* ordinary,turn = previous_turn store ~scoped ~alias ~digest in
@@ -158,7 +159,7 @@ let choose ~base_path ~keeper ~offer ~operation_id ~source ~input store =
   | Error Input_conflict -> Error (Chat.Idempotency_conflict operation_id)
   | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
             | Invalid _ | Invalid_transition) as error) -> Ok (Journal_fault (S.describe error))
-  | Ok fork -> decide ~keeper ~offer ~operation_id:scoped ~digest ~ordinary ~turn ~fork store
+  | Ok fork -> decide ~keeper ~busy ~offer ~operation_id:scoped ~digest ~ordinary ~turn ~fork store
 ;;
 
 let commit ~base_path ~meta offer =

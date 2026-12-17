@@ -482,7 +482,8 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
           let current = Mcp_server.workspace_scope state in
           if String.equal current.config.base_path base_path
           then Some (Server_observer_scope.instance_id current) else None in
-        match Keeper_fork_service.start ~sw ~base_path ~instance ~panel with
+        let channel = Server_keeper_fork_channel.channel ~sw ~clock ~base_path in
+        match Keeper_fork_service.start ~sw ~base_path ~instance ~panel ~channel with
         | Ok _ -> ()
         | Error why -> failed why in
       let directory = Common.masc_dir_from_base_path ~base_path in

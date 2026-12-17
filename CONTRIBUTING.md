@@ -153,10 +153,12 @@ function, logic and code-cleanliness reviews; approve when no P0/P1/P2 issue
 remains and collect P3 issues for later. Every pull request runs the required
 `changes` and `type-check` checks (`pr-type-check.yml`); `type-check` runs
 `dune build @check` when a file outside `docs/`, `changelog.d/` and
-`dashboard/` changed. When a file under `dashboard/` changed, the `dashboard`
-job type-checks the dashboard and runs the tests that import a changed file; it
-is not required. The full build and the regression suites are dispatched
-explicitly.
+`dashboard/` changed. When a file under `dashboard/` or `schema.graphql`
+changed, the `dashboard` job validates Relay compiler artifacts
+(`relay:check`), type-checks the dashboard, checks module reachability
+(`check:unreached`), lints with oxlint, and runs the tests that import a
+changed `dashboard/` file; it is not required. The full build and the
+regression suites are dispatched explicitly.
 The operator-authorized main minimal build runs on each push to main and every
 30 minutes, reusing successful build receipts and caches; it does not replace
 review or release checks.

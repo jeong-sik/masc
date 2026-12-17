@@ -137,7 +137,7 @@ See [first conversation](docs/INSTALL.md#first-conversation-with-imp),
 
 ### From source
 
-Install Git, opam, a native C toolchain, Python 3, Node.js 22.13 or later (22.x or 24.x), Corepack and the native
+Install Git, opam, a native C toolchain, Python 3, Node.js 22.18 or later (22.x or 24.x), Corepack and the native
 libraries first:
 
 - Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev

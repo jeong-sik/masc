@@ -24,8 +24,8 @@ the pull request changes and rejects merge commits. `type-check` runs
 `dashboard/` changed; a native stack is type-checked once, at its top pull
 request. When a file under `dashboard/` or `schema.graphql` changed, the `dashboard` job
 validates Relay compiler artifacts (`relay:check`), type-checks the dashboard,
-checks module reachability (`check:unreached`), and runs the tests that import a
-changed `dashboard/` file; it is
+checks module reachability (`check:unreached`), lints with oxlint, and runs the
+tests that import a changed `dashboard/` file; it is
 not required, and a native stack runs it once, at its top. `pr-python-bin-free.yml` also runs on every pull request, and
 `alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch

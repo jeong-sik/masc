@@ -64,6 +64,7 @@ type t =
   { store : Store.t
   ; hooks : hooks
   ; changed : keeper:string -> unit
+  ; released : keeper:string -> unit
   ; requested : bool Atomic.t
   ; sleep : float -> unit
   ; monotonic_ns : unit -> int64
@@ -353,7 +354,12 @@ let deliver t (r : Store.row) =
      | Ok proof when String.equal receipt proof ->
        let now = t.hooks.now () in
        (match t.hooks.io.run (fun () -> Store.accept_receipt t.store ~now r proof) |> committed t with
-        | Ok _ -> true
+        | Ok joined ->
+          (match joined.input.source with
+           | Dialogue _ when not (Store.held joined) ->
+             protect t ~keeper:r.input.keeper (fun () -> t.released ~keeper:r.input.keeper)
+           | Dialogue _ | Thought _ | Panel _ | Panel_delivery _ -> ());
+          true
         | Error error -> write_error t r error)
      | Ok _ | Error _ ->
        let detail = match result with
@@ -651,8 +657,8 @@ let discover t ~sw live =
     retain (fun k _ -> Hashtbl.mem traces k) live.windows
 ;;
 
-let start ?(changed=fun ~keeper:_ -> ()) ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw store hooks =
-  let t = { store; hooks; changed; sleep; monotonic_ns; requested = Atomic.make false; maintenance = Atomic.make 0;
+let start ?(changed=fun ~keeper:_ -> ()) ?(released=fun ~keeper:_ -> ()) ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw store hooks =
+  let t = { store; hooks; changed; released; sleep; monotonic_ns; requested = Atomic.make false; maintenance = Atomic.make 0;
             stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in
   Eio.Switch.check sw;

@@ -1,0 +1,28 @@
+(** The server switch owns a single scheduler per canonical workspace.
+    Startup reserves ownership before recovery can see a previous writer. *)
+type claim = unit -> (Keeper_fork_runner.t option, string) result
+type offer = runner:Keeper_fork_runner.t -> keeper:string -> event:string -> claim
+
+val start :
+  ?offer:offer -> ?changed:(keeper:string -> unit) -> ?released:(keeper:string -> unit) ->
+  sw:Eio.Switch.t -> base_path:string -> prepare:(unit -> (Keeper_fork_store.t, string) result) ->
+  Keeper_fork_runner.hooks -> (Keeper_fork_runner.t, string) result
+
+(** Preparation may reap abandoned files. Only the caller that first
+    reserved the workspace runs it. A failed preparation releases the key. *)
+
+val offer_panel : base_path:string -> keeper:string -> event:string -> claim
+(** Run the read-only preflight before acquiring queue locks. The returned
+    claim runs only for an unseen event under the durable intake fence.
+    Pulse the returned runner after releasing the locks. *)
+
+val panel_claimed : base_path:string -> keeper:string -> event:string -> (bool, string) result
+(** Blocking event ownership read. Safe before server installation and
+    after shutdown, including when the route is currently disabled. *)
+
+val owner_changed : base_path:string -> unit
+(** Non-yielding readiness hint. Takes the registry's canonical base path. *)
+
+val find : base_path:string -> Keeper_fork_runner.t option
+(** Tools and queue readers borrow the installed scheduler. They cannot
+    create another SQLite writer or initiate crash recovery. *)

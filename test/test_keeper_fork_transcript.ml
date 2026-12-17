@@ -14,13 +14,14 @@ let require = function Ok v -> v | Error e -> Alcotest.fail e
 let ok value = require (Result.map_error S.describe value)
 let check message value = Alcotest.(check bool) message true value
 
-let envelope ~uid ~network ~event =
-  let workspace = "123" and channel = "456" and speaker = "789" in
+let envelope ?(channel="456") ?(speaker="789") ?root ~uid ~network ~event () =
+  let workspace = "123" in
   let receiver = "200" in
   let route,continuation_channel,surface,conversation_id = match network with
     | `Slack ->
-      let team_id = Some workspace and thread_ts = Some event in
-      D.Slack {root=event;sender_team=team_id;app=Shared},
+      let root = Option.value ~default:event root in
+      let team_id = Some workspace and thread_ts = Some root in
+      D.Slack {root;sender_team=team_id;app=Shared},
       require (C.slack ~team_id ~channel_id:channel ~thread_ts ~user_id:speaker ~sender_team_id:team_id),
       Surface_ref.Slack {team_id;channel_id=channel;channel_name=None;thread_ts},
       Keeper_fork_channel.slack_conversation_id ~channel_id:channel
@@ -108,7 +109,7 @@ let check_librarian base_path =
   | _ -> Alcotest.fail "channel transcript became general long-term context"
 ;;
 
-let exercise env sw base_path =
+let exercise env sw base_path work =
   Masc_test_deps.ensure_rng_initialized ();
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -127,11 +128,15 @@ let exercise env sw base_path =
           |> require |> Option.get);
   let directory = Common.masc_dir_from_base_path ~base_path in
   let database () = ok (S.open_store ~directory) in
+  work ~uid ~base_path ~database
+;;
+
+let transcript ~uid ~base_path ~database =
   let db = database () in
   let rows () = Chat.load_all_result ~base_dir:base_path ~keeper_name:keeper |> Result.get_ok in
   let send ~network ~event outcome =
     let confirmed = outcome = `Confirmed in
-    let input,d,surface,conversation_id = envelope ~uid ~network ~event in
+    let input,d,surface,conversation_id = envelope ~uid ~network ~event () in
     ignore (ok (S.submit db ~now:1. input));
     let current = ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
     let answer = if confirmed then "confirmed answer" else "private unsent" in
@@ -195,13 +200,96 @@ let exercise env sw base_path =
      |> require |> Keeper_event_queue_state.intake_ordered_selections = [])
 ;;
 
-let test () =
+let with_fixture work () =
   let root = Filename.temp_dir "conversation-replay-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
-    Eio_main.run (fun env -> Eio.Switch.run (fun sw -> exercise env sw root)))
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw -> exercise env sw root work)))
+;;
+
+let ordinary (d:D.t) =
+  let operation_id = require (Keeper_chat_operation.Operation_id.of_string (D.operation d.address)) in
+  let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
+    ~turn_instructions:None ~surface_context:None ~attachments:[] in
+  operation_id,d.source,input
+;;
+
+let order ~uid ~base_path ~database =
+  let module Owner = Keeper_owner in
+  let result r = require (Result.map_error Owner.error_to_string r) in
+  let owner = Keeper_owner_registry.get ~base_path ~keeper_name:keeper
+    |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> require in
+  let db = database () in
+  let fork,_,_,_ = envelope ~uid ~network:`Slack ~event:"1.0" () in
+  let waiting = match ok (S.submit db ~now:1. fork) with Created row | Existing row -> row in
+  let submit d =
+    let operation_id,source,input = ordinary d in
+    ignore (result (Owner.submit_operation owner ~operation_id ~source ~input));
+    operation_id in
+  let claim () = result (Owner.claim_next_operation owner) in
+  let take expected =
+    let active = claim () |> Option.get in
+    check "claim the eligible room only"
+      (Keeper_chat_operation.Operation_id.equal active.operation_id expected);
+    ignore (result (Owner.succeed_running_operation owner ~operation_id:expected ~outcome_ref:"recorded")) in
+  let refresh () = result (Owner.wake_operation_drain owner) in
+  let _,same,_,_ = envelope ~uid ~network:`Slack ~root:"1.0" ~event:"1.1" ~speaker:"999" () in
+  let after = submit same in
+  check "ordinary work waits for the same fork even before service"
+    (not (Owner.operation_projection owner).has_claimable_queued && claim ()=None);
+  let _,other,_,_ = envelope ~uid ~network:`Slack ~event:"2.0" () in
+  take (submit other);
+  let settled = ok (S.request_cancel db ~now:3. waiting) in
+  refresh ();
+  check "a settlement without handoff still owns the room" (claim ()=None);
+  ignore (ok (S.accept_receipt db ~now:4. settled (Option.get (S.receipt settled))));
+  refresh ();
+  check "release restores claimability" (Owner.operation_projection owner).has_claimable_queued;
+  take after;
+  let private_reply,_,_,_ = envelope ~uid ~network:`Discord ~event:"101" () in
+  ignore (ok (S.submit db ~now:5. private_reply));
+  let running = ok (S.claim db ~now:6. ~keeper ~trace ~slots:2) |> Option.get in
+  let draft : F.draft = {text="unconfirmed";runtime="local";input_tokens=None;output_tokens=None} in
+  let issuing = ok (S.change db ~now:7. running (Begin_effect (draft,Authorized))) in
+  let unknown = ok (S.change db ~now:8. issuing (Outcome_unknown "interrupted")) in
+  ignore (ok (S.accept_receipt db ~now:9. unknown (Option.get (S.receipt unknown))));
+  let _,same,_,_ = envelope ~uid ~network:`Discord ~event:"102" () in
+  ignore (submit same);
+  let _,other,_,_ = envelope ~uid ~network:`Discord ~event:"103" ~channel:"654" () in
+  take (submit other);
+  check "an acknowledged uncertainty still holds only its own channel" (claim ()=None)
+;;
+
+let enrollment ~uid ~base_path ~database:_ =
+  let module Store = Keeper_chat_operation_store in
+  let result r = require (Result.map_error Store.error_to_string r) in
+  let path = Filename.concat base_path "separate-chat.db" in
+  let store = result (Store.open_or_create ~path) in
+  Fun.protect ~finally:(fun () -> result (Store.close store)) @@ fun () ->
+  let _,first,_,_ = envelope ~uid ~network:`Slack ~event:"1.0" () in
+  let _,second,_,_ = envelope ~uid ~network:`Slack ~event:"2.0" () in
+  let _,same,_,_ = envelope ~uid ~network:`Slack ~event:"1.1" ~root:"1.0" ~speaker:"999" () in
+  let submit d =
+    let operation_id,source,input = ordinary d in
+    ignore (result (Store.submit store ~now:1. ~operation_id ~source ~input));
+    operation_id in
+  let head = submit first in
+  ignore (submit second);
+  let pending (d:D.t) = result (Keeper_fork_order.pending_turn store d.address) in
+  check "pending ordinary work prevents crossing a prior turn" (pending same);
+  let may_start op = Keeper_chat_operation.Operation_id.equal head op.Keeper_chat_operation.operation_id in
+  let batch _ candidates =
+    check "the batch cannot capture a blocked successor" (List.length candidates=1);
+    Ok None in
+  ignore (result (Store.claim_next ~may_start ~batch store ~now:2.) |> Option.get);
+  check "running operations are included" (pending same);
+  ignore (result (Store.succeed_running store ~now:3. ~operation_id:head ~outcome_ref:"accepted"));
+  check "completed operations no longer own this conversation" (not (pending same) && pending second)
 ;;
 
 let () =
+  let case label f = Alcotest.test_case label `Quick (with_fixture f) in
   Alcotest.run "channel handoff"
-    ["delivery",[Alcotest.test_case "settlement, partial replay and parent isolation" `Quick test]]
+    ["delivery",[case "settlement, partial replay and parent isolation" transcript;
+                 case "the owner orders ordinary work behind the right room" order;
+                 case "earlier queued and running turns stay serial" enrollment]]
 ;;

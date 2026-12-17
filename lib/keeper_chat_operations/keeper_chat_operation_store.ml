@@ -1515,7 +1515,7 @@ let blocked_queued_scopes ?moving_last ?(released=Scope_set.empty) store ~now ~r
   Ok (Scope_set.of_list blocked)
 ;;
 
-let claimable_queued_with_db store ~now ~release_due =
+let claimable_queued_with_db ~may_start store ~now ~release_due =
   let db = store.db in
   let* blocked = blocked_queued_scopes store ~now ~release_due in
   with_statement db ~operation:"read claimable original operations"
@@ -1528,13 +1528,14 @@ let claimable_queued_with_db store ~now ~release_due =
           let* operation = Rows.operation statement in
           if Scope_set.mem
               (Keeper_execution_scope_id.direct_operation operation.operation_id) blocked
+             || not (may_start operation)
           then read () else Ok (Some operation)
         else Error (Store_unavailable (sqlite_error db "read claimable original operations" rc)) in
       read ())
 
-let has_claimable_queued store ~now =
+let has_claimable_queued ?(may_start=fun _ -> true) store ~now =
   let* () = ensure_open store in
-  claimable_queued_with_db store ~now ~release_due:false |> Result.map Option.is_some
+  claimable_queued_with_db ~may_start store ~now ~release_due:false |> Result.map Option.is_some
 
 (* The wake scheduled at defer time rides the process's pool switch and dies
    with it, and the Owner never polls: after a restart, a persisted future
@@ -1575,7 +1576,7 @@ let next_runtime_retry_wake store ~now =
       executions)
 
 
-let freeze_batch_with_db db ~select (head : Operation.t) =
+let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
   let* executions = semantic_rows db ~active_only:false in
   let scoped operation = List.exists (fun (execution : Semantic.t) ->
     Keeper_execution_scope_id.equal execution.id
@@ -1603,7 +1604,7 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
         else from_head rest
     and fresh_prefix acc = function
       | [] -> Ok (List.rev acc)
-      | operation :: _ when scoped operation -> Ok (List.rev acc)
+      | operation :: _ when scoped operation || not (may_start operation) -> Ok (List.rev acc)
       | operation :: rest ->
         let* binding = batch_execution_with_db db operation.operation_id in
         if Option.is_some binding then Ok (List.rev acc)
@@ -1648,7 +1649,7 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
       Ok { head with input = Some input; execution_digest; batch_membership = Some { Operation.execution_id = head.operation_id; input_digest = head.execution_digest } }
 ;;
 
-let claim_next ?batch store ~now =
+let claim_next ?(may_start=fun _ -> true) ?batch store ~now =
   let* () = ensure_open store in
   let* () =
     Operation.validate_timestamp ~field:"started_at" now
@@ -1663,13 +1664,13 @@ let claim_next ?batch store ~now =
       if Int64.compare running 0L > 0
       then Ok ()
       else
-        let* current = claimable_queued_with_db store ~now ~release_due:true in
+        let* current = claimable_queued_with_db ~may_start store ~now ~release_due:true in
         match current with
         | None -> Ok ()
         | Some current ->
                let* current = match batch with
                  | None -> operation_or_unknown store.db current.operation_id
-                 | Some select -> freeze_batch_with_db store.db ~select current in
+                 | Some select -> freeze_batch_with_db store.db ~may_start ~select current in
                let* expected =
                  Reducer.apply current (Start { started_at = now })
                  |> Result.map_error (reducer_error current.operation_id)

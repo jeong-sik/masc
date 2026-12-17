@@ -1472,3 +1472,69 @@ Theorem unknown_drafts_irrelevant x y p q :
   channel_history (Uncertain x p) = channel_history (Uncertain y q).
 Proof. reflexivity. Qed.
 End Transcript.
+
+(** Native operations and existing chat operations share an owner. Under
+    that owner's serialization, earlier ordinary work keeps its lane.
+    When ordinary work follows a fork it can be accepted immediately but
+    must wait to be claimed. These rules also apply to file-bearing events
+    and to old work that crosses a change of policy. *)
+Definition native_route t f (offered pending_turn : bool) :=
+  route_operation t f (offered && negb pending_turn).
+
+Theorem native_start_iff t f p pending :
+  native_route t f p pending = Start_dialogue <->
+    t = Unseen /\ f = Unseen /\ p = true /\ pending = false.
+Proof.
+  unfold native_route. rewrite new_dialogue_only, andb_true_iff, negb_true_iff.
+  tauto.
+Qed.
+
+Theorem earlier_turn_stays_serial p :
+  native_route Unseen Unseen p true = Queue_turn.
+Proof. now destruct p. Qed.
+
+Theorem native_replay_stays_put t f p a b :
+  t <> Unseen \/ f <> Unseen ->
+  native_route t f p a = native_route t f (negb p) b.
+Proof. destruct t, f; simpl; intuition. Qed.
+
+Section RoomOrder.
+Context {id : Type}.
+Variable eq_id : id -> id -> bool.
+Local Notation room := (conversation_key id).
+
+Definition may_claim_turn (target : option room) (outstanding : option (list room)) :=
+  match target, outstanding with
+  | None, _ => true
+  | Some _, None => false
+  | Some k, Some active => negb (existsb (same_conversation eq_id k) active)
+  end.
+
+Theorem claim_respects_all_rooms k active :
+  may_claim_turn (Some k) (Some active) = true <->
+    forall a, In a active -> same_conversation eq_id k a = false.
+Proof.
+  simpl. rewrite negb_true_iff. split.
+  - intros H a I. destruct (same_conversation eq_id k a) eqn:E; [|reflexivity].
+    assert (existsb (same_conversation eq_id k) active = true)
+      by (apply existsb_exists; exists a; auto).
+    congruence.
+  - intros H. destruct (existsb (same_conversation eq_id k) active) eqn:E; [|reflexivity].
+    apply existsb_exists in E. destruct E as [a [I E]]. specialize (H a I). congruence.
+Qed.
+
+Theorem unreadable_blocks_only_native k :
+  may_claim_turn (Some k) None = false /\ may_claim_turn None None = true.
+Proof. split; reflexivity. Qed.
+
+Theorem no_overlap_from_either_side t f p pending k active a :
+  (native_route t f p pending = Start_dialogue -> pending = false) /\
+  (In a active -> same_conversation eq_id k a = true ->
+     may_claim_turn (Some k) (Some active) = false).
+Proof.
+  split.
+  - rewrite native_start_iff. tauto.
+  - intros I E. destruct (may_claim_turn (Some k) (Some active)) eqn:M; [|reflexivity].
+    pose proof ((proj1 (claim_respects_all_rooms k active)) M a I). congruence.
+Qed.
+End RoomOrder.

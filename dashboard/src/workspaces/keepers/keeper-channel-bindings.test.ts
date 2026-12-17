@@ -292,13 +292,13 @@ describe('Keeper channel bindings', () => {
     resourceCache.invalidateTopics(extractObserverTopics(announced))
     await waitFor(() => expect(asked()).toBe(2))
 
-    // `gate` alone is a Keeper's queue or an approval changing, as the server's dashboard observation
+    // `gate_queue` is a Keeper's queue or an approval changing, as the server's dashboard observation
     // files it. Nothing a connector leads to changed, so the server is not asked.
     const queueChanged = observerFrame(
       'message',
-      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate', scope: 'workspace' }),
+      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_queue', scope: 'workspace' }),
     )
-    expect(extractObserverTopics(queueChanged)).toContain('gate')
+    expect(extractObserverTopics(queueChanged)).toContain('gate_queue')
     resourceCache.invalidateTopics(extractObserverTopics(queueChanged))
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(asked()).toBe(2)

@@ -75,3 +75,88 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The form that writes a walk's declaration. Labels sit in one column, as the card's rows do. */
+.pb-walk-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 5px;
+  background: var(--pb-surface-subtle);
+  font-size: 12px;
+  color: var(--pb-ink-soft);
+  min-width: 0;
+}
+
+.pb-walk-form--new {
+  max-width: 320px;
+}
+
+.pb-walk-form-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.pb-walk-form-row {
+  display: contents;
+}
+
+.pb-walk-form-row > span:first-child,
+.pb-walk-form-instructions > span {
+  color: var(--pb-muted);
+  white-space: nowrap;
+}
+
+.pb-walk-form-row select,
+.pb-walk-form-row input[type='text'] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pb-walk-form-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--pb-ink);
+}
+
+.pb-walk-form-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pb-walk-form-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Instructions are written in lines; the box grows down, not across the card. */
+.pb-walk-form-instructions textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 4px;
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.pb-walk-form-instructions textarea:focus {
+  outline: none;
+  border-color: var(--pb-blue);
+}
+
+.pb-walk-form-actions {
+  display: flex;
+  gap: 6px;
+}

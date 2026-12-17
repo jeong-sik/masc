@@ -1382,8 +1382,8 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     }
   }
 
-  // The editor does not edit walks, so it writes back what it read: a save
-  // that left them out would drop them from the file.
+  // Every walk is written, one the editor did not touch too: a save that left
+  // one out would drop it from the file.
   for (const walk of patch.walks) {
     lines.push('')
     lines.push('[[walks]]')
@@ -1421,10 +1421,22 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  * so a bay left with none is removed too.
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
-  const address = moduleAddrKey({ kind: 'utility', id: utilityId })
+  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'utility', id: utilityId }))
+  return { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
+}
+
+/**
+ * Removes a walk as `removeUtilityFromPatch` removes a utility. A walk that names it as its reviewer keeps
+ * the name: the walk's form says the patch no longer declares it, and the operator chooses what reviews it.
+ */
+export function removeWalkFromPatch(patch: PatchbayPatch, walkId: string): PatchbayPatch {
+  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'walk', id: walkId }))
+  return { ...cleared, walks: cleared.walks.filter((w) => w.id !== walkId) }
+}
+
+function withoutModule(patch: PatchbayPatch, address: string): PatchbayPatch {
   return {
     ...patch,
-    utilities: patch.utilities.filter((u) => u.id !== utilityId),
     cables: patch.cables.filter((c) => !cableTouches(c, address)),
     mounted: (patch.mounted ?? []).filter((m) => m !== address),
     bays: (patch.bays ?? [])

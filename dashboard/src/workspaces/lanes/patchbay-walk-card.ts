@@ -105,7 +105,7 @@ export const WALK_CARD_TEXT = {
   reviewerUndeclared: '이 패치에 그 이름의 walk가 없습니다. 이대로는 패치를 켤 수 없습니다.',
 } as const
 
-function memoryText(memory: WalkMemory): string {
+export function memoryText(memory: WalkMemory): string {
   switch (memory.kind) {
     case 'none':
       return WALK_CARD_TEXT.memoryNone

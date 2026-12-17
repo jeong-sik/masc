@@ -1574,6 +1574,12 @@
   min-height: 20px;
 }
 
+/* A title's own width is not counted (contain: inline-size above), so beside a button it takes what the row has left. */
+.pb-strip-kicker-row > .pb-strip-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .pb-kicker {
   font-size: 11px;
   font-weight: 600;

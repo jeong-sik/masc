@@ -141,6 +141,7 @@ import {
   portLabelOn,
   rejectReasonCode,
   removeUtilityFromPatch,
+  removeWalkFromPatch,
   renderPatchToml,
   shortJackLabel,
   shortPortLabel,
@@ -198,6 +199,7 @@ import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-rel
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import { refusedReasonLabel } from './patchbay-refused-reason'
 import { onlyReviews, WalkCard } from './patchbay-walk-card'
+import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
 import {
   hiddenIn,
   hiddenModulesByPatch,
@@ -857,6 +859,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
 
   const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
+  // The id of the patch whose new-walk form is open. Opening a stored patch, going back to 보기 and Esc close it.
+  const [walkFormFor, setWalkFormFor] = useState<string | null>(null)
+  const walkFormOpen = draft !== null && walkFormFor === draft.id
   const newGroup = groupForm?.open ? groupForm.fields : null
   const creatingGroup = newGroup !== null
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -1493,6 +1498,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
         setNewPatchForm(null)
       } else if (creatingGroup) {
         setGroupForm(null)
+      } else if (walkFormOpen) {
+        setWalkFormFor(null)
       } else if (practice !== null) {
         // Escape dismisses selections. Leaving a practice page is a navigation.
         return
@@ -1518,6 +1525,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     renaming,
     creatingPatch,
     creatingGroup,
+    walkFormOpen,
     activePresetId,
     exitPresetPreview,
     activeWalkthroughId,
@@ -1685,6 +1693,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // 보기 changes neither the patch shape nor the server's groups: cables, modules, their settings and
   // group members stay as they are. The power switch and the save button still work; they finish what 편집 began.
   const shapeLocked = isReadOnly || viewing
+  // What a walk may hold, when this caller may write one: only an operator saves a patch that declares a walk.
+  // Null leaves every walk as a card that shows what it declares.
+  const walkVocabulary = shapeLocked || !props.isAdmin || inWalkthrough ? null : snapshot?.walkVocabulary ?? null
   const editBlockedReason = canBeginCable
     ? null
     : bindingPreview
@@ -1940,10 +1951,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return { topAddons: top, botAddons: bot }
   }, [allAddons, cables, activePreset, armedOutJack])
 
-  // The Keepers a cable of the patch plugs a guest jack of. The server offers the jacks on every Keeper; listing
-  // them on each would put a socket no patch but a guest patch uses beside every Keeper's 받은함.
+  // The Keepers a cable of the patch plugs a guest jack of, and, while an operator edits, the Keepers a walk of
+  // the patch borrows: the server takes a Keeper's guest message only into a walk the patch declares with that
+  // Keeper. The server offers the jacks on every Keeper; listing them on each would put a socket no patch but a
+  // guest patch uses beside every Keeper's 받은함.
   const guestKeeperNames = useMemo(() => {
     const names = new Set<string>()
+    if (walkVocabulary !== null) for (const walk of walks) names.add(walk.keeper)
     for (const cable of cables) {
       const from = parseOutJack(cable.fromJack)
       if (from?.port.kind === 'guest_message' && from.owner.kind === 'keeper') names.add(from.owner.name)
@@ -1951,7 +1965,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       if (to?.port.kind === 'guest_reply' && to.target.kind === 'keeper') names.add(to.target.name)
     }
     return names
-  }, [cables])
+  }, [cables, walks, walkVocabulary])
 
   // Every Keeper a cable can reach by name: group members, the workspace's Keepers and those the cables name.
   const directKeepers = useMemo(() => {
@@ -2473,6 +2487,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setIsNewPatch(false)
     setDirty(false)
     setConfirmDelete(false)
+    setWalkFormFor(null)
     setHoveredFlowId(null)
     setOpError(null)
     clearBar2Modes()
@@ -2490,6 +2505,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setIsNewPatch(true)
     setDirty(true)
     setConfirmDelete(false)
+    setWalkFormFor(null)
     setNewPatchForm(null)
     setOpError(null)
     clearBar2Modes()
@@ -2861,6 +2877,29 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
   }
 
+  const handleCreateWalk = (walk: PatchbayWalk) => {
+    if (walkVocabulary === null) return
+    mutateDraft((prev) => ({ ...prev, walks: [...prev.walks, walk] }))
+    setWalkFormFor(null)
+  }
+
+  const handleChangeWalk = (walkId: string, change: WalkChange) => {
+    if (walkVocabulary === null) return
+    mutateDraft((prev) => ({ ...prev, walks: prev.walks.map((w) => (w.id === walkId ? { ...w, ...change } : w)) }))
+  }
+
+  const handleRemoveWalk = (walkId: string) => {
+    if (walkVocabulary === null) return
+    mutateDraft((prev) => removeWalkFromPatch(prev, walkId))
+    if (selectedCableId !== null) {
+      const sel = cables.find((c) => c.id === selectedCableId)
+      if (sel && cableTouches(sel, walkKey(walkId))) {
+        setSelectedCableId(null)
+        setPinnedFlowId(null)
+      }
+    }
+  }
+
   const handleUpdateUtilityGate = (utilityId: string, nextGate: string | null) => {
     if (shapeLocked) return
     mutateDraft((prev) => ({
@@ -2882,6 +2921,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setOpenPopover(null)
       setConfirmDelete(false)
       setGroupForm(hideGroupForm)
+      setWalkFormFor(null)
     }
     setChosenMode({ key: shownPatchKey, mode: next })
   }
@@ -3431,12 +3471,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const shelfUtilities = onShelf(rackMode, shelfScope, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
   // A walk that only reviews shows in the card of the walk it reviews. The server lets no cable onto it in a patch
   // that is switched on; one a cable touches all the same (a patch switched off is not held to that) keeps its jacks.
+  // While an operator edits, every walk has a strip of its own, since each has a form.
   const shelfWalks = onShelf(
     rackMode,
     shelfScope,
-    walks.filter((w) => !onlyReviews(w, walks) || wiredModuleKeys.has(walkKey(w.id))),
+    walks.filter((w) => walkVocabulary !== null || !onlyReviews(w, walks) || wiredModuleKeys.has(walkKey(w.id))),
     (w) => walkKey(w.id),
   )
+  const startingWalk = walkVocabulary !== null && walkFormOpen
   const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
   const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => keeperKey(k.name))
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
@@ -3875,14 +3917,42 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const address = walkKey(walk.id)
     const input = inPort(address, 'run', portLabelOn('walk', 'run'), 'blue')
     const out = WALK_OUT_PORTS.map((port) => outPort(address, port, portLabelOn('walk', port), 'blue'))
+    // A walk that only reviews is run by the walk it reviews and takes no cable, so its strip offers no jack
+    // unless a cable already touches one.
+    const takesCables = !onlyReviews(walk, walks) || wiredModuleKeys.has(address)
+    // A walk another names as its reviewer is in use though no cable touches it.
+    const reviews = walks.some((other) => other.id !== walk.id && other.review === walk.id)
     return html`
       <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
-        data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
+        data-unused=${reviews ? 'false' : unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
         <div className="pb-strip-body">
-          <h2 className="pb-strip-title">${walk.id}</h2>
-          <${WalkCard} walk=${walk} walks=${walks} />
+          <div className="pb-strip-kicker-row">
+            <h2 className="pb-strip-title">${walk.id}</h2>
+            ${walkVocabulary !== null && html`
+              <button
+                type="button"
+                className="pb-icon-x"
+                aria-label=${`walk ${walk.id} 제거`}
+                title="walk 제거"
+                data-testid=${`pb-walk-remove-${walk.id}`}
+                onClick=${() => handleRemoveWalk(walk.id)}
+              >
+                ×
+              </button>
+            `}
+          </div>
+          ${walkVocabulary === null
+            ? html`<${WalkCard} walk=${walk} walks=${walks} />`
+            : html`
+              <${WalkForm}
+                walk=${walk}
+                walks=${walks}
+                vocabulary=${walkVocabulary}
+                onChange=${(change: WalkChange) => handleChangeWalk(walk.id, change)}
+              />
+            `}
         </div>
-        ${renderJackBay('top', `walk ${walk.id}`, [input], out)}
+        ${takesCables && renderJackBay('top', `walk ${walk.id}`, [input], out)}
       </article>`
   }
 
@@ -5670,6 +5740,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       <span className="pb-pop-title">판정 분기</span>
                       <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
                     </button>
+                    ${walkVocabulary !== null && draft !== null && html`
+                      <button
+                        type="button"
+                        role="menuitem"
+                        tabIndex=${-1}
+                        className="pb-pop-item"
+                        data-testid="pb-add-walk"
+                        onClick=${() => {
+                          close()
+                          // A walk is written on the shelf, so the form opens there from the other two views as well.
+                          setRackView('shelf')
+                          setWalkFormFor(draft.id)
+                        }}
+                      >
+                        <span className="pb-pop-title">walk</span>
+                        <span className="pb-pop-desc">운영 Keeper를 빌려 정해 둔 도구와 지시문으로 답하기</span>
+                      </button>
+                    `}
                     ${props.isAdmin && !inWalkthrough && html`
                       <div className="pb-pop-sep" role="separator"></div>
                       <button
@@ -6428,12 +6516,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </div>
           `}
 
-          ${shelfWalks.length > 0 && html`
+          ${(shelfWalks.length > 0 || startingWalk) && html`
             <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-walks">
               <div className="pb-zone-head">
                 <span>walk</span>
               </div>
-              <div className="pb-zone-cards">${shelfWalks.map(renderWalkStrip)}</div>
+              <div className="pb-zone-cards">
+                ${shelfWalks.map(renderWalkStrip)}
+                ${startingWalk && html`
+                  <${WalkCreateForm}
+                    key=${walkFormFor}
+                    suggestedId=${nextUniqueSlug('walk', walks.map((w) => w.id))}
+                    takenIds=${walks.map((w) => w.id)}
+                    hostKeepers=${walkVocabulary.hostKeepers}
+                    onCreate=${handleCreateWalk}
+                    onCancel=${() => setWalkFormFor(null)}
+                  />
+                `}
+              </div>
             </div>
           `}
 

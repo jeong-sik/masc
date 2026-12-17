@@ -21,15 +21,6 @@ val operation_id : t -> string
 (** From {!attention_key}, hashed: an emoji name such as [+1] or
     [wave::skin-tone-2] has characters an operation id refuses. *)
 
-(** Who reacted. The event says neither whether it was a bot nor whose
-    workspace they are from. *)
-type reactor =
-  | Person of { team_id : string }
-  | Bot
-  | Unknown  (** Slack left out one of the two. *)
-
-val reactor : Slack_rest_client.user_info_ok -> reactor
-
 (** Where the message is and what it says. *)
 type place =
   { root_ts : string  (** The thread to answer in. The message itself when it has none. *)

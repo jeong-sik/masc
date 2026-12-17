@@ -524,6 +524,48 @@ let test_thread_result_of_the_last_page_has_a_null_cursor () =
   check bool "has_more" false (Yojson.Safe.Util.to_bool (member "has_more" json));
   check bool "next_cursor is null" true (member "next_cursor" json = `Null)
 
+(* A person's message naming no workspace takes the one users.info gives,
+   asked once per writer; a message that names one, a bot's message and a
+   message without a user are not asked about. A lookup that finds nothing
+   leaves the message without a workspace. *)
+let test_thread_result_fills_writer_workspaces () =
+  let body =
+    {|{"ok":true,"has_more":false,"messages":[
+       {"ts":"1700000000.000100","user":"U1","text":"root"},
+       {"ts":"1700000001.000100","user":"U1","text":"again"},
+       {"ts":"1700000002.000100","user":"U2","user_team":"T2","text":"named"},
+       {"ts":"1700000003.000100","user":"U3","text":"unknown"},
+       {"ts":"1700000004.000100","user":"U4","bot_id":"B4","text":"bot"},
+       {"ts":"1700000005.000100","bot_id":"B5","text":"app"},
+       {"ts":"1700000006.000100","user":" ","text":"blank"}]}|}
+  in
+  match
+    ( Rest.parse_conversations_replies_response ~status:200 ~body
+    , TR.thread_ts_of_string "1700000000.000100" )
+  with
+  | Ok page, Ok thread_ts ->
+    let asked = ref [] in
+    let team_of ~user_id =
+      asked := user_id :: !asked;
+      match user_id with
+      | "U1" -> Some "T1"
+      | _ -> None
+    in
+    let filled = TR.with_writer_teams ~team_of page in
+    check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
+      (List.rev !asked);
+    let json = `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts filled) in
+    let team message =
+      match member "team_id" message with
+      | `String team -> Some team
+      | _ -> None
+    in
+    check (list (option string)) "workspaces"
+      [ Some "T1"; Some "T1"; Some "T2"; None; None; None; None ]
+      (List.map team (to_list (member "data" json)))
+  | Error error, _ -> failf "page: %a" Rest.pp_error error
+  | _, Error message -> failf "thread_ts: %s" message
+
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =
   let emojis : Rest.custom_emoji list =
@@ -622,5 +664,7 @@ let () =
             test_thread_result_lists_files_and_reactions;
           test_case "the last page has a null cursor" `Quick
             test_thread_result_of_the_last_page_has_a_null_cursor;
+          test_case "a person's message takes its writer's workspace" `Quick
+            test_thread_result_fills_writer_workspaces;
         ] );
     ]

@@ -335,6 +335,9 @@ val parse_users_info_response :
 type history_message = {
   ts : string;
   user_id : string option;   (** Absent when the author is an app/bot. *)
+  team_id : string option;
+  (** The writer's workspace when the message names one
+      ({!Slack_writer_team.of_message}); [None] otherwise. *)
   bot_id : string option;    (** Present for app/bot authors. *)
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)

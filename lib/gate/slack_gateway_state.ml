@@ -604,13 +604,6 @@ let non_empty_opt = function
   | Some _ | None -> None
 ;;
 
-(* See the interface for the Slack documents this rests on. *)
-let sender_team_id payload =
-  match non_empty_opt (string_field_opt "user_team" payload) with
-  | Some _ as team -> team
-  | None -> non_empty_opt (string_field_opt "team" payload)
-;;
-
 let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
@@ -655,7 +648,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; files
              ; conversation
              ; team_id
-             ; sender_team_id = sender_team_id payload
+             ; sender_team_id = Slack_writer_team.of_message payload
              ; context_entities
              }))
   | "app_mention" ->
@@ -677,7 +670,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; bot_id = string_field_opt "bot_id" payload
            ; files = decode_inbound_files payload
            ; team_id
-           ; sender_team_id = sender_team_id payload
+           ; sender_team_id = Slack_writer_team.of_message payload
            })
   | "reaction_added" ->
     let user_id = string_field "user" payload in

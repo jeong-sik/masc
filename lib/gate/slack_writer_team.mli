@@ -1,0 +1,25 @@
+(** The workspace of the person who wrote one Slack message.
+
+    Both an Events API [message]/[app_mention] payload and a message of
+    [conversations.history]/[conversations.replies] are read with this one
+    rule, so the turn path and a thread read name the same workspace for the
+    same writer. *)
+
+(** [user_team], else [team], of the message; [None] when it names neither,
+    or names one empty or blank.
+
+    A Slack link holds the team of the Sign in with Slack ID token's
+    [https://slack.com/team_id] claim, the workspace the person signed in to,
+    so the sender's own workspace finds it. Slack documents [user_team] as
+    "the team the user sending the message belongs to" and [team] as "the
+    workspace where the event is happening", which is the writer's own
+    outside a shared channel
+    (https://docs.slack.dev/enterprise/developing-for-enterprise-orgs, The
+    Events API). The pages of [conversations.replies] and
+    [conversations.history] document neither field on a message; when a
+    message carries one, it is read the same way, and a message without one
+    gives [None]. The Events API wrapper's [team_id] mirrors the first
+    authorization, the workspace the app was installed in
+    (https://docs.slack.dev/apis/slack-connect), and is never read for the
+    writer. *)
+val of_message : Yojson.Safe.t -> string option

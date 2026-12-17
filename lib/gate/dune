@@ -37,6 +37,8 @@
   slack_wire_text
   slack_socket_client
   slack_rest_client
+  slack_writer_team
+  slack_user_kind
   slack_chat_stream
   slack_context_cache
   slack_ask_choice

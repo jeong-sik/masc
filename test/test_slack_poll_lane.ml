@@ -13,7 +13,7 @@ module Poll = Server_slack_poll_lane
 
 let history_message ?(user = Some "U1") ?(bot_id = None) ?(subtype = None)
     ?(thread_ts = None) ~ts ~text () : Rest.history_message =
-  { Rest.ts; user_id = user; bot_id; subtype; thread_ts; text }
+  { Rest.ts; user_id = user; team_id = None; bot_id; subtype; thread_ts; text }
 ;;
 
 (* ---------------------------------------------------------------- *)

@@ -1783,14 +1783,14 @@ let judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~base_dir ~convers
         (Slack_user_directory.user_info directory ~user_id
          |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error))
     in
-    (match Server_slack_reaction_turn.reactor info with
-     | Server_slack_reaction_turn.Bot -> ignored Gw.Bot_echo
-     | Server_slack_reaction_turn.Unknown ->
+    (match Slack_user_kind.of_user_info info with
+     | Slack_user_kind.Bot -> ignored Gw.Bot_echo
+     | Slack_user_kind.Unknown ->
        Log.Server.warn
          "Slack reaction dropped: users.info left out is_bot or team_id channel=%s user=%s"
          channel_id user_id;
        ignored Gw.Sender_unjudged
-     | Server_slack_reaction_turn.Person { team_id = reactor_team_id } ->
+     | Slack_user_kind.Person { team_id = reactor_team_id } ->
        (* The path that takes no guest and tells nothing: the guest inbox
           holds messages, and a notice for an emoji is noise. *)
        (match
@@ -1940,7 +1940,7 @@ let submit_reaction ~app ~team_id ~user_directory ~bot_user_id ~reads ~dispatch_
         reaction
 
 (* The writer's own workspace, asked of Slack when a person's message or
-   mention names none ({!Gw.sender_team_id}). A message that shares a file
+   mention names none ({!Slack_writer_team.of_message}). A message that shares a file
    has come with neither [user_team] nor [team] (#60466). Without the
    workspace no link and no person grant finds the writer, and the sender
    gate turns away a linked person as a stranger. [users.info] names the
@@ -1964,10 +1964,10 @@ let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) =
        | Error `Timeout -> refused "Slack did not answer in time"
        | Ok (Error error) -> refused (Format.asprintf "%a" Slack_rest_client.pp_error error)
        | Ok (Ok info) ->
-         (match Server_slack_reaction_turn.reactor info with
-          | Server_slack_reaction_turn.Person { team_id } -> Ok (Some team_id)
-          | Server_slack_reaction_turn.Bot -> Ok None
-          | Server_slack_reaction_turn.Unknown ->
+         (match Slack_user_kind.of_user_info info with
+          | Slack_user_kind.Person { team_id } -> Ok (Some team_id)
+          | Slack_user_kind.Bot -> Ok None
+          | Slack_user_kind.Unknown ->
             Log.Server.warn
               "Slack message writer unjudged: users.info left out is_bot or team_id channel=%s user=%s"
               channel_id user_id;

@@ -2324,6 +2324,39 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~args =
                    (Format.asprintf "%a" Slack_rest_client.pp_error error);
                  slack_read_error ~what:"thread" error
                | Ok page ->
+                 (* A failed lookup leaves the writer without a workspace;
+                    the read still answers, and no link can find that
+                    writer. *)
+                 let team_of ~user_id =
+                   match
+                     Slack_rest_client.users_info
+                       ?clock:(Eio_context.get_clock_opt ())
+                       ~token
+                       ~user_id
+                       ()
+                   with
+                   | Error error ->
+                     Log.Keeper.warn
+                       ~keeper_name:meta.name
+                       "slack_thread_read users.info failed channel=%s user=%s: %s"
+                       channel_id
+                       user_id
+                       (Format.asprintf "%a" Slack_rest_client.pp_error error);
+                     None
+                   | Ok info ->
+                     (match Slack_user_kind.of_user_info info with
+                      | Slack_user_kind.Person { team_id } -> Some team_id
+                      | Slack_user_kind.Bot -> None
+                      | Slack_user_kind.Unknown ->
+                        Log.Keeper.warn
+                          ~keeper_name:meta.name
+                          "slack_thread_read users.info left out is_bot or team_id \
+                           channel=%s user=%s"
+                          channel_id
+                          user_id;
+                        None)
+                 in
+                 let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
                  Log.Keeper.info
                    ~keeper_name:meta.name
                    "slack_thread_read channel=%s thread_ts=%s count=%d"

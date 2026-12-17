@@ -23,13 +23,26 @@ val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
     [Internal_error]. Slack's error string is never inspected; it is shown to
     the Keeper as it came. *)
 
+val with_writer_teams :
+  team_of:(user_id:string -> string option) ->
+  Slack_rest_client.conversations_replies_ok ->
+  Slack_rest_client.conversations_replies_ok
+(** Each person's message that names no workspace takes the one [team_of]
+    gives for its writer. The pages of [conversations.replies] document no
+    workspace on a message, so the tool runtime passes a [users.info]
+    lookup. [team_of] is asked at most once for each writer in the page,
+    and only for a message with a non-blank [user_id], no [bot_id] and no
+    workspace of its own. A message that names one keeps it, and a lookup
+    that gives [None] leaves the message without one. *)
+
 val result_fields :
   channel_id:string ->
   thread_ts:thread_ts ->
   Slack_rest_client.conversations_replies_ok ->
   (string * Yojson.Safe.t) list
 (** The fields of a successful read: the messages in Slack's order with their
-    author, [subtype], [thread_ts] and text, their count, whether more remain,
+    author, the author's workspace ([team_id], when known), [subtype],
+    [thread_ts] and text, their count, whether more remain,
     and the cursor for the next page ([`Null] when there is none). A message
     with files lists each one's [id], [name], [mimetype] and [size], and a
     message with reactions each one's [name], [count] and [users]. *)

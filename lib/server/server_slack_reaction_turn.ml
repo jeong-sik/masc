@@ -12,17 +12,6 @@ let attention_key { channel_id; message_ts; user_id; emoji; event_ts } =
 let operation_id reaction =
   "slack-reaction-" ^ Agent_core_sha256.(digest_string (attention_key reaction) |> to_hex)
 
-type reactor =
-  | Person of { team_id : string }
-  | Bot
-  | Unknown
-
-let reactor (info : Slack_rest_client.user_info_ok) =
-  match info.is_bot, info.team_id with
-  | Some true, (Some _ | None) -> Bot
-  | Some false, Some team_id -> Person { team_id }
-  | Some false, None | None, (Some _ | None) -> Unknown
-
 type place =
   { root_ts : string
   ; text : string option

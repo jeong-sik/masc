@@ -2,7 +2,9 @@
     a-production-template-brings-qualified-desks-and-typed-checks D5).
 
     A flaw is a short id and one line on what is wrong. A list names at least
-    one flaw and each id once. Ids are compared as written. *)
+    one flaw and each id once. An id has no whitespace at either end, so two
+    ids that read the same are the same string, and ids are compared as
+    written. *)
 
 type flaw =
   { id : string
@@ -17,6 +19,7 @@ type t
 type refusal =
   | No_flaws
   | Blank_id
+  | Padded_id of string  (** The id, which starts or ends with whitespace. *)
   | Blank_description of string  (** The flaw's id. *)
   | Repeated_id of string
 

@@ -121,6 +121,7 @@ val completion_verdict_tag : completion_verdict -> Completion_verdict_tag.t
 val completion_authority_actor : completion_authority -> string
 val completion_authority_kind : completion_authority -> string
 val completion_authority_has_identity : completion_authority -> bool
+(** Whether the provenance carries a non-empty authenticated identity. *)
 
 (** A rejection that named flaws, as its Task keeps it (RFC
     a-production-template-brings-qualified-desks-and-typed-checks D5). A
@@ -150,7 +151,6 @@ module Flaw_rejection : sig
   (** Refuses a row that does not read and a verification id named twice. *)
   val list_of_yojson : Yojson.Safe.t -> (t list, string) result
 end
-(** Whether the provenance carries a non-empty authenticated identity. *)
 
 (** What the producer places before the authority: the evidence references
     of work it believes is finished. The request record the authority reads

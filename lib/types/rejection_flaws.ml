@@ -11,10 +11,12 @@ type t = flaw Laws.items
 type refusal =
   | No_flaws
   | Blank_id
+  | Padded_id of string
   | Blank_description of string
   | Repeated_id of string
 
 let blank text = String.equal (String.trim text) ""
+let padded text = not (String.equal text (String.trim text))
 
 let of_list flaws =
   let rec check seen = function
@@ -22,6 +24,8 @@ let of_list flaws =
     | flaw :: rest ->
       if blank flaw.id
       then Error Blank_id
+      else if padded flaw.id
+      then Error (Padded_id flaw.id)
       else if blank flaw.description
       then Error (Blank_description flaw.id)
       else if List.mem flaw.id seen
@@ -46,6 +50,7 @@ let quoted text = Yojson.Safe.to_string (`String text)
 let refusal_to_string = function
   | No_flaws -> "the flaw list names no flaw"
   | Blank_id -> "a flaw has a blank id"
+  | Padded_id id -> Printf.sprintf "flaw id %s starts or ends with whitespace" (quoted id)
   | Blank_description id -> Printf.sprintf "flaw %s has a blank description" (quoted id)
   | Repeated_id id -> Printf.sprintf "flaw id %s is named twice" (quoted id)
 ;;

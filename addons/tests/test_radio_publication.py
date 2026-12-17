@@ -254,6 +254,76 @@ class PublishTests(unittest.TestCase):
         self.install("--publish", plan["publish_id"], refused=True)
         self.assertEqual(self.declaration.read_text(), edit)
 
+    def test_dynamic_packaging_includes_new_files_and_refuses_symlinks(self):
+        new_py = self.repo / "addons/radio/new_helper.py"
+        new_ui = self.repo / "addons/radio/site/new_widget.js"
+        new_py.write_text("VALUE = 1\n", encoding="utf-8")
+        new_ui.write_text("export const ready = true;\n", encoding="utf-8")
+        self.git("add", "addons/radio/new_helper.py", "addons/radio/site/new_widget.js")
+        self.git("commit", "-qm", "Add radio module and UI asset")
+        self.git("push", "-q", "origin", "main")
+        result = self.install()
+        pkg_dir = Path(result["manifest_path"]).parent
+        self.assertTrue((pkg_dir / "new_helper.py").is_file())
+        self.assertTrue((pkg_dir / "site/new_widget.js").is_file())
+        self.assertTrue((pkg_dir / "skills/radio/SKILL.md").is_file())
+        self.assertFalse((pkg_dir / "README.md").exists())
+        self.assertFalse((pkg_dir / "VOICE-MODELS.md").exists())
+        symlink = self.repo / "addons/radio/bad_link.py"
+        symlink.symlink_to(new_py)
+        self.addCleanup(lambda: symlink.unlink(missing_ok=True))
+        self.assertIn("symlink", self.refusal("--dry-run").lower())
+
+    def test_ffmpeg_preserves_stable_homebrew_bin_path_instead_of_cellar_version(self):
+        prefix = self.base / "homebrew"
+        cellar_bin = prefix / "Cellar/ffmpeg/8.0.1_4/bin"
+        stable_bin = prefix / "bin"
+        cellar_bin.mkdir(parents=True)
+        stable_bin.mkdir(parents=True)
+        real_ffmpeg = cellar_bin / "ffmpeg"
+        real_ffmpeg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        real_ffmpeg.chmod(0o755)
+        stable_ffmpeg = stable_bin / "ffmpeg"
+        stable_ffmpeg.symlink_to(Path("..") / "Cellar/ffmpeg/8.0.1_4/bin/ffmpeg")
+
+        for arg in (str(stable_ffmpeg), str(real_ffmpeg)):
+            result = self.install("--ffmpeg", arg)
+            command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+            recorded = command[command.index("--ffmpeg") + 1]
+            self.assertEqual(recorded, str(stable_ffmpeg))
+            self.assertNotIn("Cellar", recorded)
+
+        # Bare executable name resolves through PATH without dereferencing into Cellar.
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = f"{stable_bin}{os.pathsep}{old_path}"
+        try:
+            result = self.install("--ffmpeg", "ffmpeg")
+        finally:
+            self.env["PATH"] = old_path
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        recorded = command[command.index("--ffmpeg") + 1]
+        self.assertEqual(recorded, str(stable_ffmpeg))
+        self.assertNotIn("Cellar", recorded)
+
+
+    def test_voice_python_in_a_homebrew_cellar_venv_keeps_its_venv_path(self):
+        prefix = self.base / "homebrew"
+        base_python = prefix / "Cellar/python/3.12.8/bin/python3"
+        base_python.parent.mkdir(parents=True)
+        base_python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        base_python.chmod(0o755)
+        (prefix / "bin").mkdir()
+        (prefix / "bin/python3").symlink_to(Path("..") / "Cellar/python/3.12.8/bin/python3")
+        venv = prefix / "Cellar/voicetool/1.0/libexec"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text(f"home = {base_python.parent}\n", encoding="utf-8")
+        venv_python = venv / "bin/python3"
+        venv_python.symlink_to(base_python)
+
+        result = self.install("--voice-python", str(venv_python))
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        self.assertEqual(command[command.index("--voice-python") + 1], str(venv_python))
+
 
 if __name__ == "__main__":
     unittest.main()

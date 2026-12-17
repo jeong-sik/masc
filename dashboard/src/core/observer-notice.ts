@@ -23,6 +23,8 @@ export type ServerRead =
   | 'lane_addon_asks'
   | 'goals'
   | 'verification_requests'
+  /** The Keeper rows Pulse lists. */
+  | 'pulse_keepers'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
@@ -32,7 +34,7 @@ export const TOPIC_READS: ReadsByName = {
   health: [],
   runtime_probe: [],
   attribution: [],
-  keeper_composite: [],
+  keeper_row: ['pulse_keepers'],
   keeper_runtime_trace: [],
   keeper_sandbox: [],
   keeper_turns: [],
@@ -60,7 +62,7 @@ export const TOPIC_READS: ReadsByName = {
   tool_approval_waits: ['tool_approvals'],
   tool_approval_mode: ['tool_approval_modes'],
   keeper_asks: ['keeper_asks'],
-  // Always sent with `keeper_composite`, the Keeper read that holds the queue depth.
+  // The REST composite holds the queue depth. No read here selects it.
   keeper_queue: [],
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.
@@ -90,6 +92,7 @@ export const DATASET_READS: ReadsByName = {
   clients: [],
   account_emails: [],
   provider_usage: [],
+  // A Keeper row reads no standing. The rest it shows moves with a `keeper_row` notice of its own.
   provider_standing: [],
   runtime_alerts: [],
   keeper_costs: [],

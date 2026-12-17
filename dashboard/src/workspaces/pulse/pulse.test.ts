@@ -37,7 +37,13 @@ import {
   formatRelativeAge,
   observeKeeperContextPct,
 } from './pulse-model'
-import { decodePulseKeepers, loadPulseBundle, readPulseBundle } from './pulse-data'
+import {
+  decodePulseKeepers,
+  loadPulseBundle,
+  loadPulseKeepersAfterChange,
+  loadPulseSourcesAfterChange,
+  readPulseBundle,
+} from './pulse-data'
 import {
   hitlLoading,
   hitlSourceStatus,
@@ -1099,7 +1105,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.includes('provider-usage-history'))).toBe(false)
   })
 
-  it('asks for fresh Keeper rows on every read, including the read after a change notice', async () => {
+  it('asks for fresh Keeper rows on every read, including the read after their notice', async () => {
     const keeperReads: string[] = []
     vi.stubGlobal(
       'fetch',
@@ -1122,8 +1128,12 @@ describe('PulseWorkspace DOM Integration', () => {
     // Nothing changed: the rows Pulse holds answer.
     await loadPulseBundle('sse')
     expect(keeperReads).toHaveLength(1)
+    // A notice for another Pulse source reads the other sources only.
     resourceCache.invalidateTopic('keeper_turn')
-    await loadPulseBundle('sse')
+    await loadPulseSourcesAfterChange()
+    expect(keeperReads).toHaveLength(1)
+    resourceCache.invalidateTopic('keeper_row')
+    await loadPulseKeepersAfterChange()
     await loadPulseBundle('manual')
 
     expect(keeperReads.map(freshAsked)).toEqual([true, true, true])

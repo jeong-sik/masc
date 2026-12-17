@@ -73,6 +73,7 @@ import {
   readRuntimeAccounts,
   RUNTIME_ACCOUNTS_TOPICS,
 } from '../runtime/operator-accounts-read'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type {
   PulseBoardPost,
@@ -1298,9 +1299,16 @@ export function readPulseBundle(): PulseLoadBundle {
   }
 }
 
+/**
+ * The Keeper rows follow their own notice (RFC a-notice-names-the-read-that-changed §3.5). A notice for
+ * another Pulse source does not read them, even after their TTL. The cache files them under the notice
+ * names, so a closed Pulse reads them again when it opens.
+ */
+export const PULSE_KEEPER_READS: readonly ServerRead[] = ['pulse_keepers']
+const PULSE_KEEPER_NOTICES = noticeNamesFor(PULSE_KEEPER_READS)
+
 const PULSE_RESOURCE_TOPICS = {
   shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
-  keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
   runtimeResolved: RUNTIME_RESOLVED_TOPICS,
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
@@ -1318,7 +1326,6 @@ export const PULSE_TASK_LOOP_TOPICS: ReadonlySet<string> = new Set<string>(
 
 export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.shell,
-  ...PULSE_RESOURCE_TOPICS.keepers,
   ...PULSE_RESOURCE_TOPICS.costs,
   ...PULSE_RESOURCE_TOPICS.runtimeResolved,
   ...PULSE_RESOURCE_TOPICS.runtimeAccounts,
@@ -1330,21 +1337,21 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.candle,
 ])
 
-export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
-  const cur = authSession.peek()
-  if (!canAccessMemberWorkspace(cur)) return
-  const canReadOperatorReads = canAccessAdmin(cur)
+function readPulseKeepers(reason: FetchReason): Promise<Observed<readonly PulseKeeperRow[]>> {
+  return resourceCache.fetch<readonly PulseKeeperRow[]>(
+    PULSE_CACHE_KEYS.keepers,
+    (signal) => wrapResult(fetchPulseKeepers(signal)),
+    { ttlMs: 12_000, topics: PULSE_KEEPER_NOTICES, reason, retainOnRetryableError: true },
+  )
+}
 
-  const tasks = batch(() => [
+/** Every Pulse source but the Keeper rows. */
+function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): Promise<unknown>[] {
+  return [
     resourceCache.fetch<PulseShellSnapshot>(
       PULSE_CACHE_KEYS.shell,
       (signal) => wrapResult(fetchPulseShell(signal)),
       { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.shell, reason },
-    ),
-    resourceCache.fetch<readonly PulseKeeperRow[]>(
-      PULSE_CACHE_KEYS.keepers,
-      (signal) => wrapResult(fetchPulseKeepers(signal)),
-      { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(
       PULSE_CACHE_KEYS.costs,
@@ -1386,6 +1393,26 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
       (signal) => wrapResult(fetchPulseCandleDigest(signal, 20)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.candle, reason },
     ),
-  ])
-  await Promise.all(tasks)
+  ]
+}
+
+/** Reads every Pulse source: when the tab opens, and when the operator asks. */
+export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) return
+  const canReadOperatorReads = canAccessAdmin(cur)
+  await Promise.all(batch(() => [readPulseKeepers(reason), ...readPulseSources(reason, canReadOperatorReads)]))
+}
+
+/** Reads the sources a Pulse notice or a resumed stream may have changed, the Keeper rows aside. */
+export async function loadPulseSourcesAfterChange(): Promise<void> {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) return
+  await Promise.all(batch(() => readPulseSources('sse', canAccessAdmin(cur))))
+}
+
+/** Reads the Keeper rows after their notice, or after the stream may have missed one. */
+export async function loadPulseKeepersAfterChange(): Promise<void> {
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  await readPulseKeepers('sse')
 }

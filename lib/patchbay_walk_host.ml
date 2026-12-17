@@ -259,6 +259,29 @@ let record_call ~masc_dir ~key call =
         "patchbay_walk_host: tool call not recorded receipt=%s: %s"
         (K.receipt_id key) (Printexc.to_string exn)
 
+let report_cleanup ~receipt_id = function
+  | Ok () -> ()
+  | Error left ->
+      Log.Keeper.warn
+        "patchbay_walk_host: run folder left for the next start receipt=%s: %s"
+        receipt_id
+        (Keeper_isolated_walk.cleanup_failure_to_string left)
+
+(* What [run] gave, or the exception it ended with. Eio keeps a fiber's own
+   exception over [Cancelled], so a walk stopped with the server may raise
+   something else. Raised while the fiber is cancelled it is no end of the
+   walk: it is raised on, and whoever holds the event runs the walk again. *)
+let ran run =
+  match run () with
+  | ended -> Ok ended
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> (
+      let backtrace = Printexc.get_raw_backtrace () in
+      match Eio.Fiber.check () with
+      | () -> Error (Printexc.to_string exn)
+      | exception Eio.Cancel.Cancelled _ ->
+          Printexc.raise_with_backtrace exn backtrace)
+
 (* How the walk of [receipt] ended. Only an answer is stored: a plain one,
    or one its review passed, written with that pass. A draft that was
    blocked, or whose review failed, is written nowhere. An answer that could
@@ -285,21 +308,14 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
     | exception exn -> not_stored (Printexc.to_string exn)
   in
   match
-    ground.run ~patch_id:(patch_id_of key) walk ~memory ~reviewer
-      ~event:input.text
-      ~record_tool_call:(record_call ~masc_dir ~key)
+    ran (fun () ->
+        ground.run ~patch_id:(patch_id_of key) walk ~memory ~reviewer
+          ~event:input.text
+          ~record_tool_call:(record_call ~masc_dir ~key))
   with
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> failed (Printexc.to_string exn)
-  | { Run.outcome; cleanup } -> (
-      (match cleanup with
-      | Ok () -> ()
-      | Error left ->
-          Log.Keeper.warn
-            "patchbay_walk_host: run folder left for the next start \
-             receipt=%s: %s"
-            (K.receipt_id key)
-            (Keeper_isolated_walk.cleanup_failure_to_string left));
+  | Error detail -> failed detail
+  | Ok { Run.outcome; cleanup } -> (
+      report_cleanup ~receipt_id:(K.receipt_id key) cleanup;
       match (outcome :> Run.answer Laws.outcome) with
       | Laws.Answered body ->
           store ~review:Patch_walk_answer_store.Unreviewed
@@ -404,6 +420,72 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk ~reviewer
   | Rc.Settled_awaiting_emit receipt
   | Rc.Already_emitted receipt ->
       Ok (held ~masc_dir ~exits receipt)
+
+(* The end of a walk with no receipt goes out once, on the cables the patch
+   has when the walk ends. Nothing keeps it for a later tick. *)
+let send_once ~(exits : exits) ~(key : K.t) ~subject_key result =
+  let envelope =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Walk_finished { key; subject_key; result })
+  in
+  let* { patch; send } = exits ~patch_id:(patch_id_of key) in
+  match end_cables patch envelope with
+  | [] -> Ok ()
+  | _ :: _ as cable_ids -> (
+      let* results =
+        send ~cable_ids ~happened_at:(Time_compat.now ()) ~outcome:None envelope
+      in
+      let not_taken =
+        List.filter_map
+          (fun (cable_id, result) ->
+            match result with
+            | Laws.Send_retry_later -> Some cable_id
+            | Laws.Send_accepted | Laws.Send_already_accepted
+            | Laws.Send_refused ->
+                None)
+          results
+      in
+      match not_taken with
+      | [] -> Ok ()
+      | _ :: _ ->
+          Error
+            ("a receiver could not take the result, behind: "
+            ^ String.concat ", " not_taken))
+
+let reviewed_answer ~ground ~(config : Workspace.config) ~exits ~patch_id
+    ~(walk : Patchbay_walks.walk) ~reviewer ~event_id ~event =
+  let masc_dir = Workspace.masc_dir config in
+  let* key =
+    K.of_strings ~patch_id
+      ~walk_id:(Patchbay_first_class.slug_to_string walk.id)
+      ~event_id
+  in
+  let* ground = ground () in
+  let* taken = taken_of ~ground walk reviewer in
+  let ended result why =
+    report ~hex:(K.hex key) (send_once ~exits ~key ~subject_key:event_id result);
+    Error why
+  in
+  match
+    ran (fun () ->
+        ground.run ~patch_id taken.walk ~memory:taken.memory
+          ~reviewer:taken.reviewer ~event
+          ~record_tool_call:(record_call ~masc_dir ~key))
+  with
+  | Error detail ->
+      ended (R.Failed Laws.Walk_error) ("the walk raised: " ^ detail)
+  | Ok { Run.outcome; cleanup } -> (
+      report_cleanup ~receipt_id:(K.receipt_id key) cleanup;
+      match (outcome :> Run.answer Laws.outcome) with
+      | Laws.Answered_reviewed body -> Ok body
+      | Laws.Answered (_ : Run.answer) -> Error "no reviewer read the walk's answer"
+      | Laws.Blocked reason ->
+          ended (R.Blocked reason)
+            ("the reviewer blocked the answer: "
+            ^ Patch_walk_names.block_reason_name reason)
+      | Laws.Failed failure ->
+          ended (R.Failed failure)
+            ("the walk failed: " ^ Patch_walk_names.failure_name failure))
 
 let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
     ~patch_id ~(walk : Patchbay_walks.walk) ~reviewer

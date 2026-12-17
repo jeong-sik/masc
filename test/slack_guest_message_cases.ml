@@ -390,8 +390,109 @@ let test_an_exception_while_cancelled_puts_the_message_back () =
     check_posted "nothing told" rig [])
 ;;
 
+(* A patch that names a walk for the Keeper's guests: that walk's answer is
+   sent and kept as a guest walk's is. Without one the guest is told the
+   Keeper cannot answer, and the guest walk does not answer in its place,
+   nor where the patches do not say whether there is such a walk. *)
+let test_a_patch_walk_answers_in_place_of_the_guest_walk () =
+  with_base_path (fun env base_path ->
+    let key = thread_key (message_ts 1) in
+    List.iter (fun n -> receive base_path (message key n)) [ 1; 2; 3 ];
+    let rig = rig () in
+    let asked = ref [] in
+    let run (received : Line.received) ~(guest : Conversation.turn) =
+      asked := !asked @ [ Line.Event_id.to_string received.event_id, guest.text ];
+      { Message.answer =
+          (if Line.Event_id.equal received.event_id (event 1)
+           then Ok "from the patch"
+           else Error "the reviewer blocked the answer: secret")
+      ; stopped_at = None
+      }
+    in
+    let patch_walk ~engine_name:keeper =
+      check string "asked for the Keeper the guest wrote to" engine_name keeper;
+      if List.length !asked < 2 then Ok (Some run) else Error "a patch file is not read"
+    in
+    answer_all ~slots:1 env base_path (deps ~patch_walk rig);
+    check (list (pair string string)) "the patch's walk ran while the patches named one"
+      [ "Ev0001", "guest 1"; "Ev0002", "guest 2" ] !asked;
+    check_walked "the guest walk never ran" rig [];
+    check_kinds "answered" base_path 1 [ "received"; "claimed"; "answering"; "answered" ];
+    List.iter
+      (fun n ->
+         check_kinds "not answered" base_path n [ "received"; "claimed"; "failed" ];
+         check_failed "not answered" base_path n (Line.Executor Line.Executor_failure.Walk_failed))
+      [ 2; 3 ];
+    check_posted "the answer, then only the notice" rig
+      [ reply "from the patch"
+      ; ephemeral ~thread:(message_ts 1) Notice.Cannot_answer
+      ; ephemeral ~thread:(message_ts 1) Notice.Cannot_answer
+      ];
+    check (list (pair string string)) "only the answered message is kept"
+      [ "guest 1", "from the patch" ] (exchanges base_path key))
+;;
+
+(* The guest's permission is judged again once the patch's walk has answered,
+   as it is for the guest walk's answer. *)
+let test_a_refusal_before_sending_keeps_a_patch_answer_in () =
+  with_base_path (fun env base_path ->
+    let key = thread_key (message_ts 1) in
+    receive base_path (message key 1);
+    let rig = rig () in
+    let answered = ref false in
+    let recheck (_ : Line.received) =
+      if !answered
+      then Message.Refused { notice = Some refusal; detail = "test" }
+      else Message.Still_admitted
+    in
+    let run (_ : Line.received) ~guest:(_ : Conversation.turn) =
+      answered := true;
+      { Message.answer = Ok "from the patch"; stopped_at = None }
+    in
+    let patch_walk ~engine_name:(_ : string) = Ok (Some run) in
+    answer_all env base_path (deps ~recheck ~patch_walk rig);
+    check bool "the patch's walk ran" true !answered;
+    check_kinds "rows" base_path 1 [ "received"; "claimed"; "failed" ];
+    check_failed "refused" base_path 1 (Line.Executor Line.Executor_failure.Refused_on_recheck);
+    check_posted "only the notice, no answer" rig [ ephemeral refusal ];
+    check_no_exchange "no exchange" base_path key)
+;;
+
+(* Patches run operator Keepers only, so a person's Keeper is not looked up. *)
+let test_a_person_s_keeper_asks_no_patch () =
+  with_base_path (fun env base_path ->
+    receive base_path (message (thread_key (message_ts 1)) 1);
+    let rig = rig () in
+    let person =
+      { host with
+        Message.host =
+          Keeper_turn_driver.Person_host
+            { owner = authz "owner" Authz_types.User_id.of_string "owner-1"
+            ; keeper_id = authz "keeper" Authz_types.Keeper_id.of_string "keeper-1"
+            ; engine_name
+            }
+      }
+    in
+    answer_all env base_path
+      (deps
+         ~resolve_host:(fun ~engine_name:(_ : string) -> Ok person)
+         ~patch_walk:(fun ~engine_name:(_ : string) -> fail "a person's Keeper asked the patches")
+         rig);
+    check_walked "the guest walk answers" rig [ "guest 1" ];
+    check_posted "its answer" rig [ reply (answer_of "guest 1") ])
+;;
+
 let one_message =
   [ test_case "an answer is sent and kept" `Quick test_an_answer_is_sent_and_kept
+  ; test_case
+      "a patch's walk answers in place of the guest walk"
+      `Quick
+      test_a_patch_walk_answers_in_place_of_the_guest_walk
+  ; test_case
+      "a refusal before sending keeps a patch's answer in"
+      `Quick
+      test_a_refusal_before_sending_keeps_a_patch_answer_in
+  ; test_case "a person's Keeper asks no patch" `Quick test_a_person_s_keeper_asks_no_patch
   ; test_case "a threaded DM answers in its original thread" `Quick test_a_threaded_dm_answers_in_the_original_thread
   ; test_case
       "a refusal on claim is told only to the guest"

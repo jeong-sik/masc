@@ -20,6 +20,24 @@ let initial_messages exchanges =
     exchanges
 ;;
 
+let tagged tag text = Printf.sprintf "<%s>\n%s\n</%s>" tag text tag
+
+(* Every text is escaped, so a guest who writes a tag closes none of these. *)
+let event_text ~earlier ({ text; ts = _ } : Conversation.turn) =
+  let said tag ({ text; ts = _ } : Conversation.turn) = tagged tag (String_util.escape_xml text) in
+  let message = tagged "guest_message" (String_util.escape_xml text) in
+  match earlier with
+  | [] -> message
+  | _ :: _ ->
+    let earlier =
+      List.concat_map
+        (fun ({ guest; keeper } : Conversation.exchange) -> [ said "guest" guest; said "you" keeper ])
+        earlier
+      |> String.concat "\n"
+    in
+    String.concat "\n\n" [ tagged "earlier_messages" earlier; message ]
+;;
+
 let person_host ~engine_name =
   Runtime_account_access.person_keeper_of_engine_name engine_name
   |> Result.map (fun (owner, keeper_id) ->

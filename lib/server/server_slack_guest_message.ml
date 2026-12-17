@@ -33,8 +33,16 @@ type walk_run =
   ; cleanup : (unit, Walk.cleanup_failure) result
   }
 
+type patch_run =
+  { answer : (string, string) result
+  ; stopped_at : Conversation.bad_row option
+  }
+
+type patch_walk = Line.received -> guest:Conversation.turn -> patch_run
+
 type deps =
   { recheck : Line.received -> recheck
+  ; patch_walk : engine_name:string -> (patch_walk option, string) result
   ; resolve_host : engine_name:string -> (host, host_failure) result
   ; walk :
       host:host -> key:Conversation.key -> guest:Conversation.turn -> walk_id:string -> walk_run
@@ -119,7 +127,7 @@ type exit_line =
   | After_answering  (** The answer may have gone out. *)
   | Closed  (** A row that ends the runner's hold is written. *)
 
-let walk_reported ~engine_name ~event ~walk_id (run : walk_run) =
+let bad_row_reported ~engine_name ~event stopped_at =
   Option.iter
     (fun { Conversation.offset; error } ->
        Log.Keeper.warn
@@ -129,7 +137,11 @@ let walk_reported ~engine_name ~event ~walk_id (run : walk_run) =
          event
          offset
          (Conversation.row_error_to_string error))
-    run.stopped_at;
+    stopped_at
+;;
+
+let walk_reported ~engine_name ~event ~walk_id (run : walk_run) =
+  bad_row_reported ~engine_name ~event run.stopped_at;
   match run.cleanup with
   | Ok () -> ()
   | Error failure ->
@@ -314,13 +326,41 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
     | Walk.Walk_failed (_ : Agent_core.Error.t) ->
       close Line.Executor_failure.Walk_failed ~notice:(Some Notice.Cannot_answer)
   in
-  let walk host guest =
+  let guest_walk host guest =
     let walk_id = Random_id.uuid_v7 () in
     let run = deps.walk ~host ~key:received.conversation ~guest ~walk_id in
     walk_reported ~engine_name ~event ~walk_id run;
     match run.answer with
     | Error failure -> walk_failed failure
     | Ok answer -> judged_again ~step:"send" (fun () -> send_answer ~guest answer)
+  in
+  let no_patch_answer detail =
+    Log.Keeper.warn
+      ~keeper_name:engine_name
+      "slack guest got no answer from the patch keeper=%s event=%s: %s"
+      engine_name
+      event
+      detail;
+    close Line.Executor_failure.Walk_failed ~notice:(Some Notice.Cannot_answer)
+  in
+  (* Patches run only operator Keepers. Where the patches could not be read,
+     one of them may name a reviewer for this Keeper's guests, so the guest
+     walk, which has none, does not answer in its place. A file that was
+     opened and refused is no patch, and there the guest walk answers. *)
+  let walk (host : host) guest =
+    match host.host with
+    | Keeper_turn_driver.Person_host { owner = _; keeper_id = _; engine_name = _ } ->
+      guest_walk host guest
+    | Keeper_turn_driver.Operator_host { keeper_name = _ } ->
+      (match deps.patch_walk ~engine_name with
+       | Error detail -> no_patch_answer detail
+       | Ok None -> guest_walk host guest
+       | Ok (Some patch_walk) ->
+         let { answer; stopped_at } = patch_walk received ~guest in
+         bad_row_reported ~engine_name ~event stopped_at;
+         (match answer with
+          | Error detail -> no_patch_answer detail
+          | Ok answer -> judged_again ~step:"send" (fun () -> send_answer ~guest answer)))
   in
   let body () =
     judged_again ~step:"claim" (fun () ->

@@ -8,8 +8,10 @@
  *   sealed transaction cookie. The browser then goes to Slack, and the callback sends it back to
  *   `/dashboard#/account/slack`: the server maps the closed choice `dashboard` to that path.
  * - `POST /auth/slack/link/unlink` with `{ link_id }` answers 204.
+ * - `POST /auth/slack/link/code` with `{}` answers `{ code, expires_at_ms }`: a one-time code for the person of the
+ *   session, which the Slack account to link sends a Keeper app by direct message. It works without a Slack client.
  *
- * The transport adds the session's CSRF header to both POSTs.
+ * The transport adds the session's CSRF header to every POST.
  */
 
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
@@ -30,6 +32,13 @@ export interface SlackLinks {
 export const SLACK_LINKS_PATH = '/api/v1/auth/slack-links'
 export const SLACK_LINK_START_PATH = '/auth/slack/link/start'
 export const SLACK_LINK_UNLINK_PATH = '/auth/slack/link/unlink'
+export const SLACK_LINK_CODE_PATH = '/auth/slack/link/code'
+
+/** A one-time link code and the instant it ends, in milliseconds since the epoch. */
+export interface SlackLinkCode {
+  readonly code: string
+  readonly expiresAtMs: number
+}
 
 /** The start body that sends the browser back to this tab after Slack. */
 const RETURN_TO_DASHBOARD = Object.freeze({ return: 'dashboard' })
@@ -75,6 +84,15 @@ export function decodeAuthorizationUrl(raw: unknown): string {
   return url.href
 }
 
+export function decodeSlackLinkCode(raw: unknown): SlackLinkCode {
+  const code = isRecord(raw) ? nonEmptyString(raw.code) : null
+  const expiresAtMs = isRecord(raw) ? raw.expires_at_ms : undefined
+  if (!code || typeof expiresAtMs !== 'number' || !Number.isSafeInteger(expiresAtMs)) {
+    throw new Error('The code route answered no code and expires_at_ms')
+  }
+  return { code, expiresAtMs }
+}
+
 export function listSlackLinks(signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<Result<SlackLinks, ApiError>> {
   return apiGet<SlackLinks>(SLACK_LINKS_PATH, { fetchImpl, signal, decode: decodeSlackLinks })
 }
@@ -88,4 +106,8 @@ export function startSlackLink(fetchImpl?: typeof fetch): Promise<Result<string,
 
 export function unlinkSlackLink(linkId: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
   return apiMutate<null>('POST', SLACK_LINK_UNLINK_PATH, { link_id: linkId }, { fetchImpl })
+}
+
+export function takeSlackLinkCode(fetchImpl?: typeof fetch): Promise<Result<SlackLinkCode, ApiError>> {
+  return apiMutate<SlackLinkCode>('POST', SLACK_LINK_CODE_PATH, {}, { fetchImpl, decode: decodeSlackLinkCode })
 }

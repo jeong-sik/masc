@@ -8,7 +8,8 @@
 ; which thread replies go there, who is told what, and the bot token a
 ; guest's answer is posted with. A person's reaction on the bot's message
 ; opens a turn in that message's thread. The verdict of each decision on each path
-; is checked without the gateway. No network.
+; is checked without the gateway. A link code sent by direct message links
+; the writer's account to the person who took it. No network.
 ;
 ; There is no (action ...) field, so the targeted CI runner builds the
 ; executable before the suite starts and only the run is under the timeout.
@@ -20,6 +21,7 @@
   slack_sender_gate_rig
   slack_sender_gate_verdict_cases
   slack_guest_gateway_cases
-  slack_reaction_turn_cases)
+  slack_reaction_turn_cases
+  slack_link_code_gateway_cases)
  (libraries alcotest masc masc.keeper_chat_operations masc_test_deps slack_id_token_fixture
-  ptime yojson))
+  ptime ptime.clock yojson))

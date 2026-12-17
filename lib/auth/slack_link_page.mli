@@ -13,8 +13,11 @@ type routes =
   { start : string
   ; unlink : string
   ; links : string
+  ; code : string
   ; team_member : string
   ; link_id_member : string
+  ; code_member : string
+  ; expires_at_ms_member : string
   }
 
 (** ["/auth/slack/link"], where {!Slack_link_routes} serves {!page}. *)
@@ -24,7 +27,10 @@ val page_path : string
     sends the browser to the sign-in at [/] with a return path back here.
     With one it lists the person's links from [routes.links], with a button
     that unlinks each, and a button that starts a link when the list says the
-    server can. A [team] query parameter is sent with the start. *)
+    server can. A [team] query parameter is sent with the start. A second
+    button takes a one-time code from [routes.code] and shows it with the
+    time it ends, to send a Keeper app by direct message from an account
+    the start cannot reach. *)
 val page : routes -> nonce:Csp_nonce.t -> Login_routes.answer
 
 (** The 200 page of a linked account. It moves the browser to the screen the

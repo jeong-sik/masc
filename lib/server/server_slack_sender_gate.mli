@@ -44,7 +44,9 @@ type _ verdict =
       { notice : string option
             (** The ephemeral for the writer: on the turn path, for a writer
                 not linked or not allowed, and no guest. A guest refusal
-                says only that: why no grant lets them in is in the log. *)
+                says only that: why no grant lets them in is in the log.
+                For a link code sent by direct message ({!gate}), whether
+                the account was linked. *)
       ; receipt : (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
       }
       -> _ verdict
@@ -67,7 +69,17 @@ val verdict
     with ids, codes and the authorization reason only, and hands a notice to
     [tell]. [place] is where the event was written, for a guest grant of a
     channel ({!Slack_sender_access.decide}). The link page uses
-    [MASC_HTTP_BASE_URL]. *)
+    [MASC_HTTP_BASE_URL].
+
+    [text] is the text of the message on the turn path, and [None] on the
+    others. On the turn path, a direct message from a writer whose account
+    no live link names, a guest's included, is first read as a link code
+    (RFC a-keeper-app-links-its-owners-slack-account, D6): when its trimmed
+    text is a live code of {!Server_slack_link_codes.store}, the code is
+    spent, the account is linked to the code's person, the writer is told
+    whether it was, and the verdict is [Turned_away] with
+    {!Slack_gateway_state.Link_code_sent}, so no turn runs. Any other text
+    is judged as before. Neither the text nor the code is logged. *)
 val gate
   :  path:'paths path
   -> tell:(string -> unit)
@@ -77,6 +89,7 @@ val gate
   -> user_id:string
   -> sender_team_id:string option
   -> place:Slack_sender_access.place
+  -> text:string option
   -> 'paths verdict
 
 (** The presser of a tool approval button, judged like the writer of a

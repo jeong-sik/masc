@@ -238,15 +238,24 @@ export const SLACK_LINK_WORDS = Object.freeze({
   unlinking: '끊는 중…',
   cancel: '취소',
   unlinked: 'Slack 계정 연결을 끊었습니다.',
+  codeTitle: '다른 워크스페이스의 Slack 계정',
+  codeLead:
+    'Slack 연결로 닿지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱에 DM으로 보내세요. 보낸 Slack 계정이 내 계정에 연결됩니다.',
+  takeCode: '연결 코드 받기',
+  takeAnotherCode: '새 코드 받기',
+  takingCode: '코드를 받는 중…',
+  codeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 보낸 뒤 새로 읽기를 누르면 목록에 나옵니다.`,
+  codeWarning: '이 코드를 남에게 주지 마세요. 받은 사람의 Slack 계정이 내 계정으로 Keeper에게 말하게 됩니다.',
 })
 
 /** What the Slack tab was doing when a request failed. */
-export type SlackLinkAct = 'read' | 'start' | 'unlink'
+export type SlackLinkAct = 'read' | 'start' | 'unlink' | 'code'
 
 const SLACK_LINK_ACT_WORDS: Readonly<Record<SlackLinkAct, string>> = Object.freeze({
   read: '연결된 Slack 계정을 읽지 못했습니다',
   start: 'Slack 연결을 시작하지 못했습니다',
   unlink: 'Slack 계정 연결을 끊지 못했습니다',
+  code: '연결 코드를 받지 못했습니다',
 })
 
 const SLACK_SIGNED_OUT = '로그인이 끝났습니다. 다시 로그인한 뒤에 해 보세요.'
@@ -256,6 +265,7 @@ const SLACK_NOT_FOUND_WORDS: Readonly<Record<SlackLinkAct, string | null>> = Obj
   read: null,
   start: '이 서버에는 Slack 연결이 설정되어 있지 않습니다.',
   unlink: '이 연결은 이미 없습니다. 목록을 다시 읽습니다.',
+  code: null,
 })
 // A 503 of these routes names no cause the tab can read: accounts off, a zone that cannot be trusted and a
 // stopped store answer alike, so the sentence names none.

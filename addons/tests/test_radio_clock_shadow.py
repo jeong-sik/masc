@@ -1,5 +1,6 @@
 """Stage 1 of RFC #60381: the clock records the model's choice beside its own and airs as before."""
 
+import asyncio
 import json
 from pathlib import Path
 import sys
@@ -11,10 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
-from clock_model import Action, names_line
+from clock_model import Action, Request, names_line
 from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import taken
-from models import ControlCommand, LiveConfig, SegmentKind
+from models import ControlCommand, LiveConfig, SegmentKind, TrackSource
 from store import RadioStore
 
 
@@ -44,7 +45,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.air.shadow = ClockShadow(Decider(str(program)), self.home / "state")
         await self.air.shadow.decider.start()
 
-    def lines(self, channel="main"):
+    async def lines(self, channel="main"):
+        await self.air.shadow.settled()
         path = self.home / "state" / LOG_NAME
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [row for row in rows if row["channel"] == channel]
@@ -54,7 +56,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         started = self.store.current_segment("main")
         self.assertEqual(started["kind"], SegmentKind.VOICE)
-        first = self.lines()[0]
+        first = (await self.lines())[0]
         self.assertEqual((first["python"], first["model"]), ("queue", "queue"))
         self.assertEqual(first["started"]["id"], started["id"])
         state = first["world"]
@@ -68,7 +70,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             self.now += 1
             await self.air.tick()
-        self.assertEqual([(row["python"], row["model"]) for row in self.lines()],
+        self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
                          [("queue", "queue"), ("continue", "queue")])
 
     async def test_a_tool_cut_between_ticks_is_recorded_and_the_stop_holds_the_channel(self):
@@ -78,24 +80,62 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
         self.now += 1
         await self.air.tick()
-        between = [row["between_ticks"] for row in self.lines() if "between_ticks" in row]
+        between = [row["between_ticks"] for row in (await self.lines()) if "between_ticks" in row]
         self.assertEqual(between[0]["was"], cut)
-        self.assertEqual(self.lines()[-1]["world"]["regime"], "held")
+        self.assertEqual((await self.lines())[-1]["world"]["regime"], "held")
 
     async def test_a_fault_in_the_shadow_is_recorded_and_the_clock_still_airs(self):
         await self.air.speak(actor="host-a", channel="main", text="그림자가 넘어져도 방송은 나갑니다.", consent=True)
         with patch("clock_shadow.world", side_effect=KeyError("state")):
             await self.air.tick()
+            self.now += 1
+            await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.VOICE)
-        self.assertIn("KeyError", [row.get("state_error") for row in self.lines()])
+        # A fault that repeats every tick is written once.
+        self.assertEqual([row.get("state_error") for row in (await self.lines()) if "state_error" in row],
+                         ["KeyError"])
+
+    async def test_a_song_after_its_introduction_is_read_once_the_introduction_has_ended(self):
+        track = self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                        artist="하늘", title="먼 바다", seconds=221)
+        await self.air.speak(actor="host-a", channel="main", text="이어서 {song}.", consent=True,
+                             track_id=track["id"])
+        await self.air.tick()
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["track_id"], track["id"])
+        last = (await self.lines())[-1]
+        self.assertEqual((last["python"], last["world"]["head"], last["world"]["air"]),
+                         ("queue", "continues", "nothing"))
+
+    async def test_the_tick_never_waits_for_the_answer(self):
+        answered = asyncio.Event()
+
+        class Slow(Decider):
+            async def ask(self, request: Request, timeout: float):
+                await answered.wait()
+                return Action.QUEUE
+
+        self.air.shadow = ClockShadow(Slow("unused"), self.home / "state")
+        await self.air.speak(actor="host-a", channel="main", text="답을 기다리지 않습니다.", consent=True)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.VOICE)
+        self.assertFalse((self.home / "state" / LOG_NAME).exists())
+        answered.set()
+        self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
+                         [("queue", "queue"), ("continue", "queue")])
 
     def test_the_clock_choice_is_read_from_the_segment_before_and_after(self):
         playing = {"id": "a", "ends_at": self.now + 30}
         ended = {"id": "a", "ends_at": self.now - 1}
-        self.assertIs(taken(self.air, playing, playing, self.now), Action.CONTINUE)
-        self.assertIs(taken(self.air, playing, None, self.now), Action.STOP)
-        self.assertIs(taken(self.air, ended, None, self.now), Action.SILENCE)
-        self.assertIs(taken(self.air, None, None, self.now), Action.SILENCE)
+        queued = {"id": "b", "ends_at": self.now + 30, "is_panel": 0}
+        reply = {**queued, "is_panel": 1}
+        self.assertIs(taken(self.air, playing, playing, self.now, frozenset()), Action.CONTINUE)
+        self.assertIs(taken(self.air, playing, None, self.now, frozenset()), Action.STOP)
+        self.assertIs(taken(self.air, ended, None, self.now, frozenset()), Action.SILENCE)
+        self.assertIs(taken(self.air, None, None, self.now, frozenset()), Action.SILENCE)
+        self.assertIs(taken(self.air, None, queued, self.now, frozenset({"b"})), Action.QUEUE)
+        self.assertIs(taken(self.air, playing, reply, self.now, frozenset({"b"})), Action.PANEL)
 
 
 if __name__ == "__main__":

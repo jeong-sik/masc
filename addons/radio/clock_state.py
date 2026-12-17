@@ -91,13 +91,19 @@ def action_of(started: Air) -> Action:
             return Action.REPORT
 
 
-def taken(air: AirEngine, before: dict | None, after: dict | None, now: float) -> Action:
-    """What the Python clock did on this tick, from the channel's segment before and after it."""
+def taken(air: AirEngine, before: dict | None, after: dict | None, now: float, queued: frozenset[str]) -> Action:
+    """What the Python clock did on this tick, from the segment at its decision point and after it.
+
+    An item taken from the queue is the model's `queue`, or `panel` for a guest's reply,
+    whatever it holds. Only what the station started itself is named by its content.
+    """
     live = before is not None and not elapsed(before, now)
     if after is None:
         return Action.STOP if live else Action.SILENCE
     if live and before is not None and after["id"] == before["id"]:
         return Action.CONTINUE
+    if after["id"] in queued:
+        return Action.PANEL if after["is_panel"] else Action.QUEUE
     return action_of(playing(air, after))
 
 
@@ -233,25 +239,36 @@ def _part(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot |
     return math.ceil(cue.unit_seconds)
 
 
-def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot | None, host: str | None, head: dict | None,
+def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot | None, host: str | None,
              listener: bool, slot_start: int, slot_end: int, key: str | None, now: float) -> int | None:
-    """The programme's opening music, offered only at an observed start and to a presenter's own first line."""
-    if (show is None or show.format is not SlotFormat.HOSTED or host is None or key is None or listener
-            or (head is not None and (head["speaker"] != host or head["is_panel"] or not air._voice_ready(head)))):
+    """The programme's opening music, offered only at an observed start and to a presenter's own first line.
+
+    Like `AirEngine._opening`, the queue is read from this programme's first item:
+    the clock cancels a previous programme's lines before it weighs the opening.
+    """
+    if show is None or show.format is not SlotFormat.HOSTED or host is None or key is None or listener:
+        return None
+    head = next((seg for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD)
+                 if air._belongs_to_programme(seg, ch, key, now)), None)
+    if head is not None and (head["speaker"] != host or head["is_panel"] or not air._voice_ready(head)):
         return None
     cue = air.music.opening(ch, show, slot_start, slot_end, now, air._programme_tick_at.get(ch.id))
     return math.ceil(cue.seconds) if cue else None
 
 
-def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[int, World]:
-    """`served` and the channel state at `now`, as the clock sees it before it starts anything."""
+def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
+          ended: dict | None) -> tuple[int, World]:
+    """`served` and the channel state at the clock's decision point.
+
+    The tick has finished what had to end (`ended` is the segment that ended in
+    this tick) and has not started anything new (RFC #60381 §3.5).
+    """
     tz = st.tz()
     show, slot_start, slot_end = ch.current_show(now, tz)
     host = air.effective_host(ch, now, tz)[0]
     key = air._programme_key(ch, now)
     cur = air.store.current_segment(ch.id)
-    ended = cur if cur is not None and elapsed(cur, now) else None
-    on_air = Air.NOTHING if cur is None or ended is not None else playing(air, cur)
+    on_air = Air.NOTHING if cur is None or elapsed(cur, now) else playing(air, cur)
     head, panel, window = _head(air, ch, st, key, host, slot_start, slot_end, now)
     if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
         head = Head.CONTINUES
@@ -269,7 +286,6 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> t
         deadlines.append(now + window)
     listener = _listener(air, ch, st, show, slot_start, now)
     served, occurrence = _occurrence(air, ch, st, now)
-    first = air.store.next_queued(ch.id)
     return served, World(
         regime=_regime(air, ch, st, show, now),
         occurrence=occurrence,
@@ -280,7 +296,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> t
         panel=panel,
         air=on_air,
         left=max(0, math.floor(min(deadlines) - now)),
-        opening=_opening(air, ch, show, host, first, listener, slot_start, slot_end, key, now),
+        opening=_opening(air, ch, show, host, listener, slot_start, slot_end, key, now),
         song=_song(air, ch, st, now),
         # The station has no edited news to fill with yet (RFC §6.1, last row).
         news=None,

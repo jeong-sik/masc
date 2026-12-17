@@ -9,6 +9,7 @@ than clock_model is never asked: it was built from another version.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from enum import StrEnum
 
@@ -28,38 +29,44 @@ class Unanswered(StrEnum):
 class Decider:
     def __init__(self, program: str) -> None:
         self.program = program
+        # The process that answers, once its names matched.
         self._process: asyncio.subprocess.Process | None = None
+        # Any process this client started and has not ended, named or not.
+        self._child: asyncio.subprocess.Process | None = None
         self._starting: asyncio.Task[None] | None = None
+        # One question at a time on the pipe: an answer belongs to the line written before it.
+        self._lock = asyncio.Lock()
         # Set once and kept: another version or a missing program will not change by retrying.
         self._refused: Unanswered | None = None
 
     async def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
-        if self._refused is not None:
-            return self._refused
-        process = self._process
-        if process is None or process.stdin is None or process.stdout is None:
-            if self._starting is None or self._starting.done():
-                self._starting = asyncio.create_task(self.start())
-            return Unanswered.STARTING
-        try:
-            process.stdin.write((request.line() + "\n").encode())
-            await asyncio.wait_for(process.stdin.drain(), timeout)
-            line = await asyncio.wait_for(process.stdout.readline(), timeout)
-        except TimeoutError:
-            LOG.warning("masc-radio-decide did not answer within %.3fs. Starting it again.", timeout)
-            await self._stop()
-            return Unanswered.LATE
-        except (BrokenPipeError, ConnectionResetError):
-            line = b""
-        if not line:
-            LOG.warning("masc-radio-decide exited. Starting it again.")
-            await self._stop()
-            return Unanswered.EXITED
-        return answer(line.decode("utf-8", "replace"))
+        """Write one state and read one answer, both within `timeout` seconds."""
+        async with self._lock:
+            if self._refused is not None:
+                return self._refused
+            process = self._process
+            if process is None:
+                if self._starting is None or self._starting.done():
+                    self._starting = asyncio.create_task(self.start())
+                return Unanswered.STARTING
+            try:
+                line = await asyncio.wait_for(_exchange(process, request.line()), timeout)
+            except TimeoutError:
+                LOG.warning("masc-radio-decide did not answer within %.3fs. Starting it again.", timeout)
+                await self._stop()
+                return Unanswered.LATE
+            # A closed pipe, or an answer longer than the stream's line limit.
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                line = b""
+            if not line:
+                LOG.warning("masc-radio-decide stopped answering. Starting it again.")
+                await self._stop()
+                return Unanswered.EXITED
+            return answer(line.decode("utf-8", "replace"))
 
     async def start(self) -> None:
         """Run the program and read its names. Questions asked meanwhile are answered STARTING."""
-        if self._process is not None or self._refused is not None:
+        if self._child is not None or self._refused is not None:
             return
         try:
             process = await asyncio.create_subprocess_exec(
@@ -68,30 +75,42 @@ class Decider:
             LOG.error("masc-radio-decide cannot run (%s). The clock is not compared.", type(exc).__name__)
             self._refused = Unanswered.NOT_RUNNABLE
             return
+        self._child = process
         assert process.stdout is not None
         # Starting runs beside the clock, so it may take as long as the machine needs.
-        first = await process.stdout.readline()
+        try:
+            first = await process.stdout.readline()
+        except ValueError:
+            first = b"a first line longer than the stream limit"
         if not first:
             LOG.error("masc-radio-decide exited before naming its keys. The clock is not compared.")
             self._refused = Unanswered.NOT_RUNNABLE
-            await _end(process)
-            return
-        if not same_names(first.decode("utf-8", "replace")):
+        elif not same_names(first.decode("utf-8", "replace")):
             LOG.error("masc-radio-decide names other keys or values than this worker. The clock is not compared.")
             self._refused = Unanswered.OTHER_NAMES
-            await _end(process)
+        else:
+            self._process = process
             return
-        self._process = process
+        await self._stop()
 
     async def _stop(self) -> None:
-        process, self._process = self._process, None
-        if process is not None:
-            await _end(process)
+        child, self._child, self._process = self._child, None, None
+        if child is not None:
+            await _end(child)
 
     async def close(self) -> None:
-        if self._starting is not None:
+        if self._starting is not None and not self._starting.done():
             self._starting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._starting
         await self._stop()
+
+
+async def _exchange(process: asyncio.subprocess.Process, line: str) -> bytes:
+    assert process.stdin is not None and process.stdout is not None
+    process.stdin.write((line + "\n").encode())
+    await process.stdin.drain()
+    return await process.stdout.readline()
 
 
 async def _end(process: asyncio.subprocess.Process) -> None:

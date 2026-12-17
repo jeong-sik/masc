@@ -1,10 +1,10 @@
 """Stage 1 of the radio core RFC (#60381 §6): record the model's choice beside the clock's.
 
-Nothing here starts, stops or delays audio. Before each channel's tick the
-shadow builds the channel state and sends it to masc-radio-decide. After the
-tick it reads what the Python clock did and writes one JSON line to the state
-folder whenever the pair of choices changes. It also writes a line when the
-segment on air changed between two ticks, which is a tool's cut or start.
+Nothing here starts, stops or delays audio. At each channel's decision point
+the shadow builds the channel state and sends it to masc-radio-decide. After
+the tick it reads what the Python clock did and writes one JSON line to the
+state folder whenever the pair of choices changes. It also writes a line when
+the segment on air changed between two ticks, which is a tool's cut or start.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, TextIO
 
 from clock_decider import Decider, Unanswered
 from clock_model import Action, Refusal, Request, World
-from clock_state import elapsed, playing, taken, world
+from clock_state import QUEUE_LOOKAHEAD, playing, taken, world
 
 if TYPE_CHECKING:
     from air import AirEngine
@@ -29,10 +29,11 @@ LOG_NAME = "clock-shadow.jsonl"
 
 @dataclass(frozen=True, slots=True)
 class Asked:
-    channel: str
     served: int
     world: World
     before: dict | None
+    # The queue at the decision point. A start from it is the model's `queue` or `panel`.
+    queued: frozenset[str]
     answer: asyncio.Task[Action | Refusal | Unanswered]
 
 
@@ -45,12 +46,22 @@ def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
 
 
 class ClockShadow:
+    """Three calls per channel tick: `between` at its start, `before` at the decision point, `after` at its end.
+
+    The shadow only observes. A fault in it is recorded once and never stops the tick,
+    so each call catches every exception. The tick never waits for the decider:
+    `after` leaves the answer to a task that writes the line when it arrives.
+    """
+
     def __init__(self, decider: Decider, state_dir: Path) -> None:
         self.decider = decider
         self.path = state_dir / LOG_NAME
         self._file: TextIO | None = None
-        self._pairs: dict[str, tuple[str, str]] = {}
+        # The last line written per channel: a pair of choices or an error.
+        self._last: dict[str, str] = {}
         self._after: dict[str, str | None] = {}
+        self._asked: dict[str, Asked] = {}
+        self._records: set[asyncio.Task[None]] = set()
 
     def _write(self, line: dict[str, object]) -> None:
         if self._file is None:
@@ -58,61 +69,85 @@ class ClockShadow:
         self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
         self._file.flush()
 
-    def before(self, air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> Asked | None:
-        """Build the state the tick is about to decide on and send it. Never waits for the answer."""
+    def _error(self, now: float, channel: str, step: str, exc: Exception) -> None:
+        key = f"error:{step}:{type(exc).__name__}"
+        if self._last.get(channel) == key:
+            return
+        self._last[channel] = key
+        LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
         try:
-            return self._ask(air, ch, st, now)
-        # The shadow only observes. A fault in it is recorded and must never stop the broadcast.
-        except Exception as exc:  # noqa: BLE001
-            LOG.warning("Clock shadow could not read %s (%s)", ch.id, type(exc).__name__)
-            self._error(now, ch.id, exc)
-            return None
-
-    def _error(self, now: float, channel: str, exc: Exception) -> None:
-        self._pairs.pop(channel, None)
-        try:
-            self._write({"at": now, "channel": channel, "state_error": type(exc).__name__})
+            self._write({"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step})
         except OSError:
             pass
 
-    def _ask(self, air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> Asked:
-        current = air.store.current_segment(ch.id)
-        seen = self._after.get(ch.id, current["id"] if current else None)
-        if (current["id"] if current else None) != seen:
-            self._write({"at": now, "channel": ch.id, "between_ticks": {
-                "was": seen, "now": current["id"] if current else None,
-                "air": playing(air, current).value if current else None}})
-        served, state = world(air, ch, st, now)
-        request = Request(served, state)
-        return Asked(ch.id, served, state, current,
-                     asyncio.ensure_future(self.decider.ask(request, st.decide_timeout_seconds)))
-
-    async def after(self, air: AirEngine, asked: Asked, now: float) -> None:
-        """Read what the tick did, wait for the answer it was sent before, and record a changed pair."""
+    def between(self, air: AirEngine, channel: str, now: float) -> None:
+        """At the start of the tick: record a segment that changed since the last tick ended."""
         try:
-            await self._record(air, asked, now)
+            current = air.store.current_segment(channel)
+            now_id = current["id"] if current else None
+            seen = self._after.get(channel, now_id)
+            if now_id != seen:
+                self._write({"at": now, "channel": channel, "between_ticks": {
+                    "was": seen, "now": now_id, "air": playing(air, current).value if current else None}})
         except Exception as exc:  # noqa: BLE001
-            LOG.warning("Clock shadow could not record %s (%s)", asked.channel, type(exc).__name__)
-            self._error(now, asked.channel, exc)
+            self._error(now, channel, "between", exc)
 
-    async def _record(self, air: AirEngine, asked: Asked, now: float) -> None:
-        current = air.store.current_segment(asked.channel)
-        python = taken(air, asked.before, current, now)
-        self._after[asked.channel] = current["id"] if current else None
-        model = _model(await asked.answer)
-        pair = (python.value, json.dumps(model))
-        if self._pairs.get(asked.channel) == pair:
+    def before(self, air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, ended: dict | None) -> None:
+        """At the decision point, after what had to end has ended: build the state and send it."""
+        self._asked.pop(ch.id, None)
+        try:
+            served, state = world(air, ch, st, now, ended)
+            queued = frozenset(seg["id"] for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD))
+            self._asked[ch.id] = Asked(
+                served, state, air.store.current_segment(ch.id), queued,
+                asyncio.create_task(self.decider.ask(Request(served, state), st.decide_timeout_seconds)))
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, ch.id, "read", exc)
+
+    def after(self, air: AirEngine, channel: str, now: float) -> None:
+        """At the end of the tick: read what the clock did and leave the answer to a recording task."""
+        asked = self._asked.pop(channel, None)
+        try:
+            current = air.store.current_segment(channel)
+            self._after[channel] = current["id"] if current else None
+            if asked is None:
+                return
+            python = taken(air, asked.before, current, now, asked.queued)
+            line: dict[str, object] = {"at": now, "channel": channel, "served": asked.served,
+                                       "world": asked.world.as_json(), "python": python.value}
+            if current is not None and python not in (Action.CONTINUE, Action.STOP, Action.SILENCE):
+                line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"]}
+            if asked.before is not None and python is not Action.CONTINUE:
+                line["cut"] = asked.before["id"]
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, channel, "record", exc)
             return
-        self._pairs[asked.channel] = pair
-        line: dict[str, object] = {"at": now, "channel": asked.channel, "served": asked.served,
-                                   "world": asked.world.as_json(), "python": python.value, "model": model}
-        if current is not None and python not in (Action.CONTINUE, Action.STOP, Action.SILENCE):
-            line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"]}
-        if asked.before is not None and not elapsed(asked.before, now) and python is not Action.CONTINUE:
-            line["cut"] = asked.before["id"]
-        self._write(line)
+        task = asyncio.create_task(self._record(channel, asked.answer, python, line, now))
+        self._records.add(task)
+        task.add_done_callback(self._records.discard)
+
+    async def _record(self, channel: str, answer: asyncio.Task[Action | Refusal | Unanswered],
+                      python: Action, line: dict[str, object], now: float) -> None:
+        try:
+            model = _model(await answer)
+            key = json.dumps([python.value, model])
+            if self._last.get(channel) == key:
+                return
+            self._last[channel] = key
+            self._write({**line, "model": model})
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, channel, "record", exc)
+
+    async def settled(self) -> None:
+        """Wait until every answer already asked for is written."""
+        while self._records:
+            await asyncio.gather(*self._records, return_exceptions=True)
 
     async def close(self) -> None:
+        for asked in self._asked.values():
+            asked.answer.cancel()
+        self._asked.clear()
+        await self.settled()
         await self.decider.close()
         if self._file is not None:
             self._file.close()

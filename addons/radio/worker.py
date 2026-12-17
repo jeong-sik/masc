@@ -800,9 +800,10 @@ TOOL_SPECS = {
         "Read how many receiver tabs listened, hour by hour. Hours start on the UTC hour and are labelled in the "
         "station's time zone. Each hour gives the lowest, highest and average count of tabs listening at the "
         "samples taken once a report period, for the whole station and for each channel. An hour with no samples "
-        "is missing: the station or its counting was off. The current hour is incomplete. now gives the tabs "
-        "listening at this moment. older_hours_omitted counts the oldest hours left out to fit the reply; ask "
-        "for one channel or fewer hours to read them. Refused when the station does not count listeners.",
+        "is missing: the station or its counting was off. complete only says the hour has passed, so read "
+        "samples to see how much of it was counted. now gives the tabs listening at this moment across the whole "
+        "station, even when channel is given. older_hours_omitted counts the oldest hours left out to fit the "
+        "reply; ask for one channel to read them. Refused when the station does not count listeners.",
         closed({
             "hours": {"type": "integer", "minimum": 1, "maximum": LISTENER_HOURS_MAX},
             "channel": STR,

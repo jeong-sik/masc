@@ -131,6 +131,38 @@ let materialize ~base_path ~(artifact : Keeper_peer_artifact_ref.t) ~path ~fetch
     | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
       failure ~class_:Tool_result.Runtime_failure ~blobs ~effect_disposition:Tool_result.Proven_pre_effect detail
 
+(* MASC does not know where a sandbox file came from: the Keeper may have
+   written it, copied it from a share or fetched it. So it is kept as a
+   capture, which only a post that names it carries out, and it stays pinned
+   to this Keeper alone until such a post promotes it. A format the store
+   cannot read, such as an archive, is kept as a download; [put_opaque] still
+   refuses active markup. *)
+let attach ~base_path ~keeper ~name bytes =
+  let store = Attachment_store.create ~base_path in
+  let origin = Attachment_store.Tool_capture in
+  let retention = Attachment_store.Ephemeral { keeper } in
+  let stored =
+    match Attachment_store.put ~filename:name ~origin ~created_by:keeper ~retention store ~bytes with
+    | Ok meta -> Ok meta
+    | Error (Attachment_store.Unsupported_or_unknown_format _) ->
+      Attachment_store.put_opaque ~filename:name ~origin ~created_by:keeper ~retention store ~bytes
+    | Error
+        (( Attachment_store.Empty_payload | Payload_too_large _ | Forbidden_mime _ | Mime_mismatch _
+         | Encrypted_document _ | Invalid_keeper_name _ | Store_io_failed _ ) as error) ->
+      Error error
+  in
+  match stored with
+  | Ok meta -> Keeper_tool_execution.success_data (Attachment_store.meta_to_wire_json meta)
+  | Error error ->
+    let class_ =
+      match error with
+      | Attachment_store.Payload_too_large _ | Forbidden_mime _ -> Tool_result.Policy_rejection
+      | Empty_payload | Unsupported_or_unknown_format _ | Mime_mismatch _ | Encrypted_document _ ->
+        Tool_result.Workflow_rejection
+      | Invalid_keeper_name _ | Store_io_failed _ -> Tool_result.Runtime_failure
+    in
+    Keeper_tool_execution.failure ~class_ (Attachment_store.put_error_to_string error)
+
 let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
   let fail class_ detail = Keeper_tool_execution.failure ~class_ detail in
   (* A complete binary transfer reads one byte past the configured ceiling. *)
@@ -317,6 +349,26 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
           |> Keeper_tool_execution.of_tool_result
           |> Keeper_tool_execution.with_retained_artifacts [ blob ]
         with Sys_error detail -> fail Tool_result.Runtime_failure detail))
+  | Ok (Keeper_peer_artifact_request.Attach { path; name }) ->
+    (* The store refuses each kind above its own limit, so the read stops one
+       byte past the largest of them; the peer-artifact ceiling is for exports. *)
+    let limit = max (Attachment_store.max_bytes ()) (Attachment_store.max_video_bytes ()) in
+    (match
+       Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?turn_sandbox_factory
+         ~config ~meta ~path ~max_bytes:(limit + 1) ()
+     with
+     | Error (Keeper_sandbox_read_backend.Missing_file detail)
+     | Error (Keeper_sandbox_read_backend.Not_a_file detail)
+     | Error (Keeper_sandbox_read_backend.Read_refused detail) ->
+       fail Tool_result.Workflow_rejection detail
+     | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
+       fail Tool_result.Runtime_failure detail
+     | Ok bytes when String.length bytes > limit ->
+       fail Tool_result.Policy_rejection
+         (Printf.sprintf
+            "The file is larger than %d bytes, the largest attachment this server keeps"
+            limit)
+     | Ok bytes -> attach ~base_path ~keeper ~name bytes)
   | Ok (Keeper_peer_artifact_request.Materialize { path; artifact }) ->
     materialize ~base_path:config.Workspace.base_path ~artifact ~path ~fetch:(fun () -> fetch ~config artifact)
       ~read:(fun ~max_bytes ->

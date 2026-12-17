@@ -84,7 +84,7 @@ let export_request path = `Assoc [ "action", `String "export"; "path", `String p
 
 let never_writes _ = Alcotest.fail "export must not write into the peer's tree"
 
-let run_export ~base ~emitting =
+let run_transfer ~base ~emitting ~args =
   let config = Workspace.default_config base in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ "base", "alpine:test" ];
   let meta =
@@ -105,7 +105,11 @@ let run_export ~base ~emitting =
     ~meta
     ~turn_sandbox_factory:None
     ~write:never_writes
-    ~args:(export_request "scratch/artifact.bin")
+    ~args
+;;
+
+let run_export ~base ~emitting =
+  run_transfer ~base ~emitting ~args:(export_request "scratch/artifact.bin")
 ;;
 
 (* One byte past the ceiling is what the read asks for, and it is the only way
@@ -155,6 +159,55 @@ let test_an_export_retains_the_blob_it_names () =
   Alcotest.(check (list string)) "the export retains exactly that blob" [ named ]
     (List.map (fun (blob : Tool_output.artifact_ref) -> blob.sha256)
        execution.Keeper_tool_execution.retained_artifacts)
+;;
+
+(* A file the Keeper made in its sandbox reaches a chat only as one of its
+   attachments. MASC cannot tell where the file came from, so it is kept as a
+   capture that only a post naming it carries out, under the name the Keeper
+   chose, and pinned to that Keeper until a post promotes it. *)
+let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  let execution =
+    run_transfer ~base ~emitting:8
+      ~args:
+        (`Assoc
+            [ "action", `String "attach"
+            ; "path", `String "scratch/artifact.bin"
+            ; "name", `String "notes.txt"
+            ])
+  in
+  (match execution.Keeper_tool_execution.disposition with
+   | Tool_result.Completed () -> ()
+   | Tool_result.Deferred () | Tool_result.Failed _ ->
+     Alcotest.fail execution.Keeper_tool_execution.raw_output);
+  let id =
+    match execution.Keeper_tool_execution.data with
+    | Some data -> Yojson.Safe.Util.(member "attachment_id" data |> to_string)
+    | None -> Alcotest.fail "the attach lost its typed result"
+  in
+  let store = Attachment_store.create ~base_path:base in
+  let meta =
+    match Attachment_store.get_meta store ~id with
+    | Ok (Some meta) -> meta
+    | Ok None -> Alcotest.fail "the attach named an attachment the store does not hold"
+    | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
+  in
+  (match meta.Attachment_store.origin with
+   | Attachment_store.Tool_capture -> ()
+   | Attachment_store.User_upload | Attachment_store.Model_generated
+   | Attachment_store.Connector_inbound ->
+     Alcotest.fail "a sandbox file must be kept as a capture");
+  Alcotest.(check (option string)) "under the name the Keeper gave" (Some "notes.txt")
+    meta.filename;
+  let readable keeper =
+    match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
+    | Ok readable -> readable
+    | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
+  in
+  Alcotest.(check bool) "the Keeper that attached it may post it" true
+    (readable "peer-exporter");
+  Alcotest.(check bool) "another Keeper may not" false (readable "another-keeper")
 ;;
 
 (* The export reads through the capture path, which needs an authoritative
@@ -540,6 +593,10 @@ let () =
     ; ( "export reference"
       , [ Alcotest.test_case "an export retains the blob it names" `Quick
             test_an_export_retains_the_blob_it_names
+        ] )
+    ; ( "attach"
+      , [ Alcotest.test_case "an attached file is a capture only its Keeper holds" `Quick
+            test_an_attached_file_is_a_capture_only_its_keeper_holds
         ] )
     ; ( "recipient reconciliation"
       , [ Alcotest.test_case "verified repeat writes once" `Quick test_materialize_verifies_recipient_and_repeat_does_not_write

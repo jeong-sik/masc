@@ -31,7 +31,7 @@ let producer_authorizes descriptor ~input =
       (match Keeper_peer_artifact_request.of_json input with
        | Ok (To_host {folder = Shared _; _}) | Error _ -> false
        | Ok (Storage_list | Host_list _ | To_host {folder = Private; _}
-            | From_host _ | Export _ | Materialize _) -> true)
+            | From_host _ | Export _ | Attach _ | Materialize _) -> true)
   | Descriptor.Tool_search_files
   | Descriptor.Tool_read_file
   | Descriptor.Tool_lane_status

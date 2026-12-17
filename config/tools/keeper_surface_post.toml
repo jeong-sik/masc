@@ -109,7 +109,8 @@ items = { type = "string" }
 max_items = 10
 description = """
 Files to upload with this post, in order: canonical attachment ids \
-(att_<64 hex>), such as the attachment_id a tool returned. Discord and Slack \
+(att_<64 hex>), such as the attachment_id a tool returned. For a file in your \
+sandbox, get its id from keeper_artifact_transfer action attach. Discord and Slack \
 surfaces only (on Slack, cannot be combined with custom blocks; content is \
 sent as the file comment). Discord and Slack show images inline and play audio \
 in place; other files, such as MIDI or PDF, appear as downloads. content is \

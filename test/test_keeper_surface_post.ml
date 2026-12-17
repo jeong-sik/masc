@@ -653,6 +653,42 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        in
        check bool "Slack replay completed" true
          (slack_result.disposition = Tool_result.Completed ());
+       (* RFC a-keeper-answers-slack-with-rich-blocks-and-files §3.1: the
+          Keeper's tool result carries Slack's sentence, and only a refusal
+          Slack says applied nothing is correctable in the same turn. The body
+          is Slack's answer to an [alert] block, measured 2026-12-14. *)
+       let refused_slack_post answer =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel:slack_cont
+           ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+             match Gate_rest_json.parse ~context:"test" answer with
+             | Ok json -> Error (Slack_rest_client.refusal_of_answer json)
+             | Error message -> Alcotest.fail message)
+           slack_replay
+       in
+       let sentence =
+         "[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"
+       in
+       let invalid_blocks =
+         refused_slack_post
+           (Printf.sprintf
+              {|{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":[%S]}}|}
+              sentence)
+       in
+       check bool "an invalid_blocks refusal fails before any effect" true
+         (failed_before_effect invalid_blocks);
+       check bool "the Keeper reads which block Slack refused" true
+         (Astring.String.is_infix ~affix:sentence invalid_blocks.raw_output);
+       let fatal = refused_slack_post {|{"ok":false,"error":"fatal_error"}|} in
+       check bool "fatal_error may have posted, so its outcome is unknown" true
+         (match fatal.disposition with
+          | Tool_result.Failed _ ->
+            fatal.failure_effect_disposition = Tool_result.Effect_outcome_unknown
+          | Tool_result.Completed () | Tool_result.Deferred () -> false);
+       let no_code = refused_slack_post {|{"ok":false}|} in
+       check bool "an answer without Slack's code is no refusal, so its outcome is unknown"
+         true
+         (no_code.failure_effect_disposition = Tool_result.Effect_outcome_unknown);
        let module Activity = Masc.External_activity in
        let readers = Option.to_list (Activity.keeper meta.name) in
        (match Activity.page ~base_path ~readers ~before:None with
@@ -2559,7 +2595,7 @@ let test_slack_session_own_app_routing_and_exec () =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
            ~exec:(fun ~token:_ _control ->
-             Error (Slack_chat_stream.Rejected { error = "channel_not_found" }))
+             Error (Slack_chat_stream.Rejected { error = "channel_not_found"; messages = [] }))
            rejected_close
        in
        (match err_res.disposition, err_res.failure_effect_disposition with

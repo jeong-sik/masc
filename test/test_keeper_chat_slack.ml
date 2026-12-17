@@ -581,7 +581,7 @@ let test_native_activity_failure_does_not_affect_delivery () =
     run_adapter
       ~set_activity_status:(fun ~status ->
         statuses := status :: !statuses;
-        Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+        Error (Slack_rest_client.refusal_of_code "missing_scope"))
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-activity"; thread_id = "thread-activity" }
       ; Masc.Keeper_chat_events.Tool_call_start
@@ -668,7 +668,7 @@ let test_slack_api_refusal_is_proven_pre_effect () =
   check disposition_testable "invalid_blocks"
     Tool_result.Proven_pre_effect
     (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Slack_api { error = "invalid_blocks" }))
+       (Slack_rest_client.refusal_of_code "invalid_blocks"))
 
 let test_unproven_slack_failures_stay_unknown () =
   let unknown = Tool_result.Effect_outcome_unknown in
@@ -683,7 +683,49 @@ let test_unproven_slack_failures_stay_unknown () =
   check disposition_testable "other"
     unknown
     (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Other "ok=true but missing 'ts'"))
+       (Masc.Keeper_chat_slack.Other "ok=true but missing 'ts'"));
+  (* Slack says only these two codes may leave a call partly applied. *)
+  List.iter
+    (fun error ->
+      check disposition_testable error unknown
+        (Masc.Keeper_chat_slack.effect_disposition
+           (Slack_rest_client.refusal_of_code error)))
+    [ "fatal_error"; "internal_error" ]
+
+(* RFC a-keeper-answers-slack-with-rich-blocks-and-files §3.1: the Keeper
+   reads which block Slack refused and why. The body is Slack's answer to an
+   [alert] block in a chat.postMessage, measured 2026-12-14. *)
+let test_slack_refusal_carries_slack_reason () =
+  let sentence =
+    "[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"
+  in
+  let refusal body =
+    match Gate_rest_json.parse ~context:"test" body with
+    | Ok json -> Slack_rest_client.refusal_of_answer json
+    | Error message -> Alcotest.fail message
+  in
+  let measured =
+    refusal
+      (Printf.sprintf
+         {|{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":[%S]}}|}
+         sentence)
+  in
+  (match measured with
+   | Masc.Keeper_chat_slack.Slack_api { error; messages; outcome = _ } ->
+     check string "code" "invalid_blocks" error;
+     check (list string) "Slack's sentences" [ sentence ] messages
+   | Masc.Keeper_chat_slack.Network _ | Http_status _ | Other _ ->
+     fail "a Slack refusal is Slack_api");
+  check bool "the Keeper reads Slack's sentence" true
+    (List.mem sentence
+       (String.split_on_char '\n' (Masc.Keeper_chat_slack.keeper_reason measured)));
+  check bool "the log line stays one line" false
+    (String.contains (Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error measured) '\n');
+  match refusal {|{"ok":false,"error":"invalid_blocks"}|} with
+  | Masc.Keeper_chat_slack.Slack_api { messages; _ } ->
+    check (list string) "no sentences" [] messages
+  | Masc.Keeper_chat_slack.Network _ | Http_status _ | Other _ ->
+    fail "a Slack refusal is Slack_api"
 
 (* #57193 and RFC a-slack-app-is-one-keepers-agent §3.4: the channel keeps
    the turn's answer, and the turn's tool calls show as task cards on one
@@ -1251,7 +1293,7 @@ let refuse_what_is_not_cards ~ts:_ ~chunks ~blocks =
   match carries_text, blocks with
   | false, [] -> Ok ()
   | true, _ | false, _ :: _ ->
-    Error (Slack_chat_stream.Rejected { error = "invalid_blocks" })
+    Error (Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] })
 
 let test_a_refused_stream_sends_the_answer_as_a_message () =
   check (list string) "a refused stop"
@@ -1268,7 +1310,7 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
     ; "send blocks: " ]
     (stream_calls_of_run ~stop:refuse_what_is_not_cards
        [ link_block; reply_details "Hi."; run_finished ]);
-  let refuse ~chunks:_ = Error (Slack_chat_stream.Rejected { error = "not_allowed" }) in
+  let refuse ~chunks:_ = Error (Slack_chat_stream.Rejected { error = "not_allowed"; messages = [] }) in
   check (list string) "a refused start of the answer"
     [ "start: text Hi."; "send blocks: Hi." ]
     (stream_calls_of_run ~start:refuse [ reply_details "Hi."; run_finished ]);
@@ -1288,9 +1330,7 @@ let test_a_stop_slack_may_have_applied_is_not_sent_again () =
        ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
          Error (Slack_chat_stream.Server_error { error = "internal_error" }))
        ~settles:
-         (Error
-            (Masc.Keeper_chat_slack.Other
-               "Slack internal_error; part of the call may have been applied"))
+         (Error (Slack_rest_client.refusal_of_code "internal_error"))
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
 
 (* The person pressed stop. Slack takes no more cards; the run's end still
@@ -1683,7 +1723,7 @@ let test_unavailable_stream_error_notice_goes_plain_without_restarting () =
   let start ~chunks:_ =
     incr starts;
     if !starts = 1 then Ok ()
-    else Error (Slack_chat_stream.Rejected { error = "not_allowed" })
+    else Error (Slack_chat_stream.Rejected { error = "not_allowed"; messages = [] })
   in
   check (list string) "Unavailable stream sends plain notice without retrying start_stream"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"
@@ -1746,7 +1786,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
                 calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
                 if reject_first_stop && String.equal ts "s1" && not !rejected_once then begin
                   rejected_once := true;
-                  Error (Slack_chat_stream.Rejected { error = "invalid_blocks" })
+                  Error (Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] })
                 end
                 else Ok ())
           ; delete_stream =
@@ -2037,7 +2077,7 @@ let test_local_media_uploads_and_fallback () =
        let fallback_blocks, fallback_outcomes =
          run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Slack_rest_client.refusal_of_code "missing_scope"))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2"; thread_id = "t2" }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Chart" }
@@ -2063,7 +2103,7 @@ let test_local_media_uploads_and_fallback () =
        let rel_fallback_blocks, rel_fallback_outcomes =
          run_with
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Slack_rest_client.refusal_of_code "missing_scope"))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Relative only" }
@@ -2079,7 +2119,7 @@ let test_local_media_uploads_and_fallback () =
        let _media_only_blocks, media_only_outcomes =
          run_with
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Slack_rest_client.refusal_of_code "missing_scope"))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2c"; thread_id = "t2c" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
@@ -2092,7 +2132,7 @@ let test_local_media_uploads_and_fallback () =
        in
        check bool "media-only upload failure is not masked as Ok" true
          (media_only_outcomes
-          = [ Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }) ]);
+          = [ Error (Slack_rest_client.refusal_of_code "missing_scope") ]);
        (* 3. External URL (including matching path on a foreign host) stays a URL
           block without reading the local attachment store or calling upload_file,
           and audio traversal tokens never resolve outside the audio directory. *)
@@ -2137,7 +2177,7 @@ let test_local_media_uploads_and_fallback () =
          run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title ~content_type:_ ~bytes:_ ->
              merged_titles := title :: !merged_titles;
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Slack_rest_client.refusal_of_code "missing_scope"))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r4"; thread_id = "t4" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
@@ -2578,6 +2618,8 @@ let () =
             test_slack_api_refusal_is_proven_pre_effect
         ; test_case "unproven failures stay unknown" `Quick
             test_unproven_slack_failures_stay_unknown
+        ; test_case "Slack refusal carries Slack's reason" `Quick
+            test_slack_refusal_carries_slack_reason
         ] )
     ; ( "audio-url"
       , [ test_case "uses base URL" `Quick test_public_voice_audio_url_uses_base_url

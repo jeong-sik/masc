@@ -868,7 +868,7 @@ let test_slack_thread_read_rest_errors_map_to_codes () =
     [ "network", Rest.Network "dns", "external_service_unavailable"
     ; "HTTP 429", Rest.Http_status { code = 429; body = "" }, "rate_limited"
     ; "HTTP 500", Rest.Http_status { code = 500; body = "" }, "external_service_unavailable"
-    ; "Slack refusal", Rest.Slack_api { error = "not_in_channel" }, "precondition_failed"
+    ; "Slack refusal", Rest.refusal_of_code "not_in_channel", "precondition_failed"
     ; "unusable response", Rest.Other "body", "internal_error"
     ]
 

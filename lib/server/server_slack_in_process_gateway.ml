@@ -667,7 +667,7 @@ let supported_image_file (file : Gw.inbound_file) =
 let short_rest_error = function
   | Slack_rest_client.Network msg -> "network: " ^ msg
   | Slack_rest_client.Http_status { code; _ } -> Printf.sprintf "http %d" code
-  | Slack_rest_client.Slack_api { error } -> "slack api: " ^ error
+  | Slack_rest_client.Slack_api { error; _ } -> "slack api: " ^ error
   | Slack_rest_client.Other msg -> msg
 
 (* Shared cumulative download deadline for all inbound image attachments on

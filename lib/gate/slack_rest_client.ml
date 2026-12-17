@@ -12,17 +12,53 @@
    failure. So the failure mode is [{ ok: false, error }] (typed as
    [Slack_api]), not HTTP status. *)
 
+type refusal_outcome =
+  | Applied_nothing
+  | May_have_applied
+
 type error =
   | Network of string
   | Http_status of { code : int; body : string }
-  | Slack_api of { error : string }
+  | Slack_api of
+      { error : string
+      ; messages : string list
+      ; outcome : refusal_outcome
+      }
   | Other of string
 
 let pp_error fmt = function
   | Network msg -> Format.fprintf fmt "network: %s" msg
   | Http_status { code; body } -> Format.fprintf fmt "http %d: %s" code body
-  | Slack_api { error } -> Format.fprintf fmt "slack api: %s" error
+  | Slack_api { error; _ } -> Format.fprintf fmt "slack api: %s" error
   | Other msg -> Format.fprintf fmt "other: %s" msg
+
+(* Slack's own rule: of all [ok=false] codes, only these two may leave a call
+   partly applied. Slack's codes are an open set, so this is the one place a
+   code becomes a typed fact. *)
+let refusal_outcome_of_code = function
+  | "fatal_error" | "internal_error" -> May_have_applied
+  | _ -> Applied_nothing
+
+(* Slack's sentences add to its code and never replace it, so an answer
+   whose metadata is missing or malformed has none: the code alone stands. *)
+let response_messages json =
+  match
+    Option.bind
+      (Gate_rest_json.object_field "response_metadata" json)
+      (Gate_rest_json.string_list_field "messages")
+  with
+  | Some lines -> lines
+  | None -> []
+
+let refusal_of_code ?(messages = []) code =
+  Slack_api { error = code; messages; outcome = refusal_outcome_of_code code }
+
+(* An answer without Slack's code is not Slack's verdict: [Other], so a send
+   that may have landed is never reported as refused. *)
+let refusal_of_answer json =
+  match Gate_rest_json.string_field "error" json with
+  | Some code -> refusal_of_code ~messages:(response_messages json) code
+  | None -> Other "ok=false without an error code"
 
 (* Slack's native [markdown_text] field accepts at most 12,000 characters.
    We don't split here (caller responsibility, matching
@@ -93,12 +129,7 @@ let parse_post_json_response ~body =
       match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
     in
     if not ok then
-      let err =
-        match Gate_rest_json.string_field "error" json with
-        | Some e -> e
-        | None -> "unknown error"
-      in
-      Error (Slack_api { error = err })
+      Error (refusal_of_answer json)
     else
       (match Gate_rest_json.string_field "ts" json with
        | Some ts -> Ok ts
@@ -134,7 +165,7 @@ let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
   let body = Yojson.Safe.to_string (`Assoc fields) in
   (url, headers, body)
 
-let parse_ok_unit_response ~default_error ~status ~body =
+let parse_ok_unit_response ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
@@ -143,17 +174,10 @@ let parse_ok_unit_response ~default_error ~status ~body =
       let ok =
         match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
       in
-      if ok then Ok ()
-      else
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> default_error
-        in
-        Error (Slack_api { error = err })
+      if ok then Ok () else Error (refusal_of_answer json)
 
 let parse_edit_message_response ~status ~body =
-  parse_ok_unit_response ~default_error:"chat.update failed" ~status ~body
+  parse_ok_unit_response ~status ~body
 
 let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~ts ~text ?blocks () =
@@ -182,7 +206,7 @@ let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
   (url, headers, body)
 
 let parse_post_ephemeral_response ~status ~body =
-  parse_ok_unit_response ~default_error:"chat.postEphemeral failed" ~status ~body
+  parse_ok_unit_response ~status ~body
 
 let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~user_id ~text ?thread_ts () =
@@ -223,12 +247,7 @@ let parse_auth_test_response ~status ~body =
       match Gate_rest_json.bool_field "ok" json with
       | None -> Error (Other "auth.test requires a boolean 'ok'")
       | Some false ->
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> "auth.test failed"
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       | Some true ->
         (match Gate_rest_json.string_field "user_id" json with
          | Some user_id ->
@@ -297,12 +316,7 @@ let parse_users_info_response ~status ~body =
         match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
       in
       if not ok then
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> "users.info failed"
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       else
         (match Gate_rest_json.object_field "user" json with
          | Some user ->
@@ -351,12 +365,7 @@ let parse_conversations_info_response ~status ~body =
         match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
       in
       if not ok then
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> "conversations.info failed"
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       else
         (match Gate_rest_json.object_field "channel" json with
          | Some channel ->
@@ -404,12 +413,7 @@ let parse_bots_info_response ~status ~body =
         match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
       in
       if not ok then
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> "bots.info failed"
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       else
         let bot = Gate_rest_json.object_field "bot" json in
         match Option.bind bot (Gate_rest_json.string_field "app_id") with
@@ -523,15 +527,7 @@ let parse_messages_page method_ ~status ~body =
       if method_ = Replies && Option.is_none ok then
         Error (Other "ok must be a boolean")
       else if ok <> Some true then
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None ->
-              (match method_ with
-               | History -> "conversations.history failed"
-               | Replies -> "conversations.replies failed")
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       else
         match Gate_rest_json.to_yojson json with
         | `Assoc fields ->
@@ -653,7 +649,7 @@ type reaction_outcome =
 type add_reaction_error =
   | Rate_limited of { retry_after_sec : float option }
   | Server_error of { error : string }
-  | Rejected of { error : string }
+  | Rejected of { error : string; messages : string list }
   | Transport of error
 
 let pp_add_reaction_error fmt = function
@@ -663,8 +659,14 @@ let pp_add_reaction_error fmt = function
     Format.fprintf fmt "slack api: ratelimited, no Retry-After given"
   | Server_error { error } ->
     Format.fprintf fmt "slack api: %s (Slack may have applied part of the call)" error
-  | Rejected { error } -> Format.fprintf fmt "slack api: %s" error
+  | Rejected { error; _ } -> Format.fprintf fmt "slack api: %s" error
   | Transport error -> pp_error fmt error
+
+let add_reaction_error_reason = function
+  | Rejected { messages; _ } as error ->
+    String.concat "\n" (Format.asprintf "%a" pp_add_reaction_error error :: messages)
+  | (Rate_limited _ | Server_error _ | Transport _) as error ->
+    Format.asprintf "%a" pp_add_reaction_error error
 
 let http_too_many_requests = 429
 
@@ -712,9 +714,11 @@ let parse_add_reaction_response (response : Masc_http_client.response) =
        | Some true, _ -> Ok Reaction_added
        | (Some false | None), Some "already_reacted" -> Ok Reaction_already_present
        | (Some false | None), Some "ratelimited" -> Error (rate_limited ())
-       | (Some false | None), Some (("fatal_error" | "internal_error") as error) ->
-         Error (Server_error { error })
-       | (Some false | None), Some error -> Error (Rejected { error })
+       | (Some false | None), Some error ->
+         (match refusal_outcome_of_code error with
+          | May_have_applied -> Error (Server_error { error })
+          | Applied_nothing ->
+            Error (Rejected { error; messages = response_messages json }))
        | (Some false | None), None -> Error (Transport (Other "ok=false without an error code")))
 
 let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
@@ -958,12 +962,7 @@ let parse_get_upload_url_response ~status ~body =
         | None -> false
       in
       if not ok then
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> "files.getUploadURLExternal failed"
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       else
         (match
            Gate_rest_json.string_field "upload_url" json,
@@ -1070,12 +1069,7 @@ let parse_complete_upload_response ~status ~body =
         | None -> false
       in
       if not ok then
-        let err =
-          match Gate_rest_json.string_field "error" json with
-          | Some e -> e
-          | None -> "files.completeUploadExternal failed"
-        in
-        Error (Slack_api { error = err })
+        Error (refusal_of_answer json)
       else
         (match Gate_rest_json.to_yojson json with
          | `Assoc fields ->

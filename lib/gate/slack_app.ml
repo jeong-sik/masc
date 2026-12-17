@@ -39,7 +39,7 @@ let call_error_of_rest : Slack_rest_client.error -> slack_call_error = function
     Rate_limited
   | Http_status { code; body = _ } when code >= 500 && code <= 599 -> Server_error code
   | Http_status { code; body } -> Http_status { code; body }
-  | Slack_api { error } -> Slack_api (slack_api_error_of_string error)
+  | Slack_api { error; _ } -> Slack_api (slack_api_error_of_string error)
   | Other detail -> Malformed_response detail
 
 let retryable = function

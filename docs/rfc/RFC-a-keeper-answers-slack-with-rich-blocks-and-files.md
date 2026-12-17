@@ -33,6 +33,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 - **[사실]** Keeper 블록의 버튼을 누르면 ack 만 하고 버린다(`slack_gateway_state.ml:828`).
 - **[결정]** 템플릿은 Slack 공식 Block Kit 템플릿의 분류를 본뜬다(사용자, 12-14).
 - **[결정]** 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합). 이 RFC 에 넣지 않는다.
+- **[결정]** 받은 파일 길(층 5b)은 옛 이미지 항목을 읽지 않고 한 번에 바꾼다(hard cut, 사용자 12-14). 업그레이드 때 큐에 남은 Slack 작업은 거절된다.
 - **[제안]** 여섯 가지를 한다.
   1. Slack 이 거절한 이유를 Keeper 에게 그대로 돌려준다(§3.1).
   2. 블록과 파일을 한 메시지로 보낸다(§3.2).
@@ -81,7 +82,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 `ok:false` 면 `error` 와 `response_metadata.messages` 를 도구 결과에 그대로 싣는다.
 
 ```
-Slack refused the message: invalid_blocks
+slack send failed: Slack API error: invalid_blocks
 [ERROR] Block type is not supported in this container [json-pointer:/blocks/0]
 ```
 
@@ -93,7 +94,13 @@ masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이
 - 아직 아무 단계도 적용되지 않았고 현재 호출의 거절(`invalid_blocks` 등)이나 rate limit 으로 메시지가 생기지 않았음을 확인하면 `Proven_pre_effect` 다.
 - `internal_error`·`fatal_error` 와 전송 실패는 `Effect_outcome_unknown` 이다. 메시지가 생겼는지 모른다.
 
-`ok:true` 인데 `warning` 이나 `response_metadata.messages` 가 있으면 그것도 결과에 싣는다.
+`ok:true` 의 `warning` 은 싣지 않는다. `chat.postMessage` 가 문서에 적은 경고는 HTTP charset 알림이라 Keeper 가 고칠 수 없다.
+
+Slack 의 답은 `Slack_rest_client` 경계에서 한 번 읽는다.
+`refusal_of_answer` 가 코드와 Slack 문장, 적용 여부(`Applied_nothing | May_have_applied`)를 담은 `Slack_api` 를 만든다.
+`fatal_error`·`internal_error` 를 `May_have_applied` 로 읽는 곳은 `refusal_outcome_of_code` 하나다.
+반응·스트림·글 올리기·파일 올리기가 이 값을 같이 쓰고, 쓰는 자리에서는 코드 문자열을 보지 않는다.
+코드가 없는 `ok:false` 는 Slack 의 판정이 아니므로 `Other`(결과 모름)다.
 
 `keeper_surface_post`, §3.4 의 도구, 승인 뒤 다시 보내기가 모두 이 규칙을 쓴다.
 
@@ -288,7 +295,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 **바뀌는 자료 모양(층 5b).**
 
 - operation 의 `connector_attachments` 항목은 지금 `{kind:"slack_image", attachment_id}` 하나다(`lib/keeper/keeper_chat_operation_payload.ml:463-475`). 층 5b(§5)에서 이것을 `{kind:"slack_file", file_id, name, mimetype, size, url}` 로 바꾼다. `kind` 와 `file_id` 는 필수이고 나머지 필드의 미수신 값은 `null` 이다.
-- 기존 `slack_image`를 담은 대기 작업의 처리 방식은 아직 미정이다(§8). 첨부가 없는 Slack 작업과 다른 커넥터의 작업은 그대로 처리한다.
+- hard cut 이다(사용자 결정, 12-14). 옛 `slack_image` 항목 reader 는 만들지 않는다. 층 5b 의 changelog 에 Fresh state required 를 적는다. 업그레이드 때 큐에 남은 Slack operation 은 strict reader 가 거절한다. 첨부가 없는 Slack 작업과 다른 커넥터의 작업은 그대로 처리한다.
 - 턴 시작 로더는 지금 이미지만 받는다(`server_routes_http_keeper_stream.ml:731-735`). 층 5b 에서 문서와 `Text` 를 받게 넓힌다.
 
 주변(ambient) 메시지와 기록 읽기(poll) 길은 바꾸지 않는다(§4).
@@ -359,7 +366,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 템플릿 중첩 `attachment_id` 가 Gate 입력과 50블록 사전 계산에 포함된다. 블록 49개와 이미지 한 개는 보존하고 50개와 이미지 한 개는 업로드 전에 거절한다. 본문 게시 뒤 파일만 거절되면 해당 파일 재시도 후에도 본문은 한 번만 보인다 |
 | 3 | 템플릿 읽기·검사·채우기, 읽기 도구, seed 8개(§3.3) | seed 8개를 예시로 채워 보낸 결과가 모두 `ok` 다. `fields` 2,000자·`*`/`\n` 치환, `value` 128자 제한, `https://` 전용 URL·시크릿 쿼리 가림, `once` 단독 `actions` 제약, 단조 증가 `n` 이 검사된다 |
 | 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 출처를 확인할 수 없는 원시 `slack_file` 참조는 거절된다. `cards[].image`에 `Connector_inbound` 첨부를 넣으면 업로드와 게시가 모두 0건이다 |
-| 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 §8에서 정한 대기 작업 처리는 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
+| 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 hard cut 전환은 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
 | 6 | 템플릿 버튼(§3.6) | `Mention_or_thread` 연결에서 `approval` 템플릿과 직접 쓴 승인 버튼을 각각 보내면 둘 다 거절되고 업로드·게시가 0건이다. 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |
 
 층 1 은 혼자 쓸모가 있고 작다. 먼저 낸다.
@@ -375,10 +382,12 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | `data_table` 은 어떻게 보이는가 | 4줄을 `page_size: 2` 로 보내자 2쪽 표가 됐다. 검색·확대·열 정렬 메뉴가 붙었다 |
 | 답 스트림 `blocks` 청크 | `data_table`·`table`·`data_visualization`·`carousel`·`actions` 모두 `ok` 다. 글 청크와 번갈아 보내자 보낸 순서대로 한 메시지에 그려졌다. `stopStream` 의 `blocks` 는 맨 끝에 붙었다 |
 | Keeper 답의 마크다운 표 | Keeper 앱 DM 에서 표로 그려졌다(`<table>` 요소). 이것만 masc 를 거쳤다 |
-| 시험 앱 scope | 두 앱 모두 `files:read`·`files:write` 가 없다. 그래서 받은 이미지 내려받기, 파일 올리기를 재지 못했다 |
-| `completeUploadExternal` 의 `blocks` | 재지 못함(층 0) |
-| 공유하지 않은 파일의 `slack_file` | 재지 못함(층 0) |
-| `data_table` 의 최대 줄 수 | 재지 못함(층 0). 문서에 없다 |
+| 시험 앱 scope | 처음엔 `files:read`·`files:write` 가 없었다. 운영자가 두 앱에 더하고 다시 설치한 뒤 아래 네 줄을 쟀다 |
+| `completeUploadExternal` 의 `blocks` | `ok` 다. `markdown`+`data_table`, `markdown`+`data_visualization` 을 CSV 파일과 보내자 글·표(또는 차트)·파일 미리보기가 한 메시지에 그려졌다 |
+| 같은 호출에 `initial_comment` 도 주면 | `ok` 지만 `initial_comment` 만 보이고 `blocks` 는 버려진다 |
+| 공유하지 않은 파일의 `slack_file` | `channel_id` 없이 올린 PNG 를 바로 `image` 블록(`slack_file {id}`)으로 보내자 `ok` 이고, 올린 봇이 아닌 채널 사람(워크스페이스 주인)의 화면에 그려졌다 |
+| `data_table` 의 최대 줄 수 | `rows` 는 201개까지다(머리 줄 포함). 1001개를 보내자 `invalid_blocks`, 「no more than 201 items allowed [json-pointer:/blocks/0/rows]」. 101개는 그려졌다 |
+| 일반 메시지의 `data_visualization` 개수 | 2개까지다. 3개를 보내자 `invalid_blocks`, 「A message can contain a maximum of 2 data_visualization blocks [json-pointer:/blocks/2]」 |
 | 스트림한 메시지나 블록 메시지를 `chat.update` 로 고치기 | 재지 못함(층 6) |
 | 세션이 `processing` 이고 스트림이 열린 DM 스레드에 보통 메시지를 올리면 | 재지 못함(층 0). 진행 표시와 정지 버튼이 어떻게 되는지 본다 |
 
@@ -388,16 +397,10 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 - 앱 봇 scope 에 `files:read`·`files:write` 가 있는지 본다. `docs/CONNECTOR-CONFIG-SCHEMA.md` 의 manifest 에는 있다. 더했으면 앱을 다시 설치한다.
 - 층 6 을 쓰려면 앱의 Interactivity 를 켠다. Socket Mode 라 요청 URL 은 필요 없다.
-- 층 5b 배포 전 §8의 전환 방식을 정하고 대기 중인 이미지 첨부 작업 수, 처리 결과와 재전송 안내를 확인한다.
+- 층 5b 는 hard cut 이다. 배포 전에 대기 중인 Slack 이미지 첨부 작업이 비었는지 확인한다.
 
 ## 8. 열린 질문
 
-- `completeUploadExternal` 의 `blocks` 가 `data_table`·`data_visualization` 을 받는가.
-- `channel_id` 없이 올린 파일의 `slack_file` 이미지 블록이 채널 사람에게 보이는가.
-- `data_table` 은 몇 줄까지 받는가.
-- 메시지 하나의 `data_visualization` 2개 제한은 Slackbot MCP 응답 문서에 있다. 일반 메시지에도 있는가.
+- 워크스페이스 주인이 아닌 보통 사람에게도 공유하지 않은 파일의 `slack_file` 이미지가 보이는가. §6 은 주인 화면만 봤다.
 - §3.5 의 인라인 읽기 상한(256 KiB, `Output_too_large`)을 넘는 큰 `Text` 파일(수 MB CSV·로그)과 미지원 파일(zip 등)은 Keeper sandbox 에 놓아 도구로 읽게 할 것인가.
 - 워크스페이스가 자기 템플릿을 더하게 할 것인가. 더한다면 같은 id 는 어느 쪽이 이기는가.
-- 층 5b에서 기존 Slack 이미지 작업을 어떻게 처리할 것인가. 두 방안 중 하나를 정해 5b의 회귀시험과 변경 기록에 반영한다.
-  - 기존 `slack_image` 읽기를 유지하면 큐에 있는 이미지와 새로 들어오는 이미지를 기존 첨부 경로로 처리한다. 이미지 이외의 파일부터 `slack_file`로 받는다.
-  - 모든 파일을 한 번에 전환하면 릴리스에 `Fresh state required`를 명시한다. 전환 전에 기존 큐를 비우고 남은 구형 작업은 실패 이유와 함께 종료해 재시도 대상에서 제외한다. 원래 스레드에 재전송 요청을 한 번 남긴다. 안내를 전하지 못하면 운영자가 작업 ID와 미전달 사유를 확인할 수 있게 한다.

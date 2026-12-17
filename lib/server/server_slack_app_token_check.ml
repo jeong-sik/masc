@@ -26,10 +26,11 @@ let slack_api ~clock =
   }
 ;;
 
-(* Only an [ok=false] answer is a refusal. A status code or a body that could
-   not be read says nothing about the token. [Unknown] is a name this server
-   does not classify; it is also what the REST client reports for an
-   [ok=false] answer that carries no name at all. *)
+(* Only an [ok=false] answer that names a code is a refusal. A status code, a
+   body that could not be read, or an [ok=false] answer without a code says
+   nothing about the token: the REST client reports the last as [Other], which
+   arrives here as [Malformed_response]. [Unknown] is a code this server does
+   not classify. *)
 let failure_of ~token (error : Slack_app.slack_call_error) =
   match error with
   | Slack_api (Auth_rejected _ | Missing_scope | Unknown _) -> Refused { token; error }

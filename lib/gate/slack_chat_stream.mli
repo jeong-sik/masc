@@ -65,13 +65,18 @@ type error =
   | Server_error of { error : string }
       (** [fatal_error] or [internal_error]: Slack says part of the call may
           have been applied. *)
-  | Rejected of { error : string }
-      (** Any other [ok=false] code. Nothing was applied. *)
+  | Rejected of { error : string; messages : string list }
+      (** Any other [ok=false] code, with Slack's
+          [response_metadata.messages]. Nothing was applied. *)
   | Transport of Slack_rest_client.error
       (** No Slack verdict: the request failed, the status was not 2xx, or
           the body was not Slack's JSON. *)
 
 val pp_error : Format.formatter -> error -> unit
+
+val keeper_reason : error -> string
+(** What the Keeper reads: {!pp_error}, and for [Rejected] each of Slack's
+    sentences on its own line under it. *)
 
 (** What a call does when Slack answers with a rate limit, which applied
     nothing. *)

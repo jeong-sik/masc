@@ -28,6 +28,10 @@ val int_field : string -> t -> int option
 val object_field : string -> t -> t option
 (** [None] when the field is absent or is not an object. *)
 
+val string_list_field : string -> t -> string list option
+(** [None] when the field is absent, is not a list, or holds an item that is
+    not a string. *)
+
 val to_yojson : t -> Yojson.Safe.t
 (** The parsed value. This is a projection of something {!parse} has already
     accepted, not a way around it: no document reaches here with a repeated

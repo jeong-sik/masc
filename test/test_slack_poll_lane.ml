@@ -23,7 +23,7 @@ let history_message ?(user = Some "U1") ?(bot_id = None) ?(subtype = None)
 let error_kind = function
   | Rest.Network _ -> "network"
   | Rest.Http_status _ -> "http_status"
-  | Rest.Slack_api { error = _ } -> "slack_api"
+  | Rest.Slack_api _ -> "slack_api"
   | Rest.Other _ -> "other"
 
 let test_parse_ok_page () =
@@ -58,7 +58,7 @@ let test_parse_ok_page () =
 let test_parse_slack_api_error () =
   let body = {| { "ok": false, "error": "missing_scope" } |} in
   match Rest.parse_conversations_history_response ~status:200 ~body with
-  | Error (Rest.Slack_api { error }) -> check string "error label" "missing_scope" error
+  | Error (Rest.Slack_api { error; _ }) -> check string "error label" "missing_scope" error
   | _ -> failwith "expected slack_api"
 ;;
 

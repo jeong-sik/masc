@@ -75,7 +75,7 @@ let test_parse_post_response_slack_error () =
     R.parse_post_response ~status:200
       ~body:{|{"ok":false,"error":"channel_not_found"}|}
   with
-  | Error (R.Slack_api { error = "channel_not_found" }) -> ()
+  | Error (R.Slack_api { error = "channel_not_found"; _ }) -> ()
   | Ok _ -> fail "expected Slack_api error"
   | Error err ->
       failf "expected Slack_api channel_not_found, got %s"
@@ -139,7 +139,7 @@ let test_bots_info_names_the_app () =
     match R.parse_bots_info_response ~status ~body with
     | Ok { R.app_id; name = None } -> "app " ^ app_id
     | Ok { R.app_id; name = Some name } -> Printf.sprintf "app %s named %s" app_id name
-    | Error (R.Slack_api { error }) -> "slack " ^ error
+    | Error (R.Slack_api { error; _ }) -> "slack " ^ error
     | Error (R.Http_status { code; _ }) -> Printf.sprintf "http %d" code
     | Error (R.Other _) -> "malformed"
     | Error (R.Network _) -> "network"
@@ -187,7 +187,7 @@ let test_opening_call_errors_decide_a_retry () =
   let module A = Slack_app in
   let decoded error = A.call_error_of_rest error in
   let retries error = A.retryable (decoded error) in
-  let slack name = R.Slack_api { error = name } in
+  let slack name = R.refusal_of_code name in
   check bool "a network failure retries" true (retries (R.Network "reset"));
   check bool "HTTP 429 retries" true
     (decoded (R.Http_status { code = 429; body = "" }) = A.Rate_limited
@@ -240,7 +240,7 @@ let test_parse_auth_test_response_slack_error () =
     R.parse_auth_test_response ~status:200
       ~body:{|{"ok":false,"error":"invalid_auth"}|}
   with
-  | Error (R.Slack_api { error = "invalid_auth" }) -> ()
+  | Error (R.Slack_api { error = "invalid_auth"; _ }) -> ()
   | Ok _ -> fail "expected Slack_api error"
   | Error err ->
       failf "expected invalid_auth, got %s" (Format.asprintf "%a" R.pp_error err)
@@ -294,7 +294,7 @@ let test_parse_users_info_failures_are_typed () =
      R.parse_users_info_response ~status:200
        ~body:{|{"ok":false,"error":"missing_scope"}|}
    with
-  | Error (R.Slack_api { error }) -> check string "error" "missing_scope" error
+  | Error (R.Slack_api { error; _ }) -> check string "error" "missing_scope" error
   | Ok _ | Error _ -> fail "ok=false must be Slack_api");
   (match R.parse_users_info_response ~status:429 ~body:"rate limited" with
   | Error (R.Http_status { code; _ }) -> check int "status" 429 code
@@ -419,15 +419,14 @@ let test_parse_conversations_replies_errors () =
      R.parse_conversations_replies_response ~status:200
        ~body:{|{"ok":false,"error":"thread_not_found"}|}
    with
-   | Error (R.Slack_api { error = "thread_not_found" }) -> ()
+   | Error (R.Slack_api { error = "thread_not_found"; _ }) -> ()
    | Ok _ | Error _ -> fail "ok=false must be Slack_api thread_not_found");
   (match
      R.parse_conversations_replies_response ~status:200 ~body:{|{"ok":false}|}
    with
-   | Error (R.Slack_api { error }) ->
-       check string "fallback error names the method" "conversations.replies failed"
-         error
-   | Ok _ | Error _ -> fail "ok=false without error must be Slack_api");
+   | Error (R.Other _) -> ()
+   | Ok _ | Error _ ->
+     fail "ok=false without Slack's code is no Slack verdict, so it is Other");
   (match R.parse_conversations_replies_response ~status:429 ~body:"too many" with
    | Error (R.Http_status { code; _ }) -> check int "status" 429 code
    | Ok _ | Error _ -> fail "non-2xx must be Http_status");
@@ -542,7 +541,7 @@ let test_upload_step1_get_upload_url_builder_and_parser () =
      R.parse_get_upload_url_response ~status:200
        ~body:{|{"ok":false,"error":"missing_scope"}|}
    with
-   | Error (R.Slack_api { error = "missing_scope" }) -> ()
+   | Error (R.Slack_api { error = "missing_scope"; _ }) -> ()
    | Ok _ | Error _ -> fail "missing_scope must be Slack_api")
 
 let test_upload_step2_binary_request_builder () =
@@ -627,7 +626,7 @@ let test_upload_step3_complete_builder_and_parser () =
      R.parse_complete_upload_response ~status:200
        ~body:{|{"ok":false,"error":"channel_not_found"}|}
    with
-   | Error (R.Slack_api { error = "channel_not_found" }) -> ()
+   | Error (R.Slack_api { error = "channel_not_found"; _ }) -> ()
    | Ok _ | Error _ -> fail "ok=false must be Slack_api")
 
 let test_edit_message_request_and_response () =
@@ -655,7 +654,7 @@ let test_edit_message_request_and_response () =
    | Ok () -> ()
    | Error e -> failf "expected Ok (), got %a" R.pp_error e);
   (match R.parse_edit_message_response ~status:200 ~body:{|{"ok":false,"error":"message_not_found"}|} with
-   | Error (R.Slack_api { error = "message_not_found" }) -> ()
+   | Error (R.Slack_api { error = "message_not_found"; _ }) -> ()
    | Ok () | Error _ -> fail "expected Slack_api message_not_found");
   (match R.parse_edit_message_response ~status:500 ~body:"err" with
    | Error (R.Http_status { code = 500; _ }) -> ()
@@ -681,12 +680,36 @@ let test_post_ephemeral_request_and_response () =
    | Ok () -> ()
    | Error e -> failf "expected Ok (), got %a" R.pp_error e);
   (match R.parse_post_ephemeral_response ~status:200 ~body:{|{"ok":false,"error":"user_not_in_channel"}|} with
-   | Error (R.Slack_api { error = "user_not_in_channel" }) -> ()
+   | Error (R.Slack_api { error = "user_not_in_channel"; _ }) -> ()
    | Ok () | Error _ -> fail "expected Slack_api user_not_in_channel")
+
+(* Slack says only fatal_error and internal_error may leave a call partly
+   applied; every other ok=false code applied nothing. *)
+let test_parse_add_reaction_response_splits_partial_codes () =
+  let parse body =
+    R.parse_add_reaction_response
+      { Masc_http_client.status = 200; headers = []; body }
+  in
+  List.iter
+    (fun code ->
+      match parse (Printf.sprintf {|{"ok":false,"error":%S}|} code) with
+      | Error (R.Server_error { error }) -> check string "code" code error
+      | Ok _ | Error (R.Rate_limited _ | R.Rejected _ | R.Transport _) ->
+        failf "%s may have applied, so it is Server_error" code)
+    [ "fatal_error"; "internal_error" ];
+  match parse {|{"ok":false,"error":"channel_not_found"}|} with
+  | Error (R.Rejected { error; _ }) -> check string "code" "channel_not_found" error
+  | Ok _ | Error (R.Rate_limited _ | R.Server_error _ | R.Transport _) ->
+    fail "any other code applied nothing, so it is Rejected"
 
 let () =
   run "Slack_rest_client"
     [
+      ( "add_reaction",
+        [
+          test_case "fatal and internal codes may have applied" `Quick
+            test_parse_add_reaction_response_splits_partial_codes;
+        ] );
       ( "conversations_history",
         [
           test_case "percent-encodes base64 cursor" `Quick

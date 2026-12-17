@@ -37,7 +37,7 @@ type error =
   | Streaming_mode_mismatch
   | Rate_limited of { retry_after_sec : float option }
   | Server_error of { error : string }
-  | Rejected of { error : string }
+  | Rejected of { error : string; messages : string list }
   | Transport of Slack_rest_client.error
 
 let pp_error fmt = function
@@ -53,8 +53,15 @@ let pp_error fmt = function
   | Server_error { error } ->
     Format.fprintf fmt "slack api: %s (Slack may have applied part of the call)"
       error
-  | Rejected { error } -> Format.fprintf fmt "slack api: %s" error
+  | Rejected { error; _ } -> Format.fprintf fmt "slack api: %s" error
   | Transport error -> Slack_rest_client.pp_error fmt error
+
+let keeper_reason = function
+  | Rejected { messages; _ } as error ->
+    String.concat "\n" (Format.asprintf "%a" pp_error error :: messages)
+  | ( Not_in_streaming_state | Stopped_by_user | Streaming_mode_mismatch
+    | Rate_limited _ | Server_error _ | Transport _ ) as error ->
+    Format.asprintf "%a" pp_error error
 
 let task_status_wire = function
   | Task_in_progress -> "in_progress"
@@ -85,13 +92,15 @@ let recipient_fields = function
 
 let http_too_many_requests = 429
 
-let classify_refusal ~retry_after_sec = function
+let classify_refusal ~retry_after_sec ~messages = function
   | "message_not_in_streaming_state" -> Not_in_streaming_state
   | "stopped_by_user" -> Stopped_by_user
   | "streaming_mode_mismatch" -> Streaming_mode_mismatch
   | "ratelimited" -> Rate_limited { retry_after_sec }
-  | ("fatal_error" | "internal_error") as error -> Server_error { error }
-  | error -> Rejected { error }
+  | error ->
+    (match Slack_rest_client.refusal_outcome_of_code error with
+     | Slack_rest_client.May_have_applied -> Server_error { error }
+     | Slack_rest_client.Applied_nothing -> Rejected { error; messages })
 
 (* [Ok json] is Slack's [ok=true] answer. *)
 let parse_response (response : Masc_http_client.response) =
@@ -117,7 +126,9 @@ let parse_response (response : Masc_http_client.response) =
        with
        | Some true, _ -> Ok json
        | (Some false | None), Some error ->
-         Error (classify_refusal ~retry_after_sec error)
+         Error
+           (classify_refusal ~retry_after_sec
+              ~messages:(Slack_rest_client.response_messages json) error)
        | (Some false | None), None ->
          Error
            (Transport (Slack_rest_client.Other "ok=false without an error code")))
@@ -282,7 +293,7 @@ let set_suggested_prompts_fields ~channel_id ?title ~prompts () =
 let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
     ~prompts () =
   match normalize_suggested_prompts prompts with
-  | [] -> Error (Rejected { error = "empty_prompts" })
+  | [] -> Error (Rejected { error = "empty_prompts"; messages = [] })
   | normalized ->
     let fields =
       set_suggested_prompts_fields ~channel_id ?title ~prompts:normalized ()

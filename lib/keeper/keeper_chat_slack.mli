@@ -27,25 +27,37 @@ type session_status = Slack_chat_stream.session_status =
   | Session_suspended
   | Session_closed
 
-type error =
+type error = Slack_rest_client.error =
   | Network of string
   | Http_status of { code : int; body : string }
-  | Slack_api of { error : string }
+  | Slack_api of
+      { error : string
+      ; messages : string list
+      ; outcome : Slack_rest_client.refusal_outcome
+      }
+      (** Slack's [ok=false]: its [error] code, its
+          [response_metadata.messages] (the sentences that say which part of
+          the request it refused and why), and whether part of the call may
+          have been applied. *)
   | Other of string
 
 val pp_error : Format.formatter -> error -> unit
+(** One line. For [Slack_api], the code only: log lines and delivery records
+    read this. *)
 
-val error_of_rest_error : Slack_rest_client.error -> error
-(** Map a {!Slack_rest_client.error} into {!error}. *)
+val keeper_reason : error -> string
+(** What the Keeper reads when a send fails: {!pp_error}, and for [Slack_api]
+    each of Slack's sentences on its own line under it, then a line saying
+    part of the call may have been applied when that is Slack's answer. *)
 
 val effect_disposition : error -> Tool_result.failure_effect_disposition
 (** [effect_disposition error] states what the Slack transport proves about
-    the requested send. Slack answers every Web API call with HTTP 200 and
-    [{ ok, error? }] ({!Slack_rest_client}), so [Slack_api] is a
-    logical refusal of a request Slack fully received and declined to act on
-    — the message was not posted. Callers turn this into
-    {!Tool_result.Proven_pre_effect} so the refusal stays correctable inside
-    the provider turn instead of reaching the terminal effect boundary. *)
+    the requested send. A [Slack_api] refusal whose outcome is
+    [Applied_nothing] is a request Slack fully received and declined to act
+    on, so it is {!Tool_result.Proven_pre_effect} and stays correctable inside
+    the provider turn. [May_have_applied] ([fatal_error], [internal_error]),
+    a network failure, a non-2xx status and an unreadable answer are
+    {!Tool_result.Effect_outcome_unknown}. *)
 
 val send_message_with_blocks :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

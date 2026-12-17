@@ -170,7 +170,7 @@ class Lasting(unittest.TestCase):
             ([e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, lucky),), 1.0)],
              "brin: the scores name con, dex, int, luck, str, wis; basic scores str, dex, con, int, wis, cha"),
             ([*opened, e.SeatJoined(1, "kiri", "kiri", False, Abilities.of({**SCORES.to_json(), "str": 19}), 3.0)],
-             "kiri: str is outside 3..18"),
+             "kiri: str is outside basic's scores 3..18"),
             ([*opened, e.Declared(1, "brin", "문을 찬다", "luck", Check(die=10, modifier=0, dc=12), 3.0)],
              "brin declared with luck, which basic does not score"),
         ):

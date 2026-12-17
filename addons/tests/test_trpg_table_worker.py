@@ -309,7 +309,7 @@ class OverStdio(unittest.TestCase):
         for abilities, problem in (
                 (SCORES[:-1], "brin: the scores name con, dex, int, str, wis; basic scores str, dex, con, int, wis, cha"),
                 ([*SCORES, SCORES[0]], "brin.abilities names str twice"),
-                ([*SCORES[:-1], {"ability": "cha", "score": 19}], "brin: cha is outside 3..18"),
+                ([*SCORES[:-1], {"ability": "cha", "score": 19}], "brin: cha is outside basic's scores 3..18"),
                 ([*SCORES[:-1], {"ability": "cha"}], "brin.abilities[]: missing fields: score")):
             with self.subTest(problem=problem):
                 party = [{**brin, "abilities": abilities}]

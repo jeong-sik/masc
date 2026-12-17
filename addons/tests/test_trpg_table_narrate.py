@@ -137,7 +137,8 @@ class Prompt(unittest.TestCase):
         for token in ("{{dc_min}}", "{{rules}}"):
             with self.subTest(token=token), self.assertRaisesRegex(LogError, f"names no {token}"):
                 template_of(SOURCE.replace(token, ""))
-        for left in ("{{seats}}", "{{dc_min", "dc_max}}"):
+        # A token hidden inside another is found too: taking the inner one out leaves the outer one whole.
+        for left in ("{{seats}}", "{{dc_min", "dc_max}}", "{{dc_{{dc_min}}max}}"):
             with self.subTest(left=left), self.assertRaisesRegex(LogError, "a token that stands for nothing"):
                 template_of(SOURCE + left)
 

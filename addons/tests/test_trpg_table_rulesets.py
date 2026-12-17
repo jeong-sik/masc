@@ -4,8 +4,10 @@ the field it gets wrong (addons/trpg-table/rulesets.py)."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 from pathlib import Path
+import random
 import sys
 import tempfile
 import unittest
@@ -14,9 +16,12 @@ PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
+from flow import Flow, Prompts, Refused, dealt  # noqa: E402
 from records import LogError  # noqa: E402
-from rules import Abilities, max_hp, modifier  # noqa: E402
+from rules import Abilities, Ability, Deal, Dice, HitPoints, Member, Said, max_hp, modifier  # noqa: E402
 from rulesets import DEFAULT, DEFAULT_NAME, FOLDER, INDEX, RULESETS, read, ruleset_of, rulesets_of  # noqa: E402
+import screen  # noqa: E402
+from table import Log, Table  # noqa: E402
 
 BASIC = json.loads((FOLDER / "basic.json").read_text(encoding="utf-8"))
 
@@ -78,8 +83,11 @@ class Rulesets(unittest.TestCase):
             (("score",), {"low": 18, "high": 3}, "basic.score.low must not be above basic.score.high"),
             (("dc",), {"low": 30, "high": 5}, "basic.dc.low must not be above basic.dc.high"),
             (("scene_hp", "high"), 1, "basic.scene_hp must not reach above 0"),
-            (("rules",), [], "basic.rules must be one non-blank sentence at least"),
-            (("rules",), ["  "], "basic.rules must be one non-blank sentence at least"),
+            (("rules",), [], "basic.rules must be one sentence at least"),
+            (("rules",), ["  "], r"basic.rules\[0\] must not be blank"),
+            (("abilities", 0, "id"), " ", r"basic.abilities\[0\].id must not be blank"),
+            (("labels", "about", "en"), "\t", "basic.labels.about.en must not be blank"),
+            (("modifiers", "-0"), 0, "basic.modifiers keys must be whole numbers, not '-0'"),
         ):
             with self.subTest(path=path, value=value):
                 with self.assertRaisesRegex(LogError, message):
@@ -105,6 +113,82 @@ class Rulesets(unittest.TestCase):
             (folder / "broken.json").write_text(json.dumps(changed(("dc", "high"), 1)), encoding="utf-8")
             with self.assertRaisesRegex(LogError, "broken.dc.low must not be above broken.dc.high"):
                 read(folder)
+            for written, message in (
+                (b'{"labels": ', "broken.json is not JSON in UTF-8 with each key once: Expecting value"),
+                (b"\xff\xfe", "broken.json is not JSON in UTF-8 with each key once: 'utf-8' codec"),
+                (json.dumps(BASIC)[:-1].encode("utf-8") + b', "dc": {"low": 6, "high": 7}}',
+                 "broken.json is not JSON in UTF-8 with each key once: a key is named twice among labels, "),
+            ):
+                with self.subTest(written=written[:20]):
+                    (folder / "broken.json").write_bytes(written)
+                    with self.assertRaisesRegex(LogError, message):
+                        read(folder)
+            (folder / "broken.json").unlink()
+            (folder / INDEX).write_text('{"default": "basic", "default": "gentle"}', encoding="utf-8")
+            with self.assertRaisesRegex(LogError, "index.json is not JSON in UTF-8 with each key once"):
+                read(folder)
+
+
+def played() -> Table:
+    """A table played by the basic ruleset: a party of one that declared once."""
+    scores = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
+    with tempfile.TemporaryDirectory() as state:
+        flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
+        flow.log.append(list(flow.open("request-1", "두 도적", "ko", (Member("brin", "브린", False, scores),), 1.0)))
+        opening = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을", "effects": [], "ended": False}
+        assert flow.deliver(str(flow.listing()[0]["request_id"]),
+                            {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)
+        declared = flow.declare("brin", "문을 찬다", "str", 3.0)
+        assert not isinstance(declared, Refused), declared
+        flow.log.append(list(declared))
+        table = flow.table()
+        assert table is not None
+        return table
+
+
+class ByTheRuleset(unittest.TestCase):
+    """Each rule is read from the table's ruleset: a ruleset with other numbers
+    deals, rolls, heals and shows by those numbers, not by basic's."""
+
+    OTHER = dataclasses.replace(
+        RULESETS["basic"], name="other", deal=Deal(3, 6, 0), dice=Dice(1, 6), hp=HitPoints(20, "dex", 5),
+        abilities=tuple(dataclasses.replace(ability, short=Said(ability.id.upper() + "!", ability.id + "!"))
+                        for ability in RULESETS["basic"].abilities))
+
+    def test_a_seat_is_dealt_the_ruleset_s_dice_for_each_of_its_abilities(self):
+        two = dataclasses.replace(self.OTHER, abilities=(
+            Ability("might", Said("Might", "완력"), Said("MIG", "완")), Ability("wits", Said("Wits", "꾀"), Said("WIT", "꾀"))),
+            hp=HitPoints(20, "wits", 5))
+        scores = dealt(two, 7, "brin")
+        self.assertEqual(list(scores.to_json()), ["might", "wits"])
+        for ability in ("might", "wits"):
+            rng = random.Random(f"7:scores:brin:{ability}")
+            self.assertEqual(scores.score(ability), sum(rng.randrange(1, 7) for _ in range(3)))
+
+    def test_a_check_rolls_the_ruleset_s_die(self):
+        table = played()
+        member = table.member("brin")
+        assert member is not None
+        flow = Flow(Log(Path(tempfile.gettempdir()) / "unused"), Prompts(""), lambda _request: True)
+        for seed in range(40):
+            other = dataclasses.replace(table, ruleset=self.OTHER, seed=seed)
+            die = random.Random(f"{seed}:{table.round_no}:brin").randrange(1, 7)
+            self.assertEqual(flow.roll(other, member, "str", 10).die, die)
+
+    def test_hit_points_and_the_screen_follow_the_ruleset(self):
+        table = played()
+        member = table.member("brin")
+        assert member is not None
+        other = dataclasses.replace(table, ruleset=self.OTHER)
+        self.assertEqual(other.max_hp_of(member), max(5, 20 + modifier(self.OTHER, 12)))
+        self.assertEqual(table.max_hp_of(member), 12)
+        (die,) = screen.dice(other)
+        self.assertEqual(die["sides"], 6)
+        self.assertTrue(str(die["told"][0]["text"]).startswith("d6 "))
+        party = next(str(line["text"]) for line in screen.lines(other) if "브린" in str(line["text"]))
+        self.assertIn("HP ", party)
+        self.assertIn("str!15 dex!12 con!14 int!10 wis!8 cha!13", party)
+        self.assertIn(f"/{other.max_hp_of(member)}", party)
 
 
 if __name__ == "__main__":

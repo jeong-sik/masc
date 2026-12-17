@@ -126,7 +126,7 @@ class Open(unittest.TestCase):
         cases = [("two party members share a seat", (BRIN, BRIN), "premise", "ko"),
                  ("the operator takes one seat at most", (BRIN, ME, Member("guest", "손님", True, SCORES)), "premise",
                   "ko"),
-                 ("brin: str is outside 3..18", (weak,), "premise", "ko"),
+                 ("brin: str is outside basic's scores 3..18", (weak,), "premise", "ko"),
                  ("each party member has a seat and a name", (blank,), "premise", "ko"),
                  ("a campaign opens with a premise", (BRIN,), "  ", "ko"),
                  ("a campaign opens in a language", (BRIN,), "premise", " ")]

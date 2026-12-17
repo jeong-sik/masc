@@ -23,6 +23,10 @@ class Rules(unittest.TestCase):
     def test_modifier_follows_the_ability_score(self):
         self.assertEqual([modifier(BASIC, score) for score in (3, 7, 8, 9, 10, 11, 12, 13, 14, 18)],
                          [-4, -2, -1, -1, 0, 0, 1, 1, 2, 4])
+        # A score outside the range has no modifier: the table would read one from the other end.
+        for score in (2, 19):
+            with self.subTest(score=score), self.assertRaisesRegex(ValueError, f"{score} is outside basic's scores"):
+                modifier(BASIC, score)
 
     def test_hit_points_follow_constitution(self):
         self.assertEqual(max_hp(BASIC, SCORES), 12)
@@ -51,7 +55,7 @@ class Rules(unittest.TestCase):
     def test_scores_the_ruleset_cannot_play_are_named(self):
         self.assertIsNone(abilities_problem(BASIC, SCORES))
         low = Abilities.of(dict(str=2, dex=12, con=14, int=10, wis=8, cha=13))
-        self.assertEqual(abilities_problem(BASIC, low), "str is outside 3..18")
+        self.assertEqual(abilities_problem(BASIC, low), "str is outside basic's scores 3..18")
         short = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8))
         self.assertEqual(abilities_problem(BASIC, short),
                          "the scores name con, dex, int, str, wis; basic scores str, dex, con, int, wis, cha")

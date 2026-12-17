@@ -7,14 +7,14 @@ from __future__ import annotations
 
 from exports import ABILITY, LANGUAGE, PREMISE, TEXT, THEME, TOOLS as EXPORTED
 from protocol import OUTPUT_SCHEMA
-from rules import ABILITY_MAX, ABILITY_MIN, Ability
+from rules import ABILITY_SCORE, Ability
 
 CONTEXT: dict[str, object] = {
     "type": "object", "additionalProperties": False, "required": ["instance_id", "incarnation"],
     "properties": {"instance_id": TEXT, "incarnation": TEXT}}
 ABILITIES: dict[str, object] = {
     "type": "object", "additionalProperties": False, "required": [ability.value for ability in Ability],
-    "properties": {ability.value: {"type": "integer", "minimum": ABILITY_MIN, "maximum": ABILITY_MAX}
+    "properties": {ability.value: {"type": "integer", "minimum": ABILITY_SCORE.low, "maximum": ABILITY_SCORE.high}
                    for ability in Ability}}
 NOTHING: dict[str, object] = {"type": "array", "maxItems": 0,
                               "items": {"type": "object", "additionalProperties": False, "properties": {}}}

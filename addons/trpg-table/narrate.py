@@ -2,22 +2,75 @@
 
 A request is a function of the table, so the worker lists the same body after
 a restart. The answer is read strictly: a scene the rules cannot apply is
-refused with a reason, never repaired."""
+refused with a reason, never repaired.
+
+The host checks the model's answer against schemas/narrate.json (lane.toml).
+What a scene holds and how far its numbers go is written there once: the
+worker reads it here as it starts, and fills it into the prompt."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from typing import Callable, cast
+from pathlib import Path
+from types import MappingProxyType
+from typing import Callable, Mapping, cast
 
 from records import InvalidResult, LogError
 
 from events import Effect, effect_of_json
-from rules import DC_MAX, DC_MIN, Character, effects_problem
+from rules import Character, Range, effects_problem
+from strict import array, integer, obj, text
 from table import Declaration, Scene, Table
 
 OUTPUT = "narrate"
-SCENE_KEYS = ("dc", "effects", "ended", "narration", "prompt", "situation")
+SCHEMA = Path(__file__).resolve().parent / "schemas" / "narrate.json"
 Fits = Callable[[dict[str, object]], bool]
+
+
+# -- what the schema says of a scene --------------------------------------------
+
+def _range_of(schema: object, label: str) -> Range:
+    number = obj(schema, label)
+    low = integer(number.get("minimum"), f"{label}.minimum")
+    high = integer(number.get("maximum"), f"{label}.maximum")
+    if low > high:
+        raise LogError(f"{label} has a minimum above its maximum")
+    return Range(low, high)
+
+
+def bounds_of(schema: object) -> tuple[tuple[str, ...], Range, Range]:
+    """The fields of a scene, how hard its check may be, and by how much it may
+    change a seat's hit points. The table reads every field of a scene, so one
+    the schema does not require is an error, and so is a number without a
+    minimum and a maximum."""
+    scene = obj(schema, "narrate.json")
+    properties = obj(scene.get("properties"), "properties")
+    fields = tuple(text(name, "required[]") for name in array(scene.get("required"), "required"))
+    if sorted(fields) != sorted(properties):
+        raise LogError(f"narrate.json requires {sorted(fields)} of a scene that holds {sorted(properties)}")
+    effect = obj(obj(properties.get("effects"), "effects").get("items"), "effects.items")
+    return (fields, _range_of(properties.get("dc"), "dc"),
+            _range_of(obj(effect.get("properties"), "effects.items.properties").get("hp_delta"), "hp_delta"))
+
+
+SCENE_FIELDS, DC, HP_DELTA = bounds_of(json.loads(SCHEMA.read_text(encoding="utf-8")))
+# The numbers prompts/narrate.md leaves to the schema, each by the token that stands for it.
+TOKENS: Mapping[str, int] = MappingProxyType({
+    "{{dc_min}}": DC.low, "{{dc_max}}": DC.high, "{{hp_delta_min}}": HP_DELTA.low, "{{hp_delta_max}}": HP_DELTA.high})
+
+
+def prompt_of(source: str) -> str:
+    """The prompt, with the numbers of the schema where its tokens stand. A
+    token the source does not name is an error, and so is one that is left
+    because it stands for nothing."""
+    prompt = source
+    for token, number in TOKENS.items():
+        if token not in source:
+            raise LogError(f"the narrate prompt names no {token}")
+        prompt = prompt.replace(token, str(number))
+    if "{{" in prompt or "}}" in prompt:
+        raise LogError("the narrate prompt has a token that stands for nothing")
+    return prompt
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,16 +153,16 @@ def draft_of(output: object, table: Table) -> Draft | str:
     if not isinstance(output, dict):
         raise InvalidResult("the narrate output must be an object")
     fields = cast(dict[str, object], output)
-    if set(fields) != set(SCENE_KEYS):
-        return f"the scene has exactly the fields {sorted(SCENE_KEYS)}"
+    if set(fields) != set(SCENE_FIELDS):
+        return f"the scene has exactly the fields {sorted(SCENE_FIELDS)}"
     narration, situation, prompt, dc, ended, effects = (fields[k] for k in
                                                         ("narration", "situation", "prompt", "dc", "ended", "effects"))
     if not isinstance(narration, str) or not isinstance(situation, str) or not isinstance(prompt, str):
         return "narration, situation and prompt are text"
     if not all(t.strip() for t in (narration, situation, prompt)):
         return "narration, situation and prompt are non-blank text"
-    if isinstance(dc, bool) or not isinstance(dc, int) or not DC_MIN <= dc <= DC_MAX:
-        return f"dc is an integer in {DC_MIN}..{DC_MAX}"
+    if isinstance(dc, bool) or not isinstance(dc, int) or not DC.holds(dc):
+        return f"dc is an integer in {DC}"
     if not isinstance(ended, bool):
         return "ended is true or false"
     if not isinstance(effects, list):
@@ -118,7 +171,7 @@ def draft_of(output: object, table: Table) -> Draft | str:
         applied = tuple(effect_of_json(effect) for effect in cast(list[object], effects))
     except (LogError, ValueError) as error:
         return str(error)
-    problem = effects_problem(applied, _party(table), opening=target_of(table) == 1)
+    problem = effects_problem(applied, _party(table), HP_DELTA, opening=target_of(table) == 1)
     if problem is not None:
         return problem
     return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), ended, applied)

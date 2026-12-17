@@ -11931,15 +11931,15 @@ let create_wiki_connection_fixture ~base_path ~config =
   put_wiki_page ~config ~now:1_700_172_800. ~slug:"gamma" ~title:"Gamma"
     ~source:"research" ~tags:[ "shared" ] ~body:"needle-gamma" ();
   let gamma_path =
-    match Wiki_pages.load ~base_path with
+    match Masc.Wiki_pages.load ~base_path with
     | Error msg -> Alcotest.fail ("wiki fixture path read failed: " ^ msg)
     | Ok loaded ->
       (match
          List.find_map
            (function
-             | Wiki_pages.Loaded_readable page when String.equal page.slug "gamma" ->
+             | Masc.Wiki_pages.Loaded_readable page when String.equal page.slug "gamma" ->
                  Some page.file
-             | Wiki_pages.Loaded_readable _ | Wiki_pages.Loaded_unreadable _ -> None)
+             | Masc.Wiki_pages.Loaded_readable _ | Masc.Wiki_pages.Loaded_unreadable _ -> None)
            loaded
        with
        | Some path -> path

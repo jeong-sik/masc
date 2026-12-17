@@ -7,15 +7,6 @@
     @since 2.125.0 — extracted from Runtime *)
 
 (* ================================================================ *)
-(* Helpers                                                           *)
-(* ================================================================ *)
-
-(* Delegation to the canonical clamped reader; this was one of
-   four raw copies of the same helper. *)
-let int_of_env_default name ~default ~min_v ~max_v =
-  Env_config_core.get_int_clamped ~default ~min_v ~max_v name
-
-(* ================================================================ *)
 (* Usage helpers                                                     *)
 (* ================================================================ *)
 
@@ -161,13 +152,3 @@ let sanitize_message_utf8 (m : Agent_core.Types.message) : Agent_core.Types.mess
   let sanitized_content = sanitize_content_blocks_utf8 m.content in
   if sanitized_content == m.content then m
   else { m with content = sanitized_content }
-
-(* ================================================================ *)
-(* Concurrency diagnostics (observability only, no throttling)       *)
-(* ================================================================ *)
-
-(** Maximum concurrent model calls — retained for diagnostics/dashboard.
-    No longer enforced via semaphore: llama-server handles slot-based
-    parallelism internally, and cloud APIs return rate-limit errors. *)
-let max_concurrent_models =
-  int_of_env_default "MASC_MAX_CONCURRENT_MODELS" ~default:8 ~min_v:1 ~max_v:128

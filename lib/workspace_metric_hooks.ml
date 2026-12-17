@@ -88,12 +88,10 @@ let observe_agent_lifecycle
       ~details:audit_details
       ~outcome:Audit_log.Success
       ();
-    if Env_config_core.telemetry_enabled ()
-    then (
-      match event with
-      | Session_ended -> Telemetry_eio.track_agent_unbound config ~agent_id ~reason:"session_ended"
-      | Session_bound | Session_rebound ->
-        Telemetry_eio.track_agent_session_bound config ~agent_id ())
+    (match event with
+     | Session_ended -> Telemetry_eio.track_agent_unbound config ~agent_id ~reason:"session_ended"
+     | Session_bound | Session_rebound ->
+       Telemetry_eio.track_agent_session_bound config ~agent_id ())
   with
   | Stdlib.Effect.Unhandled _ as exn ->
     let lifecycle_kind : Workspace_telemetry_drop_event.lifecycle_kind =
@@ -138,24 +136,22 @@ let observe_task_transition_event config (observation : Workspace_hooks.task_obs
        ~details
        ~outcome:Audit_log.Success
        ();
-     if Env_config_core.telemetry_enabled ()
-     then (
-       let record_completion terminal =
-         let duration_ms = match duration_ms with
-           | Some ms when ms >= 0 -> Some ms
-           | Some _ | None -> None in
-         Telemetry_eio.track_task_completed ?duration_ms config ~task_id ~terminal
-       in
-       match transition with
-       | Masc_domain.Claim | Masc_domain.Start ->
-         Telemetry_eio.track_task_started config ~task_id ~agent_id:agent_name
-       | Masc_domain.Done_action ->
-         record_completion Task_outcome_measurement.Approved;
-         Otel_metric_store.record_task_completed ()
-       | Masc_domain.Cancel ->
-         record_completion Task_outcome_measurement.Cancelled;
-         Otel_metric_store.record_task_failed ()
-       | Masc_domain.Release | Masc_domain.Submit_for_verification -> ())
+     let record_completion terminal =
+       let duration_ms = match duration_ms with
+         | Some ms when ms >= 0 -> Some ms
+         | Some _ | None -> None in
+       Telemetry_eio.track_task_completed ?duration_ms config ~task_id ~terminal
+     in
+     match transition with
+     | Masc_domain.Claim | Masc_domain.Start ->
+       Telemetry_eio.track_task_started config ~task_id ~agent_id:agent_name
+     | Masc_domain.Done_action ->
+       record_completion Task_outcome_measurement.Approved;
+       Otel_metric_store.record_task_completed ()
+     | Masc_domain.Cancel ->
+       record_completion Task_outcome_measurement.Cancelled;
+       Otel_metric_store.record_task_failed ()
+     | Masc_domain.Release | Masc_domain.Submit_for_verification -> ()
    with
    | Stdlib.Effect.Unhandled _ as exn ->
      warn_telemetry_drop ~event:(Task_transition transition) exn)

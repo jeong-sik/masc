@@ -228,7 +228,6 @@ let verify_result_json ?runtime_pool ?expected_slots ?expected_ctx ?expected_mod
       ("actual_ctx", Json_util.int_opt_to_json result.actual_ctx);
       ("active_slots_now", `Int result.active_slots_now);
       ("configured_capacity", `Int result.configured_capacity);
-      ("configured_max_concurrent_models", `Int Inference_utils.max_concurrent_models);
       ( "runtime_blocker",
         Json_util.string_opt_to_json
           (Option.map runtime_blocker_label result.runtime_blocker) );

@@ -78,19 +78,11 @@ let declared_entries category =
     entry ~default:row.default_display row.env_name row.description)
 ;;
 
-let host_pressure_entries =
-  [
-    entry ~default:"false" Env_config_core.host_fd_pressure_poller_disabled_env_key
-      "Disable the host fd-pressure poller";
-  ]
-
 let runtime_entries =
   [
     entry ~default:"info" Log.level_env_key "Log level override";
     entry ~default:"debug" Log.routine_level_env_key
       "Routine telemetry log level override (debug|info|warn|error|off)";
-    entry ~default:"true" Env_config_core.telemetry_enabled_env_key
-      "Enable telemetry collection";
     entry ~default:"52428800" "MASC_TELEMETRY_MAX_BYTES"
       "Telemetry JSONL byte cap. Positive values override; non-positive \
        disables byte-cap pruning.";
@@ -162,7 +154,6 @@ let category_specs () =
     ( "runtime"
     , runtime_entries
       @ registry_entries Runtime_section
-      @ host_pressure_entries
       @ declared_entries "runtime" );
     "inference", local_runtime_entries;
     ( "keeper"

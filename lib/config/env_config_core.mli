@@ -161,11 +161,6 @@ val masc_http_base_url_opt : unit -> string option
 val masc_http_base_url : unit -> string
 val masc_http_base_url_result : unit -> (string, string) result
 
-(** {1 Host pressure integration} *)
-
-val host_fd_pressure_poller_disabled_env_key : string
-val host_fd_pressure_poller_disabled : unit -> bool
-
 (** {1 Base path / storage} *)
 
 type base_path_source =
@@ -262,9 +257,3 @@ val resolve_against_base_path : string -> string
 (** {1 Auth} *)
 
 val client_token_env_key : string
-
-(** {1 Logging / telemetry} *)
-
-val telemetry_enabled_env_key : string
-
-val telemetry_enabled : unit -> bool

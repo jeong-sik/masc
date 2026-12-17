@@ -353,16 +353,6 @@ and masc_http_base_url_opt () =
   |> trim_opt
   |> Option.map strip_trailing_slashes
 
-(** {1 Host pressure integration} *)
-
-let host_fd_pressure_poller_disabled_env_key = "MASC_HOST_FD_PRESSURE_POLLER_DISABLED"
-
-(** Operator policy toggle for disabling host fd pressure polling.
-    @category Policies
-    @ops_class operator *)
-let host_fd_pressure_poller_disabled () =
-  get_bool ~default:false host_fd_pressure_poller_disabled_env_key
-
 (** {1 Core Path / Storage} *)
 
 (* http_base_url_env_key is defined above (before masc_http_base_url) so the
@@ -662,14 +652,3 @@ let resolve_against_base_path raw_path =
 (** The bearer a client (masc-tui, masc-stdio, an emitted MCP config) reads
     when the operator sets it; [masc login --client-env] defaults to it. *)
 let client_token_env_key = "MASC_TOKEN"
-
-(** {1 Logging / Telemetry} *)
-
-(** SSOT for observability env-var names (issue 8352). The log level names
-    belong to {!Log}, which reads them. *)
-let telemetry_enabled_env_key = "MASC_TELEMETRY_ENABLED"
-
-(** Log level string (e.g. "debug", "info", "warn", "error"). *)
-(** Whether telemetry tracking is enabled. Default: true. *)
-let telemetry_enabled () =
-  get_bool ~default:true telemetry_enabled_env_key

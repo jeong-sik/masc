@@ -826,26 +826,24 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
   let telemetry_tool_name =
     Keeper_tool_descriptor_resolution.canonical_tool_name name
   in
-  (* Track tool call in telemetry (controlled by MASC_TELEMETRY_ENABLED) *)
-  let telemetry_enabled = Env_config_core.telemetry_enabled () in
-  if telemetry_enabled then
-    (match state.Mcp_server.fs with
-     | Some fs ->
-         (try Telemetry_eio.track_tool_called ~fs config
-                ~tool_name:telemetry_tool_name ~agent_id:agent_name ~success
-                ~duration_ms
-                ~source:(Tool_registry.string_of_source source)
-                ?session_id:telemetry_session_id
-                ?operation_id:telemetry_operation_id
-                ?worker_run_id:telemetry_worker_run_id
-                ?execution_id:(Option.map Ids.Execution_id.to_string execution_id)
-                ?failure_class:telemetry_failure_class
-                ?error_kind:telemetry_error_kind
-                ?error_message:error_detail
-                ()
-          with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
-            Mcp_server_eio_helpers.log_mcp_exn ~label:"telemetry tracking failed" exn)
-     | None -> ());
+  (* Track tool call in telemetry *)
+  (match state.Mcp_server.fs with
+   | Some fs ->
+       (try Telemetry_eio.track_tool_called ~fs config
+              ~tool_name:telemetry_tool_name ~agent_id:agent_name ~success
+              ~duration_ms
+              ~source:(Tool_registry.string_of_source source)
+              ?session_id:telemetry_session_id
+              ?operation_id:telemetry_operation_id
+              ?worker_run_id:telemetry_worker_run_id
+              ?execution_id:(Option.map Ids.Execution_id.to_string execution_id)
+              ?failure_class:telemetry_failure_class
+              ?error_kind:telemetry_error_kind
+              ?error_message:error_detail
+              ()
+        with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
+          Mcp_server_eio_helpers.log_mcp_exn ~label:"telemetry tracking failed" exn)
+   | None -> ());
 
   (* Otel_metric_store: record errors for failed tool calls *)
   if not success then

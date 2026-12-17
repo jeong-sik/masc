@@ -831,7 +831,8 @@ let same_person p_eqb s_eqb fact linked_users a i =
 let wrote_in p_eqb s_eqb fact linked_users ids a =
   existsb (fun i ->
     (||) (same_account p_eqb s_eqb a i)
-      (same_person p_eqb s_eqb fact linked_users a i)) ids
+      (same_person p_eqb s_eqb fact linked_users a i))
+    ids
 
 (** val answer_accepted :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a2 ->

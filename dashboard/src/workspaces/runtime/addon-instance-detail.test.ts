@@ -1,3 +1,4 @@
+import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -68,11 +69,12 @@ describe('readingValue', () => {
 describe('LaneAddonReadings', () => {
   it('shows only rows owned by the selected instance', () => {
     const el = mount(html`<${LaneAddonReadings} instance=${instance()} rows=${[
-      { id: '1', lane_id: 'a1/quality', title: 'mine', fields: { n: 4 } },
+      { id: '1', lane_id: 'a1/quality', title: 'mine', observed_at: 1_797_499_906, fields: { n: 4 } },
       { id: '2', lane_id: 'b2/quality', title: 'other', fields: { n: 9 } },
     ]} />`)
     expect(el.textContent).toContain('Compare rows')
     expect(el.textContent).toContain('4 records')
+    expect(el.textContent).toContain(`${formatTimestampKo(1_797_499_906)} 기준`)
     expect(el.textContent).not.toContain('other')
   })
 })

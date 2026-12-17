@@ -160,7 +160,7 @@ async def response(worker, raw, name, version, *, limit=None):
                       and (tool == "lane_call" or result["structuredContent"]["status"] == "confirmed")
                       and len(frame_bytes({**envelope, "result": result})) > limit):
                     # Many channels over many hours can outgrow the frame. The
-                    # newest hours stay; one channel or fewer hours reads the rest.
+                    # newest hours stay; asking for one channel reads the rest.
                     result = _newest_hours(envelope, result, limit, operator=tool == "lane_operator")
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}

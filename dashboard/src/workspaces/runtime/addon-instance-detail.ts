@@ -5,6 +5,7 @@
  * the server validates every action against the same schema.
  */
 
+import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { Fragment, useState, type SyntheticEvent } from 'react'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
@@ -98,6 +99,7 @@ export function LaneAddonReadings({ instance, rows }: {
                     : shown.map((row, rowIndex) => html`
                         <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
                           ${typeof row.title === 'string' && html`<div style=${{ fontWeight: 600 }}>${row.title}</div>`}
+                          ${typeof row.observed_at === 'number' && html`<div style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${formatTimestampKo(row.observed_at)} 기준</div>`}
                           <dl style=${{ margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)', gap: 'var(--sp-1)' }}>
                             ${readings.filter((reading) => reading.lane_id === laneId).map((reading) => {
                               const value = readingValue(reading, row.fields)

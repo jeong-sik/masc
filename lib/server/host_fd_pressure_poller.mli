@@ -2,9 +2,8 @@
     signal into [Keeper_fd_pressure.engage_external].
 
     The companion [scripts/monitor-system-health.sh] daemon atomically
-    writes the configured state file (JSON one-line) on WARN/CRIT
-    thresholds against [kern.maxfiles]; file absence means OK.
-    [MASC_HOST_FD_PRESSURE_STATE_FILE] is the canonical path override.
+    writes [<base_path>/.masc/masc-host-pressure.state] (JSON one-line) on
+    WARN/CRIT thresholds against [kern.maxfiles]; file absence means OK.
 
     This module starts a single Eio fiber that reads the state file
     every 1s. On parse success + advancing [ts] it invokes
@@ -17,18 +16,8 @@
     Failure modes: a missing file is normal absence. Malformed JSON, partial
     writes, and non-ENOENT read errors emit a throttled WARN log. *)
 
-type state_file_source =
-  | Canonical_env
-  | Default
-
-type state_file_resolution =
-  { path : string
-  ; source : state_file_source
-  }
-
-val resolve_state_file_path : base_path:string -> unit -> state_file_resolution
-(** Resolve the state-file path. Explicit env overrides win; otherwise the
-    default state file lives under [<base_path>/.masc]. *)
+val state_file_path : base_path:string -> string
+(** The state file the poller reads: [<base_path>/.masc/masc-host-pressure.state]. *)
 
 module For_testing : sig
   val parse_state_timestamp : string -> float option

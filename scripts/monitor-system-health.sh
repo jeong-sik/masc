@@ -74,7 +74,6 @@ Pressure flag (consumed by the masc server):
                                    removed when system is OK.
   <base-path>/.masc/masc-host-pressure.events.jsonl
                                    append-only history.
-  Override state path via MASC_HOST_FD_PRESSURE_STATE_FILE.
   Override events path via MASC_SYSMON_PRESSURE_EVENTS.
   Reader contract: parse JSON line for level/kinds/summary/ts/pid.
   The server polls this file and invokes Keeper_fd_pressure.engage
@@ -118,9 +117,8 @@ if [ "$BASE_PATH" = "/" ] || [ ! -d "$BASE_PATH" ]; then
 fi
 
 LOG_DIR="${LOG_DIR:-$BASE_PATH/.masc/logs}"
-PRESSURE_STATE_DEFAULT="$BASE_PATH/.masc/masc-host-pressure.state"
+PRESSURE_STATE_FILE="$BASE_PATH/.masc/masc-host-pressure.state"
 PRESSURE_EVENTS_DEFAULT="$BASE_PATH/.masc/masc-host-pressure.events.jsonl"
-PRESSURE_STATE_FILE="${MASC_HOST_FD_PRESSURE_STATE_FILE:-$PRESSURE_STATE_DEFAULT}"
 PRESSURE_EVENTS_FILE="${MASC_SYSMON_PRESSURE_EVENTS:-$PRESSURE_EVENTS_DEFAULT}"
 
 if [ "$PRINT_PRESSURE_PATHS" -eq 1 ]; then

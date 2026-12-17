@@ -87,8 +87,6 @@ let auth_entries =
 
 let host_pressure_entries =
   [
-    entry ~default:"(none)" Env_config_core.host_fd_pressure_state_file_env_key
-      "Host fd-pressure state file the poller reads";
     entry ~default:"false" Env_config_core.host_fd_pressure_poller_disabled_env_key
       "Disable the host fd-pressure poller";
   ]

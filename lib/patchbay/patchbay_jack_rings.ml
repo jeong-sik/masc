@@ -33,7 +33,8 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_approval_approved | FC.Out_approval_rejected
   | FC.Out_task_submitted | FC.Out_task_created
   | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
-  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected | FC.Out_group_all_idle
+  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
+  | FC.Out_verdict_stopped | FC.Out_group_all_idle
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped

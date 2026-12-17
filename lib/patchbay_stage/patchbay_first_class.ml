@@ -319,6 +319,7 @@ type out_port =
   | Out_task_cancelled
   | Out_verdict_approved
   | Out_verdict_rejected
+  | Out_verdict_stopped
   | Out_group_all_idle
   | Out_goal_phase_changed
   | Out_goal_executing
@@ -364,6 +365,7 @@ let out_port_to_string = function
   | Out_task_cancelled -> "task_cancelled"
   | Out_verdict_approved -> "verdict_approved"
   | Out_verdict_rejected -> "verdict_rejected"
+  | Out_verdict_stopped -> "verdict_stopped"
   | Out_group_all_idle -> "all_idle"
   | Out_goal_phase_changed -> "phase_changed"
   | Out_goal_executing -> "executing"
@@ -406,6 +408,7 @@ let out_port_sort_key = function
   | Out_task_cancelled -> "07"
   | Out_verdict_approved -> "08"
   | Out_verdict_rejected -> "09"
+  | Out_verdict_stopped -> "10"
   | Out_group_all_idle -> "11"
   | Out_goal_phase_changed -> "13"
   | Out_goal_executing -> "14"
@@ -531,7 +534,7 @@ let produced_ref_kinds = function
   | Out_approval_approved
   | Out_approval_rejected ->
       [ Task_ref; Goal_ref ]
-  | Out_verdict_approved | Out_verdict_rejected ->
+  | Out_verdict_approved | Out_verdict_rejected | Out_verdict_stopped ->
       [ Verification_ref; Task_ref; Goal_ref ]
   | Out_goal_phase_changed
   | Out_goal_executing
@@ -728,6 +731,7 @@ let parse_out_port_for_owner owner port_raw =
         | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
+        | "verdict_stopped" -> Ok Out_verdict_stopped
         | "check_passed" -> Ok Out_check_passed
         | "check_failed" -> Ok Out_check_failed
         | "check_stopped" -> Ok Out_check_stopped
@@ -741,6 +745,7 @@ let parse_out_port_for_owner owner port_raw =
         | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
+        | "verdict_stopped" -> Ok Out_verdict_stopped
         | "turn_closed" -> Ok Out_turn_closed
         | "approval_requested" -> Ok Out_approval_requested
         | "approval_approved" -> Ok Out_approval_approved
@@ -781,6 +786,7 @@ let parse_out_port_for_owner owner port_raw =
         | "all" -> Ok Out_all
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
+        | "verdict_stopped" -> Ok Out_verdict_stopped
         | other ->
             Error
               (Printf.sprintf "domain:verifier does not expose out.%s" other))
@@ -1057,6 +1063,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_check_passed
         | Out_check_failed
         | Out_check_stopped
@@ -1100,6 +1107,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_turn_closed
         | Out_approval_requested
         | Out_approval_approved
@@ -1165,6 +1173,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_fusion_settled
         | Out_fusion_degraded
@@ -1203,6 +1212,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_approval_rejected
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1237,7 +1247,9 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
               (Printf.sprintf "domain:tasks does not expose out.%s" port_s))
     | Mod_verifier -> (
         match j.port with
-        | Out_all | Out_verdict_approved | Out_verdict_rejected -> []
+        | Out_all | Out_verdict_approved | Out_verdict_rejected
+        | Out_verdict_stopped ->
+            []
         | Out_turn_closed
         | Out_approval_requested
         | Out_approval_approved
@@ -1295,6 +1307,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1343,6 +1356,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1386,6 +1400,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1451,6 +1466,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1495,6 +1511,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1543,6 +1560,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_task_cancelled
             | Out_verdict_approved
             | Out_verdict_rejected
+            | Out_verdict_stopped
             | Out_group_all_idle
             | Out_goal_phase_changed
             | Out_goal_executing
@@ -1592,6 +1610,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_task_cancelled
                 | Out_verdict_approved
                 | Out_verdict_rejected
+                | Out_verdict_stopped
                 | Out_group_all_idle
                 | Out_goal_phase_changed
                 | Out_goal_executing
@@ -1650,6 +1669,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_task_cancelled
                 | Out_verdict_approved
                 | Out_verdict_rejected
+                | Out_verdict_stopped
                 | Out_group_all_idle
                 | Out_goal_phase_changed
                 | Out_goal_executing
@@ -1699,6 +1719,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_task_cancelled
         | Out_verdict_approved
         | Out_verdict_rejected
+        | Out_verdict_stopped
         | Out_group_all_idle
         | Out_goal_phase_changed
         | Out_goal_executing
@@ -1890,7 +1911,8 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_all | Out_turn_closed | Out_approval_requested | Out_approval_approved
   | Out_approval_rejected | Out_task_submitted | Out_task_created
   | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled
-  | Out_verdict_approved | Out_verdict_rejected | Out_group_all_idle
+  | Out_verdict_approved | Out_verdict_rejected | Out_verdict_stopped
+  | Out_group_all_idle
   | Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying
   | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked
   | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed

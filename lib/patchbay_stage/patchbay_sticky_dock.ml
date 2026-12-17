@@ -411,6 +411,7 @@ let group_out_options : intake_option list =
     opt FC.Out_task_created "작업 생성 (task_created)";
     opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
     opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
+    opt FC.Out_verdict_stopped "결함이 줄지 않은 반려 (verdict_stopped)";
     opt FC.Out_turn_closed "턴 종료 (turn_closed)";
     opt FC.Out_approval_requested "도구 승인 요청 (approval_requested)";
     opt FC.Out_approval_approved "도구 승인 허용 (approval_approved)";
@@ -442,6 +443,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_task_created "작업 생성 (task_created)";
           opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
           opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
+          opt FC.Out_verdict_stopped "결함이 줄지 않은 반려 (verdict_stopped)";
           opt FC.Out_approval_requested "도구 승인 요청 (approval_requested)";
           opt FC.Out_approval_approved "도구 승인 허용 (approval_approved)";
           opt FC.Out_approval_rejected "도구 승인 거절 (approval_rejected)";
@@ -473,6 +475,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
       [
         opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
         opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
+        opt FC.Out_verdict_stopped "결함이 줄지 않은 반려 (verdict_stopped)";
       ]
   | FC.Mod_fusion _ ->
       if for_splice then

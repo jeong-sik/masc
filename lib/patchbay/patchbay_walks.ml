@@ -207,6 +207,7 @@ let walk_end_of_port = function
   | FC.Out_task_cancelled
   | FC.Out_verdict_approved
   | FC.Out_verdict_rejected
+  | FC.Out_verdict_stopped
   | FC.Out_group_all_idle
   | FC.Out_goal_phase_changed
   | FC.Out_goal_executing

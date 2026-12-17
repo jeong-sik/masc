@@ -42,8 +42,8 @@ function channelState(row: KeeperFork): { label: string; tone: string } | null {
   const joined = row.phase === 'joined'
   switch (row.result) {
     case null: return null
-    case 'applied': return joined ? { label: '방에 답함', tone: 'ok' } : { label: '대화 기록 대기', tone: 'info' }
-    case 'handed_back': return joined ? { label: 'Keeper 턴으로 넘김', tone: 'info' } : { label: 'Keeper 큐로 넘기는 중', tone: 'info' }
+    case 'applied': return joined ? { label: channelWork.applied, tone: 'ok' } : { label: '대화 기록 대기', tone: 'info' }
+    case 'handed_back': return joined ? { label: channelWork.handed_back, tone: 'info' } : { label: 'Keeper 큐로 넘기는 중', tone: 'info' }
     case 'uncertain': return { label: channelWork.uncertain, tone: 'warn' }
     case 'cancelled': return { label: channelWork.cancelled, tone: 'warn' }
     // The decoder refuses these for a channel reply.
@@ -175,8 +175,12 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
       ${row.ask_id && html`<dt>질문</dt><dd>${row.ask_id}</dd>`}
     </dl>
     ${channel && !handedBack && html`<p>같은 대화에 결과를 기록합니다. 이 기록은 부모 턴을 새로 열지 않습니다.</p>`}
-    ${channel && handedBack && html`<p>보낸 답이 없어 이 메시지를 Keeper 의 다음 턴에 넘겼습니다. 같은 방의 다음 메시지는 그 턴을 기다립니다.</p>`}
-    ${channel && row.result === 'uncertain' && html`<p className="kf-warning">답이 방에 닿았는지 확인하지 못했습니다. 같은 답을 다시 보내지 않고, 방은 다음 메시지를 받습니다.</p>`}
+    ${channel && handedBack && html`<p>${joined
+      ? '보낸 답이 없어 이 메시지를 Keeper 의 다음 턴에 넘겼습니다. 같은 방의 다음 메시지는 그 턴을 기다립니다.'
+      : '보낸 답이 없어 이 메시지를 Keeper 의 다음 턴에 넘기는 중입니다.'}</p>`}
+    ${channel && row.result === 'uncertain' && html`<p className="kf-warning">${joined
+      ? '답이 방에 닿았는지 확인하지 못했습니다. 같은 답을 다시 보내지 않고, 방은 다음 메시지를 받습니다.'
+      : '답이 방에 닿았는지 확인하지 못했습니다. 같은 답을 다시 보내지 않습니다. 대화 기록에 남긴 뒤 방이 다음 메시지를 받습니다.'}</p>`}
     ${row.held && html`<p className="kf-warning">전송 결과를 확인할 때까지 같은 대화의 후속 작업을 보류합니다.</p>`}
     ${!joined && row.last_handoff_error_at !== null && html`<p className="kf-warning">마지막 인계 오류 · ${showAt(row.last_handoff_error_at)}</p>`}
     ${row.station_state && html`<p>방송국 응답은 처리 당시 기록입니다. 송출 여부는 방송 기록에서 확인하세요.</p>`}

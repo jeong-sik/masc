@@ -237,6 +237,41 @@ let test_surface_post_exclusion () =
     Audit.Match
     (Audit.compare match_entries (match_rows @ [ surface_post_row ]))
 
+let test_a_question_posted_mid_turn_is_not_the_answer () =
+  (* masc_ask posts its question under the turn's own turn_ref and the turn
+     goes on; it may then end without any words. *)
+  let question = chat_message ~id:"m-question" ~content:"which one?" ~turn_ref () in
+  let delivery_key = delivery_key_of "op-1" in
+  let without_answer = [ user_row ~delivery_key; question; tool_row ~delivery_key ] in
+  let ending ~turn_outcome ~reply =
+    [ E.Run_started { run_id = "run-1"; thread_id = "thread-1" }
+    ; E.Tool_result_ready
+        { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
+    ; E.Reply_details { terminal_stream_scope = None; reply; turn_outcome; turn_ref }
+    ; E.Run_finished { run_id = "run-1" }
+    ]
+    |> List.mapi (fun seq event -> journaled ~seq ~ts:(100.0 +. Float.of_int seq) event)
+  in
+  List.iter
+    (fun turn_outcome ->
+       Alcotest.(check verdict)
+         ("no answer row is owed: " ^ Outcome.to_label turn_outcome)
+         Audit.Match
+         (Audit.compare (ending ~turn_outcome ~reply:"") without_answer))
+    [ Outcome.No_visible_reply; Outcome.Input_restart ];
+  List.iter
+    (fun turn_outcome ->
+       Alcotest.(check verdict)
+         ("a question does not stand in for a lost answer: "
+          ^ Outcome.to_label turn_outcome)
+         (Audit.Mismatch [ Audit.Assistant_text ])
+         (Audit.compare (ending ~turn_outcome ~reply:"done") without_answer))
+    [ Outcome.Visible_reply; Outcome.No_visible_reply ];
+  Alcotest.(check verdict)
+    "a question before an ordinary answer"
+    Audit.Match
+    (Audit.compare match_entries (question :: match_rows))
+
 (* --- temp-dir idiom (same as test_keeper_chat_event_log.ml) --- *)
 
 let temp_base_path prefix =
@@ -774,6 +809,10 @@ let () =
             "surface-post rows are an exclusion class"
             `Quick
             test_surface_post_exclusion
+        ; Alcotest.test_case
+            "a question posted mid-turn is not the answer"
+            `Quick
+            test_a_question_posted_mid_turn_is_not_the_answer
         ] )
     ; ( "io"
       , [ Alcotest.test_case

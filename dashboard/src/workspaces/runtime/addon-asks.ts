@@ -1,7 +1,6 @@
 /**
  * The questions installed Add-ons ask the operator: `GET /api/v1/lane-addons/asks`, and the card that answers one.
  */
-import { useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import {
@@ -67,24 +66,17 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
 /** Two installations of one package may ask under the same id. */
 export const addonAskKey = (ask: LaneAddonAskRow): string => JSON.stringify([ask.declaration_id, ask.ask_id])
 
-export function AddonAskCard({ ask, draft, isAdmin, canAnswer, onAnswer, onSubmit }: {
+/** [sending] while the answers are on their way: the card takes no other until they are recorded or refused. */
+export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer, onSubmit }: {
   ask: LaneAddonAskRow
   draft: AskDraft
   isAdmin: boolean
   canAnswer: boolean
+  sending: boolean
   onAnswer: (questionId: string, answer: AskAnswerDraft | null) => void
-  onSubmit: (answers: AskAnswers) => Promise<void>
+  onSubmit: (answers: AskAnswers) => void
 }) {
-  const [sending, setSending] = useState(false)
   const answered = answersOf(ask.questions, draft)
-  const submit = async (answers: AskAnswers) => {
-    setSending(true)
-    try {
-      await onSubmit(answers)
-    } finally {
-      setSending(false)
-    }
-  }
   return html`
     <div data-testid="lane-addon-ask" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
@@ -92,27 +84,22 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, onAnswer, onSubmi
         declaration=${ask.declaration_id} · ask=${ask.ask_id}
       </div>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
-      <fieldset
-        disabled=${!canAnswer || sending}
-        style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0, margin: 0, padding: 0, border: 0 }}
-      >
-        <${AskQuestionEditor} questions=${ask.questions} draft=${draft} onAnswer=${onAnswer} />
-        ${canAnswer && html`
-          <div style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled=${answered.kind === 'missing'}
-              onClick=${() => { if (answered.kind === 'complete') void submit(answered.answers) }}
-            >
-              질문 응답 제출
-            </button>
-            ${answered.kind === 'missing' && html`
-              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>답하지 않은 질문이 ${answered.count}개 있습니다.</span>
-            `}
-          </div>
-        `}
-      </fieldset>
+      <${AskQuestionEditor} questions=${ask.questions} draft=${draft} locked=${!canAnswer || sending} onAnswer=${onAnswer} />
+      ${canAnswer && html`
+        <div style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled=${sending || answered.kind === 'missing'}
+            onClick=${() => { if (answered.kind === 'complete') onSubmit(answered.answers) }}
+          >
+            질문 응답 제출
+          </button>
+          ${answered.kind === 'missing' && html`
+            <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>답하지 않은 질문이 ${answered.count}개 있습니다.</span>
+          `}
+        </div>
+      `}
       ${!isAdmin && html`
         <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
           Add-on 질문 응답 제출은 관리자 전용입니다.

@@ -1,6 +1,6 @@
 /**
- * The one editor that answers an ask's questions: the Inbox uses it for a Keeper's, the Add-ons tab for an
- * installed Add-on's. The server sends and takes both in the same form (`Keeper_ask_operator_projection`).
+ * The editor the Inbox and the Add-ons tab share: it answers the questions of an ask, a Keeper's or an installed
+ * Add-on's. The server sends and takes both in the same form (`Keeper_ask_operator_projection`).
  */
 import { useId, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -15,11 +15,15 @@ export type AskAnswerDraft =
   | { readonly kind: 'skipped' }
 
 /** What is put down for one ask so far, by question id. */
-export type AskDraft = Readonly<Record<string, AskAnswerDraft>>
+export type AskDraft = ReadonlyMap<string, AskAnswerDraft>
+
+export const EMPTY_ASK_DRAFT: AskDraft = new Map()
 
 export function withAnswer(draft: AskDraft, questionId: string, answer: AskAnswerDraft | null): AskDraft {
-  const { [questionId]: _replaced, ...others } = draft
-  return answer === null ? others : { ...others, [questionId]: answer }
+  const next = new Map(draft)
+  if (answer === null) next.delete(questionId)
+  else next.set(questionId, answer)
+  return next
 }
 
 type AskResponse =
@@ -47,7 +51,7 @@ export function answersOf(questions: readonly AskQuestionItem[], draft: AskDraft
   | { readonly kind: 'complete'; readonly answers: AskAnswers }
   | { readonly kind: 'missing'; readonly count: number } {
   const answers = questions.flatMap(({ questionId }) => {
-    const response = responseOf(draft[questionId])
+    const response = responseOf(draft.get(questionId))
     return response === null ? [] : [{ question_id: questionId, response }]
   })
   return answers.length === questions.length
@@ -55,11 +59,13 @@ export function answersOf(questions: readonly AskQuestionItem[], draft: AskDraft
     : { kind: 'missing', count: questions.length - answers.length }
 }
 
-function AskQuestion({ question: q, answer, onAnswer }: {
+function AskQuestion({ question: q, answer, locked, onAnswer }: {
   question: AskQuestionItem
   answer: AskAnswerDraft | undefined
+  locked: boolean
   onAnswer: (next: AskAnswerDraft | null) => void
 }) {
+  const promptId = useId()
   const inputId = useId()
   const chosenIds = answer?.kind === 'chose' ? answer.choiceIds : []
   const skipped = answer?.kind === 'skipped'
@@ -71,16 +77,22 @@ function AskQuestion({ question: q, answer, onAnswer }: {
         : q.mode === 'single' ? [choiceId] : [...chosenIds, choiceId]
       onAnswer(nextIds.length === 0 ? null : { kind: 'chose', choiceIds: nextIds })
     }
-    return html`<button key=${choiceId} type="button" className="wk-chip" aria-pressed=${active} onClick=${toggle}>${label}</button>`
+    return html`
+      <button key=${choiceId} type="button" className="wk-chip" aria-pressed=${active} disabled=${locked} onClick=${toggle}>${label}</button>
+    `
   }
+  const hasChoices = q.choices.length > 0
+  const wordsHint = q.freeTextHint ?? (hasChoices ? '선택' : null)
   return html`
-    <section className="wk-section">
+    <section className="wk-section" role="group" aria-labelledby=${promptId}>
       <div className="wk-section-head">
         <strong>${q.header}</strong>
-        <span className="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>
+        ${hasChoices && html`<span className="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>`}
       </div>
-      <${MarkdownContent} class="wk-prose" text=${q.prompt} />
-      ${q.choices.length > 0 && (q.choices.some((c) => Boolean(c.description))
+      <div id=${promptId}>
+        <${MarkdownContent} class="wk-prose" text=${q.prompt} />
+      </div>
+      ${hasChoices && (q.choices.some((c) => Boolean(c.description))
         ? html`
             <div className="wk-ask-choices">
               ${q.choices.map((c) => html`
@@ -93,11 +105,13 @@ function AskQuestion({ question: q, answer, onAnswer }: {
           `
         : html`<div className="wk-chips">${q.choices.map((c) => choiceButton(c.choiceId, c.label))}</div>`)}
       <div className="wk-field">
-        <label htmlFor=${inputId}>직접 입력 ${q.freeTextHint ? `(${q.freeTextHint})` : '(선택)'}</label>
+        <label htmlFor=${inputId}>직접 입력${wordsHint !== null && ` (${wordsHint})`}</label>
         <input
           id=${inputId}
           type="text"
           className="wk-input"
+          aria-describedby=${promptId}
+          disabled=${locked}
           value=${answer?.kind === 'wrote' ? answer.text : ''}
           onInput=${(e: SyntheticEvent) => {
             const text = (e.target as HTMLInputElement).value
@@ -110,6 +124,7 @@ function AskQuestion({ question: q, answer, onAnswer }: {
           type="button"
           className="btn-ghost"
           aria-pressed=${skipped}
+          disabled=${locked}
           onClick=${() => onAnswer(skipped ? null : { kind: 'skipped' })}
         >
           ${skipped ? '건너뛰기 선택됨' : '이 질문 건너뛰기'}
@@ -119,16 +134,19 @@ function AskQuestion({ question: q, answer, onAnswer }: {
   `
 }
 
-export function AskQuestionEditor({ questions, draft, onAnswer }: {
+/** The questions with what is put down for each. A locked editor shows them and takes nothing. */
+export function AskQuestionEditor({ questions, draft, locked = false, onAnswer }: {
   questions: readonly AskQuestionItem[]
   draft: AskDraft
+  locked?: boolean
   onAnswer: (questionId: string, answer: AskAnswerDraft | null) => void
 }) {
   return questions.map((q) => html`
     <${AskQuestion}
       key=${q.questionId}
       question=${q}
-      answer=${draft[q.questionId]}
+      answer=${draft.get(q.questionId)}
+      locked=${locked}
       onAnswer=${(next: AskAnswerDraft | null) => onAnswer(q.questionId, next)}
     />
   `)

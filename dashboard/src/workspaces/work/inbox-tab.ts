@@ -92,7 +92,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview } from './approval-input-preview'
-import { answersOf, AskQuestionEditor, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
+import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -1244,7 +1244,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
     if (!canDecide('keeper_ask')) return
-    const answered = answersOf(ask.questions, askDrafts[ask.askId] ?? {})
+    const answered = answersOf(ask.questions, askDrafts[ask.askId] ?? EMPTY_ASK_DRAFT)
     if (answered.kind === 'missing') {
       setFeedback({ kind: 'err', message: `미응답 질문이 ${answered.count}개 있습니다.` })
       return
@@ -1603,10 +1603,10 @@ export function InboxTab(props: WorkspaceViewProps) {
             ${askReturnNote(selectedEntry.item.returnsTo) && html`<p className="wk-notice wk-notice--info">${askReturnNote(selectedEntry.item.returnsTo)}</p>`}
             <${AskQuestionEditor}
               questions=${selectedEntry.item.questions}
-              draft=${askDrafts[selectedEntry.item.askId] ?? {}}
+              draft=${askDrafts[selectedEntry.item.askId] ?? EMPTY_ASK_DRAFT}
               onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => {
                 const { askId } = selectedEntry.item
-                setAskDrafts((prev) => ({ ...prev, [askId]: withAnswer(prev[askId] ?? {}, questionId, answer) }))
+                setAskDrafts((prev) => ({ ...prev, [askId]: withAnswer(prev[askId] ?? EMPTY_ASK_DRAFT, questionId, answer) }))
               }}
             />
             <${TargetLockedAction}

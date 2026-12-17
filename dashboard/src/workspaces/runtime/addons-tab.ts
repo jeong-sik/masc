@@ -111,7 +111,7 @@ import type {
   WorkspaceViewProps,
 } from './types'
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
-import { withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
+import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 
@@ -260,6 +260,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
   const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
+  /** The asks whose answers are on their way, by `addonAskKey`. Their cards may be drawn anew meanwhile. */
+  const [sendingAsks, setSendingAsks] = useState<ReadonlySet<string>>(new Set())
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
@@ -341,6 +343,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setCatalog(null)
     setPreview(null)
     setAskDrafts({})
+    setSendingAsks(new Set())
     setBanner(null)
     if (!canUseAddons) {
       catalogAbortRef.current?.abort()
@@ -721,24 +724,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
   }
 
-  // Exact OCaml contract (lib/server/server_routes_http_routes_lane_addons.ml:692-713,808):
-  // POST /api/v1/lane-addons/ask-answer with { declaration_id, ask_id, answers } requires CanAdmin
+  // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
   const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
     if (!hasAdminAddonAccess()) return
     const startEpoch = currentSessionEpoch()
+    const key = addonAskKey(ask)
+    setSendingAsks((prev) => new Set(prev).add(key))
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
       declaration_id: ask.declaration_id,
       ask_id: ask.ask_id,
       answers,
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
+    if (res.ok) {
+      setBanner(null)
+      pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
+      await loadAddons('manual')
+    } else {
       setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
-      return
     }
-    setBanner(null)
-    pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
-    await loadAddons('manual')
+    setSendingAsks((prev) => new Set([...prev].filter((sent) => sent !== key)))
   }
 
   // A catalog or preview still on its way must not reopen what was closed.
@@ -1597,12 +1602,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <${AddonAskCard}
                 key=${key}
                 ask=${ask}
-                draft=${askDrafts[key] ?? {}}
+                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
                 isAdmin=${isAdmin}
                 canAnswer=${canAdminAddons}
+                sending=${sendingAsks.has(key)}
                 onAnswer=${(questionId: string, answer: AskAnswerDraft | null) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? {}, questionId, answer) }))}
-                onSubmit=${(answers: AskAnswers) => handleAnswerAddonAsk(ask, answers)}
+                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, answer) }))}
+                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
               />
             `
           })}

@@ -309,7 +309,12 @@
   cursor: pointer;
 }
 
-.wk-chip:hover {
+.wk-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wk-chip:hover:where(:not(:disabled)) {
   background: var(--bg-3);
   color: var(--fg-1);
 }

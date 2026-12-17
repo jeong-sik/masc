@@ -3973,12 +3973,13 @@ describe('workspaces/runtime', () => {
     )
     const asksPanel = await vi.waitFor(() => {
       const panel = container.querySelector('[data-testid="lane-addon-asks-panel"]')
-      expect(panel?.querySelector('input')).toBeInstanceOf(HTMLInputElement)
+      expect(panel?.querySelector('input[aria-describedby]')).toBeInstanceOf(HTMLInputElement)
       return panel!
     })
-    const input = asksPanel.querySelector('input') as HTMLInputElement
-    expect(asksPanel.querySelector('.wk-prose strong')?.textContent).toBe('Workspace')
-    expect(asksPanel.textContent).toContain('Workspace name?')
+    const input = asksPanel.querySelector('input[aria-describedby]') as HTMLInputElement
+    const prompt = document.getElementById(input.getAttribute('aria-describedby')!)
+    expect(prompt?.querySelector('strong')?.textContent).toBe('Workspace')
+    expect(prompt?.textContent?.trim()).toBe('Workspace name?')
     input.value = 'masc-prod'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi(10)

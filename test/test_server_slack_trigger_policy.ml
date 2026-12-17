@@ -1131,7 +1131,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   submit
     (Slack_gateway_state.App_mention
        { channel_id = "C916"; thread_ts = None; user_id = "U123"; text = "<@BAPP> wake"
-       ; ts = "1710000916.000001"; files = []; team_id = Some "TAPP"; sender_team_id = None });
+       ; ts = "1710000916.000001"; bot_id = None; files = []; team_id = Some "TAPP"; sender_team_id = None });
   check (list (pair string bool)) "a fork candidate only from a channel or an app mention"
     [ ("C910", true); ("G911", true); ("G912", false); ("D913", false); ("D914", false)
     ; ("C915", false); ("C916", true) ]
@@ -1594,7 +1594,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
-      ; ts = "1710000010.000002"; files = []; team_id = None; sender_team_id = None });
+      ; ts = "1710000010.000002"; bot_id = None; files = []; team_id = None; sender_team_id = None });
   triggered (message "1710000010.000003");
   check (list string) "the Keeper reads its own mention as itself"
     [ "@luna 듄 @luna @Vincent"; "@luna 듄 @luna @Vincent"

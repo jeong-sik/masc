@@ -156,6 +156,8 @@ type slack_event =
       ; user_id : string
       ; text : string
       ; ts : string
+      ; bot_id : string option
+          (** The bot that wrote the mention; [None] for a person. *)
       ; files : inbound_file list
       ; team_id : string option
           (** The workspace the Events API wrapper names ([payload.team_id]),

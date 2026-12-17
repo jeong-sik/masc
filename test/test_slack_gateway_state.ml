@@ -212,6 +212,7 @@ let test_app_mention_always_emits () =
       ; user_id = "U1"
       ; text = "hey"
       ; ts = "1"
+      ; bot_id = None
       ; files = []
       ; team_id = None
       ; sender_team_id = None

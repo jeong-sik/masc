@@ -1021,9 +1021,15 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
         ~base_dir ~team_id ~event_team_id ~channel_id
         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
         ~mentions_bot ~is_app_mention:false ~conversation ~context_entities)
+  | Gw.App_mention { bot_id = Some _; _ } ->
+    (* The same loop guard: an app's answer may mention whoever asked, so two
+       apps could otherwise go on answering each other. *)
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.Ignored;
+    None
   | Gw.App_mention
-      { channel_id; thread_ts; user_id; text; ts; files; team_id = event_team_id; sender_team_id }
-    ->
+      { channel_id; thread_ts; user_id; text; ts; bot_id = None; files; team_id = event_team_id
+      ; sender_team_id } ->
     let written_text = text in
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
@@ -2033,7 +2039,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     | Ok (Row_names_own_app_keeper resolution) -> drop_row_for_own_app_keeper resolution
   in
   match ev with
-  | Gw.Message_create { bot_id = Some _; _ } ->
+  | Gw.Message_create { bot_id = Some _; _ } | Gw.App_mention { bot_id = Some _; _ } ->
     ignore
       (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
          ~dispatch_for_delivery ~base_dir ~team_id ev);
@@ -2044,7 +2050,8 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     submit ~channel_id ~conversation ~event_team_id ~event_id:ts ~user_id ~thread_ts
       ~sender_team_id ~text
   | Gw.App_mention
-      { channel_id; ts; user_id; thread_ts; team_id = event_team_id; sender_team_id; text; _ } ->
+      { channel_id; ts; bot_id = None; user_id; thread_ts; team_id = event_team_id; sender_team_id
+      ; text; _ } ->
     (* Slack sends app_mention only from conversations the app was invited
        to; a direct message arrives as message.im instead. *)
     submit ~channel_id ~conversation:None ~event_team_id ~event_id:ts ~user_id ~thread_ts

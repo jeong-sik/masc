@@ -74,6 +74,17 @@ val validate_user_mentions_against_roster :
     The persisted chat lane is the roster SSOT; syntactically valid but stale,
     hallucinated, or cross-channel ids are rejected before any effect. *)
 
+val slack_mentionable :
+  channel_id:string ->
+  thread_ts:string option ->
+  asker:string ->
+  Keeper_chat_store.chat_message list ->
+  string list
+(** The Slack user ids a turn's answer may mention in this channel or thread:
+    the roster {!validate_user_mentions_against_roster} checks, and [asker],
+    whose message opened the turn. The loaded rows are a recent tail, which
+    may not reach back to that message. *)
+
 val thread_ts_of_args :
   surface:string -> Yojson.Safe.t -> (string option, string) result
 (** Decode the optional [thread_ts] tool argument: the Slack timestamp of an

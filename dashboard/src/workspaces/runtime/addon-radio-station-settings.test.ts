@@ -24,12 +24,14 @@ const station: StationSettings = {
 }
 
 type Call = { action: string; [key: string]: unknown }
+const noVoices = { status: 'failed_before_effect', result: { code: 'unknown_tool', message: 'Unknown radio tool' } }
 function stub(handle: (args: Call) => unknown) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/v1/lane-addons/operator')
     const request = JSON.parse(String(init.body))
-    expect(request).toMatchObject({ mode: 'invoke', arguments: { tool: 'radio_settings' } })
+    expect(request).toMatchObject({ mode: 'invoke' })
+    if (request.arguments.tool !== 'radio_settings') return Response.json(noVoices)
     calls.push(request.arguments.arguments)
     return Response.json(handle(request.arguments.arguments))
   }))
@@ -53,7 +55,10 @@ afterEach(() => {
 it('sends only the changed values with the revision it read', async () => {
   const calls = stub(args => ({ status: 'confirmed', result: args.action === 'status' ? station : {
     revision: 'c'.repeat(64),
-    settings: station.settings.map(item => ({ ...item, value: (args.values as Record<string, unknown>)[item.key] ?? item.value })),
+    settings: station.settings.map(item => {
+      const change = (args.values as Record<string, unknown>[]).find(value => value.key === item.key)
+      return change ? { ...item, value: change[item.kind] } : item
+    }),
   } }))
   const screen = await open()
   const save = await screen.findByRole('button', { name: '설정 저장' })
@@ -63,9 +68,20 @@ it('sends only the changed values with the revision it read', async () => {
   fireEvent.click(screen.getByRole('button', { name: '설정 2개 저장' }))
   await screen.findByText(/저장했습니다/)
   expect(calls).toEqual([{ action: 'status' },
-    { action: 'save', revision, values: { prefer_auto_sources: false, song_cooldown_hours: 12 } }])
+    { action: 'save', revision, values: [{ key: 'prefer_auto_sources', boolean: false },
+      { key: 'song_cooldown_hours', integer: 12 }] }])
   expect(screen.getByLabelText('prefer_auto_sources')).toHaveProperty('checked', false)
   expect(screen.getByRole('button', { name: '설정 저장' })).toHaveProperty('disabled', true)
+})
+
+it('keeps an unsaved value while the voice settings are open', async () => {
+  const calls = stub(() => ({ status: 'confirmed', result: station }))
+  const screen = await open()
+  fireEvent.change(await screen.findByLabelText('name'), { target: { value: '새 이름' } })
+  fireEvent.click(screen.getByRole('button', { name: /목소리 설정/ }))
+  fireEvent.click(screen.getByRole('button', { name: /방송국 설정/ }))
+  expect(screen.getByLabelText('name')).toHaveProperty('value', '새 이름')
+  expect(calls).toEqual([{ action: 'status' }])
 })
 
 it('holds a number it cannot read and names the key', async () => {

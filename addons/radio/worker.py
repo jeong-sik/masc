@@ -823,13 +823,14 @@ TOOL_SPECS = {
     ),
     "radio_settings": (
         "Operator-only one-line [station] values from station.toml. status lists each value with the kind "
-        "its current value has; save takes the status revision and changed values, keeps every other line, "
-        "and refuses a result the station would not load.",
+        "its current value has; save takes the status revision and the changed values, each as key plus one "
+        "field named after that kind, keeps every other line, and refuses a result the station would not load.",
         closed({
             "action": {"type": "string", "enum": ["status", "save"]},
             "revision": STR,
-            "values": {"type": "object", "minProperties": 1,
-                       "additionalProperties": {"type": ["boolean", "integer", "number", "string"]}},
+            "values": {"type": "array", "minItems": 1, "items": closed({
+                "key": STR, "boolean": BOOL, "integer": {"type": "integer"}, "text": {"type": "string"},
+            }, ("key",))},
         }, ("action",)),
     ),
     "radio_configure": (

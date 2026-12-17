@@ -18,7 +18,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
   const [notice, setNotice] = useState('')
   const lock = useRef(false)
   const plan = data ? planOf(data, draft) : null
-  const changed = plan?.kind === 'valid' ? Object.keys(plan.values) : []
+  const changed = plan?.kind === 'valid' ? plan.changes.map(change => change.key) : []
   const invalid = plan?.kind === 'invalid' ? plan.keys : []
   const dirty = !!data && JSON.stringify(draft) !== JSON.stringify(draftOf(data))
 
@@ -29,14 +29,14 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
   }
   async function request(save: boolean) {
     if (lock.current || !session.current()) return
-    if (save && (!data || plan?.kind !== 'valid' || !changed.length)) return
+    if (save && (!data || plan?.kind !== 'valid' || !plan.changes.length)) return
     lock.current = true
     setBusy(save ? 'saving' : 'loading')
     setIssue('')
     setNotice('')
     try {
       const fresh = save && data && plan?.kind === 'valid'
-        ? await session.saveSettings(data.revision, plan.values) : await session.settings()
+        ? await session.saveSettings(data.revision, plan.changes) : await session.settings()
       if (!session.current()) return
       setData(fresh)
       setDraft(draftOf(fresh))
@@ -52,10 +52,10 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
 
   function row(item: StationSetting) {
     const entry = draft[item.key]
-    const mark = { 'data-changed': changed.includes(item.key) || undefined, 'aria-invalid': invalid.includes(item.key) || undefined }
+    const marked = changed.includes(item.key) || undefined
     if (item.kind === 'boolean') {
       return html`
-        <label key=${item.key} className="rs-switch" ...${mark}>
+        <label key=${item.key} className="rset-switch" data-changed=${marked}>
           <input type="checkbox" checked=${entry === true}
             onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(item.key, e.currentTarget.checked)} />
           <bdi className="mono">${item.key}</bdi>
@@ -63,10 +63,11 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
       `
     }
     return html`
-      <label key=${item.key} className="rs-field" ...${mark}>
+      <label key=${item.key} className="rset-field" data-changed=${marked}>
         <bdi className="mono">${item.key}</bdi>
         <input type="text" spellCheck=${false} value=${typeof entry === 'string' ? entry : ''}
-          inputMode=${item.kind === 'integer' ? 'numeric' : item.kind === 'number' ? 'decimal' : undefined}
+          inputMode=${item.kind === 'integer' ? 'numeric' : undefined}
+          aria-invalid=${invalid.includes(item.key) || undefined}
           onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(item.key, e.currentTarget.value)} />
       </label>
     `
@@ -75,7 +76,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
   const switches = data?.settings.filter(item => item.kind === 'boolean') ?? []
   const fields = data?.settings.filter(item => item.kind !== 'boolean') ?? []
   return html`
-    <div className="rv-desk rs-desk">
+    <div className="rv-desk rset-desk">
       <div className="rv-head">
         <p className="rv-hint">station.toml의 [station] 표에서 한 줄짜리 값만 보입니다.
           목록, 채널, 편성표는 파일에서 고치세요.</p>
@@ -87,11 +88,11 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
       ${data && !data.settings.length && html`<p>station.toml의 [station] 표에 한 줄짜리 값이 없습니다.</p>`}
       ${data && data.settings.length > 0 && html`
         <fieldset className="rv-form" disabled=${!!busy}>
-          ${switches.length > 0 && html`<div className="rs-switches" role="group" aria-label="켜고 끄는 설정">
+          ${switches.length > 0 && html`<div className="rset-switches" role="group" aria-label="켜고 끄는 설정">
             ${switches.map(row)}</div>`}
-          ${fields.length > 0 && html`<div className="rs-fields" role="group" aria-label="숫자와 글자 설정">
+          ${fields.length > 0 && html`<div className="rset-fields" role="group" aria-label="숫자와 글자 설정">
             ${fields.map(row)}</div>`}
-          ${invalid.length > 0 && html`<p role="alert">숫자를 확인해 주세요. ${invalid.join(', ')}</p>`}
+          ${invalid.length > 0 && html`<p role="alert">정수를 확인해 주세요. ${invalid.join(', ')}</p>`}
           <div className="rv-actions">
             ${dirty && html`<button type="button" onClick=${() => { setDraft(draftOf(data)); setIssue('') }}>변경 취소</button>`}
             <button className="rv-save" type="button" disabled=${!changed.length || invalid.length > 0}

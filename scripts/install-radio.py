@@ -83,6 +83,7 @@ PACKAGE_FILES = (
     "stage.py",
     "standby.py",
     "station_breaks.py",
+    "station_settings.py",
     "station_service.py",
     "store.py",
     "studio_desk.py",

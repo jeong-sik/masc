@@ -4,7 +4,7 @@ import { authSession, canManageWorkspaceContent, isEpochCurrent, resolveWorkspac
 import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord, isStringArray } from '../../lib/type-guards'
-import { parseStationSettings, type SettingValue } from './radio-station-settings'
+import { parseStationSettings, type SettingChange } from './radio-station-settings'
 import { isServingWorker, type LaneAddonInstanceRow } from './types'
 
 const endpoint = '/api/v1/lane-addons/operator'
@@ -156,7 +156,7 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),
     settings: async () => parseStationSettings(await invoke({ action: 'status' }, 'radio_settings')),
-    saveSettings: async (revision: string, values: Readonly<Record<string, SettingValue>>) =>
+    saveSettings: async (revision: string, values: readonly SettingChange[]) =>
       parseStationSettings(await invoke({ action: 'save', revision, values }, 'radio_settings')),
     async start(revision: string, speaker: string, route: RadioVoiceRoute,
                 source: string | { revision: string; turn_id: number }, backchannel: boolean, paid: boolean) {

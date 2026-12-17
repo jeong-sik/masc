@@ -265,15 +265,12 @@ function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: 
   `
 }
 
-function RadioConnection({ instance, epoch, unavailable, room }: Props & { room: Room | null }) {
+function RadioConnection({ instance, epoch, unavailable, room, opened }:
+  Props & { room: Room | null; opened: ReadonlySet<Room> }) {
   const usable = useRef(!unavailable)
   useLayoutEffect(() => { usable.current = !unavailable }, [unavailable])
   const [connection, setConnection] = useState<RadioVoiceSession | null>(null)
   const [denied, setDenied] = useState(false)
-  const deskRoom = room === 'settings' ? null : room
-  // Mount the voice desk the first time voices or the studio open, then keep it so its draft survives a switch.
-  const [deskOpened, setDeskOpened] = useState(deskRoom !== null)
-  if (!deskOpened && deskRoom !== null) setDeskOpened(true)
   useLayoutEffect(() => {
     const lifetime = new AbortController()
     setConnection(bindRadioVoices(instance, epoch, lifetime.signal, () => {
@@ -285,43 +282,51 @@ function RadioConnection({ instance, epoch, unavailable, room }: Props & { room:
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
   if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
+  // Each desk mounts when its room first opens and then stays, hidden, so a draft survives a switch.
   return html`
-    ${deskOpened && html`<div hidden=${room === 'settings'}>
-      <${Desk} session=${connection} room=${deskRoom} suspended=${!!unavailable} />
+    ${(opened.has('voices') || opened.has('studio')) && html`<div hidden=${room === 'settings'}>
+      <${Desk} session=${connection} room=${room === 'settings' ? null : room} suspended=${!!unavailable} />
     </div>`}
-    ${room === 'settings' && html`<${StationSettingsDesk} session=${connection} />`}
+    ${opened.has('settings') && html`<div hidden=${room !== 'settings'}>
+      <${StationSettingsDesk} session=${connection} />
+    </div>`}
   `
 }
 
 export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
   const [expanded, setExpanded] = useState<Room | false | null>(null)
+  const [opened, setOpened] = useState<ReadonlySet<Room>>(() => new Set())
   const studio = radioStudioCandidate(instance)
   const room = !expanded || (!studio && expanded === 'studio') ? null : expanded
   const visible = room && !unavailable
+  function toggle(next: Room) {
+    setExpanded(room === next ? false : next)
+    if (!opened.has(next)) setOpened(new Set([...opened, next]))
+  }
   if (!radioVoiceCandidate(instance) || !canManageWorkspaceContent(authSession.value) || sessionEpoch.value !== epoch) return null
   return html`
     <section className="radio-voices" aria-label="Radio 목소리">
       <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'voices'} disabled=${unavailable}
-        onClick=${() => setExpanded(room === 'voices' ? false : 'voices')}>
+        onClick=${() => toggle('voices')}>
         <${AudioLines} size=${19} /><strong>목소리 설정</strong><span>화자별 모델 · 맞장구 · 미리듣기</span>
         <${ChevronDown} size=${17} />
       </button>
       ${studio && html`
         <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'studio'} disabled=${unavailable}
-          onClick=${() => setExpanded(room === 'studio' ? false : 'studio')}>
+          onClick=${() => toggle('studio')}>
           <${Headphones} size=${19} /><strong>비공개 청음실</strong><span>Patchbay · 대화 합성 · 청음 믹서</span>
           <${ChevronDown} size=${17} />
         </button>
       `}
       <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'settings'} disabled=${unavailable}
-        onClick=${() => setExpanded(room === 'settings' ? false : 'settings')}>
+        onClick=${() => toggle('settings')}>
         <${Settings2} size=${19} /><strong>방송국 설정</strong><span>station.toml · 켜고 끄기 · 숫자 · 글자</span>
         <${ChevronDown} size=${17} />
       </button>
       ${expanded !== null && html`
         <div hidden=${!visible}>
           <${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}
-            instance=${instance} epoch=${epoch} unavailable=${unavailable} room=${room} />
+            instance=${instance} epoch=${epoch} unavailable=${unavailable} room=${room} opened=${opened} />
         </div>
       `}
     </section>

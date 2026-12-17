@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
@@ -11,7 +12,7 @@ from worker import RadioWorker
 from air import AirEngine, LocalPlayback
 from models import LiveConfig
 from search import TrackSearcher
-from station_settings import edit_settings
+from station_settings import edit_settings, parse_changes, settings
 from store import RadioStore
 from voice import VoiceSynthesizer
 
@@ -30,7 +31,9 @@ hosts = ["radio.dj"]
 
 class EditSettingsTests(unittest.TestCase):
     def test_only_the_changed_lines_differ_and_their_comments_stay(self):
-        updated = edit_settings(SOURCE.encode(), {"prefer_auto_sources": False, "name": "새 이름 # 아님"}).decode()
+        updated = edit_settings(SOURCE.encode(), parse_changes([
+            {"key": "prefer_auto_sources", "boolean": False}, {"key": "name", "text": "새 이름 # 아님"},
+        ])).decode()
         before, after = SOURCE.splitlines(), updated.splitlines()
         self.assertEqual([(a, b) for a, b in zip(before, after) if a != b], [
             ('name = "연습실"   # shown on the page', 'name = "새 이름 # 아님"   # shown on the page'),
@@ -40,21 +43,39 @@ class EditSettingsTests(unittest.TestCase):
         self.assertEqual(len(before), len(after))
 
     def test_refuses_another_kind_an_unknown_key_a_list_and_a_value_the_station_rejects(self):
-        for changes, message in (
-            ({"prefer_auto_sources": "false"}, "of kind boolean"),
-            ({"song_cooldown_hours": True}, "of kind integer"),
-            ({"panel_start_seconds": 3}, "not a one-line"),
-            ({"unavailable_youtube_embeds": "x"}, "not a one-line"),
-            ({"song_cooldown_hours": -1}, "song_cooldown_hours"),
-            ({"station_music": "always"}, "station_music"),
+        for item, message in (
+            ({"key": "prefer_auto_sources", "text": "false"}, "takes boolean values"),
+            ({"key": "song_cooldown_hours", "boolean": True}, "takes integer values"),
+            ({"key": "panel_start_seconds", "integer": 3}, "not a one-line"),
+            ({"key": "unavailable_youtube_embeds", "text": "x"}, "not a one-line"),
+            ({"key": "song_cooldown_hours", "integer": -1}, "song_cooldown_hours"),
+            ({"key": "station_music", "text": "always"}, "station_music"),
+            ({"key": "name", "text": "a\x7f"}, "cannot be written as TOML"),
         ):
-            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
-                edit_settings(SOURCE.encode(), changes)
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, message):
+                edit_settings(SOURCE.encode(), parse_changes([item]))
 
-    def test_a_setting_without_its_own_line_under_one_station_header_is_refused(self):
+    def test_each_value_carries_exactly_one_field_of_its_kind(self):
+        for items, message in (
+            ([], "at least one"),
+            ([{"key": "name"}], "exactly one"),
+            ([{"key": "name", "text": "a", "boolean": True}], "exactly one"),
+            ([{"key": "name", "text": "a"}, {"key": "name", "text": "b"}], "once"),
+            ([{"key": "song_cooldown_hours", "integer": True}], "another type"),
+            ([{"key": "song_cooldown_hours", "integer": 2**53}], "another type"),
+        ):
+            with self.subTest(items=items), self.assertRaisesRegex(ValueError, message):
+                parse_changes(items)
+
+    def test_only_values_the_save_can_rewrite_are_listed(self):
         dotted = 'station.name = "연습실"\nstation.prefer_auto_sources = true\n\n[participants]\nhosts = ["radio.dj"]\n'
+        self.assertEqual(settings(dotted, tomllib.loads(dotted)), [])
         with self.assertRaisesRegex(ValueError, "own `key = value` line"):
-            edit_settings(dotted.encode(), {"prefer_auto_sources": False})
+            edit_settings(dotted.encode(), parse_changes([{"key": "prefer_auto_sources", "boolean": False}]))
+        inline = SOURCE.replace('name = "연습실"   # shown on the page', 'name = """연습실"""')
+        inline = inline.replace("song_cooldown_hours = 30", "song_cooldown_hours = 9007199254740992")
+        self.assertEqual([row["key"] for row in settings(inline, tomllib.loads(inline))],
+                         ["name", "prefer_auto_sources", "station_music"])
 
 
 class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
@@ -96,14 +117,14 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_save_reaches_the_live_station_and_an_old_revision_is_refused(self):
         status = await self.invoke("status")
         self.assertTrue(self.config.station.prefer_auto_sources)
-        saved = await self.invoke("save", revision=status["revision"], values={"prefer_auto_sources": False})
+        saved = await self.invoke("save", revision=status["revision"], values=[{"key": "prefer_auto_sources", "boolean": False}])
         self.assertNotEqual(saved["revision"], status["revision"])
         self.assertFalse(self.config.station.prefer_auto_sources)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertIn("# station notes stay", self.path.read_text())
         written = self.path.read_bytes()
         refused = await self.invoke("save", expected="failed_before_effect", revision=status["revision"],
-                                    values={"song_cooldown_hours": 12})
+                                    values=[{"key": "song_cooldown_hours", "integer": 12}])
         self.assertIn("changed", refused["message"])
         self.assertEqual(self.path.read_bytes(), written)
 

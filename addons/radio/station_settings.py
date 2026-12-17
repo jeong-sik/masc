@@ -8,16 +8,16 @@ copies unrelated text verbatim and is checked by parsing the whole result.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from enum import Enum
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 import tomllib
 from zoneinfo import ZoneInfoNotFoundError
 
-from inputs import fields, require_enum
+from inputs import fields, require_enum, require_str
 from models import MAX_CONFIG_BYTES, LiveConfig, StationConfig, read_private_file, token
 from voice_config import replace_station
 
@@ -25,53 +25,54 @@ STALE = "Station settings changed. Read them again before saving."
 EDIT_FORM = "Write the setting on its own `key = value` line under a single [station] header to edit it here"
 # TOML bare keys need no quotes; anything else is written as a basic string.
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+# A JSON number beyond this loses digits in the dashboard, so such a value stays file-only.
+JSON_SAFE_INTEGER = 2**53 - 1
 
 
 class Kind(Enum):
     BOOLEAN = "boolean"
     INTEGER = "integer"
-    NUMBER = "number"
     TEXT = "text"
 
 
-type Scalar = bool | int | float | str
+type Scalar = bool | int | str
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    key: str
+    kind: Kind
+    value: Scalar
+
+
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """The lines of station.toml and the line span of its single [station] table."""
+    lines: tuple[str, ...]
+    start: int
+    end: int
+
+    def row(self, key: str, current: Scalar) -> int | None:
+        rows = [i for i in range(self.start + 1, self.end) if _parse(self.lines[i]) == {key: current}]
+        return rows[0] if len(rows) == 1 else None
 
 
 def _scalar(value: object) -> tuple[Kind, Scalar] | None:
-    """Arrays, tables and dates stay file-only; so do inf and nan, which JSON cannot carry."""
+    """Arrays, tables, dates and floats stay file-only; no [station] number is a float."""
     if isinstance(value, bool):
         return Kind.BOOLEAN, value
     if isinstance(value, int):
-        return Kind.INTEGER, value
-    if isinstance(value, float):
-        return (Kind.NUMBER, value) if math.isfinite(value) else None
+        return (Kind.INTEGER, value) if abs(value) <= JSON_SAFE_INTEGER else None
     if isinstance(value, str):
         return Kind.TEXT, value
     return None
 
 
-def _coerce(kind: Kind, key: str, value: object) -> Scalar:
-    match kind:
-        case Kind.BOOLEAN:
-            if isinstance(value, bool):
-                return value
-        case Kind.INTEGER:
-            if isinstance(value, int) and not isinstance(value, bool):
-                return value
-        case Kind.NUMBER:
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-                return float(value)
-        case Kind.TEXT:
-            if isinstance(value, str):
-                return value
-    raise ValueError(f"{key} needs a value of kind {kind.value}")
-
-
 def _encode(value: Scalar) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return repr(value)
+    if isinstance(value, int):
+        return str(value)
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -86,12 +87,54 @@ def _is_header(line: str) -> bool:
     return line.lstrip().startswith("[") and _parse(line) is not None
 
 
-def settings(document: dict) -> list[dict]:
-    station = document.get("station", {})
-    if not isinstance(station, dict):
+def _layout(source: str) -> Layout | None:
+    lines = tuple(source.splitlines(keepends=True))
+    starts = [i for i, line in enumerate(lines) if _is_header(line) and _parse(line) == {"station": {}}]
+    if len(starts) != 1:
+        return None
+    start = starts[0]
+    end = next((i for i in range(start + 1, len(lines)) if _is_header(lines[i])), len(lines))
+    return Layout(lines, start, end)
+
+
+def settings(source: str, document: dict) -> list[dict]:
+    """Only values the save path can rewrite: each on its own line under the one [station] header."""
+    station = document.get("station")
+    layout = _layout(source)
+    if not isinstance(station, dict) or layout is None:
         return []
     return [{"key": key, "kind": found[0].value, "value": found[1]}
-            for key, value in station.items() if (found := _scalar(value)) is not None]
+            for key, value in station.items()
+            if (found := _scalar(value)) is not None and layout.row(key, found[1]) is not None]
+
+
+def parse_changes(items: object) -> tuple[Change, ...]:
+    """Each item names one key and carries exactly one value field named after its kind."""
+    if not isinstance(items, list) or not items:
+        raise ValueError("values must name at least one setting")
+    changes: list[Change] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Each value must be an object")
+        fields(item, ("key",), tuple(kind.value for kind in Kind))
+        given = [kind for kind in Kind if kind.value in item]
+        if len(given) != 1:
+            raise ValueError("Each value carries exactly one of boolean, integer or text")
+        kind = given[0]
+        value = item[kind.value]
+        match kind:
+            case Kind.BOOLEAN:
+                valid = isinstance(value, bool)
+            case Kind.INTEGER:
+                valid = isinstance(value, int) and not isinstance(value, bool) and abs(value) <= JSON_SAFE_INTEGER
+            case Kind.TEXT:
+                valid = isinstance(value, str)
+        if not valid:
+            raise ValueError(f"The {kind.value} field of {item['key']!r} holds another type")
+        changes.append(Change(require_str(item["key"], "key"), kind, value))
+    if len({change.key for change in changes}) != len(changes):
+        raise ValueError("Name each setting once")
+    return tuple(changes)
 
 
 def _splice(line: str, key: str, current: Scalar, value: Scalar) -> str:
@@ -106,37 +149,39 @@ def _splice(line: str, key: str, current: Scalar, value: Scalar) -> str:
     return f"{indent}{name} = {_encode(value)}{spacing}{kept}{ending}"
 
 
-def edit_settings(data: bytes, changes: dict[str, object]) -> bytes:
+def edit_settings(data: bytes, changes: tuple[Change, ...]) -> bytes:
     """Replace only the changed assignment lines and verify the entire document after the splice."""
     source = data.decode("utf-8")
     document = tomllib.loads(source)
     station = document.get("station")
-    if not isinstance(station, dict):
+    layout = _layout(source)
+    if not isinstance(station, dict) or layout is None:
         raise ValueError(EDIT_FORM)
-    lines = source.splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if _is_header(line) and _parse(line) == {"station": {}}]
-    if len(starts) != 1:
-        raise ValueError(EDIT_FORM)
-    start = starts[0]
-    end = next((i for i in range(start + 1, len(lines)) if _is_header(lines[i])), len(lines))
+    lines = list(layout.lines)
     expected = {**station}
-    for key, raw in changes.items():
-        found = _scalar(station.get(key))
+    for change in changes:
+        found = _scalar(station.get(change.key))
         if found is None:
-            raise ValueError(f"{key} is not a one-line [station] setting in station.toml")
+            raise ValueError(f"{change.key} is not a one-line [station] setting in station.toml")
         kind, current = found
-        value = _coerce(kind, key, raw)
-        rows = [i for i in range(start + 1, end) if _parse(lines[i]) == {key: current}]
-        if len(rows) != 1:
+        if kind is not change.kind:
+            raise ValueError(f"{change.key} takes {kind.value} values in station.toml")
+        row = layout.row(change.key, current)
+        if row is None:
             raise ValueError(EDIT_FORM)
-        lines[rows[0]] = _splice(lines[rows[0]], key, current, value)
-        expected[key] = value
+        lines[row] = _splice(lines[row], change.key, current, change.value)
+        expected[change.key] = change.value
     candidate = "".join(lines)
-    output = candidate.encode("utf-8")
+    try:
+        output = candidate.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Text values must be valid Unicode") from exc
     if len(output) > MAX_CONFIG_BYTES:
         raise ValueError("Updated station.toml is too large")
     parsed = _parse(candidate)
-    if parsed is None or parsed != {**document, "station": expected}:
+    if parsed is None:
+        raise ValueError("A new value cannot be written as TOML, such as text with a control character")
+    if parsed != {**document, "station": expected}:
         raise ValueError(EDIT_FORM)
     try:
         StationConfig._parse_station_doc(parsed)
@@ -161,7 +206,7 @@ class StationSettings:
             raise ValueError("Configure a radio data directory and station.toml first")
         return path
 
-    def _read(self) -> tuple[bytes, dict]:
+    def _read(self) -> bytes:
         path = self._path()
         raw = read_private_file(path)
         # Reading the property reloads a changed file, so last_error describes these bytes.
@@ -170,26 +215,25 @@ class StationSettings:
             raise ValueError("Fix the station configuration before editing settings")
         if read_private_file(path) != raw:
             raise ValueError(STALE)
-        return raw, tomllib.loads(raw.decode("utf-8"))
+        return raw
 
-    def _status(self, raw: bytes, document: dict) -> dict:
-        return {"revision": _revision(raw), "settings": settings(document)}
+    def _status(self, raw: bytes) -> dict:
+        source = raw.decode("utf-8")
+        return {"revision": _revision(raw), "settings": settings(source, tomllib.loads(source))}
 
     async def invoke(self, args: dict, mark_effect) -> dict:
         action = require_enum(args["action"], "action", {"status", "save"})
         if action == "status":
             fields(args, ("action",))
-            return self._status(*self._read())
+            return self._status(self._read())
         fields(args, ("action", "revision", "values"))
-        changes = args["values"]
-        if not isinstance(changes, dict) or not changes:
-            raise ValueError("values must name at least one setting")
-        raw, _ = self._read()
+        changes = parse_changes(args["values"])
+        raw = self._read()
         if token(args["revision"]) != _revision(raw):
             raise ValueError(STALE)
         updated = edit_settings(raw, changes)
         await asyncio.to_thread(replace_station, self._path(), raw, updated, mark_effect)
-        fresh, document = self._read()
+        fresh = self._read()
         if fresh != updated:
             raise ValueError(STALE)
-        return self._status(fresh, document)
+        return self._status(fresh)

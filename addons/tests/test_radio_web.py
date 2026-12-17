@@ -6,6 +6,7 @@ environments while always running installer, operator CLI, and static UI checks.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 from datetime import datetime
@@ -134,6 +135,28 @@ class InstallerAndCliTests(unittest.TestCase):
         for k, v in overrides.items():
             setattr(ns, k, v)
         return ns
+
+    def test_package_ships_every_radio_module_that_a_shipped_module_imports(self):
+        # A missing module stops the installed worker at import time, and the CLI start below
+        # loads only the receiver. Read imports from the source so lazy imports count too.
+        shipped = {name for name in self.installer.PACKAGE_FILES if "/" not in name and name.endswith(".py")}
+        local = {path.name for path in RADIO_DIR.glob("*.py")}
+        pending, reached = sorted(shipped), set()
+        while pending:
+            name = pending.pop()
+            if name in reached:
+                continue
+            reached.add(name)
+            for node in ast.walk(ast.parse((RADIO_DIR / name).read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    modules = [node.module]
+                else:
+                    continue
+                pending.extend(f"{module.split('.')[0]}.py" for module in modules
+                               if f"{module.split('.')[0]}.py" in local)
+        self.assertEqual(reached - shipped, set())
 
     def test_installer_stages_multichannel_package_and_patchbay_cables(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1509,17 +1509,19 @@ let query_observations ?(from_seq=1) t ~instance_id ~expected_seq ~max_bytes ~si
     let rec scan_rows seq remaining rows readable =
       if seq > maximum then maximum, remaining, rows, true, readable
       else
+        let advance remaining rows readable =
+          if seq = maximum then maximum, remaining, rows, true, readable
+          else scan_rows (seq + 1) remaining rows readable in
         match read seq with
-        | Error _ -> scan_rows (seq + 1) remaining rows false
+        | Error _ -> advance remaining rows false
         | Ok (_, output) ->
             let selected = List.filter matches output.rows in
-            if selected = [] then scan_rows (seq + 1) remaining rows readable
+            if selected = [] then advance remaining rows readable
             else
               let bytes = encoded_size { rows = selected; coverage = [] } in
               if bytes > remaining then
                 seq - 1, remaining, rows, false, readable
-              else scan_rows (seq + 1) (remaining - bytes)
-                (List.rev_append selected rows) readable in
+              else advance (remaining - bytes) (List.rev_append selected rows) readable in
     let last, remaining, rows, rows_complete, readable =
       scan_rows from_seq (max_bytes - reserve) [] true in
     (* Both buffers are bounded independently by the remaining response space.
@@ -1533,13 +1535,17 @@ let query_observations ?(from_seq=1) t ~instance_id ~expected_seq ~max_bytes ~si
         else remaining - bytes, entry :: retained, complete) buffer entries in
     let rec scan_coverage seq selected deferred readable =
       if seq > last then selected, deferred, readable
-      else match read seq with
-        | Error _ -> scan_coverage (seq + 1) selected deferred false
+      else
+        let advance selected deferred readable =
+          if seq = last then selected, deferred, readable
+          else scan_coverage (seq + 1) selected deferred readable in
+        match read seq with
+        | Error _ -> advance selected deferred false
         | Ok (_, output) ->
             if List.exists matches output.rows then
-              scan_coverage (seq + 1) (retain_coverage selected output.coverage) deferred readable
+              advance (retain_coverage selected output.coverage) deferred readable
             else
-              scan_coverage (seq + 1) selected (retain_coverage deferred output.coverage) readable in
+              advance selected (retain_coverage deferred output.coverage) readable in
     let (remaining, selected, selected_complete), (_, deferred, deferred_complete), readable =
       scan_coverage from_seq (remaining, [], true) (remaining, [], true) readable in
     let _, coverage, coverage_complete = retain_coverage

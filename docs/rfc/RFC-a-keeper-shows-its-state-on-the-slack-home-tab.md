@@ -25,7 +25,8 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 |---|---|---|
 | Keeper 한 개의 상태 | `Not_registered` · `Between_turns` · `In_turn {age_s}`, 큐는 `queued_count`·`oldest_queued_age_s` | `lib/keeper/keeper_delegate_targets.ml:6-20` |
 | 서버 부팅 단계 | 12단계 닫힌 합. 마지막은 `Starting_keeper_loops` | `lib/startup_progress.ml:1-14` |
-| Slack 게이트웨이 시작 | `Server_slack_in_process_gateway.start` 가 `Startup_progress.enter Starting_keeper_loops` 보다 **뒤** 줄에 있다 | `server_runtime_bootstrap.ml:1772`, `:1971` |
+| Slack 게이트웨이 시작 | 부팅 단계를 모두 지나(`activate_owner_state`) 서버를 준비 완료로 표시한(`mark_owner_state_ready`) **뒤** 보조 시작(`run_auxiliary_startup`)에서 연결한다 | `server_runtime_bootstrap.ml:2066-2077`, `:1971` |
+| Keeper 를 누가 켜나 | `Manual` 은 운영자가 켜기 전까지 꺼져 있고 사람 메시지를 `keeper_not_started` 로 거절한다. `On_demand`·`Autonomous` 는 서버가 부팅 때 켠다 | `lib/keeper/keeper_activation_mode.mli:1-14` |
 | 홈 탭 이벤트 | `app_home_opened` 를 받지만 턴을 시작하지 않고 `None` 으로 지나간다 | `server_slack_in_process_gateway.ml:1067-1071` |
 | Slack 에 상태를 그리는 코드 | `views.publish`·`users.setPresence` 는 `lib/` 에 0건이다 | `rg` 로 확인 |
 | 이름이 비슷한 것 | GraphQL `BOOTING` 은 기억 기록기(memory writer) 상태다. Keeper 상태가 아니다 | `graphql_ops_core.ml:143-151` |
@@ -52,11 +53,12 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 |---|---|---|
 | 대기 | `Between_turns` | ● 대기 중 (밀린 요청 N건) |
 | 작업 중 | `In_turn {age_s}` | ● 작업 중 · M분째 (밀린 요청 N건) |
-| 꺼져 있음 | `Not_registered` | ○ 꺼져 있어요 |
+| 꺼져 있음 | `Not_registered` | ○ 꺼져 있어요 · 운영자가 켜야 해요 |
 | 오프라인 | 서버가 내려갈 때 마지막으로 그린 화면 | ○ 오프라인 · 마지막 확인 hh:mm |
 
-- **「부팅 중」은 Slack 에 그리지 않는다.** 게이트웨이는 부팅 단계가 끝난 뒤에 연결된다(§2). 부팅하는 동안은 앱이 연결돼 있지 않아 홈 탭을 갱신할 수 없고 Slack 에서는 오프라인이다. 서버 부팅 단계는 대시보드(`Startup_progress`)가 이미 보인다. (실행 순서가 줄 순서와 같은지는 §7 질문 1.)
-- Keeper 한 개가 느리게 깨어나는 경우(`activation_mode = on_demand`)는 요청이 들어온 뒤의 일이라 메시지 단위인 E1 의 👀 가 이미 보인다.
+- **「부팅 중」은 Slack 에 그리지 않는다.** 게이트웨이는 부팅 단계가 끝난 뒤에 연결된다(§2). 부팅하는 동안은 앱이 연결돼 있지 않아 홈 탭을 갱신할 수 없고 Slack 에서는 오프라인이다. 서버 부팅 단계는 대시보드(`Startup_progress`)가 이미 보인다.
+- `On_demand` Keeper 는 메시지가 와서 깨어나는 것이 아니다. 서버가 부팅 때 켜 두고, 메시지가 오면 턴만 연다. 턴을 준비하는 동안은 operation 이 `Queued` 라 메시지 단위인 E1 의 👀 가 보인다.
+- 「꺼져 있음」은 `Manual` Keeper 를 운영자가 아직 켜지 않았거나 멈춘 경우다. 이때 보낸 메시지는 거절되므로, 홈 탭이 그 사실을 미리 알린다.
 - **밀린 요청은 건수를 그대로 보인다**(사용자 결정, 2026-12-17). 60명이 보는 화면이라 다른 사람의 요청이 몇 건인지는 드러난다. 요청 내용과 보낸 사람은 드러나지 않고 `queued_count` 숫자만 나간다.
 - 「마지막 상태」는 마지막으로 그린 홈 탭 화면이다. 서버가 죽으면 그 화면이 남고, 갱신 시각이 적혀 있어 낡았음이 보인다.
 
@@ -91,6 +93,4 @@ P1·P2 는 P0 결과와 무관하게 간다. P0 가 점 색 길을 열면 그것
 
 ## 7. 열린 질문
 
-1. 게이트웨이 연결(`server_runtime_bootstrap.ml:1971`)이 부팅 단계 `Starting_keeper_loops`(`:1772`) 뒤에 실제로 실행되는가? 둘이 같은 함수의 순서대로인지 확인하지 못했다. 앞이면 「부팅 중」을 일부 그릴 수 있다.
-2. `Not_registered` 인 Keeper 에 메시지가 오면 `on_demand` 가 깨우는가? 깨운다면 「꺼져 있음」은 「메시지를 보내면 켜져요」로 바꿔야 한다.
-3. 홈 탭을 연 사람 목록(종료 때 그릴 대상)을 메모리에만 둘 것인가, 저장할 것인가? 처음은 메모리만 제안한다. 서버가 재시작되면 목록이 사라져 그 사람들의 낡은 화면은 다음에 열 때까지 남는다.
+1. 홈 탭을 연 사람 목록(종료 때 그릴 대상)을 메모리에만 둘 것인가, 저장할 것인가? 처음은 메모리만 제안한다. 서버가 재시작되면 목록이 사라져 그 사람들의 낡은 화면은 다음에 열 때까지 남는다.

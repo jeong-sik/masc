@@ -296,7 +296,7 @@ async function boot(startTuned) {
   const posts = [];
   const doc = {};
   const win = {};
-  const state = { tuned: startTuned, timer: null };
+  const state = { tuned: startTuned, stopped: false, timer: null };
   const station = {
     station: { name: "Test FM", motto: "" }, selected_channel: "main",
     capabilities: { listener_report_seconds: 60 },
@@ -324,9 +324,12 @@ async function boot(startTuned) {
     clearInterval() {},
     addEventListener(ev, fn) { (win[ev] ||= []).push(fn); },
     RadioPlayer: {
-      sync() {}, stop() {}, isTuned: () => state.tuned,
-      toggleTune() { state.tuned = !state.tuned; return state.tuned; },
-      listeningState: () => ({ listening: state.tuned, source: state.tuned ? "youtube" : "idle", apple: false }),
+      // Like the real player, stop keeps the tab tuned and clears the source.
+      sync() {}, stop() { state.stopped = true; }, isTuned: () => state.tuned,
+      toggleTune() { state.tuned = !state.tuned; state.stopped = false; return state.tuned; },
+      listeningState: () => ({
+        listening: state.tuned, source: state.tuned && !state.stopped ? "youtube" : "idle", apple: false,
+      }),
     },
     fetch: (path, options) => {
       if (path === "/listening") {
@@ -370,6 +373,7 @@ async function main() {
   state.timer();
   assert.deepStrictEqual(posts.map(brief),
     ["main:true:false", "main:true:false", "main:true:true", "cinema:true:true", "cinema:false:true"]);
+  assert.strictEqual(posts[3].source, "idle", "a switch reports after the old channel's player stops");
 
   els.get("tune").listeners.click.forEach((fn) => fn());
   win.pagehide.forEach((fn) => fn({ persisted: true }));

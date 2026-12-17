@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import replace
 import hashlib
 import json
@@ -135,26 +135,27 @@ class RateLimiter:
     def __init__(self, limit: int, window_seconds: float = 60.0):
         self.limit = limit
         self.window = window_seconds
-        self._buckets: OrderedDict[str, list[float]] = OrderedDict()
+        # Oldest time first, so expired times leave from the front and a call
+        # costs nothing per time still inside the window.
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
 
     def allow(self, key: str, now: float | None = None) -> bool:
         ts = time.monotonic() if now is None else now
         cutoff = ts - self.window
         entries = self._buckets.get(key)
         if entries is not None:
-            entries = [t for t in entries if t > cutoff]
+            while entries and entries[0] <= cutoff:
+                entries.popleft()
             self._buckets.move_to_end(key)
             if len(entries) >= self.limit:
-                self._buckets[key] = entries
                 return False
             entries.append(ts)
-            self._buckets[key] = entries
             return True
         while len(self._buckets) >= RATE_MAP_MAX:
             _, old_v = self._buckets.popitem(last=False)
-            if any(t > cutoff for t in old_v) and len(self._buckets) >= RATE_MAP_MAX - 1:
+            if old_v and old_v[-1] > cutoff and len(self._buckets) >= RATE_MAP_MAX - 1:
                 break
-        self._buckets[key] = [ts]
+        self._buckets[key] = deque([ts])
         return True
 
 

@@ -357,14 +357,15 @@
     forgetPlayback();
     activeAbort = new AbortController();
     syncUrlChannel(chId);
-    // The tab stays tuned across the switch. Close the old channel's stretch now.
-    reportListening();
     activeDial = null;
     playlistItems = [];
     playlistNextBefore = null;
     resetScripts();
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
+    // The tab stays tuned across the switch. Close the old channel's stretch
+    // now; the stopped player reports idle until the new channel plays.
+    reportListening();
     closeEvents();
     clearChannelDisplay();
     closeRequestsForReading(false);

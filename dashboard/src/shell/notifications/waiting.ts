@@ -129,9 +129,10 @@ export interface WaitingNotifications {
 export function watchWaitingNotifications(): WaitingNotifications {
   /** Per list, each wait last seen and the id of its notification. */
   const seen = new Map<WaitingSource, ReadonlyMap<string, string>>()
-  /** Numbers the waits told. The same item can wait again, and the panel still
-   *  holds what was told about it before. */
-  let told = 0
+  /** How often each item began to wait. One that waits again is told again
+   *  though the panel still holds the notification before. Counted per item, so
+   *  two open tabs give one wait the same id and the browser shows it once. */
+  const waits = new Map<string, number>()
 
   const compare = (source: WaitingSource, items: readonly WaitingItem[]): void => {
     const before = seen.get(source)
@@ -139,7 +140,12 @@ export function watchWaitingNotifications(): WaitingNotifications {
     const arrived: ShellNotificationSeed[] = []
     for (const { key, seed } of items) {
       const known = before?.get(key)
-      const id = known ?? `${seed.id}#${++told}`
+      let id = known
+      if (id === undefined) {
+        const nth = (waits.get(seed.id) ?? 0) + 1
+        waits.set(seed.id, nth)
+        id = `${seed.id}#${nth}`
+      }
       now.set(key, id)
       if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
     }
@@ -176,5 +182,11 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
   })
 
-  return { reset: () => seen.clear(), stop }
+  return {
+    reset: () => {
+      seen.clear()
+      waits.clear()
+    },
+    stop,
+  }
 }

@@ -28,6 +28,8 @@ BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
 OPENING: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
                               "effects": [], "ended": False}
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -41,7 +43,7 @@ def payload_of(request: dict) -> dict:
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 def chose(request_id: str, choice: str) -> dict[str, object]:
@@ -241,7 +243,7 @@ class Refusal(unittest.TestCase):
     def test_a_decision_the_host_brought_no_answer_to_ends_the_table_and_says_how(self):
         self.refused(answered("x", {**OPENING, "narration": " "}))
         decision = self.table.listed("ask")["request_id"]
-        assert self.table.flow.deliver(decision, {"status": "not_allowed", "cause": "lane off"}, 3.0)
+        assert self.table.flow.deliver(decision, {"status": "not_allowed", "reason": "lane off"}, 3.0)
         self.assertEqual((self.table.table().ended, self.table.flow.listing()),
                          ("the decision ended as not_allowed: lane off", ()))
 

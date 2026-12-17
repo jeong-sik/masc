@@ -28,6 +28,8 @@ BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
 OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": [],
            "ended": False}
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -41,7 +43,7 @@ def payload_of(request: dict) -> dict:
 
 
 def answered(request_id: str, output: object) -> dict[str, object]:
-    return {"status": "answered", "output": output}
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 def chose(request_id: str, choice: str) -> dict[str, object]:

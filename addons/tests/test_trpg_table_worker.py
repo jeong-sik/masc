@@ -37,8 +37,15 @@ OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "l
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
 SCENE = {"narration": "축축한 지하 감옥", "situation": "잠긴 철문", "dc": 12, "prompt": "무엇을 합니까",
          "effects": [], "ended": False}
+# The runtime slot an answered narration names, as the host delivers it.
+SLOT = "local.narrator"
 # A test that hangs on a read is killed after this long.
 DEADLINE_SECONDS = 20
+
+
+def narrated(output: object) -> dict[str, object]:
+    """A narration the host answered."""
+    return {"status": "answered", "output": output, "slot": SLOT}
 
 
 class Worker:
@@ -172,7 +179,7 @@ class OverStdio(unittest.TestCase):
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
-        self.assertTrue(self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE}))
+        self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
         question, = self.worker.requests()
         self.assertEqual(question["kind"], "ask")
         declared = self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
@@ -271,14 +278,14 @@ class OverStdio(unittest.TestCase):
         """Open the campaign, narrate the first scene, and name its question."""
         opened = self.worker.act("open-1", OPEN)
         narration, = self.worker.requests()
-        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
         return f"ask-{opened['result']['campaign']}-1"
 
     def opened_by_a_keeper(self) -> None:
         """A game master opens the campaign and the first scene is narrated."""
         self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko"})
         narration, = self.worker.requests()
-        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
 
     def seen(self, name: str, tool: str, arguments: dict) -> dict:
         """What a Keeper's call answered, which must not be an error."""
@@ -295,7 +302,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"], opened["theme"]),
                          (True, [], True, "dungeon"))
         narration, = self.worker.requests()
-        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
         # The operator has no seat at a table a Keeper opened, so nobody is asked.
         self.assertEqual(self.worker.requests(), [])
         read = self.worker.keeper("trpg-kiri", "trpg_table", {})
@@ -343,7 +350,7 @@ class OverStdio(unittest.TestCase):
         viewed = self.seen("kiri", "trpg_table", {})["round"]
         self.worker.act("next", {"kind": "resolve", "round": viewed})
         pending, = self.worker.requests()
-        self.assertTrue(self.worker.deliver(pending["request_id"], {"status": "answered", "output": SCENE}))
+        self.assertTrue(self.worker.deliver(pending["request_id"], narrated(SCENE)))
         for caller, tool, args in (
                 ("kiri", "trpg_turn", {"round": viewed, "intent": "문을 찬다", "ability": "str"}),
                 ("gm", "trpg_resolve", {"round": viewed})):
@@ -470,7 +477,7 @@ class OverStdio(unittest.TestCase):
     def test_a_narration_with_text_the_log_cannot_keep_goes_to_the_operator_once(self):
         self.worker.act("open-1", OPEN)
         narration, = self.worker.requests()
-        bad = {"status": "answered", "output": {**SCENE, "narration": "축축한 \ud800 감옥"}}
+        bad = narrated({**SCENE, "narration": "축축한 \ud800 감옥"})
         self.assertEqual(self.worker.deliver(narration["request_id"], bad), True)
         # Before, every delivery of the same result failed again and the host brought it for ever.
         self.assertFalse(self.worker.deliver(narration["request_id"], bad))
@@ -543,8 +550,8 @@ class OverStdio(unittest.TestCase):
         self.addCleanup(narrow.close)
         self.assertEqual(narrow.act("open-1", OPEN)["status"], "confirmed")
         narration, = narrow.requests()
-        assert narrow.deliver(narration["request_id"], {"status": "answered", "output": {
-            **SCENE, "situation": "긴 복도다. " * 400}})
+        assert narrow.deliver(narration["request_id"], narrated({
+            **SCENE, "situation": "긴 복도다. " * 400}))
         reply = narrow.call("lane_host_requests", {})
         self.assertEqual((reply["isError"], reply["content"][0]["text"]),
                          (True, "a host request does not fit the frame of 7000 bytes"))

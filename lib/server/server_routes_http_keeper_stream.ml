@@ -687,8 +687,8 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
              if row.role = Keeper_chat_store.Role.User
                 && row.external_message_id = source.external_message_id
                 && row.surface = Some source.surface then Ok row
-             else Error "Accepted Discord image row differs from the original message"
-           | _ -> Error "Accepted Discord image row is missing or ambiguous"
+             else Error "Accepted connector attachment row differs from the original message"
+           | _ -> Error "Accepted connector attachment row is missing or ambiguous"
          in
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in

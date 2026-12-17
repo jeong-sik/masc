@@ -699,7 +699,7 @@ let slack_file_refs (files : Gw.inbound_file list) =
   |> List.rev
 
 let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-    ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+    ~base_dir ~team_id ~event_team_id ~channel_id
     ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
   record_event_workspace app team_id;
@@ -961,7 +961,7 @@ let mark_receipt ~app ~clock ~base_dir accepted =
       channel_id keeper_name operation_id detail
 
 let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-    ~clock ~base_dir ~team_id (ev : Gw.slack_event) =
+    ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
@@ -983,7 +983,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-        ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+        ~base_dir ~team_id ~event_team_id ~channel_id
         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
         ~mentions_bot ~is_app_mention:false ~conversation ~context_entities)
   | Gw.App_mention
@@ -994,7 +994,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-      ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+      ~base_dir ~team_id ~event_team_id ~channel_id
       ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~written_text ~files ~ts
       ~mentions_bot:true
       ~is_app_mention:true
@@ -1685,7 +1685,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       in
       match
         accept_event ~app ~bot_user_id ~context_cache ~resolved_binding
-          ~dispatch_for_delivery ~clock ~base_dir ~team_id ev
+          ~dispatch_for_delivery ~base_dir ~team_id ev
       with
       | None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
       | Some accepted ->
@@ -1764,7 +1764,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   | Gw.Message_create { bot_id = Some _; _ } ->
     ignore
       (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
-         ~dispatch_for_delivery ~clock ~base_dir ~team_id ev);
+         ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
@@ -1912,7 +1912,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore
       (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
-         ~dispatch_for_delivery ~clock ~base_dir ~team_id ev);
+         ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 

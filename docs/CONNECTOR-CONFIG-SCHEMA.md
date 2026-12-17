@@ -497,9 +497,11 @@ be remembered once.
   the model takes (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) are
   bounded by `vision.max_image_bytes` and handed on as images; documents and
   UTF-8 text are bounded by the attachment store and handed on as documents,
-  the way a dashboard upload arrives. A file Slack types as an archive, an
-  executable, audio or video is not downloaded; one Slack types as
-  `application/octet-stream` is kept only when its bytes are UTF-8 text. A file the turn does not read adds one line to the
+  the way a dashboard upload arrives. A message's images share
+  `vision.max_image_bytes` and its documents share one store upload. A file
+  Slack types as an archive, an executable, audio or video is not
+  downloaded; one Slack types as `application/octet-stream` is judged by its
+  bytes. A file the turn does not read adds one line to the
   message with the reason, such as a missing download URL or Slack answering
   `200 text/html` (a sign-in page) instead of the file. The message text
   always keeps one line per file.

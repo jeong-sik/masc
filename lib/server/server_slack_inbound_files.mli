@@ -14,15 +14,21 @@ type failure =
           no longer names this Keeper. *)
   | No_download_url  (** The event named the file without a private URL. *)
   | Unreadable_format
-      (** Not an image the model takes, a document or text. It is not
-          downloaded, or not handed on once stored. *)
+      (** Not an image the model takes, a document or text. The turn does
+          not download a file whose declared type says so, and does not
+          store one whose bytes show it. *)
   | Download_failed of string  (** What the request answered. *)
   | Deadline_exceeded
       (** The message's files share one request timeout; it ran out. *)
   | Login_page
       (** Slack answered [200 text/html]: a web page, not the file. *)
-  | Image_too_large of { bytes : int; maximum : int }
-      (** An image over [vision.max_image_bytes]. *)
+  | Over_message_budget of { size : int option; left : int }
+      (** A message's images share [vision.max_image_bytes] and its
+          documents share one store upload; the files before this one left
+          [left] bytes. *)
+  | Same_bytes_as of string
+      (** An earlier file of the message, by Slack file ID, had the same
+          bytes; the turn reads them once. *)
   | Not_stored of string  (** The attachment store refused the bytes. *)
 
 val reason : failure -> string

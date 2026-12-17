@@ -25,8 +25,8 @@ let tiny_png =
   Base64.decode_exn
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
 
-let file ?name ?mimetype ?url file_id : Payload.slack_file =
-  { file_id; name; mimetype; size = None; url }
+let file ?name ?mimetype ?size ?url file_id : Payload.slack_file =
+  { file_id; name; mimetype; size; url }
 
 let url id = "https://files.slack.com/files-pri/T123-" ^ id ^ "/download/f"
 
@@ -38,7 +38,8 @@ let failure_name = function
   | Files.Download_failed _ -> "Download_failed"
   | Files.Deadline_exceeded -> "Deadline_exceeded"
   | Files.Login_page -> "Login_page"
-  | Files.Image_too_large _ -> "Image_too_large"
+  | Files.Over_message_budget _ -> "Over_message_budget"
+  | Files.Same_bytes_as earlier -> "Same_bytes_as " ^ earlier
   | Files.Not_stored _ -> "Not_stored"
 
 let failures (loaded : Files.loaded) =
@@ -158,12 +159,31 @@ let test_the_same_bytes_twice_are_handed_on_once () =
   in
   let loaded =
     resolve ~download store
-      [ file ~mimetype:"image/png" ~url:(url "F1") "F1"
-      ; file ~mimetype:"image/png" ~url:(url "F2") "F2"
+      [ file ~name:"first.png" ~mimetype:"image/png" ~url:(url "F1") "F1"
+      ; file ~name:"again.png" ~mimetype:"image/png" ~url:(url "F2") "F2"
       ]
   in
-  check int "one attachment" 1 (List.length loaded.files);
-  check (list pair) "and no failure" [] (failures loaded)
+  (match loaded.files with
+   | [ image ] -> check string "the first file's Slack name" "first.png" image.name
+   | _ -> fail "expected one attachment");
+  check (list pair) "the second names the first" [ "F2", "Same_bytes_as F1" ] (failures loaded)
+
+let test_a_message's_images_share_one_budget () =
+  with_store @@ fun store ->
+  let requests, download = downloads [ url "F1", (tiny_png, Some "image/png") ] in
+  let maximum = Keeper_vision_tool.max_image_bytes () in
+  let loaded =
+    resolve ~download store
+      [ file ~mimetype:"image/png" ~url:(url "F1") "F1"
+      ; file ~mimetype:"image/png"
+          ~size:(maximum - String.length tiny_png + 1)
+          ~url:(url "F2") "F2"
+      ]
+  in
+  check int "the first image is handed on" 1 (List.length loaded.files);
+  check (list pair) "the second does not fit what is left" [ "F2", "Over_message_budget" ]
+    (failures loaded);
+  check int "and is not downloaded" 1 (List.length !requests)
 
 let () =
   run "slack_inbound_files"
@@ -178,5 +198,7 @@ let () =
         ; test_case "no token reads nothing" `Quick test_no_token_reads_nothing
         ; test_case "the same bytes twice are handed on once" `Quick
             test_the_same_bytes_twice_are_handed_on_once
+        ; test_case "a message's images share one budget" `Quick
+            test_a_message's_images_share_one_budget
         ] )
     ]

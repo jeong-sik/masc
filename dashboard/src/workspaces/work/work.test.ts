@@ -1,6 +1,6 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from '../../lib/html'
-import { fireEvent } from '@testing-library/react'
+import { fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1945,7 +1945,7 @@ describe('workspaces/work', () => {
       .find((button) => button.textContent?.includes('Provide a reason'))!
     row.click()
     await flushUi()
-    const input = container.querySelector<HTMLInputElement>('#ask-text-reason')!
+    const input = container.querySelector<HTMLInputElement>('.wk-field input')!
     input.value = 'Keep this answer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
@@ -1959,7 +1959,7 @@ describe('workspaces/work', () => {
     if (noReload) expect(askReads).toBe(beforeSubmit)
     else expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
-    const retained = container.querySelector<HTMLInputElement>('#ask-text-reason')
+    const retained = container.querySelector<HTMLInputElement>('.wk-field input')
     expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
   })
 
@@ -2497,7 +2497,7 @@ describe('workspaces/work', () => {
     const optBtn = [...container.querySelectorAll('button.wk-chip')].find((b) =>
       b.textContent?.includes('Option A'),
     ) as HTMLButtonElement
-    const freeInput = container.querySelector('#ask-text-q-free') as HTMLInputElement
+    const freeInput = within(container).getByLabelText('직접 입력 (optional note)') as HTMLInputElement
     expect(optBtn).toBeDefined()
     expect(freeInput).not.toBeNull()
 

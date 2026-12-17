@@ -36,6 +36,7 @@ export function parseKeeperAsksPayload(
     askId: ask.askId,
     keeper: ask.keeper,
     prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
+    questionCount: ask.questionCount,
     askedAt: ask.askedAt,
     workspaceId,
     revision: ask.revision,

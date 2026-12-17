@@ -60,7 +60,7 @@ import {
   isMobileViewport,
   pushShellToast,
   recordIncident,
-  refreshPendingHitl,
+  readPendingHitlNow,
   toggleHighContrast,
   toggleIncidentsOverlay,
   toggleQueueContextOverlay,
@@ -406,7 +406,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
               pushShellToast('로그인된 멤버 세션에서만 승인 대기열을 새로고침할 수 있습니다.', 'info')
               return
             }
-            await refreshPendingHitl()
+            await readPendingHitlNow()
             pushShellToast('승인 및 질문 대기열을 새로고침했습니다.', 'info')
           },
         }]

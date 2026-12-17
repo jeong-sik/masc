@@ -20,9 +20,8 @@ import {
 import type { TimeWindow } from '../../core/time-window'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatRelativeUntilSec } from '../../lib/format-time'
+import type { PendingApprovalItem, PendingAskItem } from '../../shell/shell-state'
 import type {
-  PulseApprovalItem,
-  PulseAskItem,
   PulseAttentionItem,
   PulseBoardPost,
   PulseFleetGroup,
@@ -359,24 +358,24 @@ export function failingStreakLabel(keeper: Pick<PulseKeeperRow, 'turn_failure_st
 }
 
 export function buildAttentionQueue(params: {
-  readonly approvals: readonly PulseApprovalItem[]
-  readonly asks: readonly PulseAskItem[]
+  readonly approvals: readonly PendingApprovalItem[]
+  readonly asks: readonly PendingAskItem[]
   readonly keepers: readonly PulseKeeperRow[]
 }): readonly PulseAttentionItem[] {
   const { approvals, asks, keepers } = params
   const items: PulseAttentionItem[] = []
 
   for (const app of approvals) {
-    const question = app.question || `call ${app.tool_call_id}`
+    const question = app.question || `call ${app.toolCallId}`
     items.push({
-      id: `approval:${app.approval_id}`,
+      id: `approval:${app.approvalId}`,
       kind: 'approval',
       severity: 'critical',
       keeper: app.keeper,
       title: `도구 승인 요청 · ${app.tool || 'tool'}`,
       detail: app.because ? `${question} · 보류 이유: ${app.because}` : question,
-      sinceSec: app.asked_at,
-      expiresAtSec: app.asked_at !== null && app.timeout_sec !== null ? app.asked_at + app.timeout_sec : null,
+      sinceSec: app.askedAt,
+      expiresAtSec: app.askedAt === null ? null : app.askedAt + app.timeoutSec,
       route: ROUTE.workInbox,
       raw: app,
     })
@@ -384,13 +383,13 @@ export function buildAttentionQueue(params: {
 
   for (const ask of asks) {
     items.push({
-      id: `ask:${ask.ask_id}`,
+      id: `ask:${ask.askId}`,
       kind: 'ask',
       severity: 'warn',
       keeper: ask.keeper,
-      title: `Keeper 질문 (${ask.question_count})`,
-      detail: ask.summary,
-      sinceSec: ask.created_at,
+      title: `Keeper 질문 (${ask.questionCount})`,
+      detail: ask.prompt,
+      sinceSec: ask.askedAt,
       expiresAtSec: null,
       route: ROUTE.workInbox,
       raw: ask,

@@ -246,7 +246,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     const stop = installShellNotifications()
     const readAsks = (...askIds: string[]) => batch(() => {
       pendingAsks.value = askIds.map((askId) => ({
-        askId, keeper: 'sangsu', prompt: '이대로 갈까요?', askedAt: null, workspaceId: 'default', revision: askId,
+        askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: null, workspaceId: 'default', revision: askId,
       }))
       hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
     })

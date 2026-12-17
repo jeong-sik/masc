@@ -30,7 +30,7 @@ import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
-import { apiGet, apiMutate } from '../core/transport'
+import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
@@ -769,6 +769,15 @@ export function updateHostDiskObservation(raw: unknown): HostDiskObservation | n
 }
 
 /**
+ * The wait before the next try of a read that failed at the transport `failedReads` times in a row.
+ * Tabs that failed together spread their next reads over the jitter.
+ */
+function transportRetryDelayMs(failedReads: number): number {
+  const backoffMs = Math.min(TRANSPORT_RETRY_MAX_MS, TRANSPORT_RETRY_BASE_MS * 2 ** (failedReads - 1))
+  return backoffMs + Math.random() * TRANSPORT_RETRY_JITTER_MS
+}
+
+/**
  * Keep the top bar's reading current while the authenticated shell is visible.
  * The server measures the disk and rebuilds the Shell when what readers see
  * would change, then announces `runtime_resolved`. The reading is taken from
@@ -827,12 +836,10 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
       if (!result.ok) {
         if (result.error.retryable) {
           failedReads += 1
-          // Tabs that failed together spread their next reads over the jitter.
-          const backoffMs = Math.min(TRANSPORT_RETRY_MAX_MS, TRANSPORT_RETRY_BASE_MS * 2 ** (failedReads - 1))
           retryTimer = setTimeout(() => {
             retryTimer = null
             void refresh()
-          }, backoffMs + Math.random() * TRANSPORT_RETRY_JITTER_MS)
+          }, transportRetryDelayMs(failedReads))
         }
         return
       }
@@ -1034,6 +1041,8 @@ export interface PendingApprovalItem {
   readonly question: string
   readonly because: string
   readonly askedAt: number | null
+  /** Seconds after `askedAt` at which the wait times out. */
+  readonly timeoutSec: number
   readonly workspaceId: string
   readonly revision: string
 }
@@ -1055,6 +1064,7 @@ function pendingApprovalsOf(
       question: row.question,
       because: row.because,
       askedAt: row.askedAt,
+      timeoutSec: row.timeoutSec,
       workspaceId,
       revision: row.revision,
     })
@@ -1066,6 +1076,7 @@ export interface PendingAskItem {
   readonly askId: string
   readonly keeper: string
   readonly prompt: string
+  readonly questionCount: number
   readonly askedAt: number | null
   readonly workspaceId: string
   readonly revision: string
@@ -1142,7 +1153,7 @@ export interface HitlUncheckedSource {
   readonly state: Exclude<HitlSourceState, { readonly kind: 'ok' }>
 }
 
-const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
+export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
   approvals: '도구 승인',
   asks: 'Keeper 질문',
   gate: 'Channel Gate',
@@ -1187,8 +1198,6 @@ export function formatInboxBadge(pending: number, unchecked: boolean): string | 
   return unchecked ? '?' : null
 }
 
-export const HITL_POLL_TIMEOUT_MS = 15_000
-
 export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
@@ -1203,7 +1212,7 @@ export const hasFastApprovalStripContent = computed<boolean>(
     || (canAccessMemberWorkspace(authSession.value) && inboxUncheckedSources.value.length > 0),
 )
 
-const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
 interface InflightHitlSource {
   readonly controller: AbortController
   readonly epoch: number
@@ -1218,8 +1227,20 @@ const hitlIncidentLastSig = new Map<string, string>()
 // Event-driven reads skip a rejected source until an explicit retry succeeds
 // or the session changes. Other sources retain their own credentials outcome.
 const rejectedHitlSources = new Map<HitlSourceKey, number>()
+// A list changes on screen only when its own change is announced, so one that
+// failed at the transport is owed another read: nothing else would ask again.
+const owedHitlRetries = new Map<HitlSourceKey, {
+  readonly failedReads: number
+  readonly timer: ReturnType<typeof setTimeout>
+}>()
+
+function dropOwedHitlRetries(): void {
+  for (const { timer } of owedHitlRetries.values()) clearTimeout(timer)
+  owedHitlRetries.clear()
+}
 
 function abortAllHitlSources(): void {
+  dropOwedHitlRetries()
   for (const entry of inflightHitlBySource.values()) {
     entry.dirty = false
     entry.dirtyExplicit = false
@@ -1248,6 +1269,35 @@ function setHitlSourceState(key: HitlSourceKey, state: HitlSourceState): void {
   hitlSourceStatus.value = { ...hitlSourceStatus.peek(), [key]: state }
 }
 
+/** The server answered for [key], whatever the answer holds. */
+function acceptHitlAnswer(key: HitlSourceKey): void {
+  rejectedHitlSources.delete(key)
+  owedHitlRetries.delete(key)
+}
+
+/** The read of [key] brought no answer. The rows last read stay; a read that may pass next time is owed. */
+function recordHitlReadFailure(
+  key: HitlSourceKey,
+  queue: string,
+  error: ApiError,
+  startEpoch: number,
+  fetchImpl: typeof fetch | undefined,
+): void {
+  if (error.kind === 'epoch_stale' || error.kind === 'aborted') return
+  if (error.kind === 'unauthorized') rejectedHitlSources.set(key, startEpoch)
+  setHitlSourceState(key, { kind: 'failed', message: error.message })
+  recordHitlIncidentOnce(key, `${queue} unavailable (${error.status ?? error.kind})`, error.message)
+  if (!error.retryable) {
+    owedHitlRetries.delete(key)
+    return
+  }
+  const failedReads = (owedHitlRetries.get(key)?.failedReads ?? 0) + 1
+  const timer = setTimeout(() => {
+    void refreshPendingHitl(fetchImpl, { sources: [key] })
+  }, transportRetryDelayMs(failedReads))
+  owedHitlRetries.set(key, { failedReads, timer })
+}
+
 function fetchSingleHitlSource(
   key: HitlSourceKey,
   startEpoch: number,
@@ -1260,21 +1310,12 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (approvalsRes.ok) {
-          rejectedHitlSources.delete('approvals')
+          acceptHitlAnswer('approvals')
           clearHitlIncident('approvals')
           pendingApprovals.value = pendingApprovalsOf(approvalsRes.value, workspaceId)
           setHitlSourceState('approvals', { kind: 'ok' })
-        } else if (
-          approvalsRes.error.kind !== 'epoch_stale'
-          && approvalsRes.error.kind !== 'aborted'
-        ) {
-          if (approvalsRes.error.kind === 'unauthorized') rejectedHitlSources.set('approvals', startEpoch)
-          setHitlSourceState('approvals', { kind: 'failed', message: approvalsRes.error.message })
-          recordHitlIncidentOnce(
-            'approvals',
-            `Tool approval queue unavailable (${approvalsRes.error.status ?? approvalsRes.error.kind})`,
-            approvalsRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('approvals', 'Tool approval queue', approvalsRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1284,28 +1325,20 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (asksRes.ok) {
-          rejectedHitlSources.delete('asks')
+          acceptHitlAnswer('asks')
           clearHitlIncident('asks')
           pendingAsks.value = asksRes.value.map((ask) => ({
             askId: ask.askId,
             keeper: ask.keeper,
             prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
+            questionCount: ask.questionCount,
             askedAt: ask.askedAt,
             workspaceId,
             revision: ask.revision,
           }))
           setHitlSourceState('asks', { kind: 'ok' })
-        } else if (
-          asksRes.error.kind !== 'epoch_stale'
-          && asksRes.error.kind !== 'aborted'
-        ) {
-          if (asksRes.error.kind === 'unauthorized') rejectedHitlSources.set('asks', startEpoch)
-          setHitlSourceState('asks', { kind: 'failed', message: asksRes.error.message })
-          recordHitlIncidentOnce(
-            'asks',
-            `Keeper asks queue unavailable (${asksRes.error.status ?? asksRes.error.kind})`,
-            asksRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1315,7 +1348,7 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (gateRes.ok) {
-          rejectedHitlSources.delete('gate')
+          acceptHitlAnswer('gate')
           const decoded = gateRes.value
           if (!decoded.ok) {
             setHitlSourceState('gate', { kind: 'failed', message: decoded.error })
@@ -1340,17 +1373,8 @@ function fetchSingleHitlSource(
             requestedAt: row.requestedAt,
             workspaceId,
           }))
-        } else if (
-          gateRes.error.kind !== 'epoch_stale'
-          && gateRes.error.kind !== 'aborted'
-        ) {
-          if (gateRes.error.kind === 'unauthorized') rejectedHitlSources.set('gate', startEpoch)
-          setHitlSourceState('gate', { kind: 'failed', message: gateRes.error.message })
-          recordHitlIncidentOnce(
-            'gate',
-            `Channel gate queue unavailable (${gateRes.error.status ?? gateRes.error.kind})`,
-            gateRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('gate', 'Channel gate queue', gateRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1360,7 +1384,7 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (planRes.ok) {
-          rejectedHitlSources.delete('planning')
+          acceptHitlAnswer('planning')
           try {
             const planning = planRes.value?.planning
             if (!planning) {
@@ -1392,17 +1416,8 @@ function fetchSingleHitlSource(
             setHitlSourceState('planning', { kind: 'failed', message })
             recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
           }
-        } else if (
-          planRes.error.kind !== 'epoch_stale'
-          && planRes.error.kind !== 'aborted'
-        ) {
-          if (planRes.error.kind === 'unauthorized') rejectedHitlSources.set('planning', startEpoch)
-          setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
-          recordHitlIncidentOnce(
-            'planning',
-            `Goal confirmation queue unavailable (${planRes.error.status ?? planRes.error.kind})`,
-            planRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('planning', 'Goal confirmation queue', planRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1411,7 +1426,7 @@ function fetchSingleHitlSource(
     if (!isCurrent()) return
     batch(() => {
       if (verifRes.ok) {
-        rejectedHitlSources.delete('verification')
+        acceptHitlAnswer('verification')
         const vr = verifRes.value?.verificationRequests
         if (!vr || !Array.isArray(vr.requests as unknown)) {
           const message = '응답에 검증 목록이 없습니다'
@@ -1466,19 +1481,18 @@ function fetchSingleHitlSource(
           clearHitlIncident('verification')
           setHitlSourceState('verification', { kind: 'ok' })
         }
-      } else if (
-        verifRes.error.kind !== 'epoch_stale'
-        && verifRes.error.kind !== 'aborted'
-      ) {
-        if (verifRes.error.kind === 'unauthorized') rejectedHitlSources.set('verification', startEpoch)
-        setHitlSourceState('verification', { kind: 'failed', message: verifRes.error.message })
-        recordHitlIncidentOnce(
-          'verification',
-          `Verification queue unavailable (${verifRes.error.status ?? verifRes.error.kind})`,
-          verifRes.error.message,
-        )
+      } else {
+        recordHitlReadFailure('verification', 'Verification queue', verifRes.error, startEpoch, reqOpts.fetchImpl)
       }
     })
+  })
+}
+
+/** Settles once [read] has ended and the read of [key] that followed it, if one did, has answered. */
+function untilFollowingRead(key: HitlSourceKey, startEpoch: number, read: Promise<void>): Promise<void> {
+  return read.catch(() => undefined).then(() => {
+    const follow = inflightHitlBySource.get(key)
+    return follow && follow.epoch === startEpoch ? follow.promise : undefined
   })
 }
 
@@ -1491,6 +1505,7 @@ function runHitlSource(
   explicit: boolean,
 ): Promise<void> {
   const existing = inflightHitlBySource.get(key)
+  let owed: Pick<InflightHitlSource, 'dirtyExplicit' | 'dirtyFetchImpl' | 'dirtyTimeoutMs'> | undefined
   if (existing) {
     if (existing.epoch === startEpoch && !existing.controller.signal.aborted) {
       // Coalesce into one trailing pass instead of aborting the in-flight read
@@ -1499,10 +1514,16 @@ function runHitlSource(
       existing.dirtyExplicit = existing.dirtyExplicit || explicit
       existing.dirtyFetchImpl = fetchImpl
       existing.dirtyTimeoutMs = timeoutMs
-      return existing.promise.catch(() => undefined).then(() => {
-        const follow = inflightHitlBySource.get(key)
-        return follow && follow.epoch === startEpoch ? follow.promise : undefined
-      })
+      return untilFollowingRead(key, startEpoch, existing.promise)
+    }
+    // A change announced while the dropped read was out is still owed a read. The read that replaces it
+    // can be answered by the same request when another reader holds it, so it may predate the change.
+    if (existing.epoch === startEpoch && existing.dirty) {
+      owed = {
+        dirtyExplicit: existing.dirtyExplicit,
+        dirtyFetchImpl: existing.dirtyFetchImpl,
+        dirtyTimeoutMs: existing.dirtyTimeoutMs,
+      }
     }
     existing.dirty = false
     existing.dirtyExplicit = false
@@ -1510,15 +1531,16 @@ function runHitlSource(
     inflightHitlBySource.delete(key)
   }
 
+  clearTimeout(owedHitlRetries.get(key)?.timer)
   const ctrl = new AbortController()
   const entry: InflightHitlSource = {
     controller: ctrl,
     epoch: startEpoch,
     promise: Promise.resolve(),
-    dirty: false,
-    dirtyExplicit: false,
-    dirtyFetchImpl: undefined,
-    dirtyTimeoutMs: undefined,
+    dirty: owed !== undefined,
+    dirtyExplicit: owed?.dirtyExplicit ?? false,
+    dirtyFetchImpl: owed?.dirtyFetchImpl,
+    dirtyTimeoutMs: owed?.dirtyTimeoutMs,
   }
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
@@ -1528,7 +1550,7 @@ function runHitlSource(
   const reqOpts = {
     fetchImpl,
     signal: ctrl.signal,
-    timeoutMs: timeoutMs ?? HITL_POLL_TIMEOUT_MS,
+    timeoutMs: timeoutMs ?? DEFAULT_GET_TIMEOUT_MS,
   }
 
   const job = fetchSingleHitlSource(key, startEpoch, workspaceId, reqOpts, isCurrent).finally(() => {
@@ -1553,7 +1575,8 @@ function runHitlSource(
     }
   })
   entry.promise = job
-  return job
+  // A caller that replaced a read owing a change is answered by the read that follows, as a coalesced caller is.
+  return owed === undefined ? job : untilFollowingRead(key, startEpoch, job)
 }
 
 /**
@@ -1567,9 +1590,8 @@ export function rereadHitlAfterDecision(keys: readonly HitlSourceKey[], fetchImp
   for (const key of keys) {
     const existing = inflightHitlBySource.get(key)
     if (!existing || existing.epoch !== epoch) continue
-    const { dirtyExplicit } = existing
     existing.controller.abort()
-    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, dirtyExplicit)
+    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, false)
   }
 }
 
@@ -1605,6 +1627,19 @@ export async function refreshPendingHitl(
     jobs.push(runHitlSource(key, startEpoch, workspaceId, fetchImpl, opts?.timeoutMs, explicit))
   }
   await Promise.all(jobs)
+}
+
+/**
+ * A person asked to see the five lists now. A read still out may be the one that does not answer, and
+ * waiting for it would hold the answer until its deadline, so it is dropped and every list is read anew.
+ * A list the server refused is read too.
+ */
+export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
+  const epoch = currentSessionEpoch()
+  for (const entry of inflightHitlBySource.values()) {
+    if (entry.epoch === epoch) entry.controller.abort()
+  }
+  return refreshPendingHitl(fetchImpl)
 }
 
 export async function submitFastToolApproval(
@@ -1899,6 +1934,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
     }
+    dropOwedHitlRetries()
   }
 }
 

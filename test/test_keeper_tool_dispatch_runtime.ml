@@ -129,16 +129,6 @@ let mkdir_p path =
   in
   loop path
 
-let with_env key value f =
-  let prior = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () ->
-      match prior with
-      | Some old -> Unix.putenv key old
-      | None -> Unix.putenv key "")
-    f
-
 let write_file path content =
   let oc = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out oc) @@ fun () ->
@@ -662,6 +652,13 @@ let test_surface_read_rejects_duplicate_dispatch_fields () =
       check (option string) "a blank lane label is the caller's to fix"
         (Some "policy_rejection") (failure_class (run (`Assoc [ "surface", `String " " ]))))
 
+(* The Discord bindings file of the workspace at [base_path], its folder made. *)
+let discord_bindings_file ~base_path =
+  let dir = Common.connector_state_dir_of_base ~base_path Common.Connector_discord in
+  mkdir_p dir;
+  Filename.concat dir Common.connector_bindings_filename
+;;
+
 let test_discord_surface_read_remains_available_during_inbox_failure () =
   with_exec_fixture
     "keeper_discord_surface_read_inbox_failure"
@@ -670,8 +667,7 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       let base_path = config.Workspace.base_path in
       let channel_id = "300000000000000001" in
       let guild_id = Some "100" in
-      let bindings_path = Filename.concat base_path "discord-bindings.json" in
-      with_env "MASC_DISCORD_BINDING_STORE_PATH" bindings_path @@ fun () ->
+      let bindings_path = discord_bindings_file ~base_path in
       write_file bindings_path
         (Channel_gate_discord_binding.encode
            [ { target = Channel channel_id
@@ -791,8 +787,7 @@ let test_discord_surface_read_channel_selection_causes () =
   with_exec_fixture
     "keeper_surface_read_channel_selection_causes"
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
-      let path = Filename.concat config.base_path "discord-bindings.json" in
-      with_env "MASC_DISCORD_BINDING_STORE_PATH" path @@ fun () ->
+      let path = discord_bindings_file ~base_path:config.base_path in
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
           ~config ~meta

@@ -7071,13 +7071,7 @@ let test_telegram_claim_pins_owner_across_cursor_failure () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path=temp_dir () in
-  let variables=["TELEGRAM_BINDING_STORE_PATH",Filename.concat base_path "bindings.json";
-    "TELEGRAM_BINDING_AUDIT_PATH",Filename.concat base_path "binding-audit.jsonl"] in
-  let previous=List.map(fun(name,_)->name,Sys.getenv_opt name) variables in
-  Fun.protect ~finally:(fun()->
-    List.iter(fun(name,value)->match value with None->Unix.unsetenv name|Some value->Unix.putenv name value) previous;
-    remove_tree base_path) (fun()->
-    List.iter(fun(name,value)->Unix.putenv name value) variables;
+  Fun.protect ~finally:(fun()->remove_tree base_path) (fun()->
     let config=Workspace.default_config base_path in
     ignore(Workspace.init config ~agent_name:(Some "telegram-claim-owner-test"));
     let a=make_meta "telegram-owner-a" and b=make_meta "telegram-owner-b" in

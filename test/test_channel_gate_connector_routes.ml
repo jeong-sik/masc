@@ -47,17 +47,16 @@ let with_temp_dir f =
       rm_rf base)
     (fun () -> f base)
 
-let with_sidecar_paths prefix dir f =
-  let status_path = Filename.concat dir (prefix ^ "-status.json") in
-  let binding_path = Filename.concat dir (prefix ^ "-bindings.json") in
-  let audit_path = Filename.concat dir (prefix ^ "-audit.jsonl") in
-  let env_names suffix =
-    let legacy = String.uppercase_ascii prefix ^ suffix in
-    [ legacy; "MASC_" ^ legacy ]
-  in
-  with_envs (env_names "_STATUS_PATH") (Some status_path) (fun () ->
-    with_envs (env_names "_BINDING_STORE_PATH") (Some binding_path) (fun () ->
-      with_envs (env_names "_BINDING_AUDIT_PATH") (Some audit_path) f))
+(* [dir] is the workspace: a connector keeps its bindings and audit log in its
+   own folder under it. *)
+let connector_dir connector dir = Common.connector_state_dir_of_base ~base_path:dir connector
+
+let bindings_file connector dir =
+  Filename.concat (connector_dir connector dir) Common.connector_bindings_filename
+
+let with_connector_workspace connector dir f =
+  Fs_compat.mkdir_p (connector_dir connector dir);
+  Masc_test_deps.with_workspace dir f
 
 let test_resolve_connector_status_name_trims_and_lowercases () =
   check (option string) "name is trimmed and lowercased" (Some "discord")
@@ -80,7 +79,7 @@ let test_connector_capability_wire_contract () =
 
 let test_slack_bind_persists_binding_and_audit () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "slack" dir (fun () ->
+  with_connector_workspace Common.Connector_slack dir (fun () ->
     match
       Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"luna"
         ~actor_name:"dashboard"
@@ -101,8 +100,8 @@ let test_slack_bind_persists_binding_and_audit () =
 
 let test_slack_binding_store_error_is_typed () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "slack" dir (fun () ->
-    let binding_path = Filename.concat dir "slack-bindings.json" in
+  with_connector_workspace Common.Connector_slack dir (fun () ->
+    let binding_path = bindings_file Common.Connector_slack dir in
     let oc = open_out_bin binding_path in
     Fun.protect
       ~finally:(fun () -> close_out_noerr oc)
@@ -125,8 +124,8 @@ let check_binding_store_failure_projection label json =
 
 let test_slack_status_surfaces_binding_store_failure () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "slack" dir (fun () ->
-    let oc = open_out_bin (Filename.concat dir "slack-bindings.json") in
+  with_connector_workspace Common.Connector_slack dir (fun () ->
+    let oc = open_out_bin (bindings_file Common.Connector_slack dir) in
     Fun.protect
       ~finally:(fun () -> close_out_noerr oc)
       (fun () -> output_string oc "{not-json");
@@ -135,8 +134,8 @@ let test_slack_status_surfaces_binding_store_failure () =
 
 let test_telegram_status_surfaces_binding_store_failure () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "telegram" dir (fun () ->
-    let oc = open_out_bin (Filename.concat dir "telegram-bindings.json") in
+  with_connector_workspace Common.Connector_telegram dir (fun () ->
+    let oc = open_out_bin (bindings_file Common.Connector_telegram dir) in
     Fun.protect
       ~finally:(fun () -> close_out_noerr oc)
       (fun () -> output_string oc "{not-json");
@@ -148,13 +147,6 @@ let test_slack_default_paths_resolve_under_base_path () =
   with_temp_dir (fun base_dir ->
     with_temp_dir (fun cwd_dir ->
       Masc_test_deps.with_workspace base_dir (fun () ->
-          with_envs
-            [
-              "SLACK_BINDING_STORE_PATH"; "MASC_SLACK_BINDING_STORE_PATH"
-            ; "SLACK_BINDING_AUDIT_PATH"; "MASC_SLACK_BINDING_AUDIT_PATH"
-            ]
-            None
-            (fun () ->
               let original_cwd = Sys.getcwd () in
               Fun.protect
                 ~finally:(fun () -> Sys.chdir original_cwd)
@@ -175,7 +167,7 @@ let test_slack_default_paths_resolve_under_base_path () =
                       (Sys.file_exists expected_binding_path);
                     check bool "binding not written under cwd" false
                       (Sys.file_exists
-                         (Filename.concat cwd_dir ".masc/connectors/slack/bindings.json")))))))
+                         (Filename.concat cwd_dir ".masc/connectors/slack/bindings.json"))))))
 
 (* F412 — the Slack credential verdict is a closed sum, not an empty-string
    sentinel. [status_json] used to build the credential message as a string,
@@ -213,7 +205,7 @@ let contains ~needle haystack =
 
 let test_slack_credential_error_is_a_closed_sum () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "slack" dir (fun () ->
+  with_connector_workspace Common.Connector_slack dir (fun () ->
     let app_token_message =
       Channel_gate_slack_state.credential_error_message
         Channel_gate_slack_state.Missing_app_token
@@ -251,17 +243,13 @@ let test_slack_credential_error_is_a_closed_sum () =
 
 let test_telegram_connector_json_reads_runtime_status () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "telegram" dir (fun () ->
+  with_connector_workspace Common.Connector_telegram dir (fun () ->
     with_env "TELEGRAM_BOT_TOKEN" (Some "fixture-telegram-token") (fun () ->
       Fun.protect ~finally:Channel_gate_telegram_state.record_not_configured (fun () ->
         (match Channel_gate_telegram_state.bind ~channel_id:"12345" ~keeper_name:"luna"
                  ~actor_name:"dashboard" with
          | Ok _ -> ()
          | Error detail -> fail detail);
-        (* Telegram now owns liveness in its native poll loop. A stale sidecar
-           file must not replace the in-process observation. *)
-        Yojson.Safe.to_file (Filename.concat dir "telegram-status.json")
-          (`Assoc ["connected", `Bool false; "messages_processed", `Int 99]);
         Channel_gate_telegram_state.record_poll_ok ~bot_user_id:4242L ~next_offset:(Some 17L);
         let json = Channel_gate_telegram_state.connector_json () in
         check string "connector id" "telegram"
@@ -272,14 +260,12 @@ let test_telegram_connector_json_reads_runtime_status () =
         check bool "connected from the native poll" true (json |> U.member "connected" |> U.to_bool);
         check bool "native bot identity" true (json |> U.member "bot_user_id" = `String "4242");
         check bool "native poll cursor" true (json |> U.member "next_offset" = `Intlit "17");
-        check bool "sidecar message count is not projected" true
-          (json |> U.member "messages_processed" = `Null);
         check int "configured bindings count" 1
           (json |> U.member "configured_bindings" |> U.to_list |> List.length))))
 
 let test_slack_connector_json_carries_identity () =
   with_temp_dir @@ fun dir ->
-  with_sidecar_paths "slack" dir (fun () ->
+  with_connector_workspace Common.Connector_slack dir (fun () ->
     (* Regression: the dashboard connectors endpoint matches a connected
        gateway to its tile by [connector_id] (findConnector(connectors,
        "slack")). Slack's connector_json used to omit connector_id/display_name
@@ -571,7 +557,7 @@ let test_slack_direct_messages_bind_over_the_route () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
-      with_sidecar_paths "slack" dir (fun () ->
+      with_connector_workspace Common.Connector_slack dir (fun () ->
         Channel_gate_connector.register (module Channel_gate_slack_state);
         write_bindable_keeper (Mcp_server.workspace_config state) "sol";
         let clock = Eio.Stdenv.clock env in
@@ -630,7 +616,7 @@ let test_slack_bind_refused_409_for_own_app_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
-      with_sidecar_paths "slack" dir (fun () ->
+      with_connector_workspace Common.Connector_slack dir (fun () ->
         Channel_gate_connector.register (module Channel_gate_slack_state);
         write_bindable_keeper (Mcp_server.workspace_config state) "sol";
         Slack_apps.set_keeper_apps ~folder_problems:[]
@@ -719,7 +705,7 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
-      with_sidecar_paths "slack" dir (fun () ->
+      with_connector_workspace Common.Connector_slack dir (fun () ->
         with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
           with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
             Channel_gate_connector.register (module Channel_gate_slack_state);
@@ -1000,7 +986,7 @@ let test_slack_unbind_reconciles_rows_remain_keeper_app () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
-      with_sidecar_paths "slack" dir (fun () ->
+      with_connector_workspace Common.Connector_slack dir (fun () ->
         with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
           with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
             Channel_gate_connector.register (module Channel_gate_slack_state);
@@ -1098,10 +1084,21 @@ let test_slack_unbind_reconciles_rows_remain_keeper_app () =
 
                   (* A transient read failure between the two unbinds must
                      not permanently exclude this app from reconciliation. *)
-                  let broken = Filename.concat dir "unreadable-bindings.json" in
-                  Out_channel.with_open_text broken (fun ch -> output_string ch "[");
-                  with_envs [ "MASC_SLACK_BINDING_STORE_PATH"; "SLACK_BINDING_STORE_PATH" ]
-                    (Some broken) (fun () ->
+                  let slack_bindings = bindings_file Common.Connector_slack dir in
+                  let saved =
+                    if Sys.file_exists slack_bindings
+                    then Some (In_channel.with_open_bin slack_bindings In_channel.input_all)
+                    else None
+                  in
+                  Out_channel.with_open_text slack_bindings (fun ch -> output_string ch "[");
+                  Fun.protect
+                    ~finally:(fun () ->
+                      match saved with
+                      | Some contents ->
+                        Out_channel.with_open_bin slack_bindings (fun ch ->
+                          output_string ch contents)
+                      | None -> Sys.remove slack_bindings)
+                    (fun () ->
                       Server_slack_in_process_gateway.reconcile_rows_remain_keeper_apps ~state);
                   check bool "unreadable rows keep sol paused" true
                     (match Slack_apps.keeper_app ~keeper_name:"sol" with
@@ -1400,7 +1397,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
   let previous_discord_policy = Runtime_params.get Connector_trigger_params.discord in
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
-      with_sidecar_paths "slack" dir (fun () ->
+      with_connector_workspace Common.Connector_slack dir (fun () ->
         with_env "SLACK_APP_TOKEN" None (fun () ->
           with_env "SLACK_BOT_TOKEN" None (fun () ->
             Channel_gate_connector.register (module Channel_gate_slack_state);
@@ -1600,10 +1597,10 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
   let prev_imessage_cfg = Env_config_imessage.runtime_config () in
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
-      with_sidecar_paths "slack" dir (fun () ->
-        with_sidecar_paths "discord" dir (fun () ->
-          with_sidecar_paths "telegram" dir (fun () ->
-            with_sidecar_paths "imessage" dir (fun () ->
+      with_connector_workspace Common.Connector_slack dir (fun () ->
+        with_connector_workspace Common.Connector_discord dir (fun () ->
+          with_connector_workspace Common.Connector_telegram dir (fun () ->
+            with_connector_workspace Common.Connector_imessage dir (fun () ->
               with_env "SLACK_APP_TOKEN" None (fun () ->
                 with_env "SLACK_BOT_TOKEN" None (fun () ->
                   with_env "DISCORD_BOT_TOKEN" None (fun () ->

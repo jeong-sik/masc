@@ -7,6 +7,7 @@
   eio_main
   fs_compat
   masc
+  masc.config
   masc.gate
   masc.keeper_chat_delivery_identity
   masc.keeper_chat_operations

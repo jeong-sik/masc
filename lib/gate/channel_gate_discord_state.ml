@@ -13,40 +13,22 @@ let display_name = "Discord"
 let channel = "discord"
 
 
-(* [raw_value_opt] rather than [Sys.getenv_opt]: it falls back to the
-   boot-time config overrides, so a path declared in runtime.toml is seen the
-   way every other MASC setting is (#21972 P2-1). *)
-let configured_write_path env_name ~filename =
-  match Env_config_core.raw_value_opt env_name |> Env_config_core.trim_opt with
-  | Some raw -> Env_config_core.resolve_against_base_path raw
-  | None ->
-    Filename.concat
-      (Common.connector_state_dir_of_base
-         ~base_path:(Env_config_core.base_path ()) Common.Connector_discord)
-      filename
+let discord_path ~filename () =
+  Filename.concat
+    (Common.connector_state_dir_of_base
+       ~base_path:(Env_config_core.base_path ()) Common.Connector_discord)
+    filename
 
-let binding_store_path () =
-  configured_write_path "MASC_DISCORD_BINDING_STORE_PATH"
-    ~filename:Common.connector_bindings_filename
-
-let binding_store_read_path () =
-  configured_write_path "MASC_DISCORD_BINDING_STORE_PATH"
-    ~filename:Common.connector_bindings_filename
-
-let binding_audit_path () =
-  configured_write_path "MASC_DISCORD_BINDING_AUDIT_PATH"
-    ~filename:Common.connector_binding_audit_filename
-
-let binding_audit_read_path () =
-  configured_write_path "MASC_DISCORD_BINDING_AUDIT_PATH"
-    ~filename:Common.connector_binding_audit_filename
+let binding_store_path = discord_path ~filename:Common.connector_bindings_filename
+let binding_audit_path = discord_path ~filename:Common.connector_binding_audit_filename
 
 (* Discord writes its own rows and audit lines ([Channel_gate_discord_binding]):
    every audit line has a [guild_id], filled for a server row and empty for a
    channel row, which is the [Include_empty] shape the dashboard reads. *)
 let binding_store =
-  Store.create ~connector_id ~binding_store_path ~binding_store_read_path ~binding_audit_path
-    ~binding_audit_read_path ~guild_id_field:Store.Include_empty
+  Store.create ~connector_id ~binding_store_path ~binding_store_read_path:binding_store_path
+    ~binding_audit_path ~binding_audit_read_path:binding_audit_path
+    ~guild_id_field:Store.Include_empty
 
 let read_rows_result () = Discord_binding.read binding_store
 
@@ -296,8 +278,8 @@ type status = {
 }
 
 let read_status ~audit_limit =
-  let binding_store_path = binding_store_read_path () in
-  let audit_path = binding_audit_read_path () in
+  let binding_store_path = binding_store_path () in
+  let audit_path = binding_audit_path () in
   (* One read feeds both views, so the channel list and the target list of
      one status cannot disagree. *)
   let binding_rows =

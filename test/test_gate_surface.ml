@@ -56,19 +56,33 @@ let test_current_variant_labels () =
 (* connected_surfaces_for_keeper                                    *)
 (* ---------------------------------------------------------------- *)
 
+let rec remove_tree path =
+  if Sys.is_directory path then begin
+    Array.iter
+      (fun name -> remove_tree (Filename.concat path name))
+      (Sys.readdir path);
+    Sys.rmdir path
+  end
+  else Sys.remove path
+
+(* Runs [f] in a fresh workspace whose Discord bindings file holds [json]. *)
+let with_discord_bindings_json json f =
+  let dir = Filename.temp_dir "gate-surface-bindings" "" in
+  let connector_dir =
+    Common.connector_state_dir_of_base ~base_path:dir Common.Connector_discord
+  in
+  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
+  Fun.protect
+    ~finally:(fun () -> remove_tree dir)
+    (fun () ->
+      Fs_compat.mkdir_p connector_dir;
+      Yojson.Safe.to_file
+        (Filename.concat connector_dir Common.connector_bindings_filename)
+        json;
+      f ())
+
 let with_binding_rows rows f =
-  let path = Filename.temp_file "gate-surface-bindings" ".json" in
-  let json = Channel_gate_discord_binding.encode rows in
-  let oc = open_out_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_string oc (Yojson.Safe.to_string json));
-  Unix.putenv "MASC_DISCORD_BINDING_STORE_PATH" path;
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_DISCORD_BINDING_STORE_PATH" "";
-      try Sys.remove path with Sys_error _ -> ())
-    f
+  with_discord_bindings_json (Channel_gate_discord_binding.encode rows) f
 
 let with_binding_store entries f =
   with_binding_rows
@@ -158,13 +172,7 @@ let test_server_binding_listed_as_a_server_surface () =
 
 let test_binding_failure_is_not_empty_presence () =
   register_discord ();
-  let path = Filename.temp_file "gate-surface-bindings" ".json" in
-  Yojson.Safe.to_file path (`Assoc [ ("bad", `Int 1) ]);
-  Unix.putenv "MASC_DISCORD_BINDING_STORE_PATH" path;
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.putenv "MASC_DISCORD_BINDING_STORE_PATH" "";
-      try Sys.remove path with Sys_error _ -> ())
+  with_discord_bindings_json (`Assoc [ ("bad", `Int 1) ])
     (fun () ->
       let snapshot =
         Surface.connected_surfaces_for_keeper ~keeper_name:"surface-keeper"
@@ -192,14 +200,6 @@ let test_bound_channels_blank_keeper_is_empty () =
    names the workspace and no channel, the way a Discord server row names the
    server. The row lives beside the Slack bindings under the base path.
    Registering Slack is global for this process, so this case runs last. *)
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter
-      (fun name -> remove_tree (Filename.concat path name))
-      (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
 
 let test_direct_messages_row_listed_as_a_workspace_surface () =
   Channel_gate_connector.register (module Channel_gate_slack_state);

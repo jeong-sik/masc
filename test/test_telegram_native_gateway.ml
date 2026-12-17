@@ -230,36 +230,30 @@ let test_committed_blocks_and_html () = Eio_main.run(fun _ ->
   let messages=Keeper_telegram_render.render ~reply:"" ~blocks:(Some [Keeper_chat_blocks.Code{cap=None;html="";source=Some raw}]) |> ok in
   let restored=messages |> List.concat_map Markup_document.parse_html |> List.map Markup_document.text_content |> String.concat "" in
   check string "formatted long chunks preserve complete source" raw restored
-let with_env settings f =
-  let previous=List.map(fun (key,_) -> key,Sys.getenv_opt key) settings in
-  Fun.protect ~finally:(fun () -> List.iter(fun (key,value) -> match value with
-    | None -> Unix.unsetenv key | Some value -> Unix.putenv key value) previous)
-    (fun () -> List.iter(fun (key,value)->Unix.putenv key value) settings;f ())
+(* The reply check and the bind route read and write the one bindings file
+   under the workspace, and the audit log sits beside it. *)
 let test_binding_path_authority () =
-  let path=Filename.temp_file "telegram-bindings" ".json" in
-  let audit=path^".audit" in
-  Fun.protect ~finally:(fun () -> List.iter(fun p -> if Sys.file_exists p then Sys.remove p) [path;audit])
-    (fun () ->
+  let base_path = Filename.temp_dir "telegram-bindings" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    Masc_test_deps.with_workspace base_path (fun () ->
+      let path = Env_config_telegram.binding_store_path () in
+      Fs_compat.mkdir_p (Filename.dirname path);
       let out=open_out path in output_string out {|{"-1005":"keeper-custom"}|};close_out out;
-      with_env ["TELEGRAM_BINDING_STORE_PATH",path;"MASC_TELEGRAM_BINDING_STORE_PATH",path^".other";
-        "TELEGRAM_BINDING_AUDIT_PATH",audit;"MASC_TELEGRAM_BINDING_AUDIT_PATH",audit^".other"] (fun () ->
-        let resolved=Channel_gate_telegram_state.resolve_keeper_for_channel_result ~channel_id:"-1005" in
-        check bool "existing custom binding remains visible" true (resolved=Ok(Some "keeper-custom"));
-        let native = Route.telegram ~bot_user_id:777L ~chat_id:(-1005L)
-          ~message_thread_id:None ~direct_messages_topic_id:None ~reply_to_message_id:None
-          ~user_id:123L |> ok |> Keeper_native_origin_reply.of_continuation |> ok in
-        check bool "current owner may reply" true
-          (Result.is_ok (Keeper_native_origin_reply.check_binding ~keeper_name:"keeper-custom" native));
-        check bool "foreign Keeper cannot borrow origin" true
-          (Result.is_error (Keeper_native_origin_reply.check_binding ~keeper_name:"foreign" native));
-        check bool "mutation uses same authority" true
-          (Result.is_ok(Channel_gate_telegram_state.bind ~channel_id:"-1006" ~keeper_name:"second" ~actor_name:"fixture"));
-        check bool "audit override used" true (Sys.file_exists audit);
-        check bool "write is read back from same store" true
-          (Channel_gate_telegram_state.resolve_keeper_for_channel_result ~channel_id:"-1006"=Ok(Some "second"));
-        Unix.putenv "TELEGRAM_BINDING_STORE_PATH" "";
-        Unix.putenv "MASC_TELEGRAM_BINDING_STORE_PATH" path;
-        check string "existing alias used when primary blank" path (Env_config_telegram.binding_store_path ())))
+      let resolved=Channel_gate_telegram_state.resolve_keeper_for_channel_result ~channel_id:"-1005" in
+      check bool "existing binding remains visible" true (resolved=Ok(Some "keeper-custom"));
+      let native = Route.telegram ~bot_user_id:777L ~chat_id:(-1005L)
+        ~message_thread_id:None ~direct_messages_topic_id:None ~reply_to_message_id:None
+        ~user_id:123L |> ok |> Keeper_native_origin_reply.of_continuation |> ok in
+      check bool "current owner may reply" true
+        (Result.is_ok (Keeper_native_origin_reply.check_binding ~keeper_name:"keeper-custom" native));
+      check bool "foreign Keeper cannot borrow origin" true
+        (Result.is_error (Keeper_native_origin_reply.check_binding ~keeper_name:"foreign" native));
+      check bool "mutation uses same authority" true
+        (Result.is_ok(Channel_gate_telegram_state.bind ~channel_id:"-1006" ~keeper_name:"second" ~actor_name:"fixture"));
+      check bool "audit log written beside the bindings" true
+        (Sys.file_exists (Env_config_telegram.binding_audit_path ()));
+      check bool "write is read back from same store" true
+        (Channel_gate_telegram_state.resolve_keeper_for_channel_result ~channel_id:"-1006"=Ok(Some "second"))))
 let test_prepared_claim_conflicts_and_uncertain_write () = with_claim_root (fun claim_root ->
   let module Claim = Keeper_telegram_ingress_claim in
   let delivered=ref [] in
@@ -429,5 +423,5 @@ let ()=run "Telegram native gateway" ["continuity",[
   test_case "terminal and delivery evidence" `Quick test_adapter_requires_terminal_and_actual_send;
   test_case "input restart silent, final failure sent" `Quick test_input_restart_is_silent_and_failure_is_sent;
   test_case "committed rich blocks and HTML boundaries" `Quick test_committed_blocks_and_html;
-  test_case "configured binding read write and audit authority" `Quick test_binding_path_authority;
+  test_case "binding read write and audit authority" `Quick test_binding_path_authority;
   test_case "accept_update remembers group chat title" `Quick test_accept_update_remembers_group_title]]

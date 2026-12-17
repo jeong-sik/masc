@@ -85,11 +85,15 @@ let with_temp_dir f =
       rm_rf base)
     (fun () -> f base)
 
+(* [dir] is the workspace: the bindings live in its Discord connector folder. *)
+let bindings_file dir =
+  Filename.concat
+    (Common.connector_state_dir_of_base ~base_path:dir Common.Connector_discord)
+    Common.connector_bindings_filename
+
 let with_discord_paths dir f =
-  let binding_path = Filename.concat dir "bindings.json" in
-  let audit_path = Filename.concat dir "audit.jsonl" in
-  with_env "MASC_DISCORD_BINDING_STORE_PATH" (Some binding_path) (fun () ->
-    with_env "MASC_DISCORD_BINDING_AUDIT_PATH" (Some audit_path) f)
+  Fs_compat.mkdir_p (Filename.dirname (bindings_file dir));
+  Masc_test_deps.with_workspace dir f
 
 let test_bot_token_accessor_unset_and_whitespace () =
   with_env "DISCORD_BOT_TOKEN" None (fun () ->
@@ -135,7 +139,7 @@ let test_status_json_surfaces_binding_store_failure () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
   with_env "DISCORD_BOT_TOKEN" (Some "token") (fun () ->
-    Fs_compat.save_file (Filename.concat dir "bindings.json") "{not-json";
+    Fs_compat.save_file (bindings_file dir) "{not-json";
     let json = Discord_state.status_json () in
     check bool "routing unavailable" false
       (json |> U.member "available" |> U.to_bool);
@@ -471,7 +475,7 @@ let row ?trigger ?(unmentioned = Discord_binding.Wake) target keeper_name =
 
 let write_rows dir rows =
   Fs_compat.save_file
-    (Filename.concat dir "bindings.json")
+    (bindings_file dir)
     (Yojson.Safe.to_string (Discord_binding.encode rows))
 
 let test_server_binding_answers_after_channel_and_parent () =
@@ -643,7 +647,7 @@ let test_status_lists_every_row_with_its_stance () =
 let test_binding_store_failures_are_not_empty_state () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
-    Fs_compat.save_file (Filename.concat dir "bindings.json") "{not-json";
+    Fs_compat.save_file (bindings_file dir) "{not-json";
     let expect_error label = function
       | Error _ -> ()
       | Ok _ -> fail label
@@ -663,14 +667,14 @@ let test_bind_on_former_object_shape_is_refused_without_rewriting () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
     let former = "{\"123\":\"keeper\"}\n" in
-    Fs_compat.save_file (Filename.concat dir "bindings.json") former;
+    Fs_compat.save_file (bindings_file dir) former;
     (match Discord_state.bind ~channel_id:"123" ~keeper_name:"luna" ~actor_name:"dashboard" with
      | Error _ -> ()
      | Ok _ -> fail "bind overwrote former object shape");
     (match Discord_state.unbind ~channel_id:"123" ~actor_name:"dashboard" with
      | Error _ -> ()
      | Ok _ -> fail "unbind overwrote former object shape");
-    let after = Fs_compat.load_file (Filename.concat dir "bindings.json")
+    let after = Fs_compat.load_file (bindings_file dir)
     in
     check string "the former file is unchanged" former after)
 
@@ -700,6 +704,10 @@ let test_recorded_thread_without_registry () =
           None (Result.get_ok (current_keeper ())))))
 
 let registry_file dir = Filename.concat dir Guild_registry.filename
+
+(* The connector keeps its guild registry beside its bindings file. *)
+let state_registry_file dir =
+  Filename.concat (Filename.dirname (bindings_file dir)) Guild_registry.filename
 
 let registry_lines path =
   Fs_compat.load_file path
@@ -737,11 +745,11 @@ let test_server_covers_follows_the_registered_guild () =
     (Discord_state.server_covers ~servers:[] ~channel_id:"cover-channel-1");
   register "cover-channel-1" "cover-guild-2";
   check bool "the latest guild wins" false (covers "cover-channel-1");
-  let lines = List.length (registry_lines (registry_file dir)) in
+  let lines = List.length (registry_lines (state_registry_file dir)) in
   register "  " "cover-guild-1";
   register "cover-channel-3" " ";
   check int "a blank id adds no line" lines
-    (List.length (registry_lines (registry_file dir))))
+    (List.length (registry_lines (state_registry_file dir))))
 
 (* What a new process sees: the same file read by a registry that has not
    touched it yet. *)
@@ -990,7 +998,7 @@ let test_unreadable_registry_shows_in_the_connector_status () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
   with_env "DISCORD_BOT_TOKEN" (Some "token") (fun () ->
-    let path = registry_file dir in
+    let path = state_registry_file dir in
     Fs_compat.save_file path "{not-json\n";
     let json = Discord_state.status_json () in
     let error = json |> U.member "error" |> U.to_string in

@@ -67,6 +67,11 @@ val patch_templates_dirname : string
     holds the patch templates the server offers. masc reads them from the
     binary in place and never seeds them. *)
 
+val slack_templates_dirname : string
+(** ["slack-templates"]: the directory of the embedded [config/] tree that
+    holds Slack Block Kit templates a Keeper fills. Read from the binary in
+    place for the same reason as {!patch_templates_dirname}. *)
+
 val identity_dirname : string
 (** ["identity"]: the directory of the embedded [config/] tree that holds
     shipped Keeper OAuth provider declarations. Synced onto the runtime config
@@ -99,7 +104,8 @@ val seeds_into_fresh_config_root : string -> bool
     {!identity_dirname} and {!identity_client_setup_dirname}, which are owned
     and converged by [Managed_asset_sync] on server boot rather than seeded
     without a manifest, and for the top-level {!workspace_connection_file} and
-    {!patch_templates_dirname}, which are read from the binary in place. *)
+    {!patch_templates_dirname} and {!slack_templates_dirname}, which are read
+    from the binary in place. *)
 
 val fresh_config_root_keeper_seed_target : string -> string option
 (** Where a {!default_keepers_dirname} asset lands in a fresh config root:

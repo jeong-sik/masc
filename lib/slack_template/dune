@@ -1,4 +1,5 @@
 (include_subdirs no)
+(wrapped false)
 (library
  (name slack_template)
  (public_name masc.slack_template)

@@ -5,9 +5,12 @@
     A template is shipped in the binary under [config/patch-templates/], in
     one of two forms:
     - [<id>.toml]: a patch alone. Its module names are role seats.
-    - [<id>/patch.toml] with [<id>/groups/<group>.toml]: a patch and the
-      groups it works with. The dashboard creates a carried group that the
-      workspace does not have yet, and uses one it has as it is.
+    - [<id>/patch.toml] and [<id>/card.toml] with [<id>/groups/<group>.toml]:
+      a patch, the card the dashboard's template menu shows
+      ({!Patchbay_template_card}), and the groups the patch works with. The
+      dashboard creates a carried group that the workspace does not have yet,
+      and uses one it has as it is. It applies a template with its groups from
+      the card, so a folder with no card is refused.
 
     The patch is read by {!Patchbay_toml.parse_toml}, as a saved patch is, and
     a group by {!Keeper_group_config.parse_toml}, as a stored group is. The
@@ -21,6 +24,8 @@ type template = {
       (** Sorted by id. [[]] for a [<id>.toml] template. A folder template
           carries every group its patch names ({!Patchbay_reseat.named_groups})
           and may carry more. *)
+  card : Patchbay_template_card.t option;
+      (** [None] for a [<id>.toml] template, which carries no group either. *)
 }
 
 (** Why a file under {!Common.patch_templates_dirname} is not offered. A
@@ -29,16 +34,16 @@ type template = {
 type refusal = private
   | Invalid_file_name of { file : string; detail : string }
       (** The file is neither [<id>.toml] directly in the directory nor
-          [<id>/patch.toml] or [<id>/groups/<group>.toml], with ids a saved
-          patch and a stored group could have. [file] is its path relative to
+          [<id>/patch.toml], [<id>/card.toml] or [<id>/groups/<group>.toml],
+          with ids a saved patch and a stored group could have. [file] is its path relative to
           the embedded [config/] tree, such as [patch-templates/notes.md]. A
           patch scan skips a file that is not [.toml] or sits in a
           subdirectory; a template scan refuses it here, so a stray file is
           reported. *)
   | Unreadable of { template_id : Patchbay_first_class.slug; file : string }
-      (** The template's patch file [file] is not listed, as when
-          [<id>/groups/] holds files and [<id>/patch.toml] is not shipped, or
-          [read] returns [None] for it. *)
+      (** The template's patch file or card [file] is not listed, as when
+          [<id>/groups/] holds files and [<id>/patch.toml] or
+          [<id>/card.toml] is not shipped, or [read] returns [None] for it. *)
   | Unparsable of {
       template_id : Patchbay_first_class.slug;
       error : Patchbay_toml.parse_error;
@@ -63,6 +68,12 @@ type refusal = private
       (** A folder template's patch names a group
           ({!Patchbay_reseat.named_groups}) and carries no
           [groups/<group_id>.toml]. *)
+  | Card_refused of {
+      template_id : Patchbay_first_class.slug;
+      error : Patchbay_template_card.error;
+    }
+      (** {!Patchbay_template_card.parse_toml} refuses the folder's
+          [card.toml]. The template is not offered. *)
 
 type scan_result = {
   templates : template list;  (** Sorted by id. *)
@@ -88,8 +99,8 @@ val to_refused_patch : refusal -> Patchbay_toml.refused_patch
     not return gets [Refused_io_error]; a patch scan skips a file that is gone
     when it reads it, so a saved patch has no such refusal. Any other stray
     file, which a patch scan would skip, gets [Refused_invalid_filename].
-    {!Two_forms} gets [Refused_duplicate_id]. A refused group gets the reason
-    its read error maps to, and a group that is not carried gets
+    {!Two_forms} gets [Refused_duplicate_id]. A refused group or card gets the
+    reason its read error maps to, and a group that is not carried gets
     [Refused_invalid_graph]. [id_or_file] is the path for
     {!Invalid_file_name} and the template id otherwise. *)
 

@@ -1,0 +1,5 @@
+[card]
+order = 9
+category = "pipeline"
+short_label = "출판·교열"
+summary = "원고 작업 제출을 교열·레이아웃 팀에 알리고, 원고가 검증을 통과하면 편집장에게 전달합니다. 레이아웃 완료는 기다리지 않습니다."

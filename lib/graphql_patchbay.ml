@@ -115,6 +115,17 @@ type tool_category =
   | Toolcat_tool
 [@@deriving enumerate]
 
+let template_category_name : Patchbay_template_card.category -> string =
+  function
+  | Starter -> "STARTER"
+  | Tools_addons -> "TOOLS_ADDONS"
+  | Operations -> "OPERATIONS"
+  | Pipeline -> "PIPELINE"
+
+let template_output_binding_name :
+    Patchbay_template_card.output_binding -> string = function
+  | Chosen_installation -> "CHOSEN_INSTALLATION"
+
 let tool_category_name = function
   | Toolcat_plan -> "PLAN"
   | Toolcat_operator -> "OPERATOR"
@@ -425,6 +436,7 @@ type template_view = {
   template_id : string;
   template_patch : patch_view;
   template_groups : Keeper_group_config.t list;
+  template_card : Patchbay_template_card.t option;
 }
 
 type tool_port_view = {
@@ -1325,11 +1337,12 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
 (* A template is projected like a patch with no passage record, so its
    cables have no last delivery: that history belongs to a saved patch. It
    delivers nothing until it is saved as one, so it is on no loop. *)
-let project_template ({ patch = doc; groups } : Patchbay_templates.template) :
+let project_template ({ patch = doc; groups; card } : Patchbay_templates.template) :
     template_view =
   {
     template_id = doc.id;
     template_groups = groups;
+    template_card = card;
     template_patch =
       (* Templates are projected at module init, before any workspace is
          read, so no add-on is installed for them. A template seat names a
@@ -2238,7 +2251,8 @@ let load_snapshot ~(config : Workspace_utils.config)
     templates =
       shipped_template_views
       @ List.map
-          (fun patch -> project_template { Patchbay_templates.patch; groups = [] })
+          (fun patch ->
+            project_template { Patchbay_templates.patch; groups = []; card = None })
           fusion_templates;
     refused_templates = shipped_template_refusals @ List.map refused_file_of_patch fusion_refusals;
     available_tools;
@@ -4279,6 +4293,49 @@ let make_fields (type ctx)
             ~resolve:(fun _ (g : Keeper_group_config.t) -> g.checks)
         ]
   in
+  let template_category_typ =
+    Schema.enum "PatchbayTemplateCategory"
+      ~doc:"The section of the template menu that lists a template."
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (template_category_name v) ~value:v)
+           Patchbay_template_card.all_of_category)
+  in
+  let template_output_binding_typ =
+    Schema.enum "PatchbayTemplateOutputBinding"
+      ~doc:"Where a template's Lane Add-on outputs come from when it is applied."
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (template_output_binding_name v) ~value:v)
+           Patchbay_template_card.all_of_output_binding)
+  in
+  let template_card_typ =
+    Schema.obj "PatchbayTemplateCard"
+      ~doc:"The card a folder template carries in card.toml for the dashboard's template menu."
+      ~fields:
+        [ Schema.field "order"
+            ~doc:"The template's place in the menu, smaller first. Cards with the same order go by template id."
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Patchbay_template_card.t) -> c.order)
+        ; Schema.field "category"
+            ~typ:(Schema.non_null template_category_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Patchbay_template_card.t) -> c.category)
+        ; Schema.field "shortLabel"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Patchbay_template_card.t) -> c.short_label)
+        ; Schema.field "summary"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Patchbay_template_card.t) -> c.summary)
+        ; Schema.field "outputBinding"
+            ~typ:template_output_binding_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Patchbay_template_card.t) -> c.output_binding)
+        ]
+  in
   let template_typ =
     Schema.obj "PatchbayTemplate"
       ~fields:
@@ -4298,6 +4355,12 @@ let make_fields (type ctx)
                  (Schema.list (Schema.non_null template_group_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (t : template_view) -> t.template_groups)
+        ; Schema.field "card"
+            ~doc:
+              "The folder's card.toml. Null for a template that is a patch alone, as a fusion template is; it carries no group, and the menu lists it with the server's other templates."
+            ~typ:template_card_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : template_view) -> t.template_card)
         ]
   in
   let tool_category_typ =

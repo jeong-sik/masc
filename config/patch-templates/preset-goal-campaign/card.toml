@@ -1,0 +1,5 @@
+[card]
+order = 6
+category = "operations"
+short_label = "검증 보고 · 승인 알림"
+summary = "Goal에 연결된 작업 생성을 팀에 알리고, 팀의 작업이 검증을 통과하면 리더에게 알립니다."

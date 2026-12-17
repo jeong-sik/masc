@@ -1,6 +1,7 @@
 type template = {
   patch : Patchbay_toml.patch_doc;
   groups : Keeper_group_config.t list;
+  card : Patchbay_template_card.t option;
 }
 
 type refusal =
@@ -20,6 +21,10 @@ type refusal =
       template_id : Patchbay_first_class.slug;
       group_id : Patchbay_first_class.slug;
     }
+  | Card_refused of {
+      template_id : Patchbay_first_class.slug;
+      error : Patchbay_template_card.error;
+    }
 
 type scan_result = {
   templates : template list;
@@ -28,6 +33,7 @@ type scan_result = {
 
 let toml_suffix = ".toml"
 let folder_patch_file = "patch.toml"
+let folder_card_file = Patchbay_template_card.file_name
 let folder_groups_dir = "groups"
 
 let under_dir name = Common.patch_templates_dirname ^ "/" ^ name
@@ -44,6 +50,7 @@ let template_file_name rel =
 type entry =
   | Flat of { rel : string; id : Patchbay_first_class.slug }
   | Folder_patch of { rel : string; id : Patchbay_first_class.slug }
+  | Folder_card of { rel : string; id : Patchbay_first_class.slug }
   | Folder_group of {
       rel : string;
       id : Patchbay_first_class.slug;
@@ -59,8 +66,8 @@ let toml_stem name =
 let classify (rel, rest) =
   let stray detail = Stray { rel; detail } in
   let folder_detail =
-    Printf.sprintf "a template folder holds %s and %s/<group>.toml"
-      folder_patch_file folder_groups_dir
+    Printf.sprintf "a template folder holds %s, %s and %s/<group>.toml"
+      folder_patch_file folder_card_file folder_groups_dir
   in
   match String.split_on_char '/' rest with
   | [ name ] -> (
@@ -77,6 +84,8 @@ let classify (rel, rest) =
           match inside with
           | [ file ] when String.equal file folder_patch_file ->
               Folder_patch { rel; id }
+          | [ file ] when String.equal file folder_card_file ->
+              Folder_card { rel; id }
           | [ dir; file ] when String.equal dir folder_groups_dir -> (
               match toml_stem file with
               | None -> stray "a template group is a .toml file"
@@ -118,18 +127,24 @@ let read_groups ~read ~template_id groups =
   in
   go [] groups
 
-let read_folder ~read ~template_id ~patch ~groups =
-  let patch_rel =
-    under_dir
-      (Printf.sprintf "%s/%s"
-         (Patchbay_first_class.slug_to_string template_id)
-         folder_patch_file)
+let read_card ~read ~template_id rel =
+  match read rel with
+  | None -> Error (Unreadable { template_id; file = rel })
+  | Some content -> (
+      match Patchbay_template_card.parse_toml content with
+      | Ok card -> Ok card
+      | Error error -> Error (Card_refused { template_id; error }))
+
+let read_folder ~read ~template_id ~patch ~groups ~card =
+  (* A folder ships both files. One that is not listed is refused by its path. *)
+  let shipped file = function
+    | Some rel -> Ok rel
+    | None ->
+        let folder = Patchbay_first_class.slug_to_string template_id in
+        Error (Unreadable { template_id; file = under_dir (folder ^ "/" ^ file) })
   in
-  let* doc =
-    match patch with
-    | None -> Error (Unreadable { template_id; file = patch_rel })
-    | Some rel -> read_patch ~read ~template_id rel
-  in
+  let* patch_rel = shipped folder_patch_file patch in
+  let* doc = read_patch ~read ~template_id patch_rel in
   let* carried = read_groups ~read ~template_id groups in
   let carried =
     List.sort
@@ -143,20 +158,29 @@ let read_folder ~read ~template_id ~patch ~groups =
         Patchbay_first_class.equal_slug group.id id)
       carried
   in
-  match
-    List.find_opt (fun id -> not (carries id)) (Patchbay_reseat.named_groups doc)
-  with
-  | Some group_id -> Error (Group_not_carried { template_id; group_id })
-  | None -> Ok { patch = doc; groups = carried }
+  let* () =
+    match
+      List.find_opt
+        (fun id -> not (carries id))
+        (Patchbay_reseat.named_groups doc)
+    with
+    | Some group_id -> Error (Group_not_carried { template_id; group_id })
+    | None -> Ok ()
+  in
+  let* card_rel = shipped folder_card_file card in
+  let* card = read_card ~read ~template_id card_rel in
+  Ok { patch = doc; groups = carried; card = Some card }
 
 (* One template id and the files that give it. *)
 type candidate = {
   flat : string option;
   folder_patch : string option;
+  folder_card : string option;
   folder_groups : (Patchbay_first_class.slug * string) list;
 }
 
-let no_files = { flat = None; folder_patch = None; folder_groups = [] }
+let no_files =
+  { flat = None; folder_patch = None; folder_card = None; folder_groups = [] }
 
 let scan ~files ~read =
   let entries =
@@ -183,6 +207,9 @@ let scan ~files ~read =
         | Folder_patch { rel; id } ->
             update id (fun c -> { c with folder_patch = Some rel });
             None
+        | Folder_card { rel; id } ->
+            update id (fun c -> { c with folder_card = Some rel });
+            None
         | Folder_group { rel; id; group_id } ->
             update id (fun c ->
                 { c with folder_groups = c.folder_groups @ [ (group_id, rel) ] });
@@ -194,18 +221,25 @@ let scan ~files ~read =
   let read_candidate (template_id, c) =
     let id = Patchbay_first_class.slug_to_string template_id in
     match c with
-    | { flat = Some rel; folder_patch = None; folder_groups = [] } ->
+    | { flat = Some rel; folder_patch = None; folder_card = None; folder_groups = [] }
+      ->
         ( rel,
           Result.map
-            (fun patch -> { patch; groups = [] })
+            (fun patch -> { patch; groups = []; card = None })
             (read_patch ~read ~template_id rel) )
-    | { flat = Some rel; folder_patch = Some _; folder_groups = _ }
-    | { flat = Some rel; folder_patch = None; folder_groups = _ :: _ } ->
+    | { flat = Some rel; folder_patch = Some _; folder_card = _; folder_groups = _ }
+    | { flat = Some rel; folder_patch = None; folder_card = Some _; folder_groups = _ }
+    | {
+        flat = Some rel;
+        folder_patch = None;
+        folder_card = None;
+        folder_groups = _ :: _;
+      } ->
         (rel, Error (Two_forms { template_id }))
-    | { flat = None; folder_patch; folder_groups } ->
+    | { flat = None; folder_patch; folder_card; folder_groups } ->
         ( under_dir (id ^ "/"),
           read_folder ~read ~template_id ~patch:folder_patch
-            ~groups:folder_groups )
+            ~groups:folder_groups ~card:folder_card )
   in
   let read_results =
     Hashtbl.to_seq_values by_id |> List.of_seq |> List.map read_candidate
@@ -232,6 +266,11 @@ let refused_reason_of_group_error : Keeper_group_config.read_error -> _ =
   function
   | Keeper_group_config.Io_error _ -> Patchbay_toml.Refused_io_error
   | Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
+  | Invalid_schema _ -> Patchbay_toml.Refused_invalid_schema
+
+let refused_reason_of_card_error : Patchbay_template_card.error -> _ =
+  function
+  | Patchbay_template_card.Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
   | Invalid_schema _ -> Patchbay_toml.Refused_invalid_schema
 
 let to_refused_patch : refusal -> Patchbay_toml.refused_patch = function
@@ -282,6 +321,14 @@ let to_refused_patch : refusal -> Patchbay_toml.refused_patch = function
           Printf.sprintf
             "the patch names group:%s and the template carries no %s/%s%s"
             group folder_groups_dir group toml_suffix;
+      }
+  | Card_refused { template_id; error } ->
+      {
+        Patchbay_toml.id_or_file = Patchbay_first_class.slug_to_string template_id;
+        reason = refused_reason_of_card_error error;
+        detail =
+          Printf.sprintf "%s: %s" folder_card_file
+            (Patchbay_template_card.error_to_string error);
       }
 
 module FC = Patchbay_first_class

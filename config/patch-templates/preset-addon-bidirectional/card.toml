@@ -1,0 +1,5 @@
+[card]
+order = 5
+category = "tools_addons"
+short_label = "Add-on · 양방향 관측"
+summary = "Add-on 이상 신호로 분석 그룹을 깨우고, 판정 분기에 따라 Add-on 관측을 새로고침하거나 재점검합니다."

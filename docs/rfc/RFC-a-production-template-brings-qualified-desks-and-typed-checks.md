@@ -130,6 +130,7 @@ config/patch-templates/
 ├── make-and-review.toml              # 지금처럼 패치만 있는 템플릿
 └── concept-page-workshop/            # 책상을 싣는 템플릿
     ├── patch.toml                    # 지금 패치 형식 그대로
+    ├── card.toml                     # 템플릿 메뉴 카드(RFC-patchbay-stages §7.9)
     └── groups/                       # 그룹 파일. D2·D3 의 표가 더해진 형식
         ├── concept-intake.toml
         ├── concept-design.toml       # [check.design]

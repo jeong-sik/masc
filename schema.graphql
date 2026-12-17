@@ -5491,6 +5491,22 @@ type PatchbayTemplate {
   templateId: String!
   patch: PatchbayPatch!
   groups: [PatchbayTemplateGroup!]!
+  card: PatchbayTemplateCard
+}
+
+type PatchbayTemplateCard {
+  order: Int!
+  category: PatchbayTemplateCategory!
+  shortLabel: String!
+  summary: String!
+  outputBinding: PatchbayTemplateOutputBinding
+}
+
+enum PatchbayTemplateCategory {
+  STARTER
+  TOOLS_ADDONS
+  OPERATIONS
+  PIPELINE
 }
 
 type PatchbayTemplateGroup {
@@ -5501,6 +5517,10 @@ type PatchbayTemplateGroup {
   goals: [String!]!
   requiredIdentities: [String!]!
   checks: [PatchbayGroupCheck!]!
+}
+
+enum PatchbayTemplateOutputBinding {
+  CHOSEN_INSTALLATION
 }
 
 enum PatchbayToolCategory {

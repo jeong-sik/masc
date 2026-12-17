@@ -1,0 +1,5 @@
+[card]
+order = 2
+category = "starter"
+short_label = "단독 · 개인 작업대"
+summary = "1인 전담 Keeper가 새 작업과 검증 반려 신호만 받아 자율 도구로 처리합니다."

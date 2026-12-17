@@ -1,0 +1,5 @@
+[card]
+order = 1
+category = "starter"
+short_label = "입문 · 그룹 바통 터치"
+summary = "도구 지정 없이 작업 제출 시 빈 리뷰어 1명을 깨우고, 반려 시 원 작성자에게 되돌립니다."

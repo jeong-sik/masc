@@ -1,0 +1,5 @@
+[card]
+order = 3
+category = "tools_addons"
+short_label = "도구 감지 · 실패 구조"
+summary = "Keeper의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조 그룹을 깨우며 성공 기록은 Keeper를 깨우지 않고 받는 Keeper의 다음 턴에 동봉합니다."

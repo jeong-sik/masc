@@ -1,0 +1,5 @@
+[card]
+order = 7
+category = "operations"
+short_label = "보드 순찰 · 유휴 갱신"
+summary = "Board 게시 도구가 성공하면 순찰 그룹에 알립니다. 순찰 그룹이 유휴가 되면 Add-on 피드를 갱신합니다. 모든 Board 사건을 구독하는 패치는 아닙니다."

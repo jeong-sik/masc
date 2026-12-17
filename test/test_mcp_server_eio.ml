@@ -5246,7 +5246,6 @@ let eio_tests = [
     test_handle_request_tools_call_rejects_keeper_internal_execute;
   "handle invalid json", `Quick, test_handle_request_invalid_json;
   "handle method not found", `Quick, test_handle_request_method_not_found;
-  (* TRPG tool tests removed — modules archived *)
   "explicit agent_name not overridden", `Quick, test_execute_tool_explicit_agent_name_not_overridden;
   "tool-domain agent_name does not reuse bound nickname", `Quick,
     test_execute_tool_domain_agent_name_does_not_reuse_joined_nickname;

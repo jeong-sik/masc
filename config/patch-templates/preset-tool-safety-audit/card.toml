@@ -1,0 +1,5 @@
+[card]
+order = 4
+category = "tools_addons"
+short_label = "도구 감사 · 승인 게이트"
+summary = "Board 게시가 끝난 뒤 감사 그룹에 알립니다. 감사 그룹이 제출한 작업이 검증을 통과하면 승인 조건을 확인해 배포 그룹에 전달합니다."

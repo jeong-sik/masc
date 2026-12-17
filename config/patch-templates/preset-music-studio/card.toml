@@ -1,0 +1,5 @@
+[card]
+order = 10
+category = "pipeline"
+short_label = "음악 제작"
+summary = "구절 추가와 오디오 편집이 성공하면 믹스 팀에 알립니다. 제출은 마스터링 팀이 받습니다. 판정에 따라 재작업이나 바운스로 이어집니다."

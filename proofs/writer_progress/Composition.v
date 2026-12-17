@@ -4,7 +4,7 @@ From Coq Require Import List Bool Arith Lia.
 From MascWriterQuestion Require WriterQuestionLaws.
 From MascWriterRegistry Require WriterRegistryLaws.
 From MascLibrarianBottom Require LibrarianBottomLaws.
-From MascWriterObservation Require WriterObservationLaws.
+From MascWriterObservation Require WriterObservationLaws Composition.
 From MascLibrarianWidth Require LibrarianWidthLaws.
 From MascTurnDelivery Require TurnDeliveryLaws.
 From MascWriterRecovery Require WriterRecoveryLaws.
@@ -2413,3 +2413,263 @@ Theorem same_length_other_row :
   read Opening.Unconfirmed = None.
 Proof. repeat split. Qed.
 End AdoptedRead.
+
+(** One ask of the writer and the window a reader samples. The worker
+    fiber hands its outcome to [Completion.resolve] inside a race with
+    the ask's cancel ([Librarian_writer.start]). A sent result that
+    wins the race waits in the mailbox until the loop takes it, and the
+    loop clears the published interval before it runs the event it
+    took. An [Interrupt] puts nothing in the mailbox. The writer
+    cancels an ask alone or to start another. A cancel that wins the
+    race is [Detach]: the worker then gets an [Interrupt] from the
+    cancellation it was sent, and the race absorbs it. The ticket
+    closes no window for either. Any other reserved exception fails
+    the writer's switch. The writer then ends and stores its
+    retirement, which a reader sees as a mark. *)
+Module AskReturn.
+Module C := P.Completion.
+Module V := O.Window.
+Module Seen := MascWriterObservation.Composition.Served.
+
+Section Ticket.
+Context {A X : Type} (reserved : X -> bool) (failed : unit -> A).
+Local Notation state := (@C.state A).
+Local Notation event := (@C.event A X).
+Local Notation outcome := (C.outcome A X).
+Local Notation resolve := (@C.resolve A X reserved failed).
+Local Notation step := (@C.step A X reserved failed).
+
+(** The one event of the ticket that reaches the writer's state: the
+    loop takes the posted result. *)
+Definition taken (e : event) (s : state) : option A :=
+  match e, s with
+  | C.Service, C.Mailbox a 0 => Some a
+  | _, _ => None
+  end.
+
+(** The outcome the worker handed to [resolve], once it has. *)
+Definition heard (e : event) (s : state) (called : option outcome) :=
+  match e, s with
+  | C.Callback answer _, C.Worker => Some answer
+  | _, _ => called
+  end.
+
+(** The take closes the window. Every other event of the ticket leaves
+    the window to the rest of the writer's work. *)
+Definition moves (e : event) (s : state) (w v : V.state) :=
+  match taken e s with
+  | Some _ => V.path w v /\ Seen.hidden v
+  | None => V.path w v
+  end.
+
+(** A loop that left the window alone at every event. *)
+Definition free (e : event) (s : state) (w v : V.state) := V.path w v.
+
+(** The reader's first sample. At some point at or after it the worker
+    is still out, or its result already waits in the mailbox. *)
+Variable first : V.state.
+
+Inductive run_with (rule : event -> state -> V.state -> V.state -> Prop)
+  : state -> option outcome -> option A -> V.state -> Prop :=
+| Out w : V.path first w -> run_with rule C.Worker None None w
+| Posted answer a n w :
+    resolve answer = C.Send a -> V.path first w ->
+    run_with rule (C.Mailbox a n) (Some answer) None w
+| Later s called done w e t v :
+    run_with rule s called done w -> step e s t -> rule e s w v ->
+    run_with rule t (heard e s called)
+      (match taken e s with Some a => Some a | None => done end) v.
+Arguments Out {rule w} _.
+Arguments Posted {rule answer a n w} _ _.
+Arguments Later {rule s called done w e t v} _ _ _.
+Local Notation run := (run_with moves).
+
+Lemma position s called done w :
+  run s called done w ->
+  V.path first w /\
+  (forall a n, s = C.Mailbox a n ->
+     exists answer, called = Some answer /\ resolve answer = C.Send a) /\
+  (forall a, done = Some a ->
+     s = C.Finished /\
+     (exists answer, called = Some answer /\ resolve answer = C.Send a) /\
+     (Seen.hidden w \/ V.issued first < V.issued w)).
+Proof.
+  induction 1 as [w P|answer a n w Sent P|s called done w e t v R [P [Mb Dn]] T Mv].
+  - split; [exact P|]. split; discriminate.
+  - split; [exact P|]. split; [|discriminate].
+    intros a' n' E. inversion E; subst. eauto.
+  - assert (Pv : V.path w v).
+    { unfold moves in Mv. destruct (taken e s); [exact (proj1 Mv)|exact Mv]. }
+    split; [exact (Seen.joined P Pv)|]. split.
+    + inversion T; subst; intros a' n' E; try discriminate.
+      * exact (Mb _ _ E).
+      * inversion E; subst. eexists. split; [reflexivity|eassumption].
+      * inversion E; subst. exact (Mb _ _ eq_refl).
+    + intros a' E. destruct (taken e s) as [a0|] eqn:Tk.
+      * inversion E; subst a0. unfold moves in Mv. rewrite Tk in Mv.
+        destruct Mv as [_ Hv].
+        destruct e as [| |answer k|]; destruct s as [|a n|]; cbn in Tk;
+          try discriminate.
+        destruct n; [|discriminate]. inversion Tk; subst a.
+        inversion T; subst. split; [reflexivity|].
+        split; [exact (Mb _ _ eq_refl)|]. left. exact Hv.
+      * unfold moves in Mv. rewrite Tk in Mv.
+        destruct (Dn a' E) as [-> [Ans Win]]. split; [exact (C.final T)|].
+        split.
+        -- destruct e; exact Ans.
+        -- destruct Win as [H|H].
+           ++ destruct (Seen.reopened Mv H) as [H'|H']; [left; exact H'|right].
+              pose proof (V.monotone P). lia.
+           ++ right. pose proof (V.monotone Mv). lia.
+Qed.
+
+(** An unmarked read holds no take. The loop has not taken this ask's
+    result inside it. *)
+Theorem unmarked_read_holds_no_result s called done last seen :
+  run s called done last ->
+  O.warning (V.inspect first last seen) = None ->
+  done = None.
+Proof.
+  intros R U. destruct (position R) as [_ [_ Dn]].
+  destruct done as [a|]; [|reflexivity]. exfalso.
+  destruct (Dn a eq_refl) as [_ [_ Win]].
+  unfold V.inspect in U. apply O.unmarked_iff in U.
+  destruct U as (x & y & Sa & Sb & E & _).
+  unfold V.sample in Sa, Sb.
+  destruct (V.mode first) eqn:Mf; [discriminate|].
+  destruct (V.mode last) eqn:Ml; [discriminate|].
+  inversion Sa; inversion Sb; subst. cbn in E. apply Nat.eqb_eq in E.
+  destruct Win as [H|H]; [|lia].
+  unfold Seen.hidden in H. rewrite Ml in H. exact H.
+Qed.
+
+(** What the loop takes is what [resolve] sent for the outcome this
+    worker handed it, and the read around the take is marked. *)
+Theorem taken_result_is_resolved_and_marked s called a last seen :
+  run s called (Some a) last ->
+  s = C.Finished /\
+  (exists answer, called = Some answer /\ resolve answer = C.Send a) /\
+  O.warning (V.inspect first last seen) <> None.
+Proof.
+  intro R. destruct (position R) as [_ [_ Dn]].
+  destruct (Dn a eq_refl) as [F [Ans _]]. split; [exact F|]. split; [exact Ans|].
+  intro U. pose proof (unmarked_read_holds_no_result seen R U). discriminate.
+Qed.
+
+(** An [Interrupt] puts nothing in the mailbox, so the loop never takes
+    a result of that ask. *)
+Theorem interrupt_is_never_taken s answer done last x :
+  run s (Some answer) done last ->
+  resolve answer = C.Interrupt x ->
+  done = None.
+Proof.
+  intros R Int. destruct done as [a|]; [|reflexivity]. exfalso.
+  destruct (position R) as [_ [_ Dn]].
+  destruct (Dn a eq_refl) as [_ [[answer' [E Sent]] _]].
+  inversion E; subst. congruence.
+Qed.
+End Ticket.
+Arguments Out {A X reserved failed first rule w} _.
+Arguments Posted {A X reserved failed first rule answer a n w} _ _.
+Arguments Later {A X reserved failed first rule s called done w e t v} _ _ _.
+
+(** A reserved exception ends the ticket with nothing taken, and the
+    ticket marks no read for it. The worker of a cancelled ask ends
+    this way while the writer goes on. *)
+Theorem interrupt_alone_marks_nothing {A X} (reserved : X -> bool)
+    (failed : unit -> A) (x : X) line :
+  reserved x = true ->
+  let quiet := V.State 0 (V.Quiet line) in
+  run_with reserved failed quiet moves C.Finished (Some (C.Threw x)) None quiet /\
+  O.warning (V.inspect quiet quiet (Some line)) = None.
+Proof.
+  intros Res quiet. split.
+  - assert (R0 : run_with reserved failed quiet moves C.Worker None None quiet)
+      by (apply Out; apply V.Here).
+    refine (Later R0 (e:=C.Callback (C.Threw x) 0) _ _).
+    + eapply C.Abort. cbn. rewrite Res. reflexivity.
+    + exact (V.Here quiet).
+  - destruct line as [revision digest]. cbn. now rewrite !Nat.eqb_refl.
+Qed.
+
+(** A loop that did not close the window at the take would run a
+    posted result inside a read that nothing marks. *)
+Theorem consume_must_close {A X} (reserved : X -> bool)
+    (failed : unit -> A) (a : A) line :
+  let quiet := V.State 0 (V.Quiet line) in
+  run_with reserved failed quiet free C.Finished
+    (Some (C.Returned a)) (Some a) quiet /\
+  O.warning (V.inspect quiet quiet (Some line)) = None.
+Proof.
+  intro quiet. split.
+  - assert (R0 : run_with reserved failed quiet free (C.Mailbox a 0)
+        (Some (C.Returned a)) None quiet).
+    { refine (Posted (answer:=C.Returned a) _ _); [reflexivity|apply V.Here]. }
+    refine (Later R0 (e:=C.Service) _ _).
+    + apply C.Consume.
+    + exact (V.Here quiet).
+  - destruct line as [revision digest]. cbn. now rewrite !Nat.eqb_refl.
+Qed.
+
+(** A returned answer posted behind one earlier event. The loop runs
+    that event and publishes, takes the answer and publishes again. A
+    reader who sampled before the worker returned reads a changed
+    interval, whatever bytes it went on to see. *)
+Theorem returned_behind_an_event {A X} (reserved : X -> bool)
+    (failed : unit -> A) (a : A) line last seen :
+  let quiet := V.State 0 (V.Quiet line) in
+  let settled := V.State 2 (V.Quiet last) in
+  run_with reserved failed quiet moves C.Finished
+    (Some (C.Returned a)) (Some a) settled /\
+  V.inspect quiet settled seen = O.warn O.Changed.
+Proof.
+  intros quiet settled. split; [|reflexivity].
+  set (after := V.State 1 (V.Quiet line)).
+  set (busy := V.State 1 (V.Hidden O.Busy)).
+  assert (R0 : run_with reserved failed quiet moves C.Worker None None quiet)
+    by (apply Out; apply V.Here).
+  assert (R1 : run_with reserved failed quiet moves (C.Mailbox a 1)
+      (Some (C.Returned a)) None quiet).
+  { refine (Later R0 (e:=C.Callback (C.Returned a) 1) _ _).
+    - apply C.Post. reflexivity.
+    - exact (V.Here quiet). }
+  assert (R2 : run_with reserved failed quiet moves (C.Mailbox a 0)
+      (Some (C.Returned a)) None after).
+  { refine (Later R1 (e:=C.Service) _ _).
+    - apply C.Earlier.
+    - eapply V.Then; [apply V.Begin with (e:=O.Busy)|].
+      eapply V.Then; [apply V.Publish|apply V.Here]. }
+  assert (R3 : run_with reserved failed quiet moves C.Finished
+      (Some (C.Returned a)) (Some a) busy).
+  { refine (Later R2 (e:=C.Service) _ _).
+    - apply C.Consume.
+    - split; [|exact I]. eapply V.Then; [apply V.Begin|apply V.Here]. }
+  refine (Later R3 (e:=C.Other) _ _).
+  - apply C.Pause.
+  - eapply V.Then; [apply V.Publish|apply V.Here].
+Qed.
+
+(** A result that already waited in the mailbox at the reader's first
+    sample. The loop takes it inside the read, and the read is marked
+    whatever bytes the reader went on to see. *)
+Theorem taken_from_an_earlier_post {A X} (reserved : X -> bool)
+    (failed : unit -> A) (a : A) line seen :
+  let quiet := V.State 0 (V.Quiet line) in
+  let busy := V.State 0 (V.Hidden O.Busy) in
+  run_with reserved failed quiet moves C.Finished
+    (Some (C.Returned a)) (Some a) busy /\
+  O.warning (V.inspect quiet busy seen) <> None.
+Proof.
+  intros quiet busy.
+  assert (R0 : run_with reserved failed quiet moves (C.Mailbox a 0)
+      (Some (C.Returned a)) None quiet).
+  { refine (Posted (answer:=C.Returned a) _ _); [reflexivity|apply V.Here]. }
+  assert (R1 : run_with reserved failed quiet moves C.Finished
+      (Some (C.Returned a)) (Some a) busy).
+  { refine (Later R0 (e:=C.Service) _ _).
+    - apply C.Consume.
+    - split; [|exact I]. eapply V.Then; [apply V.Begin|apply V.Here]. }
+  split; [exact R1|].
+  exact (proj2 (proj2 (taken_result_is_resolved_and_marked seen R1))).
+Qed.
+End AskReturn.

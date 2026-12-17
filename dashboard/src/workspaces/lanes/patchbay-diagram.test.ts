@@ -267,6 +267,7 @@ function kindOf(addr: ParsedModuleAddr): PatchbayModuleKind {
     case 'tool': return 'TOOL'
     case 'fusion': return 'FUSION'
     case 'schedule': return 'SCHEDULE'
+    case 'walk': return 'WALK'
     case 'domain':
       switch (addr.source) {
         case 'tasks': return 'TASKS'

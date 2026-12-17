@@ -24,6 +24,8 @@ export type ParsedModuleAddr =
   | { readonly kind: 'tool'; readonly name: string }
   | { readonly kind: 'fusion'; readonly id: string }
   | { readonly kind: 'schedule'; readonly id: string }
+  /** A walk the patch declares in `[[walks]]`. Like a utility, the id is the patch's own. */
+  | { readonly kind: 'walk'; readonly id: string }
 
 const PATCH_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const PATCH_SLUG_MAX_LEN = 64
@@ -100,6 +102,8 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
       return { kind: 'utility', id: rest }
     case 'tool':
       return { kind: 'tool', name: rest }
+    case 'walk':
+      return validatePatchSlug(rest) ? { kind: 'walk', id: rest } : null
     default:
       return null
   }
@@ -127,6 +131,8 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
       return `tool:${addr.name}`
     case 'schedule':
       return `schedule:${scheduleComponent(addr.id)}`
+    case 'walk':
+      return `walk:${addr.id}`
   }
 }
 
@@ -144,6 +150,8 @@ export type InPortName =
   | 'refresh'
   | `act:${string}`
   | 'deliberate'
+  | 'run'
+  | 'guest_reply'
 
 /** A jack a module sends from. An Add-on names its own outputs, so a port can be any name. */
 export function outJack(module: string, port: string): string {

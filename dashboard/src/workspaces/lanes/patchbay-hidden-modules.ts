@@ -111,6 +111,8 @@ function kindLabel(addr: ParsedModuleAddr): string {
       return '도구'
     case 'schedule':
       return '예약'
+    case 'walk':
+      return 'walk'
   }
 }
 
@@ -130,6 +132,7 @@ function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, strin
     case 'fusion':
     case 'utility':
     case 'schedule':
+    case 'walk':
       return addr.id
     case 'tool':
       return addr.name
@@ -157,6 +160,7 @@ export function moduleListItems(
     addon: 2,
     utility: 3,
     fusion: 3,
+    walk: 3,
     group: 4,
     keeper: 5,
   }

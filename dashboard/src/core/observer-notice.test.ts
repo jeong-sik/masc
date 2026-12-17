@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as observer from './observer'
-import { DATASET_READS, followReads, readNotice, TOPIC_READS, type RereadCause, type ServerRead } from './observer-notice'
+import { DATASET_READS, followReads, noticeNamesFor, readNotice, TOPIC_READS, type RereadCause, type ServerRead } from './observer-notice'
 
 const ATD = readFileSync(resolve(__dirname, '../../../lib/sse_event/sse_event.atd'), 'utf8')
 
@@ -52,6 +52,18 @@ describe('readNotice', () => {
     ['a topic frame without a topic', topic(undefined), 'undefined'],
   ])('says the name is unknown for %s this build does not have', (_label, data, name) => {
     expect(readNotice(data)).toEqual({ kind: 'unknown_name', name })
+  })
+})
+
+describe('noticeNamesFor', () => {
+  it.each<[string, readonly ServerRead[], readonly string[]]>([
+    ['the Channel Gate list', ['gate_queue', 'gate_policy'], ['gate_policy', 'gate_queue']],
+    ['the connectors', ['gate_connectors'], ['gate_connector']],
+    ['the Add-on questions', ['lane_addon_asks'], ['installation_asks']],
+    // Topics and datasets alike.
+    ['the goals', ['goals'], ['backlog', 'goals', 'verification_requests']],
+  ])('names the notices that name %s', (_label, reads, names) => {
+    expect([...noticeNamesFor(reads)].sort()).toEqual(names)
   })
 })
 

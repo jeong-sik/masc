@@ -46,7 +46,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
-import { followReads, type ServerRead } from '../../core/observer-notice'
+import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -691,13 +691,16 @@ function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>)
 
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
+  // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
+  // list read again when the Inbox opens.
+  const topics = [...read.topics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal)
     if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
     if (source === 'channel_gate') return readInboxDashboardGate(signal)
     return apiGet<unknown>(read.path, { signal, decode: read.decode })
-  }, { ttlMs: 8_000, topics: read.topics, reason })
+  }, { ttlMs: 8_000, topics, reason })
 }
 
 function isCurrent(observation: Observed<unknown>, problem?: string | null): boolean {

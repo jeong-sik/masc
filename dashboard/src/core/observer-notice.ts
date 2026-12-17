@@ -60,7 +60,7 @@ export const TOPIC_READS: ReadsByName = {
   tool_approval_waits: ['tool_approvals'],
   tool_approval_mode: ['tool_approval_modes'],
   keeper_asks: ['keeper_asks'],
-  // The queue depth is part of the Keeper's composite, which the server's own cache follows.
+  // Always sent with `keeper_composite`, the Keeper read that holds the queue depth.
   keeper_queue: [],
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.
@@ -108,6 +108,20 @@ export const DATASET_READS: ReadsByName = {
 
 /** Keeper events that change a read no notice above names. Every read followed here has a notice. */
 const EVENT_READS: ReadsByName = {}
+
+/**
+ * The names of the notices that name one of `reads`. `observer.ts` marks every cached answer filed under a
+ * name a frame carries stale, so an answer filed under these is read again when its closed screen opens.
+ */
+export function noticeNamesFor(reads: readonly ServerRead[]): readonly string[] {
+  const names = new Set<string>()
+  for (const table of [TOPIC_READS, DATASET_READS, EVENT_READS]) {
+    for (const [name, named] of Object.entries(table)) {
+      if (named.some((read) => reads.includes(read))) names.add(name)
+    }
+  }
+  return [...names]
+}
 
 export type NoticeReading =
   /** The reads the frame names: none, for a change no read here answers to and for a frame that is not a notice. */

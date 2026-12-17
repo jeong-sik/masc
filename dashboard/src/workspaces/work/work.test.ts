@@ -2011,6 +2011,41 @@ describe('workspaces/work', () => {
     }
   })
 
+  it('reads the Channel Gate again when the Inbox opens after a Gate notice came while it was closed', async () => {
+    let gateReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) {
+        gateReads += 1
+        return jsonResponse({ data: gqlDashboardGateData() })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      return jsonResponse({ goals: [] })
+    })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 600))
+    const open = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const close = () => render(null, { container })
+
+    open()
+    await vi.waitFor(() => expect(gateReads).toBeGreaterThan(0))
+    await settle()
+    close()
+    const before = gateReads
+
+    // Opened again inside the list's 8 s TTL, the Inbox draws what it read.
+    open()
+    await settle()
+    expect(gateReads).toBe(before)
+    close()
+
+    // Another operator changes a Gate mode. `observer.ts` marks the answers filed under the names a frame
+    // carries stale before any screen hears it.
+    const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_policy', scope: 'workspace' }
+    resourceCache.invalidateTopics(observerModule.extractObserverTopics({ id: null, event: 'message', data, raw: JSON.stringify(data) }))
+    open()
+    await vi.waitFor(() => expect(gateReads).toBe(before + 1))
+  })
+
   it('restores the selected Channel Gate approval when returning from a linked Inbox Ask', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

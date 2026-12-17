@@ -35,7 +35,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { followReads } from '../../core/observer-notice'
+import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
@@ -295,7 +295,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       signal,
       decode: decodeLaneAddonAsksResponse,
     }),
-    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed'], reason },
+    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
   )
 
   const loadAddons = (

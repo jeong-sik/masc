@@ -524,9 +524,41 @@ let test_thread_result_of_the_last_page_has_a_null_cursor () =
   check bool "has_more" false (Yojson.Safe.Util.to_bool (member "has_more" json));
   check bool "next_cursor is null" true (member "next_cursor" json = `Null)
 
+(* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
+let test_emoji_result_lists_names_and_aliases () =
+  let emojis : Rest.custom_emoji list =
+    [ { emoji_name = "bowtie"; alias_of = None }
+    ; { emoji_name = "squirrel"; alias_of = None }
+    ; { emoji_name = "shipit"; alias_of = Some "squirrel" }
+    ]
+  in
+  let check_result label ?query expected =
+    let json = `Assoc (Masc.Keeper_slack_emoji_read.result_fields ?query emojis) in
+    check string label expected
+      (Yojson.Safe.to_string
+         (`Assoc
+            (List.map
+               (fun name -> name, member name json)
+               [ "workspace_count"; "count"; "names"; "aliases" ])))
+  in
+  let all =
+    {|{"workspace_count":3,"count":3,"names":["bowtie","squirrel"],"aliases":{"shipit":"squirrel"}}|}
+  in
+  check_result "all of them" all;
+  check_result "an empty query asks for all" ~query:"" all;
+  check_result "a name in any case, and the alias that stands for it" ~query:"SQUIR"
+    {|{"workspace_count":3,"count":2,"names":["squirrel"],"aliases":{"shipit":"squirrel"}}|};
+  check_result "nothing found" ~query:"parrot"
+    {|{"workspace_count":3,"count":0,"names":[],"aliases":{}}|}
+
 let () =
   run "keeper_surface_read"
     [
+      ( "emojis",
+        [
+          test_case "names and aliases, by query" `Quick
+            test_emoji_result_lists_names_and_aliases;
+        ] );
       ( "paging (RFC-0228)",
         [
           test_case "has_more + physical store cursor" `Quick

@@ -30,6 +30,7 @@ Keeper 는 Slack 계정을 masc 계정에 이은 사람에게만 답한다. 이�
 | `channels:history`, `channels:read` | 앱이 들어간 공개 채널의 글을 읽는다 |
 | `groups:history`, `groups:read` | 앱이 들어간 비공개 채널의 글을 읽는다 |
 | `reactions:read`, `reactions:write` | 반응 이벤트를 받고, 반응을 단다 |
+| `emoji:read` | 워크스페이스가 만든 이모지 이름을 찾는다. 없으면 이 목록만 못 읽는다 |
 | `users:read` | 글쓴이 이름을 찾고, 반응을 단 사람이 누구인지 확인한다 |
 | `files:read`, `files:write` | 받은 파일을 읽고 파일을 올린다 |
 

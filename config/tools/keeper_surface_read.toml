@@ -8,7 +8,10 @@ participant roster. With mode='channel', 'messages', 'members', 'member', \
 channel and server read surface from the keeper's bound channels. 'emojis' \
 lists the server's custom emojis (react with one as name:id), 'roles' names \
 the role ids members carry, and 'channels' lists the channels the bot can see \
-(threads are not included). With mode='thread' and surface='slack', it reads \
+(threads are not included). With mode='emojis' and surface='slack', it lists \
+the emojis the workspace added: 'names', and 'aliases' with the emoji each \
+stands for, which is the one to react with. Slack's standard emojis are not \
+listed and need no lookup. With mode='thread' and surface='slack', it reads \
 one Slack thread live from Slack by channel_id and thread_ts, so a thread you \
 were called into shows what was said before the call. A thread message lists \
 its files (id, name, mimetype, size; not their contents) and its reactions \
@@ -54,8 +57,9 @@ enum = ["local", "channel", "messages", "members", "member", "emojis", "roles", 
 description = """
 Optional exact read mode. When absent, the request is exactly 'local' for \
 the persisted lane; padded or unknown values are invalid. 'thread' queries \
-Slack live and requires surface='slack'; the other modes query Discord live \
-and require surface='discord'."""
+Slack live and requires surface='slack'; 'emojis' queries the one that \
+surface names, 'slack' or 'discord'; the other modes query Discord live and \
+require surface='discord'."""
 
 [[params]]
 name = "channel_id"
@@ -73,7 +77,9 @@ description = "Discord user snowflake, required for mode='member'."
 [[params]]
 name = "query"
 type = "string"
-description = "Optional member username/nickname prefix for mode='members'."
+description = """
+Optional. Member username/nickname prefix for mode='members', or part of an \
+emoji name for mode='emojis' with surface='slack'."""
 
 [[params]]
 name = "discord_before"

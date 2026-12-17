@@ -1,22 +1,25 @@
 type t = Yojson.Safe.t
 
+module Keys = Set.Make (String)
+
 (* Walks the whole document, not just its top level: a repeated key nested in
    [user.profile] reaches a reader through [object_field] exactly like one at
-   the root, so both have to be rejected at the same point. *)
+   the root, so both have to be rejected at the same point. Slack's
+   [emoji.list] has one key per emoji, so an object can hold thousands. *)
 let rec first_repeated_key (json : Yojson.Safe.t) : string option =
   match json with
   | `Assoc fields ->
     let rec scan seen = function
       | [] -> None
       | (key, value) :: rest ->
-        if List.exists (String.equal key) seen
+        if Keys.mem key seen
         then Some key
         else (
           match first_repeated_key value with
           | Some _ as repeated -> repeated
-          | None -> scan (key :: seen) rest)
+          | None -> scan (Keys.add key seen) rest)
     in
-    scan [] fields
+    scan Keys.empty fields
   | `List items -> List.find_map first_repeated_key items
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> None
 ;;

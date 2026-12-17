@@ -33,7 +33,12 @@ import { bindRequestBody, SLACK_UNBIND_PATH, unbindRequestBody } from '../runtim
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { isValidSlackToken, slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
-import { MANIFEST_COPY_NOTICE_MS, SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
+import {
+  MANIFEST_COPY_NOTICE_MS,
+  SLACK_AGENT_BOT_EVENT_COUNT,
+  SLACK_AGENT_BOT_SCOPE_COUNT,
+  SLACK_AGENT_MANIFEST_JSON,
+} from '../runtime/slack-agent-manifest'
 import { liveRemainingOverlap, slackAppMeta, slackAppPhaseView } from '../runtime/slack-app-meta'
 import { keeperSlackBotPath } from '../../routes/paths'
 import {
@@ -821,7 +826,7 @@ export function SlackConnectorSection({
               <li>
                 위 <strong>[앱 설정 템플릿 복사]</strong>를 누른 뒤 <code>api.slack.com/apps</code> →
                 <strong> Create New App → From a manifest</strong>에 그대로 붙여넣으세요.
-                (구형 <code>assistant_view</code> 대신 최신 <code>features.agent_view</code> + <code>agent_tasks_enabled</code>·Socket Mode·14개 Bot Scope·9개 이벤트를 자동 설정합니다.)
+                (구형 <code>assistant_view</code> 대신 최신 <code>features.agent_view</code> + <code>agent_tasks_enabled</code>·Socket Mode·${SLACK_AGENT_BOT_SCOPE_COUNT}개 Bot Scope·${SLACK_AGENT_BOT_EVENT_COUNT}개 이벤트를 자동 설정합니다.)
               </li>
               <li>
                 <strong>Socket Mode</strong>에서 <code>connections:write</code> 권한으로 <strong>앱 연결 토큰(<code>xapp-...</code>)</strong>을 만들고,

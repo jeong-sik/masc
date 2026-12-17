@@ -123,8 +123,8 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 하는 중·끝남·실패 표시 | `reactions.add`/`remove` | 됨. ⏳·✅·❌·⏹️ | E1 |
 | Keeper 가 반응 달기 | `reactions.add` | 됨. `keeper_surface_react` | — |
 | Keeper 가 반응 떼기 | `reactions.remove` | 안 됨 | E1 |
-| 사람 반응을 Keeper 에게 | `reaction_added`/`removed` | Keeper 글에 단 반응은 턴을 연다. 뗀 반응과 다른 글의 반응은 안 됨 | E2b |
-| 워크스페이스 이모지 목록 | `emoji.list` | 안 됨 | E2b |
+| 사람 반응을 Keeper 에게 | `reaction_added`/`removed` | Keeper 글에 단 반응은 턴을 연다. 뗀 반응과 다른 글의 반응은 스레드를 읽을 때 본다 | E2a |
+| 워크스페이스 이모지 목록 | `emoji.list` | `keeper_surface_read mode=emojis` | E2b |
 
 ### 2.6 스킬·도구·보안
 
@@ -190,13 +190,13 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 
 ### 3.3 E2 — 사람이 단 반응이 Keeper 입력이 된다
 
-PR 둘로 나눈다. 먼저 Keeper 글에 단 반응이 턴을 연다(E2a). 그다음 나머지 반응을 기록한다(E2b).
+PR 둘로 나눈다. 먼저 Keeper 글에 단 반응이 턴을 연다(E2a). 그다음 Keeper 가 워크스페이스 이모지 이름을 찾는다(E2b).
 
 | 반응 | 하는 일 | 층 |
 |---|---|---|
 | Keeper 가 쓴 메시지에 사람이 달았다 | 멘션 메시지처럼 턴을 연다(사용자 확인, 12-17) | E2a |
-| Keeper 가 쓴 메시지에서 사람이 뗐다 | 기록만 남긴다 | E2b |
-| 다른 메시지에 사람이 달거나 뗐다 | 기록만 남긴다 | E2b |
+| Keeper 가 쓴 메시지에서 사람이 뗐다 | 받지 않는다 | - |
+| 다른 메시지에 사람이 달거나 뗐다 | 단 것은 세기만 하고, 뗀 것은 받지 않는다 | - |
 | 봇이 달거나 뗐다 | 버린다 | E2a |
 
 masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분기를 만들지 않는다. 뜻은 Keeper 가 정한다.
@@ -225,11 +225,16 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 - **Keeper 가 읽는 글**: 누가 어떤 이모지를 어느 메시지에 달았는지 한 문장과, 그 메시지 첫머리를 준다.
 - **여러 개를 달면**: operation 은 이모지마다 하나다. Keeper 가 바쁘면 큐가 같은 사람·같은 스레드의 것을 한 턴으로 묶는다(`Keeper_chat_operation_batch`). 한가하면 첫 이모지가 먼저 턴을 열고 나머지가 다음 턴이 된다. 새 시간 창은 만들지 않는다.
 
-**E2b — 나머지 반응을 기록한다**
+**E2b — 워크스페이스 이모지 이름을 읽는다**
 
-- 멘션 없는 채널 메시지와 달리 Keeper 를 깨우지 않는다. Discord 의 반응도 깨우지 않는다.
-- 대화 기록의 반응 줄 `{emoji; reacted_message_id}`(`Keeper_chat_types.reaction`)에 달았는지·뗐는지를 더한다. `emoji` 설명에 Slack 이름을 더한다. `keeper_surface_read` 가 이 줄을 보여 준다.
-- **앱 설정**: `reaction_removed` 이벤트와 `emoji:read` 권한을 더한다. `keeper_surface_read mode=emojis` 를 Slack 에도 열어 `emoji.list` 를 읽는다.
+- `keeper_surface_read mode=emojis` 를 Slack 에도 연다. `emoji.list` 를 읽어 이름과 별칭을 준다. `query` 로 이름 일부를 찾는다. 그림 주소는 빼고 준다. Keeper 는 이모지를 이름으로 쓴다.
+- 채널은 고르지 않는다. 이모지는 워크스페이스의 것이다. Slack 채널이나 DM 이 이어진 Keeper, 자기 앱이 있는 Keeper 가 읽는다.
+- **앱 설정**: `emoji:read` 권한을 더한다. 이미 설치한 앱은 권한을 더하고 다시 설치해야 한다. 그 전에는 이 목록만 `missing_scope` 로 거절된다.
+
+**기록하지 않기로 한 것**(사용자 확인, 12-17): 뗀 반응과 다른 글에 단 반응.
+
+- `keeper_surface_read mode=thread` 가 지금 달린 반응과 단 사람을 보여 준다(§3.4). 기록이 더해 주는 것은 언제 달고 뗐는지뿐이다.
+- 기록하려면 대화 기록 형식을 바꾸고 앱에 `reaction_removed` 이벤트를 더해야 한다.
 
 ### 3.4 F1 — 받은 파일을 턴 시작 때 모두 읽는다
 
@@ -350,7 +355,7 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 | R1a | Slack 표기 읽기. #60318 | `a &lt; b <#C1\|general> <!here> <https://x\|x 문서>` 가 `a < b #general @here [x 문서](https://x)` 로 Keeper 에게 간다. 스레드 읽기도 같다 |
 | E1 | 턴 상태 반응 | 채널 멘션 하나에 👀→⏳→✅ 가 차례로 보이고 끝나면 ✅ 만 남는다. 실패는 ❌, 멈춤은 ⏹️ 다. `[slack.status_reactions]` 에 더한 이모지도 같이 달리고 떨어진다. 반응 실패는 operation 상태를 바꾸지 않는다 |
 | F1 | 받은 파일 모두 읽기(리치 RFC 층 5b) | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. 손님이 올린 CSV 는 손님 walk 가 읽고, 주인 턴의 스레드 읽기에는 이름·종류·크기 한 줄만 있다 |
-| E2 | 사람 반응을 입력으로 | Keeper 답에 👍 를 달면 Keeper 턴이 열리고 입력에 그 반응이 있다. 다른 메시지 반응은 주변 기록에만 있다. 다른 Keeper 앱의 E1 반응으로는 턴이 안 열린다 |
+| E2 | 사람 반응을 입력으로 | Keeper 답에 👍 를 달면 Keeper 턴이 열리고 입력에 그 반응이 있다. 다른 메시지 반응과 다른 Keeper 앱의 E1 반응으로는 턴이 안 열린다. 워크스페이스가 만든 이모지를 Keeper 가 이름으로 찾아 단다 |
 | R2 | 차트(리치 RFC 층 2 포함) | ` ```chart ` 가 든 답이 한 메시지에 `data_visualization` 으로 그려진다 |
 | R1c | 고침·지움 기록 | 사람이 고친 메시지가 주변 기록에 새 글로 남는다. masc 가 고친 승인 글은 남지 않는다 |
 | W1 | 출처와 웹 검색 실림 | 웹 검색을 쓴 답 끝에 출처 링크가 있다. 일주일 호출 수가 PR 에 있다 |
@@ -372,10 +377,9 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 ## 6. 운영자가 할 일
 
 - 시험 앱에 권한을 더하고 다시 설치한다: `emoji:read`(E2), `mpim:history`·`mpim:read`(G1), `search:read.public`·`search:read.files`·`search:read.users`(W2).
-- 이벤트를 더한다: `reaction_removed`(E2), `message.mpim`(G1).
-- 권한과 이벤트를 적은 곳 넷을 같은 층에서 고친다.
+- 이벤트를 더한다: `message.mpim`(G1).
+- 권한과 이벤트를 적은 곳 셋을 같은 층에서 고친다. 설정 화면의 안내 문구는 매니페스트에서 수를 센다.
   - `dashboard/src/workspaces/runtime/slack-agent-manifest.ts`: 「앱 설정 템플릿 복사」가 이것을 복사한다.
-  - `dashboard/src/workspaces/settings/connector-slack-section.ts:824`: 「14개 Bot Scope·9개 이벤트」라는 고정 문구가 있다.
   - `docs/guides/slack-keeper-app.ko.md`, `docs/CONNECTOR-CONFIG-SCHEMA.md`.
 
 ## 7. 사용자 답 (12-17)
@@ -383,7 +387,7 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 | 질문 | 답 | 반영한 곳 |
 |---|---|---|
 | 1. W2 결과 보관 | 턴 기록 파이프라인은 바꾸지 않는다. W2 는 미룬다 | §3.8, §5 |
-| 2. E2 깨우기 | 이대로. Keeper 가 쓴 메시지의 반응은 턴을 열고, 다른 메시지의 반응은 주변 기록이다 | §3.3 |
+| 2. E2 깨우기 | 이대로. Keeper 가 쓴 메시지의 반응은 턴을 연다. 다른 메시지의 반응은 기록하지 않는다(12-17 에 바꿈) | §3.3 |
 | 3. Slack 데이터 보관 | masc 기본(durable 저장)을 따른다 | 아래 |
 | 4. E1 이모지 | 기본 다섯(👀⏳✅❌⏹️)에 설정으로 더한다 | §3.2 |
 | 5. §4 목록 | 넣을 것 없다 | §4 그대로 |

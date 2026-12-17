@@ -516,11 +516,18 @@ describe('SlackConnectorSection', () => {
         readonly app_home: { readonly agent_tasks_enabled: boolean }
       }
       readonly oauth_config: { readonly scopes: { readonly bot: readonly string[] } }
+      readonly settings: {
+        readonly event_subscriptions: { readonly bot_events: readonly string[] }
+      }
     }
     expect(parsed.features.agent_view.agent_description).toBeTruthy()
     expect(parsed.features.app_home.agent_tasks_enabled).toBe(true)
     expect(parsed.oauth_config.scopes.bot).toContain('files:read')
     expect(parsed.oauth_config.scopes.bot).toContain('files:write')
+    expect(parsed.oauth_config.scopes.bot).toContain('emoji:read')
+    expect(view.getByTestId('slack-setup-guide').textContent).toContain(
+      `${parsed.oauth_config.scopes.bot.length}개 Bot Scope·${parsed.settings.event_subscriptions.bot_events.length}개 이벤트`,
+    )
   })
 
   it('lists dedicated bots read-only, links each to its Keeper settings, and hides a redundant unbind previousKeeper', () => {

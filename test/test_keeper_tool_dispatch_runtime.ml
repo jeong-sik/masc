@@ -858,6 +858,24 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
       check_refused "thread_ts not a ts" [ slack; "thread_ts", `String "yesterday" ];
       check_refused "empty cursor" [ slack; ts; "cursor", `String "" ])
 
+(* mode=emojis is served by the surface it names. Both are refused before a
+   binding store, a token or the network is asked. *)
+let test_emoji_read_goes_to_the_surface_it_names () =
+  with_exec_fixture
+    "keeper_surface_read_emojis_by_surface"
+    (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
+      let refusal surface =
+        let result =
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta
+            ~args:
+              (`Assoc [ "mode", `String "emojis"; "surface", `String surface; "query", `Int 1 ])
+        in
+        Yojson.Safe.Util.(member "message" (parse_json result.raw_output) |> to_string)
+      in
+      check string "slack reads the query" "query must be a string" (refusal "slack");
+      check string "a surface without emojis"
+        "mode='emojis' requires surface='slack' or surface='discord'" (refusal "dashboard"))
+
 let test_slack_thread_read_rest_errors_map_to_codes () =
   let module Rest = Slack_rest_client in
   List.iter
@@ -8832,6 +8850,8 @@ let () =
         test_discord_surface_read_channel_selection_causes;
       test_case "Slack thread Read refuses bad input before any I/O" `Quick
         test_slack_thread_read_refuses_bad_input_before_any_io;
+      test_case "emoji Read goes to the surface it names" `Quick
+        test_emoji_read_goes_to_the_surface_it_names;
       test_case "Slack thread Read maps REST errors to tool error codes" `Quick
         test_slack_thread_read_rest_errors_map_to_codes;
       test_case "Discord server lists join ids and names" `Quick

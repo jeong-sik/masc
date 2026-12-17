@@ -586,7 +586,7 @@ type surface_read_mode =
   | Discord_messages
   | Discord_members
   | Discord_member
-  | Discord_emojis
+  | Emojis  (* a Discord server's or the Slack workspace's, by [surface] *)
   | Discord_roles
   | Discord_channels
   | Slack_thread
@@ -611,7 +611,7 @@ let surface_read_mode_of_args args =
      | "messages" -> Ok Discord_messages
      | "members" -> Ok Discord_members
      | "member" -> Ok Discord_member
-     | "emojis" -> Ok Discord_emojis
+     | "emojis" -> Ok Emojis
      | "roles" -> Ok Discord_roles
      | "channels" -> Ok Discord_channels
      | "thread" -> Ok Slack_thread
@@ -886,7 +886,7 @@ let discord_require_shape mode json =
       json
   | Discord_members ->
     discord_require_items ~kind:"member" discord_member_user_id json
-  | Discord_emojis ->
+  | Emojis ->
     discord_require_items ~kind:"emoji"
       (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
       json
@@ -916,7 +916,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
     | other -> other
   in
   match mode with
-  | Discord_emojis -> project [ "id"; "name"; "animated"; "available" ]
+  | Emojis -> project [ "id"; "name"; "animated"; "available" ]
   | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
   | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
   | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
@@ -930,7 +930,7 @@ let surface_read_mode_label = function
   | Discord_messages -> "messages"
   | Discord_members -> "members"
   | Discord_member -> "member"
-  | Discord_emojis -> "emojis"
+  | Emojis -> "emojis"
   | Discord_roles -> "roles"
   | Discord_channels -> "channels"
   | Slack_thread -> "thread"
@@ -1062,7 +1062,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
                            Discord_rest_client.get_channel_messages
                              ?clock ~token ~channel_id ~limit ?before ?after ())
                         "messages"))
-          | Discord_members | Discord_member | Discord_emojis | Discord_roles
+          | Discord_members | Discord_member | Emojis | Discord_roles
           | Discord_channels ->
             (match
                Discord_rest_client.get_channel ?clock ~token ~channel_id ()
@@ -1152,7 +1152,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
                                     ?clock ~token ~guild_id ~user_id ())
                                ~guild_id
                                "member"))
-                     | Discord_emojis ->
+                     | Emojis ->
                        rest
                          (fun () ->
                             Discord_rest_client.get_guild_emojis
@@ -1179,7 +1179,11 @@ let handle_discord_surface_read ~meta ~args ~mode =
   | Ok _ ->
     discord_tool_error
       ~code:Tool_args.Validation_error
-      "Discord live read modes require surface='discord'"
+      (match mode with
+       | Emojis -> "mode='emojis' requires surface='slack' or surface='discord'"
+       | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
+       | Discord_roles | Discord_channels | Slack_thread ->
+         "Discord live read modes require surface='discord'")
 ;;
 
 
@@ -2122,6 +2126,12 @@ let discord_reaction_channel ~meta ?continuation_channel requested =
   discord_bound_channel_of ?conversation ~meta requested
 ;;
 
+let app_not_started_suffix = function
+  | None -> ""
+  | Some reason ->
+    "; its own Slack app did not start: " ^ Slack_app.not_started_to_string reason
+;;
+
 (* The Slack channel a reaction goes to: the one asked for, else the channel
    of the Slack conversation in hand, else the only bound channel. A Keeper
    with its own Slack app reaches any channel or DM id its app belongs to
@@ -2184,13 +2194,7 @@ let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channe
          ; direct_messages = bound_slack_direct_messages
          ; app_not_started
          }) ->
-    let app_not_started_suffix =
-      match app_not_started with
-      | None -> ""
-      | Some reason ->
-        "; its own Slack app did not start: "
-        ^ Slack_app.not_started_to_string reason
-    in
+    let app_not_started_suffix = app_not_started_suffix app_not_started in
     let turn_direct_message =
       Keeper_surface_post.slack_turn_direct_message ~bound_slack_direct_messages
         continuation_channel
@@ -2240,10 +2244,17 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
    any channel or DM id its app belongs to and Slack enforces membership; a
    Keeper on shared rows reaches its bound channels. Slack's own error text
    reaches the Keeper unchanged, and no Slack error code decides anything here. *)
-let slack_thread_read_error (error : Slack_rest_client.error) =
+let slack_read_error ~what (error : Slack_rest_client.error) =
   discord_tool_error
     ~code:(Keeper_slack_thread_read.error_code_of_rest_error error)
-    (Format.asprintf "Slack thread read failed: %a" Slack_rest_client.pp_error error)
+    (Format.asprintf "Slack %s read failed: %a" what Slack_rest_client.pp_error error)
+;;
+
+let names_slack = function
+  | Some word ->
+    Keeper_continuation_channel.kind_of_channel_word word
+    = Keeper_continuation_channel.Kind_slack
+  | None -> false
 ;;
 
 let handle_slack_thread_read ~(meta : keeper_meta) ~args =
@@ -2261,14 +2272,7 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~args =
   | _, _, _, _, Error message ->
     discord_tool_error ~code:Tool_args.Validation_error message
   | Ok surface, Ok channel_id, Ok thread_ts, Ok limit, Ok cursor ->
-    let is_slack =
-      match surface with
-      | Some word ->
-        Keeper_continuation_channel.kind_of_channel_word word
-        = Keeper_continuation_channel.Kind_slack
-      | None -> false
-    in
-    if not is_slack
+    if not (names_slack surface)
     then
       discord_tool_error
         ~code:Tool_args.Validation_error
@@ -2318,7 +2322,7 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~args =
                    channel_id
                    thread_ts_raw
                    (Format.asprintf "%a" Slack_rest_client.pp_error error);
-                 slack_thread_read_error error
+                 slack_read_error ~what:"thread" error
                | Ok page ->
                  Log.Keeper.info
                    ~keeper_name:meta.name
@@ -2335,6 +2339,79 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~args =
                             page)))))))
 ;;
 
+(* The emoji are the workspace's, so no channel is chosen: a Keeper reads
+   them when it reaches Slack at all. The direct-message rows are read only
+   when there is no channel row, so a damaged file of them stops no Keeper
+   that has one. *)
+let slack_reached ~(meta : keeper_meta) =
+  let rec reached ~read_direct_messages =
+    match
+      Channel_gate_slack_state.of_keeper ~read_direct_messages ~keeper_name:meta.name ()
+    with
+    | Error detail ->
+      Error
+        (Binding_lookup_failed
+           (Channel_gate_binding_store.binding_store_error_to_string detail))
+    | Ok (Channel_gate_slack_state.Unreachable reason) ->
+      Error (No_channel_binding (Slack_app.unreachable_to_string reason))
+    | Ok (Channel_gate_slack_state.Through_own_app { team_id = _ }) -> Ok ()
+    | Ok
+        (Channel_gate_slack_state.Through_rows
+           { channels = []; direct_messages = []; app_not_started }) ->
+      if read_direct_messages
+      then
+        Error
+          (No_channel_binding
+             ("this keeper has no bound Slack channel or direct message"
+              ^ app_not_started_suffix app_not_started))
+      else reached ~read_direct_messages:true
+    | Ok
+        (Channel_gate_slack_state.Through_rows
+           { channels = _; direct_messages = _; app_not_started = _ }) ->
+      Ok ()
+  in
+  reached ~read_direct_messages:false
+;;
+
+let handle_slack_emoji_read ~(meta : keeper_meta) ~args =
+  match strict_string_opt "query" args with
+  | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok query ->
+    (match slack_reached ~meta with
+     | Error selection_error -> channel_selection_failure selection_error
+     | Ok () ->
+       (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+        | Error token_error ->
+          discord_tool_error
+            ~code:Tool_args.Auth_required
+            ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+        | Ok token ->
+          (match
+             Slack_rest_client.emoji_list ?clock:(Eio_context.get_clock_opt ()) ~token ()
+           with
+           | Error error ->
+             Log.Keeper.warn
+               ~keeper_name:meta.name
+               "slack_emoji_read failed: %s"
+               (Format.asprintf "%a" Slack_rest_client.pp_error error);
+             slack_read_error ~what:"emoji" error
+           | Ok emojis ->
+             Log.Keeper.info
+               ~keeper_name:meta.name
+               "slack_emoji_read count=%d"
+               (List.length emojis);
+             Keeper_tool_execution.success
+               (Yojson.Safe.to_string
+                  (Tool_args.ok_assoc (Keeper_slack_emoji_read.result_fields ?query emojis))))))
+;;
+
+(* A [surface] that is no string is left to the Discord read, which refuses it. *)
+let asks_slack args =
+  match strict_string_opt "surface" args with
+  | Ok surface -> names_slack surface
+  | Error _ -> false
+;;
+
 let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
   match
     discord_validate_unique_object ~context:"keeper_surface_read arguments" args
@@ -2343,9 +2420,10 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
   | Ok () ->
     (match surface_read_mode_of_args args with
      | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+     | Ok Emojis when asks_slack args -> handle_slack_emoji_read ~meta ~args
      | Ok
          (( Discord_channel | Discord_messages | Discord_members | Discord_member
-          | Discord_emojis | Discord_roles | Discord_channels ) as mode) ->
+          | Emojis | Discord_roles | Discord_channels ) as mode) ->
        handle_discord_surface_read ~meta ~args ~mode
      | Ok Slack_thread -> handle_slack_thread_read ~meta ~args
      | Ok Local_lane ->

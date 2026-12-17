@@ -307,6 +307,33 @@ let test_parse_users_info_failures_are_typed () =
   | Error (R.Other _) -> ()
   | Ok _ | Error _ -> fail "missing user.id must be Other"
 
+(* The answer is the example of docs.slack.dev/reference/methods/emoji.list. *)
+let test_emoji_list_request_and_answers () =
+  let url, headers, _ = R.build_emoji_list_request ~token:"xoxb-secret" in
+  check string "url" "https://slack.com/api/emoji.list" url;
+  check string "auth" "Bearer xoxb-secret" (header_value headers "Authorization");
+  let read body = R.parse_emoji_list_response ~status:200 ~body in
+  (match
+     read
+       {|{"ok":true,"emoji":{"bowtie":"https:\/\/my.slack.com\/emoji\/bowtie\/46ec6f2bb0.png","squirrel":"https:\/\/my.slack.com\/emoji\/squirrel\/f35f40c0e0.png","shipit":"alias:squirrel"}}|}
+   with
+   | Ok emojis ->
+     check (list (pair string (option string))) "names, and what an alias stands for"
+       [ "bowtie", None; "squirrel", None; "shipit", Some "squirrel" ]
+       (List.map (fun (emoji : R.custom_emoji) -> emoji.emoji_name, emoji.alias_of) emojis)
+   | Error e -> failf "unexpected error: %a" R.pp_error e);
+  (match read {|{"ok":false,"error":"missing_scope"}|} with
+   | Error (R.Slack_api { error; _ }) -> check string "Slack's own word" "missing_scope" error
+   | Error e -> failf "expected Slack_api, got %a" R.pp_error e
+   | Ok _ -> fail "a refusal read as a list");
+  List.iter
+    (fun body ->
+       match read body with
+       | Error (R.Other _) -> ()
+       | Error e -> failf "expected Other, got %a" R.pp_error e
+       | Ok _ -> failf "%s read as a list" body)
+    [ {|{"ok":true}|}; {|{"ok":true,"emoji":{"bowtie":1}}|} ]
+
 let test_files_info_request_and_answers () =
   let url, headers, body = R.build_files_info_request ~token:"xoxb-secret" ~file_id:"F1" in
   check string "url" "https://slack.com/api/files.info" url;
@@ -867,6 +894,10 @@ let () =
             test_opening_call_errors_decide_a_retry;
           test_case "apps.connections.open answer" `Quick
             test_apps_connections_open_answer;
+        ] );
+      ( "emoji_list",
+        [
+          test_case "request and answers" `Quick test_emoji_list_request_and_answers;
         ] );
       ( "files_info",
         [

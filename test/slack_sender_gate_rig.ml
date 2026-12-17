@@ -52,7 +52,7 @@ let proof account =
 let link (f : F.t) ~person ~account =
   Authz_slack_link.link f.zone ~person
     ~draw:(fun () -> "link-" ^ String.lowercase_ascii account)
-    (proof account)
+    (Slack_account.of_id_token (proof account))
 ;;
 
 (* ---- the gateway, with what it would send caught ---- *)
@@ -303,6 +303,7 @@ let ignored_label = function
   | Gw.Sender_not_linked -> "sender_not_linked"
   | Gw.Sender_not_allowed -> "sender_not_allowed"
   | Gw.Sender_unjudged -> "sender_unjudged"
+  | Gw.Link_code_sent -> "link_code_sent"
   | Gw.Observational_event -> "observational"
   | Gw.Unbound_channel -> "unbound_channel"
   | Gw.Bot_echo -> "bot_echo"

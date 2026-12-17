@@ -54,7 +54,7 @@ let proof account =
 ;;
 
 let link (t : F.t) ~person ~account =
-  match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-" ^ String.lowercase_ascii account) (proof account) with
+  match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-" ^ String.lowercase_ascii account) (Slack_account.of_id_token (proof account)) with
   | Ok (_ : Authz_types.Slack_link_id.t) -> ()
   | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error)
 ;;

@@ -15,6 +15,7 @@
     - [POST /auth/slack/link/start] ({!start_path}): {!start}.
     - [GET /auth/slack/link/callback] ({!callback_path}): {!callback}.
     - [POST /auth/slack/link/unlink] ({!unlink_path}): {!unlink}.
+    - [POST /auth/slack/link/code] ({!code_path}): {!code}.
 
     The start, the list and the unlink act through a browser session
     ({!Login_routes.acting}); the start and the unlink change something, so
@@ -38,6 +39,11 @@ type slack =
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; codes : Slack_account.Link_codes.store
+        (** The one-time link codes, the same store in the whole server
+            process: this module issues them, and the Slack gateway redeems
+            the one a Keeper app receives by direct message. A code links
+            whether or not [slack] is set. *)
   }
 
 (** ["/auth/slack/link"]. *)
@@ -55,6 +61,9 @@ val unlink_path : string
 
 (** ["/api/v1/auth/slack-links"]. *)
 val links_path : string
+
+(** ["/auth/slack/link/code"]. *)
+val code_path : string
 
 (** The page at {!page_path}. It holds no request data: its script reads the
     query and the session. [nonce] is the nonce of its script and sheet. *)
@@ -102,3 +111,10 @@ val callback
     names no live link of this person (another person's link gets the same
     404), or a JSON [{"error": ...}]. *)
 val unlink : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
+
+(** [body] is [{}]. Gives the person of the session a one-time code to send
+    a Keeper app by direct message from the Slack account to link
+    ({!Slack_account.Link_codes.issue}): a 200
+    [{"code": ..., "expires_at_ms": ...}]. A code taken before for the same
+    person ends. Another body is a 400. *)
+val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

@@ -1785,7 +1785,7 @@ let judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~base_dir ~convers
        (* The path that takes no guest and tells nothing: the guest inbox
           holds messages, and a notice for an emoji is noise. *)
        (match
-          Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore
+          Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
             ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:
@@ -2028,7 +2028,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       in
       (match
          Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name
-           ~channel_id ~event_id ~user_id ~sender_team_id ~place
+           ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text:(Some text)
        with
        | Server_slack_sender_gate.Admitted -> admit (Some resolution)
        | Server_slack_sender_gate.Guest_admitted grant_id ->
@@ -2145,7 +2145,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       | Ok (Chosen resolution) ->
         let keeper_name = resolution.State.keeper_name in
         (match
-           Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore
+           Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore ~text:None
              ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
              ~sender_team_id:event_team_id ~place:Slack_sender_access.Direct_message
          with
@@ -2234,7 +2234,7 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
   | Ok (Chosen resolution) ->
     let keeper_name = resolution.State.keeper_name in
     (match
-       Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore
+       Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
          ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
          ~place:(guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
      with

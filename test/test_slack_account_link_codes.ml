@@ -1,0 +1,159 @@
+(* One-time link codes that a signed-in person takes and a Slack account
+   sends to a Keeper app (RFC a-keeper-app-links-its-owners-slack-account,
+   D2 and D3): the taker fixes the person and the sender the account, a code
+   is used once, lives ten minutes, and is the only live code of its person.
+   No network, no clock: every instant is given. *)
+
+open Alcotest
+module Codes = Slack_account.Link_codes
+
+let id of_string kind text =
+  match of_string text with
+  | Ok value -> value
+  | Error (_ : Authz_id.error) -> fail (Printf.sprintf "not a %s id: %s" kind text)
+;;
+
+let person = id Authz_types.User_id.of_string "person"
+let alice = person "alice"
+let bob = person "bob"
+
+let at seconds =
+  match Ptime.of_float_s (1_797_206_400. +. seconds) with
+  | Some instant -> instant
+  | None -> fail "the clock left the range of Ptime"
+;;
+
+let lifetime_s =
+  match Ptime.Span.to_int_s Codes.lifetime with
+  | Some seconds -> Float.of_int seconds
+  | None -> fail "the lifetime is not a whole number of seconds"
+;;
+
+let issue ?(now = at 0.) store taker = Codes.issue store ~now ~person:taker
+
+(* "alice T0WORK1/U0OWNER": who took the code, and which account sent it. *)
+let redeemed ?(sender = "T0WORK1", "U0OWNER") store ~now code =
+  let team_id, user_id = sender in
+  Codes.redeem
+    store
+    ~now
+    ~team_id:(id Authz_types.Slack_team_id.of_string "team" team_id)
+    ~slack_user_id:(id Authz_types.Slack_user_id.of_string "user" user_id)
+    code
+  |> Option.map (fun { Codes.person; account } ->
+    Printf.sprintf
+      "%s %s/%s"
+      (Authz_types.User_id.to_string person)
+      (Authz_types.Slack_team_id.to_string (Slack_account.team_id account))
+      (Authz_types.Slack_user_id.to_string (Slack_account.slack_user_id account)))
+;;
+
+let a_code_is_used_once () =
+  let store = Codes.create () in
+  let code = issue store alice in
+  check (option string) "first" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 1.) code);
+  check (option string) "second" None (redeemed store ~now:(at 2.) code)
+;;
+
+let the_taker_fixes_the_person_and_the_sender_the_account () =
+  let store = Codes.create () in
+  let code = issue store alice in
+  check
+    (option string)
+    "a colleague who sends alice's code is linked to alice, not alice to them"
+    (Some "alice T0WORK1/U0COLLEAGUE")
+    (redeemed ~sender:("T0WORK1", "U0COLLEAGUE") store ~now:(at 1.) code)
+;;
+
+let a_code_lives_ten_minutes () =
+  check (float 0.) "ten minutes" 600. lifetime_s;
+  let store = Codes.create () in
+  let in_time = issue store alice in
+  check (option string) "a second before the end" (Some "alice T0WORK1/U0OWNER")
+    (redeemed store ~now:(at (lifetime_s -. 1.)) in_time);
+  let late = issue store bob in
+  check (option string) "at the end" None (redeemed store ~now:(at lifetime_s) late)
+;;
+
+let a_clock_that_went_back_finds_no_live_code () =
+  let store = Codes.create () in
+  let code = issue store ~now:(at 100.) alice in
+  check (option string) "before the issue" None (redeemed store ~now:(at 99.) code);
+  check (option string) "at the issue" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 100.) code);
+  let hidden = issue store ~now:(at 200.) bob in
+  check (option string) "before its issue" None (redeemed store ~now:(at 199.) hidden);
+  check (option string) "past its lifetime" None (redeemed store ~now:(at (200. +. lifetime_s)) hidden)
+;;
+
+let an_expired_code_is_swept_for_good () =
+  let store = Codes.create () in
+  let code = issue store alice in
+  (* Bob's issue at the end of alice's lifetime sweeps her code. *)
+  let (_ : string) = issue store ~now:(at lifetime_s) bob in
+  check (option string) "a clock gone back does not bring it again" None (redeemed store ~now:(at 1.) code)
+;;
+
+let a_new_code_ends_the_one_before () =
+  let store = Codes.create () in
+  let earlier = issue store alice in
+  let later = issue store ~now:(at 5.) alice in
+  check bool "two codes" false (String.equal earlier later);
+  check (option string) "the earlier" None (redeemed store ~now:(at 6.) earlier);
+  check (option string) "the later" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 7.) later)
+;;
+
+let other_people_keep_their_codes () =
+  let store = Codes.create () in
+  let of_alice = issue store alice in
+  let of_bob = issue store bob in
+  check (option string) "alice" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 1.) of_alice);
+  check (option string) "bob" (Some "bob T0WORK1/U0BOB")
+    (redeemed ~sender:("T0WORK1", "U0BOB") store ~now:(at 2.) of_bob)
+;;
+
+let an_unknown_text_is_no_code () =
+  let store = Codes.create () in
+  let code = issue store alice in
+  List.iter
+    (fun (label, text) -> check (option string) label None (redeemed store ~now:(at 1.) text))
+    [ "empty", ""
+    ; "a prefix", String.sub code 0 31
+    ; "upper-cased", String.uppercase_ascii code
+    ; "with a space around", " " ^ code ^ " "
+    ];
+  check (option string) "the code still" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 2.) code)
+;;
+
+let a_code_is_32_lowercase_hex () =
+  let code = issue (Codes.create ()) alice in
+  check int "length" 32 (String.length code);
+  check bool "alphabet" true (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) code)
+;;
+
+let two_redeems_at_once_use_it_once () =
+  let store = Codes.create () in
+  let code = issue store alice in
+  let redeem () = redeemed store ~now:(at 1.) code in
+  let other = Domain.spawn redeem in
+  let here = redeem () in
+  let there = Domain.join other in
+  check int "one of the two" 1 (List.length (List.filter Option.is_some [ here; there ]))
+;;
+
+let () =
+  run
+    "slack_account_link_codes"
+    [ ( "codes"
+      , [ test_case "used once" `Quick a_code_is_used_once
+        ; test_case "the taker and the sender" `Quick the_taker_fixes_the_person_and_the_sender_the_account
+        ; test_case "ten minutes" `Quick a_code_lives_ten_minutes
+        ; test_case "a clock that went back" `Quick a_clock_that_went_back_finds_no_live_code
+        ; test_case "an expired code is swept" `Quick an_expired_code_is_swept_for_good
+        ; test_case "one per person" `Quick a_new_code_ends_the_one_before
+        ; test_case "other people" `Quick other_people_keep_their_codes
+        ; test_case "unknown text" `Quick an_unknown_text_is_no_code
+        ; test_case "the shape" `Quick a_code_is_32_lowercase_hex
+        ; test_case "two redeems at once" `Quick two_redeems_at_once_use_it_once
+        ] )
+    ]
+;;

@@ -219,7 +219,7 @@ val stream_capacity : int
 (** The most events one client's stream holds. A client that leaves this many
     unread is closed and reconnects: the {!delivery_stream} of a
     {!register}ed client, and an MCP [subscriptions/listen] stream in
-    [Server_mcp_listen_stream]. 256. *)
+    [Server_mcp_listen_stream]. It holds 256 events. *)
 
 val format_event : ?id:int -> ?event_type:string -> string -> string
 (** [format_event] prefixes every logical line of [data] with [data:] so

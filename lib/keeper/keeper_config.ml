@@ -1,4 +1,4 @@
-(** Keeper configuration — defaults, environment variable parsing, profiles. *)
+(** Keeper configuration — defaults, runtime parameters, profiles. *)
 
 include Keeper_config_rp_helpers
 

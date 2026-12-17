@@ -3,8 +3,8 @@
 
     Extracted from [keeper_config.ml] during godfile decomposition.
     These functions have no back-references to keeper_config itself —
-    they depend only on external modules (Env_config_core, Re, Uchar,
-    Tool_args, Yojson, Log).
+    they depend only on Keeper_id, Safe_identifier and the standard
+    library.
 
     @since God file decomposition *)
 

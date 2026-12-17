@@ -1,7 +1,7 @@
-(** Keeper configuration — defaults, environment variable parsing, profiles.
+(** Keeper configuration — defaults, runtime parameters, profiles.
 
-    Central SSOT for keeper runtime constants, environment variable parsing,
-    runtime profiles and parameter registrations.
+    Central SSOT for keeper runtime constants, runtime profiles and parameter
+    registrations.
 
     @since v2.128.0 *)
 

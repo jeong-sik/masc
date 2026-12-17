@@ -135,6 +135,9 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   board_post: ['board', 'board_post'],
   board_comment: ['board', 'board_comment'],
   gate: ['gate', 'approval'],
+  // A lane's mode decides which queued Gate rows wait for a person.
+  gate_mode_changed: ['gate'],
+  gate_external_mode_changed: ['gate'],
   channel_gate: ['gate', 'approval'],
   memory: ['memory', 'world_memory'],
   world_memory: ['memory', 'world_memory'],

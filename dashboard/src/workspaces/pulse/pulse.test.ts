@@ -1411,6 +1411,7 @@ describe('PulseWorkspace DOM Integration', () => {
     keeper: 'sample-keeper',
     toolName: 'masc_git_push',
     phase,
+    waitsForPerson: phase !== 'judging',
     waitingSec: null,
     requestedAt,
     workspaceId: 'default',

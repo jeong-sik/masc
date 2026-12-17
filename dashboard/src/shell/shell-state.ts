@@ -57,7 +57,6 @@ import type { WorkspaceInspectPayload } from '../workspaces/types'
 import { clearShellNotifications } from './notifications/store'
 
 export {
-  parseGateQueuePayload,
   parseKeeperAsksPayload,
   parsePendingVerificationsPayload,
 } from './hitl-parsers'
@@ -1077,6 +1076,9 @@ export interface PendingGateItem {
   readonly keeper: string
   readonly toolName: string
   readonly phase: string
+  /** Whether the row waits for a person rather than for the Auto Judge, as the
+   *  server reads the mode of the row's Gate lane. */
+  readonly waitsForPerson: boolean
   readonly waitingSec: number | null
   /** Unix seconds when the row began to wait, from the row's own `requested_at`.
    *  `waitingSec` is the server's count at the moment it built the payload;
@@ -1333,6 +1335,7 @@ function fetchSingleHitlSource(
             keeper: row.keeper,
             toolName: row.toolName,
             phase: row.phase ?? 'unknown',
+            waitsForPerson: row.waitsForPerson,
             waitingSec: row.waitingSec,
             requestedAt: row.requestedAt,
             workspaceId,

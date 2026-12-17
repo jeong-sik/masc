@@ -111,7 +111,7 @@ import {
   type ToolApprovalWait,
   type WorkspaceViewProps,
 } from './types'
-import { ROUTE, entityPath } from '../../routes/paths'
+import { ROUTE, entityPath, inboxItemPath } from '../../routes/paths'
 
 type InboxSource = InboxEntry['kind']
 type InboxFilter = 'all' | InboxSource | 'audit'
@@ -637,6 +637,29 @@ const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
   tool_approval: 'tool', keeper_ask: 'ask', channel_gate: 'gate', goal_confirmation: 'goal', schedule_failure: 'schedule',
 }
 
+/** What an Inbox link that names an item no longer waiting says it pointed at. */
+const linkedItemKind: Readonly<Record<InboxSource, string>> = {
+  tool_approval: '도구 승인', keeper_ask: 'Keeper 질문', channel_gate: 'Gate 승인',
+  goal_confirmation: 'Goal 완료 확인', schedule_failure: '예약 실패',
+}
+
+/** The list an Inbox link's item is from: a link that names none is to a
+ *  Keeper's question. Null for a list this Inbox does not have. */
+function linkedInboxSource(source: string | undefined): InboxSource | null {
+  if (source === undefined) return 'keeper_ask'
+  return allInboxSources.find((known) => known === source) ?? null
+}
+
+function inboxEntryId(entry: InboxEntry): string {
+  switch (entry.kind) {
+    case 'tool_approval': return entry.item.approvalId
+    case 'keeper_ask': return entry.item.askId
+    case 'channel_gate': return entry.item.id
+    case 'goal_confirmation': return entry.goal.id
+    case 'schedule_failure': return entry.item.scheduleId
+  }
+}
+
 function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>): string | null {
   switch (source) {
     case 'tool_approval':
@@ -742,14 +765,15 @@ export function InboxTab(props: WorkspaceViewProps) {
     audit: canReadMember && isCurrent(gateObs, gate?.auditError),
   }
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
-  const linkedAskId = canReadMember ? props.entityId : undefined
-  const linkedKey = linkedAskId ? `ask:${linkedAskId}` : null
-  const filter = linkedKey ? 'keeper_ask' : requestedFilter
+  const linkedSource = canReadMember && props.entityId ? linkedInboxSource(props.route.query.source) : null
+  const linkedKey = linkedSource ? `${keyPrefixBySource[linkedSource]}:${props.entityId}` : null
+  const linkedAskId = linkedSource === 'keeper_ask' ? props.entityId : undefined
+  const filter = linkedSource ?? requestedFilter
   const filterCurrent = filter === 'all' ? availableSources.every((source) => current[source]) : current[filter]
   const [listSelection, setSelectedKey] = useState<string | null>(null)
   const selectedKey = linkedKey ?? listSelection
   const [detailVisible, setDetailVisible] = useState(false)
-  const leaveLinkedAsk = () => { if (linkedKey) props.onNavigate(ROUTE.workInbox) }
+  const leaveLinkedItem = () => { if (linkedKey) props.onNavigate(ROUTE.workInbox) }
 
   const [liveRevisionByKey, setLiveRevisionByKey] = useState<Record<string, string | number>>({})
   const liveRevisionRef = useRef(liveRevisionByKey)
@@ -890,7 +914,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [entries, filter])
 
   useEffect(() => {
-    // The linked Ask supplies its own selection until the reader returns to the list.
+    // The linked item supplies its own selection until the reader returns to the list.
     if (linkedKey === null && filter !== 'audit') {
       setSelectedKey((prev) => {
         if (prev && filteredEntries.some((e) => e.key === prev)) return prev
@@ -910,7 +934,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     visibleInboxAsk.value = owner
     return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
   }, [askOnScreen, epoch])
-  const linkedAskAbsent = Boolean(linkedAskId && current.keeper_ask && !selectedEntry)
+  const linkedItemAbsent = Boolean(linkedSource && current[linkedSource] && !selectedEntry)
   const askHeading = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<{ askId: string; from: Element | null } | null>(null)
 
@@ -932,7 +956,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   useLayoutEffect(() => {
     const request = pendingFocus.current
     if (!request || request.askId !== linkedAskId) return
-    if (linkedAskAbsent) {
+    if (linkedItemAbsent) {
       pendingFocus.current = null
       return
     }
@@ -943,7 +967,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (active === request.from || active === document.body || active === heading.closest('.md-detail')) {
       heading.focus({ preventScroll: true })
     }
-  }, [linkedAskId, askOnScreen, linkedAskAbsent, epoch])
+  }, [linkedAskId, askOnScreen, linkedItemAbsent, epoch])
   const isToolApprovalSelected = selectedEntry?.kind === 'tool_approval'
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -1411,7 +1435,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     <div className="wk-toolbar">
       <div className="wk-chips" role="group" aria-label="인박스 필터">
         ${chips.map((chip) => html`
-          <button key=${chip.id} type="button" className="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedAsk(); setFilter(chip.id) }}>
+          <button key=${chip.id} type="button" className="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedItem(); setFilter(chip.id) }}>
             ${chip.label} <span className="wk-chip-count">${chip.ready ? chip.count : '—'}</span>
           </button>
         `)}
@@ -1526,8 +1550,8 @@ export function InboxTab(props: WorkspaceViewProps) {
               className="wk-row-btn"
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
               onClick=${() => {
-                if (linkedKey && entry.kind === 'keeper_ask') {
-                  props.onNavigate(entityPath(ROUTE.workInbox, entry.item.askId))
+                if (linkedKey) {
+                  props.onNavigate(inboxItemPath(entry.kind, inboxEntryId(entry)))
                 } else {
                   setSelectedKey(entry.key)
                 }
@@ -2076,12 +2100,12 @@ export function InboxTab(props: WorkspaceViewProps) {
         <${MasterDetail}
           splitId="work-inbox"
           master=${masterPane}
-          detail=${linkedAskAbsent ? html`<${LinkedItemAbsent} kind="Keeper 질문" id=${linkedAskId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
-          hasSelection=${selectedEntry !== null || linkedAskAbsent}
+          detail=${linkedSource && linkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
+          hasSelection=${selectedEntry !== null || linkedItemAbsent}
           selectionKey=${selectedKey}
           linkedKey=${linkedKey}
           showMasterOnUnlink=${true}
-          onReturnToList=${leaveLinkedAsk}
+          onReturnToList=${leaveLinkedItem}
           onDetailVisibilityChange=${setDetailVisible}
           masterLabel="HITL 대기열"
           detailLabel="HITL 승인 상세"

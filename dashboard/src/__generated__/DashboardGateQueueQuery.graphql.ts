@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e679c232ae23f064678fa36418ce87b4>>
+ * @generated SignedSource<<4a4ce16af871dd2fe71a9c800fde730c>>
  * @lightSyntaxTransform
  */
 
@@ -22,6 +22,7 @@ export type DashboardGateQueueQuery$data = {
         readonly sequence: number;
         readonly toolName: string;
         readonly waitingSec: number;
+        readonly waitsForPerson: boolean;
       }>;
     } | {
       readonly __typename: "DashboardGateApprovalQueueUnavailable";
@@ -126,6 +127,13 @@ var v0 = [
                     "kind": "ScalarField",
                     "name": "phase",
                     "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "waitsForPerson",
+                    "storageKey": null
                   }
                 ],
                 "storageKey": null
@@ -201,16 +209,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "d6d25aafd981944df417ca67c097ad10",
+    "cacheID": "55a1da357af8e0171fcf0da6e0d8a442",
     "id": null,
     "metadata": {},
     "name": "DashboardGateQueueQuery",
     "operationKind": "query",
-    "text": "query DashboardGateQueueQuery {\n  dashboardGate {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          sequence\n          requestedAt\n          waitingSec\n          phase\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n  }\n}\n"
+    "text": "query DashboardGateQueueQuery {\n  dashboardGate {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          sequence\n          requestedAt\n          waitingSec\n          phase\n          waitsForPerson\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "f53ee465a9ccd0e9db042588b8180f63";
+(node as any).hash = "624119831fc59f94416a062ab05f4e2f";
 
 export default node;

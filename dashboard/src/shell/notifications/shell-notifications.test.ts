@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { batch } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -14,7 +15,7 @@ import {
   parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { NotificationsOverlayBody } from '../notifications-overlay'
-import { activeOverlay, resetShellStateForTests } from '../shell-state'
+import { activeOverlay, hitlSourceStatus, pendingAsks, resetShellStateForTests } from '../shell-state'
 import { TopBar } from '../top-bar'
 import { resetNotificationEngine } from './engine'
 import { installShellNotifications, refreshShellNotifications } from './install'
@@ -236,6 +237,32 @@ describe('shell notifications · feeds to badge to panel', () => {
       expect(runtime()).toBeNull()
       expect(container.querySelector('[data-testid="notifications-filter-all"]')?.getAttribute('aria-pressed')).toBe('true')
       expect(container.querySelector('[data-testid="notification-item"]')?.textContent).toContain('새 글')
+    } finally {
+      stop()
+    }
+  })
+
+  it('tells the next account nothing that already waited in its workspace', () => {
+    const stop = installShellNotifications()
+    const readAsks = (...askIds: string[]) => batch(() => {
+      pendingAsks.value = askIds.map((askId) => ({
+        askId, keeper: 'sangsu', prompt: '이대로 갈까요?', askedAt: null, workspaceId: 'default', revision: askId,
+      }))
+      hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
+    })
+    try {
+      readAsks()
+      readAsks('ask-1')
+      expect(shellNotifications.value).toHaveLength(1)
+      batch(() => {
+        authSession.value = makeSignedInSession({ accountId: 'acct-next' })
+        bumpSessionEpoch()
+      })
+      expect(shellNotifications.value).toEqual([])
+      readAsks('ask-2', 'ask-3')
+      expect(shellNotifications.value).toEqual([])
+      readAsks('ask-2', 'ask-3', 'ask-4')
+      expect(shellNotifications.value.map((item) => item.href)).toEqual(['/work/inbox/ask-4'])
     } finally {
       stop()
     }

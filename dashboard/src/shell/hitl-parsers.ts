@@ -6,22 +6,17 @@
  * while `shell-state.ts` still re-exports the pure parsers for tests.
  */
 
-import {
-  decodeGateQueueStrict,
-  decodeKeeperAsksWire,
-  type DecodedGateQueueRow,
-} from '../api/hitl-decoders'
+import { decodeKeeperAsksWire } from '../api/hitl-decoders'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
 import { decodeReviewObservation } from '../lib/review-observation'
 import { decodeVerificationCoverage } from '../lib/verification-coverage'
 import type {
   PendingAskItem,
-  PendingGateItem,
   PendingVerificationItem,
 } from './shell-state'
 
-export { decodeGateQueueStrict, decodeKeeperAsksWire, decodeVerificationCoverage }
+export { decodeKeeperAsksWire, decodeVerificationCoverage }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -45,31 +40,6 @@ export function parseKeeperAsksPayload(
     workspaceId,
     revision: ask.revision,
   }))
-}
-
-/** The shell's Gate rows from decoded queue rows. `refreshPendingHitl` and
- *  `parseGateQueuePayload` both build them here. */
-export function gateItemsOfRows(
-  rows: readonly DecodedGateQueueRow[],
-  workspaceId: string,
-): readonly PendingGateItem[] {
-  return rows.map((row) => ({
-    id: row.id,
-    keeper: row.keeper,
-    toolName: row.toolName,
-    phase: row.phase ?? 'unknown',
-    waitingSec: row.waitingSec,
-    requestedAt: row.requestedAt,
-    workspaceId,
-  }))
-}
-
-export function parseGateQueuePayload(
-  raw: unknown,
-  workspaceId: string,
-): readonly PendingGateItem[] {
-  const decoded = decodeGateQueueStrict(raw)
-  return decoded.ok ? gateItemsOfRows(decoded.rows, workspaceId) : []
 }
 
 export function parsePendingVerificationsPayload(

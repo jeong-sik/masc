@@ -21,6 +21,7 @@ const gate = (over: Partial<PendingGateItem> = {}): PendingGateItem => ({
   keeper: 'sample-keeper',
   toolName: 'masc_git_push',
   phase: 'human_required',
+  waitsForPerson: true,
   waitingSec: 90,
   requestedAt: T0_SEC,
   workspaceId: 'default',

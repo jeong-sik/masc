@@ -226,6 +226,8 @@ let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_b
 
 let escaped_angle = "&lt;"
 
+let mention_of_user_id = Printf.sprintf "<@%s>"
+
 let escape_markdown_mentions text =
   let length = String.length text in
   let buffer = Buffer.create length in
@@ -246,18 +248,50 @@ let escape_markdown_mentions text =
   copy 0;
   Buffer.contents buffer
 
-let markdown_block_json text =
-  let text =
-    redact text
-    |> escape_markdown_mentions
-    |> fun value -> truncate_to_limit value slack_markdown_limit
+(* [text] with [escape] applied to all of it but the people it may mention.
+   [mentionable] holds their Slack user ids. Only the bare [<@ID>] is kept: it
+   has no whitespace, so a live flush never carries half of one. *)
+let escape_keeping_mentions ~mentionable ~escape text =
+  let mentions = List.map mention_of_user_id mentionable in
+  let length = String.length text in
+  let buffer = Buffer.create length in
+  let mention_at pos mention =
+    let width = String.length mention in
+    pos + width <= length && String.equal (String.sub text pos width) mention
   in
+  let add_escaped first stop =
+    Buffer.add_string buffer (escape (String.sub text first (stop - first)))
+  in
+  let rec copy first pos =
+    if pos >= length then add_escaped first length
+    else
+      match
+        if text.[pos] = '<' then List.find_opt (mention_at pos) mentions else None
+      with
+      | None -> copy first (pos + 1)
+      | Some mention ->
+        add_escaped first pos;
+        Buffer.add_string buffer mention;
+        let next = pos + String.length mention in
+        copy next next
+  in
+  copy 0 0;
+  Buffer.contents buffer
+
+let markdown_of_text ~mentionable text =
+  redact text |> escape_keeping_mentions ~mentionable ~escape:escape_markdown_mentions
+
+let markdown_wire ~mentionable text =
+  truncate_to_limit (markdown_of_text ~mentionable text) slack_markdown_limit
+
+let markdown_block_json ~mentionable text =
+  let text = markdown_wire ~mentionable text in
   `Assoc [ "type", `String "markdown"; "text", `String text ]
 
 let mention_block_json user_ids =
   let text =
     user_ids
-    |> List.map (Printf.sprintf "<@%s>")
+    |> List.map mention_of_user_id
     |> String.concat " "
   in
   `Assoc
@@ -324,9 +358,9 @@ let media_blocks_of_text text =
       | Keeper_chat_blocks.Trace _
       | Keeper_chat_blocks.Thinking _ -> None)
 
-let content_blocks_of_text text =
+let content_blocks_of_text ~mentionable text =
   if String.trim text = "" then []
-  else markdown_block_json text :: media_blocks_of_text text
+  else markdown_block_json ~mentionable text :: media_blocks_of_text text
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
@@ -334,10 +368,10 @@ let message_blocks_of_text ~mention_user_ids text =
     | [] -> []
     | user_ids -> [ mention_block_json user_ids ]
   in
-  mention_blocks @ content_blocks_of_text text
+  mention_blocks @ content_blocks_of_text ~mentionable:[] text
 
-let final_message_blocks ~content ~event_blocks =
-  content_blocks_of_text content @ event_blocks
+let final_message_blocks ~mentionable ~content ~event_blocks =
+  content_blocks_of_text ~mentionable content @ event_blocks
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
@@ -472,17 +506,19 @@ let clear_session_closed ~keeper_name ~channel_id ~thread_ts =
 
 let send_message_with_blocks ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
-    ?thread_ts ?(mention_user_ids = []) ~token ~channel ~content ~blocks () =
+    ?thread_ts ?(mention_user_ids = []) ?(mentionable = []) ~token ~channel ~content
+    ~blocks () =
   let fallback_content =
-    redact content |> escape_mrkdwn_text |> fun s ->
-    truncate_to_limit s slack_message_limit
+    redact content
+    |> escape_keeping_mentions ~mentionable ~escape:escape_mrkdwn_text
+    |> fun s -> truncate_to_limit s slack_message_limit
   in
   let content =
     match mention_user_ids with
     | [] -> fallback_content
     | user_ids ->
       let mentions =
-        user_ids |> List.map (Printf.sprintf "<@%s>") |> String.concat " "
+        user_ids |> List.map mention_of_user_id |> String.concat " "
       in
       truncate_to_limit (mentions ^ "\n" ^ fallback_content) slack_message_limit
   in
@@ -747,16 +783,12 @@ type head_delivery =
   | Head_sent of (unit, error) result
   | Head_not_sent of plain_reason
 
-let markdown_wire text =
-  redact text
-  |> escape_markdown_mentions
-  |> fun value -> truncate_to_limit value slack_markdown_limit
+(* A notice masc wrote mentions nobody. *)
+let notice_chunk text =
+  Slack_chat_stream.Markdown_text (markdown_wire ~mentionable:[] text)
 
-let markdown_chunk text =
-  Slack_chat_stream.Markdown_text (markdown_wire text)
-
-(* What [escape_markdown_mentions] makes of the byte at [pos]: [<] before [@]
-   or [!] becomes [&lt;]. *)
+(* The most [markdown_of_text] makes of the byte at [pos]: [<] before [@] or
+   [!] becomes [&lt;], unless it opens a mention that is kept as written. *)
 let escaped_width text pos =
   if
     text.[pos] = '<'
@@ -831,8 +863,8 @@ let reply_blocks text =
    so each piece renders on its own. Nested blocks are not looked into: a
    list longer than a piece can be cut inside a code block it holds.
 
-   The limit is counted in codepoints after mentions are escaped, as
-   [markdown_block_json] truncates. The escaping each piece gets later cuts
+   The limit is counted in codepoints as if every mention were escaped, the
+   most [markdown_wire] makes of them. The escaping each piece gets later cuts
    nothing off; the pieces themselves stay unescaped for the fallback text,
    which escapes them its own way. *)
 let reply_pieces text =
@@ -1234,6 +1266,7 @@ let approval_settlement_label = function
 
 let adapter_loop_with_transport
     ~keeper_name
+    ~mentionable
     ~(events : Keeper_chat_events.t)
     ?stream_transport
     ~(send_plain : content:string -> (unit, error) result)
@@ -1795,7 +1828,7 @@ let adapter_loop_with_transport
       let flushable = flushable_prefix preview in
       if String.equal flushable "" then ()
       else
-        let candidate_wire = redact flushable |> escape_markdown_mentions in
+        let candidate_wire = markdown_of_text ~mentionable flushable in
         if String.equal candidate_wire ""
            || utf8_codepoint_count candidate_wire > slack_markdown_limit
         then ()
@@ -2066,7 +2099,7 @@ let adapter_loop_with_transport
   let post_piece result piece =
     match result with
     | Error _ -> result
-    | Ok () -> send_blocks ~content:piece ~blocks:(content_blocks_of_text piece)
+    | Ok () -> send_blocks ~content:piece ~blocks:(content_blocks_of_text ~mentionable piece)
   in
   let terminal_plan_chunks ~has_plan ~plan_phase ~target_phase =
     if has_plan && plan_phase <> Some target_phase then
@@ -2118,7 +2151,7 @@ let adapter_loop_with_transport
     match reply_pieces reply with
     | [] -> deliver_blocks ~blocks:event_blocks
     | head :: rest ->
-      let target_wire = markdown_wire head in
+      let target_wire = markdown_wire ~mentionable head in
       let blocks = media_blocks_of_text head @ event_blocks in
       let head_feedback =
         match rest with
@@ -2251,7 +2284,7 @@ let adapter_loop_with_transport
            | Error _ -> result
            | Ok () ->
              send_blocks ~content:last
-               ~blocks:(content_blocks_of_text last @ kept_feedback))
+               ~blocks:(content_blocks_of_text ~mentionable last @ kept_feedback))
         | piece :: more -> post_rest (post_piece result piece) more
       in
       (match head_delivery with
@@ -2265,7 +2298,7 @@ let adapter_loop_with_transport
          post_rest
            (send_blocks ~content:head
               ~blocks:
-                (final_message_blocks ~content:head
+                (final_message_blocks ~mentionable ~content:head
                    ~event_blocks:(event_blocks @ head_feedback)))
            rest)
   in
@@ -2275,7 +2308,7 @@ let adapter_loop_with_transport
     match stream_transport, !stream with
     | Some transport, Open { ts; card_ids; _ } ->
       (match
-         finish_stream transport ~ts ~card_ids ~chunks:[ markdown_chunk notice ]
+         finish_stream transport ~ts ~card_ids ~chunks:[ notice_chunk notice ]
            ~blocks:[]
        with
        | Ended_as_asked -> Ok ()
@@ -2283,7 +2316,7 @@ let adapter_loop_with_transport
        | Failed error -> Error error)
     | Some transport, Stopped_by_user { ts; _ } ->
       (match
-         finish_stream transport ~ts ~card_ids:[] ~chunks:[ markdown_chunk notice ]
+         finish_stream transport ~ts ~card_ids:[] ~chunks:[ notice_chunk notice ]
            ~blocks:[]
        with
        | Ended_as_asked -> Ok ()
@@ -2296,7 +2329,7 @@ let adapter_loop_with_transport
          let start_chunks =
            Slack_chat_stream.Plan_update { title = plan_title Plan_working }
            :: task_chunks recarried
-           @ [ markdown_chunk notice ]
+           @ [ notice_chunk notice ]
          in
          (match transport.start_stream ~chunks:start_chunks with
           | Ok ts ->
@@ -2804,7 +2837,7 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?(interactive_tool_approval = false) ~keeper_name
-    ~events ?base_path ?base_url ?on_visible_reply ?on_send_result () =
+    ~mentionable ~events ?base_path ?base_url ?on_visible_reply ?on_send_result () =
   let session_closed, clear_closed =
     match thread_ts with
     | Some thread_ts ->
@@ -2880,11 +2913,12 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
       ~send_plain:(fun ~content ->
         send_message ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~content ~blocks ->
-        send_message_with_blocks ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+        send_message_with_blocks ~clock ?thread_ts ~mentionable ~token ~channel ~content
+          ~blocks ())
       ?post_approval
       ?update_approval
       ?approval_context
-      ~keeper_name ~events ?set_activity_status ~session_closed
+      ~keeper_name ~mentionable ~events ?set_activity_status ~session_closed
       ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
 
 module For_testing = struct
@@ -2912,9 +2946,10 @@ module For_testing = struct
   let link_block_json = link_block_json
   let image_block_json = image_block_json
   let audio_block_json = audio_block_json
-  let content_blocks_of_text = content_blocks_of_text
+  let content_blocks_of_text ?(mentionable = []) text =
+    content_blocks_of_text ~mentionable text
   let message_blocks_of_text = message_blocks_of_text
-  let final_message_blocks = final_message_blocks
+  let final_message_blocks = final_message_blocks ~mentionable:[]
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
   let make_initial_title_status_sender = make_initial_title_status_sender
@@ -2922,7 +2957,7 @@ module For_testing = struct
   let is_session_closed = is_session_closed
   let clear_session_closed = clear_session_closed
 
-  let adapter_loop ~keeper_name ~events ?stream_transport ~send_plain
+  let adapter_loop ~keeper_name ?(mentionable = []) ~events ?stream_transport ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
       ?set_activity_status ?session_closed ?now ?base_path ?upload_file
       ?base_url ?on_visible_reply ?on_send_result () =
@@ -2931,7 +2966,7 @@ module For_testing = struct
         (fun channel_id -> { channel_id; thread_ts = None })
         approval_channel_id
     in
-    adapter_loop_with_transport ~keeper_name ~events ?stream_transport
+    adapter_loop_with_transport ~keeper_name ~mentionable ~events ?stream_transport
       ~send_plain ~send_blocks ?post_approval ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
       ?upload_file ?base_url ?on_visible_reply ?on_send_result ()

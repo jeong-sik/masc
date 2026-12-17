@@ -915,6 +915,21 @@ let test_mentions_require_exact_resolved_target_roster () =
   | Error _ -> ()
   | Ok () -> fail "participant from another Slack thread was mentionable"
 
+let test_an_answer_may_mention_its_threads_people_and_the_asker () =
+  let in_thread ~channel_id ~thread_ts speaker_id =
+    roster_message ~speaker_id
+      ~surface:
+        (Masc.Surface_ref.Slack
+           { team_id = None; channel_id; channel_name = None; thread_ts = Some thread_ts })
+  in
+  check (list string) "people of this thread, and who opened the turn"
+    [ "U_ASKER"; "U_HERE" ]
+    (SP.slack_mentionable ~channel_id:"C1" ~thread_ts:(Some "T1") ~asker:"U_ASKER"
+       [ in_thread ~channel_id:"C1" ~thread_ts:"T1" "U_HERE"
+       ; in_thread ~channel_id:"C1" ~thread_ts:"T2" "U_OTHER_THREAD"
+       ; in_thread ~channel_id:"C2" ~thread_ts:"T1" "U_OTHER_CHANNEL"
+       ])
+
 (* ── thread_ts / blocks tool args ───────────────────────────────── *)
 
 let block ?(block_type = "section") () =
@@ -2847,6 +2862,8 @@ let () =
             test_dashboard_rejects_nonempty_mentions
         ; test_case "requires exact resolved target roster" `Quick
             test_mentions_require_exact_resolved_target_roster
+        ; test_case "an answer may mention its thread's people and the asker" `Quick
+            test_an_answer_may_mention_its_threads_people_and_the_asker
         ] );
       ( "thread and blocks args",
         [

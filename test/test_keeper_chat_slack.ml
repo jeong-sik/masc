@@ -140,6 +140,16 @@ let test_content_blocks_use_native_markdown_for_plain_text () =
   check bool "user mention is escaped" true (contains s "&lt;@U123>");
   check bool "broadcast mention is escaped" true (contains s "&lt;!channel>")
 
+let test_content_blocks_keep_only_mentions_of_mentionable_people () =
+  let block =
+    S.content_blocks_of_text ~mentionable:[ "U1" ]
+      "<@U1> <@U12> <@U1|one> `<@U1>` <!here> <@U1"
+    |> List.hd
+  in
+  check string "only the bare mention of U1 stays"
+    "<@U1> &lt;@U12> &lt;@U1|one> `<@U1>` &lt;!here> &lt;@U1"
+    Yojson.Safe.Util.(block |> member "text" |> to_string)
+
 let test_content_blocks_detects_markdown_image () =
   let blocks =
     S.content_blocks_of_text "Hello ![alt text](https://example.com/img.png) world"
@@ -248,14 +258,14 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope = None }
 
 let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
-    ?session_closed ?now events ~send_plain ~send_blocks =
+    ?session_closed ?now ?mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain ~send_blocks
+  S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_closed ?now
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
@@ -810,12 +820,12 @@ let stream_calls_of_run
     ?(start = fun ~chunks:_ -> Ok ())
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
-    ?(settles = Ok ()) ?session_closed ?now events =
+    ?(settles = Ok ()) ?session_closed ?now ?mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?session_closed ?now
+    run_adapter ?session_closed ?now ?mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -892,6 +902,14 @@ let test_an_answer_without_tools_is_one_stream () =
   check (list string) "the answer starts the stream and the run stops it"
     [ "start: text Hello."; "stop s1 active:  +1 blocks" ]
     (stream_calls_of_run [ said 0 "Hello."; reply_details "Hello."; run_finished ])
+
+(* The live text and the settled answer keep the same mentions, so the answer
+   goes on from what already streamed instead of replacing it. *)
+let test_a_streamed_answer_mentions_only_mentionable_people () =
+  check (list string) "U1 is mentioned, U2 shows as text, and nothing is sent twice"
+    [ "start: text Hi <@U1> and"; "stop s1 active: text  &lt;@U2>. +1 blocks" ]
+    (stream_calls_of_run ~mentionable:[ "U1" ]
+       [ said 0 "Hi <@U1> and "; reply_details "Hi <@U1> and <@U2>."; run_finished ])
 
 (* Slack takes 12,000 markdown characters in one stream; masc counts them
    in codepoints. *)
@@ -2647,6 +2665,8 @@ let () =
     ; ( "content-blocks"
       , [ test_case "plain text uses native markdown" `Quick
             test_content_blocks_use_native_markdown_for_plain_text
+        ; test_case "keeps only mentions of mentionable people" `Quick
+            test_content_blocks_keep_only_mentions_of_mentionable_people
         ; test_case "detects markdown image" `Quick
             test_content_blocks_detects_markdown_image
         ; test_case "detects code fences" `Quick
@@ -2699,6 +2719,8 @@ let () =
             test_three_tool_calls_end_as_three_cards_above_the_answer
         ; test_case "an answer without tools is one stream" `Quick
             test_an_answer_without_tools_is_one_stream
+        ; test_case "a streamed answer mentions only mentionable people" `Quick
+            test_a_streamed_answer_mentions_only_mentionable_people
         ; test_case "an answer past the markdown limit goes on in the thread" `Quick
             test_an_answer_past_the_markdown_limit_goes_on_in_the_thread
         ; test_case "a code block past the limit is closed and opened again" `Quick

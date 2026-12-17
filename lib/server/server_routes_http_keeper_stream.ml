@@ -3367,6 +3367,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ?initial_session_title
                       ~interactive_tool_approval
                       ~keeper_name
+                      ~mentionable:
+                        (Keeper_surface_post.slack_mentionable ~channel_id ~thread_ts
+                           ~asker:user_id
+                           (Keeper_chat_store.load ~base_dir:base_path ~keeper_name))
                       ~events
                       ~base_path
                       ~on_send_result:(fun result ->

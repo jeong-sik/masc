@@ -147,14 +147,21 @@ let cell_of_value ~row ~col (value : Yojson.Safe.t) =
   | 0, _ -> Error (Header_not_text { col })
   | _, `String "" -> Error (Empty_cell { row; col })
   | _, `String text -> Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], utf8_length text)
+  (* Slack's raw_number schema has [value] and a non-empty [text]. The example
+     in its docs shows no number cell, so both are sent: [value] for sorting,
+     [text] for display. *)
   | _, `Int number ->
+    let text = string_of_int number in
     Ok
-      ( `Assoc [ "type", `String "raw_number"; "value", `Int number ]
-      , String.length (string_of_int number) )
+      ( `Assoc [ "type", `String "raw_number"; "value", `Int number; "text", `String text ]
+      , String.length text )
   | _, `Float number when Float.is_finite number ->
+    (* 15 significant digits: [%g] keeps 6 and shows 1234567.5 as
+       1.23457e+06, while 17 shows the binary noise of 0.1. *)
+    let text = Printf.sprintf "%.15g" number in
     Ok
-      ( `Assoc [ "type", `String "raw_number"; "value", `Float number ]
-      , String.length (Printf.sprintf "%g" number) )
+      ( `Assoc [ "type", `String "raw_number"; "value", `Float number; "text", `String text ]
+      , String.length text )
   | _, _ -> Error (Cell_not_text_or_number { row; col })
 ;;
 

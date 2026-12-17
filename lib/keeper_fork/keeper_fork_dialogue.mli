@@ -37,7 +37,6 @@ val is_channel_operation : string -> bool
 val key : address -> string Keeper_fork_laws.conversation_key
 val same_queue : address -> address -> bool
 val audience : t -> string
-val same_reader : t -> t -> same_lifetime:bool -> bool
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
 

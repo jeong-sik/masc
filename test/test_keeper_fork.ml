@@ -67,7 +67,7 @@ let delivery db target (r:S.row) answer =
   step db sending (Applied proof)
 ;;
 
-let conversations db reopen path =
+let conversations db _ path =
   let post pair = create db (fst pair) in
   let first, author = dialogue "1" in
   let a = create db first in
@@ -83,8 +83,6 @@ let conversations db reopen path =
   check "no proposal-only shortcut" (S.change db ~now:101. first_running (Propose (draft "x"))
     = Error Invalid_transition);
   let confirmed = delivery db author first_running "first answer" in
-  let previous r = ok (S.previous_exchange r) in
-  check "another speaker gets no transcript" (previous stranger = None);
   check "the next fork of the room waits until the answer is in the transcript"
     (claim ~slots:4 db = None);
   ignore (ack db confirmed);
@@ -92,20 +90,8 @@ let conversations db reopen path =
   check "earlier speaker owns the next ticket" (second.id=stranger.id);
   let answered = delivery db (snd (dialogue ~speaker:"B" "2")) second "B's answer" in
   ignore (ack db answered);
-  let restored = some (previous (find (reopen ()) follow.id)) in
-  check "the speaker's last confirmed message survives reopening"
-    (restored.previous_id=a.id && restored.question=first.context && restored.answer="first answer");
-  check "no read from the future" (previous first_running = None);
-  check "distinct thread or application" (previous another = None && previous discord = None);
-  List.iter (fun request -> check "exact reader" (previous (post request) = None))
-    [dialogue ~team:"remote" "5";dialogue ~uid:"later" "6";dialogue ~app:Dedicated "7";
-     dialogue ~channel:"arts" "8"];
   let next = some (claim ~slots:4 db) in
   check "the original speaker follows B" (next.id=follow.id);
-  let cancelled = step db next Cancel in
-  ignore (step db cancelled Worker_stopped);
-  let after = post (dialogue "9") in
-  check "never jump through a cancelled correction" (previous after = None);
   let prior = ok (S.dialogue_record None ~directory:(Filename.dirname path) ~keeper
     ~operation:(D.operation author.address)) |> some in
   check "disabled admission still sees the original ticket"
@@ -130,8 +116,7 @@ let unknown_dialogue db reopen _ =
     (not (S.held (find recovered start.id))
      && List.map (fun (r:S.row) -> r.id) (ok (S.pending_for recovered ~keeper)) = [same.id;peer.id]);
   check "the same channel goes on" ((some (claim ~slots:3 recovered)).id=same.id);
-  check "other channels remain usable" ((some (claim ~slots:3 recovered)).id=peer.id);
-  check "the uncertain draft stays out of memory" (ok (S.previous_exchange same) = None)
+  check "other channels remain usable" ((some (claim ~slots:3 recovered)).id=peer.id)
 ;;
 
 let panel_replay db _ path =
@@ -419,22 +404,6 @@ let resize_handoffs db reopen _ =
       Promise.await done_)));
   check "all reserved rooms drain after resizing" (!calls=count);
   check "a reduced pool retires surplus writers after their current row" (!peak_after=1)
-;;
-
-let hidden_correction ~edit db _ path =
-  let first,auth = dialogue "1" in
-  ignore (create db first);
-  ignore (ack db (delivery db auth (some (claim db)) "superseded"));
-  let correction = create db (fst (dialogue "2")) in
-  ignore (ack db (step db correction Cancel));
-  let question = create db (fst (dialogue "3")) in
-  check "a cancellation is a barrier" (ok (S.previous_exchange question) = None);
-  let handle = Sqlite3.db_open path in
-  Sqlite3.Rc.check (Sqlite3.exec handle (Printf.sprintf
-    "UPDATE forks SET %s WHERE ticket=%Ld" edit correction.ticket));
-  check "a valid JSON edit moved the cancelled ticket" (Sqlite3.changes handle=1 && Sqlite3.db_close handle);
-  check "the surviving candidate cannot hide damage in its interval"
-    (match S.previous_exchange question with Error (Corrupt _) -> true | _ -> false)
 ;;
 
 let observer_is_not_an_owner db _ _ =
@@ -1166,11 +1135,7 @@ let () =
                       case "uncertain reply leaves its channel usable" unknown_dialogue;
                       case "delayed handoff and recovery" interrupted_handoff;
                       case "startup burst with a blocked owner mailbox" handoff_burst;
-                      case "resizing an already reserved backlog" resize_handoffs;
-                      case "an edited route cannot hide a correction"
-                        (hidden_correction ~edit:"input=json_set(input,'$[2]','elsewhere')");
-                      case "a moved owner cannot hide a correction"
-                        (hidden_correction ~edit:"keeper='elsewhere'")];
+                      case "resizing an already reserved backlog" resize_handoffs];
     "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
                   Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];

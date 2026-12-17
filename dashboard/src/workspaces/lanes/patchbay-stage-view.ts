@@ -774,7 +774,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 const pulses = activity?.byCable.get(wire.cableId)
                 const isPulsing = pulses !== undefined
                 const dimmed = hasWireFocus && !selected && !hovered && !isPulsing
-                const isAddonWire = wire.fromJack.startsWith('addon:') || wire.toJack.startsWith('addon:')
+                const isAddonWire = wire.fromKind === 'ADDON' || wire.toKind === 'ADDON'
                 const tone = selected || hovered
                   ? 'selected'
                   : wire.geometry === 'FEEDBACK'

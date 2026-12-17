@@ -76,22 +76,25 @@ function downstreamCablesFromTarget(
   if (parsed.target.kind === 'utility') {
     const util = utilById.get(parsed.target.id)
     if (util === undefined) return []
-    const prefix = `utility:${util.id}.out.`
+    const leavingBy = (port: 'utility_fire' | 'switch_branch') => cables.filter((c) => {
+      const from = parseOutJack(c.fromJack)
+      return from?.owner.kind === 'utility' && from.owner.id === util.id && from.port.kind === port
+    })
 
     if (util.kind === 'GATE') {
       if (gateContext !== undefined && evaluateGateState(util.gate, gateContext) === 'closed') {
         blockedUtilities.add(util.id)
         return []
       }
-      return cables.filter((c) => c.fromJack === `${prefix}fire`)
+      return leavingBy('utility_fire')
     }
 
     if ('fusionPreset' in util) {
-      return cables.filter((c) => c.fromJack === `${prefix}fire`)
+      return leavingBy('utility_fire')
     }
 
     // SWITCH fans out to every wired branch so the operator sees every live downstream leg.
-    return cables.filter((c) => c.fromJack.startsWith(`${prefix}branch:`))
+    return leavingBy('switch_branch')
   }
 
   if (!crossAsyncBoundaries) return []

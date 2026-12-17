@@ -8,7 +8,7 @@
  * can still say them.
  */
 
-import { type ParsedModuleAddr } from './patchbay-address'
+import { moduleAddrKey, type ParsedModuleAddr } from './patchbay-address'
 import { parseInJack, type PatchbayCableWaiting, type PatchbayPatch } from './patchbay-model'
 import { queuedRowsText, summarizeQueuedRows, type QueuedRowsSummary } from './patchbay-queued-rows'
 
@@ -22,9 +22,8 @@ export interface FlowQueued extends QueuedRowsSummary {
 export function receiverKey(addr: ParsedModuleAddr): string | null {
   switch (addr.kind) {
     case 'keeper':
-      return `keeper:${addr.name}`
     case 'group':
-      return `group:${addr.id}`
+      return moduleAddrKey(addr)
     case 'fusion':
     case 'goal':
     case 'addon':

@@ -2,4 +2,4 @@
 (library
  (name slack_template)
  (public_name masc.slack_template)
- (libraries yojson otoml))
+ (libraries yojson otoml masc.masc_core masc.embedded_config))

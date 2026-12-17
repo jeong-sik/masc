@@ -191,6 +191,15 @@ let test_seeds_rejects_managed_identity_dirs () =
   check bool "whole-segment neighbor admitted" true
     (Common.seeds_into_fresh_config_root "identity-archive/x.toml")
 
+let test_seeds_rejects_templates_read_in_place () =
+  List.iter
+    (fun rel ->
+       check bool rel false (Common.seeds_into_fresh_config_root rel))
+    [ Common.patch_templates_dirname ^ "/notes.toml"
+    ; Common.slack_templates_dirname
+    ; Common.slack_templates_dirname ^ "/data_table.toml"
+    ]
+
 let test_seeds_rejects_keeper_manifests () =
   List.iter
     (fun rel ->
@@ -282,6 +291,8 @@ let () =
         test_seeds_admits_distribution_assets;
       test_case "rejects managed identity dirs" `Quick
         test_seeds_rejects_managed_identity_dirs;
+      test_case "rejects templates read in place" `Quick
+        test_seeds_rejects_templates_read_in_place;
       test_case "rejects keeper manifests" `Quick
         test_seeds_rejects_keeper_manifests;
       test_case "rejects dune files" `Quick test_seeds_rejects_dune_files;

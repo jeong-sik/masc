@@ -1,0 +1,24 @@
+category = "Rich Markdown"
+summary = "조사 결과를 제목, 마크다운 본문, 출처 순서로 보낸다. markdown 블록은 표를 그리지 않으니 표는 data_table 템플릿으로 따로 보낸다."
+
+# Limits: header plain_text 150, markdown text 12,000, a context element's
+# text object 3000 (docs.slack.dev Block Kit reference, read 2026-12-17).
+# The markdown block does not render tables, task lists, horizontal lines or
+# highlighted code blocks.
+blocks = '''
+[
+  {"type": "header", "text": {"type": "plain_text", "text": {"$slot": "title"}, "emoji": true}},
+  {"type": "markdown", "text": {"$slot": "body"}},
+  {"type": "context", "elements": [{"type": "mrkdwn", "text": {"$slot": "sources"}}]}
+]
+'''
+
+[slots]
+title = { type = "text", max_chars = 150 }
+body = { type = "text", max_chars = 12000 }
+sources = { type = "text", max_chars = 3000, optional = true }
+
+[example]
+title = "data_table 블록 한도"
+body = "**헤더 포함 201줄**까지 받아요.\n\n- 열은 20개까지\n- 모든 칸의 글자 합은 20,000자까지\n- 빈 칸은 받지 않아요"
+sources = "출처: <https://docs.slack.dev/reference/block-kit/blocks/data-table-block|Data table block> (2026-12-17 확인)"

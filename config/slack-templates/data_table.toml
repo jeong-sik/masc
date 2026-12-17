@@ -1,0 +1,30 @@
+category = "Lists of Information"
+summary = "제목과 표 하나를 보낸다. Slack 이 쪽 넘김·정렬·검색을 붙이고, 숫자만 있는 열은 숫자 순서로 정렬한다. 표 위에 작은 글씨 설명을 한 줄 넣을 수 있다."
+
+# Limits: header plain_text 150, a context element's text object 3000,
+# data_table 2-201 rows with the header, 1-20 columns, 20,000 characters
+# across all cells, page_size 1-100 (docs.slack.dev Block Kit reference,
+# read 2026-12-17).
+blocks = '''
+[
+  {"type": "header", "text": {"type": "plain_text", "text": {"$slot": "title"}, "emoji": true}},
+  {"type": "context", "elements": [{"type": "mrkdwn", "text": {"$slot": "note"}}]},
+  {"type": "data_table", "caption": {"$slot": "title"}, "page_size": {"$slot": "page_size"}, "rows": {"$slot": "rows"}}
+]
+'''
+
+[slots]
+title = { type = "text", max_chars = 150 }
+note = { type = "text", max_chars = 3000, optional = true }
+page_size = { type = "integer", min = 1, max = 100 }
+rows = { type = "rows" }
+
+[example]
+title = "기한 지난 티켓"
+note = "기한이 지난 순서예요. 상태가 *검토* 인 것부터 봐 주세요."
+page_size = 10
+rows = [
+  ["키", "기한", "상태", "남은 일"],
+  ["PK-44217", "12-16", "검토", 1],
+  ["PK-44255", "12-17", "진행 중", 2],
+]

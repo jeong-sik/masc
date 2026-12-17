@@ -1,0 +1,22 @@
+category = "Notification"
+summary = "한 줄 알림과 설명을 보낸다. 꼬리말은 작은 회색 글씨로 붙고, 넣지 않아도 된다."
+
+# Limits: header plain_text 150, section text 3000, a context element's text
+# object 3000 (docs.slack.dev Block Kit reference, read 2026-12-17).
+blocks = '''
+[
+  {"type": "header", "text": {"type": "plain_text", "text": {"$slot": "title"}, "emoji": true}},
+  {"type": "section", "text": {"type": "mrkdwn", "text": {"$slot": "detail"}}},
+  {"type": "context", "elements": [{"type": "mrkdwn", "text": {"$slot": "footer"}}]}
+]
+'''
+
+[slots]
+title = { type = "text", max_chars = 150 }
+detail = { type = "text", max_chars = 3000 }
+footer = { type = "text", max_chars = 3000, optional = true }
+
+[example]
+title = "샌드박스 2 배포 끝"
+detail = "`release/2026.1222` 가 샌드박스 2 에 올라갔어요. 확인 부탁드려요."
+footer = "다음 배포: 12-22 (월)"

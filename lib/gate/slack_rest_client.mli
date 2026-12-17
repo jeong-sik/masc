@@ -40,16 +40,16 @@ val refusal_of_code : ?messages:string list -> string -> error
 (** The [Slack_api] error for one of Slack's codes, with its
     {!refusal_outcome_of_code}. *)
 
-val refusal_of_answer : Yojson.Safe.t -> error
+val refusal_of_answer : Gate_rest_json.t -> error
 (** The error for Slack's [ok=false] answer: [Slack_api] with the answer's
     code and {!response_messages}, or [Other] when the answer carries no
     code, because then it is not Slack's verdict. *)
 
-val response_messages : Yojson.Safe.t -> string list
+val response_messages : Gate_rest_json.t -> string list
 (** [response_metadata.messages] of a Slack answer: Slack's own sentences
     about what it refused, such as
     ["[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"].
-    Empty when the answer carries none. *)
+    Empty when the answer carries none, or not as a list of strings. *)
 
 val http_too_many_requests : int
 (** 429, the status Slack answers when a method is called over its rate

@@ -65,4 +65,20 @@ let object_field name json =
   | Some _ | None -> None
 ;;
 
+let string_list_field name json =
+  match field name json with
+  | Some (`List items) ->
+    List.fold_right
+      (fun item acc ->
+         match item, acc with
+         | `String line, Some lines -> Some (line :: lines)
+         | `String _, None -> None
+         | ( ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ )
+           , (Some _ | None) ) -> None)
+      items (Some [])
+  | Some
+      ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ )
+  | None -> None
+;;
+
 let to_yojson json = json

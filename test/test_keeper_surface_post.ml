@@ -661,7 +661,9 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
-             Error (Slack_rest_client.refusal_of_answer (Yojson.Safe.from_string answer)))
+             match Gate_rest_json.parse ~context:"test" answer with
+             | Ok json -> Error (Slack_rest_client.refusal_of_answer json)
+             | Error message -> Alcotest.fail message)
            slack_replay
        in
        let sentence =

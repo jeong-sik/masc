@@ -502,25 +502,21 @@ let send_message_with_blocks ?clock
         Log.Keeper.warn "keeper_chat_slack: HTTP %d: %s" code response_body;
         Error (Http_status { code; body = response_body }))
       else
-        try
-          let json = Yojson.Safe.from_string response_body in
-          match Json_util.get_bool json "ok" with
-          | Some true -> Ok ()
-          | Some false -> (
-              match Json_util.get_string json "error" with
-              | Some err ->
-                  Log.Keeper.warn "keeper_chat_slack: Slack API error: %s" err;
-                  Error (Slack_rest_client.refusal_of_answer json)
-              | None ->
-                  Log.Keeper.warn "keeper_chat_slack: Slack ok=false";
-                  Error (Other "Slack ok=false"))
-          | None ->
-              Log.Keeper.warn "keeper_chat_slack: missing ok in response";
-              Error (Other "missing ok in response")
-        with
-        | Yojson.Json_error msg ->
+        match Gate_rest_json.parse ~context:"keeper_chat_slack" response_body with
+        | Error msg ->
             Log.Keeper.warn "keeper_chat_slack: JSON parse error: %s" msg;
             Error (Other ("JSON parse error: " ^ msg))
+        | Ok json -> (
+            match Gate_rest_json.bool_field "ok" json with
+            | Some true -> Ok ()
+            | Some false ->
+                let refusal = Slack_rest_client.refusal_of_answer json in
+                Log.Keeper.warn "keeper_chat_slack: %s"
+                  (Format.asprintf "%a" pp_error refusal);
+                Error refusal
+            | None ->
+                Log.Keeper.warn "keeper_chat_slack: missing ok in response";
+                Error (Other "missing ok in response"))
 
 let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
   send_message_with_blocks ?clock ?timeout_sec ?thread_ts
@@ -552,31 +548,28 @@ let post_message_with_blocks_ts ?clock
         response_body;
       Error (Http_status { code; body = response_body })
   | Ok (_, response_body) ->
-      (match Yojson.Safe.from_string response_body with
-       | exception Yojson.Json_error msg ->
+      (match
+         Gate_rest_json.parse ~context:"keeper_chat_slack approval prompt"
+           response_body
+       with
+       | Error msg ->
            Log.Keeper.warn
              "keeper_chat_slack: approval prompt JSON parse error: %s" msg;
            Error (Other ("JSON parse error: " ^ msg))
-       | json ->
-           (match Json_util.get_bool json "ok" with
+       | Ok json ->
+           (match Gate_rest_json.bool_field "ok" json with
             | Some true ->
-                (match Json_util.get_string json "ts" with
+                (match Gate_rest_json.string_field "ts" json with
                  | Some ts when not (String.equal (String.trim ts) "") -> Ok ts
                  | Some _ | None ->
                      Log.Keeper.warn
                        "keeper_chat_slack: approval prompt ok=true missing ts";
                      Error (Other "ok=true but missing 'ts'"))
             | Some false ->
-                (match Json_util.get_string json "error" with
-                 | Some err ->
-                     Log.Keeper.warn
-                       "keeper_chat_slack: approval prompt Slack API error: %s"
-                       err;
-                     Error (Slack_rest_client.refusal_of_answer json)
-                 | None ->
-                     Log.Keeper.warn
-                       "keeper_chat_slack: approval prompt Slack ok=false";
-                     Error (Other "Slack ok=false"))
+                let refusal = Slack_rest_client.refusal_of_answer json in
+                Log.Keeper.warn "keeper_chat_slack: approval prompt %s"
+                  (Format.asprintf "%a" pp_error refusal);
+                Error refusal
             | None ->
                 Log.Keeper.warn
                   "keeper_chat_slack: approval prompt missing ok in response";
@@ -612,18 +605,13 @@ let delete_message ?clock
   | Ok (code, response_body) when code < 200 || code >= 300 ->
     Error (Http_status { code; body = response_body })
   | Ok (_, response_body) ->
-    (try
-       let json = Yojson.Safe.from_string response_body in
-       match Json_util.get_bool json "ok" with
-       | Some true -> Ok ()
-       | Some false ->
-         (match Json_util.get_string json "error" with
-          | Some _ -> Error (Slack_rest_client.refusal_of_answer json)
-          | None -> Error (Other "Slack chat.delete returned ok=false"))
-       | None -> Error (Other "Slack chat.delete response is missing ok")
-     with
-     | Yojson.Json_error message ->
-       Error (Other ("Slack chat.delete JSON parse error: " ^ message)))
+    (match Gate_rest_json.parse ~context:"keeper_chat_slack chat.delete" response_body with
+     | Error message -> Error (Other ("Slack chat.delete JSON parse error: " ^ message))
+     | Ok json ->
+       (match Gate_rest_json.bool_field "ok" json with
+        | Some true -> Ok ()
+        | Some false -> Error (Slack_rest_client.refusal_of_answer json)
+        | None -> Error (Other "Slack chat.delete response is missing ok")))
 
 (* ── Adapter loop ────────────────────────────────────────────────── *)
 

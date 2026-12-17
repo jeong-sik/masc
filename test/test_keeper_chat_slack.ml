@@ -696,7 +696,9 @@ let test_slack_refusal_carries_slack_reason () =
     "[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"
   in
   let refusal body =
-    Slack_rest_client.refusal_of_answer (Yojson.Safe.from_string body)
+    match Gate_rest_json.parse ~context:"test" body with
+    | Ok json -> Slack_rest_client.refusal_of_answer json
+    | Error message -> Alcotest.fail message
   in
   let measured =
     refusal

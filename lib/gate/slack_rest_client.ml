@@ -39,17 +39,16 @@ let refusal_outcome_of_code = function
   | "fatal_error" | "internal_error" -> May_have_applied
   | _ -> Applied_nothing
 
-let response_messages (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields ->
-    (match List.assoc_opt "response_metadata" fields with
-     | Some (`Assoc metadata) ->
-       (match List.assoc_opt "messages" metadata with
-        | Some (`List items) ->
-          List.filter_map (function `String line -> Some line | _ -> None) items
-        | _ -> [])
-     | _ -> [])
-  | _ -> []
+(* Slack's sentences add to its code and never replace it, so an answer
+   whose metadata is missing or malformed has none: the code alone stands. *)
+let response_messages json =
+  match
+    Option.bind
+      (Gate_rest_json.object_field "response_metadata" json)
+      (Gate_rest_json.string_list_field "messages")
+  with
+  | Some lines -> lines
+  | None -> []
 
 let refusal_of_code ?(messages = []) code =
   Slack_api { error = code; messages; outcome = refusal_outcome_of_code code }

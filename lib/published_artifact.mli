@@ -56,7 +56,20 @@ val list_summary_to_json : id:string -> revision -> Yojson.Safe.t
 val publication_to_json :
   ?media_refs:string list ->
   ?missing_media_refs:string list ->
+  public_base:string option ->
   id:string ->
   revision ->
   Yojson.Safe.t
+(** With [public_base], also {!public_link_fields} of the published revision. *)
 val url : ?revision:int -> string -> string
+
+val public_url : public_base:string -> ?revision:int -> string -> string
+(** [public_base] followed by {!url}: the dashboard page of the artifact on
+    the address people open. That page asks for a login. *)
+
+val public_link_fields :
+  public_base:string option -> ?revision:int -> string -> (string * Yojson.Safe.t) list
+(** [public_url] of the artifact's latest page, and with [revision] also
+    [public_revision_url] of that revision, when the workspace has a public
+    address. Empty when it has none: a link on the listener's own address
+    opens only on the server's computer. *)

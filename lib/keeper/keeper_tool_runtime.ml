@@ -344,7 +344,7 @@ let handle_in_process ctx descriptor args =
     Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path ~keeper:ctx.meta.name ~args ())
   | Tool_artifact_publish ->
     Some (Keeper_artifact_publish.handle ~base_path:ctx.config.base_path
-      ~author:ctx.meta.name ~args)
+      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~author:ctx.meta.name ~args)
   | Tool_skill_publish ->
     Some
       (Keeper_skill_publish.handle

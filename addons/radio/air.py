@@ -1374,7 +1374,7 @@ class AirEngine:
     def _request_start(start: float, now: float, hold: int) -> float:
         # Both inbox queries use an inclusive lower bound. Keep the start
         # of the programme inclusive but release the exact expiry instant.
-        return max(start, math.nextafter(now - hold, math.inf)) if hold else start
+        return max(start, math.nextafter(now - hold, math.inf))
 
     def _rendering_request(self, ch: ChannelConfig, now: float) -> bool:
         turn = self._host_turns.get(ch.id)
@@ -1403,11 +1403,11 @@ class AirEngine:
         if show is not None and show.format is SlotFormat.READING:
             return False
         # Recording a reply reserves an earlier request for this presenter.
-        # Only passive requests yield to the optional station fill window.
+        # Only passive requests yield to station fill, once their hold ends.
         if self._rendering_request(ch, now):
             return True
-        if for_fill and (hold := self.config.station.request_hold_seconds):
-            start = self._request_start(start, now, hold)
+        if for_fill:
+            start = self._request_start(start, now, self.config.station.request_hold_seconds)
         if not show or pending_since(start):
             return True
         # The host may take an earlier request into review before any
@@ -2735,8 +2735,7 @@ class AirEngine:
                 continue
             if used is None:
                 reserved = self.pending_music(ch.id, now)
-                if st.request_hold_seconds:
-                    reserved.update(self.store.pending_request_tracks(ch.id))
+                reserved.update(self.store.pending_request_tracks(ch.id))
                 used = used_in_rotation(self.store, st, self.breaks, ch.id, now, include_today=True,
                                         reserved=reserved).originals
             if cue.timing.original_sha256 in used or cue.sha256 in used:
@@ -4007,16 +4006,14 @@ class AirEngine:
                     and pickup["ends_at"] is not None and now - pickup["ends_at"] >= delay)
 
     def pickup_holds_floor(self, channel: str, programme: str, now: float) -> bool:
-        """A guest's reply keeps songs and station originals off the air until the presenter returns.
+        """A guest's reply keeps songs and station originals off the air while the presenter is away.
 
-        The wait ends at `panel_pickup_hold_seconds` after the guest signs off. 0 never ends it.
+        The wait ends at `panel_pickup_hold_seconds` after the guest signs off.
         """
         pickup = self.store.panel_pickup(channel, programme)
         if pickup is None:
             return False
         limit = self.config.station.panel_pickup_hold_seconds
-        if not limit:
-            return True
         # A reply still on air holds the floor. The count starts at its sign-off.
         return (pickup["status"] != SegmentStatus.FINISHED or pickup["ends_at"] is None
                 or now - pickup["ends_at"] < limit)

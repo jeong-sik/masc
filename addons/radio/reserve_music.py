@@ -276,10 +276,7 @@ class MusicReserve:
 
     @staticmethod
     def _reserved(air, channel, now):
-        reserved = air.scripts.pending_tracks(channel, now)
-        if air.config.station.request_hold_seconds:
-            reserved = reserved | air.store.pending_request_tracks(channel)
-        return reserved
+        return air.scripts.pending_tracks(channel, now) | air.store.pending_request_tracks(channel)
 
     @staticmethod
     def _held(air, channel, now):

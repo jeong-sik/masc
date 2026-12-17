@@ -2316,6 +2316,8 @@ id = "lounge"''',
         return offer["speech_only"]
 
     async def test_cover_song_waits_for_the_presenter_after_the_guest(self):
+        self._write_station(STATION_TOML.replace("[station]", "[station]\npanel_pickup_hold_seconds = 3600", 1))
+        self.config.reload_strict()
         invitation = await self._panel_conversation()
         for _ in range(2):
             self.clock.advance(8)

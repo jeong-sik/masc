@@ -266,15 +266,22 @@ class PickupHoldSettingTests(unittest.TestCase):
             os.chmod(cfg_path, 0o600)
             return StationConfig.load(cfg_path)
 
-    def test_default_waits_for_the_presenter_without_a_limit(self):
-        self.assertEqual(self._load("").panel_pickup_hold_seconds, 0)
+    def test_default_waits_thirty_seconds_for_the_presenter(self):
+        self.assertEqual(self._load("").panel_pickup_hold_seconds, 30)
 
     def test_limit_is_read_in_seconds(self):
         self.assertEqual(self._load("panel_pickup_hold_seconds = 90").panel_pickup_hold_seconds, 90)
 
-    def test_limit_outside_zero_to_an_hour_is_refused(self):
-        for line in ("panel_pickup_hold_seconds = -1", "panel_pickup_hold_seconds = 3601",
+    def test_limit_outside_one_second_to_an_hour_is_refused(self):
+        for line in ("panel_pickup_hold_seconds = 0", "panel_pickup_hold_seconds = 3601",
                      'panel_pickup_hold_seconds = "90"', "panel_pickup_hold_seconds = true"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                self._load(line)
+
+    def test_a_request_holds_three_minutes_unless_the_station_says_otherwise(self):
+        self.assertEqual(self._load("").request_hold_seconds, 180)
+        self.assertEqual(self._load("request_hold_seconds = 1").request_hold_seconds, 1)
+        for line in ("request_hold_seconds = 0", "request_hold_seconds = 3601"):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 self._load(line)
 
@@ -2046,11 +2053,11 @@ id = "cinema" """))
         self.assertFalse(snapshot["request_holds_fill"])
         self.assertEqual(self.store.get_listener_request(old["id"]), old)
 
-        # A request received exactly at the handover belongs to this programme.
-        self.store.add_listener_request(
-            channel="main", listener_name="L3", query_text="New request", now=start,
-        )
+        # A new request in this programme keeps the panel waiting.
         self.now = self.store.current_segment("main")["ends_at"] - 1
+        self.store.add_listener_request(
+            channel="main", listener_name="L3", query_text="New request", now=self.now,
+        )
         await self.air.tick(self.now)
         cue = wake()
         self.assertEqual(cue["reason"], "pre_break")
@@ -5860,7 +5867,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         self.assertEqual(self.store.current_segment(ch.id)["title"], "Campaign")
 
-    async def test_request_hold_carryover_recording_owns_the_cut_even_without_a_limit(self):
+    async def test_request_hold_carryover_recording_owns_the_cut(self):
         self.now = _kst_ts(16, 30) - 8
         self._with_campaign()
         ch = self.config.station.channel("main")
@@ -5943,12 +5950,18 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
 
-    def test_request_hold_is_opt_in_for_scheduled_programmes(self):
+    def test_a_request_at_the_programme_start_belongs_to_the_programme(self):
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
+        self.assertFalse(self.air.listener_has_priority(ch, start + 60, for_fill=True))
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Handover", now=start)
+        self.assertTrue(self.air.listener_has_priority(ch, start + 60, for_fill=True))
+
+    def test_an_expired_request_frees_only_the_fill_of_a_scheduled_programme(self):
         from dataclasses import replace
         ch = self.config.station.channel("main")
         self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Long ago", now=self.now - 900)
-        self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
-        self._request_wait(90)
         self.assertTrue(self.air.listener_has_priority(replace(ch, shows=()), self.now, for_fill=True))
         self.assertTrue(self.air.listener_has_priority(ch, self.now))
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
@@ -5973,7 +5986,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(cue["request_holds_fill"])
         self.assertEqual(cue["state"], "at_mic")
 
-    async def test_carryover_does_not_hide_a_new_request_at_the_handover(self):
+    async def test_carryover_does_not_hide_a_new_request(self):
         self.now = _kst_ts(16, 30) - 8
         self._with_campaign()
         st = self.config.station
@@ -5983,7 +5996,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick(self.now)
         current = self.store.current_segment("main")
         self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Handover", now=start)
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Fresh", now=self.now)
         self.assertIsNone(self.air.next_station_voice(ch, st, self.now, current))
         self.now = current["ends_at"]
         await self.air.tick(self.now)
@@ -8598,7 +8611,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual((await self.finish_current())["id"], item["id"])
 
     async def test_panel_report_after_a_finished_reply_leaves_the_microphone_with_the_host(self):
-        self._add_breaks()
+        self._limit_pickup_hold(3600)
         await self._traffic_desk()
         turn = await self.ask_without_track()
         reply = await self.answer_panel(turn)
@@ -8676,15 +8689,6 @@ models = ["runtime", "eleven_flash_v2_5"]
         channel = self.config.station.channel("main")
         self.assertFalse(self.air.report_gap(channel, signoff + limit - 1))
         self.assertTrue(self.air.report_gap(channel, signoff + limit))
-
-    async def test_pickup_hold_without_a_limit_waits_for_the_presenter_however_long_it_takes(self):
-        self._add_breaks()
-        reply, _, current = await self._signed_off_reply()
-        self.assertEqual(self.config.station.panel_pickup_hold_seconds, 0)
-        self.now += 3600
-        await self.air.tick()
-        self.assertEqual(self.store.current_segment("main")["audio_file"], "station-notice.mp3")
-        self.assertTrue(self.store.panel_pickup_pending("main", reply["programme_key"]))
 
     async def test_pickup_hold_limit_counts_from_the_guests_sign_off(self):
         limit = 20

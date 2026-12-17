@@ -170,7 +170,7 @@ let expected_blocks ~note =
     {|{"type":"section","text":{"type":"mrkdwn","text":"Check these"}}|}
   in
   let table_block =
-    {|{"type":"data_table","caption":"Overdue","rows":[[{"type":"raw_text","text":"Key"},{"type":"raw_text","text":"Count"}],[{"type":"raw_text","text":"PK-1"},{"type":"raw_number","value":3}]],"page_size":10}|}
+    {|{"type":"data_table","caption":"Overdue","rows":[[{"type":"raw_text","text":"Key"},{"type":"raw_text","text":"Count"}],[{"type":"raw_text","text":"PK-1"},{"type":"raw_number","value":3,"text":"3"}]],"page_size":10}|}
   in
   List.map
     (fun text -> Yojson.Safe.from_string text)
@@ -257,6 +257,32 @@ let test_rows_limits () =
     (rows_refusal (row [ header; row [ str long; str "y" ] ]))
 ;;
 
+let second_cell_of_second_row blocks =
+  match List.rev blocks with
+  | `Assoc fields :: _ ->
+    (match List.assoc_opt "rows" fields with
+     | Some (`List [ _; `List [ _; cell ] ]) -> cell
+     | _ -> Alcotest.fail "the table rows changed shape")
+  | _ -> Alcotest.fail "the last block is not the table"
+;;
+
+let test_number_cells () =
+  let cell value = second_cell_of_second_row (filled (fill_rows (row [ header; row [ str "x"; value ] ]))) in
+  let number value text : Yojson.Safe.t = `Assoc [ "type", str "raw_number"; "value", value; "text", str text ] in
+  Alcotest.check json "an integer keeps its digits" (number (`Int 1234567) "1234567") (cell (`Int 1234567));
+  Alcotest.check
+    json
+    "a fraction is not cut to six digits"
+    (number (`Float 1234567.5) "1234567.5")
+    (cell (`Float 1234567.5));
+  Alcotest.check json "no binary noise" (number (`Float 0.1) "0.1") (cell (`Float 0.1));
+  Alcotest.check
+    rows_error
+    "NaN is not a number cell"
+    (T.Cell_not_text_or_number { row = 1; col = 1 })
+    (rows_refusal (row [ header; row [ str "x"; `Float Float.nan ] ]))
+;;
+
 let test_rows_shape () =
   Alcotest.check
     rows_error
@@ -305,6 +331,7 @@ let () =
     ; ( "rows"
       , [ Alcotest.test_case "limits" `Quick test_rows_limits
         ; Alcotest.test_case "shape" `Quick test_rows_shape
+        ; Alcotest.test_case "number cells" `Quick test_number_cells
         ] )
     ]
 ;;

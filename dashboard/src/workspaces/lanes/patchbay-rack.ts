@@ -66,9 +66,7 @@ import {
   type LaneHeadSize,
 } from './lane-head-tile'
 import {
-  isPosterCoverSlug,
   LANE_ARCHETYPE_META,
-  LANE_TOPIC_LABELS,
   parseLaneArchetype,
   resolvePatchIdentity,
   type LaneArchetype,
@@ -323,18 +321,15 @@ const memberCardKey = (groupId: string, name: string) => `${groupId}:${name}`
 const directCardKey = (name: string) => `@${name}`
 
 /** A template's tile, drawn with the inputs the rack head uses once the template opens as a patch: the
- *  cover the template names, or else the one its text points to. */
-function templateTile(patch: PatchbayPatch, groups: readonly PatchbayGroup[], size: LaneHeadSize) {
-  const identity = resolvePatchIdentity(patch, groups)
+ *  cover the template names, or else the poster of the id it opens under. */
+function templateTile(patch: PatchbayPatch, size: LaneHeadSize) {
+  const identity = resolvePatchIdentity(patch)
   return html`
     <${LaneHeadTile}
       archetype=${identity.archetype}
-      topic=${identity.topic}
-      theme=${identity.autoTheme}
-      seed=${`${patch.id}::${patch.name}`}
-      cover=${identity.cover ?? identity.autoTheme}
+      seed=${patch.id}
+      cover=${identity.cover}
       size=${size}
-      alt=""
     />
   `
 }
@@ -4707,8 +4702,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     + (snapshot?.unresolvedKeepers.length ?? 0)
 
   const patchIdentity = useMemo(
-    () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
-    [draft, groups],
+    () => (draft !== null ? resolvePatchIdentity(draft) : null),
+    [draft],
   )
   const fullscreenButton = useRef<HTMLButtonElement>(null)
   const showHead = draft !== null && patchIdentity !== null
@@ -5255,7 +5250,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const res = await transport.generateLaneCover({
       title: draft.name.trim() || draft.id,
       archetype: patchIdentity.archetype,
-      topic: LANE_TOPIC_LABELS[patchIdentity.topic],
     })
     if (!mountedRef.current) return
     setAiGenerating(false)
@@ -5379,15 +5373,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   triggerLabel=${html`
                     <${LaneHeadTile}
                       archetype=${patchIdentity.archetype}
-                      topic=${patchIdentity.topic}
-                      theme=${patchIdentity.autoTheme}
-                      seed=${`${draft.id}::${draft.name}`}
-                      cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
-                      autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
+                      seed=${draft.id}
+                      cover=${patchIdentity.cover}
                       size="pb-flagship"
                       live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
                       tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
-                      alt=""
                     />
                     ${(patchIdentity.archetype !== null || isHeadManualOverride) && html`
                       <span className="pb-lane-head-meta">
@@ -5406,9 +5396,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       testId="pb-lane-head-popover"
                       currentArchetype=${patchIdentity.archetype}
                       currentCover=${patchIdentity.cover}
-                      autoTheme=${patchIdentity.autoTheme}
-                      topic=${patchIdentity.topic}
-                      seed=${`${draft.id}::${draft.name}`}
+                      seed=${draft.id}
                       hasOverride=${patchIdentity.hasOverride}
                       disabled=${isReadOnly}
                       isAdmin=${props.isAdmin}
@@ -5565,9 +5553,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
                           onClick=${() => { close(); handleOpenTemplate(template) }}
                         >
-                          ${templateTile(
-                            { ...template.patch, id: templateDraftId(template, takenPatchIds) }, liveGroups, 'thumb',
-                          )}
+                          ${templateTile({ ...template.patch, id: templateDraftId(template, takenPatchIds) }, 'thumb')}
                           <span className="pb-pop-preset-copy">
                             <span className="pb-pop-title-row">
                               <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
@@ -5598,7 +5584,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                               data-selected=${activePresetId === preset.id ? 'true' : 'false'}
                               onClick=${() => { close(); handleTogglePreset(preset) }}
                             >
-                              ${templateTile(preset.patch, buildPresetPreviewGroups(preset, liveGroups).groups, 'thumb')}
+                              ${templateTile(preset.patch, 'thumb')}
                               <span className="pb-pop-preset-copy">
                                 <span className="pb-pop-title-row">
                                   <span className="pb-pop-title">${preset.shortLabel}</span>
@@ -5655,11 +5641,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     >
                       <${LaneHeadTile}
                         archetype=${track.archetype}
-                        topic="general"
                         seed=${track.id}
                         cover=${track.cover}
                         size="thumb"
-                        alt=""
                       />
                       <span className="pb-pop-preset-copy">
                         <span className="pb-pop-title-row">
@@ -6117,7 +6101,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           >
             <header className="pb-sheet-head">
               <div className="pb-sheet-head-lead">
-                ${templateTile(activePreset.patch, groups, 'flagship')}
+                ${templateTile(activePreset.patch, 'flagship')}
                 <div>
                   <div className="pb-sheet-title-row">
                     <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>

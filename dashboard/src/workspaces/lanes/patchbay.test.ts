@@ -21,7 +21,6 @@ import {
   passageOutcomeLabel,
 } from './patchbay-cable-passages'
 import {
-  BAUHAUS_POSTER_PALETTES,
   computePosterVariation,
 } from './lane-generative-poster'
 import {
@@ -35,8 +34,6 @@ import {
 } from './lane-head-tile'
 import {
   BUILT_IN_COVER_SLUGS,
-  detectLaneCoverTheme,
-  detectLaneTopicDomain,
   isPosterCoverSlug,
   isValidLaneCover,
   nextPosterCoverSlug,
@@ -3424,9 +3421,9 @@ describe('PatchbayRack DOM integration', () => {
     expect(item.textContent).toContain('1선')
     expect(item.textContent).toContain('조정자 Keeper 자리')
     expect(item.disabled).toBe(false)
-    // A template row draws a cover like a preset row: the template names none, so its text picks one.
-    expect(item.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('true')
-    expect(item.querySelector('img.lh-cover-img')).not.toBeNull()
+    // The template names no cover, so its row draws a poster and no picture is picked for it.
+    expect(item.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('false')
+    expect(item.querySelector('svg.lh-poster-svg')).not.toBeNull()
     expect(item.querySelector('.pb-pop-badge[data-archetype="pipeline"]')).not.toBeNull()
 
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -3452,36 +3449,27 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls[0]!.toml).toContain('to = "keeper:coordinator.in.inbox"')
   })
 
-  it('keeps the template cover consistent with the referenced group on the rack', async () => {
-    const base = blankRackSnapshot()
-    const music = { ...base.groups[0]!, id: 'workers', name: '음악 녹음 스튜디오', description: 'music mix mastering song album' }
-    await mountRack({ ...base, groups: [music], templates: [makeAndReview()] })
-    await openPresetMenu()
-    const item = templateItem('make-and-review')!
-    const theme = item.querySelector('.lh-tile')?.getAttribute('data-theme-slug')
-    await act(async () => { fireEvent.click(item) })
-    const opened = container.querySelector('.lh-tile--pb-flagship')?.getAttribute('data-theme-slug')
-    expect(opened).toBe('music-studio')
-    expect(theme).toBe(opened)
-  })
-
-  it('keeps the same poster when the rack opens a template under a free id', async () => {
+  it.each([null, 'poster-a78'])('draws one poster for a template in the menu and on the rack (cover %s)', async (cover) => {
     const base = blankRackSnapshot()
     const template = makeAndReview()
-    const patch = { ...template.patch, cover: 'poster-a78' }
+    const patch = { ...template.patch, cover }
+    const music = { ...base.groups[0]!, id: 'workers', name: '음악 녹음 스튜디오', description: 'music mix mastering song album' }
     await mountRack({
       ...base,
+      groups: [music],
       patches: [{ ...base.patches[0]!, id: template.templateId, name: 'mine' }],
       templates: [{ ...template, patch }],
     })
+    // The gradient ids are React's own, one per tile, so they are left out of the comparison.
+    const poster = (tile: Element | null | undefined) =>
+      tile?.querySelector('svg.lh-poster-svg')?.outerHTML.replace(/(id="|url\(#)[^")]+/g, '$1')
     await openPresetMenu()
     const item = templateItem(template.templateId)!
-    const variant = item.querySelector('.lh-tile')?.getAttribute('data-variant')
+    const listed = poster(item.querySelector('.lh-tile'))
     await act(async () => { fireEvent.click(item) })
     expect(selectedPatch()).toBe('make-and-review-1')
-    const opened = container.querySelector('.lh-tile--pb-flagship')?.getAttribute('data-variant')
-    expect(opened).toBeTruthy()
-    expect(variant).toBe(opened)
+    expect(listed).toBeTruthy()
+    expect(poster(container.querySelector('.lh-tile--pb-flagship'))).toBe(listed)
   })
 
   it('opens a template under a free id when a patch already has the template\'s id', async () => {
@@ -8165,16 +8153,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(renderPatchToml(next)).not.toContain('utility:hold"')
   })
 
-  it('reads 5 topic domains from words', () => {
-    // Topic domains (Korean + English + deterministic fallback)
-    expect(detectLaneTopicDomain('s1', ['IT 제품 개발·배포'])).toBe('code')
-    expect(detectLaneTopicDomain('s2', ['출판 원고 교열·조판'])).toBe('editorial')
-    expect(detectLaneTopicDomain('s3', ['음악 스템 믹싱·마스터링'])).toBe('media')
-    expect(detectLaneTopicDomain('s4', ['cron monitor heartbeat'])).toBe('ops')
-    expect(detectLaneTopicDomain('s5', ['wkbl 경기 데이터 분석'])).toBe('research')
-    expect(detectLaneTopicDomain('same-seed', ['xyz'])).toBe(detectLaneTopicDomain('same-seed', ['xyz']))
-  })
-
   it('leaves the kind empty until a person picks it: no patch gets one from its contents', () => {
     const cabled: PatchbayPatch = {
       id: 'signals',
@@ -8190,9 +8168,9 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         { id: 'b', fromJack: 'tool:masc_transition.out.failed', toJack: 'group:reviewers.in.dispatch_one', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
       ],
     }
-    expect(resolvePatchIdentity(cabled, []).archetype).toBeNull()
-    expect(resolvePatchIdentity(cabled, []).hasOverride).toBe(false)
-    expect(resolvePatchIdentity({ ...cabled, archetype: 'watch' }, []).archetype).toBe('watch')
+    expect(resolvePatchIdentity(cabled).archetype).toBeNull()
+    expect(resolvePatchIdentity(cabled).hasOverride).toBe(false)
+    expect(resolvePatchIdentity({ ...cabled, archetype: 'watch' }).archetype).toBe('watch')
 
     // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
     const names = LANE_ARCHETYPES.map((meta) => meta.label)
@@ -8304,7 +8282,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(popover.querySelector('[data-testid="pb-lane-head-popover-arch-none"]')?.getAttribute('aria-pressed')).toBe('true')
     expect(popover.querySelector('[data-testid="pb-lane-head-popover-arch-note"]')).not.toBeNull()
     // A patch keeps the kind in its TOML, not on this device.
-    expect(popover.querySelector('[data-testid="pb-lane-head-popover-device-note"]')).toBeNull()
 
     await act(async () => {
       fireEvent.click(popover.querySelector('[data-testid="pb-lane-head-popover-arch-watch"]') as HTMLButtonElement)
@@ -8320,7 +8297,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       render(
         h(LaneHeadTile, {
           archetype: 'watch',
-          topic: 'ops',
           seed: 'fallback-seed',
           cover: '/dashboard/assets/missing.webp',
           size: 'flagship',
@@ -8402,21 +8378,25 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(savedCalls[0]!.toml).toContain('cover = "goal-campaign"')
     expect(savedCalls[0]!.toml).toContain('operator_authority = false')
 
-    // Reset to the defaults: no kind, and the automatic head with no `cover =` in the TOML
+    // Reset to the defaults: no kind and no cover, so the head draws the patch's own poster
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-reset"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('curated')
+    const headPoster = () => container.querySelector('[data-testid="pb-lane-head-btn"] svg.lh-poster-svg')
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] img.lh-cover-img')).toBeNull()
+    const own = headPoster()?.outerHTML
+    expect(own).toBeTruthy()
 
-    // Click `새 포스터 구도` reroll button -> switches to procedural tactile Bauhaus poster SVG
+    // Click `새 포스터 구도` reroll button -> draws another poster and keeps its slug
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lane-head-reroll"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"] svg.lh-poster-svg')).not.toBeNull()
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('poster')
+    expect(headPoster()).not.toBeNull()
+    expect(headPoster()?.outerHTML).not.toBe(own)
+    expect(container.querySelector('[data-testid="lane-head-reroll"]')?.getAttribute('aria-pressed')).toBe('true')
 
     // Preset menu shows `.webp` cover thumbnails grouped into 4 categories
     await act(async () => {
@@ -8701,28 +8681,9 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(latest.patches.filter((p) => p.enabled)).toHaveLength(0)
   })
 
-  it('classifies all 12 curated cover themes from Korean and English keywords and exposes 12 static WebP options', () => {
-    expect(BUILT_IN_COVER_SLUGS).toHaveLength(12)
-    expect(BUILT_IN_LANE_COVERS).toHaveLength(12)
-    expect(new Set(BUILT_IN_LANE_COVERS.map((c) => c.slug)).size).toBe(12)
-    expect(BAUHAUS_POSTER_PALETTES).toHaveLength(8)
-
-    expect(detectLaneCoverTheme('pipeline', ['보안 감사 RBAC 토큰 점검'])).toBe('security-vault')
-    expect(detectLaneCoverTheme('watch', ['인프라 헬스 순찰 telemetry'])).toBe('radar-telemetry')
-    expect(detectLaneCoverTheme('pipeline', ['데이터 통계 분석 벤치마크 sql'])).toBe('data-prism')
-    expect(detectLaneCoverTheme('pipeline', ['디자인 시스템 UI 레이아웃 테마'])).toBe('design-atelier')
-    expect(detectLaneCoverTheme('pipeline', ['긴급 장애 핫픽스 복구 incident'])).toBe('incident-rescue')
-    expect(detectLaneCoverTheme('watch', ['지식 위키 메모리 색인 neo4j'])).toBe('knowledge-archive')
-    expect(detectLaneCoverTheme('watch', ['정기 아침 스케줄 cron 배치'])).toBe('schedule-chronos')
-    expect(detectLaneCoverTheme('pipeline', ['음악 스템 믹싱 마스터링'])).toBe('music-studio')
-    expect(detectLaneCoverTheme('pipeline', ['출판 원고 교열 조판'])).toBe('publishing-house')
-    expect(detectLaneCoverTheme('pipeline', ['PR 코드 리뷰 빌드 배포'])).toBe('it-studio')
-    expect(detectLaneCoverTheme('goal', ['분기 목표 캠페인 로드맵'])).toBe('goal-campaign')
-    // Fallback by archetype when no specialized keyword hits
-    expect(detectLaneCoverTheme('solo', ['xyz-misc'])).toBe('solo-workbench')
-    expect(detectLaneCoverTheme('goal', ['xyz-misc'])).toBe('goal-campaign')
-    expect(detectLaneCoverTheme('watch', ['xyz-misc'])).toBe('radar-telemetry')
-    expect(detectLaneCoverTheme('pipeline', ['xyz-misc'])).toBe('it-studio')
+  it('offers every shipped cover once, with a picture', () => {
+    expect(BUILT_IN_LANE_COVERS.map((cover) => cover.slug)).toEqual([...BUILT_IN_COVER_SLUGS])
+    expect(new Set(BUILT_IN_LANE_COVERS.map((cover) => cover.src)).size).toBe(BUILT_IN_COVER_SLUGS.length)
   })
 
   it('validates poster-<hex> slugs, round-trips TOML without operator_authority, and produces unique scoped SVG defs', async () => {
@@ -8768,8 +8729,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       render(
         h('div', null,
-          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-a', cover: 'poster-a1f3c2', size: 'flagship' }),
-          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-b', cover: 'poster-9f8e7d', size: 'pb-slim' }),
+          h(LaneHeadTile, { archetype: 'pipeline', seed: 'tile-a', cover: 'poster-a1f3c2', size: 'flagship' }),
+          h(LaneHeadTile, { archetype: 'pipeline', seed: 'tile-b', cover: 'poster-9f8e7d', size: 'pb-slim' }),
         ),
         { container },
       )
@@ -9132,7 +9093,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     const okRes = await defaultPatchbayTransport.generateLaneCover!({
       title: '릴리스 캠페인',
       archetype: 'goal',
-      topic: '개발·배포',
     })
     expect(okRes.ok).toBe(true)
     if (okRes.ok) {
@@ -9141,7 +9101,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     const unavailRes = await defaultPatchbayTransport.generateLaneCover!({
       title: '릴리스 캠페인',
       archetype: null,
-      topic: null,
     })
     expect(unavailRes.ok).toBe(true)
     if (unavailRes.ok) {

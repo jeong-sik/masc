@@ -10200,8 +10200,8 @@ let test_patchbay_ai_cover_generation () =
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let gen_mutation =
-    {|mutation($title: String!, $archetype: PatchbayLaneArchetype, $topic: String) {
-        generateLaneCover(archetype: $archetype, title: $title, topic: $topic) {
+    {|mutation($title: String!, $archetype: PatchbayLaneArchetype) {
+        generateLaneCover(archetype: $archetype, title: $title) {
           __typename
           ... on GenerateLaneCoverSuccess { coverUrl runtimeId }
           ... on LaneCoverGeneratorUnavailable { reason }
@@ -10220,7 +10220,7 @@ let test_patchbay_ai_cover_generation () =
   in
   let captured_prompt = ref "" in
   (* 1. With available stub generator: worker still sees false and is denied mutation;
-        admin sees true, validates title/topic, sanitizes prompt, and succeeds. *)
+        admin sees true, validates the title, sanitizes prompt, and succeeds. *)
   Graphql_api.with_lane_cover_generator_for_test
     ~is_available:(fun () -> true)
     ~generate:(fun ~base_path:_ ~prompt ->
@@ -10259,27 +10259,12 @@ let test_patchbay_ai_cover_generation () =
         "overlong title -> LaneCoverValidationFailure"
         "LaneCoverValidationFailure"
         (gql_string (gql_member "__typename" long_title_res));
-      let long_topic_res =
-        exec_ok ~config ~caller:admin ~allow_mutations:true
-          ~variables_json:
-            (`Assoc
-              [ ("title", `String "Valid")
-              ; ("topic", `String (String.make 65 't'))
-              ])
-          gen_mutation
-        |> gql_member "data" |> gql_member "generateLaneCover"
-      in
-      Alcotest.(check string)
-        "overlong topic -> LaneCoverValidationFailure"
-        "LaneCoverValidationFailure"
-        (gql_string (gql_member "__typename" long_topic_res));
       let ok_res =
         exec_ok ~config ~caller:admin ~allow_mutations:true
           ~variables_json:
             (`Assoc
-              [ ("title", `String "Release `Ops`\n\"Pipe\"")
+              [ ("title", `String "Release `Ops`\n\"Pipe's\"")
               ; ("archetype", `String "PIPELINE")
-              ; ("topic", `String "code'deploy")
               ])
           gen_mutation
         |> gql_member "data" |> gql_member "generateLaneCover"

@@ -2340,75 +2340,52 @@ let archetype_motif_phrase = function
   | Some Lane_solo -> "minimal solo craft workbench"
   | None -> "modular architectural workflow composition"
 
-let build_lane_cover_prompt ~title ~archetype ~topic =
+let build_lane_cover_prompt ~title ~archetype =
   let clean_title = sanitize_prompt_fragment title in
   let motif = archetype_motif_phrase archetype in
-  let focus_clause =
-    match topic with
-    | None -> ""
-    | Some t ->
-        let clean_topic = sanitize_prompt_fragment t in
-        if String.equal clean_topic "" then "" else "; focus: " ^ clean_topic
-  in
   Printf.sprintf
     "Minimalist 4:3 isometric architectural product illustration in the style \
      of Dieter Rams, Braun, Teenage Engineering, and Swiss Bauhaus. Matte \
      mineral off-white and charcoal paper ground with soft studio ambient \
      shadow, one restrained vermilion or brass accent, bold silhouette legible \
-     at thumbnail size. Subject motif: %s; theme: %s%s. Strictly zero text, no \
+     at thumbnail size. Subject motif: %s; theme: %s. Strictly zero text, no \
      letters, no words, no numbers, no labels, no logos, no watermarks."
-    motif clean_title focus_clause
+    motif clean_title
 
-let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype
-    ~topic : generate_cover_outcome =
+let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
+    generate_cover_outcome =
   let trimmed_title = String.trim title in
   if String.equal trimmed_title "" then
     Generate_cover_validation_failure "title must not be empty"
   else if String.length trimmed_title > 160 then
     Generate_cover_validation_failure "title must be at most 160 bytes"
   else
-    let topic_res =
-      match topic with
-      | None -> Ok None
-      | Some raw ->
-          let t = String.trim raw in
-          if String.length t > 64 then
-            Error "topic must be at most 64 bytes"
-          else if String.equal t "" then Ok None
-          else Ok (Some t)
+    let gen = active_lane_cover_generator () in
+    let available =
+      try gen.is_available () with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | _ -> false
     in
-    match topic_res with
-    | Error msg -> Generate_cover_validation_failure msg
-    | Ok valid_topic -> (
-        let gen = active_lane_cover_generator () in
-        let available =
-          try gen.is_available () with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | _ -> false
-        in
-        if not available then
-          Generate_cover_unavailable "no_image_generator_available"
-        else
-          let prompt =
-            build_lane_cover_prompt ~title:trimmed_title ~archetype
-              ~topic:valid_topic
-          in
-          let config_root = config_root_of config in
-          let scrub reason =
-            sanitize_host_paths ~base_path:config.base_path ~config_root
-              ~access:Lane_addon_sources.Unauthenticated reason
-          in
-          match gen.generate ~base_path:config.base_path ~prompt with
-          | Ok (cover_url, runtime_id) ->
-              if
-                String.starts_with ~prefix:"/api/v1/attachments/" cover_url
-                && not (String.equal (String.trim runtime_id) "")
-              then Generate_cover_ok { cover_url; runtime_id }
-              else Generate_cover_unavailable "invalid generated attachment url"
-          | Error reason -> Generate_cover_unavailable (scrub reason)
-          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-          | exception exn ->
-              Generate_cover_unavailable (scrub (Printexc.to_string exn)))
+    if not available then
+      Generate_cover_unavailable "no_image_generator_available"
+    else
+      let prompt = build_lane_cover_prompt ~title:trimmed_title ~archetype in
+      let config_root = config_root_of config in
+      let scrub reason =
+        sanitize_host_paths ~base_path:config.base_path ~config_root
+          ~access:Lane_addon_sources.Unauthenticated reason
+      in
+      match gen.generate ~base_path:config.base_path ~prompt with
+      | Ok (cover_url, runtime_id) ->
+          if
+            String.starts_with ~prefix:"/api/v1/attachments/" cover_url
+            && not (String.equal (String.trim runtime_id) "")
+          then Generate_cover_ok { cover_url; runtime_id }
+          else Generate_cover_unavailable "invalid generated attachment url"
+      | Error reason -> Generate_cover_unavailable (scrub reason)
+      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception exn ->
+          Generate_cover_unavailable (scrub (Printexc.to_string exn))
 
 (* ------------------------------------------------------------------------- *)
 (* Mutation handlers                                                         *)
@@ -5389,9 +5366,8 @@ let make_fields (type ctx)
           Arg.
             [ arg "archetype" ~typ:lane_archetype_arg_typ
             ; arg "title" ~typ:(non_null string)
-            ; arg "topic" ~typ:string
             ]
-        ~resolve:(fun info () archetype title topic ->
+        ~resolve:(fun info () archetype title ->
           match authorize_cover_generate info.ctx with
           | Error msg -> Error msg
           | Ok config ->
@@ -5399,7 +5375,7 @@ let make_fields (type ctx)
                  require an active Eio context; non-Eio callers return
                  LaneCoverGeneratorUnavailable gracefully. *)
               Ok
-                (match generate_lane_cover ~config ~title ~archetype ~topic with
+                (match generate_lane_cover ~config ~title ~archetype with
                 | Generate_cover_ok view -> generate_cover_as_success view
                 | Generate_cover_unavailable reason ->
                     generate_cover_as_unavailable reason

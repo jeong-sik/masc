@@ -26,6 +26,11 @@ let coordinates (a:D.address) (s:Payload.decoded_source) =
     false
 ;;
 
+let input ~message =
+  Payload.input_to_json ~message ~user_blocks:[] ~attachments:[]
+    ~turn_instructions:None ~surface_context:None
+;;
+
 let checked ~keeper ~(address:D.address) ~source ~message =
   let* source = Operation.canonical_json source
     |> Result.map_error (fun _ -> "invalid connector source") in
@@ -37,9 +42,7 @@ let checked ~keeper ~(address:D.address) ~source ~message =
      || not (coordinates address s)
   then Error "channel input does not match the original text message"
   else
-    let input = Payload.input_to_json ~message ~user_blocks:[] ~attachments:[]
-        ~turn_instructions:None ~surface_context:None in
-    let* digest = Operation.admission_digest ~source ~input in
+    let* digest = Operation.admission_digest ~source ~input:(input ~message) in
     Ok (source,s,digest)
 ;;
 

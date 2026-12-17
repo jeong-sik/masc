@@ -1,0 +1,24 @@
+(** Sends a channel fork's answer to the Slack thread or Discord channel that
+    its message came from. *)
+
+val channel :
+  sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  base_path:string -> Keeper_fork_service.channel
+(** [reply] reads the model's decision, removes secrets and refuses an answer
+    that does not fit in one message, so one receipt names the whole answer.
+    It uses the bot that an ordinary reply in the room uses. The send runs
+    once. A refusal by the service proves that nothing was posted. A lost
+    answer proves nothing, and that send is not repeated.
+
+    [settled] puts the final reaction on the Slack message. Discord messages
+    carry none. *)
+
+module For_testing : sig
+  val compose :
+    base_path:string -> keeper:string -> Keeper_fork_dialogue.address -> string ->
+    (string * string, string) result
+  (** The text that the journal records and the text that goes on the wire. *)
+
+  val slack_failure : Slack_rest_client.error -> Keeper_fork_runner.effect_result
+  val discord_failure : Channel_gate_discord_state.send_error -> Keeper_fork_runner.effect_result
+end

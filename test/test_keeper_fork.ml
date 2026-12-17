@@ -85,11 +85,15 @@ let conversations db reopen path =
   let confirmed = delivery db author first_running "first answer" in
   let previous r = ok (S.previous_exchange r) in
   check "another speaker gets no transcript" (previous stranger = None);
+  check "the next fork of the room waits until the answer is in the transcript"
+    (claim ~slots:4 db = None);
+  ignore (ack db confirmed);
   let second = some (claim ~slots:4 db) in
   check "earlier speaker owns the next ticket" (second.id=stranger.id);
-  ignore (delivery db (snd (dialogue ~speaker:"B" "2")) second "B's answer");
+  let answered = delivery db (snd (dialogue ~speaker:"B" "2")) second "B's answer" in
+  ignore (ack db answered);
   let restored = some (previous (find (reopen ()) follow.id)) in
-  check "the speaker's last confirmed message survives reopening and a delayed join"
+  check "the speaker's last confirmed message survives reopening"
     (restored.previous_id=a.id && restored.question=first.context && restored.answer="first answer");
   check "no read from the future" (previous first_running = None);
   check "distinct thread or application" (previous another = None && previous discord = None);
@@ -102,7 +106,6 @@ let conversations db reopen path =
   ignore (step db cancelled Worker_stopped);
   let after = post (dialogue "9") in
   check "never jump through a cancelled correction" (previous after = None);
-  ignore (ack db confirmed);
   let prior = ok (S.dialogue_record None ~directory:(Filename.dirname path) ~keeper
     ~operation:(D.operation author.address)) |> some in
   check "disabled admission still sees the original ticket"
@@ -111,7 +114,7 @@ let conversations db reopen path =
     (S.submit db ~now:104. {first with task=Some "private"}))
 ;;
 
-let held_dialogue db reopen _ =
+let unknown_dialogue db reopen _ =
   let start = create db (fst (dialogue ~discord:true "1")) in
   let same = create db (fst (dialogue ~discord:true ~speaker:"B" "2")) in
   let peer = create db (fst (dialogue ~discord:true ~channel:"independent" "3")) in
@@ -123,9 +126,11 @@ let held_dialogue db reopen _ =
   let recovered = reopen () in
   check "station closure cannot forgive a lost connector receipt"
     (S.confirm_closed recovered ~now:120. (find recovered start.id) "not evidence" = Error Invalid_transition);
-  check "the lost reply holds its channel across restart" (S.held (find recovered start.id));
-  let free = some (claim ~slots:3 recovered) in
-  check "other channels remain usable" (free.id=peer.id && claim ~slots:3 recovered=None);
+  check "nothing waits for the lost reply after a restart"
+    (not (S.held (find recovered start.id))
+     && List.map (fun (r:S.row) -> r.id) (ok (S.pending_for recovered ~keeper)) = [same.id;peer.id]);
+  check "the same channel goes on" ((some (claim ~slots:3 recovered)).id=same.id);
+  check "other channels remain usable" ((some (claim ~slots:3 recovered)).id=peer.id);
   check "the uncertain draft stays out of memory" (ok (S.previous_exchange same) = None)
 ;;
 
@@ -291,7 +296,8 @@ let interrupted_handoff db reopen _ =
     let r = some (claim db) in
     step db r (Propose (draft name)) in
   let head = ready (dialogue "1") in
-  let follow = ready (dialogue ~speaker:"B" "2") in
+  let follow = create db (fst (dialogue ~speaker:"B" "2")) in
+  check "the next speaker of the room waits for the first answer's line" (claim db = None);
   let one = parent "one" in
   let other = ready (dialogue ~root:"different" "3") in
   let discord = ready (dialogue ~discord:true "4") in
@@ -300,7 +306,7 @@ let interrupted_handoff db reopen _ =
     let db = reopen () in
     let observed = ref [] and started = ref false in
     let complete, finish = Promise.create () in
-    let pending = if outage then [one;two;other;discord] else [head;follow] in
+    let pending = if outage then [one;two;other;discord] else [head] in
     let deliver (r:S.row) ~receipt =
       if r.id = head.id && outage then (
         started := true;
@@ -326,8 +332,9 @@ let interrupted_handoff db reopen _ =
       check "parent order spans independently recorded replies" (order one two=[one.id;two.id]);
       check "both other destinations returned exactly once"
         (List.length !observed=4 && List.mem other.id !observed && List.mem discord.id !observed))
-    else check "the restarted transcript retains order across speakers"
-      (List.rev !observed=[head.id;follow.id]) in
+    else (
+      check "the restarted transcript records the first answer" (List.rev !observed=[head.id]);
+      check "then the next speaker of the room runs" ((some (claim db)).id=follow.id)) in
   run ~outage:true;
   run ~outage:false
 ;;
@@ -1156,7 +1163,7 @@ let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
     "conversations", [case "scope, transcript and replay" conversations;
-                      case "uncertain send blocks only one channel" held_dialogue;
+                      case "uncertain reply leaves its channel usable" unknown_dialogue;
                       case "delayed handoff and recovery" interrupted_handoff;
                       case "startup burst with a blocked owner mailbox" handoff_burst;
                       case "resizing an already reserved backlog" resize_handoffs;

@@ -86,3 +86,8 @@
  (name test_keeper_fork_workload)
  (modules test_keeper_fork_workload)
  (libraries keeper_fork_workload masc.keeper_fork masc.keeper_scheduling_laws eio_main alcotest))
+
+(test
+ (name test_keeper_fork_reply)
+ (modules test_keeper_fork_reply)
+ (libraries masc masc.server masc.gate masc.keeper_fork masc.fs_compat alcotest eio eio_main yojson))

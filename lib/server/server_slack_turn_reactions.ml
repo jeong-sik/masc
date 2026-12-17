@@ -104,7 +104,7 @@ let record_failure ~keeper_name ~target ~mark detail =
    never bare between them. When the new mark is refused the old ones stay:
    the message keeps its last shown state, and the next projection tries
    again. *)
-let show ~clock ~token ~keeper_name target mark =
+let replace ~clock ~token ~keeper_name target mark =
   let call_with mark call =
     match reaction mark with
     | Error detail -> Error detail
@@ -146,7 +146,7 @@ let apply ~clock { keeper_name; target; mark } =
       ~direct_messages_team_id:target.direct_messages_team_id
   with
   | Error error -> record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
-  | Ok token -> show ~clock ~token ~keeper_name target mark
+  | Ok token -> replace ~clock ~token ~keeper_name target mark
 ;;
 
 (* Unbounded on purpose: [project] runs inside a Keeper's Owner, which must
@@ -168,11 +168,13 @@ let start ~sw ~clock =
   { jobs }
 ;;
 
+let show t ~keeper_name target mark = Eio.Stream.add t.jobs { keeper_name; target; mark }
+
 let project t ~keeper_name operations =
   List.iter
     (fun ((operation : Op.t), mark) ->
        match target_of_source operation.source with
        | None -> ()
-       | Some target -> Eio.Stream.add t.jobs { keeper_name; target; mark })
+       | Some target -> show t ~keeper_name target mark)
     (marks_of_batch operations)
 ;;

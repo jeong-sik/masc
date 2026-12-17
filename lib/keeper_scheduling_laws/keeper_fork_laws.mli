@@ -99,6 +99,8 @@ type observation =
 
 val quarantined : ('a1, 'a2, 'a3) phase -> observation -> bool
 
+val held : bool -> ('a1, 'a2, 'a3) phase -> observation -> bool
+
 val schedule :
   ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list ->
   ('a1 * 'a2) option
@@ -244,15 +246,17 @@ val shares_destination :
 
 type 'd channel_line =
 | Spoken of 'd
-| Reply_failed
 | Reply_unknown
 | Reply_cancelled
 
 val channel_history :
   ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) outcome -> 'a1 channel_line option
 
+val handed_back : ('a1, 'a2, 'a3) phase -> bool
+
 val native_route :
-  operation_record -> operation_record -> bool -> bool -> operation_path
+  operation_record -> operation_record -> bool -> bool -> bool -> bool ->
+  operation_path
 
 val may_claim_turn :
   ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1 conversation_key

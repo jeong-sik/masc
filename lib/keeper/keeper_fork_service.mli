@@ -10,9 +10,21 @@ type panel =
   ; observe : Keeper_fork_store.row -> string option
   }
 
+type channel =
+  { reply :
+      Keeper_fork_store.row -> Keeper_fork_dialogue.t -> Keeper_fork.draft ->
+      (Keeper_fork.draft * (Keeper_fork_store.row -> Keeper_fork_runner.effect_result), string) result
+      (** Turns the model's decision into the exact text to send and one
+          send of it. An error sends nothing, and the message goes back to
+          the Keeper's own turn. The send runs after its durable intent and
+          checks the Keeper and the channel again first. *)
+  ; settled : Keeper_fork_store.row -> unit
+      (** After the transcript holds the result. A restart can repeat it. *)
+  }
+
 val start :
   sw:Eio.Switch.t -> base_path:string -> instance:(unit -> string option) -> panel:panel ->
-  (Keeper_fork_runner.t, string) result
+  channel:channel -> (Keeper_fork_runner.t, string) result
 (** Call on the server's root switch under its exclusive BasePath lease,
     before allowing admissions. The engine periodically pulses this
     supervisor to retry unconfirmed deliveries and read back destinations. *)
@@ -22,4 +34,7 @@ val deliver :
 (** Durable handoff under the original owner's shutdown fence.
     A successful return names the exact receipt durably accepted by the
     parent queue or the original channel transcript. A transcript handoff
-    does not enqueue another turn. Neither proves a completed parent turn. *)
+    does not enqueue another turn. A channel fork that sent nothing gives its
+    original message to the Keeper's chat queue instead, under the key that
+    the message would have had without a fork. Neither proves a completed
+    parent turn. *)

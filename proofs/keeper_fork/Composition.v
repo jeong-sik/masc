@@ -418,14 +418,13 @@ Proof.
     destruct (scan journal (p ++ w :: s)). exact IH.
 Qed.
 
-(** A chat turn never starts in a room where an earlier fork can still write.
-    A send whose end is unknown counts as such a fork. *)
+(** A chat turn never starts in a room where an earlier fork can still write,
+    nor before a fork of the present lifetime has joined. *)
 Theorem starts_in_a_quiet_room journal rows w k :
   next journal rows = Some w -> room w = Some k ->
   exists forks, journal = Some forks /\
     forall f, In f forks -> F.same_conversation eq_id k (place f) = true ->
-      own f = false /\ F.occupied (stage f) = false /\
-      F.quarantined (stage f) F.Unresolved = false.
+      own f = false /\ F.occupied (stage f) = false.
 Proof.
   rewrite next_iff. intros (p & s & _ & _ & Open & _) Room.
   unfold free in Open. rewrite Room in Open.
@@ -437,7 +436,7 @@ Proof.
     pose proof (proj1 (F.claim_respects_all_rooms eq_id k _) Open _ Busy).
     congruence.
   - unfold holds, F.room_predecessor in Holds.
-    now apply orb_false_iff in Holds as [[-> ->]%orb_false_iff ->].
+    now apply orb_false_iff in Holds as [-> ->].
 Qed.
 
 (** [f] is a fork that holds the room of [w]. *)
@@ -578,7 +577,8 @@ Qed.
 End Retry.
 End Rooms.
 
-(** One thread, and a turn behind it that has no room. *)
+(** One thread, and a turn behind it that has no room. A reply whose send
+    is unknown no longer holds the thread once it joined. *)
 Theorem room_order_control :
   let thread := F.SlackThread 1 2 3 in
   let row n r :=
@@ -589,7 +589,7 @@ Theorem room_order_control :
     Some ({| place := thread; own := false; stage := s |} :: nil) in
   let starts journal := next Nat.eqb journal (inside :: outside :: nil) in
   starts (forks F.Running) = Some outside /\
-  starts (forks (F.Joined (F.Uncertain tt tt))) = Some outside /\
+  starts (forks (F.Joined (F.Uncertain tt tt))) = Some inside /\
   starts (forks F.Waiting) = Some inside /\
   starts None = Some outside /\
   observes Nat.eqb (forks F.Running) (inside :: nil) false false = false /\

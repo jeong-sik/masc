@@ -5,7 +5,7 @@ let ( let* ) = Result.bind
 
 let prompt (input : Fork.input) =
   let* template = match input.source with
-    | Dialogue _ -> Error "a conversation needs a verified reply route"
+    | Dialogue _ -> Ok Prompt_names.keeper_fork_channel
     | Thought _ -> Ok Prompt_names.keeper_fork
     | Panel _ -> Ok Prompt_names.keeper_fork_panel
     | Panel_delivery _ -> Error "no question has been captured" in
@@ -13,6 +13,17 @@ let prompt (input : Fork.input) =
   match String.trim input.persona with
   | "" -> Ok guidance
   | persona -> Ok (String.concat "\n\n" ["<persona>\n" ^ persona ^ "\n</persona>"; guidance])
+;;
+
+(* A channel message makes sense only after what was said before it. *)
+let goal ~base_path (input : Fork.input) =
+  let request = ["subject", `String input.subject; "context", `String input.context] in
+  let* conversation = match input.source with
+    | Dialogue d ->
+      let* earlier = Keeper_fork_conversation.earlier ~base_path ~keeper:input.keeper d.address in
+      Ok ["conversation", `List earlier]
+    | Thought _ | Panel _ | Panel_delivery _ -> Ok [] in
+  Ok (Yojson.Safe.to_string (`Assoc (request @ conversation)))
 ;;
 
 let answer (named : Keeper_turn_driver.named_run_result) =
@@ -38,7 +49,7 @@ let answer (named : Keeper_turn_driver.named_run_result) =
 
 let reject result = Result.map_error (fun detail -> Runner.Rejected detail) result
 
-let execute ~workspace ~recheck ~system_prompt (input : Fork.input) =
+let execute ~workspace ~recheck ~system_prompt ~goal (input : Fork.input) =
   (* The provider driver has a general error type. Retain a structured
      admission decision only when our check actually stopped that attempt.
      Failures during workspace cleanup remain permanent. *)
@@ -60,8 +71,6 @@ let execute ~workspace ~recheck ~system_prompt (input : Fork.input) =
     | Error why ->
       blocked := Some why;
       Error "fork model admission denied" in
-  let goal = Yojson.Safe.to_string (`Assoc
-    ["subject", `String input.subject; "context", `String input.context]) in
   let result = Keeper_turn_driver.run_fork ~workspace ~recheck:check
       ~owner:input.keeper ~runtime_id:input.route ~system_prompt ~goal in
   match !blocked,result with
@@ -77,10 +86,11 @@ let execute ~workspace ~recheck ~system_prompt (input : Fork.input) =
 
 let run ~base_path ~config_dir ~recheck input =
   let* system_prompt = reject (prompt input) in
+  let* goal = reject (goal ~base_path input) in
   let* base = reject (Walk.base (Forks {base_path}) ~walk_id:(Fork.id input)) in
   let use workspace =
     let* () = recheck () in
-    execute ~workspace ~recheck ~system_prompt input
+    execute ~workspace ~recheck ~system_prompt ~goal input
   in
   let* outcome, cleanup = Walk.with_workspace ~config_dir Fork base use
     |> Result.map_error (function

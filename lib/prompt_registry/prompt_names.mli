@@ -202,6 +202,7 @@ val keeper_official_client_resume : string
 val keeper_slack_guest : string
 val keeper_fork : string
 val keeper_fork_panel : string
+val keeper_fork_channel : string
 val eval_calibration_few_shot : string
 val eval_calibration_few_shot_example : string
 

@@ -18,7 +18,7 @@ Extraction "keeper_fork_laws.ml" original_turn turn_record new_turn_key
   handoff_capacity signal_release finish_release
   same_dialogue_owner room_predecessor writer_left_room retry_observation
   native_route may_claim_turn
-  channel_history
+  channel_history handed_back
   shares_destination
   check_reply
   same_conversation same_reader route_operation dialogue_grant
@@ -28,5 +28,5 @@ Extraction "keeper_fork_laws.ml" original_turn turn_record new_turn_key
   retained_basis
   project_previous read_proposal
   recallable
-  schedule eligible intake_order allow_peek relevance_of occupied settled transition quarantined replay_delivery issue_allowed reserve prepared may_launch
+  schedule eligible intake_order allow_peek relevance_of occupied settled transition quarantined held replay_delivery issue_allowed reserve prepared may_launch
   model_admission before_request question_guard next_grace lost_read recovery_committed can_recheck.

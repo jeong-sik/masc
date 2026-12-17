@@ -1545,9 +1545,11 @@ let submit_channel t ~operation_id ~source ~input origin =
     | `Native offer -> true,offer
     | `Ordinary -> false,None in
   let* () = recover_operation_availability t in
+  let busy = Option.is_some (Atomic.get t.turn_in_flight)
+    || (operation_projection t).queued_count > 0 in
   let* route = run_operation_read t ~label:"locate original channel operation" (fun () ->
     Keeper_fork_admission.choose ~base_path:t.base_path ~keeper:t.keeper_name
-      ~offer ~operation_id ~source ~input t.operation_store) in
+      ~busy ~offer ~operation_id ~source ~input t.operation_store) in
   match route with
   | Journal_fault detail -> Error (Store_fenced detail)
   | Queue scoped ->

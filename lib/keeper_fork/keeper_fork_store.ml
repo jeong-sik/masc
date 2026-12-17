@@ -57,7 +57,10 @@ let describe = function
 
 let ( let* ) = Result.bind
 let held r =
-  Laws.quarantined r.phase
+  let channel = match r.input.source with
+    | Dialogue _ -> true
+    | Thought _ | Panel _ | Panel_delivery _ -> false in
+  Laws.held channel r.phase
     (match r.resolution with None -> Unresolved | Some _ -> Destination_closed)
 ;;
 
@@ -202,8 +205,8 @@ let evolve r ~expected ~sequence ~now event =
            Ok { r with revision = sequence; last_delivery_failure = Some (now, detail) }
          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
       | Destination_closed proof ->
-        (* The station can prove its invitation is closed. A native send
-           has no such authority to resolve an unknown effect. *)
+        (* The station can prove its invitation is closed. No chat service
+           can, and an unknown channel reply holds nothing. *)
         (match r.input.source with
          | Panel _ when held r -> Ok {r with revision=sequence;resolution=Some proof}
          | Dialogue _ | Thought _ | Panel_delivery _ | Panel _ -> Error Invalid_transition)
@@ -867,6 +870,23 @@ let same_waiter a b =
   && Int64.equal a.revision b.revision && a.phase = Waiting && b.phase = Waiting
 ;;
 
+(* The next fork of a room reads the room from the transcript, and must
+   not answer before a message that an earlier fork handed back. A settled
+   channel reply of the present lifetime therefore holds its room until it
+   joins: then its line is in the transcript, or its message is in the
+   Keeper's queue. A retired lifetime never delivers, so its reply holds
+   nothing. *)
+let awaits_join r =
+  match r.input.source with
+  | Thought _ | Panel _ | Panel_delivery _ -> false
+  | Dialogue _ ->
+    (match r.phase with
+     | Ready _ -> true
+     | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> false)
+;;
+
+let holds_room ~trace ~uid r = held r || (awaits_join r && Fork.owned ~trace ~uid r.input)
+
 let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
@@ -877,7 +897,7 @@ let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
         List.fold_left (fun (busy, holds, reverse) r ->
           let key = Fork.resource r.input in
           let busy = if Laws.occupied r.phase then key :: busy else busy in
-          let holds = if held r then key :: holds else holds in
+          let holds = if holds_room ~trace ~uid r then key :: holds else holds in
           match r.phase with
           | Waiting when Fork.owned ~trace ~uid r.input && not (Resources.mem seen key) ->
             (* A later ticket cannot inherit a missing preflight. *)

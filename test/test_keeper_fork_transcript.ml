@@ -132,6 +132,66 @@ let exercise env sw base_path work =
   work ~uid ~base_path ~database
 ;;
 
+let ordinary (d:D.t) =
+  let operation_id = require (Keeper_chat_operation.Operation_id.of_string (D.operation d.address)) in
+  operation_id,d.source,Keeper_fork_channel.input ~message
+;;
+
+(* Nothing reached the channel. The Keeper's queue gets the message once,
+   and the transcript stays as it was. *)
+let hand_back ~uid ~base_path ~database =
+  let module Owner = Keeper_owner in
+  let module Registry = Keeper_owner_registry in
+  let owner = Registry.get ~base_path ~keeper_name:keeper
+    |> Result.map_error Registry.lookup_error_to_string |> require in
+  let db = database () in
+  let input,d,_,_ = envelope ~uid ~network:`Slack ~event:"1.0" () in
+  let operation_id,source,operation_input = ordinary d in
+  let queued () = Owner.exact_operation owner operation_id
+    |> Result.map_error Owner.error_to_string |> require in
+  ignore (ok (S.submit db ~now:1. input));
+  let current = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
+  let failed = ok (S.change db ~now:3. current (Refused "needs a tool")) in
+  let receipt = Option.get (S.receipt failed) in
+  let deliver row receipt = Keeper_fork_service.deliver ~base_path row ~receipt in
+  check "a wrong receipt queues nothing" (Result.is_error (deliver failed "wrong") && queued ()=None);
+  check "hand-back returns the original identity" (require (deliver failed receipt)=receipt);
+  let operation = Option.get (queued ()) in
+  (* The queue stores canonical JSON, so compare canonical forms. *)
+  let canonical json = Keeper_chat_operation.canonical_json_string json |> require in
+  check "the queue has the original message"
+    (canonical operation.source = canonical source
+     && Option.map canonical operation.input = Some (canonical operation_input));
+  check "a repeated hand-back after a lost acknowledgement" (require (deliver failed receipt)=receipt);
+  let redelivered = Registry.submit_connector_operation ~base_path ~keeper_name:keeper
+      ~operation_id ~source ~input:operation_input ~offer:None
+    |> Result.map_error Registry.command_error_to_string |> require in
+  check "the service sends the event again: same turn"
+    (match redelivered with
+     | Owner.Ordinary_turn {existing=true;_} -> true
+     | Ordinary_turn {existing=false;_} | Channel_fork _ -> false);
+  check "one operation" ((Owner.operation_projection owner).queued_count=1);
+  check "the room waits for the fork to join" (not (Owner.operation_projection owner).has_claimable_queued);
+  ignore (ok (S.accept_receipt db ~now:4. failed receipt));
+  ignore (Owner.wake_operation_drain owner |> Result.map_error Owner.error_to_string |> require);
+  check "then the turn can start" (Owner.operation_projection owner).has_claimable_queued;
+  check "no transcript line from the fork"
+    (Chat.load_all_result ~base_dir:base_path ~keeper_name:keeper |> Result.get_ok = []);
+  let fork ?root ~event () =
+    let input,d,_,_ = envelope ~uid ~network:`Slack ?root ~event ~speaker:"999" () in
+    match ok (S.submit db ~now:5. input) with S.Created row | S.Existing row -> row,d in
+  let waits (row,(d:D.t)) = Registry.earlier_message_waits ~base_path row d.address |> require in
+  check "a later message of the room goes back behind the returned one"
+    (waits (fork ~root:"1.0" ~event:"1.1" ()));
+  let _,taken,_,_ = envelope ~uid ~network:`Slack ~root:"2.0" ~event:"2.1" () in
+  let operation_id,source,input = ordinary taken in
+  ignore (Registry.submit_connector_operation ~base_path ~keeper_name:keeper
+      ~operation_id ~source ~input ~offer:None
+    |> Result.map_error Registry.command_error_to_string |> require);
+  check "a later message the Keeper took itself sends no earlier one back"
+    (not (waits (fork ~event:"2.0" ())))
+;;
+
 let transcript ~uid ~base_path ~database =
   let db = database () in
   let rows () = Chat.load_all_result ~base_dir:base_path ~keeper_name:keeper |> Result.get_ok in
@@ -147,7 +207,6 @@ let transcript ~uid ~base_path ~database =
     let ready = match outcome with
       | `Confirmed -> finish (begin_send ()) (S.Applied (require (D.receipt d ~answer ~posted:"202")))
       | `Unknown -> finish (begin_send ()) (S.Outcome_unknown "private details")
-      | `Failed -> finish current (S.Refused "private details")
       | `Cancelled -> finish (ok (S.request_cancel db ~now:3. current)) S.Worker_stopped in
     let receipt = Option.get (S.receipt ready) in
     let deliver = Keeper_fork_service.deliver ~base_path in
@@ -193,7 +252,6 @@ let transcript ~uid ~base_path ~database =
     | _ -> Alcotest.fail "missing or repeated transcript pair" in
   send ~network:`Slack ~event:"1.0" `Confirmed;
   send ~network:`Slack ~event:"2.0" `Cancelled;
-  send ~network:`Slack ~event:"3.0" `Failed;
   send ~network:`Discord ~event:"112" `Unknown;
   check_librarian base_path;
   check "no dialogue opened a parent input"
@@ -205,13 +263,6 @@ let with_fixture work () =
   let root = Filename.temp_dir "conversation-replay-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     Eio_main.run (fun env -> Eio.Switch.run (fun sw -> exercise env sw root work)))
-;;
-
-let ordinary (d:D.t) =
-  let operation_id = require (Keeper_chat_operation.Operation_id.of_string (D.operation d.address)) in
-  let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
-    ~turn_instructions:None ~surface_context:None ~attachments:[] in
-  operation_id,d.source,input
 ;;
 
 let order ~uid ~base_path ~database =
@@ -252,12 +303,16 @@ let order ~uid ~base_path ~database =
   let draft : F.draft = {text="unconfirmed";runtime="local";input_tokens=None;output_tokens=None} in
   let issuing = ok (S.change db ~now:7. running (Begin_effect (draft,Authorized))) in
   let unknown = ok (S.change db ~now:8. issuing (Outcome_unknown "interrupted")) in
-  ignore (ok (S.accept_receipt db ~now:9. unknown (Option.get (S.receipt unknown))));
   let _,same,_,_ = envelope ~uid ~network:`Discord ~event:"102" () in
-  ignore (submit same);
+  let after = submit same in
   let _,other,_,_ = envelope ~uid ~network:`Discord ~event:"103" ~channel:"654" () in
   take (submit other);
-  check "an acknowledged uncertainty still holds only its own channel" (claim ()=None)
+  check "an unconfirmed reply holds its channel until the transcript has it" (claim ()=None);
+  ignore (ok (S.accept_receipt db ~now:9. unknown (Option.get (S.receipt unknown))));
+  refresh ();
+  check "an unconfirmed reply does not hold its channel for good"
+    (Owner.operation_projection owner).has_claimable_queued;
+  take after
 ;;
 
 let enrollment ~uid ~base_path ~database:_ =
@@ -379,6 +434,14 @@ let with_intake ?(io:Keeper_fork_runner.io={run=(fun f -> f ())}) ~uid ~base_pat
   f owner offer
 ;;
 
+(* A fork starts only beside other work of the Keeper. *)
+let occupy ~uid owner =
+  let _,d,_,_ = envelope ~uid ~network:`Slack ~channel:"999" ~event:"9.0" () in
+  let _,source,input = ordinary d in
+  let operation_id = require (Id.of_string "other-work") in
+  ignore (owned (Owner.submit_operation owner ~operation_id ~source ~input))
+;;
+
 let native ~base_path ?offer d =
   let operation_id,source,input = ordinary d in
   Registry.submit_connector_operation ~base_path ~keeper_name:keeper ~operation_id ~source ~input ~offer
@@ -399,6 +462,9 @@ let simultaneous ~uid ~base_path ~database =
   let operation_id,source,input = ordinary d in
   let expected = F.dialogue_id ~keeper ~operation:(D.operation d.address) in
   with_intake ~uid ~base_path ~database (fun owner offer ->
+    let _,first,_,_ = envelope ~uid ~network:`Discord ~channel:"110" ~event:"110" () in
+    let alone = native ~base_path ~offer:(offer first) first |> accepted |> expect_turn in
+    check "an idle Keeper answers itself" (not alone.existing);
     let candidate = offer d in
     let responses = Eio.Fiber.List.map (fun _ ->
       native ~base_path ~offer:candidate d |> accepted |> expect_fork) (List.init 16 Fun.id) in
@@ -427,6 +493,7 @@ let simultaneous ~uid ~base_path ~database =
 
 let race ~uid ~base_path ~database =
   with_intake ~uid ~base_path ~database @@ fun owner offer ->
+  occupy ~uid owner;
   for round = 1 to 10 do
     let event = string_of_int (1000 + round) in
     let _,d,_,_ = envelope ~uid ~network:`Discord ~channel:event ~event () in
@@ -473,6 +540,7 @@ let lost_ack ~uid ~base_path ~database =
     if !failures > 0 then (decr failures; failwith "lost result after I/O");
     result) } in
   with_intake ~io ~uid ~base_path ~database @@ fun owner offer ->
+  occupy ~uid owner;
   let attempt failures_left event =
     let _,d,_,_ = envelope ~uid ~network:`Discord ~event () in
     let current () = failures := failures_left; true in
@@ -490,7 +558,7 @@ let lost_ack ~uid ~base_path ~database =
      | _ -> false);
   let projection = Owner.operation_projection owner in
   check "the independent chat journal remains available"
-    (not projection.store_unavailable && projection.queued_count=0);
+    (not projection.store_unavailable && projection.queued_count=1);
   check "one journal row per interrupted receipt" (List.length (ok (S.pending_for (database ()) ~keeper))=2)
 ;;
 
@@ -528,6 +596,7 @@ let () =
   let case label f = Alcotest.test_case label `Quick (with_fixture f) in
   Alcotest.run "channel handoff"
     ["delivery",[case "settlement, partial replay and parent isolation" transcript;
+                 case "a fork that sent nothing hands its message back once" hand_back;
                  case "the owner orders ordinary work behind the right room" order;
                  case "earlier queued and running turns stay serial" enrollment;
                  case "new lifetime bypasses retired wait and undeliverable handoff" replacement;

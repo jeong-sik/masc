@@ -11,6 +11,12 @@ type panel =
   ; observe : Store.row -> string option
   }
 
+type channel =
+  { reply : Store.row -> Keeper_fork_dialogue.t -> Keeper_fork.draft ->
+      (Keeper_fork.draft * (Store.row -> Runner.effect_result), string) result
+  ; settled : Store.row -> unit
+  }
+
 let ( let* ) = Result.bind
 
 let wake keeper expected =
@@ -64,8 +70,25 @@ let deliver_parent ~base_path (row : Store.row) ~receipt =
   | Claimed _ -> .
 ;;
 
+(* Nothing reached the channel, so the Keeper's own turn answers the
+   original message. The queue key is the one that the message would have
+   had without a fork. A repeated hand-back finds the same operation. *)
+let hand_back ~base_path (row : Store.row) (d : Keeper_fork_dialogue.t) ~receipt =
+  let keeper = row.input.keeper and message = row.input.context in
+  if Store.receipt row <> Some receipt then Error "fork settlement changed before its hand-back"
+  else
+    let* _ = Keeper_fork_channel.validate ~keeper ~message d in
+    let* operation_id = Keeper_operation_id.of_string (Keeper_fork_dialogue.operation d.address) in
+    match Keeper_owner_registry.submit_connector_operation ~base_path ~keeper_name:keeper
+            ~operation_id ~source:d.source ~input:(Keeper_fork_channel.input ~message) ~offer:None with
+    | Ok (Ordinary_turn _) -> Ok receipt
+    | Ok (Channel_fork _) -> Error "a handed back message met another fork"
+    | Error why -> Error (Keeper_owner_registry.command_error_to_string why)
+;;
+
 let deliver ~base_path (row : Store.row) ~receipt =
   match row.input.source with
+  | Dialogue d when Keeper_fork.Laws.handed_back row.phase -> hand_back ~base_path row d ~receipt
   | Dialogue _ -> Keeper_fork_transcript.deliver ~base_path row ~receipt
   | Thought _ | Panel _ | Panel_delivery _ -> deliver_parent ~base_path row ~receipt
 ;;
@@ -98,11 +121,30 @@ let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~
   Keeper_fork_walk.run ~base_path ~recheck row.input
 ;;
 
-let prepare ~base_path ~owner (row : Store.row) =
+(* An earlier message of this room went back to the Keeper's own turn. An
+   answer now would come before it, so this message goes back behind it. *)
+let after_earlier_messages ~base_path (row : Store.row) (d : Keeper_fork_dialogue.t) =
+  match Eio_guard.run_in_systhread ~label:"keeper-fork-room-order" (fun () ->
+      Keeper_owner_registry.earlier_message_waits ~base_path row d.address) with
+  | Ok false -> Ok ()
+  | Ok true -> Error (Runner.Rejected "an earlier message of this room waits for the Keeper's own turn")
+  | Error why -> Error (Runner.Rejected ("the order of this room could not be read: " ^ why))
+;;
+
+let prepare ~base_path ~(channel : channel) ~owner (row : Store.row) =
+  let compute () =
+    compute ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) in
   match row.input.source with
-  | Dialogue _ -> Runner.Failed (Rejected "no verified connector route")
+  | Dialogue d ->
+    let plan =
+      let* () = after_earlier_messages ~base_path row d in
+      let* decided = compute () in
+      channel.reply row d decided |> Result.map_error (fun why -> Runner.Rejected why) in
+    (match plan with
+     | Ok (draft, issue) -> Runner.Authorized_effect (draft, issue)
+     | Error why -> Runner.Failed why)
   | Thought _ ->
-    (match compute ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) with
+    (match compute () with
      | Ok draft -> Runner.Proposal draft
      | Error why -> Runner.Failed why)
   | Panel _ | Panel_delivery _ -> Runner.Failed (Rejected "a panel requires a verified question")
@@ -136,7 +178,7 @@ let offer ~changed ~base_path ~(panel : panel) ~runner ~keeper ~event =
     | Thought _ | Panel _ | Panel_delivery _ | Dialogue _ -> resume "invitation owner mismatch"
 ;;
 
-let start ~sw ~base_path ~instance ~(panel : panel) =
+let start ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
   (* Panel admission holds the queue lock. Never run an observer or any
      external subscriber there. Collapse consecutive hints per Keeper. *)
   let module Names = Set_util.StringMap in
@@ -171,8 +213,12 @@ let start ~sw ~base_path ~instance ~(panel : panel) =
     { now=Time_compat.now; io; slots; active_owner; capture=panel.capture
     ; panel=(fun ~owner ~same_station row -> panel.prepare row
           ~compute:(fun ~running ~authorize -> compute ~base_path ~owner ~same_station running ~authorize))
-    ; prepare=prepare ~base_path
-    ; deliver=deliver ~base_path; observe=panel.observe; error } in
+    ; prepare=prepare ~base_path ~channel
+    ; deliver=(fun row ~receipt ->
+        let* accepted = deliver ~base_path row ~receipt in
+        channel.settled row;
+        Ok accepted)
+    ; observe=panel.observe; error } in
   let prepare () =
     let* store = io.run (fun () ->
       Store.open_store ~directory:(Common.masc_dir_from_base_path ~base_path))

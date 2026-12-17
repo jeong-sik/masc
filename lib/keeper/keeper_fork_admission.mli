@@ -19,11 +19,14 @@ type decision =
   | Journal_fault of string
 
 val choose :
-  base_path:string -> keeper:string -> offer:offer option ->
+  base_path:string -> keeper:string -> busy:bool -> offer:offer option ->
   operation_id:Keeper_operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t ->
   Keeper_chat_operation_store.t -> (decision, Keeper_chat_operation_store.error) result
 (** Blocking reads of both journals and the ordinary queue. Do not
-    interleave any other admission between [choose] and the commit. *)
+    interleave any other admission between [choose] and the commit.
+    [busy] says that the Keeper runs a turn or has one waiting. A new
+    message starts a fork only then. A message whose fork was handed back
+    is an ordinary one. *)
 
 val submit :
   base_path:string -> meta:Keeper_meta_contract.keeper_meta option ->

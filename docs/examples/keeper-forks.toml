@@ -14,6 +14,14 @@ slots = 2
 # Only single authenticated events with a now or steer wake can fork.
 radio = ["panel-music-sensei", "return-music-sensei"]
 
+# Slack threads and Discord channels, keyed by Slack team ID or Discord guild
+# ID. A fork answers here only while the Keeper is busy with another turn.
+[keepers.music-sensei.slack]
+T0123456789 = ["C0123456789"]
+
+[keepers.music-sensei.discord]
+"123456789012345678" = ["234567890123456789"]
+
 # Independent proposals only. No automatic panel responses.
 [keepers.editor]
 keeper_id = "keeper-715e0e8c-aeff-4fed-8123-89cbb850abb2"

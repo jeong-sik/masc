@@ -294,6 +294,11 @@ let quarantined s obs =
         | Destination_closed -> false))
   | None -> false
 
+(** val held : bool -> ('a1, 'a2, 'a3) phase -> observation -> bool **)
+
+let held channel s obs =
+  (&&) (negb channel) (quarantined s obs)
+
 (** val schedule :
     ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list
     -> ('a1 * 'a2) option **)
@@ -549,8 +554,8 @@ let unique_goal alias exact rows =
 
 (** val seal_evidence : bool -> bool -> 'a1 option -> 'a1 option **)
 
-let seal_evidence held active candidate =
-  if (&&) held active then candidate else None
+let seal_evidence held0 active candidate =
+  if (&&) held0 active then candidate else None
 
 type body_stage =
 | Local_limit
@@ -686,7 +691,6 @@ let shares_destination eq_id a b =
 
 type 'd channel_line =
 | Spoken of 'd
-| Reply_failed
 | Reply_unknown
 | Reply_cancelled
 
@@ -696,15 +700,39 @@ type 'd channel_line =
 let channel_history verified = function
 | Proposed _ -> None
 | Applied (d, r) -> if verified d r then Some (Spoken d) else None
-| Failed _ -> Some Reply_failed
+| Failed _ -> None
 | Cancelled -> Some Reply_cancelled
 | Uncertain (_, _) -> Some Reply_unknown
 
-(** val native_route :
-    operation_record -> operation_record -> bool -> bool -> operation_path **)
+(** val handed_back : ('a1, 'a2, 'a3) phase -> bool **)
 
-let native_route t f offered pending_turn =
-  route_operation t f ((&&) offered (negb pending_turn))
+let handed_back s =
+  match settled s with
+  | Some o ->
+    (match o with
+     | Proposed _ -> false
+     | Applied (_, _) -> false
+     | Failed _ -> true
+     | Cancelled -> false
+     | Uncertain (_, _) -> false)
+  | None -> false
+
+(** val native_route :
+    operation_record -> operation_record -> bool -> bool -> bool -> bool ->
+    operation_path **)
+
+let native_route t f returned offered busy pending_turn =
+  match f with
+  | Unseen ->
+    route_operation t f ((&&) ((&&) offered busy) (negb pending_turn))
+  | Matching ->
+    if returned
+    then route_operation t Unseen false
+    else route_operation t f ((&&) ((&&) offered busy) (negb pending_turn))
+  | Conflict ->
+    route_operation t f ((&&) ((&&) offered busy) (negb pending_turn))
+  | Unavailable_record ->
+    route_operation t f ((&&) ((&&) offered busy) (negb pending_turn))
 
 (** val may_claim_turn :
     ('a1 -> 'a1 -> bool) -> 'a1 conversation_key option -> 'a1
@@ -728,7 +756,7 @@ let same_dialogue_owner eq_id trace_equal expected = function
 (** val room_predecessor : bool -> ('a1, 'a2, 'a3) phase -> bool **)
 
 let room_predecessor same s =
-  (||) ((||) same (occupied s)) (quarantined s Unresolved)
+  (||) same (occupied s)
 
 (** val writer_left_room :
     ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) phase -> bool **)

@@ -110,6 +110,46 @@ accepted answer. The station operator has separate authority.
 Check the station response and playout log. Already aired words remain part
 of the broadcast.
 
+## Answer in Slack and Discord
+
+A Keeper that is busy with a long turn can answer a short message in a Slack
+thread or a Discord channel at the same time. List the channels for each
+workspace. The key is the Slack team ID or the Discord guild ID, and the
+values are channel IDs. Both tables are optional.
+
+```toml
+[keepers.music-sensei.slack]
+T0123456789 = ["C0123456789"]
+
+[keepers.music-sensei.discord]
+"123456789012345678" = ["234567890123456789"]
+```
+
+- A fork starts only while the Keeper is busy: a turn runs or another
+  message waits in its queue. An idle Keeper answers in its own turn, as
+  before. A message whose room already has a message waiting for the
+  Keeper's turn waits behind it.
+- Forks of one room answer one at a time, in order. The next one starts
+  after the earlier answer is in the chat history. If an earlier message of
+  the room went back to the Keeper's turn, the next one goes back too, so
+  the answers keep their order.
+- The fork reads the earlier messages of the same thread or channel from
+  the Keeper's recent chat history. It answers once, without tools, from
+  that conversation and the Keeper's instructions.
+- A message that needs a tool, a file or something the fork does not know
+  goes back to the Keeper's own turn, which answers it once. The same
+  happens when the model's answer is not in the expected format, does not
+  fit in one message (12,000 characters on Slack, 2,000 on Discord), or
+  when access changed before the post.
+- The answer goes to the original Slack thread, or as a reply to the
+  original Discord message, from the bot that ordinary replies use. It is
+  posted at most once. When masc cannot tell whether the post arrived, the
+  chat history records the reply as unconfirmed and masc does not post
+  again. The room then goes on, so a late answer may appear after the next
+  one.
+- Direct messages, messages with files and messages that carry a viewing
+  context stay on the ordinary path.
+
 ## What crosses the boundary
 
 | Stage | Authority and durable observation |

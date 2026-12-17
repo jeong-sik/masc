@@ -54,11 +54,19 @@ export const ACTIVITY_DETAIL_LABELS = {
 
 export type ActivityDetailCode = keyof typeof ACTIVITY_DETAIL_LABELS
 
+/** One file a post sent: its name, media type and size, never its bytes. */
+export interface ChatFile {
+  readonly name: string | null
+  readonly mediaType: string | null
+  readonly bytes: number | null
+}
+
 /** Who said what, read from the Keeper's own record with the page. `missing`:
- * the record no longer holds it. `withheld`: the record names another place. */
+ * the record no longer holds it. `withheld`: the record names another place.
+ * `files` is present only where the record lists what was sent. */
 export type ChatMessage =
   | { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
-      readonly text: string; readonly truncated: boolean }
+      readonly text: string; readonly truncated: boolean; readonly files?: readonly ChatFile[] }
   | { readonly status: 'missing' | 'withheld' }
 
 interface Common {
@@ -207,6 +215,20 @@ function sender(value: unknown) {
   return name && name.replaceAll(invisible, '') ? name : null
 }
 
+function decodeFile(raw: unknown): ChatFile {
+  if (!isRecord(raw)) return invalid()
+  const { media_type: mediaType, bytes } = raw
+  if (mediaType !== null && typeof mediaType !== 'string') return invalid()
+  if (bytes !== null && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0)) return invalid()
+  return { name: sender(raw.name), mediaType: mediaType === null ? null : sanitizeConnectorLabel(mediaType), bytes }
+}
+
+function decodeFiles(raw: unknown): { readonly files?: readonly ChatFile[] } {
+  if (raw === undefined) return {}
+  if (!Array.isArray(raw)) return invalid()
+  return { files: raw.map(decodeFile) }
+}
+
 // One line of plain text: the row has room for two wrapped lines, and the
 // conversation keeps the message's own line breaks and formatting.
 function decodeMessage(raw: unknown, service: Channel): ChatMessage {
@@ -219,7 +241,8 @@ function decodeMessage(raw: unknown, service: Channel): ChatMessage {
   // A line break is a control character too: turn it into a space first.
   const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
   const text = line.replaceAll(invisible, '') ? line : ''
-  return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated }
+  return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated,
+    ...decodeFiles(raw.attachments) }
 }
 
 function decodeReceipt(value: unknown): Receipt {

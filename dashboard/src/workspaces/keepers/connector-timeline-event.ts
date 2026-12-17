@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircle, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircle, MessageCircleQuestion, Paperclip, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath, connectorTimelinePath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -9,7 +9,8 @@ import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
 import { outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
-import { ACTIVITY_DETAIL_LABELS, type ChatMessage } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, type ChatFile, type ChatMessage } from './external-activity'
+import { formatBytes } from '../knowledge/types'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
@@ -76,16 +77,38 @@ interface EventProps {
   toggle: (id: string) => void
 }
 
+// A row has room for a short line of files; the rest are counted.
+const shownFiles = 4
+
+function FileChip({ file }: { file: ChatFile }) {
+  const size = file.bytes === null ? null : formatBytes(file.bytes)
+  return html`<li className="ct-file" title=${file.mediaType ?? undefined}>
+    <${Paperclip} size=${12} aria-hidden="true" />
+    <bdi>${file.name ?? '이름 없는 파일'}</bdi>${size && html` <small>${size}</small>`}
+  </li>`
+}
+
 // What the sender said, or why the row cannot show it. The whole message is in
-// the Keeper's conversation, which the row already opens.
-function MessageLine({ message }: { message: ChatMessage }) {
+// the Keeper's conversation, which the row already opens. An outgoing row's
+// sender is its Keeper; a post also lists the files it sent.
+function MessageLine({ message, sender }: { message: ChatMessage; sender: string | null }) {
   if (message.status !== 'shown') {
     return html`<p className="ct-message" data-empty="true">${message.status === 'missing' ? '원본 기록 없음' : '미리보기 없음'}</p>`
   }
-  return html`<p className="ct-message" data-empty=${message.text ? undefined : 'true'}>
-    ${message.author && html`<strong title=${message.authorId ?? undefined}><bdi>${message.author}</bdi></strong> `}
-    ${message.text ? html`<bdi>${message.text}${message.truncated && '…'}</bdi>` : '본문 없음'}
-  </p>`
+  const author = message.author ?? sender
+  const files = message.files ?? []
+  const rest = files.length - shownFiles
+  return html`
+    ${(message.text || files.length === 0 || author) && html`
+      <p className="ct-message" data-empty=${message.text ? undefined : 'true'}>
+        ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong> `}
+        ${message.text ? html`<bdi>${message.text}${message.truncated && '…'}</bdi>` : files.length === 0 && '본문 없음'}
+      </p>`}
+    ${files.length > 0 && html`
+      <ul className="ct-files" aria-label=${'보낸 파일 ' + files.length + '개'}>
+        ${files.slice(0, shownFiles).map((file, index) => html`<${FileChip} key=${index} file=${file} />`)}
+        ${rest > 0 && html`<li className="ct-file" data-more="true">외 ${rest}개</li>`}
+      </ul>`}`
 }
 
 export function eventStatus(row: TimelineRow) {
@@ -215,7 +238,8 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
         </div>
       </div>
-      ${receipt && receipt.service !== 'webhook' && receipt.message && html`<${MessageLine} message=${receipt.message} />`}
+      ${receipt && receipt.service !== 'webhook' && receipt.message && html`
+        <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`

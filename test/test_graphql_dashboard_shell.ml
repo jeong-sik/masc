@@ -11,8 +11,9 @@
        physical-identity decode caching (zero re-decode on repeated reads,
        immediate update on new snapshot publication, full vs light isolation,
        and bootstrap initializing payload handling).
-    4. [Query.hostDisk] reads the workspace's [.masc] directory, the path the
-       host disk observer measures. *)
+    4. [Query.hostDisk] measures the workspace's [.masc] directory, the path
+       the host disk observer measures, on each read rather than from the
+       probe cache. *)
 
 module Graphql_api = Masc.Graphql_api
 module Graphql_dashboard_shell = Masc.Graphql_dashboard_shell
@@ -55,7 +56,7 @@ let make_caller ~role ~narrowing () : Auth_gate.authenticated =
   ; narrowing
   }
 
-let with_workspace f =
+let with_workspace ?(before_init = fun ~config:_ -> ()) f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -68,6 +69,7 @@ let with_workspace f =
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
+      before_init ~config;
       ignore (Workspace.init config ~agent_name:None);
       f ~base_path ~config)
 
@@ -506,24 +508,44 @@ let test_bootstrap_initializing_snapshot () =
 let host_disk_query =
   {|{
     hostDisk {
-      mascRoot
       status
       healthStatus
       exhaustionTotal
       filesystem {
         __typename
-        ... on DashboardShellDiskFilesystemMeasured { totalBytes capacityPercent }
+        ... on DashboardShellDiskFilesystemMeasured {
+          path
+          totalBytes
+          capacityPercent
+        }
         ... on DashboardShellDiskFilesystemProbeError { error }
       }
     }
   }|}
 
-(* The observer measures [Workspace.masc_dir], so the answer has to measure
-   the same directory for a reader that follows the observer's notice. The
-   answer is this machine's disk: the test checks that the branch it got is
-   decoded whole and agrees with the judgement. *)
-let test_host_disk_reads_the_observed_directory () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+(* The observer measures [Workspace.masc_dir], and a reader that follows its
+   notice has to get a measurement taken after it, so [hostDisk] measures on
+   each read instead of answering from the probe cache. The cache is filled
+   before [.masc] exists, when the probe measures the workspace directory that
+   holds it. An answer from the cache would name that directory; a new
+   measurement names [.masc]. *)
+let fill_the_probe_cache_before_masc_exists ~config =
+  let open Yojson.Safe.Util in
+  let masc_root = Workspace.masc_dir config in
+  let filesystem =
+    Keeper_disk_pressure.snapshot_json ~masc_root () |> member "filesystem"
+  in
+  match filesystem |> member "path" with
+  | `String path ->
+      Alcotest.(check string) "the cached probe measured the workspace"
+        (Filename.dirname masc_root) path
+  | _ ->
+      Alcotest.failf "the probe did not measure: %s"
+        (Yojson.Safe.to_string filesystem)
+
+let test_host_disk_measures_on_each_read () =
+  with_workspace ~before_init:fill_the_probe_cache_before_masc_exists
+  @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
   Alcotest.(check bool)
     "field_permissions declares Query.hostDisk as CanReadState" true
@@ -536,8 +558,6 @@ let test_host_disk_reads_the_observed_directory () =
   let resp = exec_ok ~config host_disk_query in
   Alcotest.(check bool) "no errors" true (resp |> member "errors" = `Null);
   let disk = resp |> member "data" |> member "hostDisk" in
-  Alcotest.(check string) "the observed directory" (Workspace.masc_dir config)
-    (disk |> member "mascRoot" |> to_string);
   let health = disk |> member "healthStatus" |> to_string in
   Alcotest.(check string) "the status the judgement rolls up to"
     (match health with
@@ -549,25 +569,22 @@ let test_host_disk_reads_the_observed_directory () =
      | other -> Alcotest.failf "unknown healthStatus %s" other)
     (disk |> member "status" |> to_string);
   let filesystem = disk |> member "filesystem" in
-  (match filesystem |> member "__typename" |> to_string with
-   | "DashboardShellDiskFilesystemMeasured" ->
-       Alcotest.(check bool) "a measurement is not judged unavailable" false
-         (String.equal health "PROBE_UNAVAILABLE");
-       Alcotest.(check bool) "the total is a positive decimal byte count" true
-         (Int64.compare
-            (Int64.of_string (filesystem |> member "totalBytes" |> to_string))
-            0L
-          > 0);
-       let percent = filesystem |> member "capacityPercent" |> to_number in
-       Alcotest.(check bool) "the used share is a percentage" true
-         (percent >= 0.0 && percent <= 100.0)
-   | "DashboardShellDiskFilesystemProbeError" ->
-       Alcotest.(check bool) "a failed probe is judged unavailable or exhausted"
-         true
-         (List.mem health [ "PROBE_UNAVAILABLE"; "EXHAUSTED_ENOSPC" ]);
-       Alcotest.(check bool) "the probe's error is kept" true
-         (String.length (filesystem |> member "error" |> to_string) > 0)
-   | other -> Alcotest.failf "unknown filesystem member %s" other);
+  Alcotest.(check string) "the directory is measured"
+    "DashboardShellDiskFilesystemMeasured"
+    (filesystem |> member "__typename" |> to_string);
+  Alcotest.(check string) "measured at the read, in the observed directory"
+    (Workspace.masc_dir config)
+    (filesystem |> member "path" |> to_string);
+  Alcotest.(check bool) "a measurement is not judged unavailable" false
+    (String.equal health "PROBE_UNAVAILABLE");
+  Alcotest.(check bool) "the total is a positive decimal byte count" true
+    (Int64.compare
+       (Int64.of_string (filesystem |> member "totalBytes" |> to_string))
+       0L
+     > 0);
+  let percent = filesystem |> member "capacityPercent" |> to_number in
+  Alcotest.(check bool) "the used share is a percentage" true
+    (percent >= 0.0 && percent <= 100.0);
   let player =
     make_caller ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed ()
   in
@@ -586,7 +603,7 @@ let () =
             test_published_snapshot_fast_path_and_cache
         ; Alcotest.test_case "bootstrap initializing snapshot" `Quick
             test_bootstrap_initializing_snapshot
-        ; Alcotest.test_case "hostDisk reads the observed directory" `Quick
-            test_host_disk_reads_the_observed_directory
+        ; Alcotest.test_case "hostDisk measures on each read" `Quick
+            test_host_disk_measures_on_each_read
         ] )
     ]

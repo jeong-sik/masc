@@ -183,11 +183,9 @@ let start ~sw ~base_path ~instance ~(panel : panel) =
     (* An ordinary file/message may be waiting on this room. Only the
        Owner re-evaluates claimability. No journal or transcript lock is
        held and siblings continue even if its mailbox is full. *)
-    Eio.Fiber.fork_daemon ~sw (fun () ->
-      (match Keeper_owner_registry.wake_operation_drain ~base_path ~keeper_name:keeper with
-       | Ok () -> ()
-       | Error why -> error ~keeper:(Some keeper) (Keeper_owner_registry.command_error_to_string why));
-      `Stop_daemon) in
+    match Keeper_owner_registry.wake_operation_drain ~base_path ~keeper_name:keeper with
+    | Ok () -> ()
+    | Error why -> error ~keeper:(Some keeper) (Keeper_owner_registry.command_error_to_string why) in
   let* runner = Keeper_fork_workspace.start ~changed ~released
       ~offer:(offer ~changed ~base_path ~panel) ~sw ~base_path ~prepare hooks in
   Eio.Fiber.fork_daemon ~sw (fun () ->

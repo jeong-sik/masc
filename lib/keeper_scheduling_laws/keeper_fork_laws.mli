@@ -266,3 +266,14 @@ val room_predecessor : bool -> ('a1, 'a2, 'a3) phase -> bool
 val writer_left_room : ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) phase -> bool
 
 val retry_observation : bool -> bool -> bool -> bool -> bool
+
+val handoff_capacity : int -> int
+
+type release_state =
+| Dormant
+| Notifying
+| Notify_again
+
+val signal_release : release_state -> release_state
+
+val finish_release : release_state -> release_state

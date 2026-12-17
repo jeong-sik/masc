@@ -1593,3 +1593,33 @@ Definition retry_observation (missing due changed ready : bool) :=
 Theorem unreadable_reobserved due changed ready :
   retry_observation true due changed ready = true.
 Proof. reflexivity. Qed.
+
+(** A restart may find more receipts than slots. At least one writer
+    can finish an already accepted handoff even when starts are paused.
+    Room release notifications describe current readiness, so one more
+    observation subsumes every signal during the same observation. *)
+Definition handoff_capacity (slots : nat) :=
+  match slots with 0 => 1 | S _ => slots end.
+
+Theorem handoff_capacity_positive n : 0 < handoff_capacity n.
+Proof. destruct n; simpl; lia. Qed.
+Theorem handoff_limit_live n : 0 < n -> handoff_capacity n = n.
+Proof. destruct n; simpl; lia. Qed.
+
+Inductive release_state := Dormant | Notifying | Notify_again.
+Definition signal_release (s : release_state) :=
+  match s with Dormant => Notifying | Notifying | Notify_again => Notify_again end.
+Definition finish_release (s : release_state) :=
+  match s with Notify_again => Notifying | Dormant | Notifying => Dormant end.
+
+Theorem one_followup s :
+  s <> Dormant -> finish_release (signal_release s) = Notifying.
+Proof. destruct s; simpl; congruence. Qed.
+
+Theorem coalesce_release s :
+  s <> Dormant -> signal_release (signal_release s) = signal_release s.
+Proof. destruct s; simpl; congruence. Qed.
+
+Theorem quiet_after_followup s :
+  finish_release (finish_release s) = Dormant.
+Proof. destruct s; reflexivity. Qed.

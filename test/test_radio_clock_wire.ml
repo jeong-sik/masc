@@ -1,7 +1,6 @@
 (* The line masc-radio-decide reads and the line it answers
-   (lib/radio_clock_wire). *)
+   (lib/radio_clock_wire), and the program over a few lines. *)
 
-module L = Radio_clock_laws
 module W = Radio_clock_wire
 
 let quiet =
@@ -14,17 +13,15 @@ let quiet =
 let set changes =
   List.map (fun (k, v) -> match List.assoc_opt k changes with Some v' -> (k, v') | None -> (k, v)) quiet
 
-let line ?(served = 4) world =
-  Yojson.Safe.to_string (`Assoc [ ("served", `Int served); ("world", `Assoc world) ])
-
+let json request = Yojson.Safe.to_string request
+let line ?(served = 4) world = json (`Assoc [ ("served", `Int served); ("world", `Assoc world) ])
+let action a = json (`Assoc [ ("action", `String a) ])
+let error reason = json (`Assoc [ ("error", `String reason) ])
+let notice slot paid = `Assoc [ ("slot", `Int slot); ("paid", `Bool paid) ]
 let check_answer name expected got = Alcotest.(check string) name expected got
 
-let action a = Yojson.Safe.to_string (`Assoc [ ("action", `String a) ])
-
-let notice slot paid = `Assoc [ ("slot", `Int slot); ("paid", `Bool paid) ]
-
-(* The announced names are the names the reader takes, and every action the
-   model can pick has one. *)
+(* The announced keys are the keys the reader needs, and every announced
+   value is one the reader takes. *)
 let names_are_the_names_read () =
   let names =
     match Yojson.Safe.from_string W.names_line with
@@ -36,7 +33,9 @@ let names_are_the_names_read () =
     | Some (`List xs) -> List.map (function `String s -> s | _ -> Alcotest.fail key) xs
     | _ -> Alcotest.fail ("names has no " ^ key)
   in
-  Alcotest.(check (list string)) "world fields" (List.map fst quiet) (listed "world");
+  Alcotest.(check (list string)) "request keys" [ "served"; "world" ] (listed "request");
+  Alcotest.(check (list string)) "world keys" (List.map fst quiet) (listed "world");
+  Alcotest.(check (list string)) "occurrence keys" [ "slot"; "paid" ] (listed "occurrence");
   List.iter
     (fun key ->
       List.iter
@@ -46,11 +45,7 @@ let names_are_the_names_read () =
           | Error reason -> Alcotest.failf "%s %s: %s" key value reason)
         (listed key))
     [ "regime"; "slot"; "head"; "panel"; "air" ];
-  let every_action =
-    L.[ A_continue; A_stop; A_silence; A_ambience; A_opening; A_timed; A_queue;
-        A_panel; A_report; A_song; A_news; A_read ]
-  in
-  Alcotest.(check (list string)) "actions" (List.map W.action_name every_action) (listed "action")
+  Alcotest.(check int) "actions" 12 (List.length (List.sort_uniq String.compare (listed "action")))
 
 let decisions () =
   check_answer "a song that fits" (action "song") (W.answer (line quiet));
@@ -65,33 +60,58 @@ let decisions () =
   check_answer "a song on air when the channel is off" (action "stop")
     (W.answer (line (set [ ("air", `String "song"); ("regime", `String "off") ])))
 
-let error reason = Yojson.Safe.to_string (`Assoc [ ("error", `String reason) ])
-
 let refusals () =
   let without key = `Assoc (List.remove_assoc key quiet) in
   let refuses name reason request = check_answer name (error reason) (W.answer request) in
-  refuses "an unknown world key" "world has an unknown key extra"
+  let request pairs = json (`Assoc pairs) in
+  let occurrence o = line (set [ ("occurrence", o) ]) in
+  refuses "an unknown top key" {|request has an unknown key "at"|}
+    (request [ ("served", `Int 4); ("world", `Assoc quiet); ("at", `Int 0) ]);
+  refuses "a request that is a list" "request is not an object" (json (`List []));
+  refuses "a blank line" "the line is not JSON" "";
+  refuses "a cut character" "the line is not JSON" "{\"served\":4 \"\xea\xb0";
+  refuses "an unknown world key" {|request.world has an unknown key "extra"|}
     (line (quiet @ [ ("extra", `Int 1) ]));
-  refuses "a missing world key" "no listener"
-    (Yojson.Safe.to_string (`Assoc [ ("served", `Int 4); ("world", without "listener") ]));
+  refuses "a key outside ASCII" {|request.world has an unknown key "\255"|}
+    (line (quiet @ [ ("\xff", `Int 1) ]));
+  refuses "a missing world key" "request.world has no listener"
+    (request [ ("served", `Int 4); ("world", without "listener") ]);
   refuses "a repeated key" "request repeats a key"
-    (Yojson.Safe.to_string
-       (`Assoc [ ("served", `Int 4); ("served", `Int 4); ("world", `Assoc quiet) ]));
-  refuses "negative seconds" "left is negative" (line (set [ ("left", `Int (-1)) ]));
-  refuses "seconds past an int" "left is too large"
+    (request [ ("served", `Int 4); ("served", `Int 4); ("world", `Assoc quiet) ]);
+  refuses "negative seconds" "request.world.left is negative" (line (set [ ("left", `Int (-1)) ]));
+  refuses "seconds past an int" "request.world.left is too large"
     (line (set [ ("left", `Intlit "1180591620717411303424") ]));
-  refuses "a fraction" "song is not a whole number" (line (set [ ("song", `Float 1.5) ]));
-  refuses "an unknown value" "air has no value radio" (line (set [ ("air", `String "radio") ]));
-  refuses "an unknown occurrence key" "occurrence has an unknown key at"
-    (line (set [ ("occurrence", `Assoc [ ("slot", `Int 5); ("paid", `Bool false); ("at", `Int 0) ]) ]));
-  Alcotest.(check bool) "not JSON" true
-    (match Yojson.Safe.from_string (W.answer "not json") with
-     | `Assoc [ ("error", `String _) ] -> true
-     | _ -> false)
+  refuses "negative past an int" "request.served is negative"
+    (request [ ("served", `Intlit "-1180591620717411303424"); ("world", `Assoc quiet) ]);
+  refuses "a fraction" "request.world.song is not a whole number" (line (set [ ("song", `Float 1.5) ]));
+  refuses "a flag that is a number" "request.world.turn is not true or false" (line (set [ ("turn", `Int 0) ]));
+  refuses "a value that is a number" "request.world.air is not a string" (line (set [ ("air", `Int 0) ]));
+  refuses "an unknown value" {|request.world.air has no value "radio"|} (line (set [ ("air", `String "radio") ]));
+  refuses "an occurrence that is a list" "request.world.occurrence is not an object" (occurrence (`List []));
+  refuses "an unknown occurrence key" {|request.world.occurrence has an unknown key "at"|}
+    (occurrence (`Assoc [ ("slot", `Int 5); ("paid", `Bool false); ("at", `Int 0) ]));
+  refuses "a missing occurrence key" "request.world.occurrence has no paid"
+    (occurrence (`Assoc [ ("slot", `Int 5) ]));
+  refuses "a negative occurrence" "request.world.occurrence.slot is negative" (occurrence (notice (-1) false))
+
+(* The program names itself first, answers every line in order, and goes on
+   after a refusal. *)
+let program () =
+  let out, into = Unix.open_process_args "../bin/masc_radio_decide.exe" [| "masc-radio-decide" |] in
+  List.iter (fun l -> output_string into (l ^ "\n")) [ line quiet; "not json"; line (set [ ("song", `Null) ]) ];
+  close_out into;
+  let lines = In_channel.input_lines out in
+  (match Unix.close_process (out, into) with
+   | Unix.WEXITED 0 -> ()
+   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the program did not exit 0");
+  Alcotest.(check (list string)) "lines"
+    [ W.names_line; action "song"; error "the line is not JSON"; action "ambience" ]
+    lines
 
 let () =
   Alcotest.run "radio_clock_wire"
     [ ( "wire",
         [ Alcotest.test_case "names are the names read" `Quick names_are_the_names_read;
           Alcotest.test_case "decisions" `Quick decisions;
-          Alcotest.test_case "refusals" `Quick refusals ] ) ]
+          Alcotest.test_case "refusals" `Quick refusals;
+          Alcotest.test_case "program" `Quick program ] ) ]

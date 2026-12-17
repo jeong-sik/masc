@@ -6,14 +6,17 @@
 
     A request names every field and nothing else. Lengths and seconds are
     whole numbers of seconds, never negative. A request that breaks either
-    rule gets an error line, and the next line is read as usual. *)
+    rule gets an error line, and the next line is read as usual. A reason
+    quotes the line's keys and values with OCaml escapes, so every answer is
+    printable ASCII. *)
 
 type request = { served : int; world : Radio_clock_laws.world }
 
 val names_line : string
 (** The first line the program writes: every field and every name it
     reads or writes. The worker compares it with its own list and does not
-    ask a program whose list differs. *)
+    ask a program whose list differs. A model that decides differently
+    under the same names passes this check. *)
 
 val request_of_line : string -> (request, string) result
 

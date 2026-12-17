@@ -6,4 +6,5 @@
 (library
  (name radio_clock_wire)
  (public_name masc.radio_clock_wire)
- (libraries masc.radio_clock_laws yojson))
+ (libraries masc.radio_clock_laws yojson)
+ (preprocess (pps ppx_enumerate)))

@@ -1512,7 +1512,6 @@ type pass = {
   unread : string list;
       (* The patch folder or files that could not be read
          ([patches_read]). *)
-  patches : Patchbay_toml.patch_doc list;  (* The enabled ones it read. *)
   effects : Patchbay_engine.dispatched_effect list;
   run :
     Patchbay_engine.dispatched_effect list ->
@@ -1589,16 +1588,16 @@ let whole_pass (plan : unit -> pass) =
       let pass = plan () in
       match pass.unread with
       | _ :: _ as unread -> Error (patches_unread_detail unread)
-      | [] -> Ok (pass, pass.run pass.effects)
+      | [] -> Ok (pass.run pass.effects)
     with
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn -> Error (Printexc.to_string exn)
-    | (Error (_ : string) | Ok ((_ : pass), _)) as answer -> answer
+    | answer -> answer
 
 let kept_pass ~on_refusal plan =
   match whole_pass plan with
   | Error held -> Error held
-  | Ok ((_ : pass), routed) -> (
+  | Ok routed -> (
       match after_pass ~on_refusal routed with
       | Row_kept (Kept_server_stopping why | Kept_receiver_refused why) ->
           Error why
@@ -1629,13 +1628,9 @@ let reaches_a_receiver = function
    keeps the cable waiting, whatever the others on its way answered: one that
    took the event finds it held the next time. A cable whose filter, Gate or
    Switch let nothing through reached nobody. *)
-let walk_send_result ~patches ~patch_id routed cable_id =
+let walk_send_result ~patch routed cable_id =
   let way =
-    match
-      List.find_opt
-        (fun (patch : Patchbay_toml.patch_doc) -> String.equal patch.id patch_id)
-        patches
-    with
+    match patch with
     | None -> []
     | Some patch -> Patchbay_engine.onward_cables ~patch cable_id
   in
@@ -1673,18 +1668,27 @@ let walk_send_result ~patches ~patch_id routed cable_id =
       then Patch_walk_laws.Send_already_accepted
       else Patch_walk_laws.Send_refused
 
-(* Which cables a pass starts from. A walk's end goes only through cables of
-   the patch that declares the walk. *)
+(* Which cables a pass starts from. [Every_cable] is every cable of the
+   patches as they stand when the pass starts. A walk's end goes only through
+   cables of the patch that declares the walk, in the patches its host
+   read. *)
 type via =
   | Every_cable
-  | Walk_cables of { patch_id : string; cable_ids : string list }
+  | Walk_cables of {
+      patches : patches_read;
+      patch_id : string;
+      cable_ids : string list;
+    }
 
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
     ?outcome ?(via = Every_cable) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) : pass =
   let config_root = config_root_of config in
-  let { enabled = enabled_patches; unread = patches_unread } =
-    read_patches ~config_root
+  let { enabled = enabled_patches; unread = patches_unread }, step =
+    match via with
+    | Every_cable -> (read_patches ~config_root, Patchbay_engine.step_trigger)
+    | Walk_cables { patches; patch_id; cable_ids } ->
+        (patches, Patchbay_engine.step_walk_end ~patch_id ~cable_ids)
   in
   let now = match now with Some t -> t | None -> Time_compat.now () in
   match enabled_patches with
@@ -1692,7 +1696,6 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       {
         passed_at = now;
         unread = patches_unread;
-        patches = [];
         effects = [];
         run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
       }
@@ -1717,12 +1720,6 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       let members_unread = members_unread_of unread in
       let group_scan = group_scan unread in
       let unread_members = List.map fst unread.declarations in
-      let step =
-        match via with
-        | Every_cable -> Patchbay_engine.step_trigger
-        | Walk_cables { patch_id; cable_ids } ->
-            Patchbay_engine.step_walk_end ~patch_id ~cable_ids
-      in
       let effects =
         step ~patches:enabled_patches ~rosters
           ~owner_of_subject
@@ -1759,7 +1756,6 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       {
         passed_at = now;
         unread = patches_unread;
-        patches = enabled_patches;
         effects;
         run;
       }
@@ -1784,38 +1780,36 @@ and emit_for_host ~config : host_emit =
       plan ~config ~happened_at ?outcome ~subject_owner:Owner_in_backlog
         envelope)
 
-(* How a walk's result leaves. The host keeps its receipt owing the result
-   until every cable it settled with has an answer, and asks again on the
-   next maintenance tick for the cables that have none. *)
+(* How a walk's result leaves. The host compares the patch read here with the
+   one its receipt settled with, and the result is routed by the same
+   reading. Were the patches read again, one saved in between could lead a
+   waiting cable to another receiver. The host keeps its receipt owing the
+   result until every cable it settled with has an answer, and asks again on
+   the next maintenance tick for the cables that have none. *)
 and walk_exits ~config : Patchbay_walk_host.exits =
-  {
-    wiring =
-      (fun ~patch_id ->
-        let { enabled; unread } =
-          read_patches ~config_root:(config_root_of config)
-        in
-        match unread with
-        | _ :: _ -> Error (patches_unread_detail unread)
-        | [] ->
-            Ok
-              (List.find_opt
-                 (fun (patch : Patchbay_toml.patch_doc) ->
-                   String.equal patch.id patch_id)
-                 enabled));
-    send =
-      (fun ~patch_id ~cable_ids ~happened_at ~outcome envelope ->
+ fun ~patch_id ->
+  let patches = read_patches ~config_root:(config_root_of config) in
+  match patches.unread with
+  | _ :: _ as unread -> Error (patches_unread_detail unread)
+  | [] ->
+      let patch =
+        List.find_opt
+          (fun (patch : Patchbay_toml.patch_doc) ->
+            String.equal patch.id patch_id)
+          patches.enabled
+      in
+      let send ~cable_ids ~happened_at ~outcome envelope =
         whole_pass (fun () ->
             plan ~config ~happened_at ?outcome
-              ~via:(Walk_cables { patch_id; cable_ids })
+              ~via:(Walk_cables { patches; patch_id; cable_ids })
               ~subject_owner:Owner_in_backlog envelope)
-        |> Result.map (fun (pass, routed) ->
+        |> Result.map (fun routed ->
                List.map
                  (fun cable_id ->
-                   ( cable_id,
-                     walk_send_result ~patches:pass.patches ~patch_id routed
-                       cable_id ))
-                 cable_ids));
-  }
+                   (cable_id, walk_send_result ~patch routed cable_id))
+                 cable_ids)
+      in
+      Ok { patch; send }
 
 let route_trigger ~config ?now ?goal_links ~subject_owner envelope =
   List.map fst (route ~config ?now ?goal_links ~subject_owner envelope)

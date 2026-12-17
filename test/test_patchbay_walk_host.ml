@@ -378,14 +378,12 @@ let test_only_waiting_cables_are_sent_again () =
   let wired = ref (Error "a patch file is not read") in
   let sent = ref [] in
   let answer = ref (fun (_ : string) -> Laws.Send_retry_later) in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome
-             (envelope : S.trigger_envelope) ->
-          sent := (cable_ids, outcome, envelope.event_id) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome (envelope : S.trigger_envelope) =
+    sent := (cable_ids, outcome, envelope.event_id) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids)
+  in
+  let exits ~patch_id:_ =
+    Result.map (fun patch -> { Host.patch = Some patch; send }) !wired
   in
   let walk = walk_named first "lookup" in
   let task_id = create_task config "Ship the importer" in
@@ -452,21 +450,20 @@ let test_a_patch_saved_while_a_result_goes_out () =
   save_patch ~base_path (told "watcher");
   let walk = walk_named (read_patch (told "watcher")) "lookup" in
   let exits = Masc.Patchbay_runtime.walk_exits ~config in
-  let not_sent =
-    { exits with
-      Host.send =
-        (fun ~patch_id:_ ~cable_ids:_ ~happened_at:_ ~outcome:_ _ ->
-          Error "nothing is sent yet")
-    }
+  let not_sent ~patch_id =
+    Result.map
+      (fun reading ->
+        { reading with
+          Host.send =
+            (fun ~cable_ids:_ ~happened_at:_ ~outcome:_ _ ->
+              Error "nothing is sent yet")
+        })
+      (exits ~patch_id)
   in
-  let saved_after_the_reading =
-    { exits with
-      Host.wiring =
-        (fun ~patch_id ->
-          let read = exits.wiring ~patch_id in
-          save_patch ~base_path (told "alpha");
-          read)
-    }
+  let saved_after_the_reading ~patch_id =
+    let reading = exits ~patch_id in
+    save_patch ~base_path (told "alpha");
+    reading
   in
   let task_id = create_task config "Ship the importer" in
   let (_ : string) =
@@ -540,13 +537,12 @@ let test_a_start_takes_up_left_walks () =
   let now = read_patch (patch_text ~second:"Read it twice." cables) in
   let wired = ref (Ok taken) in
   let sent = ref [] in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
-          sent := (cable_ids, outcome) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome _ =
+    sent := (cable_ids, outcome) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
+  in
+  let exits ~patch_id:_ =
+    Result.map (fun patch -> { Host.patch = Some patch; send }) !wired
   in
   let lookup = walk_named taken "lookup" and second = walk_named taken "second" in
   let task_id = create_task config "Ship the importer" in
@@ -642,14 +638,11 @@ let test_a_walk_reads_its_host_memory () =
   in
   let walk = walk_named patch "second" in
   let sent = ref [] in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Ok (Some patch))
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
-          sent := (cable_ids, outcome) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome _ =
+    sent := (cable_ids, outcome) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
+  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
   let task_id = create_task config "Ship the importer" in
   let friday = Memory.render ~facts:[ memory_fact "the launch is on Friday" ] in
   let monday = Memory.render ~facts:[ memory_fact "the launch is on Monday" ] in
@@ -745,14 +738,11 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
   let reviewer = Patchbay_walks.Reviewed_by checker in
   let wired = ref patch in
   let sent = ref [] in
-  let exits =
-    { Host.wiring = (fun ~patch_id:_ -> Ok (Some !wired))
-    ; send =
-        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome _ ->
-          sent := (cable_ids, outcome) :: !sent;
-          Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids))
-    }
+  let send ~cable_ids ~happened_at:_ ~outcome _ =
+    sent := (cable_ids, outcome) :: !sent;
+    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
+  let exits ~patch_id:_ = Ok { Host.patch = Some !wired; send } in
   let task_id = create_task config "Ship the importer" in
   let event event_id = task_event ~event_id ~task_id in
   let note = Memory.render ~facts:[ memory_fact "answers name no customer" ] in

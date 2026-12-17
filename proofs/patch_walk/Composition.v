@@ -381,10 +381,10 @@ Proof.
     exists i. split; [assumption|now apply id_exact].
 Qed.
 
-(** [docs] are the patches that the router reads for the step and keeps.
-    While the patch is one of them as it stood when the receipt settled, each
-    cable that still waits for the result starts. None is dropped before its
-    filter and its gate are asked. *)
+(** Of the patches in the pass's reading, [docs] are those that the router
+    keeps for the step. While the patch is one of them as it stood when the
+    receipt settled, each cable that still waits for the result starts. None
+    is dropped before its filter and its gate are asked. *)
 Theorem every_recorded_cable_starts w d rs docs i :
   In d docs -> In i (waiting w d) -> In (i, W.Recipient_pending) rs ->
   exists c, id c = i /\ In c (cables d) /\
@@ -399,10 +399,11 @@ Proof.
   now apply send_now_iff.
 Qed.
 
-(** Nothing else starts when the router reads the patch that the host read.
+(** Nothing else starts when the router goes by the patch that the host read.
     The result then goes out only on a cable that waits for it, as that cable
     stood when the receipt settled, so it reaches no receiver that was wired
-    later. The runtime does not ensure this condition
+    later. The condition holds because the host's comparison and the route
+    share one reading of the patches. Two readings would not give it
     ([a_save_between_the_readings]). *)
 Theorem no_later_receiver w d now rs docs p c :
   (forall x, In x docs -> patch x = patch d -> Some x = now) ->
@@ -504,10 +505,10 @@ Theorem neither_check_alone :
     [(1, leaving); (1, rewired)].
 Proof. repeat split. Qed.
 
-(** The host compares one reading of the patch, and the router reads it once
-    more. No lock and no second comparison joins the two. A patch saved
-    between them, with cable 0 led to another receiver, sends the result
-    there. *)
+(** Why the comparison and the route share one reading. If the router read
+    the patch once more after the host compared it, a patch saved in between
+    could lead cable 0 to another receiver, and the result would start that
+    cable. *)
 Definition led_away := {| id := 0; owner := @Walk nat nat 7; beyond := 2 |}.
 Definition saved := {| patch := 1; cables := [led_away]; rest := tt |}.
 

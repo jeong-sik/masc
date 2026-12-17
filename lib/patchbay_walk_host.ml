@@ -10,16 +10,17 @@ module Run = Keeper_patch_walk_run
 let ( let* ) = Result.bind
 let stored result = Result.map_error Patch_walk_store_error.to_string result
 
-type exits = {
-  wiring : patch_id:string -> (Patchbay_toml.patch_doc option, string) result;
+type reading = {
+  patch : Patchbay_toml.patch_doc option;
   send :
-    patch_id:string ->
     cable_ids:string list ->
     happened_at:float ->
     outcome:string option ->
     Patchbay_signal.trigger_envelope ->
     ((string * Laws.send_result) list, string) result;
 }
+
+type exits = patch_id:string -> (reading, string) result
 
 type ground = {
   fork : (unit -> unit) -> unit;
@@ -137,23 +138,22 @@ let outcome_text ~masc_dir result =
 
 (* The cables the result goes out on are fixed here, from the patch as it
    stands when the walk ends. One added later gets no past answer. *)
-let settle ~masc_dir ~exits (receipt : R.t) result =
-  let* patch = exits.wiring ~patch_id:(patch_id_of receipt.key) in
+let settle ~masc_dir ~(exits : exits) (receipt : R.t) result =
+  let* { patch; send = _ } = exits ~patch_id:(patch_id_of receipt.key) in
   stored
     (Rc.settle ~masc_dir ~key:receipt.key ~result
        ~recipients:(end_cables patch (end_envelope receipt result))
        ~wiring_rev:(wiring_rev patch) ~now:(Time_compat.now ()))
 
 (* Sends what a settled receipt owes and closes it once no cable waits. *)
-let publish_settled ~masc_dir ~exits (receipt : R.t)
+let publish_settled ~masc_dir ~(exits : exits) (receipt : R.t)
     (settlement : R.settlement) =
   let key = receipt.key in
-  let patch_id = patch_id_of key in
   let envelope = end_envelope receipt settlement.result in
-  let* patch = exits.wiring ~patch_id in
+  let* { patch; send } = exits ~patch_id:(patch_id_of key) in
   (* A cable waits only on the wiring it settled with. Once the patch is
      edited the same cable may lead to another receiver, and a past answer
-     goes to no new one. *)
+     goes to no new one. [send] goes by the patch compared here. *)
   let allowed_now =
     if String.equal (wiring_rev patch) settlement.wiring_rev then
       end_cables patch envelope
@@ -168,8 +168,7 @@ let publish_settled ~masc_dir ~exits (receipt : R.t)
     | _ :: _ as cable_ids ->
         let* outcome = outcome_text ~masc_dir settlement.result in
         let* results =
-          exits.send ~patch_id ~cable_ids ~happened_at:settlement.settled_at
-            ~outcome envelope
+          send ~cable_ids ~happened_at:settlement.settled_at ~outcome envelope
         in
         List.fold_left
           (fun waiting (recipient, result) ->
@@ -472,7 +471,7 @@ let walk_taken declared (receipt : R.t) =
    take and the run.
    A result found here settles as a walk's end does, on the next step that
    can read the patches. *)
-let resume_claim ~masc_dir ~ground ~exits hex =
+let resume_claim ~masc_dir ~ground ~(exits : exits) hex =
   let ended result =
     Unsettled.note ~masc_dir hex result;
     publish_listed ~masc_dir ~exits [ hex ];
@@ -482,7 +481,7 @@ let resume_claim ~masc_dir ~ground ~exits hex =
   match receipt with
   | None | Some { R.stage = R.Settled _ | R.Emitted _; _ } -> Ok ()
   | Some { R.stage = R.Claimed _; key; claim = _ } -> (
-      let* patch = exits.wiring ~patch_id:(patch_id_of key) in
+      let* { patch; send = _ } = exits ~patch_id:(patch_id_of key) in
       let* ground = ground () in
       let* declared = declared_now ~ground patch key in
       let* restart = stored (Rs.on_restart ~masc_dir key) in

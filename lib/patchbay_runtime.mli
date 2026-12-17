@@ -419,11 +419,11 @@ val install : unit -> unit
     has the name. *)
 
 val walk_exits : config:Workspace.config -> Patchbay_walk_host.exits
-(** How a walk's result leaves ({!Patchbay_walk_host}): the enabled patch as
-    it stands, and one routing step through the cables the result waits on.
-    A cable whose receiver has to be asked again waits for the next
-    maintenance tick; one whose filter, Gate or Switch let nothing through,
-    or whose receiver refused for good, got nothing. *)
+(** How a walk's result leaves ({!Patchbay_walk_host}): one reading of the
+    enabled patches, and one routing step by that reading through the cables
+    the result waits on. A cable whose receiver has to be asked again waits
+    for the next maintenance tick; one whose filter, Gate or Switch let
+    nothing through, or whose receiver refused for good, got nothing. *)
 
 val recover_fusion_runs : config:Workspace.config -> unit
 (** Publishes [out.degraded] for every deliberation a stopped server left

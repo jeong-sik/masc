@@ -64,7 +64,7 @@ Definition make_node {A R : Type}
    ; batch_offset :=
        match matches with
        | [] => 0
-       | _ :: _ => S (fold_left (fun offset node => max offset (batch_offset node)) matches 0)
+       | _ :: _ => S (fold_left (fun offset node => Nat.max offset (batch_offset node)) matches 0)
        end
    ; node_scopes := snd current
   |}.
@@ -81,7 +81,7 @@ Fixpoint build_nodes_acc {A R : Type}
   end.
 
 Definition max_offset {A R : Type} (planned : list (scoped_node A R)) : nat :=
-  fold_left (fun offset node => max offset (batch_offset node)) planned 0.
+  fold_left (fun offset node => Nat.max offset (batch_offset node)) planned 0.
 
 Definition count_offset {A R : Type} (offset : nat)
     (planned : list (scoped_node A R)) : nat :=
@@ -188,7 +188,7 @@ Fixpoint effective_limit (limits : list (option nat)) : option nat :=
   | None :: rest => effective_limit rest
   | Some current :: rest =>
       match effective_limit rest with
-      | Some other => Some (min current other)
+      | Some other => Some (Nat.min current other)
       | None => Some current
       end
   end.
@@ -277,7 +277,7 @@ Theorem make_node_offset :
       match predecessor_nodes conflict (snd current) prior with
       | [] => 0
       | _ :: _ =>
-          S (fold_left (fun offset node => max offset (batch_offset node))
+          S (fold_left (fun offset node => Nat.max offset (batch_offset node))
             (predecessor_nodes conflict (snd current) prior) 0)
       end.
 Proof. reflexivity. Qed.

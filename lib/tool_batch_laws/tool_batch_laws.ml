@@ -18,30 +18,6 @@ let app x =
     | a :: l1 -> a :: (app0 l1 m)
   in app0 x
 
-(** val max : int -> int -> int **)
-
-let rec max n m =
-  (fun z s n -> if n = 0 then z () else s (n - 1))
-    (fun _ -> m)
-    (fun n' ->
-    (fun z s n -> if n = 0 then z () else s (n - 1))
-      (fun _ -> n)
-      (fun m' -> Stdlib.Int.succ (max n' m'))
-      m)
-    n
-
-(** val min : int -> int -> int **)
-
-let rec min n m =
-  (fun z s n -> if n = 0 then z () else s (n - 1))
-    (fun _ -> 0)
-    (fun n' ->
-    (fun z s n -> if n = 0 then z () else s (n - 1))
-      (fun _ -> 0)
-      (fun m' -> Stdlib.Int.succ (min n' m'))
-      m)
-    n
-
 module Nat =
  struct
  end
@@ -140,8 +116,9 @@ let make_node conflict index current prior =
    | [] -> 0
    | _ :: _ ->
      Stdlib.Int.succ
-       (fold_left (fun offset node -> max offset node.batch_offset) matches 0));
-  node_scopes = (snd current) }
+       (fold_left (fun offset node ->
+         Stdlib.Int.max offset node.batch_offset) matches 0)); node_scopes =
+  (snd current) }
 
 (** val build_nodes_acc :
     ('a2 -> 'a2 -> bool) -> int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2
@@ -157,7 +134,8 @@ let rec build_nodes_acc conflict next prior = function
 (** val max_offset : ('a1, 'a2) scoped_node list -> int **)
 
 let max_offset planned =
-  fold_left (fun offset node -> max offset node.batch_offset) planned 0
+  fold_left (fun offset node -> Stdlib.Int.max offset node.batch_offset)
+    planned 0
 
 (** val count_offset : int -> ('a1, 'a2) scoped_node list -> int **)
 
@@ -306,7 +284,7 @@ let rec effective_limit = function
   (match o with
    | Some current ->
      (match effective_limit rest with
-      | Some other -> Some (min current other)
+      | Some other -> Some (Stdlib.Int.min current other)
       | None -> Some current)
    | None -> effective_limit rest)
 

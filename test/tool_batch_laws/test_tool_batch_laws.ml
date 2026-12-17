@@ -23,7 +23,9 @@ let test_effective_limit () =
   check (option int) "minimum declared" (Some 2)
     (effective_limit [ None; Some 4; Some 2; None ]);
   check (option int) "minimum is order independent" (Some 1)
-    (effective_limit [ Some 2; Some 4; Some 1 ])
+    (effective_limit [ Some 2; Some 4; Some 1 ]);
+  check (option int) "large declared limits do not recurse by value" (Some max_int)
+    (effective_limit [ Some max_int; Some max_int ])
 ;;
 
 let test_scoped_group_dag_and_offsets () =

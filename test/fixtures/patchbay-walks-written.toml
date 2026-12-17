@@ -1,0 +1,14 @@
+[[walks]]
+id = "imp-guest"
+keeper = "imp"
+tools = ["masc_web_search"]
+memory = "none"
+review = "imp-guest-check"
+instructions = "Answer \"briefly\"."
+
+[[walks]]
+id = "imp-guest-check"
+keeper = "imp"
+tools = []
+memory = "digest"
+instructions = ""

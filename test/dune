@@ -5819,6 +5819,7 @@
 (test
  (name test_patchbay_core)
  (modules test_patchbay_core)
+ (deps fixtures/patchbay-walks-written.toml)
  (libraries
   alcotest
   yojson

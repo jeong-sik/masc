@@ -31,6 +31,7 @@ let walk =
   ; keeper = "walk-host"
   ; tools = [ Laws.Web_search ]
   ; memory = Laws.Memory_none
+  ; review = None
   ; instructions = "WALK INSTRUCTIONS"
   }
 ;;

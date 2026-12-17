@@ -35,8 +35,9 @@ type finished =
 
 type error =
   | Review_not_run
-      (** {!Patch_walk_laws.after_walk} asked for a review. Layer 1 runs
-          none, and no walk it parses declares one. *)
+      (** {!Patch_walk_laws.after_walk} asked for a review: the walk names
+          a reviewer and answered. No review runs yet (§6 layer 2), so the
+          draft is dropped and the caller ends the walk failed. *)
 
 val run :
   pool:pool ->

@@ -106,6 +106,8 @@ instructions = """
 - `memory`: `"none"` 또는 `"digest"`(§3.8). 적지 않으면 `none` 이다.
 - `instructions`: walk 의 지시문. 비워도 된다.
 - `review`: 검토자 walk 의 `id`(§3.7). 없으면 검토하지 않는다.
+  - TOML 에는 「없음」을 적는 값이 없다. 그래서 서버와 대시보드 편집기는 패치를 저장할 때 검토자가 없는 walk 에 `review` 줄을 쓰지 않는다.
+  - 서버와 편집기는 walk 한 개를 같은 칸, 같은 순서의 줄들로 쓴다. 편집기가 줄 하나를 빠뜨리면 그 칸은 기본값으로 읽힌다. `review` 가 빠지면 검토 없는 walk 가 된다. 그래서 두 쪽의 시험이 같은 파일(`test/fixtures/patchbay-walks-written.toml`)을 읽고, 자기가 쓴 줄들이 그 파일과 같은지 본다. 이 시험은 그 파일에 적힌 칸만 지킨다. 칸을 더하면 그 파일에도 더한다.
 - 모르는 칸은 케이블처럼 거절한다(`patchbay_toml.ml:740-846`).
 - 정의를 패치에 두는 까닭: 흐름과 제약을 한 파일에서 읽게 하려는 것이 사용자 결정이다. Fusion 프리셋은 여러 패치가 함께 쓰는 모델 조합이고, walk 는 한 흐름의 부품이다.
 
@@ -159,7 +161,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - 키는 `(patch id, walk id, event id)` 다. 같은 사건을 꽂는 케이블이 여럿이어도 영수증을 하나만 만든다. 그래서 Fusion 과 달리 케이블은 키에 넣지 않는다.
 - 단계: `Claimed { policy; input }` → `Settled of result` → `Emitted`.
   - `input`: walk 에 준 글과 사건의 주제. 가져갈 때 한 번 읽어 적는다. 답은 이 둘의 digest 에 묶인다. 다시 돌 때는 같은 글로 돈다. 그 사이 Task 나 글이 바뀌어도 다시 읽지 않는다. 사건이 가리키는 기록은 Fusion 심의와 같은 함수(`Patchbay_fusion_brief.read`)로 읽는다. 읽지 못하면 영수증을 만들지 않는다. 그 케이블의 통과 기록에 거절과 까닭을 남기고, `out.failed` 는 울리지 않는다.
-  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판. 선언 해시는 `id`, `keeper`, `instructions`, `memory`, `tools` 를 묶는다. 기억판은 walk 에 준 기억 블록의 sha256 이다(§3.8). 기억을 읽지 않는 walk 는 기억판이 없다.
+  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판. 선언 해시는 `id`, `keeper`, `instructions`, `memory`, `tools` 를 묶고, 검토자를 적은 walk 는 검토자의 `id` 도 묶는다. 검토자가 선언한 내용은 이 해시에 없다. 기억판은 walk 에 준 기억 블록의 sha256 이다(§3.8). 기억을 읽지 않는 walk 는 기억판이 없다.
   - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
   - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.
 - 답 본문은 walk 답 저장소에 먼저 쓰고, 그 ref 로 `Settled` 를 적는다. `out.answered` 는 그 ref 를 싣는다. ref 는 `walk_result` 포인터이고 `id` 는 영수증 id, `revision_digest` 는 답 파일의 digest 다. `out.blocked` 와 `out.failed` 는 까닭 코드만 싣고 포인터는 싣지 않는다. 저장소는 워크스페이스의 walk 폴더이고, 보관 일수는 TOML(`[patch_walks] answer_retention_days`)에 둔다. 서버가 하루에 한 번 지난 답 폴더를 지운다. 도구 호출 기록도 그 폴더에 있어 같이 지워진다. 영수증은 지우지 않는다.

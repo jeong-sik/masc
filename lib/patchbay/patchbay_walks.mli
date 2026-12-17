@@ -3,8 +3,7 @@
     the Rocq-extracted {!Patch_walk_laws.check} on them (§3.10, §3.11).
 
     A cable into a walk's [in.run] runs it ({!Patchbay_engine.step_trigger}
-    gives the effect, the walk host runs it). [review] is not read yet (§6
-    layer 2): every walk has no reviewer. *)
+    gives the effect, the walk host runs it). *)
 
 type walk = {
   id : Patchbay_first_class.slug;
@@ -18,6 +17,12 @@ type walk = {
   memory : Patch_walk_laws.memory_mode;
       (** [memory = "digest"] gives the walk a summary of its host's
           remembered facts (§3.8); a walk without the key has none. *)
+  review : Patchbay_first_class.slug option;
+      (** The walk of the same patch that reviews this walk's answers
+          (§3.7); a walk without the key names none. The law refuses a
+          reviewer the patch does not declare ([Review_missing]), and holds
+          the reviewer to [Reviewer_has_review], [Reviewer_sends_outside]
+          and [Reviewer_wired]. *)
   instructions : string;
 }
 
@@ -36,9 +41,8 @@ val memory_name : Patch_walk_laws.memory_mode -> string
 (** Why one [[[walks]]] table was refused. *)
 type parse_error =
   | Unknown_key of string
-      (** Not [id], [keeper], [tools], [memory] or [instructions]. [review]
-          is unknown here: its runtime does not exist yet, and a walk that
-          read it would send answers nobody reviewed. *)
+      (** Not [id], [keeper], [tools], [memory], [review] or
+          [instructions]. *)
   | Duplicate_key of string
   | Missing_id
   | Missing_keeper
@@ -52,24 +56,28 @@ type parse_error =
   | Unknown_tool of string  (** A name {!walk_tool_of_name} does not know. *)
   | Duplicate_tool of string
   | Unknown_memory of string  (** Not ["none"] or ["digest"]. *)
+  | Invalid_review of string
+      (** {!Patchbay_first_class.validate_slug}'s reason. *)
 
 val parse_error_to_string : parse_error -> string
 
 val parse_walk : (string * Otoml.t) list -> (walk, parse_error) result
 (** One [[[walks]]] table, from the key-value pairs of the table. [id] and
-    [keeper] are required; [tools] defaults to none, [memory] to ["none"]
-    and [instructions] to the empty string. *)
+    [keeper] are required; [tools] defaults to none, [memory] to ["none"],
+    [review] to no reviewer and [instructions] to the empty string. *)
 
 val to_toml : quote:(string -> string) -> walk -> string
-(** One [[[walks]]] table with every key, led by a blank line. [quote] makes
-    a TOML basic string of its argument. {!parse_walk} reads the table back
-    to the same walk. *)
+(** One [[[walks]]] table, led by a blank line: every key but [review],
+    which is written only for a walk that names a reviewer. [quote] makes a
+    TOML basic string of its argument. {!parse_walk} reads the table back to
+    the same walk. *)
 
 val declaration_hash : walk -> string
 (** The sha256 of every key of the declaration, with [tools] in the order a
     run offers them ({!Patch_walk_laws.run_tools}). A walk's receipt keeps it
     ({!Patch_walk_key.policy}), so two declarations that run differently never
-    share one. *)
+    share one. The reviewer is named by its id: what the reviewer itself
+    declares is not in this hash. *)
 
 (** A Slack guest app as the law names one. Guest jacks land in §6 layer 3;
     until then no cable names a guest app, and this type has no value. *)
@@ -101,8 +109,8 @@ val law_decl :
   walk ->
   law_walk Patch_walk_laws.walk_decl
 (** The walk [walk] of the patch [patch_id] as the law reads it, with its
-    [memory] and no reviewer until the review part of §6 layer 2. {!check}
-    and a walk's run read the same declaration through this. *)
+    [memory] and the reviewer it names. {!check} and a walk's run read the
+    same declaration through this. *)
 
 val check :
   is_operator_keeper:(string -> bool) ->

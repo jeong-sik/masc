@@ -111,9 +111,10 @@ type finished =
 
 type error = Review_not_run
 
-(* The declaration the law reads, with what the run learned of its host.
-   Layer 1 declares no review, so a [Needs_review] is an error, not an
-   outcome. *)
+(* The declaration the law reads, with what the run learned of its host. A
+   walk that names a reviewer and answers gets [Needs_review]. No review runs
+   here yet (§6 layer 2), so that is an error, not an outcome: the draft goes
+   nowhere. *)
 let decide ~patch_id ~(walk : Patchbay_walks.walk) ~host_is_operator ~cleanup walk_end =
   let decl =
     Patchbay_walks.law_decl

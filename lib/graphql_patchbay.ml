@@ -4122,6 +4122,16 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (w : Patchbay_walks.walk) ->
               Patchbay_walks.memory_name w.memory)
+        ; Schema.field "review"
+            ~doc:
+              "The id of the walk that reviews this walk's answers; null \
+               when it names none. A client that writes the patch back \
+               writes it as read: a walk saved without it is no longer \
+               reviewed."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) ->
+              Option.map Patchbay_first_class.slug_to_string w.review)
         ; Schema.field "instructions"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

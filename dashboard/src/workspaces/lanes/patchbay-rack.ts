@@ -4733,19 +4733,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
   useEffect(() => {
     if (patchesRead) onShownPatchChangeRef.current?.(shownSavedPatchId)
   }, [patchesRead, shownSavedPatchId])
-  const headBaseline = useMemo<Pick<PatchbayPatch, 'archetype' | 'cover'> | null>(() => {
-    if (draft === null) return null
-    if (activePreset !== null) return activePreset.patch
-    if (isNewPatch) return { archetype: null, cover: null }
-    return patches.find((p) => p.id === draft.id) ?? null
-  }, [draft, activePreset, isNewPatch, patches])
-  const isHeadManualOverride =
-    draft !== null
-    && headBaseline !== null
-    && (
-      (draft.archetype ?? null) !== (headBaseline.archetype ?? null)
-      || (draft.cover ?? null) !== (headBaseline.cover ?? null)
-    )
   // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
   const cableStates = useMemo(
     () => drawnCableStates(cables, { utilities, gateContext, nowSec, producedByJack }, observedIds),
@@ -5379,14 +5366,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
                       tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
                     />
-                    ${(patchIdentity.archetype !== null || isHeadManualOverride) && html`
-                      <span className="pb-lane-head-meta">
-                        ${patchIdentity.archetype !== null && html`
-                          <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
-                            ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
-                          </span>
-                        `}
-                        ${isHeadManualOverride && html`<span className="pb-lane-head-manual">수동</span>`}
+                    ${patchIdentity.archetype !== null && html`
+                      <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                        ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
                       </span>
                     `}
                   `}
@@ -5397,7 +5379,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       currentArchetype=${patchIdentity.archetype}
                       currentCover=${patchIdentity.cover}
                       seed=${draft.id}
-                      hasOverride=${patchIdentity.hasOverride}
                       disabled=${isReadOnly}
                       isAdmin=${props.isAdmin}
                       aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
@@ -5411,7 +5392,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
                       onSelectCover=${(nextCover: string | null) =>
                         mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
-                      onResetAuto=${() =>
+                      onReset=${() =>
                         mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
                       onClose=${close}
                     />

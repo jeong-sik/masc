@@ -206,18 +206,12 @@
   border-color: var(--pb-blue);
 }
 
-.pb-lane-head-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding-right: 4px;
-  line-height: 1.15;
-  white-space: nowrap;
-}
-
 .pb-lane-head-arch {
+  padding-right: 4px;
   font-size: 11px;
   font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
   color: var(--pb-ink);
 }
 
@@ -225,12 +219,6 @@
 .pb-lane-head-arch[data-archetype="pipeline"] { color: var(--pb-blue); }
 .pb-lane-head-arch[data-archetype="watch"] { color: var(--pb-ochre); }
 .pb-lane-head-arch[data-archetype="solo"] { color: var(--pb-green); }
-
-.pb-lane-head-manual {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--pb-muted);
-}
 
 .pb-pop-preset-copy {
   display: flex;

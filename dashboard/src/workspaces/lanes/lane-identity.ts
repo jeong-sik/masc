@@ -173,11 +173,8 @@ export interface ResolvedPatchIdentity {
   readonly archetype: LaneArchetype | null
   /** The cover the patch TOML holds; null when it holds none, and the head then draws the patch's own poster. */
   readonly cover: string | null
-  readonly hasOverride: boolean
 }
 
 export function resolvePatchIdentity(patch: PatchbayPatch): ResolvedPatchIdentity {
-  const archetype = parseLaneArchetype(patch.archetype ?? null)
-  const cover = normalizeLaneCover(patch.cover ?? null)
-  return { archetype, cover, hasOverride: archetype !== null || cover !== null }
+  return { archetype: parseLaneArchetype(patch.archetype ?? null), cover: normalizeLaneCover(patch.cover ?? null) }
 }

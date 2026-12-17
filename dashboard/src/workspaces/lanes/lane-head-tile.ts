@@ -94,12 +94,11 @@ export interface LaneHeadTileProps {
   readonly cover: string | null
   readonly size: LaneHeadSize
   readonly live?: boolean
-  readonly tone?: 'info' | 'bad' | 'warn' | 'idle'
-  readonly className?: string
+  readonly tone?: 'warn' | 'idle'
 }
 
 export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧이나 런타임을 쓸 수 없어 커버를 바꾸지 않았습니다'
-export const AI_COVER_UNAVAILABLE_STATUS = 'AI 이미지 런타임이 없어 AI 커버를 만들 수 없습니다'
+export const AI_COVER_UNAVAILABLE_STATUS = '지금은 AI 커버를 만들 수 없습니다'
 
 let sessionAiQuotaExhausted = false
 
@@ -153,12 +152,12 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
     ? props.cover
     : defaultCoverThemeForArchetype(props.archetype)
   const posterSeed = isPosterCoverSlug(props.cover) ? `${props.cover}::${props.seed}` : props.seed
-  const showDot = Boolean(props.live) || props.tone === 'bad' || props.tone === 'warn'
-  const dotTone = props.tone === 'bad' ? 'bad' : props.tone === 'warn' ? 'warn' : 'live'
+  const warned = props.tone === 'warn'
+  const showDot = Boolean(props.live) || warned
 
   return html`
     <span
-      className=${`lh-tile lh-tile--${props.size}${props.className ? ` ${props.className}` : ''}`}
+      className=${`lh-tile lh-tile--${props.size}`}
       data-archetype=${props.archetype ?? undefined}
       data-variant=${String(variant)}
       data-has-cover=${showCover ? 'true' : 'false'}
@@ -184,7 +183,7 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
             />
           `}
       ${showDot && html`
-        <span className="lh-status-dot" data-tone=${dotTone} aria-hidden="true"></span>
+        <span className="lh-status-dot" data-tone=${warned ? 'warn' : 'live'} aria-hidden="true"></span>
       `}
     </span>
   `
@@ -198,7 +197,6 @@ export interface LaneHeadPopoverProps {
   readonly currentArchetype: LaneArchetype | null
   readonly currentCover: string | null
   readonly seed: string
-  readonly hasOverride: boolean
   readonly disabled?: boolean
   readonly isAdmin?: boolean
   readonly aiCoverAvailable?: boolean
@@ -208,7 +206,7 @@ export interface LaneHeadPopoverProps {
   readonly onGenerateAiCover?: () => void
   readonly onSelectArchetype: (next: LaneArchetype | null) => void
   readonly onSelectCover: (next: string | null) => void
-  readonly onResetAuto: () => void
+  readonly onReset: () => void
   readonly onClose: () => void
 }
 
@@ -379,8 +377,8 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
           type="button"
           className="lh-reset-btn"
           data-testid=${`${props.testId}-reset`}
-          disabled=${disabled || !props.hasOverride}
-          onClick=${props.onResetAuto}
+          disabled=${disabled || (props.currentArchetype === null && props.currentCover === null)}
+          onClick=${props.onReset}
         >
           기본값으로 되돌리기
         </button>

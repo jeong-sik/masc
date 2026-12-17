@@ -37,7 +37,7 @@ export interface BauhausPosterPalette {
   readonly shadow: string
 }
 
-export const BAUHAUS_POSTER_PALETTES: readonly BauhausPosterPalette[] = [
+const BAUHAUS_POSTER_PALETTES: readonly BauhausPosterPalette[] = [
   {
     id: 'ivory-braun',
     bgTop: '#f5f1e9',

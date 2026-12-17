@@ -8169,7 +8169,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       ],
     }
     expect(resolvePatchIdentity(cabled).archetype).toBeNull()
-    expect(resolvePatchIdentity(cabled).hasOverride).toBe(false)
     expect(resolvePatchIdentity({ ...cabled, archetype: 'watch' }).archetype).toBe('watch')
 
     // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
@@ -8409,7 +8408,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(container.querySelector('[data-testid="pb-preset-cat-pipeline"]')).not.toBeNull()
   })
 
-  it('exits preset preview cleanly on snapshot refresh without binding another patch to preset id (P2-1) and hides 수동 on preset-declared head (P3)', async () => {
+  it('exits an edited preset preview cleanly on snapshot refresh without binding another patch to preset id (P2-1)', async () => {
     const base = makeFixtureSnapshot()
     const refreshedSnap: PatchbaySnapshot = {
       ...base,
@@ -8452,7 +8451,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       { container },
     )
 
-    // Enter preset preview: Bar 1 subtitle must NOT show `수동` for preset-declared metadata (P3)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
@@ -8460,16 +8458,12 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
     })
     expect(container.querySelector('[data-testid="pb-preset-apply"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).not.toContain('수동')
-
-    // Editing the head manually DOES display `수동`
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-arch-goal"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).toContain('수동')
 
     // Open role sheet, then trigger refresh while preview is active
     await act(async () => {
@@ -8497,8 +8491,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(container.querySelector('[data-testid="pb-preset-apply"]')).toBeNull()
     const select = container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
     expect(select.value).toBe(base.patches[0]!.id)
-    // TOML-declared archetype/cover on saved server patch must NOT show `수동` either
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).not.toContain('수동')
     expect(savedCalls).toHaveLength(0)
   })
 

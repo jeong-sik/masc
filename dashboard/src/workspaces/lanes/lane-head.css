@@ -82,7 +82,6 @@
 
 .lh-status-dot[data-tone="live"] { background: #26c47e; }
 .lh-status-dot[data-tone="warn"] { background: #f0a824; }
-.lh-status-dot[data-tone="bad"] { background: #e85a2a; }
 
 /* Shared floating "종류 · 대표 헤드 설정" popover */
 .lh-popover {

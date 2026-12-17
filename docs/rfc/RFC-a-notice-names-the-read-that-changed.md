@@ -390,7 +390,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
      - #60408 이 이 기준 커밋 뒤에 더한 Gate 모드 별칭 둘(`gate_mode_changed`, `gate_external_mode_changed` → `gate`)도 같다. 서버는 이 둘을 `Gate Mode`·`Gate External_mode` 입력으로 풀고(`server_observation_input.ml:203-204`), 같은 커밋에 `gate` 를 낸다(`server_dashboard_observation_broadcast.ml:35`). 그래서 Shell 은 이 별칭 없이도 Gate 대기열을 다시 읽는다.
    - Shell 대기 목록은 다섯 원천을 모두 옮긴다. 문자열 표(`shell-state.ts:1779-1798`)와 다리의 다시 연결 listener(`:1881-1885`)를 지운다. 표에 있던 죽은 키 셋(§2.3 의 1)도 같이 사라진다.
      - 물음·planning·검증이 따르는 이름은 옛 표와 별칭이 고르던 것과 같다(`observer.ts:118`, `:131`, `:144`, `:146`). 읽는 때는 그대로이고, 문자열 길만 걷는다.
-     - planning 이 따르는 dataset `goals` 는 서버가 내지 않는다(`Workspace_dataset_event.announce` 를 부르는 곳에 없다). 목표가 확인 대기로 들고 나는 쓰기는 `telemetry`(W) 로만 온다(`server_dashboard_observation_broadcast.ml:42`, 훅 `server_dashboard_http.ml:651-655`). `telemetry` 는 turn 마다 나가므로(`:18-20`) planning 은 이것을 따르지 않는다. 옛 표도 같았다. L2 가 이 빈자리를 메운다(§3.4).
+     - planning 이 따르는 dataset `goals` 는 서버가 내지 않는다(`Workspace_dataset_event.announce` 를 부르는 곳에 없다). 목표가 확인 대기로 들고 나는 쓰기는 `telemetry`(W) 로만 온다(`server_dashboard_observation_broadcast.ml:42`, 훅 `server_dashboard_http.ml:651-655`). `telemetry` 는 turn 마다 나가므로(`:18-20`) planning 은 이것을 따르지 않는다. 옛 표도 목표 쓰기에 planning 을 다시 읽지 않았다. 옛 표의 `goal_projection_changed` 키(`shell-state.ts:1796`)는 다리가 버리는 이름이라 한 번도 맞지 않았다(§2.3 의 2). L2 가 이 빈자리를 메운다(§3.4).
      - `maybe_behind` 에서는 지금처럼 다섯을 모두 읽는다. 구성원 workspace 를 볼 수 있는 세션에서만 읽는다.
    - ① 은 `lane_addons` 를 따르지 않는다. 관찰 커밋은 ① 을 바꾸지 못한다(§2.2). 선언 변경은 넷째 빈자리라 L6 이 다룬다(§3.8).
    - ⑤ 는 틈 listener 만 걷는다. 자원마다 판단을 나누는 일과, 그리지 않는 `candleBalanceMilli` 를 빼는 일은 L3 으로 미룬다. ⑤ 가 따르는 `keeper_composite` 를 L3 이 `keeper_row` 로 바꾸고 좁힌다(§3.5). 지금 판단을 적으면 L3 이 다시 적는다.

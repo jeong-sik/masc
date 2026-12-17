@@ -1,0 +1,96 @@
+---
+rfc: "a-keeper-shows-its-state-on-the-slack-home-tab"
+title: "Keeper 의 상태(대기·작업 중·오프라인)를 Slack 앱 홈 탭에 보인다"
+status: Draft
+created: 2026-12-17
+updated: 2026-12-17
+author: claude
+related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-slack-with-rich-blocks-and-files", "a-keeper-has-its-own-slack-app"]
+---
+
+# RFC: Keeper 의 상태를 Slack 앱 홈 탭에 보인다
+
+## 1. 문제
+
+Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인지 알 수 없다.
+서버가 꺼져 있어도 점은 초록이다. Keeper 가 일하는 중인지 쉬는 중인지도 보이지 않는다.
+사용자 요청(2026-12-17): 「Online / Offline 알리는 게 좋겠음. 마지막 상태, 서버 꺼지면 off, 부팅 중인지, 스탠바이인지, busy 인지」.
+
+이 RFC 가 정하는 것은 Keeper **한 개 단위** 상태다. 메시지 한 개 단위 상태는 §3.2 E1(반응)이 이미 다룬다(`a-keeper-uses-slack-to-the-full`).
+두 RFC 는 같은 operation 상태를 쓰지 않는다. 이 RFC 는 E1 의 operation 상태를 읽지 않는다.
+
+## 2. 지금 있는 것 (2026-12-17, main `368e632b05a`)
+
+| 항목 | 사실 | 근거 |
+|---|---|---|
+| Keeper 한 개의 상태 | `Not_registered` · `Between_turns` · `In_turn {age_s}`, 큐는 `queued_count`·`oldest_queued_age_s` | `lib/keeper/keeper_delegate_targets.ml:6-20` |
+| 서버 부팅 단계 | 12단계 닫힌 합. 마지막은 `Starting_keeper_loops` | `lib/startup_progress.ml:1-14` |
+| Slack 게이트웨이 시작 | `Server_slack_in_process_gateway.start` 가 `Startup_progress.enter Starting_keeper_loops` 보다 **뒤** 줄에 있다 | `server_runtime_bootstrap.ml:1772`, `:1971` |
+| 홈 탭 이벤트 | `app_home_opened` 를 받지만 턴을 시작하지 않고 `None` 으로 지나간다 | `server_slack_in_process_gateway.ml:1067-1071` |
+| Slack 에 상태를 그리는 코드 | `views.publish`·`users.setPresence` 는 `lib/` 에 0건이다 | `rg` 로 확인 |
+| 이름이 비슷한 것 | GraphQL `BOOTING` 은 기억 기록기(memory writer) 상태다. Keeper 상태가 아니다 | `graphql_ops_core.ml:143-151` |
+| 매니페스트 | Vin 은 `always_online: true` 라 점이 항상 초록이다 | 적용한 매니페스트 |
+
+## 3. Slack 이 허용하는 것
+
+| 질문 | 답 | 출처 |
+|---|---|---|
+| 홈 탭 게시에 scope 가 필요한가 | 봇 토큰은 필요 없다. 홈 탭을 켜는 데 scope 하나가 있으면 된다. 지금 11개로 충분하다 | [views.publish](https://docs.slack.dev/reference/methods/views.publish/), [App Home](https://docs.slack.dev/surfaces/app-home/) |
+| 한 번에 모두에게 그리는가 | 아니다. `user_id` 하나에 `view` 하나다. `blocks` 는 100개 이하다 | 위와 같음 |
+| 점이 연결 상태를 따르는가 | 문서에 없다. `always_online: false` 면 앱이 직접 정한다고만 한다 | [FAQ](https://docs.slack.dev/faq/), [Legacy bot users](https://docs.slack.dev/legacy/legacy-bot-users/) |
+| `users.setPresence` 가 봇에 되는가 | 문서에 「호출한 사용자의 수동 presence」라고만 있다. 봇 토큰 가능 여부는 확인하지 못했다 | [users.setPresence](https://docs.slack.dev/reference/methods/users.setPresence) |
+
+(확인 시각 2026-12-17, 신뢰도 Medium. 점 색은 문서가 아니라 실측으로 정한다. §6 P0.)
+
+## 4. 설계
+
+### 4.1 보이는 상태
+
+닫힌 합 하나다. 새 상태 저장소를 만들지 않는다. §2 의 `presence` 에서 계산해 보이기만 하는 투영(projection)이다.
+
+| 보이는 상태 | 계산 | 홈 탭 문구 |
+|---|---|---|
+| 대기 | `Between_turns` | ● 대기 중 (밀린 요청 N건) |
+| 작업 중 | `In_turn {age_s}` | ● 작업 중 · M분째 (밀린 요청 N건) |
+| 꺼져 있음 | `Not_registered` | ○ 꺼져 있어요 |
+| 오프라인 | 서버가 내려갈 때 마지막으로 그린 화면 | ○ 오프라인 · 마지막 확인 hh:mm |
+
+- **「부팅 중」은 Slack 에 그리지 않는다.** 게이트웨이는 부팅 단계가 끝난 뒤에 연결된다(§2). 부팅하는 동안은 앱이 연결돼 있지 않아 홈 탭을 갱신할 수 없고 Slack 에서는 오프라인이다. 서버 부팅 단계는 대시보드(`Startup_progress`)가 이미 보인다. (실행 순서가 줄 순서와 같은지는 §7 질문 1.)
+- Keeper 한 개가 느리게 깨어나는 경우(`activation_mode = on_demand`)는 요청이 들어온 뒤의 일이라 메시지 단위인 E1 의 👀 가 이미 보인다.
+- 「마지막 상태」는 마지막으로 그린 홈 탭 화면이다. 서버가 죽으면 그 화면이 남고, 갱신 시각이 적혀 있어 낡았음이 보인다.
+
+### 4.2 언제 그리나
+
+1. **`app_home_opened`**: 사용자가 홈 탭을 열면 그 순간의 상태로 그린다. 서버가 살아 있는 동안 항상 맞다.
+2. **정상 종료**: 서버가 내려가기 전에 그 프로세스에서 홈 탭을 연 적 있는 사람들에게 「오프라인」 화면을 한 번 그린다.
+
+상태가 바뀔 때마다 모두에게 다시 그리는 푸시는 이 RFC 에 넣지 않는다. 사용자별 게시라 열린 사람이 늘면 호출이 늘고, 처음 두 길만으로 요청의 핵심(서버가 꺼졌는지, 일하는지)을 채운다.
+
+### 4.3 하지 않는 것
+
+- 채널에 「온라인/오프라인」 글을 올리지 않는다. 60명이 쓰는 채널에 소음이 된다.
+- 봇 프로필·상태 문구를 바꾸지 않는다. 사용자 토큰이나 `users:write` 가 필요하고 신원을 속일 수 있는 길이다.
+- scope 를 더하지 않는다. 지금 11개로 된다.
+- 비정상 종료(프로세스가 죽음)에서는 「오프라인」 화면을 그리지 못한다. 죽은 쪽이 스스로 알릴 수 없다. 낡은 화면이 남고 갱신 시각이 그 사실을 보인다.
+
+## 5. 어떻게 확인하는가
+
+| 층 | 내용 | 확인 |
+|---|---|---|
+| P0 | 점 색 실측. 연습 앱의 `always_online` 을 `false` 로 바꾸고 연결한 뒤 점 색을 본다. `users.setPresence` 를 봇 토큰으로 한 번 부른다 | 결과를 §6 표에 적는다. 점이 연결을 따르면 `always_online: false` 만 권한다 |
+| P1 | 투영 함수(순수). `presence` 와 큐 값을 받아 보이는 상태를 돌려준다. 홈 탭 블록을 만든다 | 상태 4개 모두와 `blocks` 100개 이하를 시험한다. 홈 탭 블록은 `header`·`section`·`context` 같은 일반 Block Kit 블록이다 |
+| P2 | `Slack_rest_client.views_publish` 와 `app_home_opened` 처리 | 연습 앱에서 홈 탭을 열면 상태가 보인다 |
+| P3 | 정상 종료 때 오프라인 화면 | 서버를 내리면 홈 탭에 「오프라인 · 마지막 확인」이 남는다 |
+
+P1·P2 는 P0 결과와 무관하게 간다. P0 가 점 색 길을 열면 그것은 더하는 것이고, 막으면 홈 탭이 유일한 길이다.
+
+## 6. 실측 결과
+
+(P0 를 하고 채운다.)
+
+## 7. 열린 질문
+
+1. 게이트웨이 연결(`server_runtime_bootstrap.ml:1971`)이 부팅 단계 `Starting_keeper_loops`(`:1772`) 뒤에 실제로 실행되는가? 둘이 같은 함수의 순서대로인지 확인하지 못했다. 앞이면 「부팅 중」을 일부 그릴 수 있다.
+2. `Not_registered` 인 Keeper 에 메시지가 오면 `on_demand` 가 깨우는가? 깨운다면 「꺼져 있음」은 「메시지를 보내면 켜져요」로 바꿔야 한다.
+3. 홈 탭을 연 사람 목록(종료 때 그릴 대상)을 메모리에만 둘 것인가, 저장할 것인가? 처음은 메모리만 제안한다. 서버가 재시작되면 목록이 사라져 그 사람들의 낡은 화면은 다음에 열 때까지 남는다.
+4. 홈 탭에 보일 「밀린 요청」 수를 그대로 노출해도 되는가? 60명이 보는 화면이라 다른 사람의 요청 수가 드러난다. 숫자 없이 「밀린 요청 있음」만 보일 수도 있다.

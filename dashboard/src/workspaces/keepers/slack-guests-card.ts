@@ -184,7 +184,6 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
         </button>
       </div>
       <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
-      <p className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-not-yet">${words.notYet}</p>
 
       <form className="kp-field-row" data-testid="slack-guest-form"
         onSubmit=${(event: Event) => { event.preventDefault(); void grant() }}>

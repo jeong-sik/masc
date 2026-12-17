@@ -4,7 +4,6 @@ import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 export const SLACK_GUEST_WORDS = Object.freeze({
   title: 'Slack 손님',
   lead: 'masc 계정이 없는 Slack 사람이나 채널이 이 Keeper에게 말을 걸 수 있게 허락합니다.',
-  notYet: '지금은 허락만 기록합니다. Keeper가 손님에게 답하는 기능은 아직 켜지지 않았습니다.',
   kind: '손님 종류',
   person: '사람',
   channel: '채널',

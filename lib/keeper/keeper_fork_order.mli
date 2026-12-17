@@ -14,3 +14,9 @@ val pending_turn :
   Keeper_chat_operation_store.t -> Keeper_fork_dialogue.address ->
   (bool, Keeper_chat_operation_store.error) result
 (** Look for earlier ordinary work, including running and batched operations. *)
+
+val waiting_in_room :
+  path:string -> Keeper_fork_dialogue.address ->
+  (bool, Keeper_chat_operation_store.error) result
+(** The same read for a reader outside the Owner, by the queue's path. A
+    queue that does not exist yet has nothing waiting. *)

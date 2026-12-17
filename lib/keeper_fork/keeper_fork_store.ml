@@ -870,6 +870,19 @@ let same_waiter a b =
   && Int64.equal a.revision b.revision && a.phase = Waiting && b.phase = Waiting
 ;;
 
+(* The next fork of a room reads the room from the transcript, and must
+   not answer before a message that an earlier fork handed back. A settled
+   channel reply therefore holds its room until it joins: then its line is
+   in the transcript, or its message is in the Keeper's queue. *)
+let awaits_join r =
+  match r.input.source with
+  | Thought _ | Panel _ | Panel_delivery _ -> false
+  | Dialogue _ ->
+    (match r.phase with
+     | Ready _ -> true
+     | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> false)
+;;
+
 let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
@@ -880,7 +893,7 @@ let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
         List.fold_left (fun (busy, holds, reverse) r ->
           let key = Fork.resource r.input in
           let busy = if Laws.occupied r.phase then key :: busy else busy in
-          let holds = if held r then key :: holds else holds in
+          let holds = if held r || awaits_join r then key :: holds else holds in
           match r.phase with
           | Waiting when Fork.owned ~trace ~uid r.input && not (Resources.mem seen key) ->
             (* A later ticket cannot inherit a missing preflight. *)

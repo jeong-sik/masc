@@ -121,12 +121,24 @@ let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~
   Keeper_fork_walk.run ~base_path ~recheck row.input
 ;;
 
+(* A message of this room already waits for the Keeper's own turn, such as
+   one that an earlier fork handed back. An answer now would come before
+   it, so this message goes back behind it. *)
+let after_waiting_turns ~base_path (row : Store.row) (d : Keeper_fork_dialogue.t) =
+  match Eio_guard.run_in_systhread ~label:"keeper-fork-room-order" (fun () ->
+      Keeper_owner_registry.room_waits ~base_path ~keeper_name:row.input.keeper d.address) with
+  | Ok false -> Ok ()
+  | Ok true -> Error (Runner.Rejected "an earlier message of this room waits for the Keeper's own turn")
+  | Error why -> Error (Runner.Rejected ("the order of this room could not be read: " ^ why))
+;;
+
 let prepare ~base_path ~(channel : channel) ~owner (row : Store.row) =
   let compute () =
     compute ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) in
   match row.input.source with
   | Dialogue d ->
     let plan =
+      let* () = after_waiting_turns ~base_path row d in
       let* decided = compute () in
       channel.reply row d decided |> Result.map_error (fun why -> Runner.Rejected why) in
     (match plan with

@@ -52,12 +52,21 @@ let may_start ~base_path ~keeper ~meta ~unavailable =
     Laws.may_claim_turn String.equal target busy
 ;;
 
-let pending_turn store address =
+let in_room address rows =
   let key = Keeper_fork_dialogue.key address in
+  List.exists (fun op -> Option.exists (Laws.same_conversation String.equal key) (room op)) rows
+;;
+
+let waiting_in_room ~path address =
+  match Chat.inspect_pending_inputs ~path with
+  | Ok (Some rows) -> Ok (in_room address rows)
+  | Ok None -> Ok false
+  | Error _ as error -> error
+;;
+
+let pending_turn store address =
   match Chat.inspect_pending_inputs ~path:(Chat.path store) with
-  | Ok (Some rows) ->
-    Ok (List.exists (fun op ->
-      Option.exists (Laws.same_conversation String.equal key) (room op)) rows)
+  | Ok (Some rows) -> Ok (in_room address rows)
   | Ok None -> Error (Chat.Store_unavailable "chat operations disappeared during channel intake")
   | Error _ as error -> error
 ;;

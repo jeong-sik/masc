@@ -1446,6 +1446,14 @@ let begin_stopping_all ~base_path =
     Ok results
 ;;
 
+let room_waits ~base_path ~keeper_name address =
+  match find_pool ~purpose:Admission base_path with
+  | Error error -> Error (lookup_error_to_string error)
+  | Ok pool ->
+    Keeper_fork_order.waiting_in_room ~path:(operation_store_path pool keeper_name) address
+    |> Result.map_error Keeper_chat_operation_store.error_to_string
+;;
+
 module For_testing = struct
   let installed_owner_count ~base_path =
     match find_pool ~purpose:Admission base_path with

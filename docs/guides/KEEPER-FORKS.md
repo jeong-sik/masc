@@ -129,6 +129,10 @@ T0123456789 = ["C0123456789"]
   message waits in its queue. An idle Keeper answers in its own turn, as
   before. A message whose room already has a message waiting for the
   Keeper's turn waits behind it.
+- Forks of one room answer one at a time, in order. The next one starts
+  after the earlier answer is in the chat history. If an earlier message of
+  the room went back to the Keeper's turn, the next one goes back too, so
+  the answers keep their order.
 - The fork reads the earlier messages of the same thread or channel from
   the Keeper's recent chat history. It answers once, without tools, from
   that conversation and the Keeper's instructions.

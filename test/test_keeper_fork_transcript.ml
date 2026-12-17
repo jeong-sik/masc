@@ -168,6 +168,11 @@ let hand_back ~uid ~base_path ~database =
      | Owner.Ordinary_turn {existing=true;_} -> true
      | Ordinary_turn {existing=false;_} | Channel_fork _ -> false);
   check "one operation" ((Owner.operation_projection owner).queued_count=1);
+  let waits (d:D.t) = Registry.room_waits ~base_path ~keeper_name:keeper d.address |> require in
+  let _,later,_,_ = envelope ~uid ~network:`Slack ~root:"1.0" ~event:"1.1" ~speaker:"999" () in
+  let _,elsewhere,_,_ = envelope ~uid ~network:`Slack ~event:"2.0" () in
+  check "a later fork of the room sees the message waiting for the Keeper"
+    (waits later && not (waits elsewhere));
   check "the room waits for the fork to join" (not (Owner.operation_projection owner).has_claimable_queued);
   ignore (ok (S.accept_receipt db ~now:4. failed receipt));
   ignore (Owner.wake_operation_drain owner |> Result.map_error Owner.error_to_string |> require);

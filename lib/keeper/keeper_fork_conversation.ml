@@ -44,7 +44,8 @@ let said (row : Store.chat_message) =
 
 let earlier ~base_path ~keeper address =
   match Store.load_result ~base_dir:base_path ~keeper_name:keeper with
-  | Error _ -> Error "the earlier conversation could not be read"
+  | Error e ->
+    Error ("the earlier conversation could not be read: " ^ Keeper_chat_history_page.error_to_string e)
   | Ok rows ->
     Ok (Store.conversation_rows rows |> List.filter (in_room address) |> List.filter_map said)
 ;;

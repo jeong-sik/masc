@@ -134,7 +134,12 @@ A fork that sent nothing is `handed_back`: its message goes to the Keeper's
 own turn under the same operation, and a repeated hand-back or a redelivery
 finds that turn (`returned_message_gets_one_turn`). A send that may have
 reached the room never goes back (`possible_send_stays`), and a handed back
-fork writes no transcript line (`handed_back_has_no_line`).
+fork writes no transcript line (`handed_back_has_no_line`). Two rules keep a
+room's answers in order and are written by hand in OCaml, not extracted: [the
+fork store](../lib/keeper_fork/keeper_fork_store.ml) lets a settled channel
+reply hold its room for the next fork until it joins, and [the fork
+service](../lib/keeper/keeper_fork_service.ml) hands a message back when an
+earlier message of its room waits for the Keeper's own turn.
 
 After an asynchronous reservation check, `model_admission` requires the
 same active owner and station. A revoked reservation stays untouched.

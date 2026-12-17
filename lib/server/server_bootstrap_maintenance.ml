@@ -467,6 +467,8 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* The engine owns the BasePath lease and switch. Register before
      recovering webhook deliveries. No journal for an unused workspace.
      A prior journal still needs recovery when enrollment was removed. *)
+  (* Built once: a start that fails is tried again on every tick. *)
+  let fork_channel = Server_keeper_fork_channel.channel ~sw ~clock ~base_path:config.Workspace.base_path in
   let reconcile_forks () =
     let base_path = config.Workspace.base_path in
     let failed why = Log.Server.warn "keeper fork supervisor unavailable: %s" why in
@@ -482,8 +484,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
           let current = Mcp_server.workspace_scope state in
           if String.equal current.config.base_path base_path
           then Some (Server_observer_scope.instance_id current) else None in
-        let channel = Server_keeper_fork_channel.channel ~sw ~clock ~base_path in
-        match Keeper_fork_service.start ~sw ~base_path ~instance ~panel ~channel with
+        match Keeper_fork_service.start ~sw ~base_path ~instance ~panel ~channel:fork_channel with
         | Ok _ -> ()
         | Error why -> failed why in
       let directory = Common.masc_dir_from_base_path ~base_path in

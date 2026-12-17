@@ -115,7 +115,10 @@ let validate_request ~actor request =
   else Ok (author_line, title_line, summary_line, tags, note_line)
 
 let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256 ~rendered
-    ~frontmatter ~updated ~author_line ~journal_note ~body =
+    ~frontmatter ~updated
+    ~(author_line : Wiki_page.Line.t)
+    ~(journal_note : Wiki_page.Line.t)
+    ~body =
   let base_path = config.Workspace.base_path in
   let journal_action =
     match action with

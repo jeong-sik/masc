@@ -1,7 +1,6 @@
 /** Work → Tasks. A link can also reach a read-only Task in the archive. */
 import { html } from '../../lib/html'
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -33,13 +32,12 @@ import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/Task
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
+import { apiMutate } from '../../core/transport'
 import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
@@ -54,7 +52,6 @@ import {
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
   type TaskFilterChip,
-  type TaskHistoryPageData,
   type TaskItem,
   type TaskStatus,
   type VerificationRequestItem,
@@ -69,6 +66,7 @@ import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
 import { TaskFlawRejectionsSection } from './task-flaw-rejections'
+import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
@@ -446,14 +444,6 @@ export function TasksTab(props: TasksTabProps) {
   const [runsOwner, setRunsOwner] = useState<TaskReadOwner | null>(null)
   const [taskRuns, setTaskRuns] = useState<readonly VerificationRunRecord[]>([])
 
-  // Cursor-paginated Task History Timeline (`#36`) with AbortController race guard
-  const [historyEvents, setHistoryEvents] = useState<TaskHistoryPageData['events']>([])
-  const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null)
-  const [historyLoading, setHistoryLoading] = useState(false)
-  const [historyError, setHistoryError] = useState<string | null>(null)
-  const [historySourceChanged, setHistorySourceChanged] = useState(false)
-  const [historyOwner, setHistoryOwner] = useState<TaskReadOwner | null>(null)
-  const historyAbortRef = useRef<AbortController | null>(null)
   const runsAbortRef = useRef<AbortController | null>(null)
   const selectedTaskKeyRef = useRef<string | null>(null)
 
@@ -519,53 +509,8 @@ export function TasksTab(props: TasksTabProps) {
   // delete and the Goal link all work on the backlog, where it no longer is.
   const selectedTaskArchived = unlistedTaskId !== null
     && inspectionObs.kind === 'value' && inspectionObs.data.observation === 'archive'
-  const loadHistoryPage = useCallback(async (
-    taskId: string,
-    cursor: string | null,
-    append: boolean,
-  ) => {
-    historyAbortRef.current?.abort()
-    if (!canAccessMemberWorkspace(authSession.peek())) {
-      setHistoryLoading(false)
-      return
-    }
-    const controller = new AbortController()
-    historyAbortRef.current = controller
-    const signal = controller.signal
-
-    setHistoryOwner({ epoch, taskId })
-    if (!append) {
-      setHistoryEvents([])
-      setHistoryNextCursor(null)
-    }
-    setHistoryLoading(true)
-    setHistoryError(null)
-    setHistorySourceChanged(false)
-    const params = new URLSearchParams({
-      task_id: taskId,
-      limit: '20',
-    })
-    if (cursor) params.set('cursor', cursor)
-    const res = await apiGet<TaskHistoryPageData>(`/api/v1/dashboard/tasks/history/page?${params.toString()}`, { signal })
-    if (signal.aborted || !isEpochCurrent(epoch)) return
-    setHistoryLoading(false)
-    if (!res.ok) {
-      if (res.error.kind === 'conflict_cas' || res.error.status === 409 || res.error.code === 'task_history_source_changed') {
-        setHistorySourceChanged(true)
-        setHistoryNextCursor(null)
-        setHistoryError('이력 원장이 변경되어 현재 커서가 만료되었습니다 (409 task_history_source_changed). 처음부터 다시 불러오세요.')
-        return
-      }
-      setHistoryError(res.error.message)
-      return
-    }
-    const pageEvents = Array.isArray(res.value.events) ? res.value.events : []
-    setHistoryEvents((prev) => (append ? [...prev, ...pageEvents] : pageEvents))
-    setHistoryNextCursor(res.value.next_cursor ?? null)
-  }, [epoch])
 
   const selectedTaskKey = selectedTask?.id ?? null
-  const historyCurrent = historyOwner?.epoch === epoch && historyOwner.taskId === selectedTaskKey
   const visibleVerificationRead = taskVerificationRead?.taskId === selectedTaskKey
     && taskVerificationRead.epoch === epoch ? taskVerificationRead : null
   const visibleVerificationReport = visibleVerificationRead?.report ?? null
@@ -601,12 +546,6 @@ export function TasksTab(props: TasksTabProps) {
       runsAbortRef.current?.abort()
     }
   }, [selectedTaskKey, chip, epoch])
-
-  useEffect(() => {
-    if (!selectedTaskKey || !canReadMember) return undefined
-    void loadHistoryPage(selectedTaskKey, null, false)
-    return () => historyAbortRef.current?.abort()
-  }, [selectedTaskKey, canReadMember, loadHistoryPage])
 
   useEffect(() => {
     if (!selectedTaskKey || !canReadTaskVerifications) return undefined
@@ -1429,69 +1368,7 @@ export function TasksTab(props: TasksTabProps) {
                     `}
               </section>`}
 
-              <details
-                className="ap-disclosure"
-                data-testid="task-history-disclosure"
-                aria-label="Task 이력 타임라인"
-                open=${(historyCurrent && Boolean(historyError)) || undefined}
-              >
-                <summary className="ap-disclosure-trigger">
-                  <span>
-                    변경 이력 (${historyCurrent && !historyLoading ? `${historyEvents.length}건` : '…'})
-                  </span>
-                  <span aria-hidden="true">▸</span>
-                </summary>
-                <div className="ap-disclosure-body">
-                  <div className="wk-section-head">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick=${() => void loadHistoryPage(selectedTask.id, null, false)}
-                    >
-                      처음부터 다시 읽기
-                    </button>
-                  </div>
-                  ${historyCurrent && historySourceChanged && html`
-                    <div className="wk-notice wk-notice--warn" role="alert">
-                      ${historyError}
-                    </div>
-                  `}
-                  ${historyCurrent && !historySourceChanged && historyError && html`
-                    <div className="wk-notice wk-notice--err" role="alert">${historyError}</div>
-                  `}
-                  ${!historyCurrent || (historyLoading && historyEvents.length === 0)
-                    ? html`<span className="dtable-absent" role="status"><${InlineSpinner} /> 이력 불러오는 중…</span>`
-                    : historyEvents.length === 0
-                      ? historyError ? null : html`<span className="dtable-absent">기록된 이력이 없습니다.</span>`
-                      : html`
-                          <ol className="wk-timeline">
-                            ${historyEvents.map((ev, idx) => html`
-                              <li key=${`${ev.source}-${ev.offset}-${idx}`} className="wk-timeline-item">
-                                <div className="wk-row-top">
-                                  <span className="mono wk-sub-id" title=${`offset ${ev.offset}`}>
-                                    ${ev.source}
-                                  </span>
-                                </div>
-                                <${StructuredPayloadView}
-                                  value=${ev.event}
-                                  testId="task-history-payload"
-                                />
-                              </li>
-                            `)}
-                          </ol>
-                          ${historyNextCursor && html`
-                            <button
-                              type="button"
-                              className="btn-ghost"
-                              disabled=${historyLoading}
-                              onClick=${() => void loadHistoryPage(selectedTask.id, historyNextCursor, true)}
-                            >
-                              ${historyLoading ? '불러오는 중…' : '이전 이력 더 불러오기'}
-                            </button>
-                          `}
-                        `}
-                </div>
-              </details>
+              <${TaskHistorySection} key=${`history:${epoch}:${selectedTask.id}`} taskId=${selectedTask.id} />
             </div>
           `
         })()

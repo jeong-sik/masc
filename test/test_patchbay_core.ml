@@ -4290,6 +4290,26 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
         (Patchbay_toml.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "a patch walk with a key no walk has was accepted"
 
+(* A walk cut by a server stop runs again only under the declaration it was
+   taken with, so the hash a receipt keeps tells who reviews the answers. *)
+let test_a_walks_hash_tells_its_reviewer () =
+  let hash review =
+    let s v = Otoml.TomlString v in
+    match
+      Patchbay_walks.parse_walk
+        ([ ("id", s "imp-guest"); ("keeper", s "imp") ]
+        @ List.map (fun id -> ("review", s id)) (Option.to_list review))
+    with
+    | Ok walk -> Patchbay_walks.declaration_hash walk
+    | Error err -> Alcotest.fail (Patchbay_walks.parse_error_to_string err)
+  in
+  Alcotest.(check string) "one declaration, one hash"
+    (hash (Some "checker")) (hash (Some "checker"));
+  Alcotest.(check bool) "a reviewer added" false
+    (String.equal (hash None) (hash (Some "checker")));
+  Alcotest.(check bool) "another reviewer" false
+    (String.equal (hash (Some "checker")) (hash (Some "censor")))
+
 let test_a_declared_walk_is_placed () =
   let mounted =
     must_parse_patch ~id:"p1"
@@ -4470,6 +4490,9 @@ let test_saving_runs_the_walk_laws () =
            ^ checker "review = \"last\"\n"
            ^ "[[walks]]\nid = \"last\"\nkeeper = \"imp\"\n")
         = [ Patch_walk_laws.Reviewer_has_review ("chain", check) ]);
+      Alcotest.(check bool) "a walk that names itself as its reviewer" true
+        (save ~id:"itself" (walk "imp" ^ "review = \"imp-guest\"\n")
+        = [ Patch_walk_laws.Reviewer_has_review ("itself", guest) ]);
       Alcotest.(check bool) "a reviewer with a search tool" true
         (save ~id:"searches"
            (reviewed ^ checker "tools = [\"masc_web_search\"]\n")
@@ -4480,6 +4503,12 @@ let test_saving_runs_the_walk_laws () =
            ^ "[[cables]]\nid = \"verdict\"\nfrom = \"walk:check.out.answered\"\n\
               to = \"keeper:imp.in.inbox\"\n")
         = [ Patch_walk_laws.Reviewer_wired ("wired", check) ]);
+      Alcotest.(check bool) "a cable into a reviewer" true
+        (save ~id:"started"
+           (reviewed ^ checker ""
+           ^ "[[cables]]\nid = \"start\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+              to = \"walk:check.in.run\"\n")
+        = [ Patch_walk_laws.Reviewer_wired ("started", check) ]);
       (* The laws read enabled patches, as the loop check does. *)
       Alcotest.(check bool) "a patch that is off is not read by the laws" true
         (save ~enabled:false ~id:"off" (walk "pat") = []);
@@ -4905,6 +4934,8 @@ let () =
             test_walks_are_written_as_the_shared_file;
           Alcotest.test_case "a walk table refuses what it does not take"
             `Quick test_a_walk_table_refuses_what_it_does_not_take;
+          Alcotest.test_case "a walk's hash tells its reviewer" `Quick
+            test_a_walks_hash_tells_its_reviewer;
           Alcotest.test_case "a declared walk is placed" `Quick
             test_a_declared_walk_is_placed;
           Alcotest.test_case "a cable asks for the walk its patch declares"

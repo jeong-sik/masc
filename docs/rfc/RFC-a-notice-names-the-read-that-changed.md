@@ -541,15 +541,14 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 서버:
 
 - GraphQL 루트 필드 `hostDisk: DashboardShellDiskObservation` 을 더한다. 권한은 `dashboardShell` 과 같은 `CanReadState` 다(`lib/graphql_api.ml:157`).
-- 값은 `Keeper_disk_pressure.snapshot_json`(`keeper_disk_pressure.ml:302-304`)에서 읽고 `decode_disk_observation`(`graphql_dashboard_shell.ml:329`)으로 푼다.
-  - 디스크 관찰자와 같은 probe 캐시를 쓴다. 캐시가 TTL 안이면 새 probe 를 부르지 않는다(`keeper_disk_pressure.ml:224-236`).
-  - 경로는 관찰자와 같은 `Workspace.masc_dir` 다(`host_disk_observer.ml:15`).
-  - 캐시는 경로 하나만 담는다(`keeper_disk_pressure.ml:112-118`). 그사이 다른 경로의 probe 가 칸을 차지하면 `hostDisk` 는 새로 probe 한다. 어느 쪽이든 알린 값보다 낡은 값은 읽지 않는다.
-  - 같은 코드가 이미 Shell 이 없을 때의 대체 경로로 있다(`graphql_dashboard_shell.ml:935-938`). `hostDisk` 가 이 코드를 가져간다.
+- 값은 읽을 때마다 새로 잰다(`Keeper_disk_pressure.measured_json`). 경로는 관찰자와 같은 `Workspace.masc_dir` 다(`host_disk_observer.ml:15`). 푸는 함수는 `decode_disk_observation`(`graphql_dashboard_shell.ml:329`)이다.
+  - probe 캐시는 거치지 않는다. 캐시는 probe 전에 시각을 적고, 끝난 뒤 칸을 조건 없이 덮는다(`keeper_disk_pressure.ml:224-236`). 두 probe 가 겹치면 먼저 시작해 늦게 끝난 쪽이 관찰자가 알린 값을 덮는다. 그러면 알림을 따른 읽기가 TTL 동안 알린 값보다 낡은 값을 읽는다.
+  - 읽을 때마다 재면 알림 뒤에 잰 값을 읽는다. 읽기 한 번에 statvfs 한 번이다. 이 읽기는 알림, 다시 연결, 탭이 다시 보일 때만 온다.
+  - Shell 이 없을 때의 대체 경로에 있던 probe(`graphql_dashboard_shell.ml:935-938`)는 지운다.
 - Shell 의 `disk_observation` 칸을 지운다.
   - 이 칸은 Shell·light·Tools 가 함께 쓰는 fleet 필드에서 나온다(`lib/server/server_routes_http_runtime_health_fleet.ml:615-630`, 묶는 곳 `:747-788`).
   - 읽는 곳은 GraphQL `dashboardShell.diskObservation` 하나다(`graphql_dashboard_shell.ml:594-605`, 필드 `:1439-1442`). 그것을 고르는 질의는 ② 하나다(`shell-state.ts:599`). TUI 는 고르지 않는다(`lib/masc_tui` 0건).
-  - 저장 공간 정리 RFC(`RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result.md` §2.5)는 TUI 가 이 칸을 읽는다고 적었다. 그 읽기(`ts_storage`)는 지금 코드에 없다(`rg` 0건). 그 RFC 를 이어 가면 `hostDisk` 를 읽는다.
+  - 저장 공간 정리 RFC(`RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result.md` §2.5)는 TUI 가 이 칸을 읽는다고 적었다. 그 읽기(`ts_storage`)는 지금 코드에 없다(`rg` 0건). 그 RFC 는 `hostDisk` 를 읽게 고친다.
   - 그래서 `dashboardShell.diskObservation` 필드와, 읽는 곳 없는 대시보드 타입 칸(`dashboard/src/types/dashboard-execution.ts:98`)도 함께 지운다(`docs/constitution.xml:422-429`).
   - 남겨 두면 바이트 값이 probe TTL 마다 바뀌어(`keeper_disk_pressure.ml:240-251`) L5 의 비교가 「다르다」고 답한다.
   - REST 런타임 경로의 `disk_observation`(`lib/server/server_routes_http_runtime.ml:594-598`, `:689`)은 따로 된 생산자다. Shell 을 거치지 않는다. 그대로 둔다.
@@ -563,7 +562,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 
 - 디스크 질의(`shell-state.ts:596-625`)를 `hostDisk` 로 바꾼다. 그리는 칸만 고른다. 판정(`status`, `healthStatus`), ENOSPC 횟수(`exhaustionTotal`), probe 오류(`filesystem.error`), 사용률(`filesystem.capacityPercent`)이다(`shell-state.ts:531-589`). 바이트 칸은 고르지 않는다(§2.2 ②).
 - 다시 읽는 때: 알림 `host_disk`, 「뒤처졌을 수 있다」 handshake, 탭이 다시 보일 때다(`shell-state.ts:850`, `:869-871`). `runtime_resolved` 로는 읽지 않는다.
-- 지금 `host_disk` 를 따르면 Shell 을 다시 만들기 전의 낡은 값을 읽는다. 값이 게시된 Shell 에서 오기 때문이다. `hostDisk` 는 그 함정이 없다. 관찰자는 probe 캐시를 거쳐 reading 을 만들고 다를 때 알린다(`host_disk_observer.ml:4-5`, `keeper_disk_pressure.ml:224-236`). 알림이 나갈 때 캐시에는 이미 새 값이 있다.
+- 지금 `host_disk` 를 따르면 Shell 을 다시 만들기 전의 낡은 값을 읽는다. 값이 게시된 Shell 에서 오기 때문이다. `hostDisk` 는 그 함정이 없다. 관찰자는 잰 값이 다를 때 알리고(`host_disk_observer.ml:4-5`), `hostDisk` 는 알림 뒤에 다시 잰다.
 - 틀린 주석(`shell-state.ts:772-780`)을 지운다.
 
 확인:

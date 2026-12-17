@@ -806,7 +806,10 @@ let test_latest_slice_reads_only_the_named_committed_observation () =
     check bool "the whole historical slice still reports the damaged sibling" false
       (member "complete" whole |> Yojson.Safe.Util.to_bool);
     check bool "the historical slice has no latest identity" true
-      (member "observation_seq" whole = `Null))
+      (member "observation_seq" whole = `Null);
+    unwrap (Store.remove_binding store ~instance_id:empty_id);
+    detach config id;
+    await_phase clock config id "detached")
 
 let test_latest_slice_keeps_the_damaged_recovering_binding_fault () =
   with_fixture (fun env _sw config dir state ->

@@ -45,11 +45,15 @@ describe('Progressive connector reads', () => {
 
   it('warns only when rows are missing, not when a Keeper has been idle', async () => {
     const health: Record<string, string> = { art: 'stale', audio: 'coverage_gap', design: 'ok' }
-    const warnings: Record<string, string | undefined> = {}
+    const pages: Record<string, { failed: boolean, warning: string | undefined }> = {}
     await readConnectorCalls(sources.slice(0, 3), 50, new AbortController().signal,
-      page => { warnings[page.name] = page.warning },
+      page => { pages[page.name] = { failed: page.failed === true, warning: page.warning } },
       async keeper => ok({ ...calls(keeper), health: health[keeper] ?? 'ok' }))
-    expect(warnings).toEqual({ art: undefined, audio: '기록 공백', design: undefined })
+    expect(pages).toStrictEqual({
+      art: { failed: false, warning: undefined },
+      audio: { failed: false, warning: '기록 공백' },
+      design: { failed: false, warning: undefined },
+    })
   })
 
   it('moves a newly selected Keeper to the next free slot and still reads the roster once', async () => {
@@ -249,6 +253,15 @@ describe('Personal connector reads', () => {
     const art: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [] }
     const page = await readPersonalCalls(art, 50, new AbortController().signal)
     expect(page.warning).toBe(warning)
+  })
+
+  it('still rejects a health value the server does not send', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    vi.stubGlobal('fetch', async () => Response.json({
+      schema: 'masc.personal_tool_activity.v1', keeper: 'art', health: 'live', scanned: 0, entries: [],
+    }))
+    const art: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [] }
+    await expect(readPersonalCalls(art, 50, new AbortController().signal)).rejects.toThrow()
   })
 })
 

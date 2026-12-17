@@ -62,7 +62,7 @@ export async function readPersonalCalls(source: TimelineSource, limit: number, s
   if (!isRecord(body) || body.keeper !== name || body.schema !== 'masc.personal_tool_activity.v1'
     || !Array.isArray(body.entries) || typeof body.scanned !== 'number' || !Number.isInteger(body.scanned)
     || body.scanned < body.entries.length || body.scanned > limit) return invalid()
-  // 'stale' means the Keeper has been idle past the freshness window; its history is still whole.
+  // 'stale' reports only the age of the newest row; rows the log lost arrive as 'coverage_gap'.
   const warning = body.health === 'coverage_gap' ? '기록 공백'
     : body.health === 'ok' || body.health === 'empty' || body.health === 'stale' ? undefined : invalid()
   const rows: TimelineCallSummary[] = []

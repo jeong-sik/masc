@@ -64,8 +64,8 @@ export async function readConnectorCalls(
         if (!active()) return
         if (response.ok && response.value.keeper === name && response.value.entries.every(r => r.keeper === name)) {
           const { entries, health, retained } = response.value
-          // 'stale' only says this Keeper made no call inside the source's freshness
-          // window. An idle Keeper's history is still whole, so it is not a partial read.
+          // 'stale' reports only the age of this Keeper's newest row; rows the log
+          // lost arrive as 'coverage_gap'. Age alone does not make a read partial.
           const warning = retained ? '이전 조회 기록' : health === 'coverage_gap' ? '기록 공백' : undefined
           page = { name, rows: connectorCalls(source, entries), full: entries.length >= limit, warning }
         }

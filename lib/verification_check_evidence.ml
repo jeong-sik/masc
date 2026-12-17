@@ -36,6 +36,22 @@ let every_row_read record =
   Record.replay_reached_end record && Record.unreadable_rows record = 0
 ;;
 
+(* The replay reads a run with no end as interrupted, its folder awaiting the
+   sweep. *)
+let read_without_an_end (completion : Record.completion) =
+  match completion.outcome, completion.cleanup with
+  | Record.Interrupted, Record.Awaiting_sweep -> true
+  | ( ( Record.Judged _
+      | Not_judged _
+      | Timed_out
+      | Box_failed _
+      | Command_unreached _
+      | Cancelled _
+      | Interrupted
+      | Run_raised _ )
+    , (Record.Removed | Nothing_made | Left _ | Awaiting_sweep) ) -> false
+;;
+
 let ended_runs record ~run_ids =
   match record, run_ids with
   | (Some _ | None), [] -> Ok []
@@ -50,13 +66,13 @@ let ended_runs record ~run_ids =
          | Some run ->
            (match run.Record.status with
             | Record.Running -> Error (Run_not_ended run_id)
-            | Record.Ended { outcome = Interrupted; cleanup = Awaiting_sweep; _ }
-              when not (every_row_read record) ->
-              (* The replay reads a run with no end as interrupted. Its end may
-                 be a row that did not read, and a copy would keep the wrong
-                 one. *)
-              Error (Record_unread run_id)
-            | Record.Ended completion -> read ({ run; completion } :: ended) rest))
+            | Record.Ended completion ->
+              if read_without_an_end completion && not (every_row_read record)
+              then
+                (* Its end may be a row that did not read, and a copy would
+                   keep the wrong one. *)
+                Error (Record_unread run_id)
+              else read ({ run; completion } :: ended) rest))
     in
     read [] run_ids
 ;;

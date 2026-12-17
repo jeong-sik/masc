@@ -789,26 +789,35 @@ let same_account p_eqb s_eqb a i =
 
 (** val person_wrote :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-    account_fact) -> ('a1 -> 'a2 list) -> 'a1 -> ('a1, 'a2) identity -> bool **)
+    account_fact) -> ('a1 -> 'a2 list option) -> 'a1 -> ('a1, 'a2) identity
+    -> bool **)
 
-let person_wrote p_eqb s_eqb fact linked_users q i = match i with
+let person_wrote p_eqb s_eqb fact linked_users q = function
 | Slack_account (team, u) ->
   (match team with
-   | Some _ -> existsb (p_eqb q) (persons_of fact i)
-   | None -> existsb (s_eqb u) (linked_users q))
-| Discord_account _ -> existsb (p_eqb q) (persons_of fact i)
-| Masc_person _ -> existsb (p_eqb q) (persons_of fact i)
-| Operator_console -> existsb (p_eqb q) (persons_of fact i)
-| Bot_app _ -> existsb (p_eqb q) (persons_of fact i)
-| Web_domain _ -> existsb (p_eqb q) (persons_of fact i)
-| Addon_output (_, _) -> existsb (p_eqb q) (persons_of fact i)
-| Workspace -> existsb (p_eqb q) (persons_of fact i)
-| Unknown_writer -> existsb (p_eqb q) (persons_of fact i)
+   | Some t ->
+     (match fact t u with
+      | Linked (q', _) -> p_eqb q q'
+      | Admitted_guest -> false
+      | No_grant -> false
+      | Not_read -> true)
+   | None ->
+     (match linked_users q with
+      | Some us -> existsb (s_eqb u) us
+      | None -> true))
+| Discord_account _ -> false
+| Masc_person q' -> p_eqb q q'
+| Operator_console -> false
+| Bot_app _ -> false
+| Web_domain _ -> false
+| Addon_output (_, _) -> false
+| Workspace -> false
+| Unknown_writer -> false
 
 (** val same_person :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-    account_fact) -> ('a1 -> 'a2 list) -> ('a1, 'a2) identity -> ('a1, 'a2)
-    identity -> bool **)
+    account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity -> ('a1,
+    'a2) identity -> bool **)
 
 let same_person p_eqb s_eqb fact linked_users a i =
   existsb (fun q -> person_wrote p_eqb s_eqb fact linked_users q i)
@@ -816,8 +825,8 @@ let same_person p_eqb s_eqb fact linked_users a i =
 
 (** val wrote_in :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-    account_fact) -> ('a1 -> 'a2 list) -> ('a1, 'a2) identity list -> ('a1,
-    'a2) identity -> bool **)
+    account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity list ->
+    ('a1, 'a2) identity -> bool **)
 
 let wrote_in p_eqb s_eqb fact linked_users ids a =
   existsb (fun i ->
@@ -826,8 +835,8 @@ let wrote_in p_eqb s_eqb fact linked_users ids a =
 
 (** val answer_accepted :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a2 ->
-    'a2 -> 'a1 account_fact) -> ('a1 -> 'a2 list) -> 'a1 principal -> ('a1,
-    'a2) record_state -> ('a1, 'a2) identity -> bool **)
+    'a2 -> 'a1 account_fact) -> ('a1 -> 'a2 list option) -> 'a1 principal ->
+    ('a1, 'a2) record_state -> ('a1, 'a2) identity -> bool **)
 
 let answer_accepted p_eqb s_eqb is_operator fact linked_users pr record a =
   (||) (same_as p_eqb fact pr a)

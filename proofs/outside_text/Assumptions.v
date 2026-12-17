@@ -30,12 +30,15 @@ Print Assumptions another_person_is_linked.
 Print Assumptions grant_holds_only_for_what_it_saw.
 Print Assumptions no_grant_without_a_record.
 Print Assumptions grant_holds_for_the_session_it_saw.
+Print Assumptions same_as_person_is_counted.
 Print Assumptions the_principal_answers.
 Print Assumptions a_writer_cannot_answer.
 Print Assumptions a_recorded_writer_cannot_answer.
 Print Assumptions a_teamless_writer_cannot_answer.
 Print Assumptions the_same_person_cannot_answer.
 Print Assumptions a_thread_writer_cannot_answer_from_the_dashboard.
+Print Assumptions unread_links_refuse_the_answer.
+Print Assumptions an_unread_account_refuses_the_answer.
 Print Assumptions a_clean_operator_answers.
 Print Assumptions an_accepted_answer_is_the_principal_or_a_clean_operator.
 Print Assumptions a_saved_row_is_enforceable.

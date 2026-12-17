@@ -168,7 +168,7 @@ type standing =
 ```
 
 - 신원이 주인공과 같으면 처지가 없다.
-  - `Masc_person p` 와 `Person p` 는 같다. `Slack_account` 는 살아 있는 연결이 가리키는 사람이 `p` 면 같다.
+  - `Masc_person p` 와 `Person p` 는 같다. `Slack_account` 는 살아 있고 쓸 수 있는 연결이 가리키는 사람이 `p` 면 같다.
   - `Operator_console` 과 `Operator` 는 같다.
   - `Nobody` 와 같은 신원은 없다. 모든 신원이 처지를 가진다.
 - Slack 계정
@@ -292,6 +292,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 - 읽기: 지금 패치 읽기는 거절한 파일을 「읽지 못함」과 「옆으로 치움」으로 나눈다(`lib/patchbay_runtime.ml:1440-1456`). 길 배달에는 맞는 나눔이다. 빠진 패치는 배달을 줄일 뿐이다. 묻기만 더하는 줄에는 거꾸로다. 그래서 줄은 패치 검사와 따로 모은다.
   - TOML 로 읽힌 파일은 `[[outside_text]]` 표만 따로 검사한다. 표가 맞으면, 패치의 다른 부분이 거절되거나 그래프·walk 규칙·고리·id 겹침으로 격리돼도 줄을 지킨다. 고리 격리는 켜진 패치 전체를 함께 보므로, 다른 패치가 바뀌어도 이 패치가 격리된다(`lib/patchbay/patchbay_toml.mli:160-176`).
   - TOML 로 읽히지 않은 파일, 표가 틀린 파일, 일반 파일이 아닌 것, 이름이 틀린 파일, 폴더·입출력 오류는 「줄을 읽지 못함」이다. 그 안에 줄이 있었는지 알 수 없다. 이 상태에서는 모든 Keeper 의 남의 글이 있는 세션에서 밖으로 나가는 일을 묻는다.
+  - `[patch]` 표가 거절된 파일도 「줄을 읽지 못함」이다. 그 파일의 `enabled = false` 는 믿을 수 없다. 꺼진 패치로 읽는 것은 `[patch]` 표가 받아들여진 파일뿐이다.
   - 값: 상관없는 패치 파일의 오타 하나가 모든 Keeper 의 묻기를 켠다. `Workspace_file` 도 처지라서, 파일을 하나라도 읽은 세션은 모두 걸린다. 사실상 모든 코딩 세션이다. 대시보드 「설정 오류」에 이 상태를 맨 위로 보인다. walk RFC §3.9 는 손님 답에서 반대로 골랐다. 손님 walk 는 도구가 없어서 그 선택이 안전했다. 이 줄은 지키는 장치라 읽지 못한 것을 없는 것으로 보면 규칙이 몰래 풀린다.
   - 되돌리기: 이 RFC 앞 판의 서버는 `[[outside_text]]` 를 모르는 키로 거절한다. 그 서버로 되돌리면 이 규칙도 없다.
 - 권하는 줄은 패치 템플릿 `config/patch-templates/outside-text-guard.toml` 로 낸다(`lib/patchbay_templates.mli`). 템플릿의 `keeper` 는 자리 이름이다. 대시보드에서 Keeper 를 골라 넣는다.
@@ -316,7 +317,11 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
   - 답한 사람이 운영자면, 그 신원이 이 세션 기록에서 처지를 갖지 않을 때만 받는다. 주인공이 다른 사람이고 운영자의 Slack 계정이 같은 스레드에 글을 썼으면, 그 글도 남의 글이다. 그 계정이 털렸을 수 있으니 운영자의 답도 받지 않는다.
   - 그 밖의 신원은 받지 않는다. 글을 심은 사람이 자기가 부른 질문에 답하지 못하게 한다.
   - 「세션에 글을 썼다」는 같은 계정이나 같은 사람으로 본다. 스레드 글에는 workspace 가 없고 버튼 누름에는 있다. 그래서 Slack 계정은 workspace 를 모르면 사용자 id 로 맞춘다.
-  - masc 사람과 그 사람에게 연결된 계정은 같은 사람이다. 연결은 쓸 수 없게 된 것도 센다. workspace 없이 적힌 스레드 글은 그 사용자 id 가 살아 있는 연결(`Authz_slack_link_state.links_of`)에 있는 사람이 쓴 글로 본다. 운영자의 Slack 글이 기록에 있으면 운영자는 대시보드에서도 답하지 못한다.
+  - masc 사람과 그 사람에게 연결된 계정은 같은 사람이다. 주인공 판정(§3.2)과 달리 여기서는 쓸 수 없게 된 연결도 센다. 더 거절할 뿐이다.
+  - workspace 없이 적힌 스레드 글은 그 사용자 id 가 어떤 사람의 살아 있는 연결에 있으면 그 사람이 쓴 글로 본다. 운영자의 Slack 글이 기록에 있으면 운영자는 대시보드에서도 답하지 못한다.
+  - 연결은 `Authz_slack_link.owner` 가 읽는 믿을 수 있는 스냅숏에서 읽는다. `Authz_state.slack_links_of` 의 주석은 지금 「gate 는 읽지 않는다」고 적고 있어서 1층이 고친다.
+  - 연결이나 계정 사실을 읽지 못하면 그 사람이 쓴 글로 본다.
+  - 글을 쓴 뒤 연결을 끊으면 그 계정은 더는 그 사람이 아니다. 그 글은 남의 글로 남고, 운영자는 답할 수 있다.
   - 기록을 읽지 못했으면 운영자가 이 세션에 글을 썼는지 알 수 없다. 그때는 주인공만 답한다.
   - 값: 주인공이 `Nobody` 이고 운영자의 글이 세션에 있으면 답할 사람이 없다. 그 호출은 거절로 끝난다. 새 대화로 시작하면 기록이 비워진다.
   - 지금 Slack 버튼은 연결되고 허락된 계정이면 누구의 누름이든 받는다(`lib/gate/slack_tool_approval.ml:363-370`). `outside_text` 질문에는 이 규칙을 쓰지 않는다. 누른 계정이 가리키는 사람이 주인공이나 운영자일 때만 받는다.
@@ -351,7 +356,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `lib/outside_text_laws/outside_text_laws.{ml,mli}` 에 뽑는다(`proofs/README.md`).
 
 - 뽑아 쓰는 것
-  - `identity`, `principal`, `standing`, `effect`, 들어오는 길(`entry`), 도구 참조(`Known of tool | Unresolved`), 줄(`rule`), 저장 검사의 거절 사유, 줄 읽기 상태(`Read of rule list | Unread`), 기록 읽기 상태(`Recorded of identity set | Unrecorded`).
+  - `identity`, `principal`, `standing`, `effect_kind`, 들어오는 길(`entry`), 도구 참조(`Known of tool | Unresolved`), 줄(`rule`), 저장 검사의 거절 사유, 줄 읽기 입력(`table_read`: 켜진 패치의 줄 | 꺼진 패치 | 읽지 못함, `folder_read`: 파일들 | 폴더를 읽지 못함), 줄 읽기 상태(`Rules_read of rule list | Rules_unread`), 기록 읽기 상태(`Recorded of identity set | Unrecorded`).
   - 저장 검사: 줄 × Keeper 런타임 자세 → `Ok` 또는 닫힌 거절 사유.
   - 길 → 신원 집합, 세션 기록에 더하기, 새 세션.
   - 주인공: 말한 사람 × 확인 사실 × 실린 주인공 → 주인공(§3.2 의 표).
@@ -359,7 +364,8 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 판정: Keeper × 처지 집합 × 일 × 줄 읽기 상태 × 기록 읽기 상태 → `Run | Ask`.
   - 승인 쓰기: 승인 때 (기록, 주인공) × 지금 (기록, 주인공) → 쓸 수 있음 여부.
   - 명령 결과 신원: 샌드박스 네트워크 모드(option) → 신원.
-  - 답할 사람: 주인공 × 세션 기록 × 답한 사람의 신원 × 운영자 여부 × zone 에서 읽은 사실 → 받음 또는 거절.
+  - 줄 읽기: 폴더 읽기 → 줄 읽기 상태.
+  - 답할 사람: 주인공 × 세션 기록 × 답한 사람의 신원 × 운영자 여부 × zone 에서 읽은 사실 × 사람마다 살아 있는 Slack 연결(읽지 못하면 없음) → 받음 또는 거절.
   - 맡기기: 채팅 승인 유무 × `Ask` → 채팅으로 묻기 또는 Gate 에 맡기기.
 - 증명하는 법칙
   - 지킴: 줄 r 이 Keeper k 에 켜져 있고, 처지 집합이 `r.writers` 와 겹치고, 일이 `r.ask` 에 있으면 판정은 `Ask` 다.
@@ -374,7 +380,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 상대값: 처지는 주인공에 따라 바뀐다. 기록에는 처지가 없다.
   - 확인 안 된 화자: 계정 없는 설치의 Slack 화자, Discord 화자, user id 없는 화자, 에이전트 세션의 주인공은 `Nobody` 다. `Nobody` 와 같은 신원은 없다.
   - 승인: 주인공이 다르거나 지금 기록이 승인 때 기록에 들어가지 않으면 쓰지 않는다.
-  - 답하는 사람: 답한 사람의 신원이 주인공과 같으면 받는다. 운영자이고 세션 기록에서 처지를 갖지 않으면 받는다. 그 밖은 받지 않는다. 그래서 주인공의 답은 늘 받고, 세션 기록에서 처지를 가진 신원의 답은 늘 거절한다.
+  - 답하는 사람: 답한 사람의 신원이 주인공과 같으면 받는다. 운영자이고, 기록을 읽었고, 같은 계정이나 같은 사람이 세션에 쓴 글이 없으면 받는다. 그 밖은 받지 않는다. 그래서 주인공의 답은 늘 받고, 세션에 글을 쓴 사람의 다른 신원으로 온 답도 거절한다.
   - 명령 출력: 명령 결과 신원은 네트워크 모드가 `Network_none` 일 때만 `Workspace` 다. 그 밖은 `Unknown` 이다.
   - 맡기기: `Ask` 는 채팅으로 묻거나 Gate 에 맡겨진다. 어느 쪽에서도 `Run` 이 되지 않는다.
   - 찾지 못한 도구: `Unresolved` 는 `Writes_outside` 이고 결과 신원은 `Unknown` 이다.

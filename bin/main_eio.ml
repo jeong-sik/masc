@@ -1950,10 +1950,10 @@ let document_renderer_setup_cmd =
          ])
     Term.(const (fun () -> Masc_cli_document_renderer_setup.run ()) $ const ())
 
-let exact_addon_setup_cmd =
+let carried_addon_setup_cmd =
   Cmd.v
     (Cmd.info
-       "exact-addon-setup"
+       "carried-addon-setup"
        ~doc:"Install the Lane Add-on packages this masc carries."
        ~man:
          [ `S Manpage.s_description
@@ -1978,7 +1978,7 @@ let exact_addon_setup_cmd =
          ])
     Term.(
       const (fun base_path declared host_packages ->
-        Masc_cli_exact_addon_setup.run
+        Masc_cli_carried_addon_setup.run
           ~base_path:(Env_config.normalize_masc_base_path_input base_path)
           ~declared ~host_packages)
       $ base_path
@@ -3550,7 +3550,7 @@ let cmd =
     ; Masc_cli_voice.voice_render_cmd ~base_path ~port
     ; browser_lane_setup_cmd
     ; document_renderer_setup_cmd
-    ; exact_addon_setup_cmd
+    ; carried_addon_setup_cmd
     ; voice_local_setup_cmd
     ; web_search_setup_cmd
     ; config_cmd

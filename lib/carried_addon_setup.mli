@@ -1,4 +1,4 @@
-(** [masc exact-addon-setup]: install the Lane Add-on packages this masc
+(** [masc carried-addon-setup]: install the Lane Add-on packages this masc
     carries (RFC server-carries-its-exact-worker-packages 3.3 and
     server-carries-its-machine-addon-packages 3.5).
 

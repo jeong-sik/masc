@@ -76,7 +76,7 @@ val installation_error_to_string : id -> installation_error -> string
 
 (** {1 Installing}
 
-    [masc exact-addon-setup] writes each folder and builds each image (RFC
+    [masc carried-addon-setup] writes each folder and builds each image (RFC
     3.3). The image holds only the shared modules; the worker reads the
     package's own files from its folder, mounted at [/addon]. A package that
     runs on the host has no image. *)

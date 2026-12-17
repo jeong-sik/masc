@@ -1,8 +1,8 @@
 (include_subdirs no)
 
 (library
- (name embedded_exact_addons)
- (public_name masc.embedded_exact_addons)
+ (name embedded_carried_addons)
+ (public_name masc.embedded_carried_addons)
  (modules
   embedded_candle_appraiser
   embedded_hitl_auto_judge
@@ -11,9 +11,10 @@
   embedded_exact_worker_shared)
  (wrapped false))
 
-; The Exact worker packages this server carries (RFC
-; server-carries-its-exact-worker-packages 3.1), written into the binary the
-; way embedded_browser_addon carries addons/browser. -m plain produces
+; The Lane Add-on packages this server carries, written into the binary the
+; way embedded_browser_addon carries addons/browser. The Exact worker packages
+; come first (RFC server-carries-its-exact-worker-packages 3.1), then the DOS
+; and MSX packages that run on the host. -m plain produces
 ;   val read : string -> string option
 ;   val file_list : string list
 ; with each path relative to the crunched directory.

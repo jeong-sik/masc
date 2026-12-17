@@ -230,8 +230,8 @@ let installed_manifest ~packages id =
 (* A package that runs on the host is written only by an install that put its
    worker beside MASC (RFC server-carries-its-machine-addon-packages 3.4). *)
 let setup_command id = match runs_on_host id with
-  | Ok true -> "masc exact-addon-setup --host-packages writes it from an install that puts its worker beside masc"
-  | Ok false -> "masc exact-addon-setup writes it"
+  | Ok true -> "masc carried-addon-setup --host-packages writes it from an install that puts its worker beside masc"
+  | Ok false -> "masc carried-addon-setup writes it"
   | Error detail -> "this server's copy does not read: " ^ detail
 
 let installation_error_to_string id = function

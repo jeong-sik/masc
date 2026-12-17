@@ -62,7 +62,7 @@ type container = {
           manifest sets [None]. A declaration that names a package this server
           carries sets this server's digest of that package's image inputs
           ({!Lane_addon_config}), so its worker starts only from the image this
-          server's [masc exact-addon-setup] builds. *)
+          server's [masc carried-addon-setup] builds. *)
 }
 (** Where a [host_process] package's worker executable, the first word of its
     command, is found. *)

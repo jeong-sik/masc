@@ -389,11 +389,29 @@ export interface PatchbayTemplateGroup {
   readonly checks: readonly PatchbayGroupCheck[]
 }
 
+/** The template menu's sections, in the order the menu shows them. */
+export type PatchbayTemplateCategory = 'starter' | 'tools_addons' | 'operations' | 'pipeline'
+
+/** What the rack joins a template's outputs to when it shows the template. */
+export type PatchbayTemplateOutputBinding = 'radio-studio'
+
+/** The card a folder template carries in card.toml for the template menu. */
+export interface PatchbayTemplateCard {
+  /** The template's place in the menu, smaller first. Cards with the same order go by template id. */
+  readonly order: number
+  readonly category: PatchbayTemplateCategory
+  readonly shortLabel: string
+  readonly summary: string
+  readonly outputBinding: PatchbayTemplateOutputBinding | null
+}
+
 export interface PatchbayTemplate {
   readonly templateId: string
   readonly patch: PatchbayPatch
   /** Empty for a template that is a patch alone. */
   readonly groups: readonly PatchbayTemplateGroup[]
+  /** Null for a template that is a patch alone. The menu lists it with the server's other templates. */
+  readonly card: PatchbayTemplateCard | null
 }
 
 export interface PatchbaySnapshot {

@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import type { PatchbayTemplate } from './patchbay-model'
-import { PATCHBAY_PRESET_CATALOG, resolvePatchbayPresets, findPatchbayPreset as find } from './patchbay-presets'
+import { resolvePatchbayPresets, findPatchbayPreset as find } from './patchbay-presets'
 
 const directory = resolve(process.cwd(), '../config/patch-templates')
 const templates: readonly PatchbayTemplate[] = JSON.parse(execFileSync('python3', ['-c', `
@@ -30,7 +30,16 @@ for template_id, path in sorted(files):
         archetype=header.get('archetype'), cover=header.get('cover'), toml=path.read_text(),
         utilities=utilities,walks=walks,cables=cables)
     groups = []
+    card = None
     if path.name == 'patch.toml':
+        card_path = path.parent / 'card.toml'
+        if card_path.exists():
+            # As the server reads card.toml: texts are trimmed, and radio_studio is 'radio-studio' here.
+            fields = tomllib.loads(card_path.read_text())['card']
+            binding = fields.get('output_binding')
+            card = dict(order=fields['order'], category=fields['category'],
+                shortLabel=fields['short_label'].strip(), summary=fields['summary'].strip(),
+                outputBinding=None if binding is None else binding.replace('_', '-'))
         for group_path in sorted((path.parent / 'groups').glob('*.toml')):
             group = tomllib.loads(group_path.read_text())
             header = group['group']
@@ -42,11 +51,10 @@ for template_id, path in sorted(files):
                 description=header.get('description', ''), instructions=header.get('instructions', ''),
                 goals=header.get('goals', []), requiredIdentities=group.get('requires', {}).get('identity', []),
                 checks=checks))
-    result.append(dict(templateId=template_id,patch=patch,groups=groups))
+    result.append(dict(templateId=template_id,patch=patch,groups=groups,card=card))
 print(json.dumps(result))
 `, directory], { encoding: 'utf8' }))
 
-const catalogIds = new Set(PATCHBAY_PRESET_CATALOG.map((metadata) => metadata.id))
-export const shippedPresetTemplates = templates.filter((template) => catalogIds.has(template.templateId))
+export const shippedPresetTemplates = templates.filter((template) => template.card !== null)
 export const PATCHBAY_PRESETS = resolvePatchbayPresets(shippedPresetTemplates)
 export const findPatchbayPreset = (id: string) => find(PATCHBAY_PRESETS, id)

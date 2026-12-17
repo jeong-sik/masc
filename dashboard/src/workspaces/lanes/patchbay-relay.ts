@@ -82,6 +82,9 @@ import type {
   PatchbayRackLayout,
   PatchbayRefusedFile,
   PatchbaySnapshot,
+  PatchbayTemplateCard,
+  PatchbayTemplateCategory,
+  PatchbayTemplateOutputBinding,
   PatchbayToolPort,
   PatchbayUndelivered,
   PatchbayUnresolvedKeeper,
@@ -463,6 +466,13 @@ const patchbayRelayQuery = graphql`
             steps
           }
         }
+        card {
+          order
+          category
+          shortLabel
+          summary
+          outputBinding
+        }
       }
       refusedTemplates {
         idOrFile
@@ -802,6 +812,40 @@ function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null 
   }
 }
 
+function mapTemplateCategory(raw: string): PatchbayTemplateCategory {
+  switch (raw) {
+    case 'STARTER':
+      return 'starter'
+    case 'TOOLS_ADDONS':
+      return 'tools_addons'
+    case 'OPERATIONS':
+      return 'operations'
+    case 'PIPELINE':
+      return 'pipeline'
+    default:
+      throw new Error(`Unknown PatchbayTemplateCategory: ${raw}`)
+  }
+}
+
+function mapTemplateOutputBinding(raw: string | null | undefined): PatchbayTemplateOutputBinding | null {
+  if (raw === null || raw === undefined) return null
+  if (raw === 'RADIO_STUDIO') return 'radio-studio'
+  throw new Error(`Unknown PatchbayTemplateOutputBinding: ${raw}`)
+}
+
+type RelayTemplateCard = NonNullable<PatchbayRelayQuery['response']['patchbay']['templates'][number]['card']>
+
+function mapTemplateCard(card: RelayTemplateCard | null | undefined): PatchbayTemplateCard | null {
+  if (card === null || card === undefined) return null
+  return {
+    order: card.order,
+    category: mapTemplateCategory(card.category),
+    shortLabel: card.shortLabel,
+    summary: card.summary,
+    outputBinding: mapTemplateOutputBinding(card.outputBinding),
+  }
+}
+
 function toGraphqlLaneArchetype(raw: LaneArchetype | null): PatchbayLaneArchetype | null {
   if (raw === null) return null
   switch (raw) {
@@ -1070,6 +1114,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
         requiredIdentities: [...group.requiredIdentities],
         checks: group.checks.map(mapGroupCheck),
       })),
+      card: mapTemplateCard(template.card),
     })),
     refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,

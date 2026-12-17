@@ -530,6 +530,36 @@ let test_terminal_callback_reports_overflow_failure () =
     [ Some "901"; Some "901" ] !targets;
   check_single_network_error "overflow failure" "overflow failed" outcomes
 
+let test_overflow_stops_at failed () =
+  let content =
+    String.make (2 * Discord_rest_client.message_content_limit) 'x' ^ " "
+  in
+  let attempts = ref 0 and visible = ref [] and targets = ref [] in
+  let write () =
+    incr attempts;
+    if !attempts = failed then Error (Discord_rest_client.Network "interrupted")
+    else Ok ()
+  in
+  let outcomes =
+    run_adapter ~reply_to_message_id:"901"
+      ~on_visible_reply:(fun r -> visible := Result.is_ok r :: !visible)
+      ~note_target:(fun target -> targets := target :: !targets)
+      [ Masc.Keeper_chat_events.Run_started
+          { run_id = "overflow"; thread_id = "thread" }
+      ; Masc.Keeper_chat_events.Text_delta {text=content; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_message_end
+      ; Masc.Keeper_chat_events.Run_finished { run_id = "overflow" }
+      ]
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> write ())
+      ~send_message:(fun ~content:_ -> write ())
+  in
+  check int "stop at first failed part" failed !attempts;
+  check (list (option string)) "one original target"
+    (List.init failed (fun _ -> Some "901")) !targets;
+  check (list bool) "no successful delivery" [false] !visible;
+  check_single_network_error "first failure" "interrupted" outcomes
+
 let test_error_reply_callback_once () =
   let sends = ref 0 in
   let outcomes =
@@ -1301,6 +1331,8 @@ let () =
             test_completed_external_effect_settles_without_duplicate_send
         ; test_case "callback reports final PATCH failure" `Quick
             test_terminal_callback_reports_final_patch_failure
+        ; test_case "failed PATCH stops overflow" `Quick (test_overflow_stops_at 1)
+        ; test_case "failed POST stops overflow" `Quick (test_overflow_stops_at 2)
         ; test_case "callback reports overflow failure" `Quick
             test_terminal_callback_reports_overflow_failure
         ; test_case "error reply callback exactly once" `Quick

@@ -1102,6 +1102,67 @@ let test_unread_connector_sources_survive_other_completed_work ~failure () =
     [ 1; 2 ]
 ;;
 
+let test_slack_replies_keep_their_thread () =
+  with_ctx "slack-answers" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let module Batch = Keeper_heartbeat_source_batch in
+    let require = function Ok value -> value | Error detail -> fail detail in
+    let route root user_id = Keeper_continuation_channel.slack ~sender_team_id:None
+      ~team_id:(Some "team") ~channel_id:"channel" ~thread_ts:(Some root) ~user_id
+      |> require in
+    let add ask_id continuation arrived_at =
+      let question = Keeper_ask.question ~question_id:"notes" ~header:"notes"
+          ~prompt:"What should happen?" ~choices:[] ~mode:Keeper_ask.Single
+          ~free_text:(Keeper_ask.Free_text_allowed {hint = None})
+        |> Result.map_error Keeper_ask.invalid_question_to_string |> require in
+      let ask = Keeper_ask.ask ~ask_id ~keeper_name ~questions:[question]
+          ~context:"routed reply" ~continuation ~asked_at:1. ()
+        |> Result.map_error Keeper_ask.invalid_ask_to_string |> require in
+      Keeper_ask_store.record_ask ~base_path ask |> require;
+      let responder : Keeper_ask.responder =
+        {surface = Surface_ref.Dashboard {session_id=None};
+         actor_id=Some "operator"; display_name=None} in
+      Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path ~keeper_name ~ask_id
+        ~submissions:["notes", Keeper_ask.Wrote ask_id] ~responder ~now:arrived_at
+      |> Result.map_error Keeper_ask_store.answer_failure_to_string |> require |> ignore;
+      let answer : Q.ask_answered = {ask_id;channel=continuation} in
+      let post_id = Q.ask_answered_post_id answer in
+      enqueue_exn ~base_path keeper_name
+        Q.{post_id; urgency=Normal; arrived_at; payload=Ask_answered answer};
+      post_id in
+    let first = route "111.000001" "a" and second = route "222.000002" "b" in
+    let also_first = route "111.000001" "c" in
+    let a = add "first" first 2. in
+    let b = add "other" second 3. in
+    let c = add "third" also_first 4. in
+    let general = Q.{post_id="outside";urgency=Normal;arrived_at=5.;payload=Bootstrap} in
+    enqueue_exn ~base_path keeper_name general;
+    let take expected channel =
+      let batch = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+        ~ctx ~meta_after_triage:meta ~pending_board_events:[]).source_batch in
+      let stimuli = Batch.stimuli batch in
+      check (list string) "only the selected thread enters this turn" expected
+        (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
+      let actual = Keeper_unified_turn.continuation_channel_of_wake
+        (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+      check bool "exact destination" true
+        (Option.equal Keeper_continuation_channel.same_route channel actual);
+      let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
+      let grants = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli ~peek
+        |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
+      check bool "a Slack approval waits for its own cohort" true
+        (List.is_empty (Keeper_hitl_resolution_batch.resolutions grants));
+      List.iter (fun selection ->
+        Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+          ~base_path keeper_name ~applied_at:10. ~selection |> require |> ignore)
+        (Batch.selections batch) in
+    take [a;c] (Some also_first);
+    take [b] (Some second);
+    take [general.post_id] None;
+    check int "all three turns independently acknowledged" 0
+      (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length))
+;;
+
 let test_unavailable_ask_survives_other_completed_work ~failure () =
   with_ctx "ask-source-retained" (fun ~base_path ~keeper_name ~meta ~ctx ->
     let module Intake = Keeper_heartbeat_stimulus_intake in
@@ -2432,6 +2493,8 @@ let () =
             "scheduled work without result delivery shares the ready batch"
             `Quick
             test_scheduled_work_without_delivery_shares_the_ready_batch
+        ; test_case "Slack answers share only their own thread" `Quick
+            test_slack_replies_keep_their_thread
         ; test_case "forks keep separate turns and do not borrow approvals" `Quick
             test_fork_delivery_protects_one_source
         ; test_case "panel ownership survives ordinary redelivery" `Quick

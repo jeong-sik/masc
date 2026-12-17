@@ -917,13 +917,22 @@ let reconcile_spent_selection ~config ~keeper_name selection =
 type intake_source_scope =
   | General_sources
   | Routed_attention
+  | Slack_attention of Keeper_continuation_channel.t
+  | Slack_approval of Keeper_continuation_channel.t
   | Fork_delivery
   | Unrouted_scheduled_work
   | Scheduled_delivery of Keeper_continuation_channel.t
 
+let routed_scope ~approval = function
+  | Keeper_continuation_channel.Slack _ as channel ->
+    if approval then Slack_approval channel else Slack_attention channel
+  | Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ ->
+    Routed_attention
+
 let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   match selection.source.payload with
   | Keeper_event_queue.Fork_completed _ -> Fork_delivery
+  | Keeper_event_queue.Hitl_resolved r -> routed_scope ~approval:true r.channel
   | Keeper_event_queue.Schedule_due { result_delivery = None; _ } -> Unrouted_scheduled_work
   | Keeper_event_queue.Schedule_due { result_delivery = Some channel; _ } ->
     Scheduled_delivery channel
@@ -937,15 +946,27 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Keeper_event_queue.Tool_result_ready { tr_channel; _ }
     when not (Keeper_continuation_channel.is_routable tr_channel) -> General_sources
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ | Bootstrap
-  | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+  | Fusion_completed _ | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
   | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
     match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
     | None -> General_sources
-    | Some _ -> Routed_attention
+    | Some channel -> routed_scope ~approval:false channel
 
 let merge_source_scope left right = match left,right with
+  (* A Slack turn has one thread. Bind the whole batch on the first
+     successful read, including asks and tool results. Resuming a grant
+     additionally requires the original sender and delivery binding. *)
+  | Slack_attention a, Slack_attention b ->
+    if Keeper_continuation_channel.same_conversation a b then Some left else None
+  | Slack_approval a, Slack_approval b ->
+    if Keeper_continuation_channel.same_route a b then Some left else None
+  | (Slack_attention _ | Slack_approval _),
+    (General_sources | Routed_attention | Fork_delivery | Unrouted_scheduled_work | Scheduled_delivery _)
+  | (General_sources | Routed_attention | Fork_delivery | Unrouted_scheduled_work | Scheduled_delivery _),
+    (Slack_attention _ | Slack_approval _)
+  | Slack_approval _, Slack_attention _ | Slack_attention _, Slack_approval _ -> None
   (* A successful read admits just this pocket. Two occurrences can name
      the same destination yet belong to different source turns. *)
   | Fork_delivery, (General_sources | Routed_attention | Unrouted_scheduled_work
@@ -1073,9 +1094,10 @@ let intake
        work disabled, it cannot open that turn, even at a periodic boundary.
        Let a ready schedule or carry supply its own authority. The actual
        intake still selects, verifies and settles only what it observed. *)
-    let has_fork = List.exists (fun (s : Keeper_event_queue_state.pending_selection) ->
-        Option.is_some (Keeper_event_queue.fork_completion s.source)) admitted in
-    let defer_to_duty = has_fork
+    let exclusive s = match source_scope s with
+      | Fork_delivery | Slack_attention _ | Slack_approval _ -> true
+      | General_sources | Routed_attention | Unrouted_scheduled_work | Scheduled_delivery _ -> false in
+    let defer_to_duty = List.exists exclusive admitted
       && not (Keeper_lifecycle_gate_env.enabled Reactive meta_after_triage) in
     let carry_first = defer_to_duty
       && not (Keeper_fork_workspace.may_open_alone meta_after_triage) in
@@ -1138,6 +1160,7 @@ let intake
           (fun (selection : Keeper_event_queue_state.pending_selection) ->
             match connector_attention_event_id selection.source with
             | None -> true
+            | Some _ when Option.is_none (extended_source_scope !admitted_scope selection) -> false
             | Some event_id when not (Connector_item_map.mem event_id items) ->
               incr missing_count;
               (match !first_missing with

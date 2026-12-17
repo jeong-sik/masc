@@ -967,8 +967,21 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
   | [] when not proactive_warmup_elapsed
             || List.exists (fun s -> Option.is_some (Keeper_event_queue.fork_completion s)) stimuli ->
     Ok Keeper_hitl_resolution_batch.empty
-  | [] -> Ok (Option.fold ~none:Keeper_hitl_resolution_batch.empty
-      ~some:Keeper_hitl_resolution_batch.singleton (peek ()))
+  | [] ->
+    (* A pending grant from another thread must not enter this turn via
+       the fallback lookup. Slack grants have their own intake partition. *)
+    let slack = function
+      | Keeper_continuation_channel.Slack _ -> true
+      | Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ -> false in
+    let slack_batch = List.exists (fun (s : Keeper_event_queue.stimulus) ->
+        Option.exists slack (Keeper_event_queue.continuation_channel_of_payload s.payload)) stimuli in
+    if slack_batch then Ok Keeper_hitl_resolution_batch.empty
+    else
+      (match peek () with
+       | Some (resolution : Keeper_event_queue.hitl_resolution)
+         when List.is_empty stimuli || not (slack resolution.channel) ->
+         Ok (Keeper_hitl_resolution_batch.singleton resolution)
+       | Some _ | None -> Ok Keeper_hitl_resolution_batch.empty)
   | _ :: _ -> Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions
 ;;
 

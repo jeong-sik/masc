@@ -349,28 +349,9 @@ let same_route a b =
     , (Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _) )
     -> false
 
-(* Batching pending Connector_attention stimuli needs "is this the
-   same conversation", which is deliberately looser than [same_route].
-   [reply_to_message_id] (Discord) is stamped with the inbound message's own
-   id at enqueue time (server_discord_in_process_gateway.handle_ambient), so
-   every ambient message gets a distinct value there — comparing it would
-   make two pending messages from the same channel never coalesce, which
-   defeats the batch this predicate exists to build. [thread_ts] (Slack) has
-   the same per-message shape at the ambient producer. [channel_id] alone is
-   already the exact conversation coordinate, for both connectors:
-   - Discord channel ids are Discord-global-unique snowflakes (never reused
-     across guilds), so comparing [guild_id] too would be redundant, not
-     more precise — [channel_id] alone is compared here. The Discord
-     producer additionally sets [thread_id = Some channel_id] when
-     [channel_id] is itself a tracked thread, so [channel_id] alone already
-     disambiguates thread vs. parent channel too.
-   - An existing comment on [slack_conversation_id] establishes the same for
-     Slack ("threads share the parent channel id, so the conversation id is
-     keyed on the channel alone").
-   [user_id] is the message's author, not the conversation's location, so
-   two different users posting into the same channel still share one
-   conversation coordinate — the Keeper decides whether to answer each
-   individually. *)
+(* [conversation_id] groups Slack history at channel level. A batch has
+   one reply destination, so its Slack root and DM binding also matter.
+   Discord gives each thread its own globally unique channel id. *)
 let same_conversation a b =
   match a, b with
   | Dashboard { thread_id = left }, Dashboard { thread_id = right } ->
@@ -378,9 +359,11 @@ let same_conversation a b =
   | ( Discord { channel_id = left_channel; _ }
     , Discord { channel_id = right_channel; _ } ) ->
     String.equal left_channel right_channel
-  | ( Slack { channel_id = left_channel; _ }
-    , Slack { channel_id = right_channel; _ } ) ->
-    String.equal left_channel right_channel
+  | Slack a, Slack b ->
+    same_string_option a.team_id b.team_id
+    && String.equal a.channel_id b.channel_id
+    && same_string_option a.thread_ts b.thread_ts
+    && same_string_option a.direct_messages_team_id b.direct_messages_team_id
   (* [chat_identifier] is the conversation and [chat_guid] is that same
      conversation's Messages.app handle, so comparing the identifier alone is
      exact rather than loose. [user_id] is the author, not the location. *)

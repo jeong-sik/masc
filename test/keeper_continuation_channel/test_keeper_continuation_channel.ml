@@ -366,21 +366,26 @@ let test_same_conversation () =
             ~thread_id:None
             ~user_id:"u"
             ())));
-  (* Slack: same channel, differing per-message thread_ts/team_id/user_id ->
-     same conversation (channel_id alone is the coordinate, matching the
-     existing [slack_conversation_id] precedent). *)
-  assert (
-    same_conversation
-      (slack_channel
-         ~team_id:(Some "team-1")
-         ~channel_id:"general"
-         ~thread_ts:(Some "1.000001")
-         ~user_id:"user-a")
-      (slack_channel
-         ~team_id:None
-         ~channel_id:"general"
-         ~thread_ts:(Some "2.000002")
-         ~user_id:"user-b"));
+  let at ?(team_id = Some "team-1") ?(thread_ts = Some "1.000001") user_id =
+    slack_channel ~team_id ~channel_id:"general" ~thread_ts ~user_id
+  in
+  let root = at "user-a" in
+  assert (same_conversation root (at "user-b"));
+  assert (same_conversation (at ~thread_ts:None "a") (at ~thread_ts:None "b"));
+  let dm =
+    slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"team-1"
+      ~team_id:(Some "team-1") ~channel_id:"general" ~thread_ts:(Some "1.000001")
+      ~user_id:"user-a"
+    |> Result.get_ok
+  in
+  List.iter (fun other ->
+    assert (not (same_conversation root other));
+    assert (not (same_conversation other root)))
+    [ at ~thread_ts:(Some "2.000002") "user-a"
+    ; at ~thread_ts:None "user-a"
+    ; at ~team_id:None "user-a"
+    ; at ~team_id:(Some "team-2") "user-a"
+    ; dm ];
   assert (
     not
       (same_conversation

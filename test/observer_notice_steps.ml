@@ -40,6 +40,9 @@ let scripts () =
 
 let field_text json name = Json.member name json |> Json.to_string
 
+(* The Dashboard of the scripts belongs to someone who may read these Keepers. *)
+let reads_keeper name = List.exists (String.equal name) [ "k1"; "k2"; "k3" ]
+
 let is_disruption step = Json.member "disruption" step <> `Null
 
 let during_gap step =
@@ -86,8 +89,19 @@ let hook_input ~step input =
   | "Workspace_agent_signal" -> Input.Workspace_agent_signal { agent = text "agent" }
   | other -> failf "%s: no input %s in this test" step other
 
-let external_event payload : Sse.external_event =
-  { ext_payload = payload; ext_frame = ""; ext_event_id = 1; ext_about = Sse.About.Workspace }
+let external_event ~about payload : Sse.external_event =
+  { ext_payload = payload; ext_frame = ""; ext_event_id = 1; ext_about = about }
+
+(* What an event is about decides who receives it. The script writes the Keeper
+   beside the event, as its frames do; an event without one is about the
+   workspace. *)
+let about_of ~step cell =
+  match Json.member "keeper" cell with
+  | `Null -> Sse.About.Workspace
+  | keeper ->
+      (match Authz_types.Engine_name.of_string (Json.to_string keeper) with
+       | Ok keeper -> Sse.About.Keeper keeper
+       | Error error -> failf "%s: %s" step (Authz_id.error_to_string error))
 
 (* Raw events that reach the reader but are not observation inputs, each
    written as its producer sends it ([Keeper_turn_broadcast.succeeded]). They
@@ -106,22 +120,22 @@ let reader_only_samples =
 
 let reader_only_events = List.map (fun sample -> field_text sample "type") reader_only_samples
 
-let raw_input ~step event =
-  match Input.of_event (external_event event), Json.member "type" event with
+let raw_input ~step (event : Sse.external_event) =
+  match Input.of_event event, Json.member "type" event.ext_payload with
   | Some input, _ -> Some input
   | None, `String kind when List.exists (String.equal kind) reader_only_events -> None
   | None, _ -> failf "%s: the server does not read %s as an input" step
-                 (Yojson.Safe.to_string event)
+                 (Yojson.Safe.to_string event.ext_payload)
 
 (* [parsed] and [hooked] are what [observations] is given: what the server reads
    from the raw events, and the inputs that come without one ([hook_input]).
    [commits] are the notices a producer commits itself, and [raw] the raw
-   events, which the reader gets too. *)
+   events. *)
 type inputs = {
   parsed : Input.t list;
   hooked : Input.t list;
   commits : string list;
-  raw : Yojson.Safe.t list;
+  raw : Sse.external_event list;
 }
 
 let inputs_of step =
@@ -130,7 +144,9 @@ let inputs_of step =
     (fun cell acc ->
       match field_text cell "kind" with
       | "raw_event" ->
-          let event = Json.member "event" cell in
+          let event =
+            external_event ~about:(about_of ~step:id cell) (Json.member "event" cell)
+          in
           let parsed =
             match raw_input ~step:id event with
             | Some input -> input :: acc.parsed

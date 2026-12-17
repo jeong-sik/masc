@@ -4,15 +4,17 @@
     This test derives each step's notices from its inputs through the server's
     own parser ({!Server_observation_input.of_event}) and mapping
     ({!Server_dashboard_observation_broadcast.observations}), so a script can
-    neither name a notice the server does not send nor leave one out.
+    neither name a notice the server does not send nor leave one out. Its raw
+    and dataset frames are the raw events the Dashboard's stream lets through
+    ({!Server_account_dashboard_bridge}).
 
     A notice marked [via] comes from a worker that recomputes a read model and
     publishes only when its answer changed (the Shell, the tool list, the
     telemetry stream). The script declares it; it is not derived here. A step
     inside a replay gap reaches no reader, so only its inputs are checked.
 
-    {!Observer_notice_computed} does the steps that change state for real and
-    compares what the server makes with the same inputs. *)
+    {!Observer_notice_computed} does each step that names a [change] for real
+    and compares what the server makes with the same inputs. *)
 
 open Alcotest
 open Masc
@@ -37,6 +39,20 @@ let frames_of kind step =
 
 let sorted = List.sort String.compare
 
+(* Whether the Dashboard's stream carries an event. One about a Keeper goes to
+   that Keeper's readers; one about the workspace passes only by its name. *)
+let event_reaches_reader (event : Sse.external_event) =
+  match event.ext_about with
+  | Sse.About.Keeper keeper -> reads_keeper (Authz_types.Engine_name.to_string keeper)
+  | (Sse.About.Workspace | Sse.About.Operators) as about ->
+      Server_account_dashboard_bridge.observer_event_visible_to ~state:Authz_state.empty
+        (Masc_test_deps.operator_caller ()) ~about event.ext_payload
+
+let notice_reaches_reader (notice : Sse_event.Types.dashboard_observation_changed_payload) =
+  match notice.scope with
+  | `Keeper keeper | `Operation { Sse_event.Types.keeper_name = keeper; _ } -> reads_keeper keeper
+  | `Workspace | `Artifact _ -> true
+
 (* The workers that recompute a read model and announce it themselves. *)
 let via_workers = [ "shell"; "tools"; "telemetry" ]
 
@@ -57,7 +73,8 @@ let check_step script step =
   List.iter (check_via ~step:id) (frames_of "notice" step);
   if not (during_gap step) then begin
     let derived =
-      List.concat_map Broadcast.observations observed |> List.map notice_json
+      List.concat_map Broadcast.observations observed
+      |> List.filter notice_reaches_reader |> List.map notice_json
     in
     let declared =
       frames_of "notice" step
@@ -67,11 +84,15 @@ let check_step script step =
     check (list string) (label "the notices are the ones its inputs make")
       (List.sort_uniq String.compare (derived @ inputs.commits))
       (sorted declared);
-    let datasets, others = List.partition is_dataset_event inputs.raw in
-    check (list string) (label "each dataset event reaches the reader")
+    let datasets, others =
+      List.filter event_reaches_reader inputs.raw
+      |> List.map (fun (event : Sse.external_event) -> event.ext_payload)
+      |> List.partition is_dataset_event
+    in
+    check (list string) (label "the dataset frames are the dataset events the stream carries")
       (sorted (List.map dataset_name datasets))
       (sorted (List.map dataset_name (frames_of "dataset" step)));
-    check (list string) (label "each other raw event reaches the reader")
+    check (list string) (label "the raw frames are the other events the stream carries")
       (sorted (List.map Yojson.Safe.to_string others))
       (sorted
          (List.map
@@ -91,7 +112,7 @@ let test_every_step_names_what_its_inputs_make () =
 let test_reader_only_events_are_not_inputs () =
   List.iter
     (fun sample ->
-      match Input.of_event (external_event sample) with
+      match Input.of_event (external_event ~about:Sse.About.Workspace sample) with
       | None -> ()
       | Some _ ->
           failf "the server reads %s as an input now; take it off the reader-only list"

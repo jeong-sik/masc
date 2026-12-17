@@ -1,6 +1,6 @@
 ; The observer-notice scripts the Dashboard harness plays: each step's notices
 ; are derived from its inputs through the server's parser and mapping, and each
-; step that changes state is done in a test workspace. The computed reads are
+; step that names a change is done in a test workspace. The computed reads are
 ; asked with the Dashboard's own query texts.
 
 (test

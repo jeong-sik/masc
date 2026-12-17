@@ -1,20 +1,20 @@
-(** The steps that change state, done for real (RFC
+(** The steps that name a change, done for real (RFC
     a-notice-names-the-read-that-changed §5.2).
 
     A step's [change] names an action. This module does it in a test workspace
     and compares what the server made with what the script says:
 
-    - the raw events, the hook inputs and the direct commits, with the step's
-      inputs. The notices need no second look: the name test derives them from
-      those inputs.
+    - the raw events and what the server reads from them, the hook inputs and
+      the direct commits, with the step's inputs. The name test derives the
+      notices from those inputs.
     - the computed reads whose answer is different afterwards, with the step's
       [reads]. Each read is asked with the query text the Dashboard sends.
 
     Every mismatch of every script is reported at once.
 
     Of the observers the server installs at boot ([Server_runtime_bootstrap]),
-    only the event queue's is here. What the health snapshot and the Patchbay
-    runtime announce on their own is not seen. *)
+    only the event queue's is here. What the health snapshot, the Patchbay
+    runtime and the activity capture announce on their own is not seen. *)
 
 open Alcotest
 open Masc
@@ -138,7 +138,9 @@ let change_phase { config; _ } keeper ~from ~into =
 (* One scheduled turn that succeeds. The Owner holds the slot and the registry
    opens and closes the turn. The last three calls are the heartbeat cycle's
    own, repeated here ([record_pulse], then the cycle report): the cycle itself
-   would call a model. *)
+   would call a model. What they make is checked against this copy of the cycle,
+   not the cycle. The turn record and the metrics row a real turn writes are not
+   made, and the scripts leave them out. *)
 let run_turn { config; owners; _ } keeper =
   let base_path = config.base_path in
   let turn () =
@@ -178,10 +180,14 @@ let perform workspace step =
 
 (* {2 What came out} *)
 
-let commit_notice = function
-  | Dashboard_observation_commit.Workspace { payload; _ } -> notice_json payload
+(* The server leaves out a commit of another workspace. *)
+let commit_notice ~base_path = function
+  | Dashboard_observation_commit.Workspace { base_path = owner; payload } ->
+      if String.equal (Fs_compat.realpath_lenient owner) (Fs_compat.realpath_lenient base_path)
+      then Some (notice_json payload)
+      else None
   | Dashboard_observation_commit.Process topic ->
-      notice_json { Sse_event.Types.topic; scope = `Workspace }
+      Some (notice_json { Sse_event.Types.topic; scope = `Workspace })
 
 (* The inputs the server takes in while [act] runs. The queue's own event comes
    from a daemon that waits for the write ([Server_keeper_event_queue_broadcast]),
@@ -191,15 +197,15 @@ let inputs_during ~base_path act =
   let add seen item = seen := item :: !seen in
   Eio.Switch.run (fun sw ->
       Eio.Switch.on_release sw
-        (Sse.subscribe_publication_inputs (fun event -> add raw event.Sse.ext_payload));
+        (Sse.subscribe_publication_inputs (add raw));
       Input.subscribe ~sw ~base_path (add inputs);
       Eio.Switch.on_release sw (Dashboard_observation_commit.subscribe (add commits));
       act ();
       Eio.Fiber.yield ());
-  let parsed = List.filter_map (fun event -> Input.of_event (external_event event)) !raw in
+  let parsed = List.filter_map Input.of_event !raw in
   { parsed
   ; hooked = List.filter (fun input -> not (List.mem input parsed)) !inputs
-  ; commits = List.map commit_notice !commits
+  ; commits = List.filter_map (commit_notice ~base_path) !commits
   ; raw = !raw
   }
 
@@ -291,20 +297,34 @@ let rec is_written_as said made =
         fields
   | _ -> Yojson.Safe.equal said made
 
-let hook_notices input =
+let is_the_scripted_event (said : Sse.external_event) (made : Sse.external_event) =
+  said.ext_about = made.ext_about && is_written_as said.ext_payload made.ext_payload
+
+let event_text (event : Sse.external_event) =
+  let about =
+    match event.ext_about with
+    | Sse.About.Workspace -> "the workspace"
+    | Sse.About.Keeper keeper -> Authz_types.Engine_name.to_string keeper
+    | Sse.About.Operators -> "the operators"
+  in
+  Printf.sprintf "%s about %s" (Yojson.Safe.to_string event.ext_payload) about
+
+let input_notices input =
   Server_dashboard_observation_broadcast.observations input
   |> List.map notice_json |> String.concat " "
 
-let marked_computed step =
-  Json.member "reads" step |> Json.to_assoc
-  |> List.filter_map (fun (name, basis) -> if basis = `String "computed" then Some name else None)
+let is_computed (_, basis) = basis = `String "computed"
+let is_asked (name, _) = List.exists (fun read -> String.equal read.name name) computed_reads
+
+let listed_reads which step =
+  Json.member "reads" step |> Json.to_assoc |> List.filter which |> List.map fst
 
 (* Without a change nothing computes a read, so the step may only declare it. *)
 let never_computed step =
   List.map
     (fun name ->
       Printf.sprintf "%s: %s is marked computed, but the step has no change" (step_id step) name)
-    (marked_computed step)
+    (listed_reads is_computed step)
 
 let mismatches workspace step =
   let answers () =
@@ -322,14 +342,16 @@ let mismatches workspace step =
   in
   let said = inputs_of step in
   let step_name = step_id step in
-  differences ~step:step_name ~what:"raw event" ~text:Yojson.Safe.to_string ~same:is_written_as
+  differences ~step:step_name ~what:"raw event" ~text:event_text ~same:is_the_scripted_event
     ~scripted:said.raw ~seen:made.raw
-  @ differences ~step:step_name ~what:"hook input that makes" ~text:hook_notices ~same:( = )
+  @ differences ~step:step_name ~what:"input read from an event that makes" ~text:input_notices
+      ~same:( = ) ~scripted:said.parsed ~seen:made.parsed
+  @ differences ~step:step_name ~what:"hook input that makes" ~text:input_notices ~same:( = )
       ~scripted:said.hooked ~seen:made.hooked
   @ differences ~step:step_name ~what:"direct commit" ~text:Fun.id ~same:String.equal
       ~scripted:said.commits ~seen:made.commits
   @ differences ~step:step_name ~what:"changed answer of" ~text:Fun.id ~same:String.equal
-      ~scripted:(marked_computed step) ~seen:changed
+      ~scripted:(listed_reads (fun read -> is_computed read || is_asked read) step) ~seen:changed
 
 (* {2 The workspace} *)
 
@@ -355,8 +377,8 @@ is-default = true
 max-concurrent = 1
 |}
 
-(* A manual Keeper starts no turn by itself, so its row moves only with the
-   steps. *)
+(* The row of a manual Keeper gives one reason for its quiet; another's reason
+   moves with the clock ([Keeper_status_runtime.classify_keeper_quiet_reason]). *)
 let keeper_toml =
   {|
 [keeper]
@@ -419,7 +441,7 @@ let with_workspace ~keepers f =
   let owners = List.map (start_keeper ~sw ~config) keepers in
   f { sw; clock = Eio.Stdenv.clock env; config; owners }
 
-let play (script, steps) =
+let play steps =
   let changes, others =
     List.filter (fun step -> not (is_disruption step)) steps
     |> List.partition (fun step -> change_of step <> `Null)
@@ -430,7 +452,8 @@ let play (script, steps) =
   in
   List.concat_map never_computed others
   @ with_workspace ~keepers (fun workspace -> List.concat_map (mismatches workspace) changes)
-  |> List.map (fun mismatch -> script ^ " " ^ mismatch)
 
+(* S2 plays S1's steps again, so what is wrong in one comes twice. *)
 let test_every_change_makes_what_its_step_says () =
-  check (list string) "mismatches" [] (List.concat_map play (scripts ()))
+  check (list string) "mismatches" []
+    (List.concat_map (fun (_, steps) -> play steps) (scripts ()) |> List.sort_uniq String.compare)

@@ -4,5 +4,5 @@
 (test
  (name test_web_push)
  (modules test_web_push)
- (libraries alcotest digestif eio eio_main mirage-crypto-ec unix uri yojson
+ (libraries alcotest digestif eio eio_main mirage-crypto-ec mirage-crypto-rng unix uri yojson
   masc.web_push masc_test_deps))

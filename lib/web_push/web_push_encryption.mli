@@ -43,7 +43,9 @@ val seal :
   salt:salt -> sender:sender -> subscription_keys -> plaintext ->
   (string, Mirage_crypto_ec.error) result
 (** The body for the given salt and sender key. [Error] when the key exchange
-    refuses the browser's key. *)
+    refuses the browser's key. A salt and sender key pair used twice for one
+    subscription repeat the AES-GCM nonce, so only {!encrypt} sends: [seal]
+    exists to check RFC 8291 Appendix A. *)
 
 val encrypt : subscription_keys -> plaintext -> (string, Mirage_crypto_ec.error) result
 (** {!seal} with a random salt and a new sender key pair. *)

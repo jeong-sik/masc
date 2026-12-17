@@ -27,6 +27,7 @@ type audience
 type audience_error =
   | Not_https of string option  (** the endpoint's scheme *)
   | Missing_host
+  | Port_out_of_range of int  (** not 1 to 65535 *)
 
 val audience_of_endpoint : Uri.t -> (audience, audience_error) result
 

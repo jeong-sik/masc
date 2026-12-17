@@ -1,7 +1,7 @@
 (* Web Push stage 1 of
    docs/rfc/RFC-a-wait-reaches-the-operator-with-the-dashboard-closed.md: the
    message encryption against RFC 8291 Appendix A, the VAPID token checked
-   with the public key, and the key file made once by two callers at once. *)
+   with the public key, and the key file made once by callers at once. *)
 
 let octets text =
   match Web_push_base64url.decode text with
@@ -79,23 +79,34 @@ let test_plaintext_limit () =
 ;;
 
 let test_subscription_key_refusals () =
-  let refused ~p256dh ~auth =
-    match Web_push_encryption.subscription_keys ~p256dh ~auth with
-    | Ok (_ : Web_push_encryption.subscription_keys) -> None
-    | Error error -> Some (Web_push_encryption.subscription_key_error_to_string error)
-  in
   let ua_public = octets Appendix_a.ua_public and auth = octets Appendix_a.auth_secret in
-  Alcotest.(check bool) "short p256dh" true
-    (Option.is_some (refused ~p256dh:(String.sub ua_public 0 33) ~auth));
-  Alcotest.(check bool) "point off the curve" true
-    (Option.is_some (refused ~p256dh:("\004" ^ String.make 64 '\001') ~auth));
-  Alcotest.(check bool) "short auth" true
-    (Option.is_some (refused ~p256dh:ua_public ~auth:(String.sub auth 0 8)))
+  let short_point = String.sub ua_public 0 33 and short_auth = String.sub auth 0 8 in
+  (match Web_push_encryption.subscription_keys ~p256dh:short_point ~auth with
+   | Error (Web_push_encryption.P256dh_length length) -> Alcotest.(check int) "short p256dh" 33 length
+   | Ok (_ : Web_push_encryption.subscription_keys) -> Alcotest.fail "a short p256dh was accepted"
+   | Error error -> Alcotest.fail (Web_push_encryption.subscription_key_error_to_string error));
+  (match
+     Web_push_encryption.subscription_keys ~p256dh:("\004" ^ String.make 64 '\001') ~auth
+   with
+   | Error (Web_push_encryption.P256dh_not_a_point (_ : Mirage_crypto_ec.error)) -> ()
+   | Ok (_ : Web_push_encryption.subscription_keys) -> Alcotest.fail "a point off the curve was accepted"
+   | Error error -> Alcotest.fail (Web_push_encryption.subscription_key_error_to_string error));
+  match Web_push_encryption.subscription_keys ~p256dh:ua_public ~auth:short_auth with
+  | Error (Web_push_encryption.Auth_length length) -> Alcotest.(check int) "short auth" 8 length
+  | Ok (_ : Web_push_encryption.subscription_keys) -> Alcotest.fail "a short auth was accepted"
+  | Error error -> Alcotest.fail (Web_push_encryption.subscription_key_error_to_string error)
 ;;
 
 let audience_of text =
   ok_or_fail Web_push_vapid.audience_error_to_string
     (Web_push_vapid.audience_of_endpoint (Uri.of_string text))
+;;
+
+let audience_refusal text =
+  match Web_push_vapid.audience_of_endpoint (Uri.of_string text) with
+  | Ok audience ->
+    Alcotest.failf "%s was accepted as %s" text (Web_push_vapid.audience_to_string audience)
+  | Error error -> error
 ;;
 
 let test_audience () =
@@ -106,10 +117,14 @@ let test_audience () =
     (origin "https://Web.Push.Apple.com:443/QF");
   Alcotest.(check string) "other port" "https://push.example.net:8443"
     (origin "https://push.example.net:8443/send/abc");
-  match Web_push_vapid.audience_of_endpoint (Uri.of_string "http://push.example.net/send") with
-  | Ok (_ : Web_push_vapid.audience) -> Alcotest.fail "an http endpoint was accepted"
-  | Error (Web_push_vapid.Not_https (Some "http")) -> ()
-  | Error error -> Alcotest.fail (Web_push_vapid.audience_error_to_string error)
+  Alcotest.(check string) "IPv6 literal keeps its brackets" "https://[2001:db8::1]:8443"
+    (origin "https://[2001:db8::1]:8443/send/abc");
+  (match audience_refusal "http://push.example.net/send" with
+   | Web_push_vapid.Not_https (Some "http") -> ()
+   | error -> Alcotest.fail (Web_push_vapid.audience_error_to_string error));
+  match audience_refusal "https://push.example.net:99999/send" with
+  | Web_push_vapid.Port_out_of_range port -> Alcotest.(check int) "port" 99999 port
+  | error -> Alcotest.fail (Web_push_vapid.audience_error_to_string error)
 ;;
 
 let split_once ~on text =
@@ -118,32 +133,69 @@ let split_once ~on text =
   | Some at -> String.sub text 0 at, String.sub text (at + 1) (String.length text - at - 1)
 ;;
 
-let header_prefix = "vapid t="
-let key_separator = ", k="
+let drop_prefix ~prefix text =
+  if not (String.starts_with ~prefix text) then Alcotest.failf "%S does not start with %S" text prefix;
+  String.sub text (String.length prefix) (String.length text - String.length prefix)
+;;
+
+let sha256 text = Digestif.SHA256.(to_raw_string (digest_string text))
+
+type token =
+  { header_part : string
+  ; claims_part : string
+  ; signature : string
+  ; k : string
+  }
+
+(* [vapid t=<header>.<claims>.<signature>, k=<key>]. The token is base64url
+   and dots, so the first comma ends it. *)
+let read_authorization header =
+  let token, after_comma = split_once ~on:',' (drop_prefix ~prefix:"vapid t=" header) in
+  let k = drop_prefix ~prefix:" k=" after_comma in
+  let header_part, rest = split_once ~on:'.' token in
+  let claims_part, signature_part = split_once ~on:'.' rest in
+  { header_part; claims_part; signature = octets signature_part; k }
+;;
+
+let verifies_with_k token ~signed =
+  let public = ok_or_fail mirage_error (Mirage_crypto_ec.P256.Dsa.pub_of_octets (octets token.k)) in
+  Alcotest.(check int) "R then S" 64 (String.length token.signature);
+  let r = String.sub token.signature 0 32 and s = String.sub token.signature 32 32 in
+  Mirage_crypto_ec.P256.Dsa.verify ~key:public (r, s) (sha256 signed)
+;;
+
+let fcm_endpoint = "https://fcm.googleapis.com/fcm/send/abc"
+
+(* Runs first: a key read from the file signs before anything in this process
+   set up the random generator that ECDSA blinding draws from. *)
+let test_loaded_key_signs_before_the_generator_is_set () =
+  (match Mirage_crypto_rng.default_generator () with
+   | exception Mirage_crypto_rng.No_default_generator -> ()
+   | (_ : Mirage_crypto_rng.g) ->
+     Alcotest.fail "the generator was already set up, so this test shows nothing; run it first");
+  let key = ok_or_fail mirage_error (Web_push_vapid.of_private_octets (octets Appendix_a.as_private)) in
+  let { Web_push_vapid.header; expires_at = (_ : int) } =
+    Web_push_vapid.authorization key ~audience:(audience_of fcm_endpoint) ~now:0.
+  in
+  let token = read_authorization header in
+  Alcotest.(check bool) "signature verifies with k" true
+    (verifies_with_k token ~signed:(token.header_part ^ "." ^ token.claims_part))
+;;
 
 let test_vapid_token () =
   let key = Web_push_vapid.generate () in
   let now = 1_766_000_000.75 in
-  let audience = audience_of "https://fcm.googleapis.com/fcm/send/abc" in
-  let { Web_push_vapid.header; expires_at } = Web_push_vapid.authorization key ~audience ~now in
-  Alcotest.(check bool) "scheme" true (String.starts_with ~prefix:header_prefix header);
-  let rest = String.sub header (String.length header_prefix) (String.length header - String.length header_prefix) in
-  (* A token is base64url and dots, so the first comma starts the key. *)
-  let token, after_comma = split_once ~on:',' rest in
-  let k_prefix = String.sub key_separator 1 (String.length key_separator - 1) in
-  Alcotest.(check bool) "key parameter" true (String.starts_with ~prefix:k_prefix after_comma);
-  let k =
-    String.sub after_comma (String.length k_prefix) (String.length after_comma - String.length k_prefix)
+  let { Web_push_vapid.header; expires_at } =
+    Web_push_vapid.authorization key ~audience:(audience_of fcm_endpoint) ~now
   in
-  Alcotest.(check string) "k is the application server key" (Web_push_vapid.application_server_key key) k;
-  let public = octets k in
-  Alcotest.(check int) "uncompressed point" 65 (String.length public);
-  let header_part, rest = split_once ~on:'.' token in
-  let claims_part, signature_part = split_once ~on:'.' rest in
+  let token = read_authorization header in
+  Alcotest.(check string) "k is the application server key" (Web_push_vapid.application_server_key key)
+    token.k;
+  Alcotest.(check int) "uncompressed point" 65 (String.length (octets token.k));
   let json part = Yojson.Safe.from_string (octets part) in
   Alcotest.(check string) "JWT header" {|{"typ":"JWT","alg":"ES256"}|}
-    (Yojson.Safe.to_string (json header_part));
-  let claims = Yojson.Safe.Util.to_assoc (json claims_part) in
+    (Yojson.Safe.to_string (json token.header_part));
+  let claims = Yojson.Safe.Util.to_assoc (json token.claims_part) in
   let claim name = List.assoc name claims in
   Alcotest.(check string) "aud" "https://fcm.googleapis.com" (Yojson.Safe.Util.to_string (claim "aud"));
   Alcotest.(check string) "sub" Web_push_vapid.subject (Yojson.Safe.Util.to_string (claim "sub"));
@@ -151,16 +203,10 @@ let test_vapid_token () =
   Alcotest.(check int) "exp is 12 hours after now" (1_766_000_000 + (12 * 60 * 60)) expires_at;
   Alcotest.(check bool) "RFC 8292 allows at most 24 hours" true
     (float_of_int expires_at -. now <= 24. *. 60. *. 60.);
-  let signature = octets signature_part in
-  Alcotest.(check int) "R then S" 64 (String.length signature);
-  let r = String.sub signature 0 32 and s = String.sub signature 32 32 in
-  let digest = Digestif.SHA256.(to_raw_string (digest_string (header_part ^ "." ^ claims_part))) in
-  let verifier = ok_or_fail mirage_error (Mirage_crypto_ec.P256.Dsa.pub_of_octets public) in
   Alcotest.(check bool) "signature verifies with k" true
-    (Mirage_crypto_ec.P256.Dsa.verify ~key:verifier (r, s) digest);
-  let tampered = Digestif.SHA256.(to_raw_string (digest_string (header_part ^ "." ^ header_part))) in
+    (verifies_with_k token ~signed:(token.header_part ^ "." ^ token.claims_part));
   Alcotest.(check bool) "another input does not verify" false
-    (Mirage_crypto_ec.P256.Dsa.verify ~key:verifier (r, s) tampered)
+    (verifies_with_k token ~signed:(token.header_part ^ "." ^ token.header_part))
 ;;
 
 let test_key_round_trip () =
@@ -175,62 +221,119 @@ let test_key_round_trip () =
     (String.equal (Web_push_vapid.key_id key) (Web_push_vapid.key_id (Web_push_vapid.generate ())))
 ;;
 
-let fresh_dir () = Filename.temp_dir "masc-web-push" ""
+let rec remove_tree path =
+  if Sys.is_directory path
+  then (
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Sys.rmdir path)
+  else Sys.remove path
+;;
+
+let with_temp_dir run =
+  let dir = Filename.temp_dir "masc-web-push" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      (* Fun.protect would hide the test's own failure behind this one. *)
+      try remove_tree dir with
+      | Sys_error detail -> prerr_endline ("test_web_push: temp dir left behind: " ^ detail))
+    (fun () -> run dir)
+;;
+
 let key_path dir = Filename.concat dir Web_push_key_store.file_name
 let owner_only = 0o600
 let permission_bits = 0o777
+let first_callers = 8
 
-let test_two_first_callers_share_one_key () =
-  let dir = fresh_dir () in
-  Eio_main.run
-  @@ fun (_ : Eio_unix.Stdenv.base) ->
-  let first, second =
-    Eio.Fiber.pair
-      (fun () -> Web_push_key_store.load_or_create ~dir)
-      (fun () -> Web_push_key_store.load_or_create ~dir)
-  in
-  let first = ok_or_fail Web_push_key_store.error_to_string first in
-  let second = ok_or_fail Web_push_key_store.error_to_string second in
-  Alcotest.(check string) "one key" (Web_push_vapid.private_octets first)
-    (Web_push_vapid.private_octets second);
-  Alcotest.(check int) "owner-only file" owner_only
-    ((Unix.stat (key_path dir)).Unix.st_perm land permission_bits);
-  let third = ok_or_fail Web_push_key_store.error_to_string (Web_push_key_store.load_or_create ~dir) in
-  Alcotest.(check string) "a later read keeps it" (Web_push_vapid.private_octets first)
-    (Web_push_vapid.private_octets third)
+let write_file path text =
+  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc ] owner_only path (fun channel ->
+    Out_channel.output_string channel text)
 ;;
 
-let test_malformed_file_is_kept () =
-  let dir = fresh_dir () in
-  let malformed = "not json\n" in
-  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc ] owner_only (key_path dir)
-    (fun channel -> Out_channel.output_string channel malformed);
-  Eio_main.run
-  @@ fun (_ : Eio_unix.Stdenv.base) ->
-  (match Web_push_key_store.load_or_create ~dir with
-   | Ok (_ : Web_push_vapid.key) -> Alcotest.fail "a malformed file gave a key"
-   | Error (Web_push_key_store.Malformed (_ : string)) -> ()
-   | Error (Web_push_key_store.Store_failed detail) -> Alcotest.fail detail);
-  Alcotest.(check string) "file untouched" malformed
-    (In_channel.with_open_bin (key_path dir) In_channel.input_all)
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+let key_or_fail = ok_or_fail Web_push_key_store.error_to_string
+
+let test_first_callers_share_one_key () =
+  with_temp_dir
+  @@ fun dir ->
+  let keys =
+    Eio_main.run
+    @@ fun (_ : Eio_unix.Stdenv.base) ->
+    Eio.Fiber.List.map
+      (fun () -> key_or_fail (Web_push_key_store.load_or_create ~dir))
+      (List.init first_callers (fun (_ : int) -> ()))
+  in
+  let first = Web_push_vapid.private_octets (List.hd keys) in
+  List.iter
+    (fun key -> Alcotest.(check string) "one key" first (Web_push_vapid.private_octets key))
+    keys;
+  Alcotest.(check int) "owner-only file" owner_only
+    ((Unix.stat (key_path dir)).Unix.st_perm land permission_bits);
+  let later = key_or_fail (Web_push_key_store.load_or_create ~dir) in
+  Alcotest.(check string) "a later read keeps it" first (Web_push_vapid.private_octets later)
+;;
+
+let test_empty_file_gets_a_key () =
+  with_temp_dir
+  @@ fun dir ->
+  write_file (key_path dir) "";
+  let key = key_or_fail (Web_push_key_store.load_or_create ~dir) in
+  let again = key_or_fail (Web_push_key_store.load_or_create ~dir) in
+  Alcotest.(check string) "the written key is read back" (Web_push_vapid.private_octets key)
+    (Web_push_vapid.private_octets again)
+;;
+
+let test_malformed_files_are_kept () =
+  with_temp_dir
+  @@ fun dir ->
+  List.iter
+    (fun malformed ->
+      write_file (key_path dir) malformed;
+      (match Web_push_key_store.load_or_create ~dir with
+       | Error (Web_push_key_store.Malformed { path; detail = (_ : string) }) ->
+         Alcotest.(check string) "names the file" (key_path dir) path
+       | Ok (_ : Web_push_vapid.key) -> Alcotest.failf "%S gave a key" malformed
+       | Error (Web_push_key_store.Store_failed _ as error) ->
+         Alcotest.fail (Web_push_key_store.error_to_string error));
+      Alcotest.(check string) "file untouched" malformed (read_file (key_path dir)))
+    [ "not json\n"
+    ; {|{"private_key":"AAAA","extra":1}|}
+    ; {|{"private_key":"%%%"}|}
+    ; {|{"private_key":"AAAA"}|}
+    ]
+;;
+
+let test_unwritable_directory_is_a_store_failure () =
+  with_temp_dir
+  @@ fun dir ->
+  let not_a_directory = Filename.concat dir "a-file" in
+  write_file not_a_directory "";
+  match Web_push_key_store.load_or_create ~dir:not_a_directory with
+  | Error (Web_push_key_store.Store_failed { path; detail = (_ : string) }) ->
+    Alcotest.(check string) "names the file" (key_path not_a_directory) path
+  | Error error -> Alcotest.fail (Web_push_key_store.error_to_string error)
+  | Ok (_ : Web_push_vapid.key) -> Alcotest.fail "a key was stored under a regular file"
 ;;
 
 let () =
   Alcotest.run "web_push"
-    [ ( "encryption"
+    [ ( "vapid"
+      , [ Alcotest.test_case "loaded key signs before the generator is set" `Quick
+            test_loaded_key_signs_before_the_generator_is_set
+        ; Alcotest.test_case "audience" `Quick test_audience
+        ; Alcotest.test_case "token" `Quick test_vapid_token
+        ; Alcotest.test_case "key round trip" `Quick test_key_round_trip
+        ] )
+    ; ( "encryption"
       , [ Alcotest.test_case "RFC 8291 Appendix A" `Quick test_rfc8291_appendix_a
         ; Alcotest.test_case "plaintext limit" `Quick test_plaintext_limit
         ; Alcotest.test_case "subscription key refusals" `Quick test_subscription_key_refusals
         ] )
-    ; ( "vapid"
-      , [ Alcotest.test_case "audience" `Quick test_audience
-        ; Alcotest.test_case "token" `Quick test_vapid_token
-        ; Alcotest.test_case "key round trip" `Quick test_key_round_trip
-        ] )
     ; ( "key store"
-      , [ Alcotest.test_case "two first callers share one key" `Quick
-            test_two_first_callers_share_one_key
-        ; Alcotest.test_case "malformed file is kept" `Quick test_malformed_file_is_kept
+      , [ Alcotest.test_case "first callers share one key" `Quick test_first_callers_share_one_key
+        ; Alcotest.test_case "empty file gets a key" `Quick test_empty_file_gets_a_key
+        ; Alcotest.test_case "malformed files are kept" `Quick test_malformed_files_are_kept
+        ; Alcotest.test_case "unwritable directory is a store failure" `Quick
+            test_unwritable_directory_is_a_store_failure
         ] )
     ]
 ;;

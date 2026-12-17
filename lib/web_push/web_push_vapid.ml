@@ -29,23 +29,30 @@ type audience = Audience of string
 type audience_error =
   | Not_https of string option
   | Missing_host
+  | Port_out_of_range of int
 
 let https_scheme = "https"
 let https_default_port = 443
+let max_port = 65535
+
+(* Uri gives an IPv6 literal without the brackets the origin needs. *)
+let origin_host host =
+  let host = String.lowercase_ascii host in
+  if String.contains host ':' then "[" ^ host ^ "]" else host
+;;
 
 let audience_of_endpoint uri =
   match Uri.scheme uri, Uri.host uri with
   | Some scheme, host when String.equal (String.lowercase_ascii scheme) https_scheme -> (
     match host with
     | None | Some "" -> Error Missing_host
-    | Some host ->
-      let port =
-        match Uri.port uri with
-        | None -> ""
-        | Some port when port = https_default_port -> ""
-        | Some port -> ":" ^ string_of_int port
-      in
-      Ok (Audience (https_scheme ^ "://" ^ String.lowercase_ascii host ^ port)))
+    | Some host -> (
+      let origin port = Ok (Audience (https_scheme ^ "://" ^ origin_host host ^ port)) in
+      match Uri.port uri with
+      | None -> origin ""
+      | Some port when port = https_default_port -> origin ""
+      | Some port when port < 1 || port > max_port -> Error (Port_out_of_range port)
+      | Some port -> origin (":" ^ string_of_int port)))
   | scheme, (_ : string option) -> Error (Not_https scheme)
 ;;
 
@@ -55,6 +62,7 @@ let audience_error_to_string = function
   | Not_https None -> "push endpoint has no scheme"
   | Not_https (Some scheme) -> "push endpoint scheme is " ^ scheme ^ ", not https"
   | Missing_host -> "push endpoint has no host"
+  | Port_out_of_range port -> Printf.sprintf "push endpoint port %d is not 1 to %d" port max_port
 ;;
 
 let subject = "https://github.com/jeong-sik/masc"
@@ -69,6 +77,8 @@ type authorization =
   }
 
 let authorization key ~audience:(Audience origin) ~now =
+  (* Dsa.sign blinds the scalar with bytes from the default generator. *)
+  Crypto_rng.ensure_default ();
   let expires_at = int_of_float (Float.floor now) + token_lifetime_seconds in
   let claims =
     Yojson.Safe.to_string

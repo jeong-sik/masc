@@ -86,8 +86,12 @@ let hmac ~key message = Digestif.SHA256.(to_raw_string (hmac_string ~key message
 
 (* HKDF of RFC 5869 with SHA-256. Every length RFC 8291 asks for is at most
    one hash, so the expansion is its first block. *)
+let first_block_counter = "\001"
 let extract ~salt ikm = hmac ~key:salt ikm
-let expand ~prk ~info ~length = String.sub (hmac ~key:prk (info ^ "\001")) 0 length
+
+let expand ~prk ~info ~length =
+  String.sub (hmac ~key:prk (info ^ first_block_counter)) 0 length
+;;
 
 let header ~salt ~sender =
   let record_size_field = Bytes.create record_size_field_bytes in

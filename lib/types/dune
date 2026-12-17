@@ -22,7 +22,9 @@
   keeper_cache_outcome_reading
   request_observation
   health_status
+  rejection_flaws
   types_core
+  flaw_rejection_chain
   task_status_observation
   task_outcome_measurement
   types_auth
@@ -40,6 +42,7 @@
   masc.time_codec
   masc.patchbay_task_input
   masc.shared_types
+  masc.failure_progress_laws
   masc_core
   masc_string_util
   uuidm)

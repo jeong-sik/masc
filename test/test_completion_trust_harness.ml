@@ -587,7 +587,7 @@ let test_rejection_delivery_then_changed_submission_completes () =
       ~task_id:"task-001" in
     check string "self-claim succeeds" "success" (outcome_label claim.KTE.disposition);
     let reason = "deliverable requires corrected evidence" in
-    reviewer_response := Reviewer_verdict (AR.Reject reason);
+    reviewer_response := Reviewer_verdict (AR.Reject { reason; flaws = None });
     let first = attempt_done ~config ~meta ~publication_recovery ~ctx_work
       ~task_id:"task-001" ~result:"Initial completion claim"
       ~evidence_refs:[ "note:first completion review" ] () in
@@ -660,7 +660,7 @@ let test_rejection_delivery_then_changed_submission_completes () =
        second entry carries the approval text set above, not an empty one. *)
     check bool "both controlled verdicts actually ran" true
       (List.rev !reviewer_calls
-       = [ Reviewer_verdict (AR.Reject reason)
+       = [ Reviewer_verdict (AR.Reject { reason; flaws = None })
          ; Reviewer_verdict (AR.Approve "solid evidence")
          ]))
 
@@ -770,7 +770,7 @@ let test_late_verdict_respects_actual_terminal_authority () =
               | `Cancelled -> Workspace.cancel_task_as_operator_r config ~operator_id:"race-operator"
                   ~task_id:task.id ~reason:"cancelled while review is in flight" ()
               | `Done -> commit Masc_domain.Verdict_approved
-              | `Rejected -> commit (Masc_domain.Verdict_rejected {reason="operator requests repair"}) in
+              | `Rejected -> commit (Masc_domain.Verdict_rejected { reason="operator requests repair"; flaws = None }) in
             (match acted with Ok _ -> () | Error error -> fail (Masc_domain.masc_error_to_string error));
             Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution = None; verdict=Some (AR.Approve "late model approval")} in
           Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous) (fun () ->

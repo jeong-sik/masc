@@ -165,8 +165,8 @@ let evidence_refs_of_output = function
 
 let completion_verdict_of_review = function
   | Task.Anti_rationalization.Approve _ -> Masc_domain.Verdict_approved
-  | Task.Anti_rationalization.Reject reason ->
-    Masc_domain.Verdict_rejected { reason }
+  | Task.Anti_rationalization.Reject { reason; flaws } ->
+    Masc_domain.Verdict_rejected { reason; flaws }
 ;;
 
 (* The notes projection of one unread image: the reference the producer
@@ -216,7 +216,7 @@ let review_notes
        stated reason travels to the run registry instead, where the outcome has
        a field for it. *)
     | Some (Task.Anti_rationalization.Approve _) -> `String "approve"
-    | Some (Task.Anti_rationalization.Reject reason) ->
+    | Some (Task.Anti_rationalization.Reject { reason; flaws = _ }) ->
       `Assoc [ "kind", `String "reject"; "reason", `String reason ]
     | None -> `Null
   in
@@ -816,7 +816,7 @@ let observe_original_change ~config ~original ~judgment ~authority change =
          and does not depend on what the producer does afterwards. *)
       let* matched=match verdict,current.task_status with
         | AR.Approve _,Masc_domain.Done done_ -> Ok (done_.assignee=producer && done_.notes=Some notes)
-        | AR.Reject reason,Masc_domain.InProgress work ->
+        | AR.Reject { reason; flaws = _ },Masc_domain.InProgress work ->
           if not (work.assignee=producer && work.started_at=started_at) then Ok false
           else
             (match Workspace_task_rejection_outbox.standing config ~task_id ~verification_id
@@ -1118,7 +1118,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 | Some review_verdict ->
                   let on_commit=match review_verdict with
                     | Approve reason -> Verification_run_registry.Approved {reason}
-                    | Reject reason -> Verification_run_registry.Rejected {reason} in
+                    | Reject { reason; flaws = _ } -> Verification_run_registry.Rejected {reason} in
                   complete_retained ~store ~retained
                     (commit_verdict runtime task ~store ~attempt:(Verifier_review_original.attempt original)
                       ~installation_id:host_installation_id ~package_id:host_package_id
@@ -1244,7 +1244,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 ~prepare_observer_registration:(fun result ->
                   let* outcome=match result.Task.Anti_rationalization.verdict with
                     | Some (Approve reason) -> Ok (Verification_run_registry.Approved {reason})
-                    | Some (Reject reason) -> Ok (Verification_run_registry.Rejected {reason})
+                    | Some (Reject { reason; flaws = _ }) ->
+                      Ok (Verification_run_registry.Rejected {reason})
                     | None -> Error "observer registration requires a retained verdict" in
                   let expected : Verification_run_registry.run = {
                     verification_id;task_id=task.id;producer=assignee;
@@ -1332,7 +1333,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
            match review_verdict with
            | Task.Anti_rationalization.Approve reason ->
              Verification_run_registry.Approved { reason }
-           | Task.Anti_rationalization.Reject reason ->
+           | Task.Anti_rationalization.Reject { reason; flaws = _ } ->
              Verification_run_registry.Rejected { reason }
          in
          let publication = Verifier_review_owner.load_retained ~store:owner_store ~verification_id

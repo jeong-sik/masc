@@ -121,7 +121,7 @@ let test_failover_follows_declared_slot_order () =
          result.evaluator_runtime;
        match result.verdict with
        | Some (AR.Approve _) -> ()
-       | Some (AR.Reject reason) -> Alcotest.failf "unexpected reject: %s" reason
+       | Some (AR.Reject { reason; flaws = _ }) -> Alcotest.failf "unexpected reject: %s" reason
        | None -> Alcotest.fail "failover lost the second slot's verdict")
 ;;
 
@@ -143,7 +143,7 @@ let test_invalid_verdict_fails_over () =
     ~reviewer:
       (recording_reviewer
          calls
-         [ "slot-a", Ok None; "slot-b", Ok (Some (AR.Reject "missing evidence")) ])
+         [ "slot-a", Ok None; "slot-b", Ok (Some (AR.Reject { reason = "missing evidence"; flaws = None })) ])
     (fun () ->
        let result = review () in
        Alcotest.(check (list string))
@@ -152,7 +152,7 @@ let test_invalid_verdict_fails_over () =
          !calls;
        Alcotest.(check string) "evaluator runtime" "slot-b" result.evaluator_runtime;
        match result.verdict with
-       | Some (AR.Reject reason) ->
+       | Some (AR.Reject { reason; flaws = _ }) ->
          Alcotest.(check string) "reason" "missing evidence" reason
        | Some (AR.Approve _) -> Alcotest.fail "unexpected approve"
        | None -> Alcotest.fail "failover lost the second slot's verdict")

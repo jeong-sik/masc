@@ -248,7 +248,7 @@ let recording_reviewer ?(before_verdict = fun _prompt -> ()) calls behaviors =
     | Some (Stub_reject reason) ->
       answer
         (`Assoc [ "verdict", `String "REJECT"; "reason", `String reason ])
-        (AR.Reject reason)
+        (AR.Reject { reason; flaws = None })
     | Some Stub_malformed -> Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution = None;verdict=None}
     | Some Stub_permanent ->
       Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig
@@ -564,7 +564,7 @@ let test_refuted_goal_can_request_proof_again_and_pass () =
           ( AR.Approve "read pass rate: 100%, which reaches the target"
           , "read pass rate: 100%, which reaches the target" )
         | Ok _ | Error _ ->
-          ( AR.Reject "no measurement of the declared metric is on disk"
+          ( AR.Reject { reason = "no measurement of the declared metric is on disk"; flaws = None }
           , "no measurement of the declared metric is on disk" )
       in
       verdicts := !verdicts @ [ (match verdict with AR.Approve _ -> "approve" | AR.Reject _ -> "reject") ];
@@ -658,7 +658,7 @@ let test_goal_proof_surface_survives_a_crowded_playground () =
             ; "reason", `String "no measurement of the declared metric was found"
             ])
         (Tool_result.ok ~tool_name:"report_review_verdict" ~start_time:(Tool_timing.start ()) "recorded");
-      Ok {AR.selected_runtime_id="verifier-a"; evaluator_execution = None;verdict=Some (AR.Reject "no measurement of the declared metric was found")}
+      Ok {AR.selected_runtime_id="verifier-a"; evaluator_execution = None;verdict=Some (AR.Reject { reason = "no measurement of the declared metric was found"; flaws = None })}
   in
   with_lane_and_reviewer
     ~slots:(fun () -> Ok [ "verifier-a" ])
@@ -2148,7 +2148,7 @@ let test_retired_model_is_filtered_from_retry_candidates () =
         check (list string) "the walk tried every slot once"
           ["verifier-a"; "verifier-b"] !calls
       | Agent.Review_not_bound _ | Agent.Proof_lookup_unavailable _
-      | Agent.Verdict_without_reason | Agent.Commit_refused _ ->
+      | Agent.Verdict_without_reason | Agent.Verdict_with_flaws | Agent.Commit_refused _ ->
         fail "expected a Not_reviewed deferral")
 ;;
 

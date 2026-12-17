@@ -23,6 +23,7 @@ type t =
   | Execution_links
   | Handoff_context
   | Cycle_count
+  | Flaw_rejections
   | Assignee
   | Claimed_at
   | Started_at

@@ -296,7 +296,7 @@ let verdict_event_json
   let detail_fields =
     match verdict with
     | Masc_domain.Verdict_approved -> [ "notes", `String notes ]
-    | Masc_domain.Verdict_rejected { reason } -> [ "reason", `String reason ]
+    | Masc_domain.Verdict_rejected { reason; flaws = _ } -> [ "reason", `String reason ]
   in
   `Assoc
     (verification_verdict_fields
@@ -365,7 +365,7 @@ let notify_reject_verification
       ~verification_id
       ~reason
   =
-  let verdict = Masc_domain.Verdict_rejected { reason } in
+  let verdict = Masc_domain.Verdict_rejected { reason; flaws = None } in
   post_verdict_board
     ~authority
     ~task_id

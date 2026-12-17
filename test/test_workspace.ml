@@ -1629,7 +1629,7 @@ let test_operator_rejection_rebinds_producer () =
         ~authority:
           (Masc_domain.Human_operator { operator_id = "operator-test" })
         ~verdict:
-          (Masc_domain.Verdict_rejected { reason = "missing focused test" })
+          (Masc_domain.Verdict_rejected { reason = "missing focused test"; flaws = None })
         ~task_id:"task-001"
         ~verification_id:(verification_id_for_task config "task-001")
         ()
@@ -1671,7 +1671,7 @@ let test_operator_rejection_keeps_other_active_task () =
     let rejected =
       Workspace.commit_verdict_r config
         ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
-        ~verdict:(Masc_domain.Verdict_rejected { reason = "missing focused test" })
+        ~verdict:(Masc_domain.Verdict_rejected { reason = "missing focused test"; flaws = None })
         ~task_id:"task-001"
         ~verification_id:(verification_id_for_task config "task-001")
         ()
@@ -2101,7 +2101,7 @@ let test_verdict_rejects_blank_rejection_reason () =
       Workspace.commit_verdict_r
         config
         ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
-        ~verdict:(Masc_domain.Verdict_rejected { reason = "   " })
+        ~verdict:(Masc_domain.Verdict_rejected { reason = "   "; flaws = None })
         ~task_id:"task-001"
         ~verification_id:(verification_id_for_task config "task-001")
         ()

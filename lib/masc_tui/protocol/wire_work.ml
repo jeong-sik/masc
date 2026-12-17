@@ -827,6 +827,7 @@ let decode_task json =
               | Execution_links
               | Handoff_context
               | Cycle_count
+              | Flaw_rejections
               | Detail_level
               | Description_revision ) ->
               ()

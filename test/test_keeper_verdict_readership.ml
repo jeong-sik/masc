@@ -162,7 +162,7 @@ let with_rejection f =
        submitted_at=D.now_iso (); verification_id}}) backlog.tasks in
   Workspace.write_backlog config {backlog with tasks};
   ignore (checked (Workspace.commit_verdict_r config ~authority ~task_id ~verification_id
-    ~verdict:(D.Verdict_rejected {reason}) ()));
+    ~verdict:(D.Verdict_rejected { reason; flaws = None }) ()));
   let rejection : Q.completion_authority_rejection =
     {car_task_id=task_id; car_verification_id=verification_id; car_authority=authority;
      car_reason=reason} in

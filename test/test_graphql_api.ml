@@ -4776,7 +4776,7 @@ let test_harness_health_query () =
   in
   let res2 : Review.review_result =
     {
-      verdict = Some (Review.Reject "missing proof");
+      verdict = Some (Review.Reject { reason = "missing proof"; flaws = None });
       evaluator_runtime = "judge-rt";
       generator_runtime = Some "judge-rt";
       evaluator_execution = None;
@@ -5469,6 +5469,7 @@ let make_test_task ?(description = "") ?(priority = 2) ?contract ?handoff_contex
     execution_links = Masc_domain.no_execution_links;
     handoff_context;
     cycle_count = 0;
+    flaw_rejections = [];
   }
 
 let write_test_tasks config (tasks : Masc_domain.task list) =

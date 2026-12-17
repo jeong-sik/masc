@@ -87,7 +87,7 @@ let pending ~store ~installation_id ~package_id =
 let execution_observer ~clock ~started_at ~before ~original result =
   let outcome=match result.AR.verdict with
     | Some (Approve reason) -> R.Approved {reason}
-    | Some (Reject reason) -> R.Rejected {reason}
+    | Some (Reject { reason; flaws = _ }) -> R.Rejected {reason}
     | None -> Alcotest.fail "observed fixture must produce a verdict" in
   let request=V.review_request original in
   let expected : R.run = {
@@ -531,7 +531,7 @@ let test_reject_commit_is_confirmed_by_its_relation () = with_workspace_runtime 
   let a=authority config in let first=original a 0 in retain store first;
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
       ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
-    Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;verdict=Some (AR.Reject "repair needed")}) (fun () ->
+    Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;verdict=Some (AR.Reject { reason = "repair needed"; flaws = None })}) (fun () ->
     let result=loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first a) in
     get (Host.commit_original ~config ~task ~store ~attempt:0 ~installation_id ~package_id
       ~verification_id ~notes:(domain_notes result));
@@ -634,7 +634,7 @@ let test_commit_unknown_recovers_exact_original () = with_workspace (fun config 
   let calls=ref 0 in
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
       ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
-    incr calls;Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;verdict=Some (AR.Reject "repair")}) (fun () ->
+    incr calls;Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;verdict=Some (AR.Reject { reason = "repair"; flaws = None })}) (fun () ->
     let result=loaded (run store a 0) in
     let digest=get (V.digest first) in
     let before=`Assoc ["verification_id",`String verification_id;"phase",`String "awaiting"] in
@@ -1003,7 +1003,7 @@ let operator_act config = function
       |> Result.map_error Masc_domain.masc_error_to_string)
   | `Done | `Rejected as choice ->
     let verdict=match choice with `Done -> Masc_domain.Verdict_approved
-      | `Rejected -> Masc_domain.Verdict_rejected {reason="operator requests repair"} in
+      | `Rejected -> Masc_domain.Verdict_rejected { reason="operator requests repair"; flaws = None } in
     get (Workspace.commit_verdict_r config ~authority:(Masc_domain.Human_operator {operator_id="race-operator"})
       ~task_id ~verification_id ~verdict ~notes:"operator-owned decision" ()
       |> Result.map_error Masc_domain.masc_error_to_string)

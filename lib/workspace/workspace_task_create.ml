@@ -221,6 +221,7 @@ let add_task_unannounced_with_result
                ; contract
                ; handoff_context = None
                ; cycle_count = 0
+               ; flaw_rejections = []
                ; execution_links = Masc_domain.no_execution_links
                }
              in
@@ -378,6 +379,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
                    ; contract
                    ; handoff_context = None
                    ; cycle_count = 0
+                   ; flaw_rejections = []
                    ; execution_links = Masc_domain.no_execution_links
                    }
                  in

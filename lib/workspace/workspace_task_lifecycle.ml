@@ -186,7 +186,7 @@ let decide
 
 let verdict_to_laws : Masc_domain.completion_verdict -> Laws.verdict_input = function
   | Masc_domain.Verdict_approved -> Laws.Verdict_approved
-  | Masc_domain.Verdict_rejected { reason } ->
+  | Masc_domain.Verdict_rejected { reason; flaws = _ } ->
     Laws.Verdict_rejected (not (String.equal (String.trim reason) ""))
 ;;
 

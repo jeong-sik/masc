@@ -67,7 +67,9 @@ let parse_operator_verdict_json = function
       | "approve" -> Ok Masc_domain.Verdict_approved
       | "reject" ->
         let* reason = non_empty_string_field fields "reason" in
-        Ok (Masc_domain.Verdict_rejected { reason })
+        (* An operator's rejection names no flaws (RFC
+           a-production-template-brings-qualified-desks-and-typed-checks D5). *)
+        Ok (Masc_domain.Verdict_rejected { reason; flaws = None })
       | _ -> Error "verdict must be \"approve\" or \"reject\""
     in
     Ok { task_id; verification_id; verdict; notes }

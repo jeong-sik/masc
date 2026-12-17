@@ -44,9 +44,9 @@ val jwks_uri : string
 (** A Slack account that an ID token proved: Slack signed the token with a
     key of its JWKS, for this client, for this nonce, and it had not
     expired. {!verify} is the only function that makes one. A link lets a
-    Slack account act as a masc person ({!Authz_slack_link.link}), so a
-    team id and a user id read from a request, a query, or a form can never
-    name the account that is linked. *)
+    Slack account act as a masc person ({!Authz_slack_link.link} takes it
+    as {!Slack_account.of_id_token}), so a team id and a user id read from a
+    request, a query, or a form can never name the account that is linked. *)
 type verified_identity
 
 val team_id : verified_identity -> Authz_types.Slack_team_id.t

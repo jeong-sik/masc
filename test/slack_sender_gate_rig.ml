@@ -52,7 +52,7 @@ let proof account =
 let link (f : F.t) ~person ~account =
   Authz_slack_link.link f.zone ~person
     ~draw:(fun () -> "link-" ^ String.lowercase_ascii account)
-    (proof account)
+    (Slack_account.of_id_token (proof account))
 ;;
 
 (* ---- the gateway, with what it would send caught ---- *)

@@ -21,10 +21,10 @@ sys.path.insert(0, str(PACKAGE.parent))
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames, Page, Unreadable  # noqa: E402
 from rules import Ability  # noqa: E402
-from screen import lines, wide_letters  # noqa: E402
+from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from table import Log  # noqa: E402
 from themes import FILE  # noqa: E402
-from watch import LANE, PAGES, POLICY, SITE, Serving, Unavailable, Watch  # noqa: E402
+from watch import LANE, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Unavailable, Watch  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
@@ -156,6 +156,16 @@ class Served(unittest.TestCase):
         self.assertTrue(any(first <= ord("가") <= last for first, last in runs))
         self.assertFalse(any(first <= ord("─") <= last for first, last in runs))
         self.assertEqual(self.request("/api/wide?x=1").status, 404)
+
+    def test_the_page_is_told_how_the_package_lays_its_lines_out(self):
+        status, body = self.json("/api/layout")
+        self.assertEqual((status, body), (200, {
+            "columns": WIDTH, "wide": [list(run) for run in wide_letters()], "rule": RULE, "full": FULL, "empty": EMPTY,
+            "limit": PAGE_LIMIT}))
+        self.assertEqual(self.request("/api/layout?x=1").status, 404)
+        # The most frames it names is the most one read gives.
+        self.assertEqual([self.request(f"/api/frames?after=0&limit={limit}").status
+                          for limit in (body["limit"], body["limit"] + 1)], [200, 400])
 
     def test_a_query_that_is_not_two_counts_is_refused(self):
         for query in ("", "after=0", "after=0&limit=0", "after=0&limit=101", "after=-1&limit=1", "after=x&limit=1",

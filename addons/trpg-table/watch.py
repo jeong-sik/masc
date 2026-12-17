@@ -24,7 +24,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from frames import UNOPENED, Frames, Page, Readable, Unreadable
 from projection import row
-from screen import wide_letters
+from screen import layout, wide_letters
 
 HOST = "127.0.0.1"
 LANE = "trpg/screen"
@@ -225,6 +225,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self.send(200, (SITE / name).read_bytes(), mime)
         if split.path == "/api/wide" and not split.query:
             return self.answer(200, {"wide": wide_letters()})
+        if split.path == "/api/layout" and not split.query:
+            return self.answer(200, {**layout(), "limit": PAGE_LIMIT})
         if split.path == "/api/frames":
             query = _numbers(split.query, frozenset({"after", "limit"}))
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:

@@ -16,8 +16,11 @@ from rules import DIE, Ability
 from table import Table
 from themes import Ink
 
+# The columns a line has. The page leaves a margin of its own beside them.
 WIDTH = 78
-FULL, EMPTY = "█", "░"
+# The letters of a rule, and of the full and the empty cells of a bar of hit points. The page draws them
+# its own way, so layout() names them to it.
+RULE, FULL, EMPTY = "─", "█", "░"
 HISTORY = 6
 Line = dict[str, object]
 
@@ -91,6 +94,12 @@ def wide_letters() -> tuple[tuple[int, int], ...]:
     return tuple(runs)
 
 
+def layout() -> dict[str, object]:
+    """What the page must know of these lines to draw them: how many columns a
+    line has, which letters take two, and which letters it draws its own way."""
+    return {"columns": WIDTH, "wide": wide_letters(), "rule": RULE, "full": FULL, "empty": EMPTY}
+
+
 def wrap(text: str, limit: int = WIDTH) -> list[str]:
     """[text] as lines of at most [limit] columns. A line breaks after a space
     when there is one to break at, and anywhere when there is not: Korean
@@ -113,8 +122,8 @@ def wrap(text: str, limit: int = WIDTH) -> list[str]:
 
 
 def rule(label: str) -> Line:
-    head = f"── {label} "
-    return said(head + "─" * (WIDTH - width(head)), Ink.GREY)
+    head = f"{RULE * 2} {label} "
+    return said(head + RULE * (WIDTH - width(head)), Ink.GREY)
 
 
 def fitting(prefix: str, text: str, limit: int = WIDTH) -> list[str]:

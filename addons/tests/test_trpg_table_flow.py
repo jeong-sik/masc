@@ -138,6 +138,33 @@ class Open(unittest.TestCase):
                          Refused("a campaign is already open at this table"))
 
 
+class Theme(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+
+    def test_a_campaign_is_opened_under_a_theme_it_keeps(self):
+        table = Harness(self.state)
+        outcome = table.flow.open("request-1", "premise", "ko", PARTY, 1.0, theme="sea")
+        assert not isinstance(outcome, Refused), outcome
+        table.flow.log.append(list(outcome))
+        self.assertEqual([type(line).__name__ for line in table.flow.read_events()[:2]],
+                         ["CampaignOpened", "ThemeChosen"])
+        self.assertEqual(table.table().theme, "sea")
+        # A table opened without one takes the classic look, and only a theme of the package's list opens one.
+        for theme, expected in ((None, "classic"), ("garden", None)):
+            with self.subTest(theme=theme), tempfile.TemporaryDirectory() as state:
+                fresh = Harness(Path(state))
+                outcome = fresh.flow.open("request-2", "premise", "ko", PARTY, 1.0, theme=theme or "classic")
+                if expected is None:
+                    self.assertEqual(outcome, Refused("the theme is one of classic, dungeon, sea, space"))
+                    self.assertFalse((Path(state) / "trpg-table" / "log.jsonl").exists())
+                else:
+                    fresh.flow.log.append(list(outcome))
+                    self.assertEqual(fresh.table().theme, expected)
+
+
 class TakingSeats(unittest.TestCase):
     """A campaign opened with nobody: whoever declares first takes a seat, and
     a round closes when it is told to."""

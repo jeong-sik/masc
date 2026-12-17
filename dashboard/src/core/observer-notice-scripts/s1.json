@@ -9,7 +9,7 @@
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_tool_approval_waits_changed", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tool_approval_waits", "keeper": "k1"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {"tool_approvals": "computed"}
@@ -23,7 +23,7 @@
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_tool_approval_waits_changed", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tool_approval_waits", "keeper": "k1"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {"tool_approvals": "computed"}
@@ -43,7 +43,7 @@
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
         {"kind": "raw", "event": {"type": "keeper_chat_appended", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "gate_queue"},
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
@@ -71,7 +71,8 @@
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "event_queue"}},
         {"kind": "raw", "event": {"type": "keeper_chat_appended", "name": "k1"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate_queue"},
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
@@ -156,7 +157,7 @@
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {"patchbay": "declared"}
@@ -188,7 +189,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k2"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
@@ -210,7 +211,7 @@
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {"patchbay": "declared"}
@@ -228,7 +229,7 @@
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
         {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {"patchbay": "declared"}

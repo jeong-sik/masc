@@ -29,11 +29,16 @@ describe('the tables of notice names', () => {
 describe('readNotice', () => {
   it.each([
     ['the patchbay dataset', dataset('patchbay'), ['patchbay']],
-    ['a topic', topic('gate'), ['tool_approvals', 'gate_queue']],
-    ['the Keeper questions event', { type: 'keeper_asks_changed', keeper: 'k1' }, ['keeper_asks']],
+    ['the Gate queue topic', topic('gate_queue'), ['gate_queue']],
+    ['the Gate rules and modes topic', topic('gate_policy'), ['gate_policy']],
+    ['the approval mode topic', topic('tool_approval_mode'), ['tool_approval_modes']],
+    ['the approval waits topic', topic('tool_approval_waits'), ['tool_approvals']],
+    ['the Keeper questions topic', topic('keeper_asks'), ['keeper_asks']],
+    ['the connector topic', topic('gate_connector'), ['gate_connectors']],
     ['a change no read here answers to', topic('keeper_composite'), []],
-    // Sent beside the `gate` topic of the same commit, so it names no read of its own.
+    // The raw events go out beside the topic of the same commit, so they name no read of their own.
     ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],
+    ['a raw Keeper questions event', { type: 'keeper_asks_changed', keeper: 'k1' }, []],
     ['a frame that is not an object', 'ping', []],
   ])('reads %s', (_label, data, reads) => {
     expect(readNotice(data)).toEqual({ kind: 'reads', reads })
@@ -76,7 +81,7 @@ describe('followReads', () => {
   it('asks for the followed reads a notice names, and for all of them when it cannot tell', () => {
     const stop = followReads(['gate_queue', 'goals'], (due, cause) => heard.push([due, cause]))
 
-    send(topic('gate'))
+    send(topic('gate_queue'))
     expect(heard.splice(0)).toEqual([[['gate_queue'], 'changed']])
     send(dataset('patchbay'))
     expect(heard).toEqual([])

@@ -15,8 +15,11 @@ export type ServerRead =
   | 'patchbay'
   | 'host_disk'
   | 'tool_approvals'
+  | 'tool_approval_modes'
   | 'keeper_asks'
   | 'gate_queue'
+  | 'gate_policy'
+  | 'gate_connectors'
   | 'goals'
   | 'verification_requests'
 
@@ -53,8 +56,16 @@ export const TOPIC_READS: ReadsByName = {
   activity: [],
   ide_presence: [],
   ide_events: [],
-  // One name for the tool-approval waits, the Channel Gate queue and more. The RFC's L2 splits it.
-  gate: ['tool_approvals', 'gate_queue'],
+  tool_approval_waits: ['tool_approvals'],
+  tool_approval_mode: ['tool_approval_modes'],
+  keeper_asks: ['keeper_asks'],
+  // The queue depth is part of the Keeper's composite, which the server's own cache follows.
+  keeper_queue: [],
+  gate_queue: ['gate_queue'],
+  // The approval rules and both Gate modes.
+  gate_policy: ['gate_policy'],
+  installation_asks: [],
+  gate_connector: ['gate_connectors'],
   gate_tool_events: [],
   chat_operation: [],
   discord_reply: [],
@@ -93,10 +104,8 @@ export const DATASET_READS: ReadsByName = {
   patchbay: ['patchbay'],
 }
 
-/** Keeper events whose change has no name of its own above yet. The RFC's L2 gives the questions one. */
-const EVENT_READS: ReadsByName = {
-  keeper_asks_changed: ['keeper_asks'],
-}
+/** Keeper events that change a read no notice above names. Every read followed here has a notice. */
+const EVENT_READS: ReadsByName = {}
 
 export type NoticeReading =
   /** The reads the frame names: none, for a change no read here answers to and for a frame that is not a notice. */

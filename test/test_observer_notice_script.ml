@@ -4,9 +4,9 @@
     This test derives each step's notices from its inputs through the server's
     own parser ({!Server_observation_input.of_event}) and mapping
     ({!Server_dashboard_observation_broadcast.observations}), so a script can
-    neither name a notice the server does not send nor leave one out. Its raw
-    and dataset frames are the raw events the Dashboard's stream lets through
-    ({!Server_account_dashboard_bridge}).
+    neither name a notice the server does not send nor leave out one that
+    reaches the reader. Its raw and dataset frames are the raw events the
+    Dashboard's stream lets through ({!Server_account_dashboard_bridge}).
 
     A notice marked [via] comes from a worker that recomputes a read model and
     publishes only when its answer changed (the Shell, the tool list, the

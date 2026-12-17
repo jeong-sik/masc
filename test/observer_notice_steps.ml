@@ -30,12 +30,12 @@ let with_inserts base inserts =
         steps)
     base inserts
 
+(* S1 comes as S2, which holds all of its steps. *)
 let scripts () =
   let s1 = steps_of (read_script "s1.json") in
   let s2 = read_script "s2.json" in
   check string "S2 is built on S1" "S1" (Json.member "base" s2 |> Json.to_string);
   [ "S0", steps_of (read_script "s0.json")
-  ; "S1", s1
   ; "S2", with_inserts s1 (Json.member "inserts" s2 |> Json.to_list) ]
 
 let field_text json name = Json.member name json |> Json.to_string

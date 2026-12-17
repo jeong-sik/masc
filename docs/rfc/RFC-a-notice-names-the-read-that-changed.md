@@ -83,7 +83,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
    - 날 사건이 아니라 프로세스 안 hook 으로만 오는 입력도 있다. 승인 감사, Workspace agent 신호, 도구 호출 기록, telemetry 빈칸, 전송 상태, 운영자 판단, Board attention 이다(`server_observation_input.ml:253-286`).
    - `Server_dashboard_observation_broadcast.observations` 는 그 variant 를 `{topic; scope}` 목록으로 바꾼다(`lib/server/server_dashboard_observation_broadcast.ml:9-77`). 와일드카드 갈래가 없다.
    - `topic` 은 ATD 열거형 `dashboard_observation_topic` 이고 이름이 34개다(`lib/sse_event/sse_event.atd:7-42`). `scope` 는 Workspace·Keeper·Operation·Artifact 다(`:49-54`).
-   - 입력 없이 바로 쓰는 생산자는 `Dashboard_observation_commit.written` 을 부른다(`lib/dashboard_observation_commit.ml:37-41`). 디스크 관찰(`lib/server/host_disk_observer.ml:19`)과 외부 활동의 Gate 라벨(`lib/external_activity_capture.ml:25-29`)이 그렇다.
+   - 입력 없이 바로 쓰는 생산자는 `Dashboard_observation_commit` 을 부른다(`lib/dashboard_observation_commit.ml:37-41`). 예: 디스크 관찰(`lib/server/host_disk_observer.ml:19`), 외부 활동의 Gate 라벨(`lib/external_activity_capture.ml:25-29`), turn 을 열고 닫을 때의 `telemetry`(`lib/keeper/keeper_registry_setup.ml:1384`, `lib/keeper/keeper_registry.ml:133`), Phase 가 바뀔 때의 `attribution`(`lib/dashboard_attribution.ml:33`).
 3. 알림은 `workspace_dataset_changed` 프레임에 dataset `dashboard_observation` 으로 실린다(`lib/workspace_dataset_event.ml:300-324`).
    - scope 가 Keeper 면 그 Keeper 사건으로, Workspace 면 Workspace 사건으로 나간다(`:293-298`).
    - 그래서 Keeper 알림은 위 1 의 Keeper 가시성 검사를 받는다. Workspace 알림은 받지 않는다.
@@ -866,20 +866,21 @@ turn 은 반만 있다.
 
 0. 상태 변경. 시험 작업 공간에서 그 단계를 일으키는 행동이다. 저장소 함수의 호출로 적는다. 예: 도구 승인 대기를 만들고 끝낸다(`Keeper_tool_approval_registry.await`·`settle`). Gate 대기열에 올린다(`Keeper_approval_queue.submit_pending`). 운영자가 대기열 줄을 취소한다(`Keeper_registry_event_queue.cancel_pending_accepted_result`). 시험이 일으킬 수 없는 단계는 이 칸을 비운다.
 1. 입력. 닫힌 세 갈래 중 하나다.
-   - `raw_event`: 서버 버스에 실리는 날 사건의 이름과 필드다.
+   - `raw_event`: 서버 버스에 실리는 날 사건의 이름과 필드다. Keeper 사건이면 `keeper` 칸에 그 Keeper 를 적는다. 칸이 없으면 Workspace 사건이다.
    - `input`: 프로세스 안 hook 으로만 오는 입력 값(`Server_observation_input.t`)이다. 승인 감사, Workspace agent 신호, 도구 호출 기록, telemetry 빈칸, 전송 상태, 운영자 판단, Board attention 이 그렇다(`server_observation_input.ml:253-286`).
-   - `direct_commit`: `Dashboard_observation_commit.written` 을 부르는 생산자다. 디스크 관찰과 외부 활동 Gate 라벨이다(§2.1).
+   - `direct_commit`: `Dashboard_observation_commit` 을 바로 부르는 생산자가 내는 이름이다(§2.1). 각본에는 디스크 관찰의 `host_disk`, turn 의 `telemetry`, Phase 전이의 `attribution` 이 나온다.
    - Shell·디스크·램프·케이블 줄 단계는 조건도 적는다. 예: 「본문이 같다/다르다」, 「케이블 줄이 빠진다/아닌 줄이 빠진다」.
 2. 그 입력에 서버가 내는 프레임. 날 사건이 다리를 지나면 그것도 적는다.
 3. 그 입력으로 답이 바뀌는 읽기 모델 목록. 정답(ground truth)이다. 읽기마다 `computed`(아래 1 로 계산함)와 `declared`(손으로 적음) 중 하나를 붙인다. 어느 읽기가 어느 쪽인지는 아래 표에 있다.
 
 두 쪽이 같은 파일을 읽는다.
 
-- 파일은 `dashboard/` 아래에 둔다. 예: `dashboard/src/core/observer-notice-script.json`. 하네스 시험이 이 파일을 import 하므로, 이 파일만 바뀐 PR 에서도 `vitest related` 가 하네스를 고른다 **(JSON import 를 따라가는지는 L1 PR 에서 확인)**. CI 를 바꾸지 않고 대시보드 검사 경로에 걸린다(`docs/constitution.xml:326-328`).
+- 파일은 `dashboard/` 아래에 둔다. 예: `dashboard/src/core/observer-notice-script.json`. 하네스 시험이 이 파일을 import 하므로, 이 파일만 바뀐 PR 에서도 `vitest related` 가 하네스를 고른다. CI 를 바꾸지 않고 대시보드 검사 경로에 걸린다(`docs/constitution.xml:326-328`).
 - OCaml 시험이 모든 단계의 2번 칸을 본다. 1번 칸의 갈래마다 넣는 곳이 다르다.
   - `raw_event` 는 `of_event`(`server_observation_input.mli:96`)로 풀어 `observations` 에 넣는다. 안쪽의 `of_fields`(`server_observation_input.ml:158-230`)는 내보내지 않으므로 쓰지 않는다.
   - `input` 은 그 값을 만들어 `observations` 에 바로 넣는다.
   - `direct_commit` 은 그 생산자가 부르는 이름을 2번 칸과 그대로 견준다.
+  - 날 사건의 프레임은 그 사건이 다리를 지나는지로 정한다. Workspace 사건은 다리의 판정 함수에 묻는다(`observer_event_visible_to`, `server_account_dashboard_bridge.ml:137-164`).
   - 조건이 붙은 단계는 L5·L6 의 비교 함수로 본다.
 - 대시보드 하네스가 2번·3번 칸을 쓴다(§5.3).
 - 같은 꼴의 선례가 있다. `test/fixtures/connector-input-formats.json` 을 OCaml(`test/keeper_mcp_form_cases.ml:93`)과 대시보드(`dashboard/src/workspaces/keepers/connector-input.test.ts:71-78`)가 함께 읽는다. OCaml 시험이 `dashboard/` 아래 파일을 읽는 선례도 있다(`test/test_graphql_query_limits.ml:360-380`).
@@ -915,7 +916,6 @@ turn 은 반만 있다.
 - 끊는 PR 이 3번 칸을 처음 믿는다. 계산이 그 PR 에 같이 들어오면 한 PR 이 코드와 정답을 함께 정한다. 먼저 들어와 있으면, 끊는 PR 은 자기가 쓰지 않은 정답과 견줘진다.
 - ③④⑤ 는 L1 이 처음 끊는다. 그래서 끊기 전에, 동작을 바꾸지 않는 L1 의 둘째 PR 이 계산을 넣는다. 첫 PR 은 하네스와 fixture 다(§5.3).
 - ① 은 L6 의 대시보드 PR 이 처음 끊는다. 그 앞의 서버 PR 들이 계산을 넣는다.
-- 시험 registry 로 ⑤ 의 행을 바꿀 수 없다고 L1 PR 이 확인하면, ⑤ 는 `declared` 로 두고 PR 본문에 이유를 적는다.
 
 이 시험이 도는 곳과 그 한계:
 

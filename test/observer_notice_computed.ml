@@ -316,13 +316,15 @@ let input_notices input =
 let is_computed (_, basis) = basis = `String "computed"
 let is_asked (name, _) = List.exists (fun read -> String.equal read.name name) computed_reads
 
-let listed_reads which step =
-  Json.member "reads" step |> Json.to_assoc |> List.filter which |> List.map fst
+let listed_reads which step = Json.member "reads" step |> Json.to_assoc |> List.filter which
+
+let read_text (name, basis) =
+  Printf.sprintf "%s, marked %s" name (Yojson.Safe.to_string basis)
 
 (* Without a change nothing computes a read, so the step may only declare it. *)
 let never_computed step =
   List.map
-    (fun name ->
+    (fun (name, _) ->
       Printf.sprintf "%s: %s is marked computed, but the step has no change" (step_id step) name)
     (listed_reads is_computed step)
 
@@ -335,10 +337,11 @@ let mismatches workspace step =
     inputs_during ~base_path:workspace.config.base_path (fun () -> perform workspace step)
   in
   let changed =
-    List.filter
-      (fun (name, answer) -> not (Yojson.Safe.equal answer (List.assoc name before)))
+    List.filter_map
+      (fun (name, answer) ->
+        if Yojson.Safe.equal answer (List.assoc name before) then None
+        else Some (name, `String "computed"))
       (answers ())
-    |> List.map fst
   in
   let said = inputs_of step in
   let step_name = step_id step in
@@ -350,7 +353,7 @@ let mismatches workspace step =
       ~scripted:said.hooked ~seen:made.hooked
   @ differences ~step:step_name ~what:"direct commit" ~text:Fun.id ~same:String.equal
       ~scripted:said.commits ~seen:made.commits
-  @ differences ~step:step_name ~what:"changed answer of" ~text:Fun.id ~same:String.equal
+  @ differences ~step:step_name ~what:"changed answer of" ~text:read_text ~same:( = )
       ~scripted:(listed_reads (fun read -> is_computed read || is_asked read) step) ~seen:changed
 
 (* {2 The workspace} *)
@@ -453,7 +456,6 @@ let play steps =
   List.concat_map never_computed others
   @ with_workspace ~keepers (fun workspace -> List.concat_map (mismatches workspace) changes)
 
-(* S2 plays S1's steps again, so what is wrong in one comes twice. *)
 let test_every_change_makes_what_its_step_says () =
   check (list string) "mismatches" []
-    (List.concat_map (fun (_, steps) -> play steps) (scripts ()) |> List.sort_uniq String.compare)
+    (List.concat_map (fun (_, steps) -> play steps) (scripts ()))

@@ -520,11 +520,14 @@ TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 
 - Pulse 는 ⑤ 를 묶음에서 떼어 `followReads(['pulse_keepers'])` 로 읽는다. 450 ms 안에 온 알림은 한 번에 읽고, 프레임을 놓쳤을 수 있으면 한 번 읽는다.
 - 다른 원천의 알림과 다시 연결은 ⑤ 를 뺀 나머지만 읽는다. 탭을 열 때와 새로 고침 버튼은 전부 읽는다.
 - 캐시는 ⑤ 를 알림 이름으로 적어 둔다. 닫혀 있던 Pulse 도 다시 열 때 그사이 온 알림 뒤의 행을 읽는다.
+- ⑤ 를 읽다 실패하면, 다음 Pulse 알림 때 다른 원천과 함께 다시 읽는다. L3 전에는 아무 알림 뒤의 읽기가 실패를 풀었다. 이 길이 없으면 조용한 작업 공간에서 실패한 행이 다음 행 알림까지 남는다.
 
-L3 뒤에 알림 없이 낡는 칸은 둘이다. L3 전에는 TTL 이 지난 ⑤ 를 아무 Pulse 알림 뒤에 다시 읽었고, 그때 이 칸도 맞춰졌다. 이제는 다음 행 알림까지 남는다.
+L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤ 를 아무 Pulse 알림 뒤에 다시 읽었고, 그때 이것도 맞춰졌다. 이제는 다음 행 알림까지 남는다.
 
 - `next_action` 의 120초 바뀜(§2.2 ⑤). Pulse 는 `keeper_failure` 항목의 오류 상세에서만 보여 준다.
 - Shell 점수표가 없을 때의 KPI 대체값. 24시간이 지난 칸을 다음 행 알림까지 더한다.
+- 원격 lane 의 standing. probe 와 명령 전달이 standing 을 바꾸고(`lib/keeper/keeper_sandbox_remote.ml:936-947`, `:970-976`, `:1013-1015`), 행의 blocker 요약이 그 값을 읽는다(`lib/keeper/keeper_tool_surface_ops.ml:549`, `lib/keeper/keeper_status_bridge.ml:125-140`). 바꾸는 쪽은 알리지 않는다. turn 안이면 turn 끝의 행 알림이 덮는다. turn 밖의 probe(예: GitHub 로그인 lane 의 사전 확인, `lib/keeper/keeper_github_login_lane.ml:170`)는 덮이지 않는다.
+- 선언만 있는 Keeper. ⑤ 는 선언만 있는 행도 읽는다(`KeeperRosterDeclared`). 선언을 쓰면 dataset `patchbay` 만 나간다(`lib/workspace_dataset_event.ml:345-346`). ⑤ 가 이 dataset 을 따르지 않는 까닭은 patchbay 효과(`lib/patchbay_runtime.ml:431-432`)와 그룹 검사 실행(`lib/server/server_bootstrap_maintenance.ml:495-496`)도 같은 dataset 을 내기 때문이다. 대본 s1 의 `cable_line_in` 에서 행은 바뀌지 않는다. 따르면 L3 이 지운 304 가 돌아온다.
 
 확인:
 
@@ -1140,6 +1143,7 @@ CI 에 거는 것과 PR 본문에만 적는 것을 나눈다.
 - **서버 Keeper 목록 캐시.** 변경이 이 캐시를 늘 비우지 않아서 Pulse 가 `fresh: true` 로 읽는다(`pulse-data.ts:676-678`). 알림과 캐시가 어긋나는 다른 문제다. 이 RFC 는 `fresh: true` 를 그대로 둔다.
 - **Shell 을 다시 만드는 횟수.** L5 는 알림만 사실대로 만든다.
 - **시각 칸의 다른 꼴.** Pulse 의 비용 창·24시간 지표·candle 요약은 지금 동작(TTL 이 지난 뒤 다음 알림 때 읽기)을 남긴다(§3.3). ⑤ 의 `next_action` 과 KPI 대체값은 다음 행 알림까지 남는다(§3.5). Shell 의 24시간 칸은 L5 의 비교에서 「다르다」로 남는다(§3.7). 둘을 때맞춘 알림이나 화면 셈으로 옮기는 일은 다음 일이다. `waitingSec` 만 §9-6 에서 묻는다.
+- **행을 바꾸고 알리지 않는 쪽.** 원격 lane 의 standing 과 선언 쓰기는 행을 바꾸지만 행 알림을 내지 않는다(§3.5). 바꾸는 쪽이 `keeper_row_changed`(선언이면 `keeper_roster_changed`)를 내게 하면 넷 중 둘이 닫힌다. standing 은 blocker 요약이 바뀔 때만, 선언은 행 목록이 바뀔 때만 내는 것이 맞는지 따로 정한다.
 - **candle 원장의 행 알림.** 원장 쓰기는 건드린 Keeper 의 `keeper_row_changed` 를 낸다(§3.5). L3 뒤 ⑤ 는 잔액을 고르지 않으므로 이 알림 뒤 ⑤ 의 요청은 304 로 끝난다. 잔액을 읽는 쪽이 dataset `candle_ledger` 를 따르게 하고 이 행 알림을 걷는 일은 다음 일이다.
 - **Keeper 합성 관찰의 wake 표시.** 이 관찰도 `fiber_wakeup` 을 보여 준다(`lib/keeper/keeper_composite_observer.ml:368`, `:531`). §4.6 과 같은 빈칸이 있지만 다섯 읽기 밖이다.
 - **알림 뒤 읽기의 요청 합치기.** 알림 뒤 읽기가 알림 전 요청의 답을 받는 일(§4.9). transport 의 열쇠를 바꾸는 일이라 이 RFC 의 층과 따로 한다.

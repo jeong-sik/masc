@@ -262,7 +262,9 @@ type tool_use_admission =
   ; tool_source_map : Hooks.admitted_tool_source_map
   }
 
-let admit_tool_use_names ~unreadable_tool_uses tool_index blocks =
+let admit_tool_use_names ~stop_reason ~unreadable_tool_uses tool_index blocks =
+  let executable = Llm_provider.Stop_reason_wire.tool_execution_admitted stop_reason in
+  let unreadable_tool_uses = if executable then unreadable_tool_uses else [] in
   let rejected_names = ref [] in
   let retained_content_indices = ref [] in
   let next_planned_index = ref 0 in
@@ -286,6 +288,7 @@ let admit_tool_use_names ~unreadable_tool_uses tool_index blocks =
            retained_content_indices := content_index :: !retained_content_indices;
            Some block in
          match block with
+         | ToolUse _ when not executable -> None
          | ToolUse { id; name; input } ->
            let source_tool_use_ordinal = free_ordinal !next_source_tool_use_ordinal in
            next_source_tool_use_ordinal := source_tool_use_ordinal + 1;

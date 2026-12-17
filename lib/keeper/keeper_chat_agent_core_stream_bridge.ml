@@ -1055,8 +1055,13 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
          { bridge_state; chat_events = [ message_delta ] }
        | Keeper_stream_phase.Stop_reason_first stop_reason ->
          let cut =
-           if stop_reason = Agent_core.Types.MaxTokens
-           then cut_tool_scope bridge_state ~reason:"provider_max_tokens"
+           if Agent_core.Llm_provider.Stop_reason_wire.discard_tool_blocks_before_reconciliation
+                stop_reason
+           then
+             cut_tool_scope bridge_state
+               ~reason:
+                 ("provider_"
+                  ^ Agent_core.Llm_provider.Types.stop_reason_to_metric_label stop_reason)
            else { bridge_state; chat_events = [] }
          in
          let closed = close_open_content_blocks ~stream_scope ~redact_text ~base_dir cut.bridge_state in

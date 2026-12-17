@@ -823,7 +823,8 @@ let test_inline_carrier_validation_and_synthetic_stream () =
    | Ok reread -> check_bool "consumer restores the original inline positions" true
        (Option.bind reread.telemetry (fun t -> t.inline_content_replay) = Some interleaved_witness)
    | Error _ -> Alcotest.fail "failed to reassemble inline content around an unreadable call");
-  let admission = Agent_core.Agent_tools.admit_tool_use_names ~unreadable_tool_uses:[]
+  let admission = Agent_core.Agent_tools.admit_tool_use_names
+      ~stop_reason:interleaved_response.stop_reason ~unreadable_tool_uses:[]
       (Agent_core.Agent_tools.build_index []) interleaved in
   (match retain_response_content ~retained_indices:admission.retained_content_indices
       ~content:admission.admitted interleaved_response with

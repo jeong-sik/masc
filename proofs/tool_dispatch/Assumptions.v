@@ -5,6 +5,9 @@ From MascToolDispatch Require Import ToolDispatchLaws.
 From MascToolDispatch Require Composition.
 
 Print Assumptions enumerations_complete_and_nodup.
+Print Assumptions response_stop_enumeration_complete_and_nodup.
+Print Assumptions tool_execution_admitted_iff_stop_tool_use.
+Print Assumptions non_tool_stop_cannot_execute.
 Print Assumptions outcome_of_option_exact_iff_and_surjective.
 Print Assumptions classify_tool_surface_partition_iff.
 Print Assumptions run_pre_hook_chain_app_short_circuit_and_threading.

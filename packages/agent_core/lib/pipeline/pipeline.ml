@@ -380,22 +380,63 @@ let stage_collect
           events) while advancing [last_progress_at]. *)
        set_lifecycle agent ~first_progress_at:ts ~last_progress_at:ts Running;
        trace_assistant_blocks raw_trace_run response.content;
-       (* Admission runs after the raw trace and before anything derives from
-          the response, because history and tool dispatch read [response.content]
-          separately: normalizing only one of them would leave a tool_result
-          whose tool_use is absent from the transcript. The raw trace above
-          keeps the wire text, so no evidence is lost by narrowing what the
-          transcript replays. *)
+       (* Stop and name admission run after the raw trace and before anything
+          derives from the response, because history and tool dispatch read
+          [response.content] separately: normalizing only one of them would
+          leave a tool_result whose tool_use is absent from the transcript.
+          The raw trace retains readable wire blocks; the warning records how
+          many readable and unreadable calls a terminal response excludes. *)
+       let executable =
+         Llm_provider.Stop_reason_wire.tool_execution_admitted response.stop_reason
+       in
+       let discarded_tool_call_count =
+         if executable
+         then 0
+         else
+           let open Llm_provider.Types in
+           let readable =
+             List.fold_left
+               (fun count block ->
+                  match block with
+                  | ToolUse _ -> count + 1
+                  | Text _
+                  | Thinking _
+                  | ReasoningDetails _
+                  | RedactedThinking _
+                  | ToolResult _
+                  | ToolReference _
+                  | Image _
+                  | Document _
+                  | Audio _ -> count)
+               0 response.content
+           in
+           readable + List.length response.unreadable_tool_uses
+       in
+       if discarded_tool_call_count > 0
+       then
+         Log.warn
+           _log
+           "unexecuted tool calls dropped before history and replay"
+           [ Log.S
+               ( "stop_reason"
+               , Llm_provider.Types.stop_reason_to_metric_label response.stop_reason )
+           ; Log.I ("dropped", discarded_tool_call_count)
+           ; Log.I ("turn", turn)
+           ];
+       let executable_unreadable_tool_uses =
+         if executable then response.unreadable_tool_uses else []
+       in
        let admission =
          Agent_tools.admit_tool_use_names
-           ~unreadable_tool_uses:response.unreadable_tool_uses
+           ~stop_reason:response.stop_reason
+           ~unreadable_tool_uses:executable_unreadable_tool_uses
            (Agent_tools.build_index (Tool_set.to_list (Agent_types.tools agent)))
            response.content
        in
        let admission_record : Execution_provider_response_snapshot.admission =
          { Execution_provider_response_snapshot.source_map = admission.Agent_tools.tool_source_map
          ; unavailable_names = admission.Agent_tools.rejected_names
-         ; unreadable = response.unreadable_tool_uses
+         ; unreadable = executable_unreadable_tool_uses
          }
        in
        let refused = refused_of_admission admission_record in

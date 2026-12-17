@@ -174,6 +174,17 @@ let test_execute_dispatch_core_matrix () =
          check outcome_t (label ^ "/some outcome") Outcome_handled out_some))
     chains
 
+let test_response_stop_execution_partition () =
+  check int "all response stop classes" 12 (List.length all_response_stop_classes);
+  check int "response stop classes are distinct" 12
+    (List.length (List.sort_uniq compare all_response_stop_classes));
+  List.iter
+    (fun stop ->
+       check bool "only Stop_tool_use executes"
+         (stop = Stop_tool_use)
+         (tool_execution_admitted stop))
+    all_response_stop_classes
+
 let () =
   run "Tool_dispatch_laws"
     [ ( "extracted-laws"
@@ -185,5 +196,7 @@ let () =
             test_pre_hook_chain_exhaustive_81
         ; test_case "execute_dispatch_core_matrix" `Quick
             test_execute_dispatch_core_matrix
+        ; test_case "response_stop_execution_partition" `Quick
+            test_response_stop_execution_partition
         ] )
     ]

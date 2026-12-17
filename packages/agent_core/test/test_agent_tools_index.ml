@@ -164,9 +164,10 @@ let test_strip_suffix_refuses_ambiguous_prefix () =
 
 let tool_use id name = Types.ToolUse { id; name; input = `Assoc [] }
 
-let admit names blocks =
+let admit ?(stop_reason = Types.StopToolUse) ?(unreadable_tool_uses = []) names blocks =
   Agent_tools.admit_tool_use_names
-    ~unreadable_tool_uses:[]
+    ~stop_reason
+    ~unreadable_tool_uses
     (Agent_tools.build_index (List.map make_tool names))
     blocks
 ;;
@@ -384,6 +385,7 @@ let test_admission_counts_an_unreadable_call_at_its_place () =
   in
   let admission =
     Agent_tools.admit_tool_use_names
+      ~stop_reason:Types.StopToolUse
       ~unreadable_tool_uses:[ unreadable ]
       (Agent_tools.build_index (List.map make_tool [ "Execute" ]))
       [ tool_use "t0" "Execute"; tool_use "t2" "Execute" ]
@@ -411,6 +413,87 @@ let test_admission_retains_name_recovery_authority () =
     check string "original wire name retained" "keeper_skill1" provider_name;
     check string "dispatcher registered name" "keeper_skill" registered_name
   | _ -> fail "admission lost the exact source and name recovery authority"
+;;
+
+let test_admission_only_stop_tool_use_keeps_tool_calls () =
+  let unreadable : Types.unreadable_tool_use =
+    { tool_use_id = "broken"
+    ; tool_name = "Execute"
+    ; tool_use_ordinal = 1
+    ; arguments = "{"
+    ; arguments_problem = Llm_provider.Tool_call_input.Invalid_json "cut"
+    ; arguments_assembly = None
+    }
+  in
+  let blocks =
+    [ Types.Text "before"
+    ; tool_use "call" "Execute"
+    ; Types.Thinking { content = "after"; signature = None }
+    ]
+  in
+  let non_executable =
+    [ Types.EndTurn
+    ; Types.MaxTokens
+    ; Types.StopSequence
+    ; Types.Refusal
+    ; Types.ContentFilter
+    ; Types.RepetitionTruncation
+    ; Types.PauseTurn
+    ; Types.Compaction
+    ; Types.ContextWindowExceeded
+    ; Types.UnmatchedToolCalls
+    ; Types.Unknown "provider-stop"
+    ]
+  in
+  List.iter
+    (fun stop_reason ->
+       let admission = admit ~stop_reason ~unreadable_tool_uses:[ unreadable ] [ "Execute" ] blocks in
+       check (list string) "non-executable response keeps no calls" [] (admitted_names admission);
+       check (list int) "non-tool blocks keep exact source indices" [ 0; 2 ]
+         admission.retained_content_indices;
+       check (list string) "non-execution is not a name refusal" [] admission.rejected_names;
+       check int "non-executable unreadable calls leave no admission inventory" 0
+         admission.tool_source_map.source_tool_use_count)
+    non_executable;
+  let executable = admit ~stop_reason:Types.StopToolUse [ "Execute" ] blocks in
+  check (list string) "StopToolUse keeps the registered call" [ "Execute" ] (admitted_names executable);
+  check int "StopToolUse keeps its source inventory" 1
+    executable.tool_source_map.source_tool_use_count
+;;
+
+let test_non_executable_admission_remaps_replay_and_next_request () =
+  let reasoning = Types.ReasoningDetails { reasoning_content = Some "why"; details = [] } in
+  let blocks = [ Types.Text "answer"; tool_use "call" "Execute"; reasoning ] in
+  let admission = admit ~stop_reason:Types.MaxTokens [ "Execute" ] blocks in
+  let groups : Types.Response_replay.t =
+    [ { kind = Message Commentary; content_count = 1 }
+    ; { kind = Function_call; content_count = 1 }
+    ; { kind = Reasoning; content_count = 1 }
+    ]
+  in
+  (match Types.Response_replay.retain ~original_content:blocks ~content:admission.admitted
+           ~retained_indices:admission.retained_content_indices groups with
+   | Error detail -> Alcotest.fail detail
+   | Ok replay ->
+     check bool "replay drops only the non-executable function group" true
+       (replay = [ { kind = Message Commentary; content_count = 1 }; { kind = Reasoning; content_count = 1 } ]));
+  let message : Types.message =
+    { role = Assistant
+    ; origin = Conversation
+    ; content = admission.admitted
+    ; name = None
+    ; tool_call_id = None
+    ; metadata = []
+    }
+  in
+  let wire = Llm_provider.Backend_openai_serialize.openai_messages_of_message message in
+  check bool "the next OpenAI request has no result-less tool_calls" true
+    (List.for_all
+       (function `Assoc fields -> List.assoc_opt "tool_calls" fields = None | _ -> false)
+       wire);
+  check int "an executable response still serializes its call" 1
+    (List.length (Llm_provider.Backend_openai_serialize.tool_calls_to_openai_json
+       (admit ~stop_reason:Types.StopToolUse [ "Execute" ] blocks).admitted))
 ;;
 
 let () =
@@ -442,6 +525,8 @@ let () =
       , [ test_case "name recovery authority" `Quick test_admission_retains_name_recovery_authority
         ; test_case "exact name survives" `Quick test_admission_keeps_exact_name
         ; test_case "native replay retained positions" `Quick test_admission_preserves_native_replay_positions
+        ; test_case "only StopToolUse keeps tool calls" `Quick test_admission_only_stop_tool_use_keeps_tool_calls
+        ; test_case "non-executable replay and next request" `Quick test_non_executable_admission_remaps_replay_and_next_request
         ; test_case
             "recovered call is stored under the registered name"
             `Quick

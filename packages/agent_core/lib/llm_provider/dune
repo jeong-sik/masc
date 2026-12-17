@@ -50,6 +50,7 @@
   exact_output_ready_admission
   exact_output_plan)
  (libraries
+  masc.tool_dispatch_laws
   agent_core_strings
   base64
   yojson

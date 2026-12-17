@@ -83,3 +83,16 @@ val provisional_of_string : string -> Types.stop_reason
     so a new [stop_reason] constructor forces a compile error here. *)
 val reconcile : Types.stop_reason -> has_tool_blocks:bool -> Types.stop_reason
 
+(** Whether the response's final stop reason enters the driver's tool-execution
+    branch. The decision is extracted from [ToolDispatchLaws]; only
+    [StopToolUse] is executable. Canonical response admission uses this after
+    provider reconciliation, before history and replay witnesses are retained. *)
+val tool_execution_admitted : Types.stop_reason -> bool
+
+(** Whether a stream stop reason proves that its tool blocks cannot execute
+    before the producer's final reconciliation. [EndTurn] and
+    [UnmatchedToolCalls] return [false] because {!reconcile} upgrades them to
+    [StopToolUse] when complete tool blocks are present. All other
+    non-executable reasons return [true]. *)
+val discard_tool_blocks_before_reconciliation : Types.stop_reason -> bool
+

@@ -4782,9 +4782,9 @@ let test_terminal_stop_reason_owns_tool_content
     | Ok value -> value | Error detail -> Alcotest.fail detail in
   let raw_content, admitted_content =
     if canonical_only then
-      let content = [Llm_provider.Types.Text "terminal with tool content";
-        ToolUse {id="not-a-tool-turn";name="must_not_execute";input=`Assoc []}] in
-      content, content
+      [Llm_provider.Types.Text "terminal with tool content";
+        ToolUse {id="not-a-tool-turn";name="must_not_execute";input=`Assoc []}],
+      [Llm_provider.Types.Text "terminal with tool content"]
     else if only_unregistered_tools then
       [Llm_provider.Types.Text "terminal with tool content";
         ToolUse {id="dropped-unknown-tool";name="unregistered_terminal_tool";input=`Assoc []}],
@@ -4793,8 +4793,7 @@ let test_terminal_stop_reason_owns_tool_content
       [Llm_provider.Types.Text "terminal with tool content";
         ToolUse {id="not-a-tool-turn";name="must_not_execute1";input=`Assoc []};
         ToolUse {id="dropped-unknown-tool";name="unregistered_terminal_tool";input=`Assoc []}],
-      [Llm_provider.Types.Text "terminal with tool content";
-        ToolUse {id="not-a-tool-turn";name="must_not_execute";input=`Assoc []}] in
+      [Llm_provider.Types.Text "terminal with tool content"] in
   let response = {(Provider_mock.text_response "terminal with tool content" []) with
     Types.id="terminal-tool-content-seven";stop_reason;
     content=raw_content;
@@ -4854,7 +4853,7 @@ let test_terminal_stop_reason_owns_tool_content
     (admitted_response.usage=response.usage);
   (match fresh_result with
    | Ok actual when accepted ->
-     Alcotest.(check bool) "fresh output keeps terminal stop and admitted tool content" true
+     Alcotest.(check bool) "fresh output keeps terminal stop without executable tool content" true
        (actual=admitted_response);
      Alcotest.(check bool) "fresh OnStop receives admitted response" true
        (!on_stop_responses=[admitted_response])

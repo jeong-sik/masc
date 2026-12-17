@@ -6,6 +6,8 @@
     - [tool_surface], [all_tool_surfaces], and [classify_tool_surface]
     - [pre_hook_decision], [sample_pre_hook_decisions], [run_pre_hook_chain],
       and [execute_dispatch_core]
+    - [response_stop_class], [all_response_stop_classes], and
+      [tool_execution_admitted] for canonical response admission
 
     Proof-only models (not extracted):
     - Unbounded-hook mechanization of the pre-hook dispatch chain plus
@@ -117,6 +119,36 @@ Definition execute_dispatch_core {A R H : Type}
     end
   in
   (res, outcome_of_option res).
+
+(** Only a response whose final reason actually enters the tool-execution
+    branch may retain ToolUse in its canonical transcript. Provider-specific
+    unknown strings are intentionally outside this decision. *)
+Inductive response_stop_class : Type :=
+| Stop_tool_use
+| End_turn
+| Max_tokens
+| Stop_sequence
+| Refusal
+| Content_filter
+| Repetition_truncation
+| Pause_turn
+| Compaction
+| Context_window_exceeded
+| Unmatched_tool_calls
+| Unknown_stop.
+
+Definition all_response_stop_classes : list response_stop_class :=
+  [ Stop_tool_use; End_turn; Max_tokens; Stop_sequence; Refusal; Content_filter
+  ; Repetition_truncation; Pause_turn; Compaction; Context_window_exceeded
+  ; Unmatched_tool_calls; Unknown_stop ].
+
+Definition tool_execution_admitted (s : response_stop_class) : bool :=
+  match s with
+  | Stop_tool_use => true
+  | End_turn | Max_tokens | Stop_sequence | Refusal | Content_filter
+  | Repetition_truncation | Pause_turn | Compaction | Context_window_exceeded
+  | Unmatched_tool_calls | Unknown_stop => false
+  end.
 
 Theorem selected_dispatch {A R H : Type}
     (check : H -> A -> pre_hook_decision A R)
@@ -1199,4 +1231,27 @@ Proof.
     + reflexivity.
     + reflexivity.
     + intros [Hcp _]; simpl in Hcp; discriminate.
+Qed.
+
+Theorem response_stop_enumeration_complete_and_nodup :
+  (forall s, In s all_response_stop_classes) /\
+  NoDup all_response_stop_classes /\
+  length all_response_stop_classes = 12.
+Proof.
+  split; [| split].
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - reflexivity.
+Qed.
+
+Theorem tool_execution_admitted_iff_stop_tool_use :
+  forall s, tool_execution_admitted s = true <-> s = Stop_tool_use.
+Proof.
+  intros []; simpl; split; intro H; try discriminate; reflexivity.
+Qed.
+
+Theorem non_tool_stop_cannot_execute :
+  forall s, s <> Stop_tool_use -> tool_execution_admitted s = false.
+Proof.
+  intros [] H; simpl; try reflexivity; contradiction.
 Qed.

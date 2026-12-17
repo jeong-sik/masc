@@ -512,15 +512,16 @@ let host_disk_query =
       exhaustionTotal
       filesystem {
         __typename
-        ... on DashboardShellDiskFilesystemMeasured { capacityPercent }
+        ... on DashboardShellDiskFilesystemMeasured { totalBytes capacityPercent }
         ... on DashboardShellDiskFilesystemProbeError { error }
       }
     }
   }|}
 
-(* The observer probes [Workspace.masc_dir] and the probe cache is keyed by
-   that path, so the answer has to name the same directory to come from the
-   reading the observer announced. *)
+(* The observer measures [Workspace.masc_dir], so the answer has to measure
+   the same directory for a reader that follows the observer's notice. The
+   answer is this machine's disk: the test checks that the branch it got is
+   decoded whole and agrees with the judgement. *)
 let test_host_disk_reads_the_observed_directory () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -537,11 +538,36 @@ let test_host_disk_reads_the_observed_directory () =
   let disk = resp |> member "data" |> member "hostDisk" in
   Alcotest.(check string) "the observed directory" (Workspace.masc_dir config)
     (disk |> member "mascRoot" |> to_string);
-  Alcotest.(check bool) "a measurement or the probe's error" true
-    (match disk |> member "filesystem" |> member "__typename" with
-     | `String ("DashboardShellDiskFilesystemMeasured"
-               | "DashboardShellDiskFilesystemProbeError") -> true
-     | _ -> false);
+  let health = disk |> member "healthStatus" |> to_string in
+  Alcotest.(check string) "the status the judgement rolls up to"
+    (match health with
+     | "HEALTHY" -> "OK"
+     | "LOW_SPACE" -> "WARNING"
+     | "CRITICAL_SPACE" -> "CRITICAL"
+     | "EXHAUSTED_ENOSPC" -> "ERROR"
+     | "PROBE_UNAVAILABLE" -> "UNAVAILABLE"
+     | other -> Alcotest.failf "unknown healthStatus %s" other)
+    (disk |> member "status" |> to_string);
+  let filesystem = disk |> member "filesystem" in
+  (match filesystem |> member "__typename" |> to_string with
+   | "DashboardShellDiskFilesystemMeasured" ->
+       Alcotest.(check bool) "a measurement is not judged unavailable" false
+         (String.equal health "PROBE_UNAVAILABLE");
+       Alcotest.(check bool) "the total is a positive decimal byte count" true
+         (Int64.compare
+            (Int64.of_string (filesystem |> member "totalBytes" |> to_string))
+            0L
+          > 0);
+       let percent = filesystem |> member "capacityPercent" |> to_number in
+       Alcotest.(check bool) "the used share is a percentage" true
+         (percent >= 0.0 && percent <= 100.0)
+   | "DashboardShellDiskFilesystemProbeError" ->
+       Alcotest.(check bool) "a failed probe is judged unavailable or exhausted"
+         true
+         (List.mem health [ "PROBE_UNAVAILABLE"; "EXHAUSTED_ENOSPC" ]);
+       Alcotest.(check bool) "the probe's error is kept" true
+         (String.length (filesystem |> member "error" |> to_string) > 0)
+   | other -> Alcotest.failf "unknown filesystem member %s" other);
   let player =
     make_caller ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed ()
   in

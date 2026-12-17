@@ -288,7 +288,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     const refreshWindow = timeWindow.peek()
     // A notice or a resumed stream reads the sources it may have changed. The Keeper rows follow
-    // their own notice (below).
+    // their own notice (below), unless their last read failed.
     const reads: Promise<unknown>[] = [reason === 'sse' ? loadPulseSourcesAfterChange() : loadPulseBundle(reason)]
     // The verification loop card reads when it mounts or shows another
     // window. Here a press reads, and so does a Task change or a stream that

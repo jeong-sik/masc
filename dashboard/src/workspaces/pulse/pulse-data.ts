@@ -1404,11 +1404,26 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
   await Promise.all(batch(() => [readPulseKeepers(reason), ...readPulseSources(reason, canReadOperatorReads)]))
 }
 
-/** Reads the sources a Pulse notice or a resumed stream may have changed, the Keeper rows aside. */
+// A failed read leaves the rows without a fresh answer until their next notice,
+// which a quiet workspace may not send for a long time.
+function keeperRowsReadFailed(): boolean {
+  const rows = resourceCache.peek<readonly PulseKeeperRow[]>(PULSE_CACHE_KEYS.keepers)
+  if (rows === undefined) return false
+  return rows.kind === 'failed' || (rows.kind === 'value' && rows.refreshError !== undefined)
+}
+
+/**
+ * Reads the sources a Pulse notice or a resumed stream may have changed. The Keeper rows follow
+ * their own notice; a read of them that failed is read again here.
+ */
 export async function loadPulseSourcesAfterChange(): Promise<void> {
   const cur = authSession.peek()
   if (!canAccessMemberWorkspace(cur)) return
-  await Promise.all(batch(() => readPulseSources('sse', canAccessAdmin(cur))))
+  const readKeepersAgain = keeperRowsReadFailed()
+  await Promise.all(batch(() => {
+    const reads = readPulseSources('sse', canAccessAdmin(cur))
+    return readKeepersAgain ? [readPulseKeepers('sse'), ...reads] : reads
+  }))
 }
 
 /** Reads the Keeper rows after their notice, or after the stream may have missed one. */

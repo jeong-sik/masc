@@ -271,7 +271,7 @@ let test_startup_error_is_operator_visible () =
              Yojson.Safe.Util.(status |> member "error" |> to_string))))
 ;;
 
-let slack_message ?(user_name = Some "operator") ~ts () =
+let slack_message ?(user_name = Some "operator") ?(conversation = None) ~ts () =
   Slack_gateway_state.Message_create
     { channel_id = "C123"
     ; thread_ts = None
@@ -283,7 +283,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
+    ; files = []; conversation; team_id = None; sender_team_id = None; context_entities = []
     }
 ;;
 
@@ -434,7 +434,9 @@ let test_bound_message_queues_exact_slack_ts () =
         ingress ~dispatch_for_delivery
         ~clock:(Eio.Stdenv.clock env)
         ~base_dir:(Env_config_core.base_path ())
-        (slack_message ~ts:"1710000000.123456" ()) |> expect_ingress;
+        (slack_message ~conversation:(Some Slack_gateway_state.Public_channel)
+           ~ts:"1710000000.123456" ())
+      |> expect_ingress;
       check bool "accept completed before handoff" true !accepted_before_delivery;
       (match !observed_delivery with
        | Some

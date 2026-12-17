@@ -21,9 +21,17 @@ let admit_person_caller ~engine_name ~user_id ~channel ~pat =
   |> Result.map (fun stored_scope -> { user_id; stored_scope })
 ;;
 
+type slack_file =
+  { file_id : string
+  ; name : string option
+  ; mimetype : string option
+  ; size : int option
+  ; url : string option
+  }
+
 type connector_attachment =
   | Discord_image of { attachment_id : string }
-  | Slack_image of { attachment_id : string }
+  | Slack_file of slack_file
 
 type decoded_source =
   { submitted_by : string
@@ -440,6 +448,23 @@ let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
 let canonical_discord_id id =
   id <> "" && id.[0] <> '0' && String.for_all Char.Ascii.is_digit id
 
+let slack_file_kind = "slack_file"
+
+
+let nullable_string ~context fields name =
+  match List.assoc name fields with
+  | `Null -> Ok None
+  | `String value when String.trim value <> "" -> Ok (Some value)
+  | _ -> Error (Printf.sprintf "%s field %s must be a nonblank string or null" context name)
+;;
+
+let nullable_size ~context fields name =
+  match List.assoc name fields with
+  | `Null -> Ok None
+  | `Int value when value >= 0 -> Ok (Some value)
+  | _ -> Error (Printf.sprintf "%s field %s must be a non-negative integer or null" context name)
+;;
+
 let decode_connector_attachments ~continuation_channel ~external_message_id json =
   let open Result.Syntax in
   match continuation_channel, external_message_id, json with
@@ -460,18 +485,24 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
     loop [] [] values
   | Keeper_continuation_channel.Slack _, Some original, `List (_ :: _ as values)
     when String.trim original <> "" ->
+    let context = "Connector attachment" in
     let rec loop seen acc = function
     | [] -> Ok (List.rev acc)
     | value :: rest ->
-      let* fields = strict_fields ~context:"Connector attachment"
-        ~expected:[ "kind"; "attachment_id" ] value in
-      let* kind = string_field ~context:"Connector attachment" fields "kind" in
-      let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
-      if kind <> "slack_image"
-         || Result.is_error (Attachment_store.parse_id id)
-         || List.mem id seen
+      let* fields = strict_fields ~context
+        ~expected:[ "kind"; "file_id"; "name"; "mimetype"; "size"; "url" ] value in
+      let* kind = string_field ~context fields "kind" in
+      let* file_id = string_field ~context fields "file_id" in
+      let* name = nullable_string ~context fields "name" in
+      let* mimetype = nullable_string ~context fields "mimetype" in
+      let* size = nullable_size ~context fields "size" in
+      let* url = nullable_string ~context fields "url" in
+      if kind <> slack_file_kind
+         || String.trim file_id = ""
+         || List.mem file_id seen
       then Error "Connector attachment kind or ID is invalid or duplicated"
-      else loop (id :: seen) (Slack_image { attachment_id = id } :: acc) rest
+      else
+        loop (file_id :: seen) (Slack_file { file_id; name; mimetype; size; url } :: acc) rest
     in
     loop [] [] values
   (* The guards above are runtime checks, so Discord/Slack with another reply
@@ -637,8 +668,16 @@ let with_connector_attachments ~source attachments =
         (function
           | Discord_image { attachment_id } ->
             `Assoc [ "kind", `String "discord_image"; "attachment_id", `String attachment_id ]
-          | Slack_image { attachment_id } ->
-            `Assoc [ "kind", `String "slack_image"; "attachment_id", `String attachment_id ])
+          | Slack_file { file_id; name; mimetype; size; url } ->
+            let nullable = function None -> `Null | Some value -> `String value in
+            `Assoc
+              [ "kind", `String slack_file_kind
+              ; "file_id", `String file_id
+              ; "name", nullable name
+              ; "mimetype", nullable mimetype
+              ; "size", (match size with None -> `Null | Some bytes -> `Int bytes)
+              ; "url", nullable url
+              ])
         attachments
     in
     let encoded =

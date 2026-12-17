@@ -2289,9 +2289,8 @@ let test_a_feedback_click_is_counted () =
   check (float 0.) "sol's DM does not rate luna" luna
     (count ~keeper_name:"luna" Slack_feedback.Good)
 
-let test_slack_image_payload_roundtrip () =
+let test_slack_file_payload_roundtrip () =
   let module Payload = Keeper_chat_operation_payload in
-  let valid_id = "att_" ^ String.make 64 'a' in
   let route =
     Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123")
       ~channel_id:"C123" ~thread_ts:(Some "1700000000.000100") ~user_id:"U123"
@@ -2313,68 +2312,106 @@ let test_slack_image_payload_roundtrip () =
       ~user_row_origin:Keeper_chat_store.Needs_append
     |> expect_value
   in
-  let ref_ = Payload.Slack_image { attachment_id = valid_id } in
+  let file =
+    Payload.Slack_file
+      { file_id = "F0123ABCD"
+      ; name = Some "notes.md"
+      ; mimetype = Some "text/markdown"
+      ; size = Some 42
+      ; url = Some "https://files.slack.com/files-pri/T123-F0123ABCD/download/notes.md"
+      }
+  in
+  let bare =
+    Payload.Slack_file
+      { file_id = "F0123ABCE"; name = None; mimetype = None; size = None; url = None }
+  in
+  let message = Some "1700000000.000100" in
   let encoded =
-    Payload.with_connector_attachments
-      ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
-      [ ref_ ]
+    Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
+      [ file; bare ]
     |> expect_value
   in
   (match Payload.source_of_json encoded with
    | Ok decoded ->
-     check bool "Slack_image round-trips cleanly" true
-       (decoded.connector_attachments = [ ref_ ])
+     check bool "a Slack file and its missing fields round-trip" true
+       (decoded.connector_attachments = [ file; bare ])
    | Error detail -> fail detail);
-  check bool "rejects Slack_image without external_message_id" true
+  check bool "rejects a Slack file without external_message_id" true
     (Result.is_error
-       (Payload.with_connector_attachments
-          ~source:(slack_source ~external_message_id:None) [ ref_ ]));
-  check bool "rejects non-canonical Slack_image id" true
+       (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:None)
+          [ file ]));
+  check bool "rejects a blank file id" true
     (Result.is_error
-       (Payload.with_connector_attachments
-          ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
-          [ Payload.Slack_image { attachment_id = "F12345" } ]));
-  check bool "rejects duplicate Slack_image id" true
+       (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
+          [ Payload.Slack_file
+              { file_id = " "; name = None; mimetype = None; size = None; url = None } ]));
+  check bool "rejects a duplicate file id" true
     (Result.is_error
-       (Payload.with_connector_attachments
-          ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
-          [ ref_; ref_ ]));
+       (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
+          [ file; file ]));
   check bool "rejects Discord_image on Slack source" true
     (Result.is_error
-       (Payload.with_connector_attachments
-          ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
-          [ Payload.Discord_image { attachment_id = "100005" } ]))
-
-let test_inbound_slack_image_download_and_fallback () =
-  let tiny_png =
-    Base64.decode_exn
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
+       (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
+          [ Payload.Discord_image { attachment_id = "100005" } ]));
+  (* Hard cut: an operation queued before this build kept a stored image
+     ID; the reader refuses it rather than reading it another way. *)
+  let old_shape =
+    match encoded with
+    | `Assoc fields ->
+      `Assoc
+        (List.map
+           (fun (key, value) ->
+              if String.equal key "connector_attachments" then
+                ( key
+                , `List
+                    [ `Assoc
+                        [ "kind", `String "slack_image"
+                        ; "attachment_id", `String ("att_" ^ String.make 64 'a')
+                        ]
+                    ] )
+              else (key, value))
+           fields)
+    | _ -> fail "encoded source is not an object"
   in
+  check bool "refuses the old slack_image attachment" true
+    (Result.is_error (Payload.source_of_json old_shape))
+
+let test_inbound_slack_files_ride_the_operation () =
   with_slack_owners @@ fun env sw base ->
   with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-test") @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
-  let mk_event ~ts ~url =
+  let download_url = "https://files.slack.com/files-pri/T123-F0123ABCD/download/shot.png" in
+  let event =
     Gw.Message_create
       { channel_id = "C123"
       ; thread_ts = None
       ; user_id = "U123"
       ; user_name = Some "alice"
       ; text = "look at this"
-      ; ts
+      ; ts = "1765400100.000100"
       ; parent_user_id = None
       ; mentioned_user_ids = [ "U_BOT" ]
       ; mentions_bot = true
       ; bot_id = None
       ; files =
-          [ { Gw.if_id = "F_IMG_1"
+          [ { Gw.if_id = "F0123ABCD"
             ; if_name = Some "shot.png"
             ; if_mimetype = Some "image/png"
-            ; if_size = Some (String.length tiny_png)
-            ; if_permalink = Some "https://team.slack.com/files/F_IMG_1"
+            ; if_size = Some 68
+            ; if_permalink = Some "https://team.slack.com/files/F0123ABCD"
             ; if_access = Some Gw.Visible
-            ; if_url_private = Some "https://files.slack.com/files-pri/T123-F_IMG_1/shot.png"
-            ; if_url_private_download = Some url
+            ; if_url_private = Some "https://files.slack.com/files-pri/T123-F0123ABCD/shot.png"
+            ; if_url_private_download = Some download_url
+            }
+          ; { Gw.if_id = "F0123ABCE"
+            ; if_name = None
+            ; if_mimetype = None
+            ; if_size = None
+            ; if_permalink = None
+            ; if_access = None
+            ; if_url_private = None
+            ; if_url_private_download = None
             }
           ]
       ; conversation = Some Gw.Public_channel
@@ -2382,85 +2419,38 @@ let test_inbound_slack_image_download_and_fallback () =
       ; context_entities = []
       }
   in
-  let accept_dispatch observed (delivery : Gate_keeper_backend.connector_delivery)
-      ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
-      ~keeper_name ~idempotency_key ~metadata:_ ~content =
-    observed := Some (delivery.attachments, content);
-    queued_receipt ~channel ~keeper_name ~idempotency_key
-  in
-  (* 1. Valid PNG downloads with app token, persists in Attachment_store, and
-        attaches as Slack_image on connector_delivery. *)
-  let observed_ok = ref None in
-  let seen_token = ref None in
-  let ok_url = "https://files.slack.com/files-pri/T123-F_IMG_1/download/shot.png" in
-  let receipt_ok =
+  let observed = ref None in
+  let fork_candidate = ref None in
+  let receipt =
     G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
-      ~team_id:"T123"
-      ~download_file:(fun ~token ~url ~max_bytes ->
-        seen_token := Some token;
-        check string "downloads url_private_download" ok_url url;
-        check bool "positive max_bytes budget" true (max_bytes > 0);
-        Ok { Slack_rest_client.bytes = tiny_png; content_type = Some "image/png" })
-      ingress
-      ~dispatch_for_delivery:(accept_dispatch observed_ok)
-      ~clock ~base_dir:base (mk_event ~ts:"1765400100.000100" ~url:ok_url)
+      ~team_id:"T123" ~bot_user_id:"B123" ingress
+      ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery)
+          ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+          ~keeper_name ~idempotency_key ~metadata:_ ~content ->
+        observed := Some (delivery.attachments, content);
+        fork_candidate := delivery.fork_candidate;
+        queued_receipt ~channel ~keeper_name ~idempotency_key)
+      ~clock ~base_dir:base event
   in
-  check bool "inbound image event accepted" true (receipt_ok = Ok Gw.Durable_accepted);
-  check (option string) "used owning app bot token" (Some ("xoxb-" ^ "shared-test")) !seen_token;
-  (match !observed_ok with
-   | Some ([ Keeper_chat_operation_payload.Slack_image { attachment_id } ], content) ->
-     let store = Attachment_store.create ~base_path:base in
-     (match Attachment_store.get_bytes store ~id:attachment_id with
-      | Ok (Some stored_bytes) ->
-        check string "persisted raw PNG bytes" tiny_png stored_bytes
-      | Ok None | Error _ -> fail "persisted Slack image missing from Attachment_store");
-     check bool "text metadata preserved" true
+  check bool "the message is accepted" true (receipt = Ok Gw.Durable_accepted);
+  (match !observed with
+   | Some (attachments, content) ->
+     check bool "each file rides the operation as Slack named it" true
+       (attachments
+        = [ Keeper_chat_operation_payload.Slack_file
+              { file_id = "F0123ABCD"
+              ; name = Some "shot.png"
+              ; mimetype = Some "image/png"
+              ; size = Some 68
+              ; url = Some download_url
+              }
+          ; Keeper_chat_operation_payload.Slack_file
+              { file_id = "F0123ABCE"; name = None; mimetype = None; size = None; url = None }
+          ]);
+     check bool "the text keeps its file line" true
        (Astring.String.is_infix ~affix:"[file] shot.png" content)
-   | Some _ | None -> fail "expected exactly one Slack_image attachment");
-  (* 2. missing_scope failure falls back gracefully to text metadata without
-        dropping the message. *)
-  let observed_fallback = ref None in
-  let observed_fallback_candidate = ref None in
-  let receipt_fallback =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
-      ~team_id:"T123" ~bot_user_id:"B123"
-      ~download_file:(fun ~token:_ ~url:_ ~max_bytes:_ ->
-        Error (Slack_rest_client.refusal_of_code "missing_scope"))
-      ingress
-      ~dispatch_for_delivery:(fun delivery ->
-        observed_fallback_candidate := delivery.fork_candidate;
-        accept_dispatch observed_fallback delivery)
-      ~clock ~base_dir:base (mk_event ~ts:"1765400100.000200" ~url:ok_url)
-  in
-  check bool "download failure still accepts text message" true
-    (receipt_fallback = Ok Gw.Durable_accepted);
-  (match !observed_fallback with
-   | Some ([], content) ->
-     check bool "keeps caption text" true
-       (Astring.String.is_infix ~affix:"look at this" content);
-     check bool "keeps file metadata fallback" true
-       (Astring.String.is_infix ~affix:"[file] shot.png" content)
-   | Some _ | None -> fail "expected empty attachments with text metadata fallback");
-  check bool "original file is not a text-only fork" true (!observed_fallback_candidate = None);
-  (* 3. HTML login redirect response (non-image bytes) is rejected by magic-byte
-        sniffing and falls back to text metadata. *)
-  let observed_html = ref None in
-  let receipt_html =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
-      ~team_id:"T123"
-      ~download_file:(fun ~token:_ ~url:_ ~max_bytes:_ ->
-        Ok { Slack_rest_client.bytes = "<html>login</html>"; content_type = Some "text/html" })
-      ingress
-      ~dispatch_for_delivery:(accept_dispatch observed_html)
-      ~clock ~base_dir:base (mk_event ~ts:"1765400100.000300" ~url:ok_url)
-  in
-  check bool "HTML login page still accepts text message" true
-    (receipt_html = Ok Gw.Durable_accepted);
-  (match !observed_html with
-   | Some ([], content) ->
-     check bool "keeps file metadata fallback on HTML response" true
-       (Astring.String.is_infix ~affix:"[file] shot.png" content)
-   | Some _ | None -> fail "HTML payload must not persist as Slack_image")
+   | None -> fail "the message was not dispatched");
+  check bool "a message with files is not a text-only fork" true (!fork_candidate = None)
 
 let drain_keeper_lane ingress ~keeper_name =
   let done_p, done_r = Eio.Promise.create () in
@@ -3032,10 +3022,10 @@ let () =
             test_tool_approval_late_answer_remembered
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
-        ; test_case "Slack_image operation payload roundtrip and validation" `Quick
-            test_slack_image_payload_roundtrip
-        ; test_case "inbound Slack image download, persistence, and text fallback" `Quick
-            test_inbound_slack_image_download_and_fallback
+        ; test_case "Slack file operation payload roundtrip, validation, hard cut" `Quick
+            test_slack_file_payload_roundtrip
+        ; test_case "inbound Slack files ride the operation without a download" `Quick
+            test_inbound_slack_files_ride_the_operation
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

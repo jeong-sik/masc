@@ -667,151 +667,39 @@ let schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
          keeper_name channel_id
          (Connector_ingress_lane.submit_error_to_string error))
 
-let supported_image_file (file : Gw.inbound_file) =
-  match file.Gw.if_mimetype, Gw.inbound_file_download_url file with
-  | Some mime, Some url ->
-    (match Keeper_vision_tool.validate_media_type mime with
-     | Ok _ -> Some (file, url)
-     | Error _ -> None)
-  | Some _, None | None, (Some _ | None) -> None
-
-let short_rest_error = function
-  | Slack_rest_client.Network msg -> "network: " ^ msg
-  | Slack_rest_client.Http_status { code; _ } -> Printf.sprintf "http %d" code
-  | Slack_rest_client.Slack_api { error; _ } -> "slack api: " ^ error
-  | Slack_rest_client.Other msg -> msg
-
-(* Shared cumulative download deadline for all inbound image attachments on
-   one Slack Socket Mode event so slow CDN fetches fall back to text metadata
-   within Slack's 3-second Socket Mode ACK window. *)
-let inbound_image_download_budget_sec = 2.0
-
-(* Download supported inbound Slack image files with the owning app's bot
-   token and persist them durably into {!Attachment_store}. Any failure
-   (missing [files:read] scope, HTML login redirect, non-Slack host, byte
-   budget overflow, cumulative ingress deadline, or store I/O failure) logs a
-   warning and degrades cleanly so the text message and its [text_with_files]
-   metadata line are never dropped. *)
-let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
-    ~(download_file :
-       timeout_sec:float ->
-       token:string ->
-       url:string ->
-       max_bytes:int ->
-       (Slack_rest_client.downloaded_file, Slack_rest_client.error) result)
-    (files : Gw.inbound_file list) =
-  let candidates = List.filter_map supported_image_file files in
-  match candidates with
-  | [] -> []
-  | _ :: _ ->
-    (match gateway_bot_token app with
-     | None ->
-       Log.Server.warn
-         "slack inbound image download skipped (%d file(s), no bot token); \
-          keeping text metadata fallback"
-         (List.length candidates);
-       []
-     | Some token ->
-       let store = Attachment_store.create ~base_path:base_dir in
-       let max_budget = Keeper_vision_tool.max_image_bytes () in
-       let deadline = Eio.Time.now clock +. inbound_image_download_budget_sec in
-       let rec collect remaining_budget seen_ids acc = function
-         | [] -> List.rev acc
-         | (file, url) :: rest ->
-           let remaining_sec = deadline -. Eio.Time.now clock in
-           if remaining_sec <= 0.0 then (
-             Log.Server.warn
-               "slack inbound image %s skipped (ingress download deadline \
-                exceeded); keeping text metadata fallback"
-               file.Gw.if_id;
-             List.rev acc)
-           else if remaining_budget <= 0 then (
-             Log.Server.warn
-               "slack inbound image %s skipped (image byte budget exhausted); \
-                keeping text metadata fallback"
-               file.Gw.if_id;
-             collect remaining_budget seen_ids acc rest)
-           else
-             (match file.Gw.if_size with
-              | Some size when size <= 0 ->
-                Log.Server.warn
-                  "slack inbound image %s has non-positive size (%d); \
-                   keeping text metadata fallback"
-                  file.Gw.if_id size;
-                collect remaining_budget seen_ids acc rest
-              | Some size when size > remaining_budget ->
-                Log.Server.warn
-                  "slack inbound image %s (%d bytes) exceeds remaining image \
-                   budget (%d bytes); keeping text metadata fallback"
-                  file.Gw.if_id size remaining_budget;
-                collect remaining_budget seen_ids acc rest
-              | Some _ | None ->
-                (match
-                   download_file ~timeout_sec:remaining_sec ~token ~url
-                     ~max_bytes:remaining_budget
-                 with
-                 | Error err ->
-                   Log.Server.warn
-                     "slack inbound image %s download failed (%s); keeping \
-                      text metadata fallback"
-                     file.Gw.if_id (short_rest_error err);
-                   collect remaining_budget seen_ids acc rest
-                 | Ok ({ bytes; content_type } : Slack_rest_client.downloaded_file) ->
-                   let len = String.length bytes in
-                   if len = 0 || len > remaining_budget then (
-                     Log.Server.warn
-                       "slack inbound image %s size out of bounds (%d bytes); \
-                        keeping text metadata fallback"
-                       file.Gw.if_id len;
-                     collect remaining_budget seen_ids acc rest)
-                   else
-                     (match Keeper_vision_tool.sniff_image_media_type bytes with
-                      | Error reason ->
-                        (* Without [files:read], Slack often answers with an
-                           HTML login redirect instead of image bytes; magic-
-                           byte sniffing catches this and falls back cleanly. *)
-                        Log.Server.warn
-                          "slack inbound image %s rejected after download \
-                           (content_type=%s): %s; keeping text metadata fallback"
-                          file.Gw.if_id
-                          (Option.value content_type ~default:"unknown")
-                          reason;
-                        collect remaining_budget seen_ids acc rest
-                      | Ok sniffed_mime ->
-                        (match
-                           Attachment_store.put
-                             ~max_bytes:remaining_budget
-                             ~declared_mime:sniffed_mime
-                             ?filename:file.Gw.if_name
-                             ~origin:Attachment_store.Connector_inbound
-                             ~created_by:user_id
-                             ~retention:Attachment_store.Durable
-                             store
-                             ~bytes
-                         with
-                         | Ok (meta : Attachment_store.meta) ->
-                           if List.mem meta.id seen_ids then
-                             collect remaining_budget seen_ids acc rest
-                           else
-                             collect
-                               (max 0 (remaining_budget - meta.bytes))
-                               (meta.id :: seen_ids)
-                               (Keeper_chat_operation_payload.Slack_image
-                                  { attachment_id = meta.id }
-                                :: acc)
-                               rest
-                         | Error err ->
-                           Log.Server.warn
-                             "slack inbound image %s persist failed (%s); \
-                              keeping text metadata fallback"
-                             file.Gw.if_id
-                             (Attachment_store.put_error_to_string err);
-                           collect remaining_budget seen_ids acc rest))))
-       in
-       collect max_budget [] [] candidates)
+(* The files a message carries, as its operation keeps them. The turn
+   downloads them when it starts ({!Server_slack_inbound_files}), so the
+   3-second acknowledgement reads no bytes. A field Slack left blank is
+   [None]; a file with a blank ID is not one, and a file Slack named twice
+   is kept once. *)
+let slack_file_refs (files : Gw.inbound_file list) =
+  let present = function
+    | Some value when String.trim value <> "" -> Some value
+    | Some _ | None -> None
+  in
+  let size = function
+    | Some bytes when bytes >= 0 -> Some bytes
+    | Some _ | None -> None
+  in
+  List.fold_left
+    (fun (seen, refs) (file : Gw.inbound_file) ->
+       if String.trim file.if_id = "" || List.mem file.if_id seen then (seen, refs)
+       else
+         ( file.if_id :: seen
+         , Keeper_chat_operation_payload.Slack_file
+             { file_id = file.if_id
+             ; name = present file.if_name
+             ; mimetype = present file.if_mimetype
+             ; size = size file.if_size
+             ; url = present (Gw.inbound_file_download_url file)
+             }
+           :: refs ))
+    ([], []) files
+  |> snd
+  |> List.rev
 
 let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-    ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+    ~base_dir ~team_id ~event_team_id ~channel_id
     ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
   record_event_workspace app team_id;
@@ -936,10 +824,7 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
                metadata=metadata @ metadata_opt "slack.team_id" stored_team
                  @ metadata_bool "slack.mentions_bot" stored_mentioned
                  @ metadata_bool "mentions_bound_keeper" stored_mentioned } in
-             let attachments =
-               download_and_persist_slack_images ~base_dir ~clock ~app
-                 ~user_id:stored_user ~download_file files
-             in
+             let attachments = slack_file_refs files in
              match slack_delivery ~app ~bot_user_id ~matched:resolution.State.matched ~conversation
                ~is_app_mention ~team_id:stored_team ~channel_id:stored_channel
                ~channel_name:stored_channel_name ~reply_to_thread_ts
@@ -1076,7 +961,7 @@ let mark_receipt ~app ~clock ~base_dir accepted =
       channel_id keeper_name operation_id detail
 
 let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-    ~download_file ~clock ~base_dir ~team_id (ev : Gw.slack_event) =
+    ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
@@ -1098,7 +983,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-        ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+        ~base_dir ~team_id ~event_team_id ~channel_id
         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
         ~mentions_bot ~is_app_mention:false ~conversation ~context_entities)
   | Gw.App_mention
@@ -1109,7 +994,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
-      ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+      ~base_dir ~team_id ~event_team_id ~channel_id
       ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~written_text ~files ~ts
       ~mentions_bot:true
       ~is_app_mention:true
@@ -1765,18 +1650,10 @@ let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name
 
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     ?(context_cache = default_context_cache) ?set_suggested_prompts
-    ?download_file ?approval_registry ?approval_late_store
+    ?approval_registry ?approval_late_store
     ?approval_trigger_policy ?approval_operator_keeper_authorized
     ?edit_message ?post_ephemeral ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
-  let download_file =
-    match download_file with
-    | Some f -> fun ~timeout_sec:_ ~token ~url ~max_bytes -> f ~token ~url ~max_bytes
-    | None ->
-      fun ~timeout_sec ~token ~url ~max_bytes ->
-        Slack_rest_client.download_private_file ~clock ~timeout_sec ~token ~url
-          ~max_bytes ()
-  in
   let post_ephemeral =
     match post_ephemeral with
     | Some fn -> fn
@@ -1808,7 +1685,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       in
       match
         accept_event ~app ~bot_user_id ~context_cache ~resolved_binding
-          ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev
+          ~dispatch_for_delivery ~base_dir ~team_id ev
       with
       | None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
       | Some accepted ->
@@ -1887,7 +1764,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   | Gw.Message_create { bot_id = Some _; _ } ->
     ignore
       (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
-         ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
+         ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
@@ -2035,7 +1912,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore
       (accept_event ~app ~bot_user_id ~context_cache ~resolved_binding:None
-         ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
+         ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 

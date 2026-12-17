@@ -36,11 +36,17 @@ val speaker :
     [accounts_off] and [channel_person] are asked only for the cases that
     need them. *)
 
+(** Who opened the turn. *)
+type turn_speaker =
+  | Spoke of Keeper_input_speaker.t  (** The speaker of the turn's own message. *)
+  | Resumes of Keeper_input_speaker.t
+      (** An official-client resume of a turn in the same operation, carrying
+          that turn's speaker. *)
+
 val of_turn :
   keeper_name:string ->
   walk_owner:Keeper_turn_driver.walk_owner ->
-  input_speaker:Keeper_input_speaker.t ->
-  resumes:Keeper_input_speaker.t option ->
+  turn_speaker:turn_speaker ->
   continuation_channel:Keeper_continuation_channel.t option ->
   principal
 (** {!speaker} with the zone read for what it asks: the installation runs
@@ -49,7 +55,5 @@ val of_turn :
     one a Slack route's sender judgment admits as [Linked_and_allowed]. A
     zone that cannot be read gives neither.
 
-    [resumes] is the speaker of the turn an official-client resume continues
-    in the same operation. The resume works for that turn's principal,
-    judged again now ([Resumed]). Without it a resume works for the owner of
-    a person's Keeper and for nobody on any other Keeper. *)
+    A resume works for the principal of the turn it continues, judged again
+    now ([Resumed]): a link removed in between leaves it [Nobody]. *)

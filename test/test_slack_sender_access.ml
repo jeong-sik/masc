@@ -647,8 +647,13 @@ let turn_principal ?resumes ~route ~input_speaker keeper =
   with
   | Error (_ : Agent_core.Error.t) -> "refused"
   | Ok walk_owner ->
+    let turn_speaker =
+      match resumes with
+      | Some resumed -> Keeper_turn_principal.Resumes resumed
+      | None -> Keeper_turn_principal.Spoke input_speaker
+    in
     principal_label
-      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~input_speaker ~resumes
+      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~turn_speaker
          ~continuation_channel:(Some route))
 ;;
 
@@ -657,7 +662,7 @@ let fleet_principal ~input_speaker =
   principal_label
     (Keeper_turn_principal.of_turn ~keeper_name:operator_keeper
        ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
-       ~input_speaker ~resumes:None ~continuation_channel:None)
+       ~turn_speaker:(Keeper_turn_principal.Spoke input_speaker) ~continuation_channel:None)
 ;;
 
 (* A Slack turn of an Operator Keeper works for the person the link names
@@ -691,19 +696,26 @@ let the_console_works_for_the_operator_only_without_accounts () =
 ;;
 
 (* An official-client resume works for the principal of the turn it
-   continues, judged again; without that turn's speaker it works for nobody. *)
+   continues, judged again: a link removed in between leaves it nobody.
+   Without that turn's speaker it works for nobody. *)
 let a_resume_works_for_the_turn_it_continues () =
   with_installation (fun t ->
     let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
     let admin_route = dm_route "U0ADMIN1" in
-    check string "the Admin's Slack turn" (person t.admin_user_id)
-      (turn_principal ~resumes:(slack_speaker "U0ADMIN1") ~route:admin_route
-         ~input_speaker:resume operator_keeper);
-    check string "a stranger's Slack turn" "nobody"
-      (turn_principal ~resumes:(slack_speaker "U0STRANGER") ~route:(dm_route "U0STRANGER")
-         ~input_speaker:resume operator_keeper);
+    let resume_admin () =
+      turn_principal ~resumes:(slack_speaker "U0ADMIN1") ~route:admin_route ~input_speaker:resume
+        operator_keeper
+    in
+    check string "the Admin's Slack turn" (person t.admin_user_id) (resume_admin ());
     check string "no turn to continue" "nobody"
-      (turn_principal ~route:admin_route ~input_speaker:resume operator_keeper))
+      (turn_principal ~route:admin_route ~input_speaker:resume operator_keeper);
+    (match
+       Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+         (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+    check string "the Admin unlinked before the resume" "nobody" (resume_admin ()))
 ;;
 
 let () =

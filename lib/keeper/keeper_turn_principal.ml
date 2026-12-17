@@ -72,7 +72,11 @@ let accounts_off () =
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) -> false))
 ;;
 
-let of_turn ~keeper_name ~walk_owner ~input_speaker ~resumes ~continuation_channel =
+type turn_speaker =
+  | Spoke of Keeper_input_speaker.t
+  | Resumes of Keeper_input_speaker.t
+
+let of_turn ~keeper_name ~walk_owner ~turn_speaker ~continuation_channel =
   let channel_person () =
     match slack_route_decision ~keeper_name continuation_channel with
     | Some (Slack_sender_access.Linked_and_allowed person) -> Some person
@@ -89,7 +93,7 @@ let of_turn ~keeper_name ~walk_owner ~input_speaker ~resumes ~continuation_chann
   let principal_of_speaker input_speaker =
     Laws.principal_of (speaker ~walk_owner ~input_speaker ~accounts_off ~channel_person)
   in
-  match resumes with
-  | None -> principal_of_speaker input_speaker
-  | Some resumed -> Laws.principal_of (Laws.Resumed (principal_of_speaker resumed))
+  match turn_speaker with
+  | Spoke input_speaker -> principal_of_speaker input_speaker
+  | Resumes resumed -> Laws.principal_of (Laws.Resumed (principal_of_speaker resumed))
 ;;

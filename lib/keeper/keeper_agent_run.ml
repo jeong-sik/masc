@@ -727,8 +727,12 @@ let run_turn
   | Error e -> Keeper_agent_result.not_dispatched e
   | Ok walk_owner ->
   let principal =
-    Keeper_turn_principal.of_turn ~keeper_name:meta.name ~walk_owner ~input_speaker
-      ~resumes ~continuation_channel
+    Keeper_turn_principal.of_turn ~keeper_name:meta.name ~walk_owner
+      ~turn_speaker:
+        (match resumes with
+         | Some resumed -> Keeper_turn_principal.Resumes resumed
+         | None -> Keeper_turn_principal.Spoke input_speaker)
+      ~continuation_channel
   in
   let native_binding, native_resume = match native_continuation with
     | None -> None, None

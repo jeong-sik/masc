@@ -675,10 +675,14 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           resourceCache.invalidateTopic('wiki')
           if (!result.savedPage) {
             const reread = await fetchRelayQuery<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: savedSlug })
-            if (!reread.ok && mountedRef.current && isEpochCurrent(startEpoch)) {
-              const message = `저장은 됐지만(rev ${result.revision}) 페이지를 다시 읽지 못했습니다: ${reread.error.message}`
-              if (stillOnThisDraft) setSaveFeedback({ kind: 'err', message })
-              else pushShellToast(message, 'error')
+            // A toast, not the page notice: the user may have moved to another
+            // page during the read, and a new page that fails to load shows
+            // only its own error.
+            if (!reread.ok && isEpochCurrent(startEpoch)) {
+              pushShellToast(
+                `${savedSlug} (rev ${result.revision}) 저장은 됐지만 페이지를 다시 읽지 못했습니다: ${reread.error.message}`,
+                'error',
+              )
             }
           }
           await props.refreshIndex()

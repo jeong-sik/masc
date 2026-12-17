@@ -5,8 +5,6 @@ rejected instead of defaulting to overwrite. content is required and \
 non-empty. Good overwrite: path='lib/foo.ml', mode='overwrite', \
 content='let x = 1'. Bad: path='', content=''. Creates parent dirs."""
 
-max_concurrency = 2
-
 [[params]]
 name = "path"
 type = "string"

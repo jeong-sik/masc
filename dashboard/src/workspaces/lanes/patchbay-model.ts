@@ -380,6 +380,9 @@ export interface PatchbayTemplateGroup {
   readonly instructions: string
   readonly goals: readonly string[]
   readonly requiredIdentities: readonly string[]
+  /** The checks the group file defines, in file order. A template leaves out
+   *  the runner and the harness: the operator chooses them after applying. */
+  readonly checks: readonly PatchbayGroupCheck[]
 }
 
 export interface PatchbayTemplate {

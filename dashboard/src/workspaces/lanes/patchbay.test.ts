@@ -76,6 +76,7 @@ import {
   type PatchbayCable,
   type PatchbayCheckRun,
   type PatchbayGroup,
+  type PatchbayGroupCheck,
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayTemplate,
@@ -1748,6 +1749,7 @@ describe('PatchbayRack DOM integration', () => {
         instructions: carried.instructions,
         goals: carried.goals,
         requiredIdentities: carried.requiredIdentities,
+        checks: carried.checks,
       })
     }
     expect(assignedCalls).toEqual([
@@ -1808,6 +1810,57 @@ describe('PatchbayRack DOM integration', () => {
     expect(writerTransport.saveGroup).not.toHaveBeenCalled()
     expect(writerTransport.setKeeperGroup).not.toHaveBeenCalled()
     expect(writerSaved[0]!.id).toBe('preset-music-studio')
+  })
+
+  it('creates a template group with the checks its file defines and leaves the runner and the harness to the operator', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const base = makeMockTransport(saved, [])
+    const saveGroup = vi.fn(base.saveGroup)
+    const shipped: PatchbayGroupCheck = {
+      name: 'page',
+      runner: null,
+      harnessSha256: null,
+      timeoutSec: 600,
+      argv: ['sh', '-c', 'sh harness/check.sh deliverable.tar'],
+      steps: ['schema', 'render'],
+    }
+    const snapshot = makeFixtureSnapshot()
+    const templates = snapshot.templates.map((template) => template.templateId !== 'preset-it-studio'
+      ? template
+      : {
+          ...template,
+          groups: template.groups.map((group) => (group.id === 'code-review' ? { ...group, checks: [shipped] } : group)),
+        })
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: { ...snapshot, templates, configuredKeeperNames: ['k-jiwon'] },
+          transport: { ...base, saveGroup },
+        }),
+        { container },
+      )
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    await toggleSeat(container, 'code-review', 'k-jiwon')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(saved).toHaveLength(1)
+    })
+    const sent = new Map(saveGroup.mock.calls.map(([input]) => [input.id, input.checks]))
+    expect(sent.get('code-review')).toEqual([shipped])
+    expect(sent.get('sre-release')).toEqual([])
   })
 
   /* ── Picking up a cable: drag, no patch yet, read-only, Keeper 받은함 ── */
@@ -7056,6 +7109,35 @@ describe('preset previews', () => {
     expect(preview.groups.find((g) => g.id === 'builders')?.instructions).toBe('stored instructions')
     expect(preview.previewOnlyGroupIds.has('builders')).toBe(false)
   })
+
+  it('gives a preview group the server lacks the checks the template defines, so the rack offers their jacks, and keeps a stored group\'s own', () => {
+    const preset = findPatchbayPreset('preset-starter-handoff')!
+    const shipped: PatchbayGroupCheck = {
+      name: 'page',
+      runner: null,
+      harnessSha256: null,
+      timeoutSec: null,
+      argv: ['sh', 'check.sh'],
+      steps: ['render'],
+    }
+    const carrying = { ...preset, groups: preset.groups.map((group) => ({ ...group, checks: [shipped] })) }
+    const [first, second] = carrying.groups
+    const stored: PatchbayGroup = {
+      id: first!.id,
+      name: 'stored',
+      description: '',
+      instructions: '',
+      goals: [],
+      members: [],
+      requiredIdentities: [],
+      outJacks: [],
+      checks: [],
+      checkRuns: null,
+    }
+    const preview = buildPresetPreviewGroups(carrying, [stored])
+    expect(preview.groups.find((g) => g.id === first!.id)?.checks).toEqual([])
+    expect(preview.groups.find((g) => g.id === second!.id)?.checks).toEqual([shipped])
+  })
 })
 
 describe('walkthrough sandbox groups', () => {
@@ -7539,6 +7621,35 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect([await read(), await read(), await read(), await read()])
       .toEqual(['stop_requested', 'already_ended', 'unknown_run', 'decode'])
     expect(sentVariables).toEqual(answers.map(() => ({ runId: 'run-1' })))
+  })
+
+  it('sends Mutation.saveKeeperGroup checks only when the input names them, so a save without them keeps the file\'s', async () => {
+    const sentChecks: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+      if (typeof body === 'object' && body !== null && 'variables' in body) {
+        const variables: unknown = body.variables
+        if (typeof variables === 'object' && variables !== null && 'checks' in variables) sentChecks.push(variables.checks)
+      }
+      return new Response(
+        JSON.stringify({ data: { saveKeeperGroup: { __typename: 'KeeperGroupValidationFailure', reason: 'held' } } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    const input = { id: 'design', createOnly: true, name: 'Design', description: '', instructions: '', goals: [] }
+    const shipped: PatchbayGroupCheck = {
+      name: 'page',
+      runner: null,
+      harnessSha256: null,
+      timeoutSec: 600,
+      argv: ['sh', 'check.sh'],
+      steps: ['render'],
+    }
+    await defaultPatchbayTransport.saveGroup(input)
+    await defaultPatchbayTransport.saveGroup({ ...input, checks: [shipped] })
+    await defaultPatchbayTransport.saveGroup({ ...input, checks: [] })
+    // The server reads null as "keep the file's checks" and [] as "clear them".
+    expect(sentChecks).toEqual([null, [shipped], []])
   })
 
   it('sends Mutation.setKeeperGroup via POST /graphql and decodes SetKeeperGroupResult closed union', async () => {

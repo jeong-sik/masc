@@ -159,6 +159,9 @@ export interface SaveGroupInput {
   /** Left out, the server keeps the list the file holds. A new group from a
    *  template sends the template's list. */
   readonly requiredIdentities?: readonly string[]
+  /** Left out, the server keeps the checks the file defines. A new group from
+   *  a template sends the template's checks. */
+  readonly checks?: readonly PatchbayGroupCheck[]
 }
 
 /** What the server did with an operator's stop request. A requested stop shows on the run once the server
@@ -449,6 +452,14 @@ const patchbayRelayQuery = graphql`
           instructions
           goals
           requiredIdentities
+          checks {
+            name
+            runner
+            harnessSha256
+            timeoutSec
+            argv
+            steps
+          }
         }
       }
       refusedTemplates {
@@ -551,6 +562,7 @@ const patchbaySaveKeeperGroupMutation = graphql`
     $instructions: String!
     $goals: [String!]!
     $requiredIdentities: [String!]
+    $checks: [PatchbayGroupCheckInput!]
   ) {
     saveKeeperGroup(
       id: $id
@@ -560,6 +572,7 @@ const patchbaySaveKeeperGroupMutation = graphql`
       instructions: $instructions
       goals: $goals
       requiredIdentities: $requiredIdentities
+      checks: $checks
     ) {
       __typename
       ... on SaveKeeperGroupSuccess {
@@ -819,7 +832,17 @@ function mapOutJack(j: { readonly jack: string; readonly produced: boolean }): P
   return { jack: j.jack, produced: j.produced }
 }
 
-function mapGroupCheck(c: PatchbayRelayGroup_group$data['checks'][number]): PatchbayGroupCheck {
+// A group and a template group read the same check fields.
+interface RelayGroupCheck {
+  readonly name: string
+  readonly runner: string | null | undefined
+  readonly harnessSha256: string | null | undefined
+  readonly timeoutSec: number | null | undefined
+  readonly argv: readonly string[]
+  readonly steps: readonly string[]
+}
+
+function mapGroupCheck(c: RelayGroupCheck): PatchbayGroupCheck {
   return {
     name: c.name,
     runner: c.runner ?? null,
@@ -1036,6 +1059,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
         instructions: group.instructions,
         goals: [...group.goals],
         requiredIdentities: [...group.requiredIdentities],
+        checks: group.checks.map(mapGroupCheck),
       })),
     })),
     refusedTemplates: data.refusedTemplates.map(mapRefused),
@@ -1185,6 +1209,18 @@ export const defaultPatchbayTransport: PatchbayTransport = {
       instructions: input.instructions,
       goals: [...input.goals],
       ...(input.requiredIdentities === undefined ? {} : { requiredIdentities: [...input.requiredIdentities] }),
+      ...(input.checks === undefined
+        ? {}
+        : {
+            checks: input.checks.map((check) => ({
+              name: check.name,
+              runner: check.runner,
+              harnessSha256: check.harnessSha256,
+              timeoutSec: check.timeoutSec,
+              argv: [...check.argv],
+              steps: [...check.steps],
+            })),
+          }),
     })
     if (!res.ok) return res
     const payload = res.value.saveKeeperGroup

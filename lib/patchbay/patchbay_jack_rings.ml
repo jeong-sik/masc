@@ -42,11 +42,7 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
-  | FC.Out_check_invalid ->
-      Observer
-  (* Asked as a producer's jack, which [Patchbay_producer.produces] refuses:
-     no walk owner rings it yet (RFC a-patch-cable-runs-a-named-keeper-walk
-     §6 layer 1). *)
+  | FC.Out_check_invalid
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       Observer
 
@@ -128,11 +124,11 @@ let asked asks owner wanted =
           FC.equal_module_addr target owner && wanted action_id)
         pairs
 
-let rings ~installed ~kinds ~asks ~fired (jack : FC.out_jack) =
-  Result.is_ok (FC.validate_out_jack ~utilities:kinds jack)
+let rings ~installed ~kinds ~walks ~asks ~fired (jack : FC.out_jack) =
+  Result.is_ok (FC.validate_out_jack ~utilities:kinds ~walks jack)
   &&
   match source jack with
-  | Observer -> Patchbay_producer.produces jack
+  | Observer -> Patchbay_producer.produces ~walks jack
   | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
@@ -253,17 +249,21 @@ let no_utility_fires (_ : FC.out_jack) = false
 let can_ring ~installed place =
   match place with
   | Outside_patch ->
-      rings ~installed ~kinds:[] ~asks:Any_act ~fired:no_utility_fires
+      rings ~installed ~kinds:[] ~walks:[] ~asks:Any_act
+        ~fired:no_utility_fires
   | In_patch { patch; others } ->
       let kinds =
         List.map
           (fun (utility_id, spec) -> (utility_id, S.utility_kind_of_spec spec))
           patch.utilities
       in
+      let walks =
+        List.map (fun (walk : Patchbay_walks.walk) -> walk.id) patch.walks
+      in
       let asks = Asked (asks_around ~patch ~others) in
       let fired =
         utilities_that_fire
-          ~rings_alone:(rings ~installed ~kinds ~asks ~fired:no_utility_fires)
+          ~rings_alone:(rings ~installed ~kinds ~walks ~asks ~fired:no_utility_fires)
           ~utilities:patch.utilities ~cables:patch.cables
       in
-      rings ~installed ~kinds ~asks ~fired
+      rings ~installed ~kinds ~walks ~asks ~fired

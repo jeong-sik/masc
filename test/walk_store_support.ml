@@ -112,9 +112,10 @@ let policy_with decl_hash =
   ok_s "policy" (K.make_policy ~decl_hash ~tools:[ L.Web_search ] ~memory_rev:None)
 
 let policy = policy_with "decl-1"
-let input_rev = "in-1"
+let input : R.input = { subject_key = "task-1"; text = "A question." }
+let input_rev = R.input_rev input
 
-let claim ~masc_dir k = ok "claim" (Rc.claim ~masc_dir ~key:k ~policy ~input_rev ~now)
+let claim ~masc_dir k = ok "claim" (Rc.claim ~masc_dir ~key:k ~policy ~input ~now)
 
 let write_answer ?(input_rev = input_rev) ?(policy = policy) ?(body = "hello") ~masc_dir k =
   ok "write answer" (A.write ~masc_dir ~key:k ~input_rev ~policy ~body)

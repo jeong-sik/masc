@@ -163,6 +163,11 @@ let to_toml ~quote walk =
        (List.map (fun tool -> quote (walk_tool_name tool)) walk.tools))
     (quote walk.instructions)
 
+let declaration_hash walk =
+  Patch_walk_key.digest_fields
+    (FC.slug_to_string walk.id :: walk.keeper :: walk.instructions
+    :: List.map walk_tool_name (Laws.run_tools walk.tools))
+
 type guest_app = |
 
 type law_walk = string * FC.slug

@@ -135,7 +135,7 @@ let test_times_must_be_finite () =
       let k = key () in
       List.iter
         (fun bad ->
-          expect_error "claim" "bad_input" (Rc.claim ~masc_dir ~key:k ~policy ~input_rev ~now:bad))
+          expect_error "claim" "bad_input" (Rc.claim ~masc_dir ~key:k ~policy ~input ~now:bad))
         [ Float.nan; Float.infinity; Float.neg_infinity ];
       Alcotest.(check bool) "nothing written" false (Sys.file_exists (R.receipts_dir ~masc_dir));
       ignore (claim ~masc_dir k);

@@ -69,7 +69,8 @@ let test_take_rerun () =
        | Rs.Restart_rerun taken ->
          Alcotest.(check (option string)) "taken by this process"
            (Some (I.to_string (I.this_process ()))) (incarnation taken);
-         Alcotest.(check string) "claim kept" before.claim.input_rev taken.claim.input_rev;
+         Alcotest.(check bool) "the rerun reads the claimed input" true
+           (before.claim.input = input && taken.claim.input = input);
          Alcotest.(check (float 0.)) "claim time kept" before.claim.claimed_at
            taken.claim.claimed_at;
          Alcotest.(check (option string)) "written" (incarnation taken)

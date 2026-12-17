@@ -131,8 +131,8 @@ val emit_trigger :
     identity, uncertain group, filter or gate, or webhook body grant error)
     leaves the source row pending. A settled refusal (a Keeper whose shutdown
     holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
-    webhook recipient, or an Add-on refresh, Add-on act, or Fusion
-    deliberation refusal) leaves a line in the passage record and passes so
+    webhook recipient, or an Add-on refresh, Add-on act, Fusion
+    deliberation or walk refusal) leaves a line in the passage record and passes so
     one stalled or broken target does not block every other receiver behind it. *)
 
 val emit_kept :
@@ -158,8 +158,8 @@ val emit_kept :
     arrives then, nothing is routed; when the shutdown began during the pass
     and a receiver refused the event, the receivers the pass reached hold it.
     The producer leaves its place where it is, and the next start routes the
-    event again. A Keeper queue takes an event id once and an add-on act or
-    a deliberation its request once; an add-on refresh the pass reached reads
+    event again. A Keeper queue takes an event id once and an add-on act,
+    a deliberation or a walk its request once; an add-on refresh the pass reached reads
     again.
 
     [Error (`Receiver_refused detail)] when a Keeper delivery failed with a
@@ -319,7 +319,7 @@ val offer_webhook_sources : config:Workspace.config -> unit
     A delivery leaves the store's pending rows when its routing pass is done.
     One whose pass raised, or that a stopped server left, is routed by the
     next call or by {!recover_sources}. A Keeper queue takes its event id
-    once and an add-on act or a deliberation its request once; an add-on
+    once and an add-on act, a deliberation or a walk its request once; an add-on
     refresh the first pass reached reads again.
 
     Nothing is routed while the server shuts down, and a delivery a receiver
@@ -329,7 +329,7 @@ val offer_webhook_sources : config:Workspace.config -> unit
     write failure, or unreadable Keeper identity) also keeps the delivery in the store for the next pass. A
     settled refusal at any other time (a Keeper whose shutdown holds its
     intake, an unregistered Keeper with no webhook recipient identity, or an
-    Add-on refresh, Add-on act, or Fusion deliberation refusal) is a line of
+    Add-on refresh, Add-on act, Fusion deliberation or walk refusal) is a line of
     the passage record and the delivery leaves the store so other receivers'
     deliveries are not held behind it. *)
 
@@ -357,10 +357,11 @@ val recover_sources : config:Workspace.config -> unit
     ones whose routing pass did not finish, on each maintenance tick. Both
     stores keep a row under the rule {!offer_webhook_sources} gives.
 
-    The same tick publishes again each end of an add-on act or a
-    deliberation that its host listed and has not published
+    The same tick publishes again each end of an add-on act, a deliberation
+    or a walk that its host listed and has not published
     ({!Patchbay_addon_host.publish_owed},
-    {!Patchbay_fusion_host.publish_owed}), each host on a fiber of its own.
+    {!Patchbay_fusion_host.publish_owed},
+    {!Patchbay_walk_host.publish_owed}), each host on a fiber of its own.
     With none listed this reads no receipt. An end its host never listed (a
     receipt the start could not read, an add-on settle that failed) waits
     for the next start.
@@ -416,6 +417,13 @@ val install : unit -> unit
     approval or rejection. The event points at the request's Task and at that
     Task's Goals, read as a Task move's are. It routes nothing when no Keeper
     has the name. *)
+
+val walk_exits : config:Workspace.config -> Patchbay_walk_host.exits
+(** How a walk's result leaves ({!Patchbay_walk_host}): the enabled patch as
+    it stands, and one routing step through the cables the result waits on.
+    A cable whose receiver has to be asked again waits for the next
+    maintenance tick; one whose filter, Gate or Switch let nothing through,
+    or whose receiver refused for good, got nothing. *)
 
 val recover_fusion_runs : config:Workspace.config -> unit
 (** Publishes [out.degraded] for every deliberation a stopped server left

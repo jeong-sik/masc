@@ -575,10 +575,14 @@ let routed ?operator_authority ?operator_patch_only ~rosters cables moment =
            Some
              (Printf.sprintf "kept back the refresh of %s via %s"
                 installation_id cable_id)
+       | E.Withheld_loop { held = E.Loop_walk { walk_id }; cable_id; _ } ->
+           Some
+             (Printf.sprintf "kept back the walk %s via %s"
+                (FC.slug_to_string walk_id) cable_id)
        | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
        | E.Withheld_delivery_unread _ | E.Withheld_no_member _ | E.Withheld_quorum_short _
        | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
-       | E.Trigger_fusion_deliberate _ ->
+       | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
            None)
   |> List.sort String.compare
 

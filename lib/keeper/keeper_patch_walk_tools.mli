@@ -36,6 +36,12 @@ type call =
   ; result : Tool_result.result  (** What the model got back. *)
   }
 
+val call_to_yojson : at:float -> call -> Yojson.Safe.t
+(** One line of a walk's call record: [at], [tool], [input], [decision] and
+    [result]. [decision] says whether the Gate allowed the call, the walk's
+    declaration stood for the approval the Gate asked for, or the Gate could
+    not answer. *)
+
 type context =
   { workspace_base : string
       (** The workspace's base path, where the Gate reads its mode and

@@ -15,6 +15,8 @@ type receiver =
     }
   | Fusion of { preset : Patchbay_first_class.slug }
       (** A deliberation of the Fusion preset. *)
+  | Walk of { walk_id : Patchbay_first_class.slug }
+      (** A run of the walk the line's patch declares. *)
   | Cable_end of Patchbay_first_class.in_jack
       (** The jack the cable ends at. The patchbay stopped before it chose
           who receives there, or the jack is a Gate's or a Switch's, which

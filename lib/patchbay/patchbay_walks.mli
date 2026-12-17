@@ -2,11 +2,9 @@
     a-patch-cable-runs-a-named-keeper-walk §3.1) and the save check that runs
     the Rocq-extracted {!Patch_walk_laws.check} on them (§3.10, §3.11).
 
-    This piece declares walks only. No walk runs: a cable into a walk's
-    [in.run] is refused by {!Patchbay_signal.validate_graph}, and a cable
-    from a walk's out jack by the producer check of
-    {!Patchbay_toml.save_atomic}. [memory] and [review] are not read yet
-    (§6 layer 2): every walk has no memory and no reviewer. *)
+    A cable into a walk's [in.run] runs it ({!Patchbay_engine.step_trigger}
+    gives the effect, the walk host runs it). [memory] and [review] are not
+    read yet (§6 layer 2): every walk has no memory and no reviewer. *)
 
 type walk = {
   id : Patchbay_first_class.slug;
@@ -58,6 +56,12 @@ val to_toml : quote:(string -> string) -> walk -> string
 (** One [[[walks]]] table with every key, led by a blank line. [quote] makes
     a TOML basic string of its argument. {!parse_walk} reads the table back
     to the same walk. *)
+
+val declaration_hash : walk -> string
+(** The sha256 of every key of the declaration, with [tools] in the order a
+    run offers them ({!Patch_walk_laws.run_tools}). A walk's receipt keeps it
+    ({!Patch_walk_key.policy}), so two declarations that run differently never
+    share one. *)
 
 (** A Slack guest app as the law names one. Guest jacks land in §6 layer 3;
     until then no cable names a guest app, and this type has no value. *)

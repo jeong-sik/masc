@@ -31,13 +31,13 @@ let test_duplicate_claims () =
          Alcotest.failf "first: %s" (admission_name other));
       let second =
         ok "second"
-          (Rc.claim ~masc_dir ~key:k ~policy:(policy_with "decl-2") ~input_rev:"in-2"
+          (Rc.claim ~masc_dir ~key:k ~policy:(policy_with "decl-2") ~input:{ input with text = "Another question." }
              ~now:(now +. 5.))
       in
       Alcotest.(check string) "second" "already_claimed" (admission_name second);
       (match second with
        | Rc.Already_claimed r ->
-         Alcotest.(check string) "first claim kept" input_rev r.claim.input_rev;
+         Alcotest.(check bool) "first claim kept" true (r.claim.input = input);
          Alcotest.(check string) "first policy kept" "decl-1" r.claim.policy.decl_hash
        | Rc.Admitted _ | Rc.Settled_awaiting_emit _ | Rc.Already_emitted _ -> ());
       Alcotest.(check int) "one receipt" 1 (List.length (receipt_files masc_dir));
@@ -58,7 +58,7 @@ let test_concurrent_claims () =
         while not (Sys.file_exists start) do
           Unix.sleepf 0.001
         done;
-        match Rc.claim ~masc_dir ~key:k ~policy ~input_rev ~now with
+        match Rc.claim ~masc_dir ~key:k ~policy ~input ~now with
         | Ok (Rc.Admitted _) -> 0
         | Ok (Rc.Already_claimed _ | Rc.Settled_awaiting_emit _ | Rc.Already_emitted _) -> 1
         | Error _ -> 2
@@ -180,7 +180,7 @@ let test_identity_mismatch () =
         (R.path_of_hex ~masc_dir (K.hex k2))
         (read_raw (R.path_of_hex ~masc_dir (K.hex k1)));
       expect_error "claim" "identity_mismatch"
-        (Rc.claim ~masc_dir ~key:k2 ~policy ~input_rev ~now);
+        (Rc.claim ~masc_dir ~key:k2 ~policy ~input ~now);
       expect_error "read" "identity_mismatch" (Rc.read ~masc_dir k2);
       let scan = ok "scan" (Rs.scan ~masc_dir) in
       Alcotest.(check int) "scan keeps the good one" 1 (List.length scan.receipts);

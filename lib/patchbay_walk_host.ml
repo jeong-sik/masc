@@ -1,0 +1,372 @@
+module K = Patch_walk_key
+module Laws = Patch_walk_laws
+module OS = Patchbay_owed_signals
+module R = Patch_walk_receipt_record
+module Rc = Patch_walk_receipt
+module Run = Keeper_patch_walk_run
+
+let ( let* ) = Result.bind
+let stored result = Result.map_error Patch_walk_store_error.to_string result
+
+type exits = {
+  wiring : patch_id:string -> (Patchbay_toml.patch_doc option, string) result;
+  send :
+    patch_id:string ->
+    cable_ids:string list ->
+    happened_at:float ->
+    outcome:string option ->
+    Patchbay_signal.trigger_envelope ->
+    ((string * Laws.send_result) list, string) result;
+}
+
+type ground = {
+  fork : (unit -> unit) -> unit;
+  run :
+    patch_id:string ->
+    Patchbay_walks.walk ->
+    event:string ->
+    record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
+    (Run.finished, Run.error) result;
+}
+
+(* One pool for the server: [max_concurrent] bounds its walks, whichever
+   patch asked for them. *)
+let pool = Eio.Lazy.from_fun ~cancel:`Protect Run.pool
+
+(* An event is routed on the domain where it happened. A walk outlives the
+   pass, so it is a fiber of the server switch, posted to the domain that owns
+   it from any other. *)
+let live_ground ~config =
+  let run ~patch_id walk ~event ~record_tool_call =
+    Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~event
+      ~record_tool_call
+  in
+  match
+    (Eio_context.get_owner_root_switch_opt (), Eio_context.owner_post ())
+  with
+  | Some sw, (Some _ | None) ->
+      Ok
+        {
+          fork =
+            (fun work ->
+              try
+                Eio.Switch.check sw;
+                Eio.Fiber.fork ~sw work
+              with Eio.Cancel.Cancelled _ -> ());
+          run;
+        }
+  | None, Some post -> Ok { fork = post; run }
+  | None, None -> Error "patch walk: no server switch takes the run"
+
+(* The receipts this server knows still owe their result, by key hex. *)
+let owed_signals = OS.create ()
+
+(* How the walks of this server ended that their receipts do not say yet. A
+   receipt settles with the cables its result goes out on, and the patches may
+   not be readable when the walk ends; the result waits here for the next
+   tick. *)
+module Unsettled = struct
+  let mutex = Stdlib.Mutex.create ()
+  let table : (string * string, R.walk_result) Hashtbl.t = Hashtbl.create 8
+
+  let note ~masc_dir hex result =
+    Stdlib.Mutex.protect mutex (fun () ->
+        Hashtbl.replace table (masc_dir, hex) result)
+
+  let find ~masc_dir hex =
+    Stdlib.Mutex.protect mutex (fun () ->
+        Hashtbl.find_opt table (masc_dir, hex))
+
+  let forget ~masc_dir hex =
+    Stdlib.Mutex.protect mutex (fun () ->
+        Hashtbl.remove table (masc_dir, hex))
+end
+
+let patch_id_of (key : K.t) = Patchbay_first_class.slug_to_string key.patch_id
+
+(* The same receipt always gives the same event, its id included, so a
+   receiver that took an earlier send finds it again. *)
+let end_envelope (receipt : R.t) result =
+  Patchbay_producer.envelope
+    (Patchbay_producer.Walk_finished
+       {
+         key = receipt.key;
+         subject_key = receipt.claim.input.subject_key;
+         result;
+       })
+
+let end_cables patch envelope =
+  match patch with
+  | None -> []
+  | Some patch -> Patchbay_engine.walk_end_cables ~patch envelope
+
+let no_patch_rev = "no_patch"
+
+let wiring_rev = function
+  | None -> no_patch_rev
+  | Some patch -> K.sha256_hex (Patchbay_toml.to_toml_string patch)
+
+(* The text a Keeper is told with the event: the answer itself. A block and a
+   failure say why in the event's own fact. *)
+let outcome_text ~masc_dir result =
+  match R.answer_of result with
+  | None -> Ok None
+  | Some answer_ref ->
+      let* answer = stored (Patch_walk_answer_store.read ~masc_dir answer_ref) in
+      Ok (Some answer.body)
+
+(* The cables the result goes out on are fixed here, from the patch as it
+   stands when the walk ends. One added later gets no past answer. *)
+let settle ~masc_dir ~exits (receipt : R.t) result =
+  let* patch = exits.wiring ~patch_id:(patch_id_of receipt.key) in
+  stored
+    (Rc.settle ~masc_dir ~key:receipt.key ~result
+       ~recipients:(end_cables patch (end_envelope receipt result))
+       ~wiring_rev:(wiring_rev patch) ~now:(Time_compat.now ()))
+
+(* Sends what a settled receipt owes and closes it once no cable waits. *)
+let publish_settled ~masc_dir ~exits (receipt : R.t)
+    (settlement : R.settlement) =
+  let key = receipt.key in
+  let patch_id = patch_id_of key in
+  let envelope = end_envelope receipt settlement.result in
+  let* patch = exits.wiring ~patch_id in
+  (* A cable waits only on the wiring it settled with. Once the patch is
+     edited the same cable may lead to another receiver, and a past answer
+     goes to no new one. *)
+  let allowed_now =
+    if String.equal (wiring_rev patch) settlement.wiring_rev then
+      end_cables patch envelope
+    else []
+  in
+  let* { Rc.receipt = _; send_now } =
+    stored (Rc.plan_sends ~masc_dir ~key ~allowed_now)
+  in
+  let* waiting =
+    match send_now with
+    | [] -> Ok []
+    | _ :: _ as cable_ids ->
+        let* outcome = outcome_text ~masc_dir settlement.result in
+        let* results =
+          exits.send ~patch_id ~cable_ids ~happened_at:settlement.settled_at
+            ~outcome envelope
+        in
+        List.fold_left
+          (fun waiting (recipient, result) ->
+            let* waiting = waiting in
+            let* (_ : R.t) =
+              stored (Rc.record_send ~masc_dir ~key ~recipient result)
+            in
+            match result with
+            | Laws.Send_retry_later -> Ok (recipient :: waiting)
+            | Laws.Send_accepted | Laws.Send_already_accepted
+            | Laws.Send_refused ->
+                Ok waiting)
+          (Ok []) results
+  in
+  match waiting with
+  | [] ->
+      let* (_ : R.t) =
+        stored (Rc.mark_emitted ~masc_dir ~key ~now:(Time_compat.now ()))
+      in
+      Ok ()
+  | _ :: _ ->
+      Error
+        ("a receiver did not take the result yet, behind: "
+        ^ String.concat ", " (List.rev waiting))
+
+(* What the receipt of [hex] owes, read as the receipt stands now. A claimed
+   receipt whose walk has not ended in this server owes nothing yet: the run
+   lists it when it ends. *)
+let publish_receipt ~masc_dir ~exits hex =
+  let publish (receipt : R.t) =
+    match receipt.stage with
+    | R.Claimed _ | R.Emitted _ -> Ok ()
+    | R.Settled { settlement; recipients = _ } ->
+        publish_settled ~masc_dir ~exits receipt settlement
+  in
+  let* receipt = stored (Rc.read_hex ~masc_dir hex) in
+  match (receipt, Unsettled.find ~masc_dir hex) with
+  | None, None -> Ok ()
+  | Some receipt, None -> publish receipt
+  | Some ({ R.stage = R.Claimed _; _ } as receipt), Some result ->
+      let* receipt = settle ~masc_dir ~exits receipt result in
+      Unsettled.forget ~masc_dir hex;
+      publish receipt
+  | None, Some _ ->
+      Unsettled.forget ~masc_dir hex;
+      Ok ()
+  | Some ({ R.stage = R.Settled _ | R.Emitted _; _ } as receipt), Some _ ->
+      Unsettled.forget ~masc_dir hex;
+      publish receipt
+
+let report ~hex = function
+  | Ok () -> ()
+  | Error detail ->
+      Log.Keeper.warn "patchbay_walk_host: walk receipt=%s: %s" hex detail
+
+(* Every result is settled and goes out here: a walk's end, an event that
+   names a receipt still owing, and a maintenance tick. Each is listed first,
+   then sent by one fiber at a time. One that fails stays listed for the next
+   tick. *)
+let publish_listed ~masc_dir ~exits hexes =
+  let hexes = List.sort_uniq String.compare hexes in
+  List.iter (OS.note owed_signals ~masc_dir) hexes;
+  List.iter
+    (fun hex ->
+      report ~hex
+        (OS.publish_once owed_signals ~masc_dir ~request_id:hex (fun () ->
+             publish_receipt ~masc_dir ~exits hex)))
+    hexes
+
+(* Beside the answers of the same receipt, so it is kept as long as they are
+   ({!Patch_walk_answer_prune}). *)
+let calls_path ~masc_dir key =
+  Filename.concat
+    (Patch_walk_answer_store.key_dir ~masc_dir ~key_hex:(K.hex key))
+    "calls.jsonl"
+
+(* A call that could not be recorded does not stop the walk: its answer is
+   the work, and this is the account of it. *)
+let record_call ~masc_dir ~key call =
+  try
+    Fs_compat.append_jsonl
+      (calls_path ~masc_dir key)
+      (Keeper_patch_walk_tools.call_to_yojson ~at:(Time_compat.now ()) call)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn
+        "patchbay_walk_host: tool call not recorded receipt=%s: %s"
+        (K.receipt_id key) (Printexc.to_string exn)
+
+(* How the walk of [receipt] ended. An answer that could not be stored ends
+   the walk failed: its text is lost, and the event still gets an end while
+   this server runs. *)
+let walked ~masc_dir ~(ground : ground) ~walk (receipt : R.t) =
+  let key = receipt.key and input = receipt.claim.input in
+  let failed detail =
+    Log.Keeper.warn "patchbay_walk_host: walk failed receipt=%s: %s"
+      (K.receipt_id key) detail;
+    R.Failed Laws.Walk_error
+  in
+  let not_stored detail = failed ("the answer was not stored: " ^ detail) in
+  match
+    ground.run ~patch_id:(patch_id_of key) walk ~event:input.text
+      ~record_tool_call:(record_call ~masc_dir ~key)
+  with
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> failed (Printexc.to_string exn)
+  | Error Run.Review_not_run -> failed "the walk asks for a review"
+  | Ok { outcome; cleanup } -> (
+      (match cleanup with
+      | Ok () -> ()
+      | Error left ->
+          Log.Keeper.warn
+            "patchbay_walk_host: run folder left for the next start \
+             receipt=%s: %s"
+            (K.receipt_id key)
+            (Keeper_isolated_walk.cleanup_failure_to_string left));
+      match outcome with
+      | Laws.Answered body -> (
+          match
+            Patch_walk_answer_store.write ~masc_dir ~key
+              ~input_rev:(R.input_rev input) ~policy:receipt.claim.policy ~body
+          with
+          | Ok answer_ref -> R.Answered answer_ref
+          | Error error -> not_stored (Patch_walk_store_error.to_string error)
+          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+          | exception exn -> not_stored (Printexc.to_string exn))
+      (* No walk is reviewed yet, and the store has no place for a reviewed
+         answer. *)
+      | Laws.Answered_reviewed (_ : Run.answer) ->
+          failed "the answer is a reviewed one"
+      | Laws.Blocked reason -> R.Blocked reason
+      | Laws.Failed failure -> R.Failed failure)
+
+(* The whole of one walk, from its claim to its result on the cables. It runs
+   on a fiber of the server switch, where an escaping exception would end more
+   than this walk. A walk the server's stop cancels leaves its receipt
+   claimed. *)
+let run_claimed ~masc_dir ~exits ~ground ~walk (receipt : R.t) =
+  let hex = K.hex receipt.key in
+  try
+    let result = walked ~masc_dir ~ground ~walk receipt in
+    Unsettled.note ~masc_dir hex result;
+    publish_listed ~masc_dir ~exits [ hex ]
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> report ~hex (Error (Printexc.to_string exn))
+
+let held ~masc_dir ~exits (receipt : R.t) =
+  (match receipt.stage with
+  | R.Settled _ -> publish_listed ~masc_dir ~exits [ K.hex receipt.key ]
+  | R.Claimed _ | R.Emitted _ -> ());
+  Patchbay_passage.Already_held { row_id = K.receipt_id receipt.key }
+
+(* Takes the walk for the event. The records are read first: the receipt
+   keeps the text the walk is given, and a walk run again after a restart
+   gets that text. *)
+let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
+    ~(event : Patchbay_signal.trigger_envelope) first rest =
+  let* ground = ground () in
+  let* text =
+    Patchbay_fusion_brief.read ~config ~headline ~event first rest
+    |> Result.map_error
+         (fun ({ pointer; cause } : Patchbay_fusion_brief.unread) ->
+           Printf.sprintf "%s %s gave no text: %s"
+             (Patchbay_first_class.payload_ref_kind_to_string pointer.kind)
+             pointer.id
+             (Patchbay_fusion_brief.cause_to_string cause))
+  in
+  let* policy =
+    K.make_policy
+      ~decl_hash:(Patchbay_walks.declaration_hash walk)
+      ~tools:walk.tools ~memory_rev:None
+  in
+  let* admission =
+    stored
+      (Rc.claim ~masc_dir ~key ~policy
+         ~input:{ R.subject_key = event.subject_key; text }
+         ~now:(Time_compat.now ()))
+  in
+  match admission with
+  | Rc.Admitted receipt ->
+      ground.fork (fun () -> run_claimed ~masc_dir ~exits ~ground ~walk receipt);
+      Ok (Patchbay_passage.Delivered { row_id = Some (K.receipt_id key) })
+  | Rc.Already_claimed receipt
+  | Rc.Settled_awaiting_emit receipt
+  | Rc.Already_emitted receipt ->
+      Ok (held ~masc_dir ~exits receipt)
+
+let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
+    ~patch_id ~(walk : Patchbay_walks.walk)
+    (envelope : Patchbay_signal.trigger_envelope) : Patchbay_passage.outcome =
+  match envelope.refs with
+  | [] -> Patchbay_passage.Not_delivered Patchbay_passage.No_pointer
+  | first :: rest -> (
+      let masc_dir = Workspace.masc_dir config in
+      match
+        let* key =
+          K.of_strings ~patch_id
+            ~walk_id:(Patchbay_first_class.slug_to_string walk.id)
+            ~event_id:envelope.event_id
+        in
+        let* receipt = stored (Rc.read ~masc_dir key) in
+        match receipt with
+        | Some receipt -> Ok (held ~masc_dir ~exits receipt)
+        | None ->
+            take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
+              ~event:envelope first rest
+      with
+      | Ok outcome -> outcome
+      | Error detail -> Patchbay_passage.Refused { detail }
+      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception exn ->
+          Patchbay_passage.Refused { detail = Printexc.to_string exn })
+
+let publish_owed ~(config : Workspace.config) ~exits =
+  let masc_dir = Workspace.masc_dir config in
+  match OS.listed owed_signals ~masc_dir with
+  | [] -> ()
+  | _ :: _ as hexes -> publish_listed ~masc_dir ~exits hexes

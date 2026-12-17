@@ -147,8 +147,13 @@ let rack_cables : S.cable list =
   ]
 
 let rack_doc =
-  patch_doc ~operator_authority:true "rack" ~utilities:rack_utilities
-    ~cables:rack_cables
+  {
+    (patch_doc ~operator_authority:true "rack" ~utilities:rack_utilities
+       ~cables:rack_cables)
+    with
+    walks =
+      [ { id = slug "imp-guest"; keeper = "imp"; tools = []; instructions = "" } ];
+  }
 
 (* The patches stored beside the rack. A running patch asks [far] for [go];
    a patch that is off asks it for [halt]; a stale stored copy of the rack
@@ -330,13 +335,15 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         observer "group check_invalid" (FC.Mod_group (slug "g")) FC.Out_check_invalid;
         observer "keeper check_invalid" (FC.Mod_keeper "k") FC.Out_check_invalid;
       ]
-  (* No patch declares a walk and nothing runs one yet, so no walk end rings. *)
   | FC.Out_walk_answered ->
-      [ ("an answer of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_answered, Silent) ]
+      [
+        ("an answer of a walk the patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_answered, Rings);
+        ("an answer of a walk no patch declares", jack (FC.Mod_walk (slug "ghost")) FC.Out_walk_answered, Silent);
+      ]
   | FC.Out_walk_blocked ->
-      [ ("a block of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_blocked, Silent) ]
+      [ ("a block of a walk the patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_blocked, Rings) ]
   | FC.Out_walk_failed ->
-      [ ("a failure of a walk no patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_failed, Silent) ]
+      [ ("a failure of a walk the patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_failed, Rings) ]
 
 (* One constructor per out port, without its argument. A new port stops
    [kind_of_port] from compiling until it has a kind, then [sample_of_kind]
@@ -622,7 +629,7 @@ let rung_jacks () =
           | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
           | Patchbay_engine.Trigger_addon_act _
-          | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
               None)
         effects
     in
@@ -639,7 +646,7 @@ let rung_jacks () =
           | Patchbay_engine.Withheld_quorum_short _
           | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
-          | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
               None)
         effects
     in

@@ -97,7 +97,7 @@ let check_answer ~masc_dir ~receipt_id (current : R.t) result =
            })
     else
       let* answer = A.read ~masc_dir r in
-      if String.equal answer.A.input_rev current.claim.input_rev
+      if String.equal answer.A.input_rev (R.input_rev current.claim.input)
          && K.equal_policy answer.A.policy current.claim.policy
       then Ok ()
       else Error (E.Answer_off_claim { receipt_id })

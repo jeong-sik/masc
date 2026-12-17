@@ -273,16 +273,19 @@ val goal_links : t -> Patchbay_signal.goal_links
     event read all it carries. The engine takes it beside the envelope
     ({!Patchbay_engine.step_trigger}). *)
 
-val produces : Patchbay_first_class.out_jack -> bool
+val produces :
+  ?walks:Patchbay_first_class.slug list -> Patchbay_first_class.out_jack -> bool
 (** Whether some constructor rings [jack] through {!Patchbay_signal.heard_at}
     and {!Patchbay_signal.out_port_matches_fact}. That is the match
     {!Patchbay_engine.step_trigger} makes before a cable's filter and gate.
     The answer is the same for every name, except that an add-on's output or
     action port rings only for its own id. A jack the grammar refuses is not
-    produced. *)
+    produced, and so neither is the jack of a walk outside [walks], the walks
+    the jack's patch declares (default none). *)
 
 val has_runtime_source :
   ?utilities:(Patchbay_first_class.slug * Patchbay_first_class.utility_kind) list ->
+  ?walks:Patchbay_first_class.slug list ->
   Patchbay_first_class.out_jack ->
   bool
 (** Whether [jack] can be rung at runtime by a producer ({!produces}) or by a

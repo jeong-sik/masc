@@ -4,10 +4,23 @@
     receipt settles, and the settlement stays when it emits. The steps that
     move a receipt are in {!Patch_walk_receipt}. *)
 
+(** What the event gave the walk, as it was when the walk was taken. A
+    restart that runs the walk again gives it the same text, whatever the
+    records the event points at hold by then, and the event the result goes
+    out in is about the same subject. *)
+type input =
+  { subject_key : string
+  ; text : string
+  }
+
+(** The revision an answer is stored against: {!Patch_walk_key.digest_fields}
+    of both fields. *)
+val input_rev : input -> string
+
 (** Fixed when the walk is taken. *)
 type claim =
   { policy : Patch_walk_key.policy
-  ; input_rev : string
+  ; input : input
   ; claimed_at : float
   }
 

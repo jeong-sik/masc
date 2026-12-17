@@ -129,7 +129,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 - walk 의 도구는 완료 검토처럼 closure 로 쥐여 준다. `Tool_dispatch` 를 지나지 않는다.
 - 실행 신원은 walk 다. Keeper 이름을 쓰지 않는다. 그래서 Keeper 만 보는 기록(이름을 지정한 보드 글 같은 것)에 닿지 않는다.
 - 도구가 읽는 base 는 워크스페이스 base 다. Keeper 폴더가 아니다.
-- 도구 호출은 walk 영수증 옆의 walk 기록에만 쓴다. `Keeper_tool_call_log` 에 쓰지 않는다. 그 기록은 Keeper 의 다음 보통 턴 프롬프트에 들어간다(`keeper_own_recent_actions.ml:379`).
+- 도구 호출은 그 영수증의 답 폴더에 있는 기록(`patchbay/walk-answers/<영수증 키>/calls.jsonl`)에만 쓴다. 그래서 답과 같은 기한까지 남는다. `Keeper_tool_call_log` 에 쓰지 않는다. 그 기록은 Keeper 의 다음 보통 턴 프롬프트에 들어간다(`keeper_own_recent_actions.ml:379`).
 - `Tool_dispatch` 를 지나지 않으므로 Patchbay `tool` 사건이 나지 않는다. walk 가 내는 사건은 출력 잭 셋뿐이다.
 - 디스패처는 선언된 조회 도구만 실행한다. 검토 단계의 판정 제출은 §3.7 의 별도 처리기가 받는다.
 - `Web_search` 의 처리기는 지금 Keeper 이름으로 검색 계정을 고르고(`keeper_tool_in_process_runtime.ml:403-407`), 네트워크 읽기 gate 를 지난다(`:395-398`). walk 디스패처는 검색 계정만 host Keeper 의 것을 쓴다.
@@ -157,7 +157,8 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 ### 3.5 영수증과 답 저장
 
 - 키는 `(patch id, walk id, event id)` 다. 같은 사건을 꽂는 케이블이 여럿이어도 영수증을 하나만 만든다. 그래서 Fusion 과 달리 케이블은 키에 넣지 않는다.
-- 단계: `Claimed { policy; input_rev }` → `Settled of result` → `Emitted`.
+- 단계: `Claimed { policy; input }` → `Settled of result` → `Emitted`.
+  - `input`: walk 에 준 글과 사건의 주제. 가져갈 때 한 번 읽어 적는다. 답은 이 둘의 digest 에 묶인다. 다시 돌 때는 같은 글로 돈다. 그 사이 Task 나 글이 바뀌어도 다시 읽지 않는다. 사건이 가리키는 기록은 Fusion 심의와 같은 함수(`Patchbay_fusion_brief.read`)로 읽는다. 읽지 못하면 영수증을 만들지 않는다. 그 케이블의 통과 기록에 거절과 까닭을 남기고, `out.failed` 는 울리지 않는다.
   - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판(digest revision).
   - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
   - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.
@@ -167,7 +168,10 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - `Settled` 인데 `Emitted` 가 아니면 저장된 결과와 같은 출력 사건 ID 로 전달을 다시 시도한다. walk 나 검토를 다시 실행하지 않는다.
 - 출력 사건 ID 는 영수증 키에서 정한다. `Settled` 에 수신처 목록과 배선 판본을 함께 남긴다. 수신처는 같은 ID 의 수락과 처리 항목을 함께 저장한다. 전송을 다시 시도해도 처리 항목은 수신처마다 최대 한 건이다.
 - 출력 사건은 이 walk 를 선언한 패치의 케이블로만 나간다. walk 이름은 패치 안에서만 통하고, 다른 패치가 같은 이름의 walk 를 선언할 수 있기 때문이다. 보통 라우팅(`Patchbay_engine.step_trigger`)은 walk 가 낸 사건을 어느 케이블로도 보내지 않는다. 호스트는 영수증에서 아직 기다리는 수신처 케이블을 모아 `Patchbay_engine.step_walk_end` 로 한 걸음에 보낸다. 케이블 여럿이 같은 Keeper 에 닿으면 보통 사건처럼 한 줄로 합치고, 가장 급한 때를 쓴다. 케이블마다 따로 보내면 먼저 닿은 케이블의 때로 굳는다.
-- 수신처별로 수락, 기존 수락 확인, 재시도 대기, 최종 미전달을 구분한다. 재시도는 대기 중인 원래 수신처에만 한다. 배선에서 빠졌거나 허락이 철회된 수신처는 미전달로 끝낸다. 새 수신처에 과거 답을 보내지 않는다.
+- 수신처별로 수락, 기존 수락 확인, 재시도 대기, 최종 미전달을 구분한다. 재시도는 대기 중인 원래 수신처에만 한다. 배선에서 빠졌거나 허락이 철회된 수신처는 미전달로 끝낸다. 새 수신처에 과거 답을 보내지 않는다. 그래서 패치를 고치면(배선 판본이 바뀌면) 기다리던 수신처는 모두 미전달로 끝낸다. 같은 이름의 케이블이 다른 받는 쪽으로 이어질 수 있기 때문이다.
+  - 수신처는 케이블이다. Gate 나 Switch 를 지난 전달에는 마지막 케이블 이름이 붙는다. 그래서 호스트는 walk 에서 나간 케이블을 패치에서 끝까지 따라가(`Patchbay_engine.onward_cables`) 그 길의 전달을 모두 그 케이블의 것으로 센다.
+  - 길에 다시 물어야 할 받는 쪽이 하나라도 있으면 그 케이블은 기다린다. 이미 받은 쪽은 같은 사건 ID 로 다시 와도 한 번만 받는다.
+  - 받은 쪽이 하나라도 있으면 수락이다. Gate 를 지나기만 한 것은 수락이 아니다. 필터나 Gate 가 막아 아무에게도 닿지 않았으면 미전달이다.
 - 재시도할 대상이 없을 때 `Emitted` 를 기록하고 수신처별 결과를 남긴다. 빈 경로와 최종 미전달은 수락 건수에 넣지 않는다. 전달 대기 중인 답은 보관 기한에 따른 파일 정리에서 제외한다.
 - 수신처의 수락을 확인한 뒤 `Emitted` 를 기록하기 전에 서버가 멈추면 전송은 두 번 일어날 수 있다. Fusion 도 출력 뒤에 완료를 기록한다(`patchbay_fusion_host.ml:169-202`). 현재 호스트는 영구 거절도 처리 완료로 돌려줄 수 있으므로 수신처별 수락 여부는 별도로 확인해야 한다(`patchbay_runtime.ml:1461-1497`). 외부 서비스의 실제 발송 건수는 서비스의 수신 확인과 중복 처리 정책에 달려 있다.
 
@@ -327,7 +331,6 @@ walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문�
 
 ## 9. 열린 질문
 
-- walk 의 입력을 읽는 함수를 Fusion 심의와 함께 쓸 수 있는가. 1층에서 확인한다.
 - 개인 Keeper 의 손님은 지금처럼 도구도 기억도 없는 손님 walk 로 둔다. 3층에서 이 길을 walk 로 옮길지, 그대로 둘지 정한다.
 - `walk_tool` 에 다음으로 더할 값. 워크스페이스 위키 읽기처럼 Keeper 신원 없이 공용 기록을 읽는 도구가 후보다.
 - 효과를 내는 도구의 승인 경계. 이 RFC 밖이다.

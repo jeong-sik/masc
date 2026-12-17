@@ -198,7 +198,7 @@ let fire config envelope =
       | Patchbay_engine.Withheld_delivery_unread _ | Patchbay_engine.Withheld_no_member _
       | Patchbay_engine.Withheld_loop _
       | Patchbay_engine.Withheld_quorum_short _ | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
-      | Patchbay_engine.Trigger_addon_refresh _ | Patchbay_engine.Trigger_fusion_deliberate _ -> None) effects with
+      | Patchbay_engine.Trigger_addon_refresh _ | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ -> None) effects with
   | [ "submitted-acts", request_id ] -> request_id
   | acts -> failf "expected one act on submitted-acts, got %d" (List.length acts)
 

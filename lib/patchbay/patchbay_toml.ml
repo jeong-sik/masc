@@ -1624,9 +1624,9 @@ let unproduced_cable_to_string { cable_id; from_jack } =
     cable_id
     (Patchbay_first_class.out_jack_to_string from_jack)
 
-let cable_source_has_runtime_source ~utilities ~utility_specs
+let cable_source_has_runtime_source ~utilities ~utility_specs ~walks
     (jack : Patchbay_first_class.out_jack) =
-  Patchbay_producer.has_runtime_source ~utilities jack
+  Patchbay_producer.has_runtime_source ~utilities ~walks jack
   &&
   match jack.owner with
   | Patchbay_first_class.Mod_utility uid -> (
@@ -1654,12 +1654,15 @@ let validate_produced_cables (doc : patch_doc) =
       (fun (id, spec) -> (id, Patchbay_signal.utility_kind_of_spec spec))
       doc.utilities
   in
+  let walks =
+    List.map (fun (walk : Patchbay_walks.walk) -> walk.id) doc.walks
+  in
   let unproduced =
     List.filter_map
       (fun (cable : Patchbay_signal.cable) ->
         if
           cable_source_has_runtime_source ~utilities
-            ~utility_specs:doc.utilities cable.from_jack
+            ~utility_specs:doc.utilities ~walks cable.from_jack
         then None
         else Some { cable_id = cable.id; from_jack = cable.from_jack })
       doc.cables

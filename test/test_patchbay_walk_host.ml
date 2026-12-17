@@ -1,0 +1,375 @@
+(** The walk a patch cable starts ([Masc.Patchbay_walk_host]), with a stand-in
+    for the model run. *)
+
+module Host = Masc.Patchbay_walk_host
+module Run = Masc.Keeper_patch_walk_run
+module Tools = Masc.Keeper_patch_walk_tools
+module Workspace = Masc.Workspace
+module FC = Patchbay_first_class
+module K = Patch_walk_key
+module Laws = Patch_walk_laws
+module R = Patch_walk_receipt_record
+module Rc = Patch_walk_receipt
+module S = Patchbay_signal
+
+let with_workspace f =
+  let base_path = Filename.temp_dir "test_patchbay_walk_host_" "" in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Time_compat.set_clock (Eio.Stdenv.clock env);
+  Fun.protect
+    ~finally:(fun () ->
+      Time_compat.clear_clock ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      List.iter
+        (Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None)
+        [ "lead"; "watcher"; "planner"; "alpha" ];
+      f ~base_path ~config)
+
+let create_task config title =
+  match Workspace.add_task_with_result config ~title ~priority:2 ~description:"" with
+  | Ok created -> created.Workspace.task_id
+  | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
+
+(* Two walks of one host, a Gate that is always open, and [cables]. *)
+let patch_text cables =
+  let cable (id, from, to_, wake) =
+    Printf.sprintf
+      "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = %S\nwhen = \"any\"\n\
+       exclude_actor = false\n\n"
+      id from to_ wake
+  in
+  "[patch]\nname = \"Walks\"\ndescription = \"\"\nenabled = true\n\
+   operator_authority = true\n\n\
+   [[utilities]]\nid = \"door\"\nkind = \"gate\"\ngate = \"true\"\n\n\
+   [[walks]]\nid = \"lookup\"\nkeeper = \"lead\"\ntools = [\"masc_web_search\"]\n\
+   instructions = \"Answer.\"\n\n\
+   [[walks]]\nid = \"second\"\nkeeper = \"lead\"\ntools = []\n\
+   instructions = \"Read the answer.\"\n\n"
+  ^ String.concat "" (List.map cable cables)
+
+let patch_id = "walks"
+
+let read_patch text =
+  match Patchbay_toml.parse_toml ~id:patch_id text with
+  | Ok patch -> patch
+  | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+
+let save_patch ~base_path text =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let dir = Patchbay_toml.patches_dir ~config_root in
+  Fs_compat.mkdir_p dir;
+  Out_channel.with_open_bin
+    (Filename.concat dir (patch_id ^ ".toml"))
+    (fun out -> output_string out text)
+
+let walk_named (patch : Patchbay_toml.patch_doc) name =
+  match
+    List.find_opt
+      (fun (walk : Patchbay_walks.walk) ->
+        String.equal (FC.slug_to_string walk.id) name)
+      patch.walks
+  with
+  | Some walk -> walk
+  | None -> Alcotest.failf "the patch declares no walk %s" name
+
+let task_event ~event_id ~task_id : S.trigger_envelope =
+  { event_id
+  ; source = FC.Mod_tasks
+  ; subject_key = task_id
+  ; fact = S.Task_submitted
+  ; refs = [ { FC.kind = FC.Task_ref; id = task_id; revision_digest = "rev-1" } ]
+  ; actor = None
+  }
+
+(* A run that answers with [outcome] and keeps the texts it was given. *)
+let ground ?(calls = []) ~given outcome () =
+  Ok
+    { Host.fork = (fun work -> work ())
+    ; run =
+        (fun ~patch_id:_ _ ~event ~record_tool_call ->
+          given := event :: !given;
+          List.iter record_tool_call calls;
+          Ok { Run.outcome; cleanup = Ok () })
+    }
+
+let dispatch ~ground ~config ~exits ~walk envelope =
+  Host.dispatch_run ~ground ~config ~exits ~headline:"The Task was submitted."
+    ~patch_id ~walk envelope
+
+let receipt ~config ~(walk : Patchbay_walks.walk) ~event_id =
+  let key =
+    match
+      K.of_strings ~patch_id ~walk_id:(FC.slug_to_string walk.id) ~event_id
+    with
+    | Ok key -> key
+    | Error detail -> Alcotest.fail detail
+  in
+  match Rc.read ~masc_dir:(Workspace.masc_dir config) key with
+  | Ok (Some receipt) -> receipt
+  | Ok None -> Alcotest.failf "no receipt for %s" event_id
+  | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error)
+
+let statuses (receipt : R.t) =
+  let named recipients =
+    List.map
+      (fun { R.recipient; status } ->
+        (recipient, Patch_walk_names.recipient_status_name status))
+      recipients
+  in
+  match receipt.stage with
+  | R.Claimed _ -> ("claimed", [])
+  | R.Settled { recipients; settlement = _ } -> ("settled", named recipients)
+  | R.Emitted { recipients; settlement = _; emitted_at = _ } ->
+      ("emitted", named recipients)
+
+let check_statuses label expected receipt =
+  Alcotest.(check (pair string (list (pair string string))))
+    label expected (statuses receipt)
+
+let contains ~part text =
+  let n = String.length part in
+  let rec at i = i + n <= String.length text && (String.equal (String.sub text i n) part || at (i + 1)) in
+  at 0
+
+let delivered_row = function
+  | Patchbay_passage.Delivered { row_id = Some row_id } -> row_id
+  | Patchbay_passage.Delivered { row_id = None }
+  | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+  | Patchbay_passage.Not_delivered _ ->
+      Alcotest.fail "the event did not start the walk"
+
+(* One row as its Keeper gets it: when it wakes, and the text told with it. *)
+let rows ~base_path keeper_name =
+  match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name with
+  | Error detail -> Alcotest.fail detail
+  | Ok queue ->
+      List.filter_map
+        (fun (stimulus : Keeper_event_queue.stimulus) ->
+          Option.map
+            (fun (event : Keeper_event_queue.patchbay_event) ->
+              ( Keeper_event_queue.urgency_to_string stimulus.urgency
+              , event.pe_outcome ))
+            (Keeper_event_queue.patchbay_event stimulus))
+        (Keeper_event_queue.to_list queue)
+
+let check_rows ~base_path label expected keeper_name =
+  Alcotest.(check (list (pair string (option string))))
+    label expected (rows ~base_path keeper_name)
+
+let a_search : Tools.call =
+  { tool = Laws.Web_search
+  ; input = `Assoc [ ("query", `String "importer") ]
+  ; decision = Tools.Run (Tools.Gate_allowed Masc.Keeper_gate.Keeper_always_allow)
+  ; result =
+      Tool_result.make_ok ~tool_name:"web_search"
+        ~start_time:(Tool_timing.start ()) ~data:(`String "found") ()
+  }
+
+(* The whole way of one event: the Task's text goes in, the answer is stored
+   and told to each Keeper its cables reach. Two cables into one Keeper leave
+   one row, at the more urgent time. A cable through a Gate counts for the
+   Keeper behind the Gate. The same event again starts nothing. *)
+let test_one_event_runs_one_walk () =
+  with_workspace @@ fun ~base_path ~config ->
+  let text =
+    patch_text
+      [ ("ask", "domain:tasks.out.task_submitted", "walk:lookup.in.run", "now")
+      ; ("later", "walk:lookup.out.answered", "keeper:watcher.in.inbox", "carry")
+      ; ("tell", "walk:lookup.out.answered", "keeper:watcher.in.inbox", "now")
+      ; ("enter", "walk:lookup.out.answered", "utility:door.in.trigger", "now")
+      ; ("leave", "utility:door.out.fire", "keeper:planner.in.inbox", "now")
+      ; ("sorry", "walk:lookup.out.failed", "keeper:alpha.in.inbox", "now")
+      ]
+  in
+  save_patch ~base_path text;
+  let patch = read_patch text in
+  let walk = walk_named patch "lookup" in
+  let exits = Masc.Patchbay_runtime.walk_exits ~config in
+  let task_id = create_task config "Ship the importer" in
+  let envelope = task_event ~event_id:"ev-1" ~task_id in
+  let given = ref [] in
+  let ground = ground ~calls:[ a_search ] ~given (Laws.Answered "ship it") in
+  let row_id = delivered_row (dispatch ~ground ~config ~exits ~walk envelope) in
+  (match !given with
+  | [ event ] ->
+      Alcotest.(check bool)
+        "the walk reads the Task" true
+        (contains ~part:"Ship the importer" event)
+  | [] | _ :: _ :: _ -> Alcotest.fail "one walk ran");
+  let ended = receipt ~config ~walk ~event_id:"ev-1" in
+  Alcotest.(check string) "the line names the receipt" row_id
+    (K.receipt_id ended.key);
+  check_statuses "every cable took the answer"
+    ("emitted", [ ("later", "accepted"); ("tell", "accepted"); ("enter", "accepted") ])
+    ended;
+  check_rows ~base_path "two cables leave one row" [ ("immediate", Some "ship it") ]
+    "watcher";
+  check_rows ~base_path "the Gate let it through" [ ("immediate", Some "ship it") ]
+    "planner";
+  check_rows ~base_path "no failure rang" [] "alpha";
+  (match
+     Fs_compat.load_file
+       (List.fold_left Filename.concat
+          (Workspace.masc_dir config)
+          [ "patchbay"; "walk-answers"; K.hex ended.key; "calls.jsonl" ])
+     |> String.split_on_char '\n'
+     |> List.filter (fun line -> not (String.equal line ""))
+     |> List.map Yojson.Safe.from_string
+   with
+  | [ `Assoc fields ] ->
+      Alcotest.(check (option string))
+        "the search is on the walk's own record" (Some {|{"query":"importer"}|})
+        (Option.map Yojson.Safe.to_string (List.assoc_opt "input" fields))
+  | _ -> Alcotest.fail "one call was recorded");
+  (match dispatch ~ground ~config ~exits ~walk envelope with
+  | Patchbay_passage.Already_held { row_id = held } ->
+      Alcotest.(check string) "the same receipt" row_id held
+  | Patchbay_passage.Delivered _ | Patchbay_passage.Refused _
+  | Patchbay_passage.Not_delivered _ ->
+      Alcotest.fail "the same event started something");
+  Alcotest.(check int) "no second walk" 1 (List.length !given);
+  Alcotest.(check int) "no second row" 1 (List.length (rows ~base_path "watcher"));
+  (* The end points at the stored answer, and the next walk is given it. *)
+  let answer_ref =
+    match ended.stage with
+    | R.Emitted { settlement = { result = R.Answered answer_ref; _ }; _ } ->
+        answer_ref
+    | R.Claimed _ | R.Settled _ | R.Emitted _ -> Alcotest.fail "not answered"
+  in
+  let second = walk_named patch "second" in
+  let read = ref [] in
+  let ground_second () =
+    Ok
+      { Host.fork = (fun work -> work ())
+      ; run =
+          (fun ~patch_id:_ _ ~event ~record_tool_call:_ ->
+            read := event :: !read;
+            Ok { Run.outcome = Laws.Failed Laws.Walk_error; cleanup = Ok () })
+      }
+  in
+  let (_ : string) =
+    delivered_row
+      (dispatch ~ground:ground_second ~config ~exits ~walk:second
+         { envelope with
+           event_id = K.output_event_id ended.key
+         ; source = FC.Mod_walk walk.id
+         ; fact = S.Walk_ended S.Walk_answered
+         ; refs =
+             [ { FC.kind = FC.Walk_result_ref
+               ; id = K.receipt_id ended.key
+               ; revision_digest = answer_ref.digest
+               }
+             ]
+         })
+  in
+  Alcotest.(check (list bool))
+    "the second walk reads the first one's answer" [ true ]
+    (List.map (contains ~part:"ship it") !read);
+  check_statuses "a failure with no cable closes"
+    ("emitted", [])
+    (receipt ~config ~walk:second ~event_id:(K.output_event_id ended.key));
+  match
+    dispatch
+      ~ground:(fun () -> Alcotest.fail "an event with no pointer asks for no walk")
+      ~config ~exits ~walk
+      { envelope with event_id = "ev-2"; refs = [] }
+  with
+  | Patchbay_passage.Not_delivered Patchbay_passage.No_pointer -> ()
+  | Patchbay_passage.Not_delivered _ | Patchbay_passage.Delivered _
+  | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
+      Alcotest.fail "an event that points at nothing is not delivered"
+
+(* A walk that ends while the patches cannot be read keeps its result for the
+   next tick. A cable that could not deliver waits and is sent again alone,
+   with the same event. Once the patch is edited a waiting cable gets
+   nothing. *)
+let test_only_waiting_cables_are_sent_again () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let cable id to_ = (id, "walk:lookup.out.answered", to_, "now") in
+  let first =
+    read_patch
+      (patch_text
+         [ cable "a" "keeper:watcher.in.inbox"
+         ; cable "b" "keeper:planner.in.inbox"
+         ; cable "c" "keeper:alpha.in.inbox"
+         ])
+  in
+  let without_c =
+    read_patch
+      (patch_text
+         [ cable "a" "keeper:watcher.in.inbox"
+         ; cable "b" "keeper:planner.in.inbox"
+         ])
+  in
+  let wired = ref (Error "a patch file is not read") in
+  let sent = ref [] in
+  let answer = ref (fun (_ : string) -> Laws.Send_retry_later) in
+  let exits =
+    { Host.wiring = (fun ~patch_id:_ -> Result.map Option.some !wired)
+    ; send =
+        (fun ~patch_id:_ ~cable_ids ~happened_at:_ ~outcome
+             (envelope : S.trigger_envelope) ->
+          sent := (cable_ids, outcome, envelope.event_id) :: !sent;
+          Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids))
+    }
+  in
+  let walk = walk_named first "lookup" in
+  let task_id = create_task config "Ship the importer" in
+  let given = ref [] in
+  let ground = ground ~given (Laws.Answered "ship it") in
+  (answer :=
+     function
+     | "a" -> Laws.Send_accepted
+     | _ -> Laws.Send_retry_later);
+  let (_ : string) =
+    delivered_row
+      (dispatch ~ground ~config ~exits ~walk
+         (task_event ~event_id:"ev-1" ~task_id))
+  in
+  check_statuses "the cables are not known yet" ("claimed", [])
+    (receipt ~config ~walk ~event_id:"ev-1");
+  wired := Ok first;
+  Host.publish_owed ~config ~exits;
+  Alcotest.(check int) "the walk ran once" 1 (List.length !given);
+  check_statuses "two cables wait"
+    ("settled", [ ("a", "accepted"); ("b", "pending"); ("c", "pending") ])
+    (receipt ~config ~walk ~event_id:"ev-1");
+  (answer :=
+     function
+     | "b" -> Laws.Send_accepted
+     | _ -> Laws.Send_retry_later);
+  Host.publish_owed ~config ~exits;
+  check_statuses "one more cable got it"
+    ("settled", [ ("a", "accepted"); ("b", "accepted"); ("c", "pending") ])
+    (receipt ~config ~walk ~event_id:"ev-1");
+  wired := Ok without_c;
+  answer := Fun.const Laws.Send_accepted;
+  Host.publish_owed ~config ~exits;
+  let ended = receipt ~config ~walk ~event_id:"ev-1" in
+  check_statuses "an edited patch ends the waiting cable"
+    ( "emitted"
+    , [ ("a", "accepted"); ("b", "accepted"); ("c", "undeliverable") ] )
+    ended;
+  let event_id = K.output_event_id ended.key in
+  Alcotest.(check (list (triple (list string) (option string) string)))
+    "only waiting cables are sent again, with the same event"
+    [ ([ "a"; "b"; "c" ], Some "ship it", event_id)
+    ; ([ "b"; "c" ], Some "ship it", event_id)
+    ]
+    (List.rev !sent);
+  Host.publish_owed ~config ~exits;
+  Alcotest.(check int) "a closed receipt sends nothing" 2 (List.length !sent)
+
+let () =
+  Alcotest.run "Patchbay_walk_host"
+    [ ( "cable"
+      , [ Alcotest.test_case "one event runs one walk" `Quick
+            test_one_event_runs_one_walk
+        ; Alcotest.test_case "only waiting cables are sent again" `Quick
+            test_only_waiting_cables_are_sent_again
+        ] )
+    ]

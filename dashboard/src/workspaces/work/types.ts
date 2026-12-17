@@ -612,13 +612,17 @@ export function goalPhaseTone(phase: GoalPhase): 'ok' | 'info' | 'warn' | 'err' 
   return goalPhaseSemanticTone(phase)
 }
 
+/** Who committed a verdict, as the server stores `authority.kind`. */
+const COMPLETION_AUTHORITY_KINDS = ['system_llm_agent', 'human_operator'] as const
+export type CompletionAuthorityKind = (typeof COMPLETION_AUTHORITY_KINDS)[number]
+
 export interface GoalConfirmationEvidence {
   readonly goalId: string
   readonly phase: string
   readonly criterionRevision: string
   readonly requestId: string
   readonly verificationRunId: string
-  readonly authorityKind: 'system_llm_agent' | 'human_operator'
+  readonly authorityKind: CompletionAuthorityKind
   readonly actor: string
   readonly evidence: string
   readonly recordedAt: string
@@ -682,10 +686,7 @@ export function decodeGoalConfirmation(
   const criterion = isRecord(verdict.criterion) ? verdict.criterion : null
   const criterionRevision = criterion ? asNonEmptyString(criterion.revision) : null
   const authority = isRecord(verdict.authority) ? verdict.authority : null
-  const authorityKind =
-    authority && (authority.kind === 'system_llm_agent' || authority.kind === 'human_operator')
-      ? authority.kind
-      : null
+  const authorityKind = COMPLETION_AUTHORITY_KINDS.find((kind) => kind === authority?.kind) ?? null
   const actor = authority ? asNonEmptyString(authority.actor) : null
 
   if (!requestId || !verificationRunId || !criterionRevision || !evidence || !recordedAt || !authorityKind || !actor) {
@@ -797,9 +798,43 @@ export interface TaskItem {
   /** The Task's latest verdict, when it is a rejection nobody has answered;
    *  null otherwise. */
   readonly unansweredRejection: UnansweredRejection | null
+  /** The Task's committed rejections that named flaws. */
+  readonly flawRejections: TaskFlawRejections
   /** The note the last assignee left when it released the task. */
   readonly handoff: StoredHandoff
 }
+
+/** One flaw a rejection named: a short id and one line on what is wrong. */
+export interface TaskFlaw {
+  readonly id: string
+  readonly description: string
+}
+
+/** How a rejection's flaws compare with the chain's baseline: the latest
+ *  earlier rejection that came first or shrank. */
+export type TaskFlawProgress =
+  | { readonly kind: 'first' }
+  | { readonly kind: 'shrunk' }
+  /** `previous` holds the baseline's flaws. */
+  | { readonly kind: 'not_shrinking'; readonly previous: readonly TaskFlaw[] }
+
+/** A committed rejection that named flaws. */
+export interface TaskFlawRejection {
+  readonly verificationId: string
+  readonly authorityKind: CompletionAuthorityKind
+  readonly authorityActor: string
+  /** In the order the rejection named them. */
+  readonly flaws: readonly TaskFlaw[]
+  readonly progress: TaskFlawProgress
+  readonly rejectedAt: string
+}
+
+/** A Task's committed rejections that named flaws, oldest first. `rows` is
+ *  empty while no rejection named one. */
+export type TaskFlawRejections =
+  | { readonly kind: 'read'; readonly rows: readonly TaskFlawRejection[] }
+  /** The answer carries a list this dashboard does not read. */
+  | { readonly kind: 'unreadable' }
 
 /** The server's words for whether a rejection reached its producer's queue. */
 const REJECTION_DELIVERIES = ['awaiting_delivery', 'delivered'] as const
@@ -831,6 +866,72 @@ export function decodeUnansweredRejection(raw: unknown): UnansweredRejection | n
   const delivery = REJECTION_DELIVERIES.find((word) => word === raw.delivery)
   if (committedAtMs === null || delivery === undefined) return { kind: 'unreadable' }
   return { kind: 'read', committedAtMs, delivery }
+}
+
+// The server calls a value blank when OCaml's String.trim leaves nothing, and
+// that trims only ' ', '\t', '\n', '\r' and '\f'. A value the server keeps,
+// such as one ideographic space, reads here as it is.
+const SERVER_BLANK = /^[ \t\n\r\f]*$/
+
+function storedText(raw: unknown): string | null {
+  return typeof raw === 'string' && !SERVER_BLANK.test(raw) ? raw : null
+}
+
+function decodeTaskFlaws(raw: unknown): readonly TaskFlaw[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null
+  const flaws: TaskFlaw[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) return null
+    const id = storedText(item.id)
+    const description = storedText(item.description)
+    if (id === null || description === null) return null
+    flaws.push({ id, description })
+  }
+  return flaws
+}
+
+function decodeTaskFlawProgress(raw: unknown): TaskFlawProgress | null {
+  if (!isRecord(raw)) return null
+  switch (raw.kind) {
+    case 'first': return { kind: 'first' }
+    case 'shrunk': return { kind: 'shrunk' }
+    case 'not_shrinking': {
+      const previous = decodeTaskFlaws(raw.previous)
+      return previous === null ? null : { kind: 'not_shrinking', previous }
+    }
+    default: return null
+  }
+}
+
+function decodeTaskFlawRejection(raw: unknown): TaskFlawRejection | null {
+  if (!isRecord(raw)) return null
+  const verificationId = storedText(raw.verification_id)
+  const rejectedAt = storedText(raw.rejected_at)
+  const authority = isRecord(raw.authority) ? raw.authority : null
+  const authorityKind = COMPLETION_AUTHORITY_KINDS.find((kind) => kind === authority?.kind)
+  const authorityActor = storedText(authority?.actor)
+  const flaws = decodeTaskFlaws(raw.flaws)
+  const progress = decodeTaskFlawProgress(raw.progress)
+  if (
+    verificationId === null || rejectedAt === null || authorityKind === undefined
+    || authorityActor === null || flaws === null || progress === null
+  ) return null
+  return { verificationId, authorityKind, authorityActor, flaws, progress, rejectedAt }
+}
+
+/** The row's `flaw_rejections`. The server leaves the key out while no
+ *  rejection named flaws. A list with a row that does not read is not cut
+ *  short: the whole list says it could not be read. */
+function decodeTaskFlawRejections(raw: unknown): TaskFlawRejections {
+  if (raw === undefined) return { kind: 'read', rows: [] }
+  if (!Array.isArray(raw)) return { kind: 'unreadable' }
+  const rows: TaskFlawRejection[] = []
+  for (const item of raw) {
+    const row = decodeTaskFlawRejection(item)
+    if (row === null) return { kind: 'unreadable' }
+    rows.push(row)
+  }
+  return { kind: 'read', rows }
 }
 
 export function parseTaskStatus(raw: unknown): TaskStatus | null {
@@ -885,6 +986,7 @@ export function decodeTaskItem(raw: unknown): TaskItem | null {
     cancelledBy,
     cancelReason,
     unansweredRejection: decodeUnansweredRejection(raw.unanswered_rejection),
+    flawRejections: decodeTaskFlawRejections(raw.flaw_rejections),
     handoff: parseStoredHandoff(raw.handoff_context),
   }
 }

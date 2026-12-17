@@ -260,6 +260,7 @@ function gqlTask(opts: {
   cancelledBy?: string
   cancelReason?: string | null
   unansweredRejection?: { committedAt: string; delivery: 'AWAITING_DELIVERY' | 'DELIVERED' } | null
+  flawRejections?: readonly Record<string, unknown>[]
   handoff?: Record<string, unknown> | null
 }) {
   const status = opts.status ?? 'todo'
@@ -294,6 +295,7 @@ function gqlTask(opts: {
     goalId: opts.goalId ?? null,
     lifecycle,
     unansweredRejection: opts.unansweredRejection ?? null,
+    flawRejections: opts.flawRejections ?? [],
     handoff: opts.handoff ?? null,
   }
 }
@@ -607,12 +609,12 @@ describe('workspaces/work', () => {
 
   it('Tasks filter counts reconcile Active = Claimed + InProgress and enforce goalless set_task_goal rule', () => {
     const tasks: TaskItem[] = [
-      { id: 't1', title: 'Claimed task', description: null, priority: 1, status: 'Claimed', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
-      { id: 't2', title: 'InProgress task', description: null, priority: 1, status: 'InProgress', assignee: 'k2', goalId: 'g1', verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
-      { id: 't3', title: 'Awaiting task', description: null, priority: 2, status: 'AwaitingVerification', assignee: 'k1', goalId: 'g1', verificationId: 'v1', createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
-      { id: 't4', title: 'Todo unlinked', description: null, priority: 2, status: 'Todo', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
-      { id: 't5', title: 'Done task', description: null, priority: 3, status: 'Done', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
-      { id: 't6', title: 'Cancelled task', description: null, priority: 3, status: 'Cancelled', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: 'k1', cancelReason: 'No longer needed', unansweredRejection: null, handoff: { kind: 'absent' } },
+      { id: 't1', title: 'Claimed task', description: null, priority: 1, status: 'Claimed', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't2', title: 'InProgress task', description: null, priority: 1, status: 'InProgress', assignee: 'k2', goalId: 'g1', verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't3', title: 'Awaiting task', description: null, priority: 2, status: 'AwaitingVerification', assignee: 'k1', goalId: 'g1', verificationId: 'v1', createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't4', title: 'Todo unlinked', description: null, priority: 2, status: 'Todo', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't5', title: 'Done task', description: null, priority: 3, status: 'Done', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't6', title: 'Cancelled task', description: null, priority: 3, status: 'Cancelled', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: 'k1', cancelReason: 'No longer needed', unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
     ]
 
     const counts = computeTaskFilterCounts(tasks)

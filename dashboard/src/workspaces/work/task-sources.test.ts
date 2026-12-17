@@ -100,6 +100,30 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
                 goalId: 'goal-1',
                 lifecycle: { __typename: 'TaskAwaitingVerification', assignee: 'sangsu', verificationId: 'vr-1' },
                 unansweredRejection: { committedAt: '2026-12-07T02:00:00Z', delivery: 'DELIVERED' },
+                flawRejections: [
+                  {
+                    verificationId: 'vr-0',
+                    authorityKind: 'SYSTEM_LLM_AGENT',
+                    authorityActor: 'judge-1',
+                    flaws: [{ flawId: 'alt-text', description: 'Three images have no alt text' }],
+                    progress: { __typename: 'TaskFlawProgressFirst', first: true },
+                    rejectedAt: '2026-12-07T00:30:00Z',
+                  },
+                  {
+                    verificationId: 'vr-00',
+                    authorityKind: 'HUMAN_OPERATOR',
+                    authorityActor: 'op-1',
+                    flaws: [
+                      { flawId: 'alt-text', description: 'The hero image has no alt text' },
+                      { flawId: 'focus-order', description: 'Tab skips the form' },
+                    ],
+                    progress: {
+                      __typename: 'TaskFlawProgressNotShrinking',
+                      previous: [{ flawId: 'alt-text', description: 'Three images have no alt text' }],
+                    },
+                    rejectedAt: '2026-12-07T00:45:00Z',
+                  },
+                ],
                 handoff: {
                   __typename: 'TaskHandoffDecoded',
                   summary: 'Ready for review',
@@ -122,6 +146,16 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
                 goalId: null,
                 lifecycle: { __typename: 'TaskCancelled', cancelledBy: 'admin', reason: 'superseded' },
                 unansweredRejection: null,
+                flawRejections: [
+                  {
+                    verificationId: 'vr-9',
+                    authorityKind: 'SYSTEM_LLM_AGENT',
+                    authorityActor: 'judge-2',
+                    flaws: [{ flawId: 'alt-text', description: 'The logo has no alt text' }],
+                    progress: { __typename: 'TaskFlawProgressFirst', first: true },
+                    rejectedAt: '2026-12-07T02:30:00Z',
+                  },
+                ],
                 handoff: { __typename: 'TaskHandoffUnreadable', detail: 'invalid JSON shape' },
               },
             ],
@@ -158,6 +192,33 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
           committedAtMs: Date.parse('2026-12-07T02:00:00Z'),
           delivery: 'delivered',
         },
+        flawRejections: {
+          kind: 'read',
+          rows: [
+            {
+              verificationId: 'vr-0',
+              authorityKind: 'system_llm_agent',
+              authorityActor: 'judge-1',
+              flaws: [{ id: 'alt-text', description: 'Three images have no alt text' }],
+              progress: { kind: 'first' },
+              rejectedAt: '2026-12-07T00:30:00Z',
+            },
+            {
+              verificationId: 'vr-00',
+              authorityKind: 'human_operator',
+              authorityActor: 'op-1',
+              flaws: [
+                { id: 'alt-text', description: 'The hero image has no alt text' },
+                { id: 'focus-order', description: 'Tab skips the form' },
+              ],
+              progress: {
+                kind: 'not_shrinking',
+                previous: [{ id: 'alt-text', description: 'Three images have no alt text' }],
+              },
+              rejectedAt: '2026-12-07T00:45:00Z',
+            },
+          ],
+        },
         handoff: {
           kind: 'readable',
           context: {
@@ -185,6 +246,20 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
         cancelledBy: 'admin',
         cancelReason: 'superseded',
         unansweredRejection: null,
+        // The same flaw id names another flaw on another Task, and each row keeps its own description.
+        flawRejections: {
+          kind: 'read',
+          rows: [
+            {
+              verificationId: 'vr-9',
+              authorityKind: 'system_llm_agent',
+              authorityActor: 'judge-2',
+              flaws: [{ id: 'alt-text', description: 'The logo has no alt text' }],
+              progress: { kind: 'first' },
+              rejectedAt: '2026-12-07T02:30:00Z',
+            },
+          ],
+        },
         handoff: { kind: 'unreadable' },
       },
     ])

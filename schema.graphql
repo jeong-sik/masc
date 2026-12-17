@@ -7918,6 +7918,7 @@ type Task implements Node {
   contract: TaskContract
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
+  flawRejections: [TaskFlawRejection!]!
   handoff: TaskHandoff
   history(after: String, first: Int!): TaskHistoryConnection!
 }
@@ -7977,6 +7978,34 @@ type TaskDone {
 type TaskEdge {
   cursor: String!
   node: Task!
+}
+
+type TaskFlaw {
+  id: String!
+  description: String!
+}
+
+union TaskFlawProgress = TaskFlawProgressFirst | TaskFlawProgressNotShrinking | TaskFlawProgressShrunk
+
+type TaskFlawProgressFirst {
+  first: Boolean!
+}
+
+type TaskFlawProgressNotShrinking {
+  previous: [TaskFlaw!]!
+}
+
+type TaskFlawProgressShrunk {
+  shrunk: Boolean!
+}
+
+type TaskFlawRejection {
+  verificationId: String!
+  authorityKind: CompletionAuthorityKind!
+  authorityActor: String!
+  flaws: [TaskFlaw!]!
+  progress: TaskFlawProgress!
+  rejectedAt: String!
 }
 
 union TaskHandoff = TaskHandoffDecoded | TaskHandoffUnreadable

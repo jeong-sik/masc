@@ -3595,6 +3595,109 @@ let task_unanswered_rejection_typ =
             | Workspace.Rejection_delivered _ -> Task_rejection_delivered)
       ]
 
+(* A Task's committed rejections that named flaws, oldest first, each with
+   how its flaws compare with the chain's baseline (RFC
+   a-production-template-brings-qualified-desks-and-typed-checks D5). *)
+let task_flaw_typ =
+  Schema.obj "TaskFlaw"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (flaw : Rejection_flaws.flaw) -> flaw.id)
+      ; Schema.field "description"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (flaw : Rejection_flaws.flaw) -> flaw.description)
+      ]
+
+let task_flaws_typ = Schema.non_null (Schema.list (Schema.non_null task_flaw_typ))
+
+let task_flaw_progress_first_typ =
+  Schema.obj "TaskFlawProgressFirst"
+    ~fields:
+      [ Schema.field "first"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let task_flaw_progress_shrunk_typ =
+  Schema.obj "TaskFlawProgressShrunk"
+    ~fields:
+      [ Schema.field "shrunk"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let task_flaw_progress_not_shrinking_typ =
+  Schema.obj "TaskFlawProgressNotShrinking"
+    ~fields:
+      [ Schema.field "previous"
+          ~doc:"The baseline's flaws: the latest earlier rejection that shrank or came first."
+          ~typ:task_flaws_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (previous : Rejection_flaws.t) ->
+            Rejection_flaws.to_list previous)
+      ]
+
+let task_flaw_progress_typ : (ctx, [ `TaskFlawProgress ]) Schema.abstract_typ =
+  Schema.union "TaskFlawProgress"
+
+let flaw_progress_as_first =
+  Schema.add_type task_flaw_progress_typ task_flaw_progress_first_typ
+
+let flaw_progress_as_shrunk =
+  Schema.add_type task_flaw_progress_typ task_flaw_progress_shrunk_typ
+
+let flaw_progress_as_not_shrinking =
+  Schema.add_type task_flaw_progress_typ task_flaw_progress_not_shrinking_typ
+
+let wrap_task_flaw_progress = function
+  | Masc_domain.Flaw_rejection.First -> flaw_progress_as_first ()
+  | Masc_domain.Flaw_rejection.Shrunk -> flaw_progress_as_shrunk ()
+  | Masc_domain.Flaw_rejection.Not_shrinking { previous } ->
+      flaw_progress_as_not_shrinking previous
+
+let task_flaw_rejection_typ =
+  Schema.obj "TaskFlawRejection"
+    ~fields:
+      [ Schema.field "verificationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Masc_domain.Flaw_rejection.t) ->
+            row.verification_id)
+      ; Schema.field "authorityKind"
+          ~typ:(Schema.non_null completion_authority_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Masc_domain.Flaw_rejection.t) ->
+            match row.authority with
+            | Masc_domain.System_llm_agent _ -> Ak_system_llm_agent
+            | Masc_domain.Human_operator _ -> Ak_human_operator)
+      ; Schema.field "authorityActor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Masc_domain.Flaw_rejection.t) ->
+            Masc_domain.completion_authority_actor row.authority)
+      ; Schema.field "flaws"
+          ~doc:"In the order the rejection named them."
+          ~typ:task_flaws_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Masc_domain.Flaw_rejection.t) ->
+            Rejection_flaws.to_list row.flaws)
+      ; Schema.field "progress"
+          ~typ:(Schema.non_null task_flaw_progress_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Masc_domain.Flaw_rejection.t) ->
+            wrap_task_flaw_progress row.progress)
+      ; Schema.field "rejectedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Masc_domain.Flaw_rejection.t) ->
+            row.rejected_at)
+      ]
+
 let task_handoff_decoded_typ =
   Schema.obj "TaskHandoffDecoded"
     ~fields:
@@ -3823,6 +3926,15 @@ let entity_graph : entity_graph_types =
                   |> Result.map (fun mt ->
                          StringMap.find_opt t.id mt.mt_unanswered_by_task_id)
                   |> Result.map_error Gql_field_error.failed)
+            ; Schema.field "flawRejections"
+                ~doc:
+                  "The Task's committed rejections that named flaws, oldest \
+                   first."
+                ~typ:
+                  (Schema.non_null
+                     (Schema.list (Schema.non_null task_flaw_rejection_typ)))
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.flaw_rejections)
             ; Schema.field "handoff"
                 ~typ:task_handoff_typ
                 ~args:Arg.[]

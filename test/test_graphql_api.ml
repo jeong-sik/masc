@@ -5765,6 +5765,111 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   Alcotest.(check bool) "unavailable detail non-empty" true
     (String.length (unavailable |> member "detail" |> to_string) > 0)
 
+(* A Task's flaw rejections read as the chain stored them: oldest first, each
+   with its authority, its flaws in the order named, and its progress. A
+   rejection that did not shrink names the baseline's flaws. A Task with no
+   such rejection has an empty list. *)
+let test_task_flaw_rejections_read_as_stored () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let authority = Masc_domain.System_llm_agent { agent_run_id = "judge-1" } in
+  let flaws ids =
+    ok_or_fail "flaws"
+      (Rejection_flaws.of_list
+         (List.map
+            (fun id -> { Rejection_flaws.id; description = "fix " ^ id })
+            ids)
+      |> Result.map_error Rejection_flaws.refusal_to_string)
+  in
+  let row verification_id ids progress rejected_at : Masc_domain.Flaw_rejection.t =
+    { verification_id; authority; flaws = flaws ids; progress; rejected_at }
+  in
+  let rows =
+    [ row "vrf-1" [ "alt-text"; "contrast" ] Masc_domain.Flaw_rejection.First
+        "2026-12-17T01:00:00Z";
+      row "vrf-2" [ "alt-text" ] Masc_domain.Flaw_rejection.Shrunk
+        "2026-12-17T02:00:00Z";
+      row "vrf-3" [ "alt-text"; "focus-order" ]
+        (Masc_domain.Flaw_rejection.Not_shrinking { previous = flaws [ "alt-text" ] })
+        "2026-12-17T03:00:00Z" ]
+  in
+  let in_progress =
+    Masc_domain.InProgress
+      { assignee = "keeper-p"; started_at = "2026-12-17T00:00:00Z" }
+  in
+  write_test_tasks config
+    [ { (make_test_task ~id:"t-flaws" ~title:"Rejected thrice"
+           ~created_at:"2026-12-17T00:00:00Z" in_progress)
+        with flaw_rejections = rows };
+      make_test_task ~id:"t-clean" ~title:"Never rejected"
+        ~created_at:"2026-12-17T00:00:01Z" in_progress ];
+  let query =
+    {|{
+        tasks {
+          ... on TasksSnapshot {
+            currentTasks {
+              taskId
+              flawRejections {
+                verificationId
+                authorityKind
+                authorityActor
+                flaws { id description }
+                progress {
+                  __typename
+                  ... on TaskFlawProgressFirst { first }
+                  ... on TaskFlawProgressShrunk { shrunk }
+                  ... on TaskFlawProgressNotShrinking { previous { id } }
+                }
+                rejectedAt
+              }
+            }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let tasks =
+    exec_ok ~config query |> member "data" |> member "tasks"
+    |> member "currentTasks" |> to_list
+  in
+  let rejections task_id =
+    match
+      List.find_opt
+        (fun row -> String.equal (row |> member "taskId" |> to_string) task_id)
+        tasks
+    with
+    | Some row -> row |> member "flawRejections" |> to_list
+    | None -> Alcotest.failf "no row for %s" task_id
+  in
+  let ids json = json |> to_list |> List.map (fun f -> f |> member "id" |> to_string) in
+  let rows = rejections "t-flaws" in
+  Alcotest.(check (list string)) "oldest first"
+    [ "vrf-1"; "vrf-2"; "vrf-3" ]
+    (List.map (fun row -> row |> member "verificationId" |> to_string) rows);
+  Alcotest.(check (list string)) "the progress of each"
+    [ "TaskFlawProgressFirst"; "TaskFlawProgressShrunk";
+      "TaskFlawProgressNotShrinking" ]
+    (List.map
+       (fun row -> row |> member "progress" |> member "__typename" |> to_string)
+       rows);
+  (match rows with
+   | [ first; _; stopped ] ->
+       Alcotest.(check (list string)) "the flaws in the order named"
+         [ "alt-text"; "contrast" ] (first |> member "flaws" |> ids);
+       Alcotest.(check string) "a flaw's description" "fix contrast"
+         (first |> member "flaws" |> to_list |> List.rev |> List.hd
+          |> member "description" |> to_string);
+       Alcotest.(check string) "the authority's kind" "SYSTEM_LLM_AGENT"
+         (first |> member "authorityKind" |> to_string);
+       Alcotest.(check string) "the authority's actor" "judge-1"
+         (first |> member "authorityActor" |> to_string);
+       Alcotest.(check string) "the time it was committed"
+         "2026-12-17T01:00:00Z" (first |> member "rejectedAt" |> to_string);
+       Alcotest.(check (list string)) "the baseline it did not shrink from"
+         [ "alt-text" ] (stopped |> member "progress" |> member "previous" |> ids)
+   | _ -> Alcotest.fail "three rejections");
+  Alcotest.(check int) "a Task never rejected with flaws has none" 0
+    (List.length (rejections "t-clean"))
+
 let test_tasks_connection_keyset_prepend_eviction_and_bad_cursor () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let t1 =
@@ -11834,6 +11939,8 @@ let () =
     ; ( "tasks"
       , [ test_case "all 6 TaskLifecycle variants, goalId, contract, and TasksBacklogUnavailable"
             `Quick test_tasks_query_all_lifecycles_and_unavailable
+        ; test_case "a Task's flaw rejections read as stored"
+            `Quick test_task_flaw_rejections_read_as_stored
         ; test_case "tasksConnection keyset pagination (prepend, eviction, bad cursor)"
             `Quick test_tasks_connection_keyset_prepend_eviction_and_bad_cursor
         ; test_case "Query.node resolves Task, VerificationRun, KeeperGroup (incl. ungrouped) and enforces auth"

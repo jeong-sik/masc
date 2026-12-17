@@ -86,6 +86,7 @@ type slack_event =
       ; user_id : string
       ; text : string
       ; ts : string
+      ; bot_id : string option
       ; files : inbound_file list
       ; team_id : string option
       ; sender_team_id : string option
@@ -672,6 +673,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; user_id
            ; text
            ; ts
+           ; bot_id = string_field_opt "bot_id" payload
            ; files = decode_inbound_files payload
            ; team_id
            ; sender_team_id = sender_team_id payload

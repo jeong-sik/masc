@@ -62,6 +62,34 @@ let a_linked_writer_who_may_not_talk_is_told_so () =
   nothing_kept_of rig "U0MEMBER1"
 ;;
 
+(* The account is one the gate admits, so only [bot_id] keeps the mention from
+   a turn. Without it two Keepers' apps could go on answering each other. *)
+let a_mention_a_bot_wrote_starts_no_turn () =
+  Rig.with_rig @@ fun rig ->
+  let mention ~ts extra =
+    let payload =
+      `Assoc
+        ([ "type", `String "app_mention"; "channel", `String Rig.channel
+         ; "user", `String "U0ADMIN1"; "user_team", `String Rig.team
+         ; "text", `String "<@UBOT> done"; "ts", `String ts ]
+         @ extra)
+    in
+    match
+      Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some Rig.host_team)
+        ~event_type:"app_mention" ~payload
+    with
+    | Ok event -> Rig.receipt_label (rig.submit event)
+    | Error error -> fail error
+  in
+  check string "a bot's mention is dropped" "bot_echo"
+    (mention ~ts:"1710000000.000021" [ "bot_id", `String "B0OTHER" ]);
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check string "a person's mention is taken" "durable" (mention ~ts:"1710000000.000022" []);
+  rig.drain ();
+  check int "one turn" 1 !(rig.turns)
+;;
+
 (* A channel bound to no Keeper drops the event unread, so nobody's name is
    looked up for it. *)
 let an_event_dropped_unread_names_nobody () =
@@ -207,6 +235,7 @@ let () =
         ; test_case "a linked writer not allowed" `Quick a_linked_writer_who_may_not_talk_is_told_so
         ; test_case "the writer's own workspace" `Quick
             a_mention_is_judged_by_the_writers_own_workspace
+        ; test_case "a mention a bot wrote" `Quick a_mention_a_bot_wrote_starts_no_turn
         ; test_case "an event dropped unread" `Quick an_event_dropped_unread_names_nobody
         ] )
     ; "reaction", Slack_reaction_turn_cases.cases

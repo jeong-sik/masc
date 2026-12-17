@@ -518,12 +518,11 @@ let ambiguous_slack installed ~directory ~keeper ~channel ~message =
 ;;
 
 (* A valid JSON edit can move a newer ticket out of a routing index.
-   Verify the skipped interval before exposing the selected older answer.
-   Reads use the same transaction. The digest covers the exact v1 bytes. *)
-let verify_gap db ~keeper ~after ~before ~clock =
-  let range = match clock with
-    | `Admission -> "ticket > ? AND ticket < ?"
-    | `Settlement -> "ticket IN (SELECT ticket FROM fork_events WHERE sequence > ? AND sequence < ?)" in
+   Verify the tickets settled in the skipped interval before exposing the
+   selected older proposal. Reads use the same transaction. The digest
+   covers the exact v1 bytes. *)
+let verify_gap db ~keeper ~after ~before =
+  let range = "ticket IN (SELECT ticket FROM fork_events WHERE sequence > ? AND sequence < ?)" in
   let* moved = query db ({|
       SELECT 1 FROM forks WHERE json_valid(input)
        AND keeper IS NOT json_extract(input,'$[0]')
@@ -542,46 +541,6 @@ let verify_gap db ~keeper ~after ~before ~clock =
           if String.equal digest (Data.to_string_exn (Sql.column stmt 1))
           then check_next () else Error (Corrupt "fork history changed between snapshots") in
       check_next ())
-;;
-
-type exchange = { previous_id : string; question : string; answer : string }
-
-let previous_exchange (row : row) =
-  let module D = Keeper_fork_dialogue in
-  let current = row.input in
-  match current.source with
-  | Thought _ | Panel _ | Panel_delivery _ -> Error (Invalid "not a conversation")
-  | Dialogue d ->
-    (* The last matching ticket is a barrier, including a failure or
-       cancellation. Falling back past it could revive a superseded reply. *)
-    read row.database (fun db ->
-      let* invalid = query db
-        "SELECT 1 FROM forks WHERE keeper=? AND NOT json_valid(input) LIMIT 1"
-        Data.[TEXT current.keeper] in
-      if invalid <> [] then Error (Corrupt "unreadable conversation history") else
-      let* previous = select row.database db {|
-         WHERE json_valid(f.input) AND json_extract(f.input,'$[9][0]')='dialogue'
-           AND f.keeper=? AND json_extract(f.input,'$[1]')=? AND json_extract(f.input,'$[2]')=?
-           AND f.ticket<? ORDER BY f.ticket DESC LIMIT 1|}
-           Data.[TEXT current.keeper;TEXT current.trace;TEXT current.parent;INT row.ticket] in
-      match previous with
-      | [] -> Ok None
-      | [{input={source=Dialogue origin;_} as input;phase;id;ticket;_}] ->
-        (match Laws.settled phase with
-         | Some (Applied (draft,_)) ->
-           let same_lifetime = String.equal input.keeper current.keeper
-             && String.equal input.trace current.trace && String.equal input.persona current.persona in
-           let same a b = D.same_reader a b ~same_lifetime in
-           if Laws.recallable same (fun x y -> Int64.compare x y < 0)
-                (D.verified origin ~answer:draft.text) Scoped d origin row.ticket ticket phase
-           then (
-             let* () = verify_gap db ~keeper:current.keeper ~after:ticket ~before:row.ticket
-               ~clock:`Admission in
-             Ok (Some {previous_id=id;question=input.context;answer=draft.text}))
-           else Ok None
-         | None | Some (Proposed _ | Cancelled | Failed _ | Uncertain _) -> Ok None)
-      | [{input={source=(Thought _ | Panel _ | Panel_delivery _);_};_}] | _ :: _ :: _ ->
-        Error (Corrupt "unexpected conversation predecessor"))
 ;;
 
 let panel_claimed installed ~directory ~keeper ~event =
@@ -630,8 +589,7 @@ let previous_proposal (row:row) ~position ~same_route =
   let choose db = function
     | None -> Ok None
     | Some (sequence,peer) ->
-      let* () = verify_gap db ~keeper:row.input.keeper ~after:sequence ~before:position
-          ~clock:`Settlement in
+      let* () = verify_gap db ~keeper:row.input.keeper ~after:sequence ~before:position in
       Ok (Some peer) in
   let rec find best db stmt =
     let rc = Sql.step stmt in

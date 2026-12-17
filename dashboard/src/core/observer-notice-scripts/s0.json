@@ -1,0 +1,181 @@
+{
+  "duration_ms": 60000,
+  "steps": [
+    {
+      "id": "s0.turn_preview",
+      "at_ms": 2000,
+      "change": null,
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_turn_preview_changed", "name": "k1"}}],
+      "frames": [{"kind": "raw", "event": {"type": "keeper_turn_preview_changed", "name": "k1"}}],
+      "reads": {}
+    },
+    {
+      "id": "s0.chat_appended",
+      "at_ms": 6000,
+      "change": null,
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_chat_appended", "name": "k1"}}],
+      "frames": [{"kind": "raw", "event": {"type": "keeper_chat_appended", "name": "k1"}}],
+      "reads": {}
+    },
+    {
+      "id": "s0.tool_call",
+      "at_ms": 10000,
+      "change": null,
+      "inputs": [{"kind": "input", "input": {"tag": "Keeper_tool_call", "keeper": "k1"}}],
+      "frames": [
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
+        {"kind": "notice", "topic": "tool_metrics"},
+        {"kind": "notice", "topic": "gate_tool_events"},
+        {"kind": "notice", "topic": "ide_events"},
+        {"kind": "notice", "topic": "activity"},
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "tools", "via": "tools"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.agent_core",
+      "at_ms": 14000,
+      "change": null,
+      "inputs": [{"kind": "input", "input": {"tag": "Agent_core", "keeper": "k1", "change": "Tool_completed"}}],
+      "frames": [
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.telemetry_sample",
+      "at_ms": 18000,
+      "change": null,
+      "inputs": [{"kind": "input", "input": {"tag": "Telemetry_sample"}}],
+      "frames": [
+        {"kind": "notice", "topic": "telemetry"},
+        {"kind": "notice", "topic": "model_metrics"},
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.memory_health",
+      "at_ms": 22000,
+      "change": null,
+      "note": "k1's memory is written. The memory health watcher announces both memory datasets (server_memory_health_broadcast.ml:46-52).",
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "workspace_dataset_changed", "dataset": "memory_health", "keeper": "k1"}},
+        {"kind": "raw_event", "event": {"type": "workspace_dataset_changed", "dataset": "world_memory"}}
+      ],
+      "frames": [
+        {"kind": "dataset", "dataset": "memory_health", "keeper": "k1"},
+        {"kind": "dataset", "dataset": "world_memory"},
+        {"kind": "notice", "topic": "keeper_memory_health", "keeper": "k1"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.async_requests",
+      "at_ms": 26000,
+      "change": null,
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_async_requests_changed", "name": "k1"}}],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_async_requests_changed", "name": "k1"}},
+        {"kind": "notice", "topic": "async_requests", "keeper": "k1"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.tool_approval_mode",
+      "at_ms": 30000,
+      "change": null,
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}}],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.gate_rules",
+      "at_ms": 34000,
+      "change": null,
+      "inputs": [{"kind": "raw_event", "event": {"type": "approval_rules_changed"}}],
+      "frames": [
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "gate_tool_events"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.keeper_asks",
+      "at_ms": 38000,
+      "change": null,
+      "inputs": [{"kind": "raw_event", "event": {"type": "keeper_asks_changed", "name": "k1"}}],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_asks_changed", "name": "k1"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.k2_plain_line_in",
+      "at_ms": 42000,
+      "change": {"do": "queue_enqueue_plain", "keeper": "k2"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.k2_plain_line_cancel",
+      "at_ms": 46000,
+      "change": {"do": "queue_cancel_by_operator", "keeper": "k2"},
+      "inputs": [
+        {"kind": "raw_event", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw_event", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
+      ],
+      "frames": [
+        {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
+        {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
+        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
+        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tools", "via": "tools"}
+      ],
+      "reads": {}
+    },
+    {
+      "id": "s0.board",
+      "at_ms": 50000,
+      "change": null,
+      "inputs": [{"kind": "input", "input": {"tag": "Board"}}],
+      "frames": [{"kind": "board"}],
+      "reads": {}
+    },
+    {
+      "id": "s0.shell_same_body",
+      "at_ms": 54000,
+      "change": null,
+      "note": "The Shell is rebuilt and its body is unchanged.",
+      "inputs": [{"kind": "input", "input": {"tag": "Workspace_agent_signal", "agent": "a1"}}],
+      "frames": [
+        {"kind": "notice", "topic": "ide_presence"},
+        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"}
+      ],
+      "reads": {}
+    }
+  ]
+}

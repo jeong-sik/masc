@@ -7,12 +7,12 @@
     group check's failures use. *)
 
 (** [rows] and, after them, the rejection of [verification_id] with its
-    progress against [rows]. Refuses a verification id [rows] already
-    hold. *)
+    progress against [rows]; and that new row. Refuses a verification id
+    [rows] already hold. *)
 val append
   :  Types_core.Flaw_rejection.t list
   -> verification_id:string
   -> authority:Types_core.completion_authority
   -> flaws:Rejection_flaws.t
   -> rejected_at:string
-  -> (Types_core.Flaw_rejection.t list, string) result
+  -> (Types_core.Flaw_rejection.t list * Types_core.Flaw_rejection.t, string) result

@@ -151,6 +151,14 @@ let observe_task_fn
   : (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
   = Atomic.make (fun _config _observation -> ())
 
+(** What a committed verdict decided. A rejection that named flaws carries
+    the progress of the row its commit appended to the Task (RFC
+    a-production-template-brings-qualified-desks-and-typed-checks D5). *)
+type decision_outcome =
+  | Decided_approval
+  | Decided_rejection
+  | Decided_flaw_rejection of Masc_domain.Flaw_rejection.progress
+
 type patchbay_task_observation =
   | Transition of task_observation
   | Creation of { task : Masc_domain.task; goal_id : string option }
@@ -159,8 +167,8 @@ type patchbay_task_observation =
       ; producer : string
       ; verification_id : string
       ; authority : Masc_domain.completion_authority
-      ; verdict : Masc_domain.completion_verdict
-      ; details : Yojson.Safe.t
+      ; outcome : decision_outcome
+      ; details : (string * Yojson.Safe.t) list
       }
 
 let prepare_patchbay_task_source_fn

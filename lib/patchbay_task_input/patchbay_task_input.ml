@@ -5,9 +5,28 @@ include Patchbay_causes
 let text s = String.trim s <> ""
 let unique values = List.compare_lengths values (List.sort_uniq Stdlib.compare values) = 0
 
+module Flaw_progress = struct
+  type t = First | Shrunk | Not_shrinking
+
+  let to_string = function
+    | First -> "first" | Shrunk -> "shrunk" | Not_shrinking -> "not_shrinking"
+
+  let all = [ First; Shrunk; Not_shrinking ]
+  let of_string raw = List.find_opt (fun p -> String.equal (to_string p) raw) all
+  let to_yojson p = `String (to_string p)
+
+  let of_yojson = function
+    | `String raw ->
+        Option.to_result ~none:("unknown flaw progress: " ^ raw) (of_string raw)
+    | _ -> Error "flaw progress is not a string"
+
+  let pp fmt p = Format.pp_print_string fmt (to_string p)
+end
+
 type work =
   | Submitted | Completed | Claimed | Started | Cancelled | Released
   | Created | Approved of string | Rejected of string
+  | Rejected_with_flaws of { producer : string; progress : Flaw_progress.t }
   [@@deriving yojson, show]
 let move : Action.t -> work = function
   | Submit_for_verification -> Submitted | Done_action -> Completed
@@ -15,10 +34,11 @@ let move : Action.t -> work = function
 let action : work -> Action.t option = function
   | Submitted -> Some Submit_for_verification | Completed -> Some Done_action
   | Claimed -> Some Claim | Started -> Some Start | Cancelled -> Some Cancel | Released -> Some Release
-  | Created | Approved _ | Rejected _ -> None
+  | Created | Approved _ | Rejected _ | Rejected_with_flaws _ -> None
 let is_progress = function
   | Submitted | Completed -> true
-  | Claimed | Started | Cancelled | Released | Created | Approved _ | Rejected _ -> false
+  | Claimed | Started | Cancelled | Released | Created | Approved _ | Rejected _
+  | Rejected_with_flaws _ -> false
 
 type links = Known of string list | Awaiting_index [@@deriving show]
 let links_to_yojson = function
@@ -52,9 +72,13 @@ let event_kind_of_yojson = function
   | `String _ as raw -> Action.of_yojson raw |> Result.map move
   | raw ->
       Result.bind (work_of_yojson raw) (function
-        | (Created | Approved _ | Rejected _) as work -> Ok work
+        | (Created | Approved _ | Rejected _ | Rejected_with_flaws _) as work -> Ok work
         | Submitted | Completed | Claimed | Started | Cancelled | Released ->
             Error "Task transition evidence requires its action tag")
+
+(* The key a rejection that named flaws writes its progress under, in the
+   source the outbox row is checked against. *)
+let flaw_progress_key = "flaw_progress"
 
 type evidence = { occurrence : string; task : string; work : event_kind [@key "action"];
                   revision : string; details : string } [@@deriving yojson]
@@ -75,7 +99,7 @@ let matches_routing (input:intent) fields =
         | Some (`String id), Known [goal] -> String.equal id goal
         | _, (Known _ | Awaiting_index) -> false in
       input.owner = None && creator_matches && goal_matches
-  | Approved producer | Rejected producer ->
+  | Approved producer | Rejected producer | Rejected_with_flaws { producer; progress = _ } ->
       input.owner = Some producer &&
       (match input.actor with
        | Some actor -> field "authority_actor" = Some (`String actor)
@@ -104,9 +128,9 @@ let check_evidence ?input (row : evidence) =
         && List.for_all (fun key -> get key = Some `Null || trimmed key)
              ["goal_id"; "predecessor_task_id"]
         && Revision.task_created_revision_digest ~task_id:row.task = row.revision in
-      let decision producer verdict extra =
-        only [ "task_id"; "producer"; "authority_kind"; "authority_actor"; "verification_id";
-               "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] &&
+      let decision ?(extra_keys = []) producer verdict extra =
+        only ([ "task_id"; "producer"; "authority_kind"; "authority_actor"; "verification_id";
+                "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] @ extra_keys) &&
         text producer && field "task_id" row.task && field "producer" producer
         && field "verification_id" row.occurrence && field "verdict" verdict
         && row.revision = row.occurrence && status "authority_actor"
@@ -119,6 +143,9 @@ let check_evidence ?input (row : evidence) =
         | Approved producer -> decision producer "approved" "notes" &&
             (get "notes" = None || trimmed "notes")
         | Rejected producer -> decision producer "rejected" "reason" && status "reason"
+        | Rejected_with_flaws { producer; progress } ->
+            decision ~extra_keys:[flaw_progress_key] producer "rejected" "reason" && status "reason"
+            && field flaw_progress_key (Flaw_progress.to_string progress)
         | Submitted | Completed | Claimed | Started | Cancelled | Released ->
             status "from_status" && status "to_status"
             && Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) = row.details

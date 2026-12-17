@@ -36,7 +36,7 @@ let verdict ~producer verdict event_id : S.trigger_envelope =
     event_id;
     source = FC.Mod_verifier;
     subject_key = "task-1";
-    fact = S.Verification_verdict { verdict; producer = Some producer };
+    fact = S.Verification_verdict { verdict; producer = Some producer; flaw_progress = None };
     refs = [];
     actor = Some "verifier";
   }

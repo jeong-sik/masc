@@ -240,6 +240,7 @@ const GROUP_DEFAULT_OUT_PORTS: readonly string[] = [
   'task_created',
   'verdict_approved',
   'verdict_rejected',
+  'verdict_stopped',
   'approval_requested',
   'approval_approved',
   'approval_rejected',

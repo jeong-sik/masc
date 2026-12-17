@@ -70,6 +70,7 @@ let verdict ~producer ~task ~verification judgment =
       task_id = task;
       verification_id = verification;
       verdict = judgment;
+      flaw_progress = None;
       goals = P.Goals_linked [];
       producer = Some producer;
       actor = Some "verifier-run";

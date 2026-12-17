@@ -1,4 +1,5 @@
 module FC = Patchbay_first_class
+module Flaw_progress = Patchbay_task_input.Flaw_progress
 
 type verdict =
   | Verdict_approved
@@ -109,6 +110,7 @@ type trigger_fact =
   | Verification_verdict of {
       verdict : verdict;
       producer : string option;
+      flaw_progress : Flaw_progress.t option;
     }
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
@@ -168,7 +170,7 @@ let trigger_fact_to_string = function
   | Goal_phase_changed phase ->
       "goal_phase_changed:" ^ goal_phase_to_string phase
   | Goal_criterion_reviewed -> "goal_criterion_reviewed"
-  | Verification_verdict { verdict; producer = _ } ->
+  | Verification_verdict { verdict; producer = _; flaw_progress = _ } ->
       "verification_verdict:" ^ verdict_to_string verdict
   | Addon_output_committed { output_id } ->
       "addon_output_committed:" ^ output_id
@@ -328,9 +330,25 @@ let out_ports_of_fact = function
   | Task_transitioned Task_released -> []
   | Goal_phase_changed phase -> [ FC.Out_goal_phase_changed; out_port_of_goal_phase phase ]
   | Goal_criterion_reviewed -> [ FC.Out_goal_criterion_reviewed ]
-  | Verification_verdict { verdict = Verdict_approved; producer = _ } ->
+  | Verification_verdict
+      { verdict = Verdict_approved; producer = _; flaw_progress = _ } ->
       [ FC.Out_verdict_approved ]
-  | Verification_verdict { verdict = Verdict_rejected; producer = _ } ->
+  (* A rejection whose flaws did not shrink also rings [verdict_stopped], so
+     a cable on [verdict_rejected] still hears it (RFC
+     a-production-template-brings-qualified-desks-and-typed-checks D5). *)
+  | Verification_verdict
+      {
+        verdict = Verdict_rejected;
+        producer = _;
+        flaw_progress = Some Flaw_progress.Not_shrinking;
+      } ->
+      [ FC.Out_verdict_rejected; FC.Out_verdict_stopped ]
+  | Verification_verdict
+      {
+        verdict = Verdict_rejected;
+        producer = _;
+        flaw_progress = None | Some (Flaw_progress.First | Flaw_progress.Shrunk);
+      } ->
       [ FC.Out_verdict_rejected ]
   | Addon_output_committed { output_id } -> [ FC.Out_addon_output output_id ]
   | Addon_action_completed { action_id } ->
@@ -494,7 +512,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
   | Filter_any -> true
   | Filter_verdict expected -> (
       match env.fact with
-      | Verification_verdict { verdict = actual; producer = _ } ->
+      | Verification_verdict { verdict = actual; producer = _; flaw_progress = _ } ->
           equal_verdict expected actual
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created

@@ -32,7 +32,7 @@ from aiohttp.test_utils import TestServer  # noqa: E402
 
 from models import ReadingSongModel, SegmentKind, StationConfig, TrackSource  # noqa: E402
 from reading_song_model import (  # noqa: E402
-    MAX_REPLY_BYTES, Candidate, Miss, Missed, Picked, ask, candidates, judge, prompt, request_body,
+    MAX_REPLY_BYTES, Answer, Candidate, Miss, Missed, Picked, ask, candidates, judge, prompt, request_body,
 )
 from store import RadioStore  # noqa: E402
 
@@ -239,13 +239,32 @@ def private(path: Path, data: bytes) -> None:
         stream.write(data)
 
 
-class DryRunTests(unittest.IsolatedAsyncioTestCase):
-    """The dry run asks for every chapter against a copy of the station (RFC #60115 §6).
+def listed_songs(text: str) -> list[tuple[str, str]]:
+    """(number, title) of every candidate in a prompt, in the order sent."""
+    rows = text.split("[후보: 번호 | 가수 | 제목 | 태그]\n", 1)[1].splitlines()
+    return [(cells[0], cells[2]) for cells in (row.split(" | ") for row in rows if row)]
 
-    One book reads in two chapters, A-B and C-D. Presenter songs 0 and 1 aired
-    this week, and so did another upload of song 0. Song 2 aired half an hour
-    ago and the one-hour repeat rule holds it back.
-    The stand-in model always answers with one number.
+
+def a_place(label: str) -> Callable[[str], str]:
+    """A stand-in model that names the same place in every list."""
+    return lambda _text: label
+
+
+def a_song(*titles: str) -> Callable[[str], str]:
+    """A stand-in model that names the first of `titles` it is offered."""
+    def pick(text: str) -> str:
+        offered = dict((title, label) for label, title in listed_songs(text))
+        return next(offered[t] for t in titles if t in offered)
+    return pick
+
+
+class DryRunTests(unittest.IsolatedAsyncioTestCase):
+    """The dry run asks for every chapter twice against a copy of the station (RFC #60115 §6).
+
+    One book reads in two chapters, A-B and C-D. Presenter songs 0, 1 and 4
+    aired this week, and so did song 3, another upload of song 0. In the
+    station's order the list is 0, 3, 1, 4. Song 2 aired half an hour ago and
+    the one-hour repeat rule holds it back.
     """
 
     def setUp(self):
@@ -259,7 +278,8 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         store = RadioStore(self.root / "state")
         for n, ago in enumerate((7200, 5400, 1800)):
             self.aired(store, f"songaaaaaa{n}", now - ago)
-        self.aired(store, "songaaaaaa3", now - 4000, title="Song songaaaaaa0 (Official Video)")
+        self.aired(store, "songaaaaaa3", now - 6000, title="Song songaaaaaa0 (Official Video)")
+        self.aired(store, "songaaaaaa4", now - 4500)
         store.save_reading_measurements({})
         book = {
             "id": "unsu", "title": "Unsu", "author": "Hyeon Jin-geon", "author_died": 1943,
@@ -291,12 +311,13 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
         self.lengths[f"reading-{digest}.mp3"] = float(seconds)
         return {"sha256": digest, "seconds": seconds, "text": text}
 
-    async def dry_run(self, pick: str) -> tuple[int, list[dict], list[str]]:
+    async def dry_run(self, pick: Callable[[str], str]) -> tuple[int, list[dict], list[str]]:
         prompts: list[str] = []
 
         async def handler(request: web.Request) -> web.Response:
-            prompts.append((await request.json())["prompt"])
-            return web.Response(body=envelope({"pick": pick, "why": "비"}), content_type="application/json")
+            text = (await request.json())["prompt"]
+            prompts.append(text)
+            return web.Response(body=envelope({"pick": pick(text), "why": "비"}), content_type="application/json")
 
         script = load_dry_run()
         args = script.argparse.Namespace(
@@ -309,58 +330,98 @@ class DryRunTests(unittest.IsolatedAsyncioTestCase):
             code = await script.run(args)
         return code, [json.loads(line) for line in out.getvalue().splitlines()], prompts
 
-    async def test_every_chapter_is_asked_once_and_a_picked_song_leaves_the_list(self):
-        code, lines, prompts = await self.dry_run("s0")
+    async def test_a_model_that_reads_the_songs_names_the_same_song_in_both_orders(self):
+        code, lines, prompts = await self.dry_run(a_song("Song songaaaaaa0", "Song songaaaaaa1"))
         self.assertEqual(code, 0)
-        self.assertEqual([(line["chapter"], line["candidates"], line["outcome"], line["pick"]["track_id"])
-                          for line in lines[:-1]], [(1, 3, "picked", "songaaaaaa0"), (2, 1, "picked", "songaaaaaa1")])
+        self.assertEqual([(line["chapter"], line["candidates"], line["agreed"], line["listed"]["pick"]["label"],
+                           line["reversed"]["pick"]["label"], line["listed"]["pick"]["track_id"])
+                          for line in lines[:-1]],
+                         [(1, 4, True, "s0", "s3", "songaaaaaa0"), (2, 2, True, "s0", "s1", "songaaaaaa1")])
         self.assertEqual(lines[-1] | {"slowest_ms": None},
-                         {"summary": True, "refused_books": 0, "chapters": 2, "answered": 2, "picked": 2,
-                          "slowest_ms": None, "timeout_seconds": 30, "pass": True})
-        self.assertIn("piece A\npiece B", prompts[0])
-        self.assertNotIn("piece C", prompts[0])
-        self.assertIn("piece C\npiece D", prompts[1])
+                         {"summary": True, "refused_books": 0, "chapters": 2, "questions": 4, "answered": 4,
+                          "picked": 2, "agreed": 2, "slowest_ms": None, "timeout_seconds": 30, "pass": True})
+        self.assertEqual(len(prompts), 4)
+        self.assertEqual([title for _label, title in listed_songs(prompts[0])],
+                         ["Song songaaaaaa0", "Song songaaaaaa0 (Official Video)", "Song songaaaaaa1",
+                          "Song songaaaaaa4"])
+        self.assertEqual(listed_songs(prompts[1]), [(f"s{n}", title) for n, (_label, title)
+                                                    in enumerate(reversed(listed_songs(prompts[0])))])
+        for text in prompts[:2]:
+            self.assertIn("piece A\npiece B", text)
+            self.assertNotIn("piece C", text)
+        for text in prompts[2:]:
+            self.assertIn("piece C\npiece D", text)
+            # Once song 0 airs, the repeat rule holds back its other upload too.
+            self.assertNotIn("Song songaaaaaa0", text)
         self.assertNotIn("Song songaaaaaa2", "".join(prompts))
-        # Once song 0 airs, the repeat rule holds back its other upload too.
-        self.assertNotIn("Song songaaaaaa0", prompts[1])
+
+    async def test_a_model_that_names_a_place_in_the_list_fails_although_every_number_is_listed(self):
+        code, lines, _prompts = await self.dry_run(a_place("s0"))
+        self.assertEqual(code, 1)
+        self.assertEqual([(line["agreed"], line["listed"]["pick"]["track_id"], line["reversed"]["pick"]["track_id"])
+                          for line in lines[:-1]],
+                         [(False, "songaaaaaa0", "songaaaaaa4"), (False, "songaaaaaa1", "songaaaaaa4")])
+        self.assertEqual({k: lines[-1][k] for k in ("answered", "picked", "agreed", "pass")},
+                         {"answered": 4, "picked": 2, "agreed": 0, "pass": False})
+
+    async def test_another_upload_of_the_same_song_counts_as_the_same_song(self):
+        # Song 3 is listed second, so the last upload of song 0 in each list is a different one.
+        def last_upload(text: str) -> str:
+            return next((label for label, title in reversed(listed_songs(text))
+                         if title.startswith("Song songaaaaaa0")), "s9")
+        _code, lines, _prompts = await self.dry_run(last_upload)
+        first = lines[0]
+        self.assertEqual((first["agreed"], first["listed"]["pick"]["track_id"], first["reversed"]["pick"]["track_id"]),
+                         (True, "songaaaaaa3", "songaaaaaa0"))
 
     async def test_a_run_stops_when_its_list_runs_out(self):
-        private(self.root / "station.toml",
-                b'[station]\nname = "Test"\nsong_cooldown_hours = 1\nunavailable_youtube_embeds = ["songaaaaaa1"]\n')
+        private(self.root / "station.toml", b'[station]\nname = "Test"\nsong_cooldown_hours = 1\n'
+                b'unavailable_youtube_embeds = ["songaaaaaa1", "songaaaaaa4"]\n')
         with self.assertRaisesRegex(ValueError, "unsu chapter 2"):
-            await self.dry_run("s0")
+            await self.dry_run(a_place("s0"))
 
     async def test_the_station_state_is_only_read(self):
-        await self.dry_run("s0")
+        await self.dry_run(a_place("s0"))
         self.assertEqual((self.root / "state" / "radio.sqlite3").read_bytes(), self.db)
         # Loading the reading list installs its recordings into the store it was given.
         self.assertEqual(list((self.root / "state" / "audio").iterdir()), [])
 
     async def test_picks_outside_the_list_fail_the_bar(self):
-        code, lines, _prompts = await self.dry_run("s9")
+        code, lines, _prompts = await self.dry_run(a_place("s9"))
         self.assertEqual(code, 1)
-        self.assertEqual([line["outcome"] for line in lines[:-1]], ["out_of_list", "out_of_list"])
-        self.assertEqual((lines[-1]["answered"], lines[-1]["picked"], lines[-1]["pass"]), (2, 0, False))
+        self.assertEqual([(line["agreed"], line["listed"]["outcome"], line["reversed"]["outcome"])
+                          for line in lines[:-1]], [(False, "out_of_list", "out_of_list")] * 2)
+        self.assertEqual({k: lines[-1][k] for k in ("answered", "picked", "agreed", "pass")},
+                         {"answered": 4, "picked": 0, "agreed": 0, "pass": False})
 
 
 class BarTests(unittest.TestCase):
-    """RFC #60115 §6: every chapter answered, at most one outside the list, no refused book."""
+    """RFC #60115 §6: every question answered, at most one chapter not agreeing, no refused book."""
 
-    def judged(self, misses: list[Miss], *, chapters: int = 17, refused_books: int = 0) -> bool:
-        answers = [Missed(m, None, None, None, 1) for m in misses]
-        answers += [Picked(SONGS[0], None, None, 1)] * (chapters - len(misses))
-        return load_dry_run().summary(answers, refused_books, 240)["pass"]
+    PICKED = Picked(SONGS[0], None, None, 1)
+    OTHER = Picked(SONGS[1], None, None, 1)
 
-    def test_one_answer_outside_the_list_passes_and_two_do_not(self):
+    def judged(self, odd: list[tuple[Answer, Answer]], *, chapters: int = 17, refused_books: int = 0) -> bool:
+        script = load_dry_run()
+        runs = [script.Chapter(listed, flipped, False) for listed, flipped in odd]
+        runs += [script.Chapter(self.PICKED, self.PICKED, True)] * (chapters - len(odd))
+        return script.summary(runs, refused_books, 240)["pass"]
+
+    def test_one_chapter_without_agreement_passes_and_two_do_not(self):
+        out_of_list = Missed(Miss.OUT_OF_LIST, None, None, None, 1)
+        bad_json = Missed(Miss.BAD_JSON, None, None, None, 1)
         self.assertTrue(self.judged([]))
-        self.assertTrue(self.judged([Miss.OUT_OF_LIST]))
-        self.assertTrue(self.judged([Miss.BAD_JSON]))
-        self.assertFalse(self.judged([Miss.OUT_OF_LIST, Miss.BAD_JSON]))
+        for odd in ((self.PICKED, self.OTHER), (out_of_list, self.PICKED), (self.PICKED, bad_json)):
+            with self.subTest(odd=odd):
+                self.assertTrue(self.judged([odd]))
+        self.assertFalse(self.judged([(self.PICKED, self.OTHER), (out_of_list, bad_json)]))
 
-    def test_a_chapter_without_an_answer_fails(self):
+    def test_a_question_without_an_answer_fails_in_either_order(self):
         for miss in (Miss.TIMEOUT, Miss.UNAVAILABLE, Miss.REFUSED):
-            with self.subTest(miss=miss):
-                self.assertFalse(self.judged([miss]))
+            unanswered = Missed(miss, None, None, None, 1)
+            for odd in ((unanswered, self.PICKED), (self.PICKED, unanswered)):
+                with self.subTest(miss=miss, odd=odd):
+                    self.assertFalse(self.judged([odd]))
 
     def test_a_refused_book_or_an_empty_run_fails(self):
         self.assertFalse(self.judged([], refused_books=1))

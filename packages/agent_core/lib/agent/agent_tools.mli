@@ -82,11 +82,17 @@ type tool_use_admission =
   }
 
 val admit_tool_use_names
-  :  unreadable_tool_uses:Llm_provider.Types.unreadable_tool_use list
+  :  stop_reason:Llm_provider.Types.stop_reason
+  -> unreadable_tool_uses:Llm_provider.Types.unreadable_tool_use list
   -> tool_index
   -> Llm_provider.Types.content_block list
   -> tool_use_admission
-(** [unreadable_tool_uses] are the response's calls whose arguments were not
+(** Only [StopToolUse] admits readable ToolUse blocks. Every other final stop
+    reason keeps non-tool content and exact source indices but produces no tool
+    source inventory, unreadable inventory or synthetic name refusal. Raw traces
+    retain the original provider blocks before this canonical narrowing.
+
+    [unreadable_tool_uses] are the response's calls whose arguments were not
     one JSON object. They are not in the blocks and are never admitted, but
     they hold places in [tool_source_map]: the inventory counts every tool call
     the response sent, as a stream that counted its tool blocks saw them. *)

@@ -76,3 +76,38 @@ let execute_dispatch_core eval_hook hooks initial_args run_handler =
         | None -> None))
   in
   (res, (outcome_of_option res))
+
+type response_stop_class =
+| Stop_tool_use
+| End_turn
+| Max_tokens
+| Stop_sequence
+| Refusal
+| Content_filter
+| Repetition_truncation
+| Pause_turn
+| Compaction
+| Context_window_exceeded
+| Unmatched_tool_calls
+| Unknown_stop
+
+(** val all_response_stop_classes : response_stop_class list **)
+
+let all_response_stop_classes =
+  Stop_tool_use :: (End_turn :: (Max_tokens :: (Stop_sequence :: (Refusal :: (Content_filter :: (Repetition_truncation :: (Pause_turn :: (Compaction :: (Context_window_exceeded :: (Unmatched_tool_calls :: (Unknown_stop :: [])))))))))))
+
+(** val tool_execution_admitted : response_stop_class -> bool **)
+
+let tool_execution_admitted = function
+| Stop_tool_use -> true
+| End_turn -> false
+| Max_tokens -> false
+| Stop_sequence -> false
+| Refusal -> false
+| Content_filter -> false
+| Repetition_truncation -> false
+| Pause_turn -> false
+| Compaction -> false
+| Context_window_exceeded -> false
+| Unmatched_tool_calls -> false
+| Unknown_stop -> false

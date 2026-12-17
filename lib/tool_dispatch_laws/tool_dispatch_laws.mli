@@ -33,3 +33,21 @@ val select_handler : 'a1 option -> 'a1 -> 'a1
 val execute_dispatch_core :
   ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1 ->
   'a2) option -> 'a2 option * dispatch_outcome
+
+type response_stop_class =
+| Stop_tool_use
+| End_turn
+| Max_tokens
+| Stop_sequence
+| Refusal
+| Content_filter
+| Repetition_truncation
+| Pause_turn
+| Compaction
+| Context_window_exceeded
+| Unmatched_tool_calls
+| Unknown_stop
+
+val all_response_stop_classes : response_stop_class list
+
+val tool_execution_admitted : response_stop_class -> bool

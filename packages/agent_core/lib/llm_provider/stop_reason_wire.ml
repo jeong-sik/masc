@@ -111,6 +111,28 @@ let reconcile (sr : Types.stop_reason) ~has_tool_blocks : Types.stop_reason =
   | Types.Unknown _ -> sr
 ;;
 
+let response_stop_class_of_stop_reason (reason : Types.stop_reason)
+  : Tool_dispatch_laws.response_stop_class
+  =
+  match reason with
+  | Types.StopToolUse -> Tool_dispatch_laws.Stop_tool_use
+  | Types.EndTurn -> Tool_dispatch_laws.End_turn
+  | Types.MaxTokens -> Tool_dispatch_laws.Max_tokens
+  | Types.StopSequence -> Tool_dispatch_laws.Stop_sequence
+  | Types.Refusal -> Tool_dispatch_laws.Refusal
+  | Types.ContentFilter -> Tool_dispatch_laws.Content_filter
+  | Types.RepetitionTruncation -> Tool_dispatch_laws.Repetition_truncation
+  | Types.PauseTurn -> Tool_dispatch_laws.Pause_turn
+  | Types.Compaction -> Tool_dispatch_laws.Compaction
+  | Types.ContextWindowExceeded -> Tool_dispatch_laws.Context_window_exceeded
+  | Types.UnmatchedToolCalls -> Tool_dispatch_laws.Unmatched_tool_calls
+  | Types.Unknown _ -> Tool_dispatch_laws.Unknown_stop
+;;
+
+let tool_execution_admitted reason =
+  Tool_dispatch_laws.tool_execution_admitted (response_stop_class_of_stop_reason reason)
+;;
+
 [@@@coverage off]
 
 (* === Inline drift-guard tests ===

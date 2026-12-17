@@ -380,22 +380,29 @@ let stage_collect
           events) while advancing [last_progress_at]. *)
        set_lifecycle agent ~first_progress_at:ts ~last_progress_at:ts Running;
        trace_assistant_blocks raw_trace_run response.content;
-       (* Admission runs after the raw trace and before anything derives from
-          the response, because history and tool dispatch read [response.content]
-          separately: normalizing only one of them would leave a tool_result
-          whose tool_use is absent from the transcript. The raw trace above
-          keeps the wire text, so no evidence is lost by narrowing what the
-          transcript replays. *)
+       (* Stop and name admission run after the raw trace and before anything
+          derives from the response, because history and tool dispatch read
+          [response.content] separately: normalizing only one of them would
+          leave a tool_result whose tool_use is absent from the transcript.
+          A response that will not enter the tool-execution branch retains no
+          ToolUse or unreadable inventory here. The raw trace above keeps the
+          wire text, so no evidence is lost by narrowing what replay carries. *)
+       let executable_unreadable_tool_uses =
+         if Llm_provider.Stop_reason_wire.tool_execution_admitted response.stop_reason
+         then response.unreadable_tool_uses
+         else []
+       in
        let admission =
          Agent_tools.admit_tool_use_names
-           ~unreadable_tool_uses:response.unreadable_tool_uses
+           ~stop_reason:response.stop_reason
+           ~unreadable_tool_uses:executable_unreadable_tool_uses
            (Agent_tools.build_index (Tool_set.to_list (Agent_types.tools agent)))
            response.content
        in
        let admission_record : Execution_provider_response_snapshot.admission =
          { Execution_provider_response_snapshot.source_map = admission.Agent_tools.tool_source_map
          ; unavailable_names = admission.Agent_tools.rejected_names
-         ; unreadable = response.unreadable_tool_uses
+         ; unreadable = executable_unreadable_tool_uses
          }
        in
        let refused = refused_of_admission admission_record in

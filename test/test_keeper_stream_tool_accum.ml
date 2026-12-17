@@ -1387,7 +1387,8 @@ let recovered_source_map registered_names calls =
     registered_names in
   let blocks = List.map (fun (id, name, input) ->
     Agent_core.Llm_provider.Types.ToolUse {id; name; input}) calls in
-  let admission = Agent_core.Agent_tools.admit_tool_use_names ~unreadable_tool_uses:[]
+  let admission = Agent_core.Agent_tools.admit_tool_use_names
+    ~stop_reason:Agent_core.Llm_provider.Types.StopToolUse ~unreadable_tool_uses:[]
     (Agent_core.Agent_tools.build_index tools) blocks in
   admission.tool_source_map
 ;;
@@ -1451,6 +1452,7 @@ let test_unreadable_call_keeps_its_streamed_place_in_the_seal () =
   in
   let admission =
     Agent_core.Agent_tools.admit_tool_use_names
+      ~stop_reason:response.stop_reason
       ~unreadable_tool_uses:response.unreadable_tool_uses
       (Agent_core.Agent_tools.build_index [ read_tool ])
       response.content

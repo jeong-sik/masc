@@ -136,7 +136,7 @@ type slack_event =
               A person's thread keeps naming that person after the bot
               answers in it. *)
       ; mentioned_user_ids : string list
-          (** The users the text mentions ({!Slack_mention.user_ids}), both
+          (** The users the text mentions ({!Slack_wire_text.user_ids}), both
               [<@U…>] and [<@U…|label>]. *)
       ; mentions_bot : bool
           (** From {!decode_event}: [mentioned_user_ids] names the bot user

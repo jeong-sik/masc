@@ -1,0 +1,80 @@
+(** Slack message text as Slack writes it on the wire.
+
+    Plain runs carry [&amp;], [&lt;] and [&gt;] for [&], [<] and [>]; nothing
+    else is encoded. Escapes in angle brackets carry mentions, dates and
+    links: [<@U…>], [<#C…>], [<!subteam^S…>], [<!here>], [<!channel>],
+    [<!everyone>], [<!date^…|fallback>], [<url>], each with an optional
+    [|label].
+
+    Wire format: https://docs.slack.dev/messaging/formatting-message-text *)
+
+type broadcast =
+  | Here  (** [<!here>] *)
+  | Channel_members  (** [<!channel>] *)
+  | Everyone  (** [<!everyone>] *)
+
+type piece =
+  | Text of string  (** A plain run, its entities decoded. *)
+  | User_mention of
+      { user_id : string  (** Starts with [U] or [W]. *)
+      ; label : string option
+          (** The label Slack wrote after [|], decoded and untrimmed; [None]
+              for [<@U…>]. *)
+      ; raw : string  (** The escape exactly as written. *)
+      }
+  | Channel_mention of
+      { channel_id : string
+      ; label : string option  (** [None] when absent or blank, as in [<#C…|>]. *)
+      ; raw : string
+      }
+  | Usergroup_mention of
+      { usergroup_id : string
+      ; label : string option
+      ; raw : string
+      }
+  | Broadcast of broadcast
+  | Date of { fallback : string }
+      (** Slack's own text for the date, the part after [|]. *)
+  | Link of
+      { url : string
+      ; label : string option
+      }
+  | Unknown_special of string
+      (** A [<!…>] escape this module does not name, or a date without its
+          fallback, exactly as written. *)
+
+val escape : string -> string
+(** Plain text as Slack writes it: [&], [<] and [>] as entities, nothing else
+    changed, so it holds no escape. [render ~user (escape s) = s] for every
+    [s]. *)
+
+val pieces : string -> piece list
+(** The text cut into pieces, in order. A [<] that does not open a
+    well-formed escape is plain text: a user mention needs an id of at least
+    two upper-case letters or digits starting with [U] or [W] and a non-blank
+    label if it has one; a link needs a non-empty target without whitespace.
+    Linear in the length of the text. *)
+
+val user_ids : string -> string list
+(** The user ids the text mentions, in first-mention order, each once. *)
+
+val render :
+  user:(user_id:string -> label:string option -> string option) ->
+  string ->
+  string
+(** The text as a person reads it in Slack, for a Keeper's prompt and
+    transcript:
+    - a user mention is ["@" ^ name] when [user] names it, else its wire form;
+    - a channel mention is ["#" ^ label] when Slack wrote a label, else its
+      wire form, so the id stays readable;
+    - a user group is its label when Slack wrote one, else its wire form;
+    - [<!here>], [<!channel>], [<!everyone>] are [@here], [@channel],
+      [@everyone];
+    - a date is Slack's fallback text;
+    - a link is [[label](url)], or the url alone when there is no label or the
+      label is the url;
+    - an unknown special keeps its wire form;
+    - a plain run has its entities decoded.
+
+    A [<@U…>] the sender typed as text arrives as [&lt;@U…&gt;], stays a
+    plain run, and renders as text: it is never read as a mention. *)

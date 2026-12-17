@@ -1079,7 +1079,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_fo
    prompts and durable transcripts carry a name instead of a raw id.
    Rendering only — [user_id] stays the identity key everywhere (dedup,
    speaker_id, continuation channels). Mentions in the text are rendered
-   later, by [rewrite_mentions], once the channel's Keeper is known. Without
+   later, by [render_text], once the channel's Keeper is known. Without
    a directory (no bot token) events pass through unchanged. *)
 let resolved_user_name ?user_directory ~user_id user_name =
   match user_name, user_directory with
@@ -1096,17 +1096,19 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
 
-(* Mention rendering (issues #28376, #28401): [<@U…>] escapes become [@label]
-   before the text reaches keeper prompts and durable transcripts. It waits
-   for the channel binding because one mention cannot be named without it:
-   the bot's own. One Slack app serves every bound channel, so the bot's
-   mention means the Keeper this channel is bound to and is written as that
-   Keeper's name. Runs after [decode_event], so [mentions_bot] was already
-   detected on the raw wire text. Without a directory (no bot token) the wire
-   text passes through. *)
-let rewrite_mentions ?user_directory ?bot_user_id ~keeper_name text =
+(* Text rendering (issues #28376, #28401): Slack's wire text becomes what a
+   person reads in Slack before it reaches keeper prompts and durable
+   transcripts: [<@U…>] becomes [@label], links become Markdown links, and
+   [&lt;] becomes [<] ({!Slack_wire_text.render}). It waits for the channel
+   binding because one mention cannot be named without it: the bot's own.
+   One Slack app serves every bound channel, so the bot's mention means the
+   Keeper this channel is bound to and is written as that Keeper's name. Runs
+   after [decode_event], so [mentions_bot] was already detected on the raw
+   wire text. Without a directory (no bot token) a mention is named only by
+   the label Slack wrote into it. *)
+let render_text ?user_directory ?bot_user_id ~keeper_name text =
   match user_directory with
-  | None -> text
+  | None -> Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) text
   | Some directory ->
     let self : Slack_user_directory.self =
       match bot_user_id with
@@ -1114,14 +1116,14 @@ let rewrite_mentions ?user_directory ?bot_user_id ~keeper_name text =
       | Some bot_user_id ->
         Slack_user_directory.Bound_keeper { bot_user_id; keeper_name }
     in
-    Slack_user_directory.rewrite_mentions directory ~self
+    Slack_user_directory.render_text directory ~self
       ~known_keeper_of_bot:(fun user_id ->
         Slack_apps.keeper_name_of_bot_user_id ~user_id)
       text
 
-let rewrite_event_mentions ?user_directory ?bot_user_id ~keeper_name
+let render_event_text ?user_directory ?bot_user_id ~keeper_name
     (ev : Gw.slack_event) =
-  let rewrite = rewrite_mentions ?user_directory ?bot_user_id ~keeper_name in
+  let rewrite = render_text ?user_directory ?bot_user_id ~keeper_name in
   match ev with
   | Gw.Message_create ({ text; _ } as message) ->
     Gw.Message_create { message with text = rewrite text }
@@ -1638,7 +1640,7 @@ let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name
     ~sender_team_id ~text =
   let tell notice = tell (Server_slack_guest_notice.text notice) in
   let grant = Authz_types.Slack_guest_grant_id.to_string grant_id in
-  let text = rewrite_mentions ?user_directory ?bot_user_id ~keeper_name text in
+  let text = render_text ?user_directory ?bot_user_id ~keeper_name text in
   (* The walk makes its user message with [turn], which refuses a blank
      text; such a message would only ever fail there. *)
   match Keeper_slack_guest_conversation.turn ~text ~ts with
@@ -1744,7 +1746,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
         match resolved_binding with
         | None -> ev (* unbound: [accept_inbound] drops it unread, unnamed *)
         | Some resolution ->
-          rewrite_event_mentions ?user_directory ?bot_user_id
+          render_event_text ?user_directory ?bot_user_id
             ~keeper_name:resolution.State.keeper_name (named ev)
       in
       match
@@ -2020,7 +2022,7 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
        in
        let text =
          Gw.text_with_files
-           ~text:(rewrite_mentions ?user_directory ?bot_user_id ~keeper_name text)
+           ~text:(render_text ?user_directory ?bot_user_id ~keeper_name text)
            ~files
        in
        if String.equal (String.trim text) "" then begin
@@ -2095,9 +2097,12 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id
         | Gw.App_home_opened _ | Gw.App_context_changed _
         | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [], None)
       in
+      (* The record holds the text as already rendered for the Keeper, and
+         [submit_event] renders an event's wire text again: written back as
+         wire text, it renders to itself instead of decoding twice. *)
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
-        text=original.content_preview; ts=message.message_id; parent_user_id;
+        text=Slack_wire_text.escape original.content_preview; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
         team_id=event_team_id; sender_team_id=recovered_sender_team_id;
         context_entities=recovered_context_entities} in

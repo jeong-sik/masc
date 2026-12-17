@@ -103,10 +103,10 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 
 - 상태 한 줄은 `alert` 블록으로 그린다. 대시보드 톤 `ok` 는 `success`, `warn` 은 `warning`, 톤 없음(꺼짐)은 `default` 로 옮긴다. `warn` 은 §4.1 의 「확인 필요」 하나다.
 - `alert` 는 문서상 모달과 홈 탭에서 쓴다([문서](https://docs.slack.dev/reference/block-kit/blocks/alert-block)). 홈 탭에서 받는지는 P0 에서 잰다. 받지 않으면 `section` 으로 정하고 이 절을 고친다. 실행 중에 갈아타는 길은 두지 않는다.
-- **「masc 에서 보기」 버튼**: 대시보드에서 그 Keeper 의 「메신저 연결」 카드가 있는 탭(`/dashboard#/keepers/<이름>/config`)을 여는 `url` 버튼이다. 「활동 보기」는 그 카드 안에 있다.
-  - 활동 보기 주소를 서버가 따로 만들지 않는다. 그 모양은 대시보드의 `connectorTimelinePath` 한 곳이 정한다.
-  - 앞부분은 `Server_webhook_tunnel.effective_public_https_origin` 이다. `None` 이면 버튼을 달지 않는다.
-  - 운영자에게만 그린다. 도구 승인 버튼과 같은 규칙(`Slack_tool_approval.authorize_actor`)으로 가린다. 게시가 사람마다 하나라 사람마다 다르게 그릴 수 있다.
+- **「masc 에서 활동 보기」 버튼**: 대시보드에서 그 Keeper 의 「활동 보기」를 여는 `url` 버튼이다.
+  - 대상은 `connectorTimelinePath({ kind: "service", service: "slack", keeper }, false)` 다. 전체 URL 은 실행 중인 터널의 `public_origin` 끝에 `/dashboard#` 와 이 경로를 붙인 것이다. 공개 주소가 없으면 버튼을 달지 않고 주소를 지어내지 않는다.
+  - `dashboard/src/routes/paths.ts` 의 `connectorTimelinePath` 가 경로와 query 이름의 단일 정의다. 서버의 홈 탭 생성기도 같은 경로 정의에서 생성한 모듈을 쓰고 문자열을 따로 베끼지 않는다.
+  - 운영자에게만 그린다. 도구 승인 버튼과 같은 규칙(`Slack_tool_approval.authorize_actor`)으로 가린다. 게시가 사람마다 하나라 사람마다 다르게 그릴 수 있다. 링크를 연 뒤에도 대시보드가 로그인과 `CanAdmin` 을 확인한다.
 
 ## 5. 어떻게 확인하는가
 
@@ -116,7 +116,7 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 | P1 | 투영 함수(순수). 종료 여부와 관측(`presence`·큐·`Unavailable`)을 받아 보이는 상태를 돌려준다. 홈 탭 블록을 만든다 | 상태 5개 모두와 `blocks` 100개 이하를 시험한다. 다섯 화면 모두에 날짜가 든 갱신 시각이 있다. 종료 중이면 관측이 무엇이든 오프라인이다 |
 | P2 | `Slack_rest_client.views_publish` 와 `app_home_opened` 처리 | `tab = "home"` 일 때만 상태를 그리고, `messages` 에서는 호출하지 않는다. 권한 없음·rate limit·네트워크 거절·Slack HTTP 연결·응답 대기 시간 초과에서 마지막 성공 화면이 유지되고, 다음 열기 때만 다시 그린다 |
 | P3 | 정상 종료 때 오프라인 화면 | 서버를 내리면 홈 탭에 「오프라인」과 갱신 시각이 남는다. Keeper 정지가 3초를 넘겨도 게시가 나간다. Slack 이나 DNS 가 답하지 않아도 Board 저장이 `cleanup_timeout_s` 뒤에 시작한다. Keeper 정지가 오래 걸리거나 Slack 이 답하지 않아도 종료가 감시 시한 안에 끝난다. 마감 안에 그린 사람 수를 §6 에 적는다 |
-| P4 | 「masc 에서 보기」 버튼 | 운영자에게만 보인다. 공개 주소가 없으면 없다. 대시보드 라우트 시험이 이 주소가 그 Keeper 의 `config` 탭을 여는지 본다 |
+| P4 | 「masc 에서 활동 보기」 버튼 | 운영자에게만 보인다. 공개 주소가 없으면 없다. 대시보드 라우트 시험이 이 주소가 해당 Keeper 의 Slack 활동 보기를 여는지, 서버와 대시보드가 같은 경로 정의를 쓰는지 본다 |
 
 P1·P2 는 P0 결과와 무관하게 간다. P0 가 점 색 길을 열면 그것은 더하는 것이고, 막으면 홈 탭이 유일한 길이다.
 

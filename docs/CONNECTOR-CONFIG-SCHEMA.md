@@ -490,20 +490,22 @@ be remembered once.
   (`slack_file`: Slack file ID, name, MIME type, size, private download URL).
   The turn downloads the files when it starts
   (`lib/server/server_slack_inbound_files.ml`) with the app's bot token, taken
-  through the same lookup a reply uses, so a channel no longer bound to the
-  Keeper reads nothing. Downloads go through a strict HTTPS Slack-host guard
+  through the same lookup a reply uses: through the shared app, a channel no
+  longer bound to the Keeper reads nothing. Downloads go through a strict HTTPS Slack-host guard
   (`*.slack.com` / `files.slack.com`, never forwarding the `Authorization`
   header across non-Slack redirects) under one deadline per message. Images
   the model takes (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) are
   bounded by `vision.max_image_bytes` and handed on as images; documents and
-  UTF-8 text are bounded by the attachment store and handed on as documents,
+  UTF-8 text in a type the attachment store names (`lib/media_format`,
+  `Text_format.of_mime`) are bounded by the store and handed on as documents,
   the way a dashboard upload arrives. A message's images share
   `vision.max_image_bytes` and its documents share one store upload. A file
   Slack types as an archive, an executable, audio or video is not
   downloaded; one Slack types as `application/octet-stream` is judged by its
   bytes. A file the turn does not read adds one line to the
   message with the reason, such as a missing download URL or Slack answering
-  `200 text/html` (a sign-in page) instead of the file. The message text
+  `200 text/html` (a sign-in page) instead of the file, and one warning to the
+  server log with the file's ID and declared type. The message text
   always keeps one line per file.
 - *Outbound file uploads (`files:write`)*: Keeper-generated local media and
   `keeper_surface_post` file attachments upload via Slack's 3-step external

@@ -45,8 +45,9 @@ val load
   -> Keeper_chat_operation_payload.decoded_source
   -> loaded
 (** Downloads the source's Slack files. The token comes from
-    {!Server_slack_delivery_token.await}, so a channel no longer bound to
-    [keeper_name] reads nothing. *)
+    {!Server_slack_delivery_token.await}, so through the shared app a channel no
+    longer bound to [keeper_name] reads nothing. Each failure is also logged as a warning,
+    with the file's ID and declared type. *)
 
 module For_testing : sig
   val resolve

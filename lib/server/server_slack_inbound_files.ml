@@ -228,7 +228,17 @@ let slack_files (source : Payload.decoded_source) =
     source.connector_attachments
 ;;
 
-let load ~base_path ~clock ~keeper_name (source : Payload.decoded_source) =
+(* The Keeper reads the reason in its message; the operator reads it here,
+   with the type Slack declared. A file's name can say what it holds, so the
+   log carries its ID. *)
+let log_failure ~keeper_name ((file : Payload.slack_file), failure) =
+  Log.Server.warn "slack inbound file not read (keeper=%s file=%s mimetype=%s): %s" keeper_name
+    file.file_id
+    (Option.value file.mimetype ~default:"none")
+    (reason failure)
+;;
+
+let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) =
   match slack_files source with
   | [] -> { files = []; failures = [] }
   | _ :: _ as files ->
@@ -259,6 +269,12 @@ let load ~base_path ~clock ~keeper_name (source : Payload.decoded_source) =
      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
      | Keeper_continuation_channel.Unrouted _ ->
        { files = []; failures = List.map (fun file -> file, Not_a_slack_turn) files })
+;;
+
+let load ~base_path ~clock ~keeper_name source =
+  let loaded = load_files ~base_path ~clock ~keeper_name source in
+  List.iter (log_failure ~keeper_name) loaded.failures;
+  loaded
 ;;
 
 module For_testing = struct

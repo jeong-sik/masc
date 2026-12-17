@@ -155,11 +155,10 @@ import {
   SILENT_JACK_WORD,
 } from './patchbay-model'
 import { usePresetOutputs } from './patchbay-preset-outputs'
-import { PatchbayPracticeBar } from './patchbay-practice'
+import { IT_STUDIO_LESSON, PatchbayPracticeBar } from './patchbay-practice'
 import {
   buildPresetPreviewGroups,
   findPatchbayPreset,
-  IT_DEV_PRESET,
   PATCHBAY_PRESET_CATEGORIES,
   resolvePatchbayPresets,
   type PatchbayPreset,
@@ -774,7 +773,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The patch that was being edited when the rack was last left, read once per mount.
   const [restored] = useState(() => practice === null ? unsavedPatch() : undefined)
   const [activePresetId, setActivePresetId] = useState<string | null>(
-    practice === 'it-studio' ? IT_DEV_PRESET.id : null,
+    practice === 'it-studio' ? IT_STUDIO_LESSON.templateId : null,
   )
   const serverTemplates = snapshot?.templates ?? []
   const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
@@ -1669,7 +1668,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
   // For a bound preset the displayed jacks are examples, not an editable draft.
-  const bindingPreview = activePreset?.outputBinding !== undefined
+  const bindingPreview = activePreset !== null && activePreset.outputBinding !== null
   const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || bindingPreview || draft === null)
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
@@ -5331,7 +5330,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const practiceReady = snapshot !== null && draft !== null
   const practiceBar = practice === null ? null : html`
-    <${PatchbayPracticeBar} practice=${practice} cableCount=${cables.length} ready=${practiceReady} />
+    <${PatchbayPracticeBar}
+      practice=${practice}
+      cableCount=${cables.length}
+      ready=${practiceReady}
+      lessonSummary=${practice === 'it-studio' && activePreset !== null ? activePreset.summary : null}
+    />
   `
   if (practice !== null && !practiceReady) {
     return html`
@@ -5339,7 +5343,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         ${practiceBar}
         ${loading ? html`<p role="status">실습을 불러오는 중입니다.</p>` : html`
           <p className="pb-alert" role="alert" data-testid="patchbay-error">
-            ${loadError ?? '이 서버에서 IT 개발·배포 프리셋을 제공하지 않습니다.'}
+            ${loadError ?? `이 서버에서 ${IT_STUDIO_LESSON.label} 프리셋을 제공하지 않습니다.`}
           </p>
         `}
       </section>
@@ -6127,7 +6131,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         `
                       : archetypeBadge(activePreset.patch)}
                   </div>
-                  ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding
+                  ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding !== null
                     ? '설치와 역할을 연결하려면 관리자 권한이 필요합니다.'
                     : '운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.'}</p>`}
                 </div>

@@ -1485,7 +1485,14 @@ let test_gate_notices_read_by_name () =
       Alcotest.(check (list string)) "a Keeper's approval notice reads nothing" []
         (after topic runtime))
     [ `Tool_approval_waits; `Tool_approval_mode; `Keeper_asks; `Keeper_queue ];
-  let hidden, cmds = observe `Gate_connector (on_workspace Nav.Pulse) in
+  (* Connectors never read are read when the screen opens anyway. The notice
+     has to mark the ones already held. *)
+  let pulse = on_workspace Nav.Pulse in
+  let pulse =
+    { pulse with
+      runtime = Runtime_store.apply_connectors ~observed_at:t0 [] pulse.runtime }
+  in
+  let hidden, cmds = observe `Gate_connector pulse in
   Alcotest.(check (list string)) "a hidden Runtime screen reads nothing" [] (paths cmds);
   Alcotest.(check bool) "the hidden connectors read again when shown" true
     (Observed.is_stale hidden.runtime.connectors);

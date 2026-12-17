@@ -64,4 +64,4 @@ let persist ?native_options ~base_path ~keeper_name json =
         "artifact", `String sha256;
         "media_type", `String mime; "tabId", `Int tab_id; "url", `String page_url;
         "title", `String title; "width", `Int width; "height", `Int height;
-        "bytes", `Int (String.length bytes)], stored.attachment))
+        "bytes", `Int (String.length bytes)]), stored.attachment)

@@ -1,0 +1,45 @@
+/* What a chat row said under its line: the sender, the text and the files a
+   post sent. The whole message is in the Keeper's conversation. */
+.ct-row:has(> .ct-message) .ct-line { padding-block-end: var(--sp-1); }
+.ct-message {
+  grid-column: 2;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 72ch;
+  margin: 0 0 var(--sp-3);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+.ct-message strong { margin-inline-end: var(--sp-1); font-weight: 600; }
+.ct-message[data-empty="true"] { color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-row:has(> .ct-files) .ct-line { padding-block-end: var(--sp-1); }
+.ct-message:has(+ .ct-files) { margin-block-end: var(--sp-1); }
+.ct-files {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  max-width: 72ch;
+  margin: 0 0 var(--sp-3);
+  padding: 0;
+  list-style: none;
+}
+.ct-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  max-width: 28ch;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  font-size: var(--fs-13);
+}
+.ct-file bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-file small { flex: none; color: var(--ct-muted); font-size: var(--fs-12); }
+.ct-file svg { flex: none; color: var(--ct-muted); }
+.ct-file[data-more="true"] { color: var(--ct-muted); }
+.ct-view[data-compact="true"] .ct-message { -webkit-line-clamp: 1; margin-block-end: var(--sp-2); }

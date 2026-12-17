@@ -1413,6 +1413,32 @@ describe('Keeper workspace connector timeline', () => {
     ])
   })
 
+  it('shows what a Keeper sent under its outgoing row, with the files a post sent', async () => {
+    const shown = { status: 'shown', author: null, author_id: null, text: '악보와 그림이에요', truncated: false }
+    const file = (name: string, bytes: number) => ({ name, media_type: 'image/png', bytes })
+    const post = { ...incoming, kind: 'post', state: 'confirmed', service: 'discord' }
+    const activity = vi.fn(() => activityPage([
+      { ...post, message: { ...shown, attachments: [file('a.png', 68), file('b.png', 2048), file('c.png', 1),
+        file('d.png', 1), file('e.png', 1), file('f.png', 1)] } },
+      { ...post, id: 'b'.repeat(64), ts: 340, message: { ...shown, text: '', attachments: [file('only.png', 10)] } },
+      { ...post, id: 'c'.repeat(64), ts: 330, kind: 'reply', message: { ...shown, text: '답이에요' } },
+      { ...post, id: 'd'.repeat(64), ts: 320, kind: 'reply', message: { status: 'missing' } },
+    ]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('악보와 그림이에요')
+    const flat = (node: Element | null | undefined) => node?.textContent?.replaceAll(/\s+/g, ' ').trim()
+    const rows = Array.from(view.container.querySelectorAll('.ct-row[data-flow="out"]'))
+    expect(rows.map(row => flat(row.querySelector('.ct-message')))).toEqual([
+      'unattached 악보와 그림이에요', 'unattached', 'unattached 답이에요', '원본 기록 없음',
+    ])
+    expect(rows.map(row => Array.from(row.querySelectorAll('.ct-file'), flat))).toEqual([
+      ['a.png 68 B', 'b.png 2.0 KB', 'c.png 1 B', 'd.png 1 B', '외 2개'], ['only.png 10 B'], [], [],
+    ])
+    expect(rows[0]?.querySelector('.ct-files')?.getAttribute('aria-label')).toBe('보낸 파일 6개')
+  })
+
   it('separates matching channel names by recorded workspace while leaving unscoped rows searchable', async () => {
     const activity = vi.fn(() => activityPage([
       { ...incoming, tenant_id: 'T1' },

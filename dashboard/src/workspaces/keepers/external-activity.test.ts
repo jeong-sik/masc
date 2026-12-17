@@ -96,6 +96,34 @@ describe('External activity contract', () => {
     expect(() => decode([{ ...webhook, message: shown }])).toThrow()
   })
 
+  it('reads the files a post sent and finds the row by a file name', () => {
+    const post = { ...incoming, kind: 'post', state: 'confirmed', service: 'discord' }
+    const shown = { status: 'shown', author: null, author_id: null, text: '', truncated: false }
+    const rows = decode([
+      { ...post, message: { ...shown, attachments: [
+        { name: 'score.mid', media_type: 'audio/midi', bytes: 14 },
+        { name: ' \u200f ', media_type: null, bytes: null },
+      ] } },
+      { ...post, id: 'd'.repeat(64), ts: 350, message: { ...shown, attachments: [] } },
+      { ...post, id: 'c'.repeat(64), ts: 340, kind: 'reply', message: { ...shown, text: '답' } },
+    ]).entries.map(receiptRow)
+    expect(rows.map(row => row.receipt.service === 'webhook' ? undefined : row.receipt.message)).toEqual([
+      { status: 'shown', author: null, authorId: null, text: '', truncated: false, files: [
+        { name: 'score.mid', mediaType: 'audio/midi', bytes: 14 },
+        { name: null, mediaType: null, bytes: null },
+      ] },
+      { status: 'shown', author: null, authorId: null, text: '', truncated: false, files: [] },
+      { status: 'shown', author: null, authorId: null, text: '답', truncated: false },
+    ])
+    expect(rows[2]?.receipt.service !== 'webhook' && rows[2]?.receipt.message).not.toHaveProperty('files')
+    expect(timelineOptions(rows, { query: 'score.mid' }).results).toEqual([rows[0]])
+    for (const attachments of ['score.mid', [null], [{ name: 1, media_type: null, bytes: null }],
+      [{ name: 'a', media_type: 1, bytes: null }], [{ name: 'a', media_type: null, bytes: -1 }],
+      [{ name: 'a', media_type: null, bytes: 1.5 }]]) {
+      expect(() => decode([{ ...post, message: { ...shown, attachments } }])).toThrow()
+    }
+  })
+
   it('requires a valid source, scope and receipt outcome', () => {
     for (const invalid of [
       { ...incoming, service: 'mystery' }, { ...incoming, keeper: null }, { ...incoming, id: 'broken' },

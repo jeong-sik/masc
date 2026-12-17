@@ -2,7 +2,8 @@
    observer sessions after it drops the planning cache -- the Goal file, the
    verification ledger and the measurement store. The ledger write below
    leaves the Goal itself unchanged, so only the ledger's own announcement can
-   reach a reader. *)
+   reach a reader. Each announcement also names the goals dataset, which the
+   Dashboard's planning reads follow (RFC #60285 §3.4). *)
 
 open Alcotest
 
@@ -49,13 +50,26 @@ let observing ~(config : Masc.Workspace.config) f =
   | Ok (_, stream) ->
     Fun.protect ~finally:(fun () -> Masc.Sse.unregister session_id) (fun () -> f stream)
 
-let changes_heard stream =
-  let rec drain count =
+let is_goals_dataset (delivery : Masc.Sse.delivery) =
+  let field name = Yojson.Safe.Util.member name delivery.Masc.Sse.payload in
+  match field "type", field "dataset" with
+  | `String kind, `String dataset ->
+    String.equal kind Masc.Workspace_dataset_event.event_type
+    && String.equal dataset
+         (Masc.Workspace_dataset_event.dataset_name Masc.Workspace_dataset_event.Goals)
+  | _ -> false
+
+(* The projection changes heard, and the goals dataset notices heard. *)
+let heard stream =
+  let rec drain (changes, goals) =
     match Masc.Sse.take_delivery_nonblocking stream with
-    | None -> count
-    | Some delivery -> drain (if is_change delivery then count + 1 else count)
+    | None -> (changes, goals)
+    | Some delivery ->
+      drain
+        ( (if is_change delivery then changes + 1 else changes),
+          if is_goals_dataset delivery then goals + 1 else goals )
   in
-  drain 0
+  drain (0, 0)
 
 let graphql_planning ~config query =
   let resp =
@@ -118,7 +132,9 @@ let test_every_source_announces_after_dropping_planning () =
     | Ok result -> result
     | Error error -> fail (Goal_store.write_error_to_string error)
   in
-  check bool "a Goal write announces" true (changes_heard stream > 0);
+  let changes, goals = heard stream in
+  check bool "a Goal write announces" true (changes > 0);
+  check int "each announcement names the goals dataset once" changes goals;
   let full = read_snapshot full_query in
   let work = read_snapshot work_query in
   let full_goals = full |> member "goals" |> to_list in
@@ -142,7 +158,8 @@ let test_every_source_announces_after_dropping_planning () =
            ~criterion:(Goal_store.criterion_of_goal goal) with
    | Ok _ -> ()
    | Error detail -> fail detail);
-  check int "a ledger write announces once" 1 (changes_heard stream);
+  check (pair int int) "a ledger write announces once, with one goals notice" (1, 1)
+    (heard stream);
   let after_ledger = read_snapshot full_query |> member "goals" |> index 0 in
   check string "a ledger write reflects fresh verification in GraphQL planning" "GoalProofPending"
     (after_ledger |> member "verification" |> member "completion" |> member "__typename" |> to_string);
@@ -153,8 +170,8 @@ let test_every_source_announces_after_dropping_planning () =
    | Error _ -> fail "measurement was refused");
   (* The store announces its write, and the measured row it queued announces
      again when it reaches the Goal event ledger. *)
-  check int "a measurement announces from the store and from the ledger" 2
-    (changes_heard stream)
+  check (pair int int) "a measurement announces from the store and from the ledger" (2, 2)
+    (heard stream)
 
 let () =
   run "goal_projection_announce"

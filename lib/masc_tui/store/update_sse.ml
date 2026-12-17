@@ -539,6 +539,17 @@ let reread_gate (m : Model.t) =
   let work = Work_store.invalidate_gate m.work in
   ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
 
+let reread_connectors (m : Model.t) =
+  let runtime =
+    { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
+  in
+  let cmds =
+    match m.nav.workspace with
+    | Nav.Runtime -> [ get_cmd m.epoch Cmd.Get_connectors ]
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
 let reread_lane_addons (m : Model.t) =
   let e = m.epoch in
   let ws = m.nav.workspace in
@@ -906,7 +917,15 @@ let apply_observation_changed ~now (m : Model.t)
         if visible && Rbac_policy.can_fetch_get m.auth_session req then [get_cmd e req] else []
       in
       ({ m with work }, cmds)
-  | `Gate | `Gate_tool_events -> reread_gate m
+  (* The Gate query reads the queue, the rules and both modes at once. *)
+  | `Gate_queue | `Gate_policy | `Gate_tool_events -> reread_gate m
+  | `Gate_connector -> reread_connectors m
+  (* The TUI follows these through the Keeper's own events (tool approval
+     waits, approval mode, asks, waiting list, event queue); reading on the
+     notice too would read twice. No TUI query selects the installation
+     asks. *)
+  | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
+  | `Installation_asks -> (m, [])
   | `Chat_operation -> (
       match payload.scope with
       | `Operation { keeper_name; _ } | `Keeper keeper_name ->
@@ -1567,16 +1586,7 @@ let apply_observer_event ~now (m : Model.t) = function
               get_cmd m.epoch
                 (Cmd.Get_asks { keeper = None; include_resolved = false });
             ] ))
-  | Wire_observer.Gate_connector_changed _ ->
-      let runtime =
-        { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
-      in
-      let cmds =
-        match m.nav.workspace with
-        | Nav.Runtime -> [ get_cmd m.epoch Cmd.Get_connectors ]
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
+  | Wire_observer.Gate_connector_changed _ -> reread_connectors m
   | Wire_observer.Keeper_event_queue_changed _ ->
       (* A retained run can belong to a Keeper that is no longer the
          schedule's target. Keep the observation stale even off-screen. *)

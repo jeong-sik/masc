@@ -316,6 +316,24 @@ let test_only_scheduled_writes_publish_schedule_notice () =
       check int "each scheduled change publishes once and replay remains quiet" 8 !notices))
 ;;
 
+(* A lane's mode decides which queued rows wait for a person, so a mode change
+   names the queue read as well as the policy read. A rule change does not. *)
+let test_gate_mode_names_the_queue_read () =
+  let names change =
+    List.map
+      (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) -> payload.topic)
+      (Broadcast.observations (Server_observation_input.Gate change))
+  in
+  List.iter
+    (fun (label, change) ->
+      check bool (label ^ " names the queue read") true (List.mem `Gate_queue (names change));
+      check bool (label ^ " names the policy read") true (List.mem `Gate_policy (names change)))
+    [ ("the workspace lane's mode", Server_observation_input.Mode);
+      ("the external lane's mode", Server_observation_input.External_mode) ];
+  check bool "a rule change leaves the queue read alone" false
+    (List.mem `Gate_queue (names Server_observation_input.Rules))
+;;
+
 let () = run "dashboard commit observation"
   ["production paths", [
     test_case "leaf commit retires the dependent REST cache" `Quick
@@ -327,5 +345,8 @@ let () = run "dashboard commit observation"
     test_case "canonical Keeper row retains its scope" `Quick
       test_canonical_keeper_commit_keeps_its_reader_scope;
     test_case "scheduled writes alone wake Inbox after cache invalidation" `Quick
-      test_only_scheduled_writes_publish_schedule_notice]]
+      test_only_scheduled_writes_publish_schedule_notice];
+   "notice names", [
+    test_case "a Gate mode change names the queue read" `Quick
+      test_gate_mode_names_the_queue_read]]
 ;;

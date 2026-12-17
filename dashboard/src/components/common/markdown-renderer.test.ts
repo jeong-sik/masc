@@ -26,6 +26,7 @@ const PNG_1X1 = Uint8Array.from(atob(
 
 function wikiPageRow(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
+    id: btoa(`WikiPage:${String(overrides.slug ?? 'page')}`),
     slug: 'page',
     file: 'page.md',
     title: 'Page',
@@ -50,7 +51,16 @@ function wikiIndexPayload(pages: readonly Record<string, unknown>[]): Record<str
     pagesTotal: pages.length,
     pagesReadable: pages.length,
     pagesUnreadable: 0,
-    pages,
+    pages: {
+      totalCount: pages.length,
+      edges: pages.map((node) => ({ cursor: `cursor-${String(node.slug)}`, node })),
+      pageInfo: {
+        hasNextPage: false,
+        hasPreviousPage: false,
+        startCursor: pages.length > 0 ? `cursor-${String(pages[0]?.slug)}` : null,
+        endCursor: pages.length > 0 ? `cursor-${String(pages[pages.length - 1]?.slug)}` : null,
+      },
+    },
     unreadablePages: [],
     lint: {
       totalFindings: 0,
@@ -613,7 +623,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     const artId = `artifact-${'d'.repeat(32)}`
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
+      if (url.startsWith('/graphql') && url.includes('WikiEmbedIndexQuery')) {
         return Promise.resolve(new Response(JSON.stringify({
           data: {
             wikiIndex: wikiIndexPayload([
@@ -675,7 +685,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(artCard?.textContent).toContain('HTML · rev 3')
       })
 
-      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('WikiTabIndexQuery'))
+      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('WikiEmbedIndexQuery'))
       const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeArtifactsQuery'))
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
@@ -734,7 +744,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
+      if (url.startsWith('/graphql') && url.includes('WikiEmbedIndexQuery')) {
         const pages = includeNewItems
           ? [wikiPageRow({ slug: 'brand-new-doc', title: 'Brand New Doc', summary: 'Freshly saved', revision: wikiRevision })]
           : []

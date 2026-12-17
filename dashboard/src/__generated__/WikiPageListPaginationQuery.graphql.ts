@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7cf589748c9e1c0532c17e02a26fcd73>>
+ * @generated SignedSource<<435a39c5a7010375135acafcff3d0103>>
  * @lightSyntaxTransform
  */
 
@@ -368,16 +368,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "43595c56bf150643f1748f90cfec0586",
+    "cacheID": "9285c19307dd1969d03bef776f83065d",
     "id": null,
     "metadata": {},
     "name": "WikiPageListPaginationQuery",
     "operationKind": "query",
-    "text": "query WikiPageListPaginationQuery(\n  $count: Int = 50\n  $cursor: String\n  $sort: WikiPageSort = UPDATED\n  $source: WikiSource\n  $tag: String\n) {\n  ...WikiPageList_query_3tFLNW\n}\n\nfragment WikiPageList_query_3tFLNW on Query {\n  wikiIndex {\n    pagesTotal\n    pagesReadable\n    pagesUnreadable\n    pages(first: $count, after: $cursor, sort: $sort, tag: $tag, source: $source) {\n      totalCount\n      edges {\n        node {\n          id\n          ...WikiPageRow_page\n          __typename\n        }\n        cursor\n      }\n      pageInfo {\n        endCursor\n        hasNextPage\n      }\n    }\n    tags {\n      tag\n      count\n    }\n    sources {\n      source\n      count\n    }\n    lint {\n      totalFindings\n    }\n  }\n}\n\nfragment WikiPageRow_page on WikiPage {\n  slug\n  title\n  summary\n  source\n  updated\n  revision\n  tags\n  backlinkCount\n}\n"
+    "text": "query WikiPageListPaginationQuery(\n  $count: Int = 50\n  $cursor: String\n  $sort: WikiPageSort = UPDATED\n  $source: WikiSource\n  $tag: String\n) {\n  ...WikiPageList_query_3tFLNW\n}\n\nfragment WikiPageList_query_3tFLNW on Query {\n  wikiIndex {\n    pagesTotal\n    pagesReadable\n    pagesUnreadable\n    pages(first: $count, after: $cursor, sort: $sort, tag: $tag, source: $source) {\n      totalCount\n      edges {\n        node {\n          id\n          slug\n          title\n          summary\n          source\n          updated\n          revision\n          tags\n          backlinkCount\n          __typename\n        }\n        cursor\n      }\n      pageInfo {\n        endCursor\n        hasNextPage\n      }\n    }\n    tags {\n      tag\n      count\n    }\n    sources {\n      source\n      count\n    }\n    lint {\n      totalFindings\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "31691c1d00fa995a5e5c804a9c4c7ed4";
+(node as any).hash = "01cbc4dcdfd0e0b0ef5c97d44e27cd42";
 
 export default node;

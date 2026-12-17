@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { authSession, wipeTransientSecrets } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
@@ -9,6 +9,8 @@ import {
   makePublishedArtifactsListingGqlEnvelope,
 } from '../../test-support/published-artifacts-graphql'
 import { resourceCache } from '../../core/resource-cache'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { shellToasts } from '../../shell/shell-state'
 import { WikiTab } from './wiki-tab'
 
@@ -23,7 +25,7 @@ const PNG_BYTES = new Uint8Array([
 const SVG_BYTES = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify(normalizeWikiGraphqlFixture(body)), {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
@@ -51,11 +53,49 @@ function makeAttachmentResponse(sha: string, width = 320, height = 200): Respons
 
 async function flushUi(ticks = 6): Promise<void> {
   for (let i = 0; i < ticks; i += 1) {
-    await new Promise((r) => setTimeout(r, 0))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
   }
 }
 
 function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response> | Response) {
+  const allPages = [
+    {
+      slug: 'arch-notes',
+      file: 'arch-notes.md',
+      title: 'Architecture Notes',
+      summary: 'Core notes',
+      source: 'OBSERVATION',
+      author: 'librarian',
+      created: '2026-11-20T00:00:00Z',
+      updated: '2026-11-26T00:00:00Z',
+      revision: 1,
+      tags: ['core'],
+      backlinkCount: 0,
+      outgoingLinkCount: 0,
+      sourcesCount: 0,
+      hearsayCount: 0,
+      sha256: 'f'.repeat(64),
+    },
+    {
+      slug: 'media-guide',
+      file: 'media-guide.md',
+      title: 'Media Guide',
+      summary: 'How images work',
+      source: 'RESEARCH',
+      author: 'sangsu',
+      created: '2026-11-21T00:00:00Z',
+      updated: '2026-11-25T00:00:00Z',
+      revision: 2,
+      tags: ['media'],
+      backlinkCount: 0,
+      outgoingLinkCount: 0,
+      sourcesCount: 0,
+      hearsayCount: 0,
+      sha256: 'b'.repeat(64),
+    },
+  ]
   return vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input)
     if (url === '/api/v1/attachments' && init?.method === 'POST') {
@@ -128,43 +168,27 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         },
       })
     }
-    if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
-      const allPages = [
-        {
-          slug: 'arch-notes',
-          file: 'arch-notes.md',
-          title: 'Architecture Notes',
-          summary: 'Core notes',
-          source: 'OBSERVATION',
-          author: 'librarian',
-          created: '2026-11-20T00:00:00Z',
-          updated: '2026-11-26T00:00:00Z',
-          revision: 1,
-          tags: ['core'],
-          backlinkCount: 0,
-          outgoingLinkCount: 0,
-          sourcesCount: 0,
-          hearsayCount: 0,
-          sha256: 'f'.repeat(64),
+    if (url.startsWith('/graphql') && url.includes('WikiPageListPaginationQuery')) {
+      const parsed = new URL(url, 'http://localhost')
+      const raw = parsed.searchParams.get('variables')
+      const variables = raw ? JSON.parse(raw) as { tag?: string | null } : {}
+      const pages = variables.tag
+        ? allPages.filter((page) => page.tags.includes(variables.tag!))
+        : allPages
+      return jsonResponse({
+        data: {
+          wikiIndex: {
+            pagesTotal: pages.length,
+            pagesReadable: pages.length,
+            pagesUnreadable: 0,
+            pages,
+            unreadablePages: [],
+            lint: { totalFindings: 0, logHoleSuppressed: false, orphans: [], counts: [], duplicateTitleCandidates: [], findings: [] },
+          },
         },
-        {
-          slug: 'media-guide',
-          file: 'media-guide.md',
-          title: 'Media Guide',
-          summary: 'How images work',
-          source: 'RESEARCH',
-          author: 'sangsu',
-          created: '2026-11-21T00:00:00Z',
-          updated: '2026-11-25T00:00:00Z',
-          revision: 2,
-          tags: ['media'],
-          backlinkCount: 0,
-          outgoingLinkCount: 0,
-          sourcesCount: 0,
-          hearsayCount: 0,
-          sha256: 'b'.repeat(64),
-        },
-      ]
+      })
+    }
+    if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(url)) {
       return jsonResponse({
         data: {
           wikiIndex: {
@@ -189,6 +213,7 @@ describe('WikiTab authoring productivity UX', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     wipeTransientSecrets()
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'wiki-upload-csrf' })
   })
@@ -197,6 +222,7 @@ describe('WikiTab authoring productivity UX', () => {
     render(null, { container })
     document.body.removeChild(container)
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     wipeTransientSecrets()
     vi.restoreAllMocks()
   })
@@ -225,7 +251,9 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).toBeDefined()
       return btn!
     }, { timeout: 5000 })
-    editBtn.click()
+    await act(async () => {
+      editBtn.click()
+    })
     return await vi.waitFor(() => {
       const ta = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')
       expect(ta).not.toBeNull()
@@ -341,7 +369,12 @@ describe('WikiTab authoring productivity UX', () => {
     // Insert Wiki embed
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi(2)
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-option-wiki-media-guide"]')!.click()
+    const wikiOption = await vi.waitFor(() => {
+      const option = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-option-wiki-media-guide"]')
+      expect(option).not.toBeNull()
+      return option!
+    })
+    wikiOption.click()
     await flushUi(2)
     expect(textarea.value).toBe('See: ![[wiki:media-guide]]')
 
@@ -466,8 +499,13 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).toBeDefined()
       return btn!
     }, { timeout: 5000 })
-    editBtn.click()
+    await act(async () => {
+      editBtn.click()
+    })
 
+    await act(async () => {
+      editBtn.click()
+    })
     const pickerTrigger = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
       expect(btn).not.toBeNull()
@@ -483,7 +521,7 @@ describe('WikiTab authoring productivity UX', () => {
     const base = makeWikiMocks()
     let allPagesReads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input).startsWith('/graphql') && String(input).includes('WikiTabIndexQuery')) {
+      if (String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(String(input))) {
         allPagesReads += 1
         // Read 1 is the index on screen before the filter; read 2 is the picker's.
         if (allPagesReads === 2) return jsonResponse({ error: 'internal', message: 'wiki index unavailable' }, 500)
@@ -505,7 +543,9 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).toBeDefined()
       return btn!
     }, { timeout: 5000 })
-    editBtn.click()
+    await act(async () => {
+      editBtn.click()
+    })
 
     const pickerTrigger = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
@@ -537,7 +577,7 @@ describe('WikiTab authoring productivity UX', () => {
     const base = makeWikiMocks()
     let failAllPages = false
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (failAllPages && String(input).startsWith('/graphql') && String(input).includes('WikiTabIndexQuery')) {
+      if (failAllPages && String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(String(input))) {
         return jsonResponse({ error: 'internal', message: 'wiki index unavailable' }, 500)
       }
       return base(input, init)
@@ -556,7 +596,9 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).toBeDefined()
       return btn!
     }, { timeout: 5000 })
-    editBtn.click()
+    await act(async () => {
+      editBtn.click()
+    })
     await flushUi()
 
     // The wiki changed elsewhere and the next unfiltered read fails; the index
@@ -586,9 +628,9 @@ describe('WikiTab authoring productivity UX', () => {
     const base = makeWikiMocks()
     let allPagesReads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input).startsWith('/graphql') && String(input).includes('WikiTabIndexQuery')) {
+      if (String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(String(input))) {
         allPagesReads += 1
-        if (allPagesReads === 1) return jsonResponse({ error: 'not_found', message: 'no wiki index' }, 404)
+        if (allPagesReads <= 2) return jsonResponse({ error: 'not_found', message: 'no wiki index' }, 404)
       }
       return base(input, init)
     })
@@ -623,7 +665,7 @@ describe('WikiTab authoring productivity UX', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).not.toBeNull()
     }, { timeout: 5000 })
-    expect(allPagesReads).toBe(2)
+    expect(allPagesReads).toBe(3)
   })
 
   it('prevents browser navigation on file dragover/drop when upload dropzone is unavailable (preview mode), preserving unsaved edits with a polite notice', async () => {

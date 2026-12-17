@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<83ea6e508b8c63e6c260f97d4b1dc051>>
+ * @generated SignedSource<<e30e5647cbc010c1d2d64a1af4fae4a8>>
  * @lightSyntaxTransform
  */
 
@@ -18,8 +18,15 @@ export type WikiPageList_query$data = {
     readonly pages: {
       readonly edges: ReadonlyArray<{
         readonly node: {
+          readonly backlinkCount: number;
           readonly id: string;
-          readonly " $fragmentSpreads": FragmentRefs<"WikiPageRow_page">;
+          readonly revision: number;
+          readonly slug: string;
+          readonly source: WikiSource;
+          readonly summary: string;
+          readonly tags: ReadonlyArray<string>;
+          readonly title: string;
+          readonly updated: string;
         };
       }>;
       readonly totalCount: number;
@@ -51,6 +58,13 @@ var v0 = [
   "pages"
 ],
 v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "source",
+  "storageKey": null
+},
+v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -194,9 +208,54 @@ return {
                       "storageKey": null
                     },
                     {
+                      "alias": null,
                       "args": null,
-                      "kind": "FragmentSpread",
-                      "name": "WikiPageRow_page"
+                      "kind": "ScalarField",
+                      "name": "slug",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "title",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "summary",
+                      "storageKey": null
+                    },
+                    (v1/*:: as any*/),
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "updated",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "revision",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "tags",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "backlinkCount",
+                      "storageKey": null
                     },
                     {
                       "alias": null,
@@ -261,7 +320,7 @@ return {
               "name": "tag",
               "storageKey": null
             },
-            (v1/*:: as any*/)
+            (v2/*:: as any*/)
           ],
           "storageKey": null
         },
@@ -273,14 +332,8 @@ return {
           "name": "sources",
           "plural": true,
           "selections": [
-            {
-              "alias": null,
-              "args": null,
-              "kind": "ScalarField",
-              "name": "source",
-              "storageKey": null
-            },
-            (v1/*:: as any*/)
+            (v1/*:: as any*/),
+            (v2/*:: as any*/)
           ],
           "storageKey": null
         },
@@ -311,6 +364,6 @@ return {
 };
 })();
 
-(node as any).hash = "31691c1d00fa995a5e5c804a9c4c7ed4";
+(node as any).hash = "01cbc4dcdfd0e0b0ef5c97d44e27cd42";
 
 export default node;

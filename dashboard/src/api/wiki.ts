@@ -4,7 +4,7 @@ import { fetchRelayQuery } from '../core/relay-environment'
 import { resourceCache, type Observed } from '../core/resource-cache'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import type { WikiTabIndexQuery } from '../__generated__/WikiTabIndexQuery.graphql'
+import type { WikiEmbedIndexQuery } from '../__generated__/WikiEmbedIndexQuery.graphql'
 import {
   WIKI_SOURCES,
   type WikiDuplicateCandidate,
@@ -15,27 +15,32 @@ import {
 } from '../workspaces/knowledge/types'
 
 const wikiTabIndexQuery = graphql`
-  query WikiTabIndexQuery {
+  query WikiEmbedIndexQuery {
     wikiIndex {
       pagesTotal
       pagesReadable
       pagesUnreadable
-      pages {
-        slug
-        file
-        title
-        summary
-        source
-        author
-        created
-        updated
-        revision
-        tags
-        backlinkCount
-        outgoingLinkCount
-        sourcesCount
-        hearsayCount
-        sha256
+      pages(first: 100, sort: UPDATED) {
+        edges {
+          node {
+            id
+            slug
+            file
+            title
+            summary
+            source
+            author
+            created
+            updated
+            revision
+            tags
+            backlinkCount
+            outgoingLinkCount
+            sourcesCount
+            hearsayCount
+            sha256
+          }
+        }
       }
       unreadablePages {
         file
@@ -71,10 +76,10 @@ const wikiTabIndexQuery = graphql`
   }
 `
 
-type RelayWikiSource = WikiTabIndexQuery['response']['wikiIndex']['pages'][number]['source']
-type RelayWikiLintKind = WikiTabIndexQuery['response']['wikiIndex']['lint']['findings'][number]['kind']
-type RelayWikiLintFinding = WikiTabIndexQuery['response']['wikiIndex']['lint']['findings'][number]
-type RelayWikiDuplicateCandidate = WikiTabIndexQuery['response']['wikiIndex']['lint']['duplicateTitleCandidates'][number]
+type RelayWikiSource = WikiEmbedIndexQuery['response']['wikiIndex']['pages']['edges'][number]['node']['source']
+type RelayWikiLintKind = WikiEmbedIndexQuery['response']['wikiIndex']['lint']['findings'][number]['kind']
+type RelayWikiLintFinding = WikiEmbedIndexQuery['response']['wikiIndex']['lint']['findings'][number]
+type RelayWikiDuplicateCandidate = WikiEmbedIndexQuery['response']['wikiIndex']['lint']['duplicateTitleCandidates'][number]
 
 export const WIKI_INDEX_KEY = 'kn:wiki:index'
 
@@ -208,13 +213,13 @@ function deriveWikiIndexFacets(pages: readonly WikiPageSummary[]): {
   return { tags, sources: sourceCounts }
 }
 
-function mapWikiIndexResponse(data: WikiTabIndexQuery['response']): Result<WikiIndexData, ApiError> {
+function mapWikiIndexResponse(data: WikiEmbedIndexQuery['response']): Result<WikiIndexData, ApiError> {
   const raw = data?.wikiIndex
   if (!raw) {
     return err(relayDecodeError('Wiki 인덱스 응답 형식이 올바르지 않습니다.'))
   }
-  if (!Array.isArray(raw.pages)) {
-    return err(relayDecodeError('Wiki 인덱스 응답의 pages 필드가 배열이 아닙니다.'))
+  if (!Array.isArray(raw.pages.edges)) {
+    return err(relayDecodeError('Wiki 인덱스 응답의 pages.edges 필드가 배열이 아닙니다.'))
   }
   if (!Array.isArray(raw.unreadablePages)) {
     return err(relayDecodeError('Wiki 인덱스 응답의 unreadablePages 필드가 배열이 아닙니다.'))
@@ -235,7 +240,8 @@ function mapWikiIndexResponse(data: WikiTabIndexQuery['response']): Result<WikiI
     return err(relayDecodeError('Wiki Lint 응답의 findings 필드가 배열이 아닙니다.'))
   }
   try {
-    const pages: WikiPageSummary[] = raw.pages.map((row, index) => {
+    const pages: WikiPageSummary[] = raw.pages.edges.map((edge, index) => {
+      const row = edge.node
       if (!row || typeof row !== 'object') {
         throw new Error(`Wiki 인덱스 응답의 pages[${index}] 항목은 JSON 객체가 필요합니다.`)
       }
@@ -287,7 +293,7 @@ export function readWikiIndex(reason: 'mount' | 'manual'): Promise<Observed<Wiki
   return resourceCache.fetch<WikiIndexData>(
     WIKI_INDEX_KEY,
     async (signal) => {
-      const res = await fetchRelayQuery<WikiTabIndexQuery>(wikiTabIndexQuery, {}, { signal })
+      const res = await fetchRelayQuery<WikiEmbedIndexQuery>(wikiTabIndexQuery, {}, { signal })
       return res.ok ? mapWikiIndexResponse(res.value) : res
     },
     { ttlMs: 12_000, topics: ['wiki', 'wiki_updated'], reason },

@@ -13,7 +13,6 @@ export const wikiTabSaveMutation = graphql`
         missingMediaRefs
         savedPage: page {
           ...WikiPageDetail_page
-          ...WikiPageDetail_inline
         }
       }
       ... on SaveWikiPageConflict {

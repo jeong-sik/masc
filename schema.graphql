@@ -7256,7 +7256,7 @@ type SaveWikiPageSuccess {
   sha256: String!
   warnings: [String!]!
   missingMediaRefs: [String!]!
-  page: WikiPage!
+  page: WikiPage
 }
 
 type SaveWikiPageUnavailable {

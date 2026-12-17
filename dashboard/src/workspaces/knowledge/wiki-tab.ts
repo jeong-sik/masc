@@ -44,6 +44,7 @@ import { mapWikiSource } from '../../api/wiki'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
 import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
 import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
+import type { WikiPageDetailQuery } from '../../__generated__/WikiPageDetailQuery.graphql'
 import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { wikiTabSaveMutation } from './wiki-relay'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -54,7 +55,7 @@ import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { pushShellToast } from '../../shell/shell-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
-import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment } from './wiki-page-detail'
+import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment, wikiPageDetailQuery } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
 import { WikiLogPanel } from './wiki-log-panel'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
@@ -256,7 +257,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const savingRef = useRef(false)
   const saveAbortRef = useRef<Disposable | null>(null)
   const mountedRef = useRef(true)
-  const preserveFeedbackSlugRef = useRef<string | null>(null)
 
   const selectedSlugRef = useRef(selectedSlug)
   selectedSlugRef.current = selectedSlug
@@ -482,11 +482,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   useEffect(() => {
     if (!selectedSlug || creatingNew || !canReadMember) return
     resetUploadUi()
-    if (preserveFeedbackSlugRef.current === selectedSlug) {
-      preserveFeedbackSlugRef.current = null
-    } else {
-      setSaveFeedback(null)
-    }
+    setSaveFeedback(null)
   }, [selectedSlug, creatingNew, canReadMember, epoch, resetUploadUi])
 
   const refreshByHand = () => props.refreshIndex()
@@ -635,9 +631,10 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           setSaveFeedback({ kind: 'err', message: `저장 실패: ${result.message}` })
           return
         case 'SaveWikiPageSuccess': {
-          const savedPage = wikiPageDetailData(
-            readInlineData<WikiPageDetail_inline$key>(wikiPageDetailInlineFragment, result.savedPage),
-          )
+          // The slug and revision come from the save itself. `savedPage` is
+          // read after the write lock is released: another save may land in
+          // between, and a failed read leaves it null.
+          const savedSlug = result.slug
           const submittedDraftIsCurrent = wasCreatingNew
             ? newPageDraftRef.current === draft
             : (draftSlugKey !== null && draftsBySlugRef.current.get(draftSlugKey) === draft)
@@ -645,7 +642,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             ? creatingNewRef.current
             : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey))
           if (stillOnThisDraft) {
-            preserveFeedbackSlugRef.current = savedPage.slug
             resetUploadUi()
             setSaveFeedback(null)
           }
@@ -653,9 +649,9 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             setNewPageDraft((prev) => (prev === draft ? null : prev))
             if (stillOnThisDraft) {
               setCreatingNew(false)
-              setSelectedSlug(savedPage.slug)
+              setSelectedSlug(savedSlug)
             } else {
-              setOpenSlugs((prev) => (prev.includes(savedPage.slug) ? prev : [...prev, savedPage.slug]))
+              setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]))
             }
           } else if (draftSlugKey) {
             setDraftsBySlug((prev) => {
@@ -664,13 +660,25 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               next.delete(draftSlugKey)
               return next
             })
-            if (stillOnThisDraft) setSelectedSlug(savedPage.slug)
+            if (stillOnThisDraft) setSelectedSlug(savedSlug)
           }
           pushShellToast(
-            `${savedPage.slug} (rev ${savedPage.frontmatter.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
+            `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
             'success',
           )
           resourceCache.invalidateTopic('wiki')
+          if (!result.savedPage) {
+            const reread = await fetchRelayQuery<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: savedSlug })
+            // A toast, not the page notice: the user may have moved to another
+            // page during the read, and a new page that fails to load shows
+            // only its own error.
+            if (!reread.ok && isEpochCurrent(startEpoch)) {
+              pushShellToast(
+                `${savedSlug} (rev ${result.revision}) 저장은 됐지만 페이지를 다시 읽지 못했습니다: ${reread.error.message}`,
+                'error',
+              )
+            }
+          }
           await props.refreshIndex()
           if (leftView === 'lint') {
             await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {})

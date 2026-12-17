@@ -1474,11 +1474,9 @@ let run_operation_read t ~label f =
     |> Result.map_error (record_operation_error t)
 ;;
 
-let submit_turn t ~operation_id ~source ~input =
+let persist_turn t ~operation_id ~source ~input =
   let open Result.Syntax in
   let* admission, projection = run_operation_command t ~label:"submit Keeper chat operation" (fun () ->
-    let* () = Keeper_fork_admission.guard_ordinary
-      ~base_path:t.base_path ~keeper:t.keeper_name ~operation_id ~source in
     Chat_operation_store.submit t.operation_store ~now:(t.now ()) ~operation_id ~source ~input) in
   let operation, existing = match admission with
     | Chat_operation_store.Accepted operation -> operation, false
@@ -1495,8 +1493,9 @@ let submit_connector t ~operation_id ~source ~input ~offer =
     Keeper_fork_admission.choose ~base_path:t.base_path ~keeper:t.keeper_name
       ~offer ~operation_id ~source ~input t.operation_store) in
   match route with
+  | Journal_fault detail -> Error (Store_fenced detail)
   | Queue ->
-    let* accepted = submit_turn t ~operation_id ~source ~input in
+    let* accepted = persist_turn t ~operation_id ~source ~input in
     Ok (Ordinary_turn accepted)
   | Existing operation ->
     Ok (Ordinary_turn {operation; existing=true; queued_count=(operation_projection t).queued_count})
@@ -1505,6 +1504,20 @@ let submit_connector t ~operation_id ~source ~input ~offer =
     let* receipt = Keeper_fork_admission.submit ~base_path:t.base_path ~meta:(projection t).meta candidate
       |> Result.map_error owner_error_of_operation_error in
     Ok (Channel_fork receipt)
+;;
+
+let submit_turn t ~operation_id ~source ~input =
+  if not (Keeper_fork_dialogue.is_channel_operation (Operation_id.to_string operation_id)) then
+    persist_turn t ~operation_id ~source ~input
+  else
+    (* A generic producer must get an operation with its own exact id.
+       Only the native connector can acknowledge an earlier Slack alias. *)
+    match submit_connector t ~operation_id ~source ~input ~offer:None with
+    | Ok (Ordinary_turn acceptance) when Operation_id.equal acceptance.operation.operation_id operation_id ->
+      Ok acceptance
+    | Ok (Ordinary_turn _ | Channel_fork _) ->
+      Error (Operation_rejected (Chat_operation_store.Idempotency_conflict operation_id))
+    | Error _ as error -> error
 ;;
 
 let prepare_direct_input_wait t ~trace_id ~operation_id ~request =

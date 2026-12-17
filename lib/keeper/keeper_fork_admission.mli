@@ -16,6 +16,7 @@ type decision =
   | Existing of Keeper_chat_operation.t
   | Start of offer
   | Reuse of receipt
+  | Journal_fault of string
 
 val choose :
   base_path:string -> keeper:string -> offer:offer option ->
@@ -28,8 +29,3 @@ val submit :
   base_path:string -> meta:Keeper_meta_contract.keeper_meta option ->
   offer -> (receipt, Keeper_chat_operation_store.error) result
 (** Commit on the Owner fiber after checking the same live operator. *)
-
-val guard_ordinary :
-  base_path:string -> keeper:string -> operation_id:Keeper_operation_id.t ->
-  source:Yojson.Safe.t -> (unit, Keeper_chat_operation_store.error) result
-(** Non-native callers cannot claim an operation already owned by a fork. *)

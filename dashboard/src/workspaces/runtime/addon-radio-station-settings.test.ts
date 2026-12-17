@@ -9,7 +9,7 @@ import type { LaneAddonInstanceRow } from './types'
 
 const instance: LaneAddonInstanceRow = {
   instance_id: 'radio-lab', incarnation: 'radio-lab', addon_id: 'studio-fm', title: 'Radio',
-  revision: 'installed', run_id: 'station', phase: { kind: 'attached' }, runtime_presence: 'live',
+  revision: 'installed', run_id: 'station', phase: { kind: 'attached' }, runtime_presence: 'live', stopping: false,
   action_schema: null, observation_seq: 1, rows_count: 0,
   package: { id: 'studio-fm', ui_category: 'voice_media', exported_tools: ['radio_speak', 'radio_status'] },
 }

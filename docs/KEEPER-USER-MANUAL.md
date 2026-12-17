@@ -1175,6 +1175,25 @@ can be traced back to the moment somebody granted it.
 Gate is an authorization workflow. It is not a sandbox and not a credential
 boundary.
 
+### When something begins to wait for you
+
+A Keeper's question, a tool call or a Gate request held for approval, and a Goal
+whose completion needs your confirmation are told as they begin to wait. A Gate
+request the Auto Judge takes is told only if the judge hands it to a person or
+stops on it.
+
+| Where | What it needs |
+|---|---|
+| The desktop of the server's host, for the operator's own Keepers | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`. No dashboard has to be open. |
+| The dashboard's notifications, and a browser notification if you allow it there | An open dashboard |
+
+A click opens the item in **Work → Inbox**. Once it is answered or decided, its
+desktop notice is taken away and its dashboard notification is marked read. A
+notice `osascript` posted takes no click and stays until you dismiss it, and so
+does one about a tool call that was held when the server stopped. What
+waited already when the server started, or when you opened the dashboard, is in
+the Inbox and is not told again.
+
 ## Compare delegation candidates
 
 Use `masc_keeper_list` to find names. Check `total`, `limit` and `truncated` to

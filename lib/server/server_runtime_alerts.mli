@@ -87,4 +87,6 @@ val tell_operator : change -> unit
     assignment, with the Keepers and the release for an assignment, and
     carries no provider text. [Cleared] names the subject alone: the read
     does not say what cleared it. A subject's notices share one slot, so
-    its [Cleared] takes the place of the notice that told it. *)
+    its [Cleared] takes the place of the notice that told it. A click opens
+    the account limits for an account and the model lanes for an
+    assignment. *)

@@ -298,22 +298,30 @@ let group alert =
   "masc-runtime-" ^ Digest.to_hex (Digest.string tag)
 ;;
 
+(* The dashboard screen that shows the subject: the one its browser notification
+   opens (dashboard/src/shell/notifications/diff.ts). *)
+let dashboard_path alert =
+  match subject alert with
+  | Account (_ : string) -> "/observability/quotas"
+  | Assignment (_ : string) -> "/observability/model-lanes"
+;;
+
 let tell_operator = function
   | Open_at_start alerts ->
     (* Each in its subject's slot, so the notice that one cleared takes its
        place. They arrive together: the first one sounds. *)
     List.iteri
       (fun index alert ->
-         Notify.notify_operator ~group:(group alert)
+         Notify.notify_operator ~group:(group alert) ~dashboard_path:(dashboard_path alert)
            ~subtitle:("Open at server start: " ^ headline alert)
            ~message:(describe alert) ~sound:(index = 0))
       alerts
   | Raised alert ->
-    Notify.notify_operator ~group:(group alert) ~subtitle:(headline alert)
-      ~message:(describe alert) ~sound:true
+    Notify.notify_operator ~group:(group alert) ~dashboard_path:(dashboard_path alert)
+      ~subtitle:(headline alert) ~message:(describe alert) ~sound:true
   | Cleared alert ->
     (* Only the subject: the read does not say what cleared it, a candidate
        that came back or Keepers that moved or stopped. *)
-    Notify.notify_operator ~group:(group alert) ~subtitle:("Cleared: " ^ headline alert)
-      ~message:(subject_text alert) ~sound:false
+    Notify.notify_operator ~group:(group alert) ~dashboard_path:(dashboard_path alert)
+      ~subtitle:("Cleared: " ^ headline alert) ~message:(subject_text alert) ~sound:false
 ;;

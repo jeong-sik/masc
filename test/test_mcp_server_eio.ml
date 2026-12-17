@@ -2871,13 +2871,7 @@ let test_broadcast_records_external_credential_origin () =
     let directed = "@alpha @beta @alpha please check" in
     (* There is no Keeper wake handler in this MCP state. Each addressed
        MCP session can still receive its own copy. *)
-    let addressed =
-      (* The MCP route may otherwise post a real desktop notification. *)
-      let path = Sys.getenv "PATH" in
-      Fun.protect ~finally:(fun () -> Unix.putenv "PATH" path) (fun () ->
-        Unix.putenv "PATH" base_path;
-        publish ~allow_deferred:true directed)
-    in
+    let addressed = publish ~allow_deferred:true directed in
     Alcotest.(check bool) "no bystander copy" true (Option.is_none (take ()));
     List.iter (fun agent_name ->
       let take () = Masc.Session.pop_message registry ~agent_name in

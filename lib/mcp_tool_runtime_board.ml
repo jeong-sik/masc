@@ -307,32 +307,22 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
           ("timestamp", `String (Masc_domain.now_iso ()));
         ] in
         Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification;
-        let projected_result =
-          result_after_activity_projection
-            ~primary_result:result_tr
-            ~operation:Event_kind.Board.Posted
-            (fun () ->
-               emit_activity
-                 config
-                 ~kind:(Event_kind.Board.to_string Event_kind.Board.Posted)
-                 ~actor:author
-                 ~subject:(Activity_graph.entity ~kind:"post" post_id)
-                 ~tags:[ "board"; Event_kind.Board.to_string Event_kind.Board.Posted ]
-                 ~payload:
-                   (`Assoc
-                     [ ("content", `String content)
-                     ; ("post_id", `String post_id)
-                     ])
-                 ())
-        in
-        (* Mention processing — mirror masc_broadcast pattern *)
-        let mention = Board_addressing.routing_target content in
-        (match mention with
-         | Some target ->
-             Notify.notify_mention ~from_agent:author
-               ~target_agent:target ~message:content ()
-         | None -> ())
-        ; projected_result
+        result_after_activity_projection
+          ~primary_result:result_tr
+          ~operation:Event_kind.Board.Posted
+          (fun () ->
+             emit_activity
+               config
+               ~kind:(Event_kind.Board.to_string Event_kind.Board.Posted)
+               ~actor:author
+               ~subject:(Activity_graph.entity ~kind:"post" post_id)
+               ~tags:[ "board"; Event_kind.Board.to_string Event_kind.Board.Posted ]
+               ~payload:
+                 (`Assoc
+                   [ ("content", `String content)
+                   ; ("post_id", `String post_id)
+                   ])
+               ())
       in
       Some result_tr
 
@@ -354,32 +344,22 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
           ("timestamp", `String (Masc_domain.now_iso ()));
         ] in
         Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification;
-        let projected_result =
-          result_after_activity_projection
-            ~primary_result:result_tr
-            ~operation:Event_kind.Board.Commented
-            (fun () ->
-               emit_activity
-                 config
-                 ~kind:(Event_kind.Board.to_string Event_kind.Board.Commented)
-                 ~actor:author
-                 ~subject:(Activity_graph.entity ~kind:"post" post_id)
-                 ~tags:[ "board"; Event_kind.Board.to_string Event_kind.Board.Commented ]
-                 ~payload:(
-                   `Assoc
-                     [ ("post_id", `String post_id)
-                     ; ("content", `String content)
-                     ])
-                 ())
-        in
-        (* Mention processing — mirror masc_broadcast pattern *)
-        let mention = Board_addressing.routing_target content in
-        (match mention with
-         | Some target ->
-             Notify.notify_mention ~from_agent:author
-               ~target_agent:target ~message:content ()
-         | None -> ())
-        ; projected_result
+        result_after_activity_projection
+          ~primary_result:result_tr
+          ~operation:Event_kind.Board.Commented
+          (fun () ->
+             emit_activity
+               config
+               ~kind:(Event_kind.Board.to_string Event_kind.Board.Commented)
+               ~actor:author
+               ~subject:(Activity_graph.entity ~kind:"post" post_id)
+               ~tags:[ "board"; Event_kind.Board.to_string Event_kind.Board.Commented ]
+               ~payload:(
+                 `Assoc
+                   [ ("post_id", `String post_id)
+                   ; ("content", `String content)
+                   ])
+               ())
       in
       Some result_tr
 

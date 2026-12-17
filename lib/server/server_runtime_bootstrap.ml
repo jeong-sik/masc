@@ -1764,6 +1764,8 @@ let activate_owner_state
   boot_stage "gate_persistence.begin";
   install_keeper_gate_persistence state;
   boot_stage "gate_persistence.end";
+  Server_operator_waiting.install ~sw ~config:(Mcp_server.workspace_config state)
+    ~tell_operator:Server_operator_waiting.tell_operator;
   boot_stage "mcp_sessions.begin";
   Server_mcp_transport_http_session.load_sessions_from_file
     ~base_path:(Mcp_server.workspace_config state).base_path ();

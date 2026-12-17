@@ -1,0 +1,285 @@
+type item =
+  | Question of
+      { ask_id : string
+      ; keeper_name : string
+      ; prompts : string list
+      }
+  | Held_tool_call of
+      { approval_id : string
+      ; keeper_name : string
+      ; tool_name : string
+      }
+  | Gate_request of
+      { approval_id : string
+      ; keeper_name : string
+      ; tool_name : string
+      }
+  | Goal_confirmation of
+      { goal_id : string
+      ; title : string
+      }
+
+type source =
+  | Questions
+  | Held_tool_calls
+  | Gate_requests
+  | Goal_confirmations
+
+let sources = [ Questions; Held_tool_calls; Gate_requests; Goal_confirmations ]
+
+let source_name = function
+  | Questions -> "questions"
+  | Held_tool_calls -> "held tool calls"
+  | Gate_requests -> "Gate requests"
+  | Goal_confirmations -> "Goal confirmations"
+;;
+
+let is_operators_keeper keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper -> Ok true
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper -> Ok false
+  | Runtime_account_access.Authz_uncertain ->
+    Error "the authorization zone cannot say whose Keeper asks"
+;;
+
+(* [read entry] for each entry of the operator's Keepers, in order. *)
+let of_operators_keepers ~keeper_name ~read entries =
+  let open Result.Syntax in
+  List.fold_left
+    (fun found entry ->
+       let* found = found in
+       let+ operators = is_operators_keeper (keeper_name entry) in
+       if operators then List.rev_append (read entry) found else found)
+    (Ok [])
+    entries
+  |> Result.map List.rev
+;;
+
+let open_question ~keeper_name (ask_id, ((ask : Keeper_ask.ask), resolution)) =
+  match resolution with
+  | Keeper_ask.Open ->
+    Some
+      (Question
+         { ask_id
+         ; keeper_name
+         ; prompts =
+             List.map (fun (question : Keeper_ask.question) -> question.prompt) ask.questions
+         })
+  | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> None
+;;
+
+let questions ~base_path =
+  let open Result.Syntax in
+  let* logs =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_ask_store.discover_rows_result ~base_path)
+    |> Result.map_error Keeper_ask_store.read_error_to_string
+  in
+  let* owned =
+    List.fold_left
+      (fun owned log ->
+         let* owned = owned in
+         match log with
+         | Keeper_ask_store.Canonical_rows { keeper_name; rows } ->
+           Ok ((keeper_name, rows) :: owned)
+         | Keeper_ask_store.Unreadable_log error ->
+           Error (Keeper_ask_store.read_error_to_string error))
+      (Ok []) logs
+  in
+  of_operators_keepers (List.rev owned) ~keeper_name:fst ~read:(fun (keeper_name, rows) ->
+    List.filter_map (open_question ~keeper_name) rows)
+;;
+
+let held_tool_calls ~base_path =
+  Keeper_tool_approval_registry.pending ~base_path (Keeper_tool_approval_registry.shared ())
+  |> of_operators_keepers
+       ~keeper_name:(fun (held : Keeper_tool_approval_registry.pending) -> held.keeper_name)
+       ~read:(fun (held : Keeper_tool_approval_registry.pending) ->
+         [ Held_tool_call
+             { approval_id = held.approval_id
+             ; keeper_name = held.keeper_name
+             ; tool_name = held.tool_name
+             }
+         ])
+;;
+
+let gate_requests ~base_path =
+  let open Result.Syntax in
+  let* rows =
+    Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
+    |> Result.map_error Keeper_approval_queue_result.storage_error_to_string
+  in
+  List.filter (Keeper_gate_person.waits_for_person ~base_path) rows
+  |> of_operators_keepers
+       ~keeper_name:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
+         row.keeper_name)
+       ~read:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
+         [ Gate_request
+             { approval_id = row.id; keeper_name = row.keeper_name; tool_name = row.tool_name }
+         ])
+;;
+
+let goal_confirmations ~config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Goal_store.list_goals_result config ~phase:Goal_phase.Awaiting_confirmation ())
+  |> Result.map_error Goal_store.unavailable_to_string
+  |> Result.map
+       (List.map (fun (goal : Goal_store.goal) ->
+          Goal_confirmation { goal_id = goal.id; title = goal.title }))
+;;
+
+let current ~(config : Workspace.config) source =
+  let base_path = config.base_path in
+  match source with
+  | Questions -> questions ~base_path
+  | Held_tool_calls -> held_tool_calls ~base_path
+  | Gate_requests -> gate_requests ~base_path
+  | Goal_confirmations -> goal_confirmations ~config
+;;
+
+(* The item's address in the dashboard: [inboxItemPath] in
+   dashboard/src/routes/paths.ts. It names the wait as well, because an id does
+   not say which list it is from. *)
+let inbox_path item =
+  let at id = "/work/inbox/" ^ Uri.pct_encode ~component:`Path id in
+  match item with
+  | Question { ask_id; keeper_name = (_ : string); prompts = (_ : string list) } -> at ask_id
+  | Held_tool_call { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
+    at approval_id ^ "?source=tool_approval"
+  | Gate_request { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
+    at approval_id ^ "?source=channel_gate"
+  | Goal_confirmation { goal_id; title = (_ : string) } -> at goal_id ^ "?source=goal_confirmation"
+;;
+
+type change =
+  | Began of item
+  | Ended of item
+
+let changes ~before ~after =
+  let lacks items item =
+    let path = inbox_path item in
+    not (List.exists (fun other -> String.equal path (inbox_path other)) items)
+  in
+  List.filter_map (fun item -> if lacks before item then Some (Began item) else None) after
+  @ List.filter_map (fun item -> if lacks after item then Some (Ended item) else None) before
+;;
+
+(* One notice slot per wait, so the end of a wait takes away its own notice. *)
+let group item = "masc-waiting-" ^ Digest.to_hex (Digest.string (inbox_path item))
+
+let subtitle = function
+  | Question { keeper_name; ask_id = (_ : string); prompts = (_ : string list) } ->
+    "Question from " ^ keeper_name
+  | Held_tool_call { keeper_name; approval_id = (_ : string); tool_name = (_ : string) } ->
+    "Tool approval for " ^ keeper_name
+  | Gate_request { keeper_name; approval_id = (_ : string); tool_name = (_ : string) } ->
+    "Gate approval for " ^ keeper_name
+  | Goal_confirmation { goal_id = (_ : string); title = (_ : string) } -> "Goal to confirm"
+;;
+
+let message = function
+  | Question { prompts; ask_id = (_ : string); keeper_name = (_ : string) } ->
+    String.concat " / " prompts
+  | Held_tool_call { tool_name; approval_id = (_ : string); keeper_name = (_ : string) }
+  | Gate_request { tool_name; approval_id = (_ : string); keeper_name = (_ : string) } ->
+    tool_name ^ " waits for your decision"
+  | Goal_confirmation { title; goal_id = (_ : string) } -> title
+;;
+
+let tell_operator = function
+  | Began item ->
+    Notify.notify_operator ~group:(group item) ~dashboard_path:(inbox_path item)
+      ~subtitle:(subtitle item) ~message:(message item) ~sound:true
+  | Ended item -> Notify.withdraw_operator_notice ~group:(group item)
+;;
+
+(* The list a server input says may have changed. A Gate mode decides which
+   queued rows wait for a person. *)
+let source_of_input : Server_observation_input.t -> source option = function
+  | Keeper { change = Asks; keeper = (_ : string) } -> Some Questions
+  | Keeper { change = Tool_approval_waits; keeper = (_ : string) } -> Some Held_tool_calls
+  | Gate (Approvals | Mode | External_mode) -> Some Gate_requests
+  | Store Goals -> Some Goal_confirmations
+  | Keeper
+      { change =
+          ( Phase _ | Composite | Row | Turn | Turn_preview | Chat | Native_tasks | Child_content
+          | Memory_journal | Async_requests | Tool_approval_mode | Event_queue
+          | Waiting_inventory _ )
+      ; keeper = (_ : string)
+      }
+  | Gate (Rules | Installation_asks _)
+  | Store
+      ( Schedule | Pending_confirms | Runtime_config | Skill_catalog | Lane_addon_exports | Tools )
+  | Dataset _
+  | Every_keeper_row
+  | Chat_operation _
+  | Connector _
+  | Board
+  | Board_attention _
+  | Execution_invalidated
+  | Agent_core _
+  | Telemetry_sample
+  | Transport_state
+  | Telemetry_gap _
+  | Keeper_tool_call _
+  | Keeper_approval_audit _
+  | Workspace_agent_signal _
+  | Workspace_messages _
+  | Operator_judgment _ -> None
+;;
+
+let install ~sw ~(config : Workspace.config) ~tell_operator =
+  let read source =
+    let unread detail =
+      Log.Server.warn "operator waiting: %s unread: %s" (source_name source) detail;
+      None
+    in
+    match current ~config source with
+    | Ok items -> Some items
+    | Error detail -> unread detail
+    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception exn -> unread (Printexc.to_string exn)
+  in
+  (* A fiber of its own: a notifier that runs to its bound does not hold the
+     next read. *)
+  let told = Eio.Stream.create max_int in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec tell_next () =
+      (match tell_operator (Eio.Stream.take told) with
+       | () -> ()
+       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+       | exception exn ->
+         Log.Server.warn "operator waiting: telling the operator failed: %s"
+           (Printexc.to_string exn));
+      tell_next ()
+    in
+    tell_next ());
+  (* One pending wake per list: changes announced while it is read are read
+     together next. An input arrives on the domain that published it and must
+     not block, so the check and the add are one step. *)
+  let wakes = List.map (fun source -> source, Eio.Stream.create 1) sources in
+  let wake_mu = Stdlib.Mutex.create () in
+  let wake source =
+    List.iter
+      (fun (watched, pending) ->
+         if watched = source then
+           Stdlib.Mutex.protect wake_mu (fun () ->
+             if Eio.Stream.is_empty pending then Eio.Stream.add pending ()))
+      wakes
+  in
+  Server_observation_input.subscribe ~sw ~base_path:config.base_path (fun input ->
+    Option.iter wake (source_of_input input));
+  List.iter
+    (fun (source, pending) ->
+       let rec watch before =
+         Eio.Stream.take pending;
+         let after = Option.value (read source) ~default:before in
+         List.iter (Eio.Stream.add told) (changes ~before ~after);
+         watch after
+       in
+       let at_start = Option.value (read source) ~default:[] in
+       Eio.Fiber.fork_daemon ~sw (fun () -> watch at_start))
+    wakes
+;;

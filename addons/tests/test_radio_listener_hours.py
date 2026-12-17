@@ -185,6 +185,21 @@ class KeeperAndCardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frame["result"]["structuredContent"], newest)
         whole = await radio_mcp.response(worker, raw, "radio", "test", limit=limit * 2)
         self.assertEqual(whole["result"]["structuredContent"], result)
+        # Not even the newest hour fits: the reply stays whole so the frame error still applies.
+        tight = await radio_mcp.response(worker, raw, "radio", "test", limit=limit - 1)
+        self.assertEqual(tight["result"]["structuredContent"], result)
+
+        # The operator's read is trimmed the same way inside its confirmed result.
+        op = {"tool": "radio_listeners", "arguments": {"hours": 2}}
+        raw = radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                     "params": {"name": "lane_operator", "arguments": op}})
+        full = (await worker.call("lane_operator", op))["structuredContent"]
+        self.assertEqual(full["status"], "confirmed")
+        trimmed = {**full, "result": {**full["result"], "hours": full["result"]["hours"][1:],
+                                      "older_hours_omitted": 1}}
+        limit = len(radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": 1, "result": radio_mcp.tool_result(trimmed)}))
+        frame = await radio_mcp.response(worker, raw, "radio", "test", limit=limit)
+        self.assertEqual(frame["result"]["structuredContent"], trimmed)
 
 
 if __name__ == "__main__":

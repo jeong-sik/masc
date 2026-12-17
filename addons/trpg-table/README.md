@@ -177,8 +177,10 @@ worker rolls nothing again.
 An ability score is 3 to 18 and its modifier is half of what exceeds ten,
 rounded down. A seat that joins by declaring is dealt four dice for each
 ability with the lowest left out. A check is a twenty-sided die plus the
-modifier against the scene's difficulty class. A scene costs a seat at most
-ten hit points and gives it at most one item.
+modifier against the scene's difficulty class. How hard a check may be and
+how many hit points a scene may cost a seat is in `schemas/narrate.json`,
+which the host checks the model's answer against. A scene gives a seat at
+most one item.
 
 ## Install and wiring
 

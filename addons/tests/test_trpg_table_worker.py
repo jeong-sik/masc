@@ -179,6 +179,8 @@ class OverStdio(unittest.TestCase):
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
+        # The numbers of the prompt are filled in before the host sees it.
+        self.assertNotIn("{{", narration["system"])
         self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
         question, = self.worker.requests()
         self.assertEqual(question["kind"], "ask")

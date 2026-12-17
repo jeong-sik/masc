@@ -33,6 +33,7 @@ from action_input import party_of_json, sit_of_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames  # noqa: E402
+from narrate import prompt_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
@@ -412,8 +413,8 @@ def main() -> None:
     frames.refresh()
     watch = Watch(frames, options.screen_port, time.time)
     watch.start()
-    worker = Worker(options.state_dir, Prompts((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
-                    cast(int, resources["max_reply_bytes"]), watch.observed)
+    prompts = Prompts(prompt_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
+    worker = Worker(options.state_dir, prompts, cast(int, resources["max_reply_bytes"]), watch.observed)
     for line in sys.stdin.buffer:
         request_id = None
         try:

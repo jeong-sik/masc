@@ -35,6 +35,7 @@ describe('readNotice', () => {
     ['the approval waits topic', topic('tool_approval_waits'), ['tool_approvals']],
     ['the Keeper questions topic', topic('keeper_asks'), ['keeper_asks']],
     ['the connector topic', topic('gate_connector'), ['gate_connectors']],
+    ['the Add-on questions topic', topic('installation_asks'), ['lane_addon_asks']],
     ['a change no read here answers to', topic('keeper_composite'), []],
     // The raw events go out beside the topic of the same commit, so they name no read of their own.
     ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],

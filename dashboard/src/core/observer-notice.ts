@@ -20,6 +20,7 @@ export type ServerRead =
   | 'gate_queue'
   | 'gate_policy'
   | 'gate_connectors'
+  | 'lane_addon_asks'
   | 'goals'
   | 'verification_requests'
 
@@ -64,7 +65,8 @@ export const TOPIC_READS: ReadsByName = {
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.
   gate_policy: ['gate_policy'],
-  installation_asks: [],
+  // The questions installed Add-ons ask the operator.
+  installation_asks: ['lane_addon_asks'],
   gate_connector: ['gate_connectors'],
   gate_tool_events: [],
   chat_operation: [],

@@ -475,6 +475,7 @@ TUI:
   - Keeper 헤더의 승인 모드는 `tool_approval_modes` 를 따른다. 그 캐시 항목은 승인 대기 문자열 둘(`keeper_tool_approval_waits_changed`, `tool_approval`)을 더 듣지 않는다. 대기가 바뀌어도 모드는 그대로다.
   - `followReads` 는 화면이 열려 있을 때만 듣는다. 문자열 길은 닫힌 화면의 캐시 항목도 낡게 했다(`observer.ts:342`). 그래서 Inbox 의 Channel Gate 목록과 Tools 커넥터 목록은 닫힌 동안 TTL(8초, 15초) 만큼 옛 값을 보일 수 있다. 캐시 항목을 읽기 이름으로 등록하는 일은 L7 이다(§3.9).
   - 승인 모드 복사본은 Keeper 의 날 사건 `keeper_tool_approval_mode_changed` 를 계속 듣는다. 이 사건은 Keeper 갈래로 나가 다리를 지난다(`keeper_tool_approval_broadcast.ml:4-8`). 그래서 닫힌 동안에도 낡음 표시를 받는다.
+  - Add-on 물음 카드(`dashboard/src/workspaces/runtime/addons-tab.ts`)는 `lane_addon_asks` 를 따른다. `installation_asks` 가 이 읽기를 가리킨다. 카드가 듣던 날 사건 `lane_addon_asks_changed` 는 Workspace 갈래라 다리가 버린다(`lib/lane_addon/lane_addon_ask_broadcast.ml:3-6`). 그래서 L2 전에는 새 물음이 TTL(15초)이나 다른 변경 뒤에야 보였다.
   - 자기 결정 뒤의 `invalidateTopic('gate')`(`inbox-tab.ts:1110-1201`)는 알림을 듣는 곳이 아니다. 캐시 항목의 topic 을 바꾸면 이 줄도 같은 PR 에서 바꾼다. 그대로 두면 아무것도 무효로 하지 못한다.
   - 별칭 `gate`(`observer.ts:137`)와 `gate_connector_changed`(`:161`)는 L2 뒤에 들어오는 이름이 없다. L2 에서 지운다.
 

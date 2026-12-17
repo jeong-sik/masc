@@ -21,22 +21,12 @@ type reading = {
   unit : string option;
   format : format;
 }
-(** The lane whose rows are the package's screen: one row to a line, in the
-    order of the row's [fields.line] from 1, the line being [fields.text]. A
-    Dashboard that shows a machine's screen shows this one the same way. What
-    the lines hold is the package's own business. Declared as
-    [interface.presentation] [{"screen": {"lane": <lane id>}}]. *)
-type t = {
-  description : string option;
-  readings : reading list;
-  actions : row_action list;
-  screen : string option;  (** The lane id of the screen, when the package has one *)
-}
+type t = { description : string option; readings : reading list; actions : row_action list }
 val empty : t
 val of_json : Yojson.Safe.t -> (t, string) result
 val to_json : t -> Yojson.Safe.t
-(** Writes [actions] and [screen] only when there is one, so a package without
-    them keeps the declaration revision it had before the keys existed. *)
+(** Writes [actions] only when there is one, so a package without row actions
+    keeps its declaration revision. *)
 type row_value = Present of Yojson.Safe.t | Absent | Wrong_shape
 val row_value : string list -> Yojson.Safe.t -> row_value
 (** The value a row action member reads from a row's fields. [Absent]: a key

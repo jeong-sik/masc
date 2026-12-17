@@ -3221,14 +3221,9 @@ let recovery_bindings m bindings =
           publication.fields,failed_after publication.fields (Lifecycle.Persistence_failed ("cleanup state persistence: " ^ message)) in
     replace_state fields state) in
   retained @ pending
-let retained_reading ?unreadable_instance m (stored : Lane_addon_store.binding_reading) =
+let retained_reading m (stored : Lane_addon_store.binding_reading) =
   let parsed = split_retained (recovery_bindings m stored.readable) in
-  let stored_faults = List.map (fun unreadable ->
-    let fault = fault_of_unreadable unreadable in
-    match unreadable_instance with
-    | Some id -> { fault with fault_instance = Some id }
-    | None -> fault) stored.unreadable in
-  { parsed with faults = parsed.faults @ stored_faults }
+  { parsed with faults = parsed.faults @ List.map fault_of_unreadable stored.unreadable }
 let read_retained_bindings m =
   let* stored = offload (fun () -> Lane_addon_store.read_bindings m.store) in
   Ok (retained_reading m stored)
@@ -3237,9 +3232,7 @@ let read_retained_bindings m =
    reading. *)
 let read_retained_binding m ~instance_id =
   let* stored = offload (fun () -> Lane_addon_store.read_binding m.store ~instance_id) in
-  (* This file is the requested instance's own record even when damaged bytes
-     cannot supply an id; recovery overlay faults remain separately owned. *)
-  Ok (retained_reading ~unreadable_instance:instance_id m stored)
+  Ok (retained_reading m stored)
 let browser_service_status ~config ~access ~instance_id = Eio_context.run_on_owner_domain (fun () ->
   let root = store_directory config in
   match Hashtbl.find_opt managers root with
@@ -3883,32 +3876,17 @@ let slice m ~access args =
     | None -> Ok None | Some (`Int n) -> Ok (Some (float_of_int n))
     | Some (`Float t) when Float.is_finite t -> Ok (Some t)
     | _ -> Error (key ^ " requires a finite epoch timestamp") in
-  let optional_bool key = match List.assoc_opt key args with
-    | None -> Ok false | Some (`Bool value) -> Ok value
-    | Some _ -> Error (key ^ " requires a boolean") in
-  let* run_id = request_result (optional_text "run_id") in
-  let* lane_id = request_result (optional_text "lane_id") in
-  let* instance_id = request_result (optional_text "instance_id") in
-  let* latest = request_result (optional_bool "latest") in
-  let* () = match instance_id with
-    | Some id when String.trim id = "" -> Error (Request_rejected "instance_id must not be blank")
-    | _ -> Ok () in
-  let* () = if latest && Option.is_none instance_id
-    then Error (Request_rejected "latest requires instance_id") else Ok () in
+  let* run_id = request_result (optional_text "run_id") in let* lane_id = request_result (optional_text "lane_id") in
   let* since = request_result (optional_time "since") in let* until = request_result (optional_time "until") in
   let* () = match since, until with Some a, Some b when a > b -> Error (Request_rejected "since exceeds until") | _ -> Ok () in
-  let* reading = match instance_id with
-    | Some id -> runtime_result (read_retained_binding m ~instance_id:id)
-    | None -> runtime_result (read_retained_bindings m) in
+  let* reading = runtime_result (read_retained_bindings m) in
   let rec read acc statuses = function
     | [] -> Ok (List.rev acc, List.rev statuses)
     | (binding : retained_binding) :: rest ->
         let fields = binding.binding_fields in
         let* id = text fields "instance_id" in let* run = text fields "run_id" in
         if not (can_read access binding.read_visibility)
-          || Option.fold ~none:false ~some:(fun selected -> selected <> run) run_id
-          || Option.fold ~none:false ~some:(fun selected -> selected <> id) instance_id
-        then read acc statuses rest
+          || Option.fold ~none:false ~some:(fun selected -> selected <> run) run_id then read acc statuses rest
         else
           let* package = match List.assoc_opt "package" fields with Some json -> object_ json | None -> Error "missing retained package" in
           let* resources = match List.assoc_opt "resources" package with Some json -> object_ json | None -> Error "missing retained resources" in
@@ -3916,9 +3894,8 @@ let slice m ~access args =
             | Some (`Int value) when value > 0 -> Ok value | _ -> Error "missing retained query byte envelope" in
           let* expected_seq = match List.assoc_opt "observation_seq" fields with
             | Some (`Int value) when value >= 0 -> Ok value | _ -> Error "missing retained sequence" in
-          let from_seq = if latest && expected_seq > 0 then expected_seq else 1 in
           let* output = offload (fun () -> Lane_addon_store.query_observations m.store
-            ~from_seq ~instance_id:id ~expected_seq ~max_bytes ~since ~until ~lane_id) in
+            ~instance_id:id ~expected_seq ~max_bytes ~since ~until ~lane_id) in
           let status = match Hashtbl.find_opt m.entries id with
             | Some e -> status_coverage e
             | None ->
@@ -3927,38 +3904,15 @@ let slice m ~access args =
                   complete = detached && expected_seq > 0;
                   detail = Some (if detached then "detached; retained range only"
                     else "previous process; current observation and cleanup state are unknown") } in
-          read ((id, expected_seq, output) :: acc) (status :: statuses) rest in
+          read (output :: acc) (status :: statuses) rest in
   let* outputs, statuses = runtime_result (read [] [] reading.readable) in
   (* Each instance response is bounded by its own declared resource envelope.
      File parsing and filtering happened outside the owner domain. *)
-  let rows = List.concat_map (fun (_, _, output) -> output.rows) outputs in
-  let output_coverage = List.concat_map (fun (_, _, output) -> output.coverage) outputs in
-  let selected_faults = match instance_id with
-    | Some id -> List.filter (fun fault -> fault.fault_instance = Some id) reading.faults
-    | None -> reading.faults in
-  let coverage = output_coverage @ (if latest then [] else statuses)
-    @ unreadable_coverage ~access selected_faults in
-  let retained_receipt_complete id (output : Lane_addon_types.output) =
-    match List.rev output.coverage with
-    | (entry : coverage) :: _ ->
-        entry.source_id = "retained:" ^ id && entry.incarnation = id && entry.complete
-    | [] -> false in
-  let complete =
-    if latest then
-      (match outputs with
-       | [id, _, output] -> retained_receipt_complete id output
-         && not (List.exists (fun fault -> fault.fault_instance = Some id) selected_faults)
-       | _ -> false)
-    else outputs <> [] && List.for_all (fun (c : coverage) -> c.complete) coverage in
-  let identity_fields =
-    if latest then
-      (match outputs with
-       | [id, expected_seq, _] ->
-           ["instance_id", `String id; "observation_seq", `Int expected_seq]
-       | _ -> [])
-    else [] in
-  Ok (`Assoc (("complete", `Bool complete)
-    :: (identity_fields @ output_fields { rows; coverage })))
+  let rows = List.concat_map (fun output -> output.rows) outputs in
+  let coverage = List.concat_map (fun output -> output.coverage) outputs @ statuses
+    @ unreadable_coverage ~access reading.faults in
+  let complete = outputs <> [] && List.for_all (fun (c : coverage) -> c.complete) coverage in
+  Ok (`Assoc (("complete", `Bool complete) :: output_fields { rows; coverage }))
 
 let validate_connection m ~run_id ~configuration_id ~binding =
   let* input_installations = Lane_addon_sources.dependencies binding in
@@ -5759,7 +5713,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
     | Attach -> ["manifest_path"; "run_id"; "binding"]
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
-    | Slice -> ["run_id"; "lane_id"; "instance_id"; "latest"; "since"; "until"]
+    | Slice -> ["run_id"; "lane_id"; "since"; "until"]
     | Evidence -> ["instance_id"; "row_ids"; "keeper_name"; "broadcast"; "request_id"]
     | Act -> ["instance_id"; "expected_incarnation"; "request_id"; "action"]
     | Action_status -> ["instance_id"; "request_id"] in

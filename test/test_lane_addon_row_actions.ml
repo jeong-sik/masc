@@ -54,35 +54,6 @@ let parser_refuses_invalid_actions () =
     {|{"actions":[{"lane_id":"a","label":"x","fixed":{},"from_row":{"m":["m"]}},
                   {"lane_id":"b","label":"x","fixed":{},"from_row":{"m":["m"]}}]}|}))
 
-(* A package that has a screen names the lane whose rows are its lines, and
-   that is written back. One that has none writes the presentation it wrote
-   before [screen] existed. *)
-let screen_round_trip () =
-  let text = Printf.sprintf
-      {|{"description":null,"readings":[],"screen":{"lane":"trpg/screen"},"actions":[%s]}|} dispute_action in
-  match parse text with
-  | Error detail -> fail detail
-  | Ok value ->
-      check (option string) "the lane is read" (Some "trpg/screen") value.P.screen;
-      check bool "the screen is written back" true (Yojson.Safe.equal (json text) (P.to_json value))
-
-let screen_is_optional_and_checked () =
-  check (option string) "the empty presentation has none" None P.empty.P.screen;
-  check (option string) "none declared" None
-    (match parse {|{"description":null,"readings":[]}|} with Ok value -> value.P.screen | Error _ -> None);
-  check (option string) "declared null is none" None
-    (match parse {|{"description":null,"readings":[],"screen":null}|} with Ok value -> value.P.screen | Error _ -> None);
-  check bool "a package without a screen writes what it wrote" true
-    (match parse {|{"description":null,"readings":[]}|} with
-     | Ok value -> Yojson.Safe.equal (json {|{"description":null,"readings":[]}|}) (P.to_json value)
-     | Error _ -> false);
-  refused "not an object" {|{"screen":"trpg/screen"}|};
-  refused "blank lane" {|{"screen":{"lane":" "}}|};
-  refused "no lane" {|{"screen":{}}|};
-  refused "a number for a lane" {|{"screen":{"lane":3}}|};
-  refused "another member" {|{"screen":{"lane":"trpg/screen","kind":"text"}}|};
-  refused "a lane over two lines" {|{"screen":{"lane":"trpg/screen\n"}}|}
-
 let row_values_are_typed () =
   let fields = json {|{"dispute":{"ask_id":"ask-1","question_id":null},"grading":"done"}|} in
   let is expected path = check bool (String.concat "." path) true (P.row_value path fields = expected) in
@@ -297,8 +268,6 @@ let () =
       test_case "without actions keeps its JSON" `Quick presentation_without_actions_keeps_its_json;
       test_case "actions round trip" `Quick actions_round_trip;
       test_case "invalid actions are refused" `Quick parser_refuses_invalid_actions;
-      test_case "screen round trip" `Quick screen_round_trip;
-      test_case "a screen is optional and checked" `Quick screen_is_optional_and_checked;
       test_case "row values are typed" `Quick row_values_are_typed;
     ];
     "verdict", [

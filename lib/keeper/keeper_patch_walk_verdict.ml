@@ -11,11 +11,22 @@ let schema = Tool_definition_embedded.schema name
 let pass_name = "pass"
 let block_name = "block"
 
+(* [verdicts] is newest first. [cut] once a run failed with a verdict already
+   recorded, and it stays. *)
+type record =
+  { verdicts : Laws.verdict list
+  ; cut : bool
+  }
+
 type t =
   { tool : Agent_core.Tool.t
-  ; recorded : Laws.verdict list ref
+  ; record : record ref
   ; lock : Stdlib.Mutex.t
   }
+
+type reading =
+  | Recorded of Laws.verdict list
+  | Cut_after_a_verdict
 
 let member_string ~member (fields : (string * Yojson.Safe.t) list) =
   match List.assoc_opt member fields with
@@ -55,11 +66,12 @@ let verdict_of_input (input : Yojson.Safe.t) =
           else Error (Printf.sprintf "unknown verdict %S" verdict)))
 ;;
 
-let handler ~recorded ~lock input =
+let handler ~record ~lock input =
   let start_time = Tool_timing.start () in
   match verdict_of_input input with
   | Ok verdict ->
-    Stdlib.Mutex.protect lock (fun () -> recorded := verdict :: !recorded);
+    Stdlib.Mutex.protect lock (fun () ->
+      record := { !record with verdicts = verdict :: !record.verdicts });
     Tool_result.make_ok
       ~tool_name:name
       ~start_time
@@ -78,17 +90,29 @@ let handler ~recorded ~lock input =
 ;;
 
 let make () =
-  let recorded = ref [] in
+  let record = ref { verdicts = []; cut = false } in
   let lock = Stdlib.Mutex.create () in
   let { Masc_domain.description; input_schema; name = _ } = schema in
   Result.map
-    (fun tool -> { tool; recorded; lock })
+    (fun tool -> { tool; record; lock })
     (Tool_bridge.agent_core_tool_of_masc
        ~name
        ~description
        ~input_schema
-       (handler ~recorded ~lock))
+       (handler ~record ~lock))
 ;;
 
 let tool t = t.tool
-let verdicts t = Stdlib.Mutex.protect t.lock (fun () -> List.rev !(t.recorded))
+
+let run_failed t =
+  Stdlib.Mutex.protect t.lock (fun () ->
+    match !(t.record).verdicts with
+    | [] -> ()
+    | _ :: _ -> t.record := { !(t.record) with cut = true })
+;;
+
+let read t =
+  Stdlib.Mutex.protect t.lock (fun () ->
+    let { verdicts; cut } = !(t.record) in
+    if cut then Cut_after_a_verdict else Recorded (List.rev verdicts))
+;;

@@ -162,11 +162,18 @@ let walk_end_of_result ~log = function
 ;;
 
 (* The verdicts stand only for a review that ended its turn. One that was
-   cut, or whose lane failed, may have been about to record another. They
-   are counted over the whole review: a lane candidate that recorded one and
-   then failed leaves it standing beside a later candidate's. *)
+   cut, or whose lane failed, may have been about to record another. The
+   same holds inside a lane: a candidate that recorded a verdict and then
+   failed was cut, so the review is, even when the next candidate ends the
+   turn. Without that a pass from the failed candidate would send a draft
+   the candidate that ended the turn said nothing about. *)
 let review_end_of_result ~log verdict = function
-  | Ok Ending.Turn_ended -> Laws.Review_verdicts (Verdict.verdicts verdict)
+  | Ok Ending.Turn_ended ->
+    (match Verdict.read verdict with
+     | Verdict.Recorded verdicts -> Laws.Review_verdicts verdicts
+     | Verdict.Cut_after_a_verdict ->
+       log "a run that had recorded a verdict failed";
+       Laws.Review_crashed)
   | Ok Ending.Turn_cut ->
     log "ended before its turn was done";
     Laws.Review_crashed
@@ -283,7 +290,14 @@ let review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~(reviewer
         review_end_of_result
           ~log
           verdict
-          (review_drive ~host ~walk:reviewer.walk ~workspace ~system_prompt ~goal ~tools))
+          (review_drive
+             ~host
+             ~walk:reviewer.walk
+             ~workspace
+             ~system_prompt
+             ~goal
+             ~tools
+             ~run_failed:(fun () -> Verdict.run_failed verdict)))
 ;;
 
 (* The review of [draft]. The reviewer is the one [walk] names: the laws
@@ -365,8 +379,10 @@ let run_with ~resolve ~resolve_reviewer ~drive ~review_drive ~pool ~base_path ~c
       })
 ;;
 
-(* The model run of a walk, or of a reviewer: [walk] is the one that runs. *)
-let drive_model ~patch_id ~host ~(walk : Patchbay_walks.walk) ~workspace ~system_prompt ~goal ~tools =
+(* The model run of a walk, or of a reviewer: [walk] is the one that runs.
+   [run_failed] is told of each lane candidate whose attempt failed. *)
+let drive_model ~patch_id ~host ~(walk : Patchbay_walks.walk) ~workspace ~system_prompt ~goal ~tools
+    ~run_failed =
   Keeper_turn_driver.run_patch_walk
     ~workspace
     ~patch_id
@@ -376,18 +392,21 @@ let drive_model ~patch_id ~host ~(walk : Patchbay_walks.walk) ~workspace ~system
     ~system_prompt
     ~goal
     ~tools
+    ~on_attempt_failed:run_failed
 ;;
 
+(* A walk's lookups record nothing a later candidate could not look up
+   again, so a failed candidate leaves nothing to take back. *)
 let drive_walk ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools =
   Result.map
     Ending.answer
-    (drive_model ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools)
+    (drive_model ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools ~run_failed:ignore)
 ;;
 
-let drive_review ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools =
+let drive_review ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools ~run_failed =
   Result.map
     Ending.review_turn
-    (drive_model ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools)
+    (drive_model ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools ~run_failed)
 ;;
 
 let run ~pool ~config ~patch_id walk ~memory ~reviewer ~event ~record_tool_call =

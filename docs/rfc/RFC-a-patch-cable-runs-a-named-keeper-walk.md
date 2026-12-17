@@ -208,7 +208,8 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - `block_reason` 은 닫힌 합이다: `Private_record | Another_person | Secret | Internal_id | Off_instructions`.
   - 검토를 마칠 때 유효한 판정이 하나 있어야 한다. `Block` 이면 `out.blocked` 에 사유만 싣는다.
   - 판정은 검토자가 턴을 끝냈을 때만 센다. 중간에 끊긴 실행이나 레인이 실패한 실행은 그때까지 `Pass` 를 기록했어도 `out.failed`(`review_error`)다. 후보가 모두 거절했으면 `review_runtime_refused` 다.
-  - 판정은 검토 한 번 전체에서 센다. 레인의 한 후보가 판정을 기록한 뒤 실패하고 다음 후보가 또 기록하면 판정이 둘이다.
+  - 레인의 한 후보가 판정을 기록한 뒤 실패하면 그 검토는 끊긴 것이다. 다음 후보가 무엇을 기록하든, 기록 없이 턴을 끝내든 `review_error` 다. 그 판정을 적은 실행은 끝나지 않았고, 턴을 끝낸 실행은 그 판정을 적지 않았다. 판정을 기록하기 전에 실패한 후보는 세지 않고, 다음 후보가 처음부터 검토한다.
+    - 레인은 직접 API 후보가 도구를 부른 뒤 실패해도 다음 후보로 넘긴다(`keeper_turn_driver.ml` 의 `run_patch_walk`). 그래서 실패한 시도를 검토 쪽에 알린다(`on_attempt_failed`). 공식 클라이언트 후보는 도구가 돈 뒤 실패하면 레인이 거기서 끝난다.
   - 판정 누락은 `out.failed`(`review_no_verdict`)다. 판정이 두 번 이상이면 완료 검토의 처리 방식(`workspace_metric_hooks.ml:420-430`)에 따라 검토 전체를 실패로 끝낸다. 첫 판정이 `Pass` 여도 답을 보내지 않는다.
 - 검토를 지정하지 않은 일반 walk 는 답을 저장한 뒤 `out.answered` 로 내보낸다. 이 답에는 검토 통과 표시가 없으며 §3.9 의 손님 답장 잭은 받을 수 없다.
 - `Pass` 는 그 사건, 그 초안에만 붙는다(§3.5). 통과한 답은 `Answered_reviewed` 결과로만 나온다. 이 값은 `after_review` 가 `Pass` 하나를 보았을 때만 만든다. 실행 결과 타입(`Keeper_patch_walk_run.outcome`)은 그 모듈 밖에서 만들 수 없다(§3.11).

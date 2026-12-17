@@ -24,10 +24,24 @@ val tool : t -> Agent_core.Tool.t
     call must hold: [reason] is required with [block] and refused with
     [pass], and no other member is read. *)
 
-val verdicts : t -> Patch_walk_laws.verdict list
-(** Every verdict recorded so far, in the order the calls came.
-    {!Patch_walk_laws.verdict_outcome} decides over the whole list: one
-    verdict decides, none or more than one fails the review. *)
+val run_failed : t -> unit
+(** One model run of the review failed: a lane candidate's attempt, after
+    which the lane may hand the review to its next candidate. If a verdict
+    was recorded by then, the review is cut from here on, whatever a later
+    run records or leaves out. A run that failed before any verdict changes
+    nothing: the next run reviews from the start. *)
+
+type reading =
+  | Recorded of Patch_walk_laws.verdict list
+      (** Every verdict recorded, in the order the calls came.
+          {!Patch_walk_laws.verdict_outcome} decides over the whole list:
+          one verdict decides, none or more than one fails the review. *)
+  | Cut_after_a_verdict
+      (** A run recorded a verdict and then failed ({!run_failed}). That
+          verdict is no review's: the run that made it did not end, and no
+          later run made it. *)
+
+val read : t -> reading
 
 val verdict_of_input : Yojson.Safe.t -> (Patch_walk_laws.verdict, string) result
 (** What {!tool} reads of a call's input. *)

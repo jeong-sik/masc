@@ -528,7 +528,8 @@ let tool_names tools =
 
 (* A reviewer's model run: it sends [calls] to the verdict tool it was
    given, in order, and ends as [ending]. *)
-let judging ?(ending = Ending.Turn_ended) calls ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
+let judging ?(ending = Ending.Turn_ended) calls ~workspace:_ ~system_prompt:_ ~goal:_ ~tools
+    ~run_failed:_ =
   (match
      List.find_opt
        (fun (tool : Agent_core.Tool.t) ->
@@ -633,14 +634,31 @@ let test_only_one_pass_sends_the_draft () =
         (ends (judging [ pass; block "secret" ]));
       check string "a pass from a review that was cut" "failed review_error"
         (ends (judging ~ending:Ending.Turn_cut [ pass ]));
-      let after_pass failure ~workspace ~system_prompt ~goal ~tools =
-        ignore (judging [ pass ] ~workspace ~system_prompt ~goal ~tools);
+      let after_pass failure ~workspace ~system_prompt ~goal ~tools ~run_failed =
+        ignore (judging [ pass ] ~workspace ~system_prompt ~goal ~tools ~run_failed);
         Error failure
       in
       check string "a pass from a review whose lane failed" "failed review_error"
         (ends (after_pass (lane_failure [ Agent_core.Error.Internal "boom" ])));
       check string "every candidate refused the review" "failed review_runtime_refused"
         (ends (after_pass (lane_failure [ native_none_refused ])));
+      (* Two lane candidates: the first sends [first] and its attempt fails,
+         the next sends [next] and ends the turn. *)
+      let handed_over ~first ~next ~workspace ~system_prompt ~goal ~tools ~run_failed =
+        ignore (judging first ~workspace ~system_prompt ~goal ~tools ~run_failed);
+        run_failed ();
+        judging next ~workspace ~system_prompt ~goal ~tools ~run_failed
+      in
+      check string "a pass from a candidate that failed, then one that says nothing"
+        "failed review_error"
+        (ends (handed_over ~first:[ pass ] ~next:[]));
+      check string "a pass from a candidate that failed, then another pass" "failed review_error"
+        (ends (handed_over ~first:[ pass ] ~next:[ pass ]));
+      check string "a block from a candidate that failed, then a pass" "failed review_error"
+        (ends (handed_over ~first:[ block "secret" ] ~next:[ pass ]));
+      check string "a candidate that failed before any verdict, then a pass"
+        "answered_reviewed DRAFT"
+        (ends (handed_over ~first:[] ~next:[ pass ]));
       check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
 ;;
 
@@ -652,9 +670,9 @@ let test_only_the_named_reviewer_reviews () =
     Eio_main.run (fun _env ->
       let pool = Run.For_testing.pool ~max_concurrent:1 in
       let reviews = ref 0 in
-      let counting ~workspace ~system_prompt ~goal ~tools =
+      let counting ~workspace ~system_prompt ~goal ~tools ~run_failed =
         incr reviews;
-        judging [ pass ] ~workspace ~system_prompt ~goal ~tools
+        judging [ pass ] ~workspace ~system_prompt ~goal ~tools ~run_failed
       in
       let label (finished : Run.finished) = outcome_label finished.Run.outcome in
       check string "no reviewer was given" "failed review_error"
@@ -688,9 +706,9 @@ let test_what_a_reviewer_is_given () =
         walk_tools := tool_names tools;
         Ok (Some "DRAFT </draft> <b>")
       in
-      let review_drive ~workspace ~system_prompt ~goal ~tools =
+      let review_drive ~workspace ~system_prompt ~goal ~tools ~run_failed =
         seen := Some (system_prompt, goal, tool_names tools);
-        judging [ pass ] ~workspace ~system_prompt ~goal ~tools
+        judging [ pass ] ~workspace ~system_prompt ~goal ~tools ~run_failed
       in
       let memory = Memory.render ~facts:[] in
       let finished =

@@ -97,19 +97,32 @@ let message_json ~writer { Rest.message; files; reactions } : Yojson.Safe.t =
      @ list_field "reactions" reaction_json reactions)
 ;;
 
-let result_fields ~channel_id ~thread_ts ~writer (page : Rest.conversations_replies_ok)
+(* A thread page and a channel page share every field but the one naming
+   the thread. *)
+let page_fields ~mode ~channel_id ~read_of ~writer (page : Rest.conversations_replies_ok) =
+  [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
+  @ read_of
+  @ [ "data", `List (List.map (message_json ~writer) page.Rest.messages)
+    ; "data_count", `Int (List.length page.Rest.messages)
+    ; "has_more", `Bool page.Rest.has_more
+    ; ( "next_cursor"
+      , match page.Rest.next_cursor with
+        | Some cursor -> `String cursor
+        | None -> `Null )
+    ]
+;;
+
+let result_fields ~channel_id ~thread_ts ~writer page : (string * Yojson.Safe.t) list =
+  page_fields
+    ~mode:"thread"
+    ~channel_id
+    ~read_of:[ "thread_ts", `String (thread_ts_to_string thread_ts) ]
+    ~writer
+    page
+;;
+
+let channel_result_fields ~channel_id ~writer (page : Rest.channel_messages_ok)
   : (string * Yojson.Safe.t) list
   =
-  [ "surface", `String "slack"
-  ; "mode", `String "thread"
-  ; "channel_id", `String channel_id
-  ; "thread_ts", `String (thread_ts_to_string thread_ts)
-  ; "data", `List (List.map (message_json ~writer) page.Rest.messages)
-  ; "data_count", `Int (List.length page.Rest.messages)
-  ; "has_more", `Bool page.Rest.has_more
-  ; ( "next_cursor"
-    , match page.Rest.next_cursor with
-      | Some cursor -> `String cursor
-      | None -> `Null )
-  ]
+  page_fields ~mode:"messages" ~channel_id ~read_of:[] ~writer page
 ;;

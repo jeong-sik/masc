@@ -545,6 +545,58 @@ let test_parse_conversations_replies_errors () =
   | Error (R.Other _) -> ()
   | Ok _ | Error _ -> fail "a message without ts must be Other"
 
+(* A channel's page read for a Keeper: conversations.history with each
+   message's files and reactions, continued only by cursor and read as
+   strictly as a thread's page. *)
+let test_parse_channel_messages_page () =
+  let body =
+    {|{"ok":true,"messages":[|}
+    ^ {|{"ts":"1700000002.000100","user":"U2","text":"newest","files":[{"id":"F1","name":"a.png"}],|}
+    ^ {|"reactions":[{"name":"eyes","count":1,"users":["U1"]}]},|}
+    ^ {|{"ts":"1700000001.000100","user":"U1","text":"opens a thread","thread_ts":"1700000001.000100"}],|}
+    ^ {|"has_more":true,"response_metadata":{"next_cursor":"bmV4dA=="}}|}
+  in
+  match R.parse_channel_messages_response ~status:200 ~body with
+  | Error e -> failf "expected Ok, got %a" R.pp_error e
+  | Ok page ->
+      check (option string) "next_cursor" (Some "bmV4dA==") page.R.next_cursor;
+      check bool "has_more" true page.R.has_more;
+      (match page.R.messages with
+       | [ newest; root ] ->
+           check string "Slack's order, newest first" "1700000002.000100"
+             newest.R.message.R.ts;
+           check (list string) "files" [ "F1" ]
+             (List.map (fun f -> f.Slack_file_object.if_id) newest.R.files);
+           check (list string) "reactions" [ "eyes" ]
+             (List.map (fun r -> r.R.reaction) newest.R.reactions);
+           check (option string) "a thread's root names itself" (Some root.R.message.R.ts)
+             root.R.message.R.thread_ts
+       | messages -> failf "expected two messages, got %d" (List.length messages))
+
+let test_channel_messages_continue_only_by_cursor () =
+  let channel tail =
+    R.parse_channel_messages_response ~status:200
+      ~body:({|{"ok":true,"messages":[],|} ^ tail ^ "}")
+  in
+  (match channel {|"has_more":false,"response_metadata":{"next_cursor":""}|} with
+   | Ok page ->
+       check bool "the last page" false page.R.has_more;
+       check (option string) "no cursor" None page.R.next_cursor
+   | Error e -> failf "last page: %a" R.pp_error e);
+  List.iter (fun body ->
+      match R.parse_channel_messages_response ~status:200 ~body with
+      | Error (R.Other _) -> ()
+      | Ok _ | Error _ -> failf "unusable page must be Other: %s" body)
+    [ {|{"ok":true,"messages":[],"has_more":true}|};
+      {|{"messages":[],"has_more":false}|};
+      {|{"ok":true,"messages":[{"ts":" "}],"has_more":false}|} ];
+  match
+    R.parse_channel_messages_response ~status:200
+      ~body:{|{"ok":false,"error":"not_in_channel"}|}
+  with
+  | Error (R.Slack_api { error = "not_in_channel"; _ }) -> ()
+  | Ok _ | Error _ -> fail "ok=false must be Slack_api not_in_channel"
+
 let test_validate_slack_file_url_ssrf_guard () =
   let allowed =
     [ "https://files.slack.com/files-pri/T123-F456/download/shot.png"
@@ -864,6 +916,10 @@ let () =
             test_replies_require_status_and_message_ts;
           test_case "errors keep Slack's code, status and missing ts" `Quick
             test_parse_conversations_replies_errors;
+          test_case "a channel page keeps files, reactions and cursor" `Quick
+            test_parse_channel_messages_page;
+          test_case "a channel page continues only by cursor" `Quick
+            test_channel_messages_continue_only_by_cursor;
         ] );
       ( "file_download_and_upload",
         [

@@ -626,19 +626,21 @@ let thread_message_of_item item message =
   }
 ;;
 
-type messages_method = History | Replies
+(* How a page continues. The history poller moves by time and keeps a
+   cursor only when Slack gives one. A Keeper's read of a thread or a
+   channel continues only by cursor, so a cursor is never dropped on a time
+   flag, and its page is read strictly. *)
+type paging = By_time | By_cursor
 
-(* The history poller uses time boundaries. A thread caller can only
-   continue by cursor, so do not discard a cursor based on a time flag. *)
-let messages_page method_ fields messages =
+let messages_page paging fields messages =
   let more = List.assoc_opt "has_more" fields in
   let cursor = match List.assoc_opt "response_metadata" fields with
     | Some (`Assoc md) -> List.assoc_opt "next_cursor" md
     | _ -> None
   in
   let page has_more next_cursor = Ok { messages; has_more; next_cursor } in
-  match method_ with
-  | History ->
+  match paging with
+  | By_time ->
       let next_cursor = match cursor with
         | Some (`String s) when s <> "" -> Some s
         | _ -> None
@@ -646,22 +648,22 @@ let messages_page method_ fields messages =
       (match more with
        | Some (`Bool flag) -> page flag next_cursor
        | _ -> Error (Other "has_more must be a boolean"))
-  | Replies ->
+  | By_cursor ->
       (match cursor, more with
        | Some (`String s), _ when String.trim s <> "" -> page true (Some s)
-       | _, Some (`Bool true) -> Error (Other "thread has more messages but no usable next_cursor")
+       | _, Some (`Bool true) -> Error (Other "more messages remain but no usable next_cursor")
        | Some (`String ""), (Some (`Bool false) | None)
        | (None | Some `Null), Some (`Bool false) -> page false None
-       | _ -> Error (Other "invalid thread continuation"))
+       | _ -> Error (Other "invalid page continuation"))
 
-let parse_messages_page method_ ~decode ~status ~body =
+let parse_messages_page paging ~decode ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
     | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
     | Ok json ->
       let ok = Gate_rest_json.bool_field "ok" json in
-      if method_ = Replies && Option.is_none ok then
+      if paging = By_cursor && Option.is_none ok then
         Error (Other "ok must be a boolean")
       else if ok <> Some true then
         Error (refusal_of_answer json)
@@ -673,7 +675,7 @@ let parse_messages_page method_ ~decode ~status ~body =
               | [] -> Ok (List.rev acc)
               | item :: rest ->
                 (match yojson_string_field "ts" item with
-                 | Some ts when method_ = Replies && String.trim ts = "" ->
+                 | Some ts when paging = By_cursor && String.trim ts = "" ->
                    Error (Other "message without ts")
                  | Some ts ->
                    let msg =
@@ -697,11 +699,11 @@ let parse_messages_page method_ ~decode ~status ~body =
             | Some (`List items) -> parse_messages items
             | _ -> Error (Other "messages must be an array")
           in
-          Result.bind messages_res (messages_page method_ fields)
+          Result.bind messages_res (messages_page paging fields)
         | _ -> Error (Other "ok=true but response is not an object")
 
 let parse_conversations_history_response ~status ~body =
-  parse_messages_page History ~decode:(fun _item message -> message) ~status ~body
+  parse_messages_page By_time ~decode:(fun _item message -> message) ~status ~body
 
 let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?oldest ?latest ?limit ?cursor () =
@@ -711,6 +713,22 @@ let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_conversations_history_response ~status ~body
+
+(* The same method read for a Keeper: one page of a channel, each message
+   with its files and reactions, continued only by cursor. *)
+type channel_messages_ok = thread_message messages_page
+
+let parse_channel_messages_response ~status ~body =
+  parse_messages_page By_cursor ~decode:thread_message_of_item ~status ~body
+
+let channel_messages ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
+    ?limit ?cursor () =
+  let (url, headers, body) =
+    build_conversations_history_request ~token ~channel_id ?limit ?cursor ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_channel_messages_response ~status ~body
 
 (* ---- conversations.replies ----
    https://docs.slack.dev/reference/methods/conversations.replies — one thread,
@@ -735,7 +753,7 @@ let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cu
   (url, headers, form_encode params)
 
 let parse_conversations_replies_response ~status ~body =
-  parse_messages_page Replies ~decode:thread_message_of_item ~status ~body
+  parse_messages_page By_cursor ~decode:thread_message_of_item ~status ~body
 
 let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~thread_ts ?limit ?cursor () =

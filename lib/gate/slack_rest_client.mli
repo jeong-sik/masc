@@ -449,6 +449,34 @@ val conversations_replies :
 (** One page of [conversations.replies]. Pagination belongs to the caller,
     using [next_cursor]. *)
 
+(** {1 A channel read for a Keeper}
+
+    [conversations.history] again, read when a Keeper asks for a channel's
+    recent messages: newest first, each message with its files and
+    reactions as {!conversations_replies} gives them. Slack leaves a
+    thread's replies out of the channel's history, except one also sent to
+    the channel; a message whose [thread_ts] is its own [ts] opens a thread.
+    The page continues only by [next_cursor], read strictly as a thread's
+    is, and the poller's time window is not used. *)
+
+type channel_messages_ok = thread_message messages_page
+
+val parse_channel_messages_response :
+  status:int -> body:string -> (channel_messages_ok, error) result
+
+val channel_messages :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ?limit:int ->
+  ?cursor:string ->
+  unit ->
+  (channel_messages_ok, error) result
+(** One page of a channel's messages. Pagination belongs to the caller,
+    using [next_cursor]. Needs the history scope of the conversation kind,
+    as {!conversations_replies} does. *)
+
 val build_thread_message_request :
   token:string ->
   channel_id:string ->

@@ -80,7 +80,8 @@ val lane_of_operation : string -> lane
     outside service ({!identity_call_gate_operation}) is decided under
     {!Keeper_gate_mode.read_external}; every other operation under
     {!Keeper_gate_mode.read}. A pending row keeps its operation as
-    [tool_name], so this also names the lane of a row. *)
+    [tool_name], so this also names the lane of a row. Every {!replayable}
+    operation is named, so a new one needs a lane before it compiles. *)
 
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run

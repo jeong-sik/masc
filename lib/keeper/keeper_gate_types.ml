@@ -97,9 +97,20 @@ type lane =
   | External_service_lane
 
 let lane_of_operation operation =
-  if String.equal operation identity_call_gate_operation
-  then External_service_lane
-  else Workspace_lane
+  match replayable_operation operation with
+  | Some Replay_identity -> External_service_lane
+  | Some
+      ( Replay_write
+      | Replay_execute
+      | Replay_network_read
+      | Replay_connector_post
+      | Replay_connector_reaction
+      | Replay_connector_thread
+      | Replay_connector_slack_session
+      | Replay_voice_speak
+      | Replay_media_read
+      | Replay_code_query )
+  | None -> Workspace_lane
 ;;
 
 type boxed_execution =

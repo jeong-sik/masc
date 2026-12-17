@@ -93,10 +93,9 @@ let recovered_work_for_base_path ~base_path =
         Auto_judge_owner_set.empty
     in
     let takes = judge_takes ~base_path in
-    let recovered_work_for_entry
+    let judge_work_for_entry
           (entry : Keeper_approval_queue_rules_types.pending_approval)
       =
-      if not (takes entry) then None else
       match classify_auto_judge_entry entry with
       | Auto_judge_not_requested
       | Auto_judge_pending_unbound ->
@@ -109,6 +108,11 @@ let recovered_work_for_base_path ~base_path =
           { judgment = Keeper_approval_queue_rules_types.Require_human; _ }
       | Auto_judge_ineligible ->
         None
+    in
+    (* A person decides an entry whose lane is not in Auto_judge, even when
+       its judgment was produced before the lane changed. *)
+    let recovered_work_for_entry entry =
+      if takes entry then judge_work_for_entry entry else None
     in
     let entry_of_recovered_work = function
       | Activate_worker entry -> entry

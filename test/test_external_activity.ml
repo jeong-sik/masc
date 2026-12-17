@@ -719,7 +719,6 @@ let inbound_files () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let directory = Common.masc_dir_from_base_path ~base_path in
   Unix.mkdir directory 0o700;
-  Unix.putenv Env_config_core.secret_dir_env_key "";
   let secrets = List.fold_left Filename.concat directory ["secrets"; "studio"; "env"] in
   Fs_compat.mkdir_p secrets;
   let secret_file = Filename.concat secrets "SERVICE_KEY" in

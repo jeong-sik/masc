@@ -35,12 +35,12 @@ let account name =
 
 let work () = account "work"
 
-let provider () =
-  match Keeper_oauth_declarations.find provider_id with
+let provider ?(id = provider_id) () =
+  match Keeper_oauth_declarations.find id with
   | Some (Keeper_oauth_declarations.Declared provider) -> provider
   | Some (Keeper_oauth_declarations.Unreadable { problem; _ }) ->
-    Alcotest.failf "the %s declaration does not read: %s" provider_id problem
-  | None -> Alcotest.failf "no provider is declared as %s" provider_id
+    Alcotest.failf "the %s declaration does not read: %s" id problem
+  | None -> Alcotest.failf "no provider is declared as %s" id
 ;;
 
 let temp_base () =
@@ -64,18 +64,18 @@ let tool ?(input_schema = query_schema) name =
   { Mcp_client.name; output = Mcp_output_contract.empty; description = "does " ^ name; input_schema; read_only = Some true }
 ;;
 
-let save_catalog ?(discovered_at = 0.) ~base_path ~account tools =
-  let provider = provider () in
+let save_catalog ?(service = provider_id) ?(discovered_at = 0.) ~base_path ~account tools =
+  let provider = provider ~id:service () in
   let attachment =
     Pending.capture_attachment (Pending.for_base_path base_path) ~keeper:keeper_name
-      ~provider_id ~account
+      ~provider_id:service ~account
   in
   match Pending.begin_catalog attachment with
   | None -> Alcotest.fail "the catalog publication was superseded"
   | Some publication ->
     (match
        Identity_tools.save ~publication
-         { Identity_tools.provider_id
+         { Identity_tools.provider_id = service
          ; provider_label = provider.Provider.label
          ; discovered_at
          ; tools
@@ -86,13 +86,15 @@ let save_catalog ?(discovered_at = 0.) ~base_path ~account tools =
      | Pending.Publication_failed problem -> Alcotest.failf "saving failed: %s" problem)
 ;;
 
-let token_of account = "token-" ^ Account.to_string account
+let token_of ?(service = provider_id) account =
+  Printf.sprintf "token-%s-%s" service (Account.to_string account)
+;;
 
-let project_token ~base_path account =
+let project_token ?(service = provider_id) ~base_path account =
   match
     Projection.set_env_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
-      ~name:(Provider.places (provider ()) ~account).Provider.token_env
-      ~value:(token_of account)
+      ~name:(Provider.places (provider ~id:service ()) ~account).Provider.token_env
+      ~value:(token_of ~service account)
   with
   | Ok () -> ()
   | Error problem -> Alcotest.failf "projecting a token failed: %s" problem
@@ -109,6 +111,37 @@ let offered_named ~base_path name =
   with
   | Some offered -> offered
   | None -> Alcotest.failf "%s was not offered" name
+;;
+
+(* The one tool [service] offers, found by its declaration rather than by the
+   name the model is given. *)
+let offered_by ~base_path service =
+  match
+    List.filter
+      (fun (offered : Identity_tools.offered_tool) ->
+        String.equal offered.Identity_tools.provider.Provider.id service)
+      (offering ~base_path).Identity_tools.offered
+  with
+  | [ offered ] -> offered
+  | offered -> Alcotest.failf "%s offers %d tools, not one" service (List.length offered)
+;;
+
+(* Atlassian and every service of the Google group, read from the shipped
+   declarations so a Google service added later is covered too. *)
+let google_and_atlassian () =
+  let google =
+    List.filter_map
+      (function
+        | Keeper_oauth_declarations.Declared provider
+          when String.equal provider.Provider.client_group "google" ->
+          Some provider.Provider.id
+        | Keeper_oauth_declarations.Declared _ -> None
+        | Keeper_oauth_declarations.Unreadable { id; problem } ->
+          Alcotest.failf "the %s declaration does not read: %s" id problem)
+      (Keeper_oauth_declarations.all ())
+  in
+  if google = [] then Alcotest.fail "no shipped declaration is in the google client group";
+  "atlassian" :: google
 ;;
 
 let member key = function
@@ -448,6 +481,66 @@ let test_a_lone_account_refuses_a_call_naming_another () =
   | calls -> Alcotest.failf "expected one tools/call, got %d" (List.length calls)
 ;;
 
+(* One Keeper holding two accounts of Slack, Atlassian and every Google
+   service at once. Each token names its service and account, so a call that
+   took another account's or another service's credential shows here. *)
+let test_every_service_goes_out_as_the_named_account () =
+  let base_path = temp_base () in
+  allow_external ~base_path;
+  let accounts = [ Account.default; work () ] in
+  let services = provider_id :: google_and_atlassian () in
+  List.iter
+    (fun service ->
+      List.iter
+        (fun account ->
+          save_catalog ~service ~base_path ~account [ tool "search_messages" ];
+          project_token ~service ~base_path account)
+        accounts)
+    services;
+  List.iter
+    (fun service ->
+      let says what = Printf.sprintf "%s: %s" service what in
+      let offered = offered_by ~base_path service in
+      let post, calls = recording_server [ tool "search_messages" ] in
+      let urls = ref [] in
+      let post ~url ~headers ~body =
+        urls := url :: !urls;
+        post ~url ~headers ~body
+      in
+      List.iter
+        (fun account ->
+          calls := [];
+          let name = Account.to_string account in
+          (match
+             execute ~base_path ~post offered
+               (`Assoc [ "query", `String "standup"; "account", `String name ])
+           with
+           | Ok _ -> ()
+           | Error err ->
+             Alcotest.failf "%s as %s failed: %s" service name err.Agent_core.Types.message);
+          match !calls with
+          | [ call ] ->
+            check (option string) (says ("the token of " ^ name))
+              (Some ("Bearer " ^ token_of ~service account)) call.authorization;
+            check bool (says "its own arguments and no account") true
+              (call.arguments = Some (`Assoc [ "query", `String "standup" ]))
+          | calls ->
+            Alcotest.failf "%s as %s: expected one tools/call, got %d" service name
+              (List.length calls))
+        accounts;
+      check (list string) (says "only its own server was reached")
+        [ (provider ~id:service ()).Provider.mcp_url ]
+        (List.sort_uniq String.compare !urls);
+      calls := [];
+      (match execute ~base_path ~post offered (`Assoc [ "query", `String "standup" ]) with
+       | Ok _ -> Alcotest.failf "%s: a call naming no account ran" service
+       | Error err ->
+         check bool (says "a missing account can be corrected") true
+           err.Agent_core.Types.recoverable);
+      check int (says "and nothing was sent for it") 0 (List.length !calls))
+    services
+;;
+
 (* ---- the approval ---- *)
 
 let pending_inputs ~base_path =
@@ -531,7 +624,7 @@ let test_a_lone_other_account_still_records_its_name () =
 
 (* A call naming work, deferred and approved, then run from the stored
    input: the replay reads the account back from the approval. *)
-let approved_call_naming_work ~base_path =
+let approved_call_naming_work ?(service = provider_id) ~base_path () =
   let config = Masc.Workspace.default_config base_path in
   let keeper = meta () in
   (match Masc.Keeper_meta_store.replace_snapshot config keeper with
@@ -539,14 +632,14 @@ let approved_call_naming_work ~base_path =
    | Error error -> Alcotest.fail error);
   install_queue ~base_path;
   let work = work () in
-  save_catalog ~base_path ~account:Account.default [ tool "search_messages" ];
-  save_catalog ~base_path ~account:work [ tool "search_messages" ];
+  save_catalog ~service ~base_path ~account:Account.default [ tool "search_messages" ];
+  save_catalog ~service ~base_path ~account:work [ tool "search_messages" ];
   let unreachable ~url:_ ~headers:_ ~body:_ =
     Alcotest.fail "the service was reached before approval"
   in
   (match
      execute ~base_path ~post:unreachable
-       (offered_named ~base_path "slack_search_messages")
+       (offered_by ~base_path service)
        (`Assoc [ "query", `String "standup"; "account", `String "work" ])
    with
    | Ok _ -> ()
@@ -591,7 +684,7 @@ let replay ~post (config, keeper, grant, call) =
 
 let test_an_approved_call_runs_as_the_account_it_recorded () =
   let base_path = temp_base () in
-  let approved = approved_call_naming_work ~base_path in
+  let approved = approved_call_naming_work ~base_path () in
   project_token ~base_path Account.default;
   project_token ~base_path (work ());
   let post, calls = recording_server [ tool "search_messages" ] in
@@ -613,7 +706,7 @@ let test_an_approved_call_runs_as_the_account_it_recorded () =
    The replay fails rather than going as default. *)
 let test_an_approved_call_is_not_sent_as_another_account () =
   let base_path = temp_base () in
-  let approved = approved_call_naming_work ~base_path in
+  let approved = approved_call_naming_work ~base_path () in
   project_token ~base_path Account.default;
   let post, calls = recording_server [ tool "search_messages" ] in
   let result = replay ~post approved in
@@ -622,6 +715,25 @@ let test_an_approved_call_is_not_sent_as_another_account () =
    | Tool_result.Completed () | Tool_result.Deferred () ->
      Alcotest.failf "the approved call ran without work's token: %s" result.raw_output);
   check int "nothing was sent" 0 (List.length !calls)
+;;
+
+let test_every_service_replays_as_the_recorded_account () =
+  List.iter
+    (fun service ->
+      let base_path = temp_base () in
+      let approved = approved_call_naming_work ~service ~base_path () in
+      project_token ~service ~base_path Account.default;
+      project_token ~service ~base_path (work ());
+      let post, calls = recording_server [ tool "search_messages" ] in
+      let result = replay ~post approved in
+      (match result.Masc.Keeper_tool_execution.disposition with
+       | Tool_result.Completed () -> ()
+       | Tool_result.Deferred () | Tool_result.Failed _ ->
+         Alcotest.failf "%s: the approved call did not run: %s" service result.raw_output);
+      check (list (option string)) (service ^ ": it went once, as work")
+        [ Some ("Bearer " ^ token_of ~service (work ())) ]
+        (List.map (fun call -> call.authorization) !calls))
+    (google_and_atlassian ())
 ;;
 
 let () =
@@ -644,7 +756,9 @@ let () =
           Alcotest.test_case "a call that names no usable account sends nothing" `Quick
             test_a_call_that_names_no_usable_account_sends_nothing;
           Alcotest.test_case "a lone account refuses a call naming another" `Quick
-            test_a_lone_account_refuses_a_call_naming_another
+            test_a_lone_account_refuses_a_call_naming_another;
+          Alcotest.test_case "every Slack, Google and Atlassian service goes out as the named account"
+            `Quick test_every_service_goes_out_as_the_named_account
         ] );
       ( "approval",
         [ Alcotest.test_case "an approval input names any account but default" `Quick
@@ -656,7 +770,9 @@ let () =
           Alcotest.test_case "an approved call runs as the account it recorded" `Quick
             test_an_approved_call_runs_as_the_account_it_recorded;
           Alcotest.test_case "an approved call is not sent as another account" `Quick
-            test_an_approved_call_is_not_sent_as_another_account
+            test_an_approved_call_is_not_sent_as_another_account;
+          Alcotest.test_case "every Google and Atlassian service replays as the recorded account"
+            `Quick test_every_service_replays_as_the_recorded_account
         ] )
     ]
 ;;

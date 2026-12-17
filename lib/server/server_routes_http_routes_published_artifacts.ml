@@ -305,7 +305,7 @@ let respond_private request reqd =
           ; message = "Authentication required unless external sharing is enabled for this artifact."
           }))
 
-let shared_view_prefix = "/shared/artifacts/"
+let shared_view_prefix = Published_artifact.shared_view_prefix
 
 let shared_view_headers =
   [ "content-security-policy",

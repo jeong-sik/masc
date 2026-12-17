@@ -63,9 +63,17 @@ val publication_to_json :
 (** With [public_base], also {!public_link_fields} of the published revision. *)
 val url : ?revision:int -> string -> string
 
+val shared_view_prefix : string
+(** The path a shared artifact is served under, without a login. *)
+
 val public_url : public_base:string -> ?revision:int -> string -> string
 (** [public_base] followed by {!url}: the dashboard page of the artifact on
     the address people open. That page asks for a login. *)
+
+val share_url : public_base:string -> string -> string
+(** [public_base] followed by {!shared_view_prefix} and the id: the page a
+    reader without an account opens. It answers only while the artifact is
+    shared. *)
 
 val public_link_fields :
   public_base:string option -> ?revision:int -> string -> (string * Yojson.Safe.t) list
@@ -73,3 +81,8 @@ val public_link_fields :
     [public_revision_url] of that revision, when the workspace has a public
     address. Empty when it has none: a link on the listener's own address
     opens only on the server's computer. *)
+
+val share_fields :
+  public_base:string option -> shared:bool -> string -> (string * Yojson.Safe.t) list
+(** [shared], and [share_url] while the artifact is shared and the workspace
+    has a public address. *)

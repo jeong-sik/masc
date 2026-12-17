@@ -65,7 +65,7 @@ let test_tool_matrix_and_legacy_actions () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_temp_dir @@ fun base_path ->
   let call args =
-    Keeper_artifact_draft.handle ~base_path ~keeper:"keeper-editor" ~args ()
+    Keeper_artifact_draft.handle ~base_path ~public_base:None ~keeper:"keeper-editor" ~args ()
   in
   (* Matches test_keeper_tool_matrix_cases.ml input *)
   expect_failure ~expected_class:Tool_result.Policy_rejection
@@ -101,7 +101,7 @@ let test_full_keeper_draft_workflow () =
     | Error err -> Alcotest.fail (Published_artifact_store.error_message err)
   in
   let call args =
-    Keeper_artifact_draft.handle ~base_path ~keeper:"keeper-editor" ~args ()
+    Keeper_artifact_draft.handle ~base_path ~public_base:None ~keeper:"keeper-editor" ~args ()
   in
   let opened =
     call
@@ -221,9 +221,77 @@ let test_full_keeper_draft_workflow () =
   Alcotest.(check int) "base_publication advanced to 2" 2
     (member "base_publication" published |> int_of)
 
+let has_field key = function
+  | `Assoc fields -> List.mem_assoc key fields
+  | _ -> Alcotest.fail ("expected object for field: " ^ key)
+
+(* A Keeper hands these links to a person, who is not on the server's
+   computer: they go on the address people open, and only when there is one. *)
+let test_links_on_the_public_address () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let public_base = "https://masc.example.test" in
+  let req =
+    Published_artifact.request_of_json
+      (`Assoc
+         [ "title", `String "Links"
+         ; "summary", `String "Where a person opens it"
+         ; "format", `String "markdown"
+         ; "content", `String "# Links\n"
+         ])
+    |> require
+  in
+  let artifact, _ =
+    Published_artifact_store.publish ~base_path ~author:"keeper-editor" req
+    |> Result.map_error Published_artifact_store.error_message
+    |> require
+  in
+  let id = artifact.Published_artifact.id in
+  let call ~public_base args =
+    Keeper_artifact_draft.handle ~base_path ~public_base ~keeper:"keeper-editor" ~args ()
+    |> success
+  in
+  let found ~public_base =
+    match
+      member "artifacts"
+        (call ~public_base (`Assoc [ "action", `String "find"; "query", `String "" ]))
+    with
+    | `List [ row ] -> row
+    | _ -> Alcotest.fail "expected exactly one candidate"
+  in
+  let published ~public_base =
+    call ~public_base (`Assoc [ "action", `String "published"; "artifact_id", `String id ])
+  in
+  let dashboard_page = public_base ^ "/dashboard/#/knowledge/artifacts/" ^ id in
+  Alcotest.(check string) "find gives the dashboard page on the public address"
+    dashboard_page (member "public_url" (found ~public_base:(Some public_base)) |> text);
+  let private_read = published ~public_base:(Some public_base) in
+  Alcotest.(check string) "published gives the dashboard page on the public address"
+    dashboard_page (member "public_url" private_read |> text);
+  Alcotest.(check bool) "a private artifact reads as not shared" true
+    (member "shared" private_read = `Bool false);
+  Alcotest.(check bool) "a private artifact has no share link" false
+    (has_field "share_url" private_read);
+  ignore
+    (Published_artifact_store.set_shared ~base_path ~id ~shared:true
+     |> Result.map_error Published_artifact_store.error_message
+     |> require);
+  let shared_read = published ~public_base:(Some public_base) in
+  Alcotest.(check string) "a shared artifact gives the link that opens without a login"
+    (public_base ^ "/shared/artifacts/" ^ id) (member "share_url" shared_read |> text);
+  let local_read = published ~public_base:None in
+  Alcotest.(check bool) "the share state shows without a public address" true
+    (member "shared" local_read = `Bool true);
+  Alcotest.(check bool) "no public address, no link on it" false
+    (has_field "public_url" local_read || has_field "share_url" local_read);
+  Alcotest.(check bool) "find has no link on a public address it does not know" false
+    (has_field "public_url" (found ~public_base:None))
+
 let () =
   Alcotest.run "keeper_artifact_draft"
     [ "schema", [ Alcotest.test_case "descriptor has zero schema errors" `Quick test_schema_descriptor_clean ]
     ; "refusals", [ Alcotest.test_case "tool matrix & removed legacy actions" `Quick test_tool_matrix_and_legacy_actions ]
     ; "workflow", [ Alcotest.test_case "open, edit, read delta, discuss, publish" `Quick test_full_keeper_draft_workflow ]
+    ; "links", [ Alcotest.test_case "links on the public address" `Quick test_links_on_the_public_address ]
     ]

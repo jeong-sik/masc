@@ -6,5 +6,11 @@ type query
 val query_of_json : Yojson.Safe.t -> (query, string) result
 val published_id_of_json : Yojson.Safe.t -> (string, string) result
 
-val find : base_path:string -> query -> Keeper_tool_execution.t
-val published : base_path:string -> id:string -> Keeper_tool_execution.t
+val find : base_path:string -> public_base:string option -> query -> Keeper_tool_execution.t
+(** Each candidate carries [public_url] when [public_base] is the address
+    people open; see {!Published_artifact.public_link_fields}. *)
+
+val published :
+  base_path:string -> public_base:string option -> id:string -> Keeper_tool_execution.t
+(** Adds [public_url], and the share state: [shared] with [share_url] while
+    shared, or [share_unreadable]. *)

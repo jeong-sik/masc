@@ -12,6 +12,11 @@ import { cssOf } from '../trpg-table/screen/play.mjs'
 const PAGE = new URL('../trpg-table/screen/screen.mjs', import.meta.url)
 /** The themes as the worker serves them. @type {import('../trpg-table/screen/play.mjs').Themes} */
 const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json', import.meta.url), 'utf-8'))
+/**
+ * How the worker says the lines are laid out. The frames here write no wide letter.
+ * @type {import('../trpg-table/screen/play.mjs').Layout}
+ */
+const LAYOUT = { columns: 78, wide: [], rule: '─', full: '█', empty: '░', limit: 100 }
 const UNOPENED = 'UNOPENED'
 /** The line the tray writes under a die once it has landed; a tumbling die has none. */
 const LANDED = 'd20 17 +2 = 19'
@@ -54,14 +59,17 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
 }
 
 /**
+ * What the worker of a test serves.
+ * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
+ *   layout?: import('../trpg-table/screen/play.mjs').Layout }} Served
+ */
+/**
  * A browser with one page in it, and the worker the page reads: the worker
  * serves [edition] with [total] lines until the test changes them. The page
  * is loaded, in a tab someone sees unless [seen] is false, and its reads are
  * left for the test to answer.
  */
-async function load(/** @type {string} */ name,
-  /** @type {{ edition: string, total: number, theme?: string, diceFrom?: number }} */ worker, motion = false,
-  seen = true) {
+async function load(/** @type {string} */ name, /** @type {Served} */ worker, motion = false, seen = true) {
   /** @type {{ url: string, resolve: (answer: object) => void, reject: (error: Error) => void }[]} */
   const reads = []
   /** @type {string[]} */
@@ -98,7 +106,8 @@ async function load(/** @type {string} */ name,
       return true
     },
   })
-  elements.set('screen', Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => context }))
+  const canvas = Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => context })
+  elements.set('screen', canvas)
   const later = (/** @type {() => void} */ run, /** @type {number} */ ms) => setTimeout(run, ms).unref()
   /** @type {(() => void)[]} */
   const seeing = []
@@ -149,7 +158,7 @@ async function load(/** @type {string} */ name,
   }
   /** What the worker answers to [url] now. */
   const served = (/** @type {string} */ url) => {
-    if (url === '/api/wide') return { wide: [] }
+    if (url === '/api/layout') return worker.layout ?? LAYOUT
     if (url === '/themes.json') return THEMES
     const query = new URL(url, 'http://127.0.0.1').searchParams
     const after = Number(query.get('after'))
@@ -165,6 +174,8 @@ async function load(/** @type {string} */ name,
     made,
     worker,
     canvas: () => elements.get('reader')?.textContent,
+    /** The canvas in its own pixels. */
+    width: () => canvas.width,
     deck: () => elements.get('where')?.textContent,
     status: () => elements.get('status')?.textContent,
     colours,
@@ -231,8 +242,7 @@ async function load(/** @type {string} */ name,
 }
 
 /** A page that has read the worker and heard the stream name the edition. */
-async function open(/** @type {string} */ name,
-  /** @type {{ edition: string, total: number, theme?: string, diceFrom?: number }} */ worker, motion = false) {
+async function open(/** @type {string} */ name, /** @type {Served} */ worker, motion = false) {
   const page = await load(name, worker, motion)
   await page.answerAll()
   await page.hear('table', { edition: worker.edition, total: worker.total })
@@ -499,9 +509,31 @@ test('a frame under a theme or in an ink the page does not know is said, and the
     ['', THEMES.default, 'this page knows no theme garden: reload the page'])
 })
 
-test('the page draws nothing before it has the wide letters and the themes, and reads each until a read works', async () => {
+test('the page lays the lines out and reads the log as the worker says', async () => {
+  const layout = { ...LAYOUT, columns: 40, limit: 10 }
+  const page = await open('layout', { edition: 'A.0', total: 25, layout })
+  // Forty columns of ten pixels, and one more on either side.
+  assert.equal(page.width(), 420)
+  assert.deepEqual(page.made.filter((url) => url.startsWith('/api/frames')),
+    ['/api/frames?after=0&limit=10', '/api/frames?after=20&limit=10'])
+  await page.seek(11)
+  assert.deepEqual(page.reads.map((read) => read.url), ['/api/frames?after=10&limit=10'])
+  await page.answer()
+  await page.seek(20)
+  assert.deepEqual([page.canvas(), page.reads.length], ['A.0#20', 0])
+  // The letters of a rule and of a bar are drawn, not written. This theme has a rule of its own to write.
+  await page.hear('frame', { ...frame('A.0', 26, 'sea'), lines: [{ text: 'a─█░b', ink: null }] })
+  await page.press('live')
+  assert.deepEqual(page.drawn(), ['a', THEMES.themes.sea.frame, 'b'])
+  // Which letters these are is the worker's to say.
+  const other = await open('letters-of-its-own', { edition: 'A.0', total: 1, layout: { ...LAYOUT, rule: '=', full: '+', empty: '-' } })
+  await other.hear('frame', { ...frame('A.0', 2, 'sea'), lines: [{ text: 'a=+-b─', ink: null }] })
+  assert.deepEqual(other.drawn(), ['a', THEMES.themes.sea.frame, 'b', '─'])
+})
+
+test('the page draws nothing before it has the layout and the themes, and reads each until a read works', async () => {
   const page = await load('letters', { edition: 'A.0', total: 3 })
-  assert.deepEqual(page.reads.map((read) => read.url), ['/api/wide'])
+  assert.deepEqual(page.reads.map((read) => read.url), ['/api/layout'])
   await page.fail()
   assert.deepEqual([page.canvas(), page.status()], ['', 'Failed to fetch'])
   await page.hear('table', { edition: 'A.0', total: 3 })
@@ -513,7 +545,7 @@ test('the page draws nothing before it has the wide letters and the themes, and 
   await page.hear('table', { edition: 'A.0', total: 3 })
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.status()], ['A.0#3', ''])
-  for (const path of ['/api/wide', '/themes.json']) assert.equal(page.made.filter((url) => url === path).length, 2, path)
+  for (const path of ['/api/layout', '/themes.json']) assert.equal(page.made.filter((url) => url === path).length, 2, path)
 })
 
 test('an empty log whose first read failed shows the unopened table once a read works', async () => {

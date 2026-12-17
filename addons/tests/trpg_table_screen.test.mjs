@@ -125,8 +125,8 @@ test('the page counts columns the way the package does', () => {
   const samples = ['HP ██████░░░░ 12/20', '── 파티 ──', '  trpg-brin  문을 찬다', '≈ 항해 · 🐉 dragon',
     '全角ＡＢＣ and ｶﾀｶﾅ', '']
   const counted = python(`import json, sys
-from screen import wide_letters, width
-print(json.dumps({"wide": wide_letters(), "widths": [width(t) for t in json.loads(sys.argv[1])]}))`
+from screen import layout, width
+print(json.dumps({"wide": layout()["wide"], "widths": [width(t) for t in json.loads(sys.argv[1])]}))`
     .replace('sys.argv[1]', JSON.stringify(JSON.stringify(samples))))
   const isWide = wideBy(counted.wide)
   const columns = samples.map((text) => {

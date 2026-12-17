@@ -27,20 +27,27 @@
  * @typedef {{ default: string, themes: Readonly<Record<string, Theme>> }} Themes
  */
 /**
+ * How the package lays its lines out (screen.py), as the worker says it at
+ * /api/layout: how many columns a line has, the runs of code points that take
+ * two of them, and the letters of a rule and of a bar of hit points, which the
+ * page draws its own way. `limit` is the most frames one read brings.
+ * @typedef {{ columns: number, wide: readonly (readonly [number, number])[], rule: string, full: string,
+ *   empty: string, limit: number }} Layout
+ */
+/**
  * A line with the colour its ink has under a theme.
  * @typedef {{ text: string, colour: string }} Coloured
  */
 
-/** The screen is as wide as a text mode of 80 columns, and no shorter than 25 lines. */
-export const COLUMNS = 80
+/** The screen is no shorter than the 25 lines of a text mode. */
 export const ROWS = 25
 /** A wide letter takes two cells. */
 export const CELL_WIDTH = 10
 export const CELL_HEIGHT = 20
 /**
- * The package lays out 78 columns (screen.WIDTH), so a column is left on
- * either side. Half a line is left above the lines, and a whole line under
- * them, where a theme's motif runs clear of the text.
+ * A column is left on either side of the lines. Half a line is left above
+ * them, and a whole line under them, where a theme's motif runs clear of the
+ * text.
  */
 export const MARGIN_X = CELL_WIDTH
 export const MARGIN_Y = CELL_HEIGHT / 2
@@ -88,9 +95,9 @@ export function cssOf(/** @type {Theme} */ theme) {
 
 /**
  * A test for a wide letter, from the runs of code points the worker counts as
- * two columns (screen.wide_letters, served at /api/wide). The page does not
- * keep a letter table of its own: a table that differs from the package's
- * would put letters on columns the package did not count.
+ * two columns. The page does not keep a letter table of its own: a table that
+ * differs from the package's would put letters on columns the package did not
+ * count.
  * @param {readonly (readonly [number, number])[]} runs first and last code point, in order
  * @returns {(code: number) => boolean}
  */
@@ -133,9 +140,10 @@ export function trayColumns(/** @type {number} */ width) {
   return Math.max(1, Math.floor((width - DIE_GAP) / (DIE_SIZE + DIE_GAP)))
 }
 
-/** The canvas a frame is drawn on, in its own pixels: the lines, then the tray. */
-export function screenSize(/** @type {number} */ lineCount, /** @type {number} */ diceCount) {
-  const width = COLUMNS * CELL_WIDTH
+/** The canvas a frame is drawn on, in its own pixels: lines of [columns] columns, then the tray. */
+export function screenSize(/** @type {number} */ columns, /** @type {number} */ lineCount,
+  /** @type {number} */ diceCount) {
+  const width = MARGIN_X + columns * CELL_WIDTH + MARGIN_X
   const trayRows = diceCount === 0 ? 0 : Math.ceil(diceCount / trayColumns(width))
   const linesBottom = MARGIN_Y + Math.max(ROWS, lineCount) * CELL_HEIGHT + MOTIF_BAND
   return { width, linesBottom, height: linesBottom + trayRows * TRAY_HEIGHT }

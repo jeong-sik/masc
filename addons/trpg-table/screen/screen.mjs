@@ -16,20 +16,20 @@ import {
 /** @typedef {import('./play.mjs').Frame} Frame */
 /** @typedef {import('./play.mjs').Die} Die */
 /** @typedef {import('./play.mjs').Line} Line */
+/** @typedef {import('./play.mjs').Layout} Layout */
 /** @typedef {import('./play.mjs').Coloured} Coloured */
 /** @typedef {import('./play.mjs').Theme} Theme */
 /** @typedef {import('./play.mjs').Themes} Themes */
 /** @typedef {import('./play.mjs').Deck} Deck */
 /**
- * What the canvas shows: lines and dice under one theme.
- * @typedef {{ theme: Theme, lines: Coloured[], dice: Die[] }} Picture
+ * What the canvas shows: lines, laid out as the package said, and dice, under one theme.
+ * @typedef {{ layout: Layout, theme: Theme, lines: Coloured[], dice: Die[] }} Picture
  */
 // The worker that serves this page answers these requests too, from the same
 // package: the shapes are those frames.py and watch.py write.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
 /** @typedef {{ edition: string, total: number }} Named */
 /** @typedef {{ problem: string }} Problem */
-/** @typedef {{ wide: [number, number][] }} WideLetters */
 
 // A letter one column wide takes a monospace font, whose letters are each as
 // wide as a column. A wide letter takes a Korean font two sizes up, in the
@@ -39,14 +39,8 @@ const NARROW_FONT = '16px Menlo, "DejaVu Sans Mono", Consolas, "Courier New", mo
 const WIDE_FONT = '18px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Pretendard", sans-serif'
 const LABEL_FONT = '12px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
 const NUMERAL_FONT = '26px Menlo, "DejaVu Sans Mono", Consolas, monospace'
-/** Letters the page draws its own way: a rule, and the full and empty cells of a bar of hit points. */
-const RULE = 0x2500
-const FULL = 0x2588
-const EMPTY = 0x2591
 const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
-/** The most frames one request reads; watch.py serves no more. The page reads the log in pages this long. */
-const PAGE_LIMIT = 100
 /** A read that came back without its frame was answered before the log had it, and is made once more. */
 const READS_PER_FRAME = 2
 const STARS = 140
@@ -130,8 +124,11 @@ let source = null
 let rolling = 0
 /** @type {number | undefined} */
 let beat
-/** Until the worker says which letters are wide, none is. */
-let isWide = wideBy([])
+/**
+ * How the package lays its lines out, once it is read.
+ * @type {Layout | null}
+ */
+let layout = null
 /**
  * The themes, once they are read.
  * @type {Themes | null}
@@ -171,11 +168,13 @@ function once(read) {
 }
 
 /**
- * Reads the letters the worker counts two columns wide. The page draws
- * nothing before: it would count every letter one column.
+ * Reads how the package lays its lines out. The page draws nothing and reads
+ * no frame before: it would not know where a letter goes, nor how many frames
+ * one read brings.
  */
-const readLetters = once(async () => {
-  isWide = wideBy(/** @type {WideLetters} */ (await answerTo('/api/wide')).wide)
+const readLayout = once(async () => {
+  layout = /** @type {Layout} */ (await answerTo('/api/layout'))
+  return layout
 })
 
 /** Reads what each theme looks like. The page draws nothing before: it has no colour of its own. */
@@ -185,14 +184,14 @@ const readThemes = once(async () => {
 })
 
 /**
- * Reads frames [after + 1] onwards. Answers how many lines the log holds, or
- * null when the worker serves another edition than the page holds: the
- * stream names that one, and the page starts over then.
- * @param {number} after
+ * Reads frames [after + 1] onwards, [limit] at most. Answers how many lines
+ * the log holds, or null when the worker serves another edition than the page
+ * holds: the stream names that one, and the page starts over then.
+ * @param {number} after @param {number} limit
  * @returns {Promise<number | null>}
  */
-async function readPage(after) {
-  const page = /** @type {FramePage} */ (await answerTo(`/api/frames?after=${after}&limit=${PAGE_LIMIT}`))
+async function readPage(after, limit) {
+  const page = /** @type {FramePage} */ (await answerTo(`/api/frames?after=${after}&limit=${limit}`))
   unopened = page.unopened
   edition ??= page.edition
   if (page.edition !== edition) return null
@@ -201,19 +200,23 @@ async function readPage(after) {
 }
 
 /** Reads the frames after [after], or waits for the read of them that is out. */
-function readFrom(/** @type {number} */ after) {
+function readFrom(/** @type {number} */ after, /** @type {number} */ limit) {
   const out = reading.get(after)
   if (out !== undefined) return out
-  const read = readPage(after).finally(() => {
+  const read = readPage(after, limit).finally(() => {
     if (reading.get(after) === read) reading.delete(after)
   })
   reading.set(after, read)
   return read
 }
 
-/** The page frame [seq] is on, by the frame it starts after: frames 1 to 100 are page 0, 101 to 200 page 100. */
-function pageOf(/** @type {number} */ seq) {
-  return Math.floor((seq - 1) / PAGE_LIMIT) * PAGE_LIMIT
+/**
+ * The page frame [seq] is on, by the frame it starts after. The page reads the
+ * log in pages of [limit] frames: the first [limit] are page 0, the ones after
+ * them page [limit].
+ */
+function pageOf(/** @type {number} */ seq, /** @type {number} */ limit) {
+  return Math.floor((seq - 1) / limit) * limit
 }
 
 /**
@@ -221,12 +224,13 @@ function pageOf(/** @type {number} */ seq) {
  * One read brings it: that of its page, which is waited for when it is out.
  * The page reads no more once [wanted] no longer holds.
  * @param {number} seq
+ * @param {number} limit the most frames one read brings
  * @param {() => boolean} wanted
  */
-async function frameAt(seq, wanted = () => true) {
+async function frameAt(seq, limit, wanted = () => true) {
   for (let reads = 0; !frames.has(seq) && reads < READS_PER_FRAME && wanted(); reads += 1) {
     // No total is a read of another edition: the stream names that one, and the page starts over then.
-    if ((await readFrom(pageOf(seq))) === null) break
+    if ((await readFrom(pageOf(seq, limit), limit)) === null) break
   }
   return frames.get(seq) ?? null
 }
@@ -268,7 +272,9 @@ function drawMotif(/** @type {CanvasRenderingContext2D} */ context, /** @type {T
   } else if (theme.motif !== 'none') throw new Error(`the page draws no motif ${theme.motif}`)
 }
 
-function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {Coloured[]} */ lines, /** @type {Theme} */ theme) {
+function drawLines(/** @type {CanvasRenderingContext2D} */ context,
+  /** @type {Picture} */ { layout: { wide, rule, full, empty }, theme, lines }) {
+  const isWide = wideBy(wide)
   context.textBaseline = 'middle'
   context.textAlign = 'center'
   // A screen sets the font thousands of times; it is set again only when it changes.
@@ -278,16 +284,16 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {C
     for (const { char, code, column } of cells(line.text, isWide)) {
       if (char === ' ') continue
       const left = MARGIN_X + column * CELL_WIDTH
-      if (code === FULL || code === EMPTY) {
+      if (char === full || char === empty) {
         // A bar of hit points: cells of the theme's own colour, the empty ones faint.
-        context.globalAlpha = code === FULL ? 1 : EMPTY_ALPHA
+        context.globalAlpha = char === full ? 1 : EMPTY_ALPHA
         context.fillStyle = theme.bar
         context.fillRect(left + 1, middle - BAR_HEIGHT / 2, CELL_WIDTH - 1, BAR_HEIGHT)
         context.globalAlpha = 1
         continue
       }
-      if (code === RULE && theme.frame === '─') {
-        // A rule of lines is drawn as one, so that its cells meet.
+      if (char === rule && theme.frame === rule) {
+        // A theme that keeps the package's own rule gets one line, so that its cells meet.
         context.fillStyle = theme.inks.grey
         context.fillRect(left, Math.round(middle), CELL_WIDTH, 1)
         continue
@@ -299,8 +305,8 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context, /** @type {C
         font = wanted
       }
       // Any other rule takes the theme's own mark.
-      context.fillStyle = code === RULE ? theme.inks.grey : line.colour
-      context.fillText(code === RULE ? theme.frame : char, left + (span * CELL_WIDTH) / 2, middle + 1)
+      context.fillStyle = char === rule ? theme.inks.grey : line.colour
+      context.fillText(char === rule ? theme.frame : char, left + (span * CELL_WIDTH) / 2, middle + 1)
     }
   })
   context.textAlign = 'left'
@@ -390,9 +396,10 @@ function drawTray(context, dice, theme, width, top, tumbling) {
 }
 
 /** Draws a picture; the dice in [tumbling] are mid-roll. */
-function draw(/** @type {Picture} */ { theme, lines, dice }, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
+function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
+  const { theme, lines, dice } = picture
   paints += 1
-  const { width, height, linesBottom } = screenSize(lines.length, dice.length)
+  const { width, height, linesBottom } = screenSize(picture.layout.columns, lines.length, dice.length)
   const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1))
   const pixels = { width: Math.round(width * ratio), height: Math.round(height * ratio) }
   // A rolling die draws sixty times a second: the canvas is sized again only when the screen grows or shrinks.
@@ -408,7 +415,7 @@ function draw(/** @type {Picture} */ { theme, lines, dice }, /** @type {Map<Die,
   context.fillStyle = theme.paper
   context.fillRect(0, 0, width, height)
   drawMotif(context, theme, width, linesBottom)
-  drawLines(context, lines, theme)
+  drawLines(context, picture)
   if (dice.length > 0) {
     context.strokeStyle = theme.inks.grey
     context.lineWidth = 1
@@ -427,16 +434,19 @@ function draw(/** @type {Picture} */ { theme, lines, dice }, /** @type {Map<Die,
 }
 
 /** The picture of [lines] and [dice] under [theme]. An ink the theme does not have is an error. */
-function pictureOf(/** @type {Theme} */ theme, /** @type {Line[]} */ lines, /** @type {Die[]} */ dice) {
-  return { theme, lines: coloured(theme, lines), dice }
+function pictureOf(/** @type {Layout} */ laid, /** @type {Theme} */ theme, /** @type {Line[]} */ lines,
+  /** @type {Die[]} */ dice) {
+  return { layout: laid, theme, lines: coloured(theme, lines), dice }
 }
 
 /**
  * Takes what is of a dropped log off the canvas. A page that has not read the
- * themes has drawn nothing yet.
+ * layout and the themes has drawn nothing yet.
  */
 function blank() {
-  if (themes !== null) draw(pictureOf(themeOf(themes, themes.default), [], []), new Map())
+  if (layout !== null && themes !== null) {
+    draw(pictureOf(layout, themeOf(themes, themes.default), [], []), new Map())
+  }
 }
 
 /**
@@ -456,15 +466,15 @@ async function show(/** @type {number} */ seq) {
   /** @type {Picture | null} */
   let found = null
   try {
-    await readLetters()
+    const laid = await readLayout()
     const known = await readThemes()
     if (seq > 0) {
-      frame = await frameAt(seq, current)
-      if (frame !== null) found = pictureOf(themeOf(known, frame.theme), frame.lines, frame.dice)
+      frame = await frameAt(seq, laid.limit, current)
+      if (frame !== null) found = pictureOf(laid, themeOf(known, frame.theme), frame.lines, frame.dice)
     } else {
       // The unopened table comes with a read of the frames. No campaign names its theme.
-      if (unopened.length === 0) await readFrom(0)
-      found = pictureOf(themeOf(known, known.default), unopened, [])
+      if (unopened.length === 0) await readFrom(0, laid.limit)
+      found = pictureOf(laid, themeOf(known, known.default), unopened, [])
     }
   } catch (error) {
     if (!current()) return
@@ -662,11 +672,11 @@ document.addEventListener('keydown', (event) => {
 
 async function start() {
   try {
-    await readLetters()
+    const { limit } = await readLayout()
     // The page holds no edition yet, so the first read is of the one the worker serves.
-    const total = (await readFrom(0)) ?? 0
+    const total = (await readFrom(0, limit)) ?? 0
     state = deck(total)
-    if (total > 0) await frameAt(total)
+    if (total > 0) await frameAt(total, limit)
   } catch (error) {
     misread = error instanceof Error ? error.message : String(error)
   }

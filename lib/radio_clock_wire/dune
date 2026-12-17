@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; JSON lines between the radio worker and masc-radio-decide
+;; (docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md, stage 1).
+
+(library
+ (name radio_clock_wire)
+ (public_name masc.radio_clock_wire)
+ (libraries masc.radio_clock_laws yojson)
+ (preprocess (pps ppx_enumerate)))

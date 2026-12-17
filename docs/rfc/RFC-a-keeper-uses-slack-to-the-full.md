@@ -120,7 +120,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 기능 | Slack 이 주는 것 | 지금 | 층 |
 |---|---|---|---|
 | 받았다 표시 | `reactions.add` | 됨. 👀 | — |
-| 하는 중·끝남·실패 표시 | `reactions.add`/`remove` | 안 됨 | E1 |
+| 하는 중·끝남·실패 표시 | `reactions.add`/`remove` | 됨. ⏳·✅·❌·⏹️ | E1 |
 | Keeper 가 반응 달기 | `reactions.add` | 됨. `keeper_surface_react` | — |
 | Keeper 가 반응 떼기 | `reactions.remove` | 안 됨 | E1 |
 | 사람 반응을 Keeper 에게 | `reaction_added`/`removed` | 안 됨. 숫자만 센다 | E2 |

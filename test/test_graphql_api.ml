@@ -9248,11 +9248,11 @@ let test_patchbay_configured_keepers_and_set_keeper_group () =
   Alcotest.(check int)
     "snapshot reflects unassign immediately" 0 (List.length members3)
 
-(* 18b. setKeeperGroup and deleteKeeperGroup wait for the locks the other
-        group and Keeper writers hold. The test holds a lock, starts the
-        mutation, and checks after [group_lock_wait_sec] that the mutation
-        has not acted yet. Without the lock the mutation finishes well inside
-        that window. *)
+(* 18b. setKeeperGroup, deleteKeeperGroup and the dashboard config patch
+        wait for the locks the other group and Keeper writers hold. The
+        test holds a lock, starts the write, and checks after
+        [group_lock_wait_sec] that the write has not acted yet. Without the
+        lock the write finishes well inside that window. *)
 let group_lock_wait_sec = 0.3
 
 let test_patchbay_group_membership_waits_for_locks () =
@@ -9271,13 +9271,15 @@ let test_patchbay_group_membership_waits_for_locks () =
       "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
   in
   let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
-  let write_keeper ?group instructions =
+  let keeper_text ?group instructions =
     let group_line =
       match group with None -> "" | Some id -> Printf.sprintf "group = %S\n" id
     in
-    write_raw keeper_path
-      (Printf.sprintf "[keeper]\nname = \"dev-one\"\n%sinstructions = %S\n"
-         group_line instructions)
+    Printf.sprintf "[keeper]\nname = \"dev-one\"\n%sinstructions = %S\n"
+      group_line instructions
+  in
+  let write_keeper ?group instructions =
+    write_raw keeper_path (keeper_text ?group instructions)
   in
   let declared_group () =
     let snap = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
@@ -9379,6 +9381,50 @@ let test_patchbay_group_membership_waits_for_locks () =
   Alcotest.(check (option string)) "the Keeper joins the group"
     (Some "builders") (declared_group ());
   Alcotest.(check (option string)) "the write made meanwhile is kept"
+    (Some "Changed meanwhile") (declared_instructions ());
+  (* A dashboard config patch of the Keeper file waits for the Keeper
+     manifest lock too, and reads the file as written meanwhile. It names
+     the hash of that file, so it lands only when it read the file after the
+     other write. *)
+  write_keeper "Build cleanly";
+  let patch_group () =
+    Server_dashboard_http_candle_config.config_patch_json ~config
+      ~actor:"group-lock-test" ~caller:None
+      ~body_str:
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ ( "target",
+                 `Assoc
+                   [ ("kind", `String "keeper"); ("keeper", `String "dev-one") ] );
+               ("dry_run", `Bool false);
+               ( "expected_sha256",
+                 `String
+                   (Server_dashboard_http_v2_envelope.sha256_hex
+                      (keeper_text "Changed meanwhile")) );
+               ( "changes",
+                 `List
+                   [ `Assoc
+                       [ ("op", `String "set_scalar");
+                         ("table", `String "keeper");
+                         ("key", `String "group");
+                         ("value", `String "builders") ] ] ) ]))
+      ()
+  in
+  let patched =
+    while_held holding_keeper_lock patch_group ~meanwhile:(fun () ->
+        Alcotest.(check (option string))
+          "the config patch waits for the Keeper manifest lock" None
+          (declared_group ());
+        write_keeper "Changed meanwhile")
+  in
+  (match patched with
+   | Ok _ -> ()
+   | Error (_, body) ->
+       Alcotest.failf "the config patch was refused: %s"
+         (Yojson.Safe.to_string body));
+  Alcotest.(check (option string)) "the patch joins the group"
+    (Some "builders") (declared_group ());
+  Alcotest.(check (option string)) "the patch keeps the write made meanwhile"
     (Some "Changed meanwhile") (declared_instructions ())
 
 (* 18c. deleteKeeperGroup refuses while a Keeper config journal awaits

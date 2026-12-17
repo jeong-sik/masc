@@ -126,7 +126,12 @@ val with_group_config_lock :
     {!resolve_stored_group} therefore still has its file when the write lands,
     and a delete that found no member leaves none behind. Startup recovery
     writes a pending journal's Keeper file back without this lock, so the
-    GraphQL delete also refuses while a journal is pending.
+    GraphQL delete also refuses while a journal is pending. Writers that
+    leave the group as they find it, such as preset restore and sandbox
+    setup, do not take this lock. They hold the Keeper's manifest lock while
+    they read the file they write over and while they write, as every
+    server write of a Keeper file's contents but startup recovery does, so
+    none of them writes back a group another write changed.
     [proofs/group_membership] models this. It shows that a check outside the
     lock, or a delete that ignores a pending journal, can leave a Keeper
     naming a group whose file is gone.

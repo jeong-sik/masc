@@ -1964,7 +1964,7 @@ describe('workspaces/work', () => {
     expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
   })
 
-  it('reads the Channel Gate once on a Gate queue notice, and not on an approval waits notice', async () => {
+  it('reads the Channel Gate once on the notices of an approval audit, and not on an approval waits notice', async () => {
     const listeners = new Set<observerModule.ObserverListener>()
     const spy = vi.spyOn(observerModule, 'subscribeObserverFrames').mockImplementation((listener) => {
       listeners.add(listener)
@@ -1997,7 +1997,12 @@ describe('workspaces/work', () => {
       await settle()
       expect(gateReads).toBe(before)
 
+      // What the server sends for one approval audit input
+      // (server_dashboard_observation_broadcast.ml, Keeper_approval_audit).
+      notice('keeper_composite', ['keeper', 'reviewer'])
       notice('gate_queue', ['workspace'])
+      notice('gate_tool_events', ['workspace'])
+      notice('telemetry', ['workspace'])
       await vi.waitFor(() => expect(gateReads).toBe(before + 1))
       await settle()
       expect(gateReads).toBe(before + 1)

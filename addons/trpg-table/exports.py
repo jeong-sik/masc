@@ -10,11 +10,10 @@ from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Scene, Table
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
-NAMES = (OPEN, TABLE, TURN, RESOLVE)
 
 TEXT: dict[str, object] = {"type": "string", "minLength": 1}
 ABILITY: dict[str, object] = {"type": "string", "enum": [ability.value for ability in Ability]}
-# What a campaign opens with, as the trpg_open tool and the worker's open action both take it.
+# What a campaign opens with, as the OPEN tool and the worker's open action both take it.
 PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragraph"}
 LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
 THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
@@ -36,12 +35,12 @@ def _tool(name: str, description: str, schema: dict[str, object], readonly: bool
             "annotations": {"readOnlyHint": readonly}}
 
 
-ROUND = {"type": "integer", "minimum": 1, "description": "The round you just read from trpg_table"}
+ROUND = {"type": "integer", "minimum": 1, "description": f"The round you just read from {TABLE}"}
 
 
 TOOLS = [
     _tool(TABLE, "Read the TRPG table as your character sees it: the scene being played, your character, the party "
-                  "and what each declared this round. `your_turn` says whether the table waits for your trpg_turn.",
+                 f"and what each declared this round. `your_turn` says whether the table waits for your {TURN}.",
           _closed({}), True),
     _tool(TURN, "Declare what your character sets out to do this round, and the ability it does it with. The table "
                 "rolls the die and the reply carries it: do not describe an outcome the reply does not show. Once a "
@@ -104,8 +103,7 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
         "scene": None if table.scene is None else _scene(table.scene),
         "party": [_member(member, declared) for member in table.characters],
         "declarations": [_declaration(d) for d in table.declarations if d.round_no == table.round_no],
-        "waiting_for": [] if table.ended is not None or table.scene is None
-        else sorted(set(table.expected_seats()) - declared),
+        "waiting_for": list(table.waiting_for()),
         "round_closed": table.resolving, "narration_pending": table.pending is not None,
         "stalled": table.decision is not None, "operator_question_open": table.operator_ask is not None,
     }

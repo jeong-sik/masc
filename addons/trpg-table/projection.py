@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 
-from rules import Ability
 from table import Declaration, Table
 
 SCENES = "trpg/scene"
@@ -50,8 +49,7 @@ def rows(table: Table | None) -> list[dict[str, object]]:
                                           "stalled": table.decision is not None,
                                           "operator_question_open": table.operator_ask is not None,
                                           "round_closed": table.resolving, "seats_open": not table.closed,
-                                          "waiting_for": [] if table.ended is not None or table.scene is None
-                                          else sorted(set(table.expected_seats()) - table.declared_seats()),
+                                          "waiting_for": list(table.waiting_for()),
                                           "scenes": len(table.scenes), "declarations": len(table.declarations)})]
     for scene in table.scenes:
         out.append(row(SCENES, f"{campaign}/{scene.round_no}", f"Scene {scene.round_no}", scene.at,
@@ -61,7 +59,7 @@ def rows(table: Table | None) -> list[dict[str, object]]:
         out.append(row(CHARACTERS, f"{campaign}/{member.seat}", member.name, table.at,
                         {"campaign": campaign, "seat": member.seat, "operator": member.operator, "hp": member.hp,
                          "max_hp": member.max_hp, "down": member.down, "items": list(member.items),
-                         "abilities": {ability.value: member.abilities.score(ability) for ability in Ability}}))
+                         "abilities": member.abilities.to_json()}))
     for declaration in table.declarations:
         out.append(row(DECLARATIONS, f"{campaign}/{declaration.round_no}/{declaration.seat}",
                         f"{declaration.seat} · round {declaration.round_no}", declaration.at,

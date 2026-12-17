@@ -7,7 +7,7 @@ from typing import Mapping
 
 from answers import CHOICES_ONLY, WRITTEN
 from records import InvalidResult
-from rules import Ability, Character
+from rules import Ability
 from table import OperatorAsk, Table
 
 INTENT, ABILITY = "intent", "ability"
@@ -45,11 +45,6 @@ def label(table: Table, ability: Ability) -> str:
     return f"{translation} ({ability.value})"
 
 
-def operator(table: Table) -> Character | None:
-    """The operator's seat while it can still act."""
-    return next((c for c in table.characters if c.operator and not c.down), None)
-
-
 def decision_questions(ask_id: str) -> tuple[str]:
     """The question of a decision ask: ask again, or end the table."""
     return (ask_id + CHOICE,)
@@ -76,7 +71,7 @@ def decision_ask(table: Table) -> dict[str, object]:
 def operator_ask(table: Table, ask: OperatorAsk) -> dict[str, object]:
     """Two questions to the operator's seat: what the character sets out to
     do, in words, and the ability it does it with."""
-    member, scene = operator(table), table.scene
+    member, scene = table.operator(), table.scene
     if member is None or scene is None:
         raise InvalidResult("the operator's seat is asked nothing")
     intent_question, ability_question = operator_questions(ask.ask_id)

@@ -13,12 +13,12 @@ from pathlib import Path
 import random
 
 import narrate as n
-from asks import Choice, decision_ask, decision_questions, operator, operator_ask, operator_questions
+from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Wrote,
                      ask_result_of, narration_result_of, responses_to, said, told)
 from records import InvalidResult
 from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
-from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Table, fold, step
+from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
 from themes import DEFAULT_THEME, THEMES
 import events as e
 
@@ -52,7 +52,7 @@ class Prompts:
 
 
 @dataclass(frozen=True, slots=True)
-class Unkept:
+class Unkeepable:
     """An operator's answer the log cannot keep, and why."""
 
     problem: str
@@ -88,6 +88,18 @@ def declaration(words: Response, choice: Response) -> tuple[str, Ability] | str:
         return f"{SKIPPED}: the answer named no ability of the table" if said else SKIPPED
     return (said, Ability(choice.choice_ids[0])) if said \
         else f"{SKIPPED}: the answer named an ability but not what to do"
+
+
+def narration_refused(pending: Pending, reason: str, now: float) -> Lines:
+    """A narration that gave no scene, and the question to the operator: ask
+    for it again, or end the table."""
+    return (e.NarrationRefused(pending.request_id, pending.round_no, reason, now),
+            e.DecisionAsked(f"decision-{pending.request_id}", pending.request_id, now))
+
+
+def operator_asked(table: Table, round_no: int, now: float) -> e.OperatorAsked:
+    """The question to the operator's seat: what it does in round [round_no]."""
+    return e.OperatorAsked(f"ask-{table.campaign_id}-{round_no}", round_no, now)
 
 
 class Flow:
@@ -219,7 +231,7 @@ class Flow:
         if table.scene is None or table.pending is not None or table.stall is not None:
             # No scene is being played: the next one asks the operator.
             return (joined,)
-        return (joined, e.OperatorAsked(f"ask-{table.campaign_id}-{table.round_no}", table.round_no, now))
+        return (joined, operator_asked(table, table.round_no, now))
 
     def roll(self, table: Table, member: Character, ability: Ability, dc: int) -> Check:
         """The same campaign, round and seat always rolls the same die."""
@@ -270,13 +282,11 @@ class Flow:
     def without(self, table: Table, request_id: str, problem: str, now: float) -> Lines:
         """The lines for an answer the log cannot keep."""
         if table.pending is not None and request_id == table.pending.request_id:
-            return (e.NarrationRefused(request_id, table.pending.round_no,
-                                       f"the answer holds text the log cannot keep: {problem}", now),
-                    e.DecisionAsked(f"decision-{request_id}", request_id, now))
+            return narration_refused(table.pending, f"the answer holds text the log cannot keep: {problem}", now)
         if table.decision is not None and request_id == table.decision.ask_id:
             return (e.DecisionAnswered(request_id, False, {"status": UNKEEPABLE}, now),
                     e.Ended(f"the operator's answer could not be kept: {problem}", now))
-        return self.operator_declared(table, Unkept(problem), now)
+        return self.operator_declared(table, Unkeepable(problem), now)
 
     # -- the writes behind deliver ------------------------------------------
 
@@ -285,7 +295,7 @@ class Flow:
         refusal, with the operator's decision."""
         if table.pending is None:
             raise InvalidResult("the table waits for no narration")
-        request_id, target = table.pending.request_id, table.pending.round_no
+        target = table.pending.round_no
         if isinstance(result, Narrated):
             draft = n.draft_of(result.output, table)
             if isinstance(draft, n.Draft):
@@ -297,13 +307,11 @@ class Flow:
                 # A table opened with nobody has no one down yet.
                 if after.characters and all(c.down for c in after.characters):
                     return (scene, e.Ended(PARTY_DOWN, now))
-                ask = f"ask-{table.campaign_id}-{target}"
-                return (scene, e.OperatorAsked(ask, target, now)) if operator(after) is not None else (scene,)
+                return (scene,) if after.operator() is None else (scene, operator_asked(table, target, now))
             reason = draft
         else:
             reason = f"the host answered {said(result)}"
-        return (e.NarrationRefused(request_id, target, reason, now),
-                e.DecisionAsked(f"decision-{request_id}", request_id, now))
+        return narration_refused(table.pending, reason, now)
 
     def decided(self, table: Table, result: AskResult, now: float) -> Lines:
         """The operator asks again, or ends the table where it stalled. A
@@ -326,11 +334,11 @@ class Flow:
             case other:
                 raise InvalidResult(f"the decision is answered with {Choice.RETRY} or {Choice.END}, not {other!r}")
 
-    def operator_declared(self, table: Table, result: AskResult | Unkept, now: float) -> Lines:
+    def operator_declared(self, table: Table, result: AskResult | Unkeepable, now: float) -> Lines:
         """The operator's seat declares in words and an ability, or holds back.
         A seat that holds back carries the reason in its declaration, so
         nothing the operator answered is dropped without a word in the log."""
-        ask, member, scene = table.operator_ask, operator(table), table.scene
+        ask, member, scene = table.operator_ask, table.operator(), table.scene
         if ask is None or member is None or scene is None:
             raise InvalidResult("the operator's seat is asked nothing")
         intent, ability, roll, at = SKIPPED, None, None, now
@@ -344,7 +352,7 @@ class Flow:
                 roll = self.roll(table, member, ability, scene.dc)
             else:
                 intent = answered
-        elif isinstance(result, Unkept):
+        elif isinstance(result, Unkeepable):
             responder = {"status": UNKEEPABLE}
             intent = f"{SKIPPED} ({UNKEEPABLE}: {result.problem})"
         else:

@@ -118,19 +118,31 @@ class Table:
         """Every seat that can still act: a character at zero hit points cannot."""
         return tuple(c.seat for c in self.characters if not c.down)
 
+    def operator(self) -> Character | None:
+        """The operator's seat while it can still act. A table has one at most."""
+        return next((c for c in self.characters if c.operator and not c.down), None)
+
+    def undeclared(self) -> tuple[str, ...]:
+        """The seats that can still act and have not declared this round, by name."""
+        return tuple(sorted(set(self.expected_seats()) - self.declared_seats()))
+
+    def waiting_for(self) -> tuple[str, ...]:
+        """The seats the round waits for. Before the first scene and after the
+        campaign ended no round is played, and it waits for none."""
+        return () if self.ended is not None or self.scene is None else self.undeclared()
+
     def complete(self) -> bool:
         """True when the table was opened with its party and every seat that
         can act has declared this round. A table opened with nobody never
         completes a round on its own: it cannot know who is still on the way."""
-        return self.closed and self.scene is not None and set(self.expected_seats()) <= self.declared_seats()
+        return self.closed and self.scene is not None and not self.undeclared()
 
     def closing(self) -> bool:
         """True when the round was closed and nothing is owed before the next
         scene: the operator's seat has declared, holds no seat, or is down."""
-        if not self.resolving or self.scene is None:
-            return False
-        owed = (c.seat for c in self.characters if c.operator and not c.down)
-        return all(seat in self.declared_seats() for seat in owed)
+        operator = self.operator()
+        return self.resolving and self.scene is not None and (
+            operator is None or operator.seat in self.declared_seats())
 
 
 def step(table: Table, event: Event) -> Table:

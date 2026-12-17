@@ -1,0 +1,24 @@
+(** One-line JSON wire for [masc-radio-decide].
+
+    The radio worker builds one channel's [Radio_clock_laws.world] and sends
+    it with the last occurrence that aired, as one JSON object per line. The
+    answer is the action [Radio_clock_laws.clock] picks, also one line.
+
+    A request names every field and nothing else. Lengths and seconds are
+    whole numbers of seconds, never negative. A request that breaks either
+    rule gets an error line, and the next line is read as usual. *)
+
+type request = { served : int; world : Radio_clock_laws.world }
+
+val names_line : string
+(** The first line the program writes: every field and every name it
+    reads or writes. The worker compares it with its own list and does not
+    ask a program whose list differs. *)
+
+val request_of_line : string -> (request, string) result
+
+val action_name : Radio_clock_laws.action -> string
+
+val answer : string -> string
+(** [answer line] is the reply to one request line: [{"action": name}],
+    or [{"error": reason}] when the line is not a request. *)

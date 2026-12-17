@@ -5934,3 +5934,5 @@
   masc.patch_walk_laws
   masc.patchbay_stage
   masc.patch_walk_store))
+
+(include stanzas/test_radio_clock_wire.inc)

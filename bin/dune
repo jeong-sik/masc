@@ -396,3 +396,10 @@
  (public_name masc-acp-probe)
  (package masc)
  (libraries masc.runtime masc.agent_core eio eio_main yojson unix))
+
+(executable
+ (name masc_radio_decide)
+ (modules masc_radio_decide)
+ (public_name masc-radio-decide)
+ (package masc)
+ (libraries masc.radio_clock_wire))

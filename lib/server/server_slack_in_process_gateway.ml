@@ -974,8 +974,8 @@ let take_back_receipt_if_started ~clock ~token ~name ~base_dir accepted =
   | Error detail ->
     Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reaction_error;
     Log.Server.warn
-      "slack receipt reaction not taken back (channel=%s keeper=%s operation=%s): %s"
-      channel_id keeper_name operation_id detail
+      "slack receipt reaction not taken back (channel=%s message=%s keeper=%s operation=%s): %s"
+      channel_id message_ts keeper_name operation_id detail
 
 (* Runs only after [accepted_receipt] answered [Durable_accepted], so the
    operation is in the Keeper's queue. The gateway's bot token is read here,
@@ -1001,8 +1001,8 @@ let mark_receipt ~app ~clock ~base_dir accepted =
     Slack_observability.record_inbound_dispatch
       Slack_observability.Receipt_reaction_error;
     Log.Server.warn
-      "slack receipt reaction failed (channel=%s keeper=%s operation=%s): %s"
-      channel_id keeper_name operation_id detail
+      "slack receipt reaction failed (channel=%s message=%s keeper=%s operation=%s): %s"
+      channel_id message_ts keeper_name operation_id detail
 
 let accept_event ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~base_dir ~team_id (ev : Gw.slack_event) =

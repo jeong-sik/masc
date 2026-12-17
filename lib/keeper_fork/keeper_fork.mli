@@ -20,7 +20,11 @@ type invitation =
   }
 
 type delivery = { installation : string; output : string; event : string }
-type source = Thought of request | Panel_delivery of delivery | Panel of invitation
+type source =
+  | Thought of request
+  | Panel_delivery of delivery
+  | Panel of invitation
+  | Dialogue of Keeper_fork_dialogue.t
 
 type input =
   { keeper : string
@@ -54,6 +58,9 @@ val panel_id : keeper:string -> event:string -> string
 (** A webhook is already a unique occurrence. A restart or a new lifetime
     under the same name must not submit it a second time. The original
     trace still owns the snapshot and result. *)
+
+val dialogue_id : keeper:string -> operation:string -> string
+(** One native event retains this id across changes of lifetime or policy. *)
 
 val id : input -> string
 (** Stable across replays of the original invocation. A changed payload

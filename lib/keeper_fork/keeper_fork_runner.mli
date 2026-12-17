@@ -60,7 +60,7 @@ type hooks =
     [panel] verifies an already sealed question before any slot is claimed.
     [Not_available] and [Wait_for_station] wait for a readiness pulse.
     [Prepared] returns the computation bound to that exact waiting row.
-    [prepare] computes a private thought. Neither computation may perform
+    [prepare] computes a private thought or a channel reply. Neither computation may perform
     a write to a destination. [Authorized_effect] supplies a closure
     that revalidates the destination and issues exactly one scoped decision
     after the durable intent. [deliver] must return the identity the parent

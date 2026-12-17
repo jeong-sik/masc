@@ -30,7 +30,7 @@ let delivery ~config ~keeper ~event =
 
 let restore ~config (row : Store.row) =
   let* event, installation, output = match row.input.source with
-    | Thought _ -> Error "personal work has no radio authority"
+    | Thought _ | Dialogue _ -> Error "work has no radio authority"
     | Panel_delivery p -> Ok (p.event, p.installation, p.output)
     | Panel p -> Ok (p.event, p.installation, p.output) in
   let* original = delivery ~config ~keeper:row.input.keeper ~event in
@@ -301,7 +301,7 @@ let panel ~sw ~(config : Workspace.config) : Keeper_fork_service.panel =
     let package = match row.input.source with
       | Panel p -> Some p.installation
       | Panel_delivery p -> Some p.installation
-      | Thought _ -> None in
+      | Thought _ | Dialogue _ -> None in
     match package with
     | Some package_id when not (Hashtbl.mem watched package_id) ->
       (match Keeper_fork_workspace.find ~base_path:config.base_path with

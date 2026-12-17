@@ -268,7 +268,7 @@ let compute t live ~owner ~same_station run (r : Store.row) stopped =
      already grounds to retry. Take its generation before yielding. *)
   let station_generation = match r.input.source with
     | Panel p -> Some (generation t p.installation)
-    | Panel_delivery _ | Thought _ -> None in
+    | Dialogue _ | Panel_delivery _ | Thought _ -> None in
   let prepare () =
     match run r with
     | plan -> Some plan
@@ -300,7 +300,10 @@ let compute t live ~owner ~same_station run (r : Store.row) stopped =
   | Some (Failed Revalidate_before_model) ->
     finish t r (Writer_exited "owner or station changed at model admission")
   | Some (Failed (Rejected reason)) -> finish t r (Refused reason)
-  | Some (Proposal draft) -> finish t r (Propose draft)
+  | Some (Proposal draft) ->
+    (match r.input.source with
+     | Dialogue _ -> finish t r (Refused "a channel answer requires delivery")
+     | Thought _ | Panel _ | Panel_delivery _ -> finish t r (Propose draft))
   | Some (Authorized_effect _) when not (current t r && owner.current () && same_station ()) ->
     finish t r (Writer_exited "owner or station changed before effect intent")
   | Some (Authorized_effect (draft, issue)) ->
@@ -557,7 +560,7 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
         match r.input.source with
         | Panel p when Store.held r ->
           inspect_hold t ~sw live ~reserve:(observe ~slots) ~installation:p.installation r
-        | Panel _ | Panel_delivery _ | Thought _ -> ()) rows;
+        | Dialogue _ | Panel _ | Panel_delivery _ | Thought _ -> ()) rows;
       let room = slots - !busy in
       let candidates = ref [] and offered = ref 0 in
       let offer job = incr offered; candidates := job :: !candidates in
@@ -569,7 +572,7 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
           (* A parked head cannot be overtaken on the same resource.
              Cancellation, writer recovery and handoff never wait here. *)
           if Laws.can_recheck (journal_gate t live r) then match r.input.source with
-          | Thought _ -> offer (r,(t.hooks.prepare ~owner,(fun () -> true)))
+          | Thought _ | Dialogue _ -> offer (r,(t.hooks.prepare ~owner,(fun () -> true)))
           | Panel p ->
             (match Hashtbl.find_opt live.prepared r.id with
              | Some checked
@@ -588,8 +591,8 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
         | Panel_delivery p, Awaiting_snapshot when not (Hashtbl.mem stations p.installation) ->
           Hashtbl.add stations p.installation ();
           read_question t ~sw live ~owner ~reserve:(capture ~slots) ~installation:p.installation r
-        | (Thought _ | Panel _ | Panel_delivery _), Waiting -> consider r
-        | (Thought _ | Panel _ | Panel_delivery _),
+        | (Thought _ | Panel _ | Panel_delivery _ | Dialogue _), Waiting -> consider r
+        | (Thought _ | Panel _ | Panel_delivery _ | Dialogue _),
           (Awaiting_snapshot | Running | Stopping | Dispatching _ | Ready _ | Joined _) -> ()) mine;
       let limit = match Preference.preferred window.preference with
         | Some id when List.exists (fun (r:Store.row) -> r.id = id && r.phase = Waiting) mine ->

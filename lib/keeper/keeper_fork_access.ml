@@ -100,6 +100,12 @@ let recheck ~base_path (snapshot : Keeper_fork.input) =
   else
     match snapshot.source with
     | Thought _ -> Ok live
+    | Dialogue d ->
+      if Option.exists (fun uid -> String.equal (Keeper_id.Uid.to_string uid) d.uid)
+           live.meta.keeper_id &&
+         Policy.allows_dialogue live.policy ~keeper ~uid:live.meta.keeper_id
+           ~reactive:(Keeper_lifecycle_gate_env.enabled Reactive live.meta) d.address
+      then Ok live else Error "channel enrollment changed"
     | Panel p when allows_panel live
                       ~installation:p.installation ~output:p.output -> Ok live
     | Panel_delivery p when allows_panel live

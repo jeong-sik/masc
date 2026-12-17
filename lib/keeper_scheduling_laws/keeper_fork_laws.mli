@@ -228,3 +228,12 @@ val route_operation :
   operation_record -> operation_record -> bool -> operation_path
 
 val dialogue_grant : bool -> bool -> bool -> bool -> bool
+
+type reply_check =
+| Check_step
+| No_proposal
+| Bad_receipt
+
+val check_reply :
+  ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) action ->
+  reply_check

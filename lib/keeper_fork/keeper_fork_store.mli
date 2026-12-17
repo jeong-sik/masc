@@ -46,6 +46,15 @@ type admission = Created of row | Existing of row
 val submit : t -> now:float -> Fork.input -> (admission, error) result
 val get : t -> keeper:string -> id:string -> (row option, error) result
 (** None for an absent occurrence or another Keeper's occurrence. *)
+val dialogue_record :
+  t option -> directory:string -> keeper:string -> operation:string -> (row option, error) result
+(** Read a prior native event even when this process has no supervisor. *)
+
+type exchange = { previous_id : string; question : string; answer : string }
+val previous_exchange : row -> (exchange option, error) result
+(** Only the last earlier ticket for this participant on this route can
+    supply an exchange. Verify the actual answer's external receipt. *)
+
 val panel_claimed :
   t option -> directory:string -> keeper:string -> event:string -> (bool, error) result
 (** Read even when no supervisor is installed. Never creates a database.

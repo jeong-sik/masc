@@ -135,6 +135,14 @@ let event_of_json = function
 
 let evolve r ~expected ~sequence ~now event =
   let step action =
+    let* () = match r.input.source with
+      | Dialogue d ->
+        let verified (draft:Fork.draft) = Keeper_fork_dialogue.verified d ~answer:draft.text in
+        (match Laws.check_reply verified r.phase action with
+         | Check_step -> Ok ()
+         | No_proposal -> Error Invalid_transition
+         | Bad_receipt -> Error Receipt_mismatch)
+      | Thought _ | Panel _ | Panel_delivery _ -> Ok () in
     match Laws.transition Int64.equal (Fork.scope r.input) r.revision expected r.phase action with
       | None -> Error Invalid_transition
       | Some phase ->
@@ -171,7 +179,7 @@ let evolve r ~expected ~sequence ~now event =
                                        && String.equal initial.installation p.installation ->
            let* sealed = step (Seal Authorized) in
            Ok {sealed with input={r.input with source=Panel p;context}}
-         | Panel_delivery _ | Thought _ | Panel _ -> Error Invalid_transition)
+         | Dialogue _ | Panel_delivery _ | Thought _ | Panel _ -> Error Invalid_transition)
       | Cancel -> step Stop
       | Worker_stopped -> step Stopped
       | Propose d -> step (Return d)
@@ -365,6 +373,9 @@ let install_positions db =
       (keeper,json_extract(input,'$[1]'),json_extract(input,'$[2]'),
        ticket,json_type(input,'$[9][4]'),json_extract(input,'$[9][4]'))
       WHERE json_valid(input) AND json_extract(input,'$[9][0]')='turn';
+    CREATE INDEX IF NOT EXISTS fork_dialogues ON forks
+      (keeper,json_extract(input,'$[1]'),json_extract(input,'$[2]'),ticket)
+      WHERE json_valid(input) AND json_extract(input,'$[9][0]')='dialogue';
     CREATE INDEX IF NOT EXISTS fork_positions ON fork_events(ticket,sequence);
     CREATE INDEX IF NOT EXISTS fork_invalid_input ON forks(keeper) WHERE NOT json_valid(input);
   |}
@@ -421,7 +432,7 @@ let row_of_columns database db cells =
   then Error (Corrupt "fork source changed")
   else
     let phase : Fork.phase = match input.source with
-      | Panel_delivery _ -> Awaiting_snapshot | Thought _ | Panel _ -> Waiting in
+      | Panel_delivery _ -> Awaiting_snapshot | Thought _ | Panel _ | Dialogue _ -> Waiting in
     let initial =
       { database; id; ticket; input; admission_digest=checksum; created; revision = 0L; phase; claims = None;
         settled = None; joined = None; last_delivery_failure = None; resolution = None } in
@@ -456,6 +467,69 @@ let lookup t db ~keeper ~id =
 
 let get t ~keeper ~id = read t (fun db -> lookup t db ~keeper ~id)
 
+let inspect_if_present installed ~directory ~missing inspect =
+  match installed with
+  | Some store -> inspect store
+  | None ->
+    guard (fun () ->
+      let path = store_path directory in
+      match Unix.lstat path with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok missing
+      | stat -> inspect {path;device=stat.st_dev;inode=stat.st_ino})
+;;
+
+(* This lookup also runs when admission is disabled. A retired route
+   cannot transfer its receipt to the ordinary chat queue on a replay. *)
+let dialogue_record installed ~directory ~keeper ~operation =
+  let id = Fork.dialogue_id ~keeper ~operation in
+  let verify store =
+    let* candidate = get store ~keeper ~id in
+    match candidate with
+    | None -> Ok None
+    | Some ({input={source=Dialogue d;_};_} as row)
+      when String.equal operation (Keeper_fork_dialogue.operation d.address) -> Ok (Some row)
+    | Some {input={source=(Dialogue _ | Thought _ | Panel _ | Panel_delivery _);_};_} ->
+      Error (Corrupt "fork source does not match the connector event") in
+  inspect_if_present installed ~directory ~missing:None verify
+;;
+
+type exchange = { previous_id : string; question : string; answer : string }
+
+let previous_exchange (row : row) =
+  let module D = Keeper_fork_dialogue in
+  let current = row.input in
+  match current.source with
+  | Thought _ | Panel _ | Panel_delivery _ -> Error (Invalid "not a conversation")
+  | Dialogue d ->
+    (* The last matching ticket is a barrier, including a failure or
+       cancellation. Falling back past it could revive a superseded reply. *)
+    read row.database (fun db ->
+      let* invalid = query db
+        "SELECT 1 FROM forks WHERE keeper=? AND NOT json_valid(input) LIMIT 1"
+        Data.[TEXT current.keeper] in
+      if invalid <> [] then Error (Corrupt "unreadable conversation history") else
+      let* previous = select row.database db {|
+         WHERE json_valid(f.input) AND json_extract(f.input,'$[9][0]')='dialogue'
+           AND f.keeper=? AND json_extract(f.input,'$[1]')=? AND json_extract(f.input,'$[2]')=?
+           AND f.ticket<? ORDER BY f.ticket DESC LIMIT 1|}
+           Data.[TEXT current.keeper;TEXT current.trace;TEXT current.parent;INT row.ticket] in
+      match previous with
+      | [] -> Ok None
+      | [{input={source=Dialogue origin;_} as input;phase;id;ticket;_}] ->
+        (match Laws.settled phase with
+         | Some (Applied (draft,_)) ->
+           let same_lifetime = String.equal input.keeper current.keeper
+             && String.equal input.trace current.trace && String.equal input.persona current.persona in
+           let same a b = D.same_reader a b ~same_lifetime in
+           if Laws.recallable same (fun x y -> Int64.compare x y < 0)
+                (D.verified origin ~answer:draft.text) Scoped d origin row.ticket ticket phase
+           then Ok (Some {previous_id=id;question=input.context;answer=draft.text})
+           else Ok None
+         | None | Some (Proposed _ | Cancelled | Failed _ | Uncertain _) -> Ok None)
+      | [{input={source=(Thought _ | Panel _ | Panel_delivery _);_};_}] | _ :: _ :: _ ->
+        Error (Corrupt "unexpected conversation predecessor"))
+;;
+
 let panel_claimed installed ~directory ~keeper ~event =
   let id = Fork.panel_id ~keeper ~event in
   let inspect store =
@@ -464,17 +538,10 @@ let panel_claimed installed ~directory ~keeper ~event =
     | None -> Ok false
     | Some { input = { source = Panel p; _ }; _ } when String.equal p.event event -> Ok true
     | Some { input = { source = Panel_delivery p; _ }; _ } when String.equal p.event event -> Ok true
-    | Some { input = { source = (Panel _ | Panel_delivery _ | Thought _); _ }; _ } ->
+    | Some { input = { source = (Panel _ | Panel_delivery _ | Thought _ | Dialogue _); _ }; _ } ->
       Error (Corrupt "fork source does not match the invitation")
   in
-  match installed with
-  | Some store -> inspect store
-  | None ->
-    guard (fun () ->
-      let path = store_path directory in
-      match Unix.lstat path with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
-      | stat -> inspect { path; device = stat.st_dev; inode = stat.st_ino })
+  inspect_if_present installed ~directory ~missing:false inspect
 ;;
 
 (* Neither a lost entry in the working set nor an incorrect retirement bit

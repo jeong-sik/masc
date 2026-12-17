@@ -639,3 +639,33 @@ let route_operation turn fork permitted =
 
 let dialogue_grant eligible0 bound reactive configured =
   (&&) ((&&) ((&&) eligible0 bound) reactive) configured
+
+type reply_check =
+| Check_step
+| No_proposal
+| Bad_receipt
+
+(** val check_reply :
+    ('a1 -> 'a2 -> bool) -> ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) action
+    -> reply_check **)
+
+let check_reply verified s = function
+| Seal _ -> Check_step
+| Start -> Check_step
+| Stop -> Check_step
+| Stopped -> Check_step
+| Return _ -> No_proposal
+| Dispatch (_, _) -> Check_step
+| Confirm r ->
+  (match s with
+   | Awaiting_snapshot -> Bad_receipt
+   | Waiting -> Bad_receipt
+   | Running -> Bad_receipt
+   | Stopping -> Bad_receipt
+   | Dispatching d -> if verified d r then Check_step else Bad_receipt
+   | Ready _ -> Bad_receipt
+   | Joined _ -> Bad_receipt)
+| Reject _ -> Check_step
+| Unknown _ -> Check_step
+| Recover _ -> Check_step
+| Join _ -> Check_step

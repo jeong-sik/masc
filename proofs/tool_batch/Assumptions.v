@@ -1,0 +1,26 @@
+From MascToolBatch Require Import ToolBatchLaws.
+From MascToolBatch Require Composition.
+
+Print Assumptions effective_limit_none_iff_all_none.
+Print Assumptions effective_limit_some_least.
+Print Assumptions make_node_predecessors_decreasing.
+Print Assumptions make_node_conflict_predecessor.
+Print Assumptions make_node_offset.
+Print Assumptions build_nodes_acc_indices.
+Print Assumptions build_nodes_acc_values.
+Print Assumptions build_nodes_acc_acyclic.
+Print Assumptions batch_sizes_complete_and_counted.
+Print Assumptions take_scoped_values.
+Print Assumptions take_concurrent_values.
+Print Assumptions scoped_group_values.
+Print Assumptions take_scoped_tail_length.
+Print Assumptions take_concurrent_tail_length.
+Print Assumptions execution_batches_fuel_values.
+Print Assumptions execution_batches_values.
+Print Assumptions create_without_terminal_admitted.
+Print Assumptions create_single_terminal_serial.
+Print Assumptions create_multiple_terminals_rejected.
+Print Assumptions create_terminal_with_siblings_rejected.
+Print Assumptions create_values_preserved.
+Print Assumptions Composition.non_executable_response_has_no_plan.
+Print Assumptions Composition.executable_response_uses_batch_plan.

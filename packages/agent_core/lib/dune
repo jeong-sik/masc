@@ -45,6 +45,7 @@
   pipeline_terminal_resume)
  (libraries
   agent_lifecycle_laws
+  masc.tool_batch_laws
   llm_provider
   (re_export agent_core_base)
   (re_export agent_core_protocol)

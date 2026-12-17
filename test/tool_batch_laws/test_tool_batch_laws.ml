@@ -1,0 +1,87 @@
+open Alcotest
+open Tool_batch_laws
+
+let conflict left right = String.equal left right
+
+let resource_scopes name =
+  match name with
+  | "parent" -> Some [ "parent" ]
+  | "descendant" -> Some [ "parent"; "descendant"; "other" ]
+  | "other" -> Some [ "other" ]
+  | "sibling" -> Some [ "sibling" ]
+  | "scoped" -> Some [ "scoped" ]
+  | "plain" | "serial" | "terminal" -> None
+  | _ -> None
+;;
+
+let execution_mode_of name = if String.equal name "serial" || String.equal name "terminal" then Serial else Concurrent
+let terminal name = String.equal name "terminal"
+
+let test_effective_limit () =
+  check (option int) "empty" None (effective_limit []);
+  check (option int) "all undeclared" None (effective_limit [ None; None ]);
+  check (option int) "minimum declared" (Some 2)
+    (effective_limit [ None; Some 4; Some 2; None ]);
+  check (option int) "minimum is order independent" (Some 1)
+    (effective_limit [ Some 2; Some 4; Some 1 ])
+;;
+
+let test_scoped_group_dag_and_offsets () =
+  let group =
+    build_scoped_group conflict
+      [ "parent", [ "parent" ]
+      ; "descendant", [ "parent"; "descendant"; "other" ]
+      ; "other", [ "other" ]
+      ; "sibling", [ "sibling" ]
+      ]
+  in
+  match group.nodes with
+  | [ parent; descendant; other; sibling ] ->
+    check int "parent index" 0 parent.local_index;
+    check int "descendant index" 1 descendant.local_index;
+    check int "other index" 2 other.local_index;
+    check int "sibling index" 3 sibling.local_index;
+    check (list int) "root has no predecessor" [] parent.predecessors;
+    check (list int) "ancestor predecessor" [ 0 ] descendant.predecessors;
+    check (list int) "transitive predecessor" [ 1 ] other.predecessors;
+    check (list int) "disjoint root has no predecessor" [] sibling.predecessors;
+    check (list int) "wave offsets" [ 0; 1; 2; 0 ]
+      (List.map (fun (node : (string, string) scoped_node) -> node.batch_offset) group.nodes);
+    check (list (pair int int)) "wave sizes are metadata, not a limit"
+      [ 0, 2; 1, 1; 2, 1 ] (compute_batch_sizes group.nodes);
+    check (list string) "values retain provider order"
+      [ "parent"; "descendant"; "other"; "sibling" ]
+      (List.map (fun (node : (string, string) scoped_node) -> node.value) group.nodes)
+  | _ -> fail "expected four scoped nodes"
+;;
+
+let test_execution_batches_and_terminal_admission () =
+  let batches = execution_batches conflict resource_scopes execution_mode_of
+      [ "scoped"; "plain"; "serial"; "sibling" ] in
+  (match batches with
+   | [ Scoped_batch _; Concurrent_batch [ "plain" ]; Serial_batch "serial"; Scoped_batch _ ] -> ()
+   | _ -> fail "mixed execution batches changed their partition");
+  check (list string) "admitted values preserve input"
+    [ "scoped"; "plain"; "serial"; "sibling" ]
+    (plan_values (create conflict terminal resource_scopes execution_mode_of
+       [ "scoped"; "plain"; "serial"; "sibling" ]));
+  (match create conflict terminal resource_scopes execution_mode_of [ "terminal" ] with
+   | Plan_admitted [ Serial_batch "terminal" ] -> ()
+   | _ -> fail "single terminal must be serial");
+  check (list string) "terminal with sibling is rejected without reordering"
+    [ "terminal"; "plain" ]
+    (plan_values (create conflict terminal resource_scopes execution_mode_of [ "terminal"; "plain" ]));
+  check (list string) "multiple terminals are rejected without reordering"
+    [ "terminal"; "terminal" ]
+    (plan_values (create conflict terminal resource_scopes execution_mode_of [ "terminal"; "terminal" ]))
+;;
+
+let () =
+  run "Tool_batch_laws"
+    [ "extracted-laws",
+      [ test_case "effective_limit" `Quick test_effective_limit
+      ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets
+      ; test_case "execution_batches_and_terminal_admission" `Quick
+          test_execution_batches_and_terminal_admission
+      ]
+    ]

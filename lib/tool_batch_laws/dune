@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name masc_tool_batch_laws)
+ (public_name masc.tool_batch_laws)
+ (wrapped false))

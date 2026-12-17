@@ -1,0 +1,96 @@
+
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+val max : int -> int -> int
+
+val min : int -> int -> int
+
+module Nat :
+ sig
+ end
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
+val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
+
+val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val seq : int -> int -> int list
+
+type execution_mode =
+| Concurrent
+| Serial
+
+type ('a, 'r) scoped_node = { local_index : int; value : 'a;
+                              predecessors : int list; batch_offset : 
+                              int; node_scopes : 'r list }
+
+type ('a, 'r) scoped_group = { nodes : ('a, 'r) scoped_node list;
+                               batch_sizes : (int * int) list }
+
+type ('a, 'r) execution_batch =
+| Concurrent_batch of 'a list
+| Serial_batch of 'a
+| Scoped_batch of ('a, 'r) scoped_group
+
+type ('a, 'r) plan =
+| Plan_admitted of ('a, 'r) execution_batch list
+| Rejected_terminal_mix of 'a list
+
+val scopes_conflict : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+
+val predecessor_nodes :
+  ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2) scoped_node list -> ('a1,
+  'a2) scoped_node list
+
+val make_node :
+  ('a2 -> 'a2 -> bool) -> int -> ('a1 * 'a2 list) -> ('a1, 'a2) scoped_node
+  list -> ('a1, 'a2) scoped_node
+
+val build_nodes_acc :
+  ('a2 -> 'a2 -> bool) -> int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2
+  list) list -> ('a1, 'a2) scoped_node list
+
+val max_offset : ('a1, 'a2) scoped_node list -> int
+
+val count_offset : int -> ('a1, 'a2) scoped_node list -> int
+
+val compute_batch_sizes : ('a1, 'a2) scoped_node list -> (int * int) list
+
+val build_scoped_group :
+  ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group
+
+val take_scoped :
+  ('a1 -> 'a2 list option) -> 'a1 list -> ('a1 * 'a2 list) list * 'a1 list
+
+val take_concurrent :
+  ('a1 -> 'a2 list option) -> ('a1 -> execution_mode) -> 'a1 list -> 'a1
+  list * 'a1 list
+
+val execution_batches_fuel :
+  ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 -> execution_mode)
+  -> int -> 'a1 list -> ('a1, 'a2) execution_batch list
+
+val execution_batches :
+  ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 -> execution_mode)
+  -> 'a1 list -> ('a1, 'a2) execution_batch list
+
+val terminal_count : ('a1 -> bool) -> 'a1 list -> int
+
+val create :
+  ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2 list option) -> ('a1
+  -> execution_mode) -> 'a1 list -> ('a1, 'a2) plan
+
+val effective_limit : int option list -> int option
+
+val batch_values : ('a1, 'a2) execution_batch -> 'a1 list
+
+val plan_values : ('a1, 'a2) plan -> 'a1 list

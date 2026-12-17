@@ -1537,6 +1537,14 @@ let execute_tools
       Int.compare left_index right_index)
     |> List.map snd
   in
+  let concurrency_limit tool_uses =
+    tool_uses
+    |> List.map (fun tool_use ->
+      match find_in_index tool_index tool_use.name with
+      | Some tool -> Tool.max_concurrency tool
+      | None -> None)
+    |> Agent_tool_batch_plan.effective_limit
+  in
   let run_scoped ~batch_index (group : scheduled_tool_use Agent_tool_batch_plan.scoped_group) =
     let outcomes = Array.of_list (List.map (fun _ -> Eio.Promise.create ()) group.nodes) in
     let known_failure : execution_failure_cause option Atomic.t = Atomic.make None in
@@ -1570,7 +1578,9 @@ let execute_tools
       Eio.Promise.resolve resolve outcome;
       outcome
     in
-    Eio.Fiber.List.map run_node group.nodes
+    Eio.Fiber.List.map
+      ?max_fibers:(concurrency_limit (List.map (fun node -> node.Agent_tool_batch_plan.value) group.nodes))
+      run_node group.nodes
     |> List.filter_map (function Scoped_settled outcome -> Some outcome | Scoped_not_started -> None)
   in
   let rec run_batches batch_index completed completion = function
@@ -1587,7 +1597,8 @@ let execute_tools
           |> List.map (fun tool_use ->
             let schedule = hook_schedule_of_tool_use ~batch_index ~batch_size tool_use in
             tool_use, schedule)
-          |> Eio.Fiber.List.map (fun (tool_use, schedule) -> run_one ~schedule tool_use) in
+          |> Eio.Fiber.List.map ?max_fibers:(concurrency_limit tool_uses)
+               (fun (tool_use, schedule) -> run_one ~schedule tool_use) in
           outcomes, batch_index + 1
         | Agent_tool_batch_plan.Scoped_batch group ->
           run_scoped ~batch_index group,

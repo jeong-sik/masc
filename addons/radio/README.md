@@ -1138,6 +1138,20 @@ For a minimum gap between starts, set `notice_repeat_seconds = 60` under
 channel. A preview consumes no time. A skipped start still counts across
 restarts. The default is 0 and the maximum is 3,600 seconds.
 
+To air one notice at set times instead, list minutes of the hour under
+`[station]`, for example `timed_minutes = [0, 30]`. Each minute opens an
+eight-minute window. The first cut inside it airs one station ID or promo,
+unless a timed advert or campaign has started in that window. Notices rest
+at every other time. A quiet presenter is then covered by an introduced
+station original or a song from the music reserve below, also while the
+presenter's next line is being prepared, reviewed or recorded, and while a
+guest prepares a private answer if the song fits that wait. The song plays
+to its end and the prepared line follows it. If nothing fits before a timed
+spot or the end of a programme, the station is quiet until then. Set
+`panel_pickup_hold_seconds` as well, or a guest's reply keeps songs off the
+air until the presenter returns. Windows must be more than eight minutes
+apart. The default is an empty list, which keeps notices as ordinary fill.
+
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
 the combined length of currently eligible notices. The interval never grants
@@ -1484,6 +1498,9 @@ fit before programme change or local midnight. Removing the file withdraws
 unplayed introductions. An announced song survives removal and restart unless
 it would now overrun the shift or a spot, or its required source is unavailable.
 With `one_song_ahead`, a different song in review also holds the only slot.
+With `timed_minutes` under `[station]`, the reserve starts without waiting
+for `after_seconds`, and neither a presenter who is still preparing nor a
+song in review holds it back.
 
 Optionally set `"before_panel": true` in this file. While the station is
 holding an unheard opening exchange and the announcement threshold has
@@ -2590,7 +2607,9 @@ station notices air, set `panel_pickup_hold_seconds` under `[station]` to
 end that wait. Once that many seconds have passed since the guest signed
 off, station originals, automatic songs and the reserve song air in their
 usual order. A station original that has started plays to its end, so the
-presenter's next line follows it. The default 0 waits for the presenter
+presenter's next line follows it. A song the station chose leaves the
+conversation open, so a follow-up already in review still airs after it.
+The default 0 waits for the presenter
 without a limit. The maximum is 3,600 seconds. The wait while an
 invitation is live is not affected.
 

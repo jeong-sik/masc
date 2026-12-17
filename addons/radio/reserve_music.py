@@ -212,12 +212,18 @@ class MusicReserve:
                                       or not shift or shift["status"] != ShiftStatus.ON_AIR))):
             return None
         key = air._programme_key(ch, now)
-        if not key or (not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds):
+        if not key:
             return None
-        turn = air._host_turns.get(ch.id)
-        if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
+        # With timed notices, nothing else covers a presenter who is still
+        # preparing. The song plays out and the prepared line follows it.
+        if not st.timed_minutes:
+            turn = air._host_turns.get(ch.id)
+            if ((not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds)
+                    or (turn and turn.lock.locked())
+                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))):
+                return None
+        if ((air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.listener_has_priority(ch, now, for_fill=True)
-                or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
                 or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
@@ -227,14 +233,15 @@ class MusicReserve:
         head = air.store.next_queued(ch.id)
         if head:
             if (not head["thread_id"]
-                    or (not booking and air.store.panel_reserve_used(ch.id, head["id"]))):
+                    or (not booking and not st.timed_minutes and air.store.panel_reserve_used(ch.id, head["id"]))):
                 return None
             ask = air.store.question_for_segment(head["id"])
             if not ask or head["started_at"] is not None:
                 return None
             # Returning from a song may leave room for a timed booking, but
             # never makes a second song eligible within the same discussion.
-            if ask["turn_index"] == 1:
+            # With timed notices, any song that ends inside the wait may cover it.
+            if ask["turn_index"] == 1 or (st.timed_minutes and not booking):
                 if not music or not plan.before_panel:
                     return None
             elif not booking or not air._discussion_opening(st, ask):

@@ -89,7 +89,7 @@ from programme_briefs import ProgrammeBriefs
 from programme_music import MusicKind, Opening, ProgrammeMusic, Signal
 from reserve_music import MusicReserve
 from standby import Standby
-from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
+from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening, timed_slot
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, DialogueVoices, HandoverTone, SpeechTiming, VoiceSynthesizer, voice_stamp
@@ -3930,6 +3930,14 @@ class AirEngine:
                                              station_revision=st.revision)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
+        """The notices that must not start now."""
+        if st.timed_minutes:
+            slot = timed_slot(st.timed_minutes, now, st.tz())
+            booked = self.store.last_station_slot(ch.id)
+            if (slot is not None and (booked is None or booked < slot)
+                    and not self.store.recent_notices(ch.id, math.nextafter(slot, -math.inf))):
+                return None
+            return {clip.filename for clip in self.breaks.short} if self.breaks else None
         if st.notice_repeat_seconds:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
@@ -3939,7 +3947,7 @@ class AirEngine:
         # Resting notices leave the mic quiet, but do not end a private invitation.
         # The caller rechecks the original preparation deadline on every cut.
         reel = self.breaks
-        if not st.notice_repeat_seconds or not reel or reel.suspended:
+        if not st.rests_notices or not reel or reel.suspended:
             return False
         ask = self.store.question_for_segment(question["id"])
         if not ask or ask["state"] != AskState.OPEN or not ask["reply_review_id"]:
@@ -3955,14 +3963,14 @@ class AirEngine:
         # A working reel taking a deliberate pause is not an emergency.
         # An unavailable reel must still be able to use the standby ID.
         reel = self.breaks
-        return bool(st.notice_repeat_seconds and reel and not reel.suspended and reel.select(
+        return bool(st.rests_notices and reel and not reel.suspended and reel.select(
             ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(), opening=opening,
         ))
 
     def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool | None:
         """True during a notice rest, None once a clip is ready but the clock hasn't advanced."""
         st = self.config.station
-        if not st.notice_repeat_seconds or ch.id not in self._idle_since or not self.breaks:
+        if not st.rests_notices or ch.id not in self._idle_since or not self.breaks:
             return False
         if self._stop_grace(self.store.stopped_at(ch.id), st, now):
             return False
@@ -4103,7 +4111,7 @@ class AirEngine:
                                        played_at=played_at, held=held, opening=window, for_start=for_start)
                     if clip:
                         return clip
-                    if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):
+                    if not music and not st.timed_minutes and self._notice_on_hold(ch, st, now, slot_end, opening=window):
                         # The interval alone cannot authorize a fallback song.
                         break
         return None

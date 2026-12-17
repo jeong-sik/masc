@@ -8661,7 +8661,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now = signoff + limit + self.config.station.idle_spot_delay_seconds
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
-        self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
+        # The station's song covers the wait. The presenter can still answer the guest.
+        self.assertTrue(self.store.panel_pickup_pending("main", reply["programme_key"]))
 
     async def test_pickup_hold_limit_opens_the_report_gate_before_the_late_report_delay(self):
         limit = 30

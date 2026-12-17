@@ -1849,7 +1849,10 @@ class RadioStore:
                 if row["is_panel"]:
                     self.set_meta(pickup, seg_id)
                 elif row["kind"] == SegmentKind.TRACK:
-                    self.db.execute("DELETE FROM meta WHERE key=?", (pickup,))
+                    # A song the station chose covers the wait. The presenter's
+                    # next line still answers the same guest after it.
+                    if row["speaker"] != "station":
+                        self.db.execute("DELETE FROM meta WHERE key=?", (pickup,))
                 else:
                     self.db.execute(
                         """DELETE FROM meta WHERE key=? AND EXISTS (

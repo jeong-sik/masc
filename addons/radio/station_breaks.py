@@ -23,6 +23,14 @@ from spot_mix import probe_audio_duration
 from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
+def timed_slot(minutes: tuple[int, ...], now: float, tz) -> float | None:
+    """When the booked window open at `now` began, or None between windows."""
+    second = math.floor(now)
+    local = datetime.fromtimestamp(second, tz)
+    elapsed = min(((local.minute - minute) % 60) * 60 + local.second for minute in minutes)
+    return second - elapsed if elapsed < TIMED_WINDOW_SECONDS else None
+
+
 def _instant(value: str) -> float:
     if not isinstance(value, str):
         raise ValueError("Use an ISO 8601 date and time with an offset")

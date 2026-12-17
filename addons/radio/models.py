@@ -535,6 +535,16 @@ def _strict_int(value, name: str, *, minimum: int, maximum: int) -> int:
     return value
 
 
+def _timed_minutes(value) -> tuple[int, ...]:
+    if not isinstance(value, list):
+        raise ValueError("timed_minutes must list minutes of the hour")
+    minutes = sorted(_strict_int(minute, "timed_minutes", minimum=0, maximum=59) for minute in value)
+    gaps = [(after - before) * 60 for before, after in zip(minutes, minutes[1:] + [minutes[0] + 60])] if minutes else []
+    if any(gap <= TIMED_WINDOW_SECONDS for gap in gaps):
+        raise ValueError(f"timed_minutes must leave more than {TIMED_WINDOW_SECONDS // 60} minutes between windows")
+    return tuple(minutes)
+
+
 def _strict_keys(table: dict, allowed: set[str], section: str):
     unknown = set(table) - allowed
     if unknown:
@@ -983,6 +993,9 @@ class StationConfig:
     standby_offer_timeout_seconds: int = 120
     idle_spot_delay_seconds: int = 12
     notice_repeat_seconds: int = 0
+    # Local minutes of the hour that open a window for one station notice. Outside them
+    # notices rest and songs cover a quiet presenter. Empty keeps notices as ordinary fill.
+    timed_minutes: tuple[int, ...] = ()
     request_hold_seconds: int = 0
     # Seconds a finished guest reply keeps automatic songs and station originals off the air
     # while the presenter is away. 0 waits for the presenter without a limit.
@@ -1018,6 +1031,11 @@ class StationConfig:
     @property
     def station_music_choice_required(self) -> bool:
         return self.station_music == "on_failure" and self.require_station_music_choice
+
+    @property
+    def rests_notices(self) -> bool:
+        """A quiet channel can have every notice resting on purpose."""
+        return bool(self.notice_repeat_seconds or self.timed_minutes)
 
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -1414,7 +1432,7 @@ class StationConfig:
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
-            "idle_spot_delay_seconds", "notice_repeat_seconds", "request_hold_seconds",
+            "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "request_hold_seconds",
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
@@ -1483,6 +1501,7 @@ class StationConfig:
         )
         notice_repeat = _strict_int(st.get("notice_repeat_seconds", 0), "notice_repeat_seconds",
                                     minimum=0, maximum=3600)
+        timed_minutes = _timed_minutes(st.get("timed_minutes", []))
         request_hold = _strict_int(
             st.get("request_hold_seconds", 0), "request_hold_seconds", minimum=0, maximum=3600,
         )
@@ -1677,7 +1696,7 @@ class StationConfig:
             panel_start_seconds=panel_start,
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             panel_pickup_hold_seconds=pickup_hold,
-            notice_repeat_seconds=notice_repeat,
+            notice_repeat_seconds=notice_repeat, timed_minutes=timed_minutes,
             request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
@@ -1707,6 +1726,8 @@ class StationConfig:
             snapshot.pop("song_cooldown_hours")
         if not pickup_hold:
             snapshot.pop("panel_pickup_hold_seconds")
+        if not timed_minutes:
+            snapshot.pop("timed_minutes")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:

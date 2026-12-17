@@ -2,7 +2,6 @@
 type source = Activity | Audit
 val sources : source list
 (** Every source, in the order a day's two files are read. *)
-type availability = Observed | Not_created
 type cursor
 type error =
   | Invalid_request
@@ -23,14 +22,8 @@ type event =
     file relative to the workspace, the byte where the row starts, and the
     row as written. Passing [after] back as [?cursor] reads the rows older
     than this one, so it is the cursor of this event in a connection. *)
-type page =
-  { task_id : string
-  ; cursor : cursor option
-  ; sources : (source * availability) list
-  ; events : event list
-  ; next_cursor : cursor option }
 val read : config:Workspace_core.config -> task_id:string -> max_events:int ->
-  ?cursor:cursor -> unit -> (page, error) result
+  ?cursor:cursor -> unit -> (event list, error) result
 (** Newest dated file first, activity before audit within the same day file,
     then reverse physical row order. This is source order, not a merged event
     timestamp order or a count of state transitions. Each event preserves its
@@ -41,8 +34,8 @@ val read : config:Workspace_core.config -> task_id:string -> max_events:int ->
     the Task/workspace, both source inventories and original physical boundary.
     Appends above each source's captured ceiling are excluded. Removal,
     replacement, truncation, changed anchors, malformed data and layout refuse
-    advancement. A source not yet created is explicitly reported and pinned;
-    unreadable sources and both absent are errors. Reads use bounded transfer
+    advancement. A source not yet created is pinned by the cursor; unreadable
+    sources and both absent are errors. Reads use bounded transfer
     blocks plus the current row, independent of the dated file's size; rows
     may span any number of blocks. Post-read directory, descriptor, and
     inventory verification guarantees that the observed sources did not change
@@ -53,4 +46,3 @@ val read : config:Workspace_core.config -> task_id:string -> max_events:int ->
     boundary blocks with row-boundary anchors on larger growing files), and
     every materialized row before emission. Exhaustion applies only to
     the observed stored prefix, never deleted/retained-away history. *)
-val to_json : page -> Yojson.Safe.t

@@ -425,8 +425,6 @@ describe('post', () => {
     expect(readCacheMode('/api/v1/dashboard/execution?view=light')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/config')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/keeper-memory-health')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/tasks/history')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/tasks/history?limit=50')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/workspace')).toBe('no-cache')
     expect(readCacheMode('/graphql?query=%7B__typename%7D')).toBe('no-cache')
     expect(readCacheMode('/api/v1/tool-metrics')).toBe('no-cache')

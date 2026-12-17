@@ -1,11 +1,9 @@
 (** Dashboard HTTP handler bodies, extracted from
-    [server_routes_http_routes_dashboard.ml]. Holds the four
-    request-handler bodies wired into the route table: agent broadcast,
-    link previews, task history, and workspace timeline. *)
+    [server_routes_http_routes_dashboard.ml]. Holds the request-handler
+    bodies wired into the route table: agent broadcast, link previews, and
+    workspace timeline. *)
 
 module Http = Http_server_eio
-
-let standard_cache_ttl_s = Server_dashboard_http_core_cache.standard_cache_ttl_s
 
 (* Duplicated locally to avoid sibling -> parent cycle. The parent file
    keeps its own copy because three sites there call it; both copies
@@ -91,39 +89,6 @@ let handle_dashboard_link_preview_thumbnail state req reqd =
   | None ->
       Http.Response.json_value ~status:`Not_found ~request:req
         (`Assoc [ "error", `String "link preview thumbnail unavailable" ]) reqd
-
-let handle_dashboard_task_history state req reqd =
-  let task_id =
-    match Server_utils.query_param req "task_id" with
-    | Some value -> String.trim value
-    | None -> ""
-  in
-  if task_id = "" then
-    Http.Response.json_value ~status:`Bad_request ~request:req
-      (`Assoc [ ("error", `String "task_id is required") ])
-      reqd
-  else
-    let limit =
-      Server_utils.int_query_param req "limit" ~default:50
-      |> Server_utils.clamp ~min_v:1 ~max_v:200
-    in
-    let cache_key =
-      Printf.sprintf "task_history:%s:%s:%d"
-        (Mcp_server.workspace_config state).base_path task_id limit
-    in
-    Server_routes_http_common.respond_cached_read ~request:req ~reqd ~cache_key
-      ~ttl:standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-        Task.Tool.task_history_events_json (Mcp_server.workspace_config state)
-          ~task_id ~limit))
-
-let handle_dashboard_task_history_page state req reqd =
-  let status,json=Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Server_dashboard_task_history_page.read ~config:(Mcp_server.workspace_config state)
-      ~task_id:(Server_utils.query_param req "task_id")
-      ~limit:(Server_utils.query_param req "limit")
-      ~cursor:(Server_utils.query_param req "cursor")) in
-  Http.Response.json_value ~status:(status :> Httpun.Status.t)
-    ~compress:true ~request:req json reqd
 
 let handle_dashboard_workspace state req reqd =
   let limit =

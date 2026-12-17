@@ -782,7 +782,7 @@ let valid_task_history_event =
 let test_task_history_prewarm_success () =
   with_task_history_prewarm valid_task_history_event (fun state config _relative ->
     (match Lib.Task.History_page.read ~config ~task_id:"__prewarm__" ~max_events:1 () with
-     | Ok page -> check int "fixture has one event" 1 (List.length page.events)
+     | Ok events -> check int "fixture has one event" 1 (List.length events)
      | Error _ -> fail "valid history fixture was refused");
     let cursor = log_cursor () in
     Server_dashboard_http.warm_dashboard_surfaces state;

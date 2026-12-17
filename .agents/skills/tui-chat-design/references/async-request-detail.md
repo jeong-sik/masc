@@ -117,13 +117,13 @@
   원자적 snapshot이나 Task 완료 증명이 아니다. 기존 완전한 Task 문서 렌더러를 실제 두
   consumer가 공유하며, 문구·배치·snapshot·PTY 검사를 새로 만들지 않는다.
 - Task 이력의 최근 배열을 전체 이력으로 부르지 않는다. 이어읽기는
-  `/api/v1/dashboard/tasks/history/page`의 원본 Task·요청 cursor echo·다음 cursor를 사용하고,
-  파일 교체·변경된 행 경계·해석 실패를 빈 이력이나 종결로 바꾸지 않는다. continuation을
+  GraphQL `Task.history`의 원본 Task·마지막 edge cursor·`pageInfo.hasNextPage`를 사용하고,
+  파일 교체·변경된 행 경계·해석 실패(`problem`)를 빈 이력이나 종결로 바꾸지 않는다. continuation을
   다른 Task/workspace에 빌려주거나 실패 시 기존 slice로 조용히 대체하지 않는다. 서버 경로가
   있어도 실제 TUI 소비자·재조회·소유권·이전 관측 연결 전에는 화면 개선 완료로 세지 않는다.
 - 이어읽기의 물리 중복 검사는 검증된 prefix에 속한 불변 source/file/byte-offset 집합을 쓴다.
-  같은 페이지도 이 집합으로 검사하고 원래 이벤트 목록 순서는 유지한다. 새 페이지의 ID·cursor·
-  source 상태·요청량·모든 행의 해석 검사를 생략하지 않는다. 다른 source의 같은 offset을 합치거나
+  같은 페이지도 이 집합으로 검사하고 원래 이벤트 목록 순서는 유지한다. 새 페이지의 Task id·edge cursor·
+  `pageInfo`·요청량(`first`)·모든 행(`eventJson`)의 해석 검사를 생략하지 않는다. 다른 source의 같은 offset을 합치거나
   내용·시각으로 중복을 추정하지 않는다. index는 원래 prefix 수명에만 속하며 cache나 읽기 권한이
   아니다. index 생성·합침과 기존 목록 연결 비용도 Before/After에 남기고 실제 로딩 개선으로 환산하지 않는다.
 - Tools 비동기 목록은 원래 `submitted_by`·request ID·대상 Keeper를 함께 보관한다.

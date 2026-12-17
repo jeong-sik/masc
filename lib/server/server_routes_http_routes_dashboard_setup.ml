@@ -13,7 +13,6 @@ module Pages = Server_routes_http_pages
    [Server_routes_http_dashboard_handlers] (godfile decomp). *)
 let handle_broadcast = Server_routes_http_dashboard_handlers.handle_broadcast
 let handle_dashboard_link_previews = Server_routes_http_dashboard_handlers.handle_dashboard_link_previews
-let handle_dashboard_task_history = Server_routes_http_dashboard_handlers.handle_dashboard_task_history
 let handle_dashboard_workspace = Server_routes_http_dashboard_handlers.handle_dashboard_workspace
 
 (* Default page sizes for /api/v1/dashboard/telemetry when the client

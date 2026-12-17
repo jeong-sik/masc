@@ -908,9 +908,10 @@ let warm_dashboard_surfaces (state : Mcp_server.server_state) =
   let warm_task_history () =
     try
       let t_start = Time_compat.now () in
-      (* fire-and-forget: pre-warm task history page and events indices on the
-         background pool so the first operator task inspection does not run a
-         cold multi-hundred-MB journal scan on the 2-domain HTTP read pool. *)
+      (* fire-and-forget: pre-warm the task history page index (read by GraphQL
+         Task.history) and the events index (read by the MCP tool
+         masc_task_history) on the background pool, so the first read does
+         not run a cold multi-hundred-MB journal scan. *)
       let history_result =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
           let result =

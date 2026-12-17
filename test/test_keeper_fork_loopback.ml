@@ -4,7 +4,7 @@
 open Masc
 open Keeper_fork_workload
 
-let route = "lab.qwen"
+let route = Keeper_fork_lab.route
 
 let code ~trial call =
   let hash = F.digest (`List [`Int trial;`String call]) in
@@ -49,29 +49,7 @@ let () =
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 |> require;
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Prompt_defaults.init ();
-  let catalog =
-    "[[models]]\nmodel_id=\"local-fork\"\nprovider_name=\"lab\"\nbase=\"openai_chat\"\nmax_context_tokens=4096\nmax_output_tokens=64\nsupports_tools=true\nsupports_native_streaming=false\n" in
-  Agent_core.Llm_provider.Model_catalog.of_toml_string ~source:"fork-test" catalog
-    |> require |> (fun models -> Agent_core.Llm_provider.Catalog_snapshot.publish
-      (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None));
-  let path = Filename.concat base_path "runtime.toml" in
-  Out_channel.with_open_bin path (fun output -> Printf.fprintf output {|[runtime]
-default = "lab.qwen"
-[runtime.assignments]
-presenter = "lab.qwen"
-[providers.lab]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:%d"
-[models.qwen]
-api-name = "local-fork"
-max-context = 4096
-tools-support = true
-streaming = false
-[lab.qwen]
-max-concurrent = 4
-is-default = true
-|} port);
-  (match Runtime.init_default ~config_path:path with Ok () -> () | Error why -> failwith why);
+  Keeper_fork_lab.runtime ~base_path ~port;
   let config_dir = Filename.concat base_path "settings" in
   Fs_compat.mkdir_p config_dir;
   print_header ();

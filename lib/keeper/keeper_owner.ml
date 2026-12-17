@@ -1486,15 +1486,19 @@ let persist_turn t ~operation_id ~source ~input =
 
 (* Both stores have a single intake writer, this mailbox. Neither the
    journal lookup nor the commit calls back into the Owner. *)
-let submit_connector t ~operation_id ~source ~input ~offer =
+let submit_channel t ~operation_id ~source ~input origin =
   let open Result.Syntax in
+  let native,offer = match origin with
+    | `Native offer -> true,offer
+    | `Ordinary -> false,None in
   let* () = recover_operation_availability t in
   let* route = run_operation_read t ~label:"locate original channel operation" (fun () ->
     Keeper_fork_admission.choose ~base_path:t.base_path ~keeper:t.keeper_name
       ~offer ~operation_id ~source ~input t.operation_store) in
   match route with
   | Journal_fault detail -> Error (Store_fenced detail)
-  | Queue ->
+  | Queue scoped ->
+    let operation_id = Keeper_fork_laws.new_turn_key native operation_id scoped in
     let* accepted = persist_turn t ~operation_id ~source ~input in
     Ok (Ordinary_turn accepted)
   | Existing operation ->
@@ -1512,7 +1516,7 @@ let submit_turn t ~operation_id ~source ~input =
   else
     (* A generic producer must get an operation with its own exact id.
        Only the native connector can acknowledge an earlier Slack alias. *)
-    match submit_connector t ~operation_id ~source ~input ~offer:None with
+    match submit_channel t ~operation_id ~source ~input `Ordinary with
     | Ok (Ordinary_turn acceptance) when Operation_id.equal acceptance.operation.operation_id operation_id ->
       Ok acceptance
     | Ok (Ordinary_turn _ | Channel_fork _) ->
@@ -3281,7 +3285,7 @@ let start_impl
           loop state
         | Command (Submit_connector_operation {operation_id; source; input; offer}, resolve) ->
           let response = reject_if_shutdown shutdown_operation_id (fun () ->
-            reject_if_stopping state (fun () -> submit_connector t ~operation_id ~source ~input ~offer)) in
+            reject_if_stopping state (fun () -> submit_channel t ~operation_id ~source ~input (`Native offer))) in
           Eio.Promise.resolve resolve response;
           (match response with
            | Ok (Ordinary_turn _) -> start_next_turn state shutdown_operation_id

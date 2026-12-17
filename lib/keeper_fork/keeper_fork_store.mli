@@ -50,6 +50,12 @@ val dialogue_record :
   t option -> directory:string -> keeper:string -> operation:string -> (row option, error) result
 (** Read a prior native event even when this process has no supervisor. *)
 
+val ambiguous_slack :
+  t option -> directory:string -> keeper:string -> channel:string -> message:string ->
+  (bool, error) result
+(** Refuse a replay without a workspace when the same Slack channel
+    and message pair already belongs to a scoped fork. *)
+
 type exchange = { previous_id : string; question : string; answer : string }
 val previous_exchange : row -> (exchange option, error) result
 (** Only the last earlier ticket for this participant on this route can

@@ -277,3 +277,21 @@ type release_state =
 val signal_release : release_state -> release_state
 
 val finish_release : release_state -> release_state
+
+type alias_evidence =
+| Absent_alias
+| Separate_channel
+| Same_event
+| Unknown_alias
+
+type turn_identity =
+| No_turn
+| Scoped_turn
+| Legacy_turn
+| Identity_conflict
+
+val original_turn : bool -> alias_evidence -> turn_identity
+
+val turn_record : turn_identity -> bool -> operation_record
+
+val new_turn_key : bool -> 'a1 -> 'a1 -> 'a1

@@ -33,10 +33,21 @@
  (modules bench_keeper_fork)
  (libraries keeper_fork_workload eio eio_main))
 
+(library
+ (name keeper_fork_lab)
+ (modules keeper_fork_lab)
+ (libraries masc masc_test_deps masc.keeper_fork masc.keeper_runtime unix yojson))
+
+(test
+ (name test_keeper_fork_gateway)
+ (modules test_keeper_fork_gateway)
+ (libraries keeper_fork_lab masc masc_test_deps masc.keeper_fork masc.keeper_runtime
+   masc.keeper_chat_operations masc.keeper_scheduling_laws masc.ag_ui))
+
 (executable
  (name test_keeper_fork_loopback)
  (modules test_keeper_fork_loopback)
- (libraries keeper_fork_workload masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws
+ (libraries keeper_fork_workload keeper_fork_lab masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws
   masc.masc_core masc.runtime masc.keeper_runtime eio eio_main eio.unix))
 
 (test

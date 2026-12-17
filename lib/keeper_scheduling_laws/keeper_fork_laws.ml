@@ -767,3 +767,37 @@ let finish_release = function
 | Dormant -> Dormant
 | Notifying -> Dormant
 | Notify_again -> Notifying
+
+type alias_evidence =
+| Absent_alias
+| Separate_channel
+| Same_event
+| Unknown_alias
+
+type turn_identity =
+| No_turn
+| Scoped_turn
+| Legacy_turn
+| Identity_conflict
+
+(** val original_turn : bool -> alias_evidence -> turn_identity **)
+
+let original_turn scoped = function
+| Absent_alias -> if scoped then Scoped_turn else No_turn
+| Separate_channel -> if scoped then Scoped_turn else No_turn
+| Same_event -> if scoped then Identity_conflict else Legacy_turn
+| Unknown_alias -> Identity_conflict
+
+(** val turn_record : turn_identity -> bool -> operation_record **)
+
+let turn_record id exact =
+  match id with
+  | No_turn -> Unseen
+  | Scoped_turn -> if exact then Matching else Conflict
+  | Legacy_turn -> if exact then Matching else Conflict
+  | Identity_conflict -> Conflict
+
+(** val new_turn_key : bool -> 'a1 -> 'a1 -> 'a1 **)
+
+let new_turn_key connector wire scoped =
+  if connector then scoped else wire

@@ -8,6 +8,7 @@ type connector_delivery =
   ; external_message_id : string option
   ; workspace_id : string option
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
+  ; fork_candidate : Keeper_fork_dialogue.address option
   }
 
 let non_empty_opt value =
@@ -252,6 +253,67 @@ let operation_request_status = function
   | Cancelled _ -> Gate_protocol.Cancelled
 ;;
 
+let fork_status (state:Keeper_fork_admission.state) =
+  match state with
+  | Queued -> Gate_protocol.Queued, "queued"
+  | Running -> Gate_protocol.Running, "running"
+  | Delivered -> Gate_protocol.Done, "delivered"
+  | Failed -> Gate_protocol.Failed, "failed"
+  | Cancelled -> Gate_protocol.Cancelled, "cancelled"
+  (* Intake is confirmed. Only the external delivery is uncertain. *)
+  | Unconfirmed -> Gate_protocol.Accepted, "delivery_unconfirmed"
+;;
+
+let receipt_fields = function
+  | Keeper_owner.Ordinary_turn acceptance ->
+    let operation = acceptance.operation in
+    let id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
+    operation_request_status operation.state, Keeper_chat_operation.state_to_string operation.state,
+    [ "status_source", "keeper_chat_operation"
+    ; "operation_id", id
+    ; "queued_count", string_of_int acceptance.queued_count ]
+  | Channel_fork receipt ->
+    let status,phase = fork_status receipt.state in
+    status,phase,
+    [ "status_source", "keeper_fork"
+    ; "fork_id", receipt.id
+    ; "delivery_state", phase ]
+;;
+
+let receipt_metadata fields metadata =
+  (* The gate owns the acknowledgement, including which journal the
+     client can use. Input metadata cannot supply a second answer. *)
+  let passthrough = function
+    | ("status_source" | "fork_id" | "operation_id" | "queued_count" | "delivery_state"),_ -> false
+    | _ -> true in
+  fields @ List.filter passthrough metadata
+;;
+
+let submit_delivery ~base_path ~keeper_name ~operation_id ~source ~input
+    ~delivery ~content ~surface_context =
+  let open Result.Syntax in
+  let submit = match delivery.continuation_channel with
+    | Discord _ | Slack _ ->
+      let candidate = match delivery.fork_candidate,delivery.attachments,surface_context with
+        | Some address,[],None ->
+          Keeper_fork_access.offer_dialogue ~base_path ~keeper:keeper_name ~address ~source ~message:content
+        | None,_,_ | Some _,_::_,_ | Some _,[],Some _ -> Ok None in
+      let* offer = Result.map_error (fun detail -> `Invalid detail) candidate in
+      Keeper_owner_registry.submit_connector_operation
+        ~base_path ~keeper_name ~operation_id ~source ~input ~offer
+      |> Result.map_error (fun error -> `Owner error)
+    | Telegram _ | Imessage _ | Dashboard _ | Gate _ | Keeper _ | Unrouted _ ->
+      Keeper_owner_registry.submit_operation ~base_path ~keeper_name ~operation_id ~source ~input
+      |> Result.map (fun a -> Keeper_owner.Ordinary_turn a)
+      |> Result.map_error (fun error -> `Owner error) in
+  match submit with
+  | Ok _ as result -> result
+  | Error (`Owner (Keeper_owner_registry.Command_lookup_failed _)) -> Error None
+  | Error (`Owner ((Command_lifecycle_reserved _ | Command_rejected _) as error)) ->
+    Error (Some (Keeper_owner_registry.command_error_to_string error))
+  | Error (`Invalid detail) -> Error (Some detail)
+;;
+
 let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
     ~channel_user_name ~channel_workspace_id ~keeper_name ~idempotency_key
     ~metadata ~content =
@@ -327,12 +389,13 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
        (match source with
         | Error detail -> Gate_protocol.Keeper_error_result (redact_text detail)
         | Ok source ->
+          let surface_context = surface_context_for_metadata ~channel metadata in
           let input =
             Keeper_chat_operation_payload.input_to_json
               ~message:content
               ~user_blocks:[]
               ~turn_instructions:None
-              ~surface_context:(surface_context_for_metadata ~channel metadata)
+              ~surface_context
               ~attachments:[]
           in
           (* Slack and Discord already recorded the original event at their
@@ -344,28 +407,14 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
             | Telegram _ -> capture Telegram
             | Imessage _ -> capture Imessage
             | Discord _ | Slack _ | Dashboard _ | Gate _ | Keeper _ | Unrouted _ -> ignore in
-          (match
-             Keeper_owner_registry.submit_operation
-               ~base_path:config.Workspace.base_path
-               ~keeper_name
-               ~operation_id
-               ~source
-               ~input
-           with
-           | Error (Keeper_owner_registry.Command_lookup_failed _) ->
-             Gate_protocol.Unavailable_result
-           | Error
-               (( Keeper_owner_registry.Command_lifecycle_reserved _
-                | Keeper_owner_registry.Command_rejected _ ) as error) ->
-             Gate_protocol.Keeper_error_result
-               (redact_text (Keeper_owner_registry.command_error_to_string error))
+          (match submit_delivery ~base_path:config.Workspace.base_path ~keeper_name
+                   ~operation_id ~source ~input ~delivery ~content ~surface_context with
+           | Error None -> Gate_protocol.Unavailable_result
+           | Error (Some detail) -> Gate_protocol.Keeper_error_result (redact_text detail)
            | Ok acceptance ->
              notify External_activity.Message;
-             let operation = acceptance.Keeper_owner.operation in
-             let operation_id =
-               Keeper_chat_operation.Operation_id.to_string operation.operation_id
-             in
-             let status = operation_request_status operation.state in
+             let operation_id = Keeper_chat_operation.Operation_id.to_string operation_id in
+             let status,phase,fields = receipt_fields acceptance in
              let message_request : Gate_protocol.message_request =
                { request_id = operation_id
                ; destination_type = "keeper"
@@ -376,12 +425,7 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
                ; modalities =
                    (match delivery.attachments with [] -> [ "text" ] | _ -> [ "text"; "image" ])
                ; transport = non_empty_opt channel
-               ; metadata =
-                   [ "status_source", "keeper_chat_operation"
-                   ; "operation_id", operation_id
-                   ; "queued_count", string_of_int acceptance.queued_count
-                   ]
-                   @ metadata
+               ; metadata = receipt_metadata fields metadata
                }
              in
              Gate_protocol.Reply
@@ -391,7 +435,7 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
                         "%s accepted operation %s (%s)"
                         keeper_name
                         operation_id
-                        (Keeper_chat_operation.state_to_string operation.state))
+                        phase)
                ; structured = None
                ; stats = None
                ; message_request = Some message_request
@@ -445,6 +489,7 @@ let dispatch ~clock ~config ~channel
     accept_connector
       ~delivery:
         { continuation_channel
+        ; fork_candidate = None
         ; surface
         ; conversation_id
         ; external_message_id

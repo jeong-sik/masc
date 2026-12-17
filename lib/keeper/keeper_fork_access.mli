@@ -26,6 +26,11 @@ val current_profile : base_path:string -> keeper:string ->
 (** Current tool authority without permission to start a new fork. *)
 
 val capture : base_path:string -> keeper:string -> (t, string) result
+val offer_dialogue :
+  base_path:string -> keeper:string -> address:Keeper_fork_dialogue.address ->
+  source:Yojson.Safe.t -> message:string -> (Keeper_fork_admission.offer option, string) result
+(** Only the native connector can offer its original typed delivery.
+    No private execution basis or task is read into this snapshot. *)
 val allows_panel : t -> installation:string -> output:string -> bool
 val recheck : base_path:string -> Keeper_fork.input -> (t, string) result
 (** Check the current owner, lifetime, policy, assigned lane and instructions

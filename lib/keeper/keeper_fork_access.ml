@@ -73,17 +73,41 @@ let current_profile ~base_path ~keeper =
   Ok (meta,profile)
 ;;
 
-let capture ~base_path ~keeper =
-  let* policy = Policy.load ~base_path in
+let capture_with_policy ~base_path ~keeper ~include_basis policy =
   let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
   if Policy.slots policy ~keeper ~uid:meta.keeper_id <= 0
   then Error "forks disabled for this Keeper identity"
   else
     let* route = Keeper_isolated_runtime.fork_route ~keeper_name:keeper
       |> Option.to_result ~none:"no assigned model supports isolated work without tools" in
-    let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
+    let basis = if include_basis then Keeper_execution_basis.capture ~base_path ~keeper_name:keeper else None in
     if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;policy;basis}
     else Error "lifecycle changed while capturing the Keeper"
+;;
+
+let capture ~base_path ~keeper =
+  let* policy = Policy.load ~base_path in
+  capture_with_policy ~base_path ~keeper ~include_basis:true policy
+;;
+
+let allows_dialogue host address =
+  Policy.allows_dialogue host.policy ~keeper:host.meta.name ~uid:host.meta.keeper_id
+    ~reactive:(Keeper_lifecycle_gate_env.enabled Reactive host.meta) address
+;;
+
+let offer_dialogue ~base_path ~keeper ~address ~source ~message =
+  match Keeper_fork_installation.find ~base_path with
+  | None -> Ok None
+  | Some runner ->
+    match Policy.load ~base_path with
+    | Error _ -> Ok None
+    | Ok policy when Policy.is_empty policy -> Ok None
+    | Ok policy ->
+      match capture_with_policy ~base_path ~keeper ~include_basis:false policy with
+      | Ok host when allows_dialogue host address ->
+        Keeper_fork_admission.offer ~runner ~current:host.same_owner ~meta:host.meta
+          ~route:host.route ~address ~source ~message |> Result.map Option.some
+      | Error _ | Ok _ -> Ok None
 ;;
 
 let allows_panel host ~installation ~output =
@@ -93,7 +117,11 @@ let allows_panel host ~installation ~output =
 
 let recheck ~base_path (snapshot : Keeper_fork.input) =
   let keeper = snapshot.keeper in
-  let* live = capture ~base_path ~keeper in
+  let include_basis = match snapshot.source with
+    | Dialogue _ -> false
+    | Panel _ | Panel_delivery _ | Thought _ -> true in
+  let* policy = Policy.load ~base_path in
+  let* live = capture_with_policy ~base_path ~keeper ~include_basis policy in
   if not (String.equal live.trace snapshot.trace) then Error "Keeper lifetime changed"
   else if not (String.equal live.route snapshot.route) then Error "Keeper assignment changed"
   else if not (String.equal live.meta.instructions snapshot.persona) then Error "Keeper profile changed"
@@ -103,8 +131,7 @@ let recheck ~base_path (snapshot : Keeper_fork.input) =
     | Dialogue d ->
       if Option.exists (fun uid -> String.equal (Keeper_id.Uid.to_string uid) d.uid)
            live.meta.keeper_id &&
-         Policy.allows_dialogue live.policy ~keeper ~uid:live.meta.keeper_id
-           ~reactive:(Keeper_lifecycle_gate_env.enabled Reactive live.meta) d.address
+         allows_dialogue live d.address
       then Ok live else Error "channel enrollment changed"
     | Panel p when allows_panel live
                       ~installation:p.installation ~output:p.output -> Ok live

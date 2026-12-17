@@ -346,6 +346,7 @@ let test_durable_accept_precedes_delivery_handoff () =
        ; external_message_id
        ; workspace_id
        ; attachments = []
+       ; fork_candidate
        } ->
      check string "Discord delivery channel" "C123" channel_id;
      check string "Discord delivery actor" "U123" user_id;
@@ -366,7 +367,22 @@ let test_durable_accept_precedes_delivery_handoff () =
      check (option string) "Discord external event identity"
        (Some "discord-exact-123") external_message_id;
      check (option string) "Discord delivery workspace identity"
-       (Some "G123") workspace_id
+       (Some "G123") workspace_id;
+     (match fork_candidate with
+      | Some address ->
+        check string "Discord fork workspace" "G123" address.Keeper_fork_dialogue.workspace;
+        check string "Discord fork channel" "C123" address.channel;
+        check string "Discord fork speaker" "U123" address.speaker;
+        check string "Discord fork receiver" "B123" address.receiver;
+        check string "Discord fork message" "discord-exact-123" address.message;
+        (match address.route with
+         | Keeper_fork_dialogue.Discord
+             { parent = None; binding = Keeper_fork_dialogue.Exact } ->
+           ()
+         | Keeper_fork_dialogue.Discord _
+         | Keeper_fork_dialogue.Slack _ ->
+           fail "Discord leaf emitted the wrong fork route")
+      | None -> fail "Discord leaf did not supply its authenticated fork candidate")
    | Some _ -> fail "Discord leaf emitted another connector projection"
    | None -> fail "Discord leaf did not emit a delivery projection");
   let failure = Eio.Promise.await observed in
@@ -1427,7 +1443,32 @@ let test_gateway_admits_image_ids_with_the_origin () =
   in
   G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery ~base_dir event;
-  fun () -> check bool "durable admission was called" true !observed
+  let raw_non_image = {|{
+    "id":"30011","type":0,"channel_id":"C123","guild_id":"G123","content":"read this PDF",
+    "author":{"id":"30002","username":"alice"},
+    "attachments":[{"id":"30013","filename":"guide.pdf","size":40,"content_type":"application/pdf",
+      "url":"https://cdn.discordapp.com/attachments/C123/30013/guide.pdf"}]}|} in
+  let non_image_event =
+    match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some "B123")
+            ~event_name:"MESSAGE_CREATE" ~payload:(Yojson.Safe.from_string raw_non_image) with
+    | Ok event -> event
+    | Error detail -> fail detail
+  in
+  let observed_non_image = ref false in
+  let dispatch_non_image (delivery : Gate_keeper_backend.connector_delivery)
+      ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ =
+    check (option string) "recorded non-image message" (Some "30011") delivery.external_message_id;
+    check bool "PDF has no image projection" true (delivery.attachments = []);
+    check bool "original PDF is not a text-only fork" true (delivery.fork_candidate = None);
+    observed_non_image := true;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+  in
+  G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery:dispatch_non_image ~base_dir non_image_event;
+  fun () ->
+    check bool "durable admission was called" true !observed;
+    check bool "non-image admission was called" true !observed_non_image
 ;;
 
 let test_discord_image_admission_and_read () =

@@ -271,7 +271,7 @@ let test_startup_error_is_operator_visible () =
              Yojson.Safe.Util.(status |> member "error" |> to_string))))
 ;;
 
-let slack_message ?(user_name = Some "operator") ~ts () =
+let slack_message ?(user_name = Some "operator") ?(conversation = None) ~ts () =
   Slack_gateway_state.Message_create
     { channel_id = "C123"
     ; thread_ts = None
@@ -283,7 +283,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
+    ; files = []; conversation; team_id = None; sender_team_id = None; context_entities = []
     }
 ;;
 
@@ -426,7 +426,7 @@ let test_bound_message_queues_exact_slack_ts () =
         dispatch
       in
       G.For_testing.submit_event ~app:G.Shared_gateway
-        ~team_id:"T123"
+        ~team_id:"T123" ~bot_user_id:"B123"
         ~deliver:(fun () ->
           if not !accepted_before_delivery then
             failwith "delivery ran before durable accept";
@@ -434,7 +434,9 @@ let test_bound_message_queues_exact_slack_ts () =
         ingress ~dispatch_for_delivery
         ~clock:(Eio.Stdenv.clock env)
         ~base_dir:(Env_config_core.base_path ())
-        (slack_message ~ts:"1710000000.123456" ()) |> expect_ingress;
+        (slack_message ~conversation:(Some Slack_gateway_state.Public_channel)
+           ~ts:"1710000000.123456" ())
+      |> expect_ingress;
       check bool "accept completed before handoff" true !accepted_before_delivery;
       (match !observed_delivery with
        | Some
@@ -450,6 +452,7 @@ let test_bound_message_queues_exact_slack_ts () =
            ; conversation_id
            ; external_message_id
            ; workspace_id
+           ; fork_candidate
            } ->
          check string "Slack delivery channel" "C123" channel_id;
          check string "Slack delivery actor" "U123" user_id;
@@ -465,7 +468,22 @@ let test_bound_message_queues_exact_slack_ts () =
          check (option string) "Slack conversation identity"
            (Some "slack:channel:C123") conversation_id;
          check (option string) "Slack external event identity"
-           (Some "1710000000.123456") external_message_id
+           (Some "1710000000.123456") external_message_id;
+         (match fork_candidate with
+          | Some address ->
+            check string "Slack fork workspace" "T123" address.Keeper_fork_dialogue.workspace;
+            check string "Slack fork channel" "C123" address.channel;
+            check string "Slack fork speaker" "U123" address.speaker;
+            check string "Slack fork receiver" "B123" address.receiver;
+            check string "Slack fork message" "1710000000.123456" address.message;
+            (match address.route with
+             | Keeper_fork_dialogue.Slack { root; sender_team; app = Keeper_fork_dialogue.Shared } ->
+               check string "Slack fork thread root" "1710000000.123456" root;
+               check (option string) "Slack fork sender team" None sender_team
+             | Keeper_fork_dialogue.Slack _
+             | Keeper_fork_dialogue.Discord _ ->
+               fail "Slack leaf emitted the wrong fork route")
+          | None -> fail "Slack leaf did not supply its authenticated fork candidate")
        | Some _ -> fail "Slack leaf emitted another connector projection"
        | None -> fail "Slack leaf did not emit a delivery projection");
       let failure = Eio.Promise.await observed in
@@ -974,6 +992,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
     [ "C900"; "D900" ];
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let reached = ref [] in
+  let candidates = ref [] in
   let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery) ~channel
       ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name ~idempotency_key
       ~metadata:_ ~content:_ =
@@ -983,11 +1002,12 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
       | _ -> fail "a Slack event got another connector's continuation"
     in
     reached := (keeper_name, dm) :: !reached;
+    candidates := delivery.fork_candidate :: !candidates;
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let app = G.Keeper_gateway { keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit ~channel_id ~conversation ~ts =
-    G.For_testing.submit_event ~app ~team_id:"TAPP" ~deliver:(fun () -> ()) ingress
+    G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Slack_gateway_state.Message_create
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
@@ -999,7 +1019,73 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
   submit ~channel_id:"D900" ~conversation:Slack_gateway_state.Direct_message ~ts:"1710000900.000002";
   check (list (pair string (option string))) "both reach luna; only the DM carries the DM field"
-    [ ("luna", None); ("luna", Some "TAPP") ] (List.rev !reached)
+    [ ("luna", None); ("luna", Some "TAPP") ] (List.rev !reached);
+  (match List.rev !candidates with
+   | [ Some _; None ] -> ()
+   | _ -> fail "only the public channel should supply a fork candidate")
+
+(* A fork answers in a channel thread. A group DM, the app's Home tab and a
+   message whose channel_type is absent stay ordinary turns; an app_mention,
+   which Slack never sends for a DM, is a channel. *)
+let test_only_a_channel_message_is_a_slack_fork_candidate () =
+  with_temp_base @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let base = Env_config_core.base_path () in
+  let channels = [ "C910"; "G911"; "G912"; "D913"; "D914"; "C915"; "C916" ] in
+  List.iter
+    (fun id ->
+       Keeper_connector_names.remember ~base_dir:base ~connector:State.channel
+         ~scope:Keeper_connector_names.Channel ~id ~name:id ())
+    channels;
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let candidates = ref [] in
+  let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery) ~channel
+      ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name ~idempotency_key
+      ~metadata:_ ~content:_ =
+    let channel_id =
+      match delivery.surface with
+      | Surface_ref.Slack { channel_id; _ } -> channel_id
+      | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+      | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
+        fail "a Slack event got another connector's surface"
+    in
+    candidates := (channel_id, Option.is_some delivery.fork_candidate) :: !candidates;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let app = G.Keeper_gateway { keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
+  let submit event =
+    G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+      ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base event
+    |> expect_ingress
+  in
+  let message ~channel_id ~conversation ~ts =
+    Slack_gateway_state.Message_create
+      { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
+      ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
+      ; mentions_bot = true; bot_id = None; files = []; conversation
+      ; team_id = Some "TAPP"; sender_team_id = None; context_entities = [] }
+  in
+  submit (message ~channel_id:"C910" ~conversation:(Some Slack_gateway_state.Public_channel)
+            ~ts:"1710000910.000001");
+  submit (message ~channel_id:"G911" ~conversation:(Some Slack_gateway_state.Private_channel)
+            ~ts:"1710000911.000001");
+  submit (message ~channel_id:"G912" ~conversation:(Some Slack_gateway_state.Group_direct_message)
+            ~ts:"1710000912.000001");
+  submit (message ~channel_id:"D913" ~conversation:(Some Slack_gateway_state.App_home_messages)
+            ~ts:"1710000913.000001");
+  submit (message ~channel_id:"D914" ~conversation:(Some Slack_gateway_state.Direct_message)
+            ~ts:"1710000914.000001");
+  submit (message ~channel_id:"C915" ~conversation:None ~ts:"1710000915.000001");
+  submit
+    (Slack_gateway_state.App_mention
+       { channel_id = "C916"; thread_ts = None; user_id = "U123"; text = "<@BAPP> wake"
+       ; ts = "1710000916.000001"; files = []; team_id = Some "TAPP"; sender_team_id = None });
+  check (list (pair string bool)) "a fork candidate only from a channel or an app mention"
+    [ ("C910", true); ("G911", true); ("G912", false); ("D913", false); ("D914", false)
+    ; ("C915", false); ("C916", true) ]
+    (List.rev !candidates)
 
 (* RFC a-keeper-has-its-own-slack-app §3.4: a shared-app row an operator
    wrote by hand for a Keeper that has its own app is ACKed and dropped, on
@@ -2334,13 +2420,16 @@ let test_inbound_slack_image_download_and_fallback () =
   (* 2. missing_scope failure falls back gracefully to text metadata without
         dropping the message. *)
   let observed_fallback = ref None in
+  let observed_fallback_candidate = ref None in
   let receipt_fallback =
     G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
-      ~team_id:"T123"
+      ~team_id:"T123" ~bot_user_id:"B123"
       ~download_file:(fun ~token:_ ~url:_ ~max_bytes:_ ->
         Error (Slack_rest_client.Slack_api { error = "missing_scope" }))
       ingress
-      ~dispatch_for_delivery:(accept_dispatch observed_fallback)
+      ~dispatch_for_delivery:(fun delivery ->
+        observed_fallback_candidate := delivery.fork_candidate;
+        accept_dispatch observed_fallback delivery)
       ~clock ~base_dir:base (mk_event ~ts:"1765400100.000200" ~url:ok_url)
   in
   check bool "download failure still accepts text message" true
@@ -2352,6 +2441,7 @@ let test_inbound_slack_image_download_and_fallback () =
      check bool "keeps file metadata fallback" true
        (Astring.String.is_infix ~affix:"[file] shot.png" content)
    | Some _ | None -> fail "expected empty attachments with text metadata fallback");
+  check bool "original file is not a text-only fork" true (!observed_fallback_candidate = None);
   (* 3. HTML login redirect response (non-image bytes) is rejected by magic-byte
         sniffing and falls back to text metadata. *)
   let observed_html = ref None in
@@ -2870,6 +2960,8 @@ let () =
             test_an_opening_call_retries_only_what_may_pass
         ; test_case "a Keeper app event reaches its Keeper without rows" `Quick
             test_a_keeper_app_event_reaches_its_keeper_without_rows
+        ; test_case "only a channel message is a Slack fork candidate" `Quick
+            test_only_a_channel_message_is_a_slack_fork_candidate
         ; test_case "a shared row for an own-app Keeper is dropped" `Quick
             test_a_shared_row_for_an_own_app_keeper_is_dropped
         ; test_case "stdio settles discovery without a socket" `Quick

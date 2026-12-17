@@ -3096,6 +3096,34 @@ test('two queued distinct keys survive the first write while its projection read
   assert.equal(page.requests.at(-1).url, '/api/v1/play/session', 'disconnect does not wait for projection');
 });
 
+test('a key typed through the Korean input method is named by where it sits', async () => {
+  const presses = [];
+  const page = fixture(request => {
+    if (request.method === 'POST' && request.url === '/api/v1/dos/press') {
+      presses.push(request.body.keys[0]);
+      return response({ ok:true });
+    }
+    return normalReply(request);
+  });
+  await page.settle();
+  const keydown = page.get('screen-wrap').handlers.keydown;
+  const prevented = [];
+  const down = event => keydown({ ...event, preventDefault() { prevented.push(event.key + '/' + event.code); } });
+  down({ key:'ㅛ', code:'KeyY' });
+  down({ key:'Process', code:'KeyY', shiftKey:true });
+  down({ key:'Process', code:'Enter' });
+  down({ key:'Process', code:'Space' });
+  down({ key:'ㄱ', code:'Digit1', shiftKey:true });
+  down({ key:'é', code:'Digit2' });
+  down({ key:'a', code:'KeyA', ctrlKey:true });
+  down({ key:'Process', code:'Digit7' });
+  await page.settle();
+  assert.deepEqual(presses, ['y', 'Y', 'return', 'space', '7'],
+    'jamo and Process keys go as the US key at that place; a shifted digit, a layout character and Ctrl do not go');
+  assert.deepEqual(prevented, ['ㅛ/KeyY', 'Process/KeyY', 'Process/Enter', 'Process/Space', 'Process/Digit7'],
+    'only a key that is sent is taken from the browser');
+});
+
 
 test('first no-machine observation retires pending bootstrap authority', async () => {
   let releaseBoot, bootRequest, reads = 0;

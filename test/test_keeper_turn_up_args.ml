@@ -2719,6 +2719,88 @@ let test_a_group_with_no_group_file_is_refused () =
     [ `Null; `String "  " ]
 ;;
 
+let write_group_file (ctx : _ Keeper_types_profile.context) id =
+  let groups_dir =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path
+         ~base_path:ctx.config.Workspace.base_path)
+      "groups"
+  in
+  Fs_compat.mkdir_p groups_dir;
+  let path = Filename.concat groups_dir (id ^ ".toml") in
+  let channel = open_out_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_out channel)
+    (fun () -> output_string channel "[group]\nname = \"Reviewers\"\n");
+  path
+;;
+
+let group_fixture_meta name =
+  match
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String name; "instructions", `String "grouped" ])
+  with
+  | Ok meta -> meta
+  | Error error -> fail error
+;;
+
+let parse_with_group ctx name group =
+  match
+    parse_stating_a_profile ctx
+      (`Assoc
+         [ "name", `String name; "instructions", `String "grouped"; "group", group ])
+  with
+  | Ok parsed -> parsed
+  | Error result -> fail (Keeper_types_profile.tool_result_body result)
+;;
+
+(* The commit checks the group under the group config lock. A group delete
+   that holds the lock when the commit starts finishes first, and the commit
+   then finds no group file and writes nothing. A check before the lock would
+   have seen the file and stored a group that is gone
+   ([proofs/group_membership], [bug_keeper_up_checks_outside_the_lock]). *)
+let test_the_group_check_waits_for_the_group_config_lock () =
+  with_persisting_context
+  @@ fun ctx ->
+  let name = "group-lock-fixture" in
+  let meta = group_fixture_meta name in
+  let group_file = write_group_file ctx "reviewers" in
+  let parsed = parse_with_group ctx name (`String "reviewers") in
+  let writer_started, resolve_writer_started = Eio.Promise.create () in
+  let writer_done, resolve_writer_done = Eio.Promise.create () in
+  (match
+     Keeper_group_config.with_group_config_lock
+       ~base_path:ctx.config.Workspace.base_path
+       (fun () ->
+         Eio.Fiber.fork ~sw:ctx.sw (fun () ->
+           Eio.Promise.resolve resolve_writer_started ();
+           Eio.Promise.resolve resolve_writer_done
+             (Keeper_turn_up_config_persistence.persist
+                ~expected_revision:missing_config_revision
+                ~config:ctx.config
+                ~parsed
+                ~meta
+                ()));
+         Eio.Promise.await writer_started;
+         Eio.Fiber.yield ();
+         check bool "the commit waits for the group config lock" true
+           (Option.is_none (Eio.Promise.peek writer_done));
+         Sys.remove group_file)
+   with
+   | Ok { Keeper_group_config.value = (); release_error = None } -> ()
+   | Ok { Keeper_group_config.release_error = Some detail; _ } -> fail detail
+   | Error detail -> fail detail);
+  (match Eio.Promise.await writer_done with
+   | Error
+       (Keeper_turn_up_config_persistence.Group_refused
+          (Keeper_group_config.No_group_file _)) -> ()
+   | Error error -> fail (Keeper_turn_up_config_persistence.error_to_string error)
+   | Ok _ -> fail "a group whose file was deleted under the lock was stored");
+  check bool "the refused commit wrote nothing" true
+    ((current_revision_exn ctx.config name).manifest
+     = Keeper_turn_up_config_persistence.Missing)
+;;
+
 (* A microvm guest starts from its runtime's own image store, so a build
    promoted only in Docker's does not admit it. The same name promoted in the
    runtime's store does. *)
@@ -3481,6 +3563,8 @@ let () =
             test_a_name_the_catalog_lacks_is_refused_before_the_preflight
         ; test_case "a group with no group file is refused" `Quick
             test_a_group_with_no_group_file_is_refused
+        ; test_case "the group check waits for the group config lock" `Quick
+            test_the_group_check_waits_for_the_group_config_lock
         ; test_case
             "a microvm keeper needs its name promoted in its runtime's store"
             `Quick

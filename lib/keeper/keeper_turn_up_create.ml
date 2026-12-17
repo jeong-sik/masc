@@ -329,6 +329,12 @@ let create_keeper ~expected_config_revision (ctx : _ context)
          Progress.stop_tracking task_id;
          tool_result_error_data ~class_:Tool_result.Workflow_rejection
            (Keeper_turn_up_update.config_revision_conflict_data conflict)
+       | Error (Keeper_turn_up_config_persistence.Group_refused error) ->
+         (* The group this create stores names no group file. The commit
+            checked it under the group config lock and wrote nothing. *)
+         Progress.stop_tracking task_id;
+         tool_result_error ~class_:Tool_result.Policy_rejection
+           (Keeper_group_config.stored_group_error_to_string error)
        | Error
            (( Keeper_turn_up_config_persistence.Io_error _
             | Keeper_turn_up_config_persistence.Reconciliation_required _

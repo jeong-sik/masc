@@ -1070,7 +1070,8 @@ let respond_config_refused_before_write
 (* A refused config POST. Status, [code] and the write fields all come from
    the typed refusal; nothing here reads the tool result's JSON back. *)
 let config_refusal_status = function
-  | Keeper_turn_up_update.Profile_resolution_refused _ -> `Bad_request
+  | Keeper_turn_up_update.Profile_resolution_refused _
+  | Keeper_turn_up_update.Group_refused _ -> `Bad_request
   | Keeper_turn_up_update.Revision_conflict _ -> `Conflict
   | Keeper_turn_up_update.Shutdown_preflight_failed _
   | Keeper_turn_up_update.Publication_rolled_back _
@@ -1234,6 +1235,7 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                                   detail;
                                 invalidate_config_surfaces ~config ~name None
                               | Keeper_turn_up_update.Profile_resolution_refused _
+                              | Keeper_turn_up_update.Group_refused _
                               | Keeper_turn_up_update.Shutdown_preflight_failed _
                               | Keeper_turn_up_update.Revision_conflict _
                               | Keeper_turn_up_update.Publication_rolled_back _

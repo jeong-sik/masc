@@ -25,6 +25,7 @@ type warning =
   | Runtime_config_parent_sync_unconfirmed of string
   | Lock_release_unconfirmed of string
   | Runtime_config_lock_release_unconfirmed of string
+  | Group_config_lock_release_unconfirmed of string
 
 type 'a receipt =
   { value : 'a
@@ -54,6 +55,7 @@ type composite_reconciliation =
 type error =
   | Io_error of string
   | Revision_conflict of conflict
+  | Group_refused of Keeper_group_config.stored_group_error
   | Reconciliation_required of reconciliation
   | Composite_reconciliation_required of composite_reconciliation
   | Publication_exception of
@@ -69,7 +71,6 @@ type 'a publication =
 type declaration_error =
   | Invalid_keeper_name of string
   | Invalid_declaration of Keeper_types_profile.keeper_toml_load_error
-  | Invalid_group of Keeper_group_config.stored_group_error
   | Configuration_error of error
 
 let revision_to_yojson = function
@@ -133,6 +134,7 @@ let error_to_string = function
       "keeper config revision conflict (expected %s, observed %s)"
       (Yojson.Safe.to_string (config_revision_to_yojson expected))
       (Yojson.Safe.to_string (config_revision_to_yojson observed))
+  | Group_refused error -> Keeper_group_config.stored_group_error_to_string error
   | Reconciliation_required { path; detail; observed } ->
     let observed =
       match observed with
@@ -170,7 +172,6 @@ let error_to_string = function
 let declaration_error_to_string = function
   | Invalid_keeper_name detail -> detail
   | Invalid_declaration error -> keeper_toml_load_error_to_string error
-  | Invalid_group error -> Keeper_group_config.stored_group_error_to_string error
   | Configuration_error error -> error_to_string error
 
 let warning_to_yojson = function
@@ -186,6 +187,11 @@ let warning_to_yojson = function
       ]
   | Runtime_config_lock_release_unconfirmed detail ->
     Runtime.config_lock_warning_to_yojson (Runtime.Config_lock_release_unconfirmed detail)
+  | Group_config_lock_release_unconfirmed detail ->
+    `Assoc
+      [ "code", `String "group_config_lock_release_unconfirmed"
+      ; "detail", `String detail
+      ]
 
 let warnings_of_runtime_assignment_write = function
   | Runtime.Assignment_unchanged _ -> []
@@ -495,7 +501,7 @@ let strict_write_result = function
     Error (Io_error (Fs_compat.atomic_replace_failure_to_string failure))
 
 let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_snapshot ~restore_runtime
-    ~read_revision
+    ~read_revision ~stored_group
     ~expected_revision ~base_path
     ~keeper_name ~instructions_result ~publish () =
   let path = manifest_path ~base_path ~keeper_name in
@@ -525,6 +531,21 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
         else Ok ()
       in
       let created = observed_manifest = Missing in
+      (* [stored_group ~created] is the group this write stores, if it
+         stores one. It has to name a group file that reads. The group
+         config lock is held around this whole transaction, so no group
+         delete can come between this check and the write. Nothing has been
+         written yet, so a refusal leaves both files as they were. *)
+      let* () =
+        match stored_group ~created with
+        | None -> Ok ()
+        | Some group ->
+          Keeper_group_config.resolve_stored_group
+            ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
+            group
+          |> Result.map (fun (_ : Patchbay_first_class.slug) -> ())
+          |> Result.map_error (fun error -> Group_refused error)
+      in
       (* Crash-window closure (#31180): stage the before-image pair while
          both locks are held and BEFORE the first rename. From here until
          the journal is cleared, any process death leaves a journal on
@@ -611,6 +632,7 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
             | Error
                 ((Io_error _
                  | Revision_conflict _
+                 | Group_refused _
                  | Composite_reconciliation_required _
                  | Publication_exception _) as error) ->
               Some
@@ -647,6 +669,7 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
                      (error_to_string error)))
            | Error
                ((Revision_conflict _
+                | Group_refused _
                 | Reconciliation_required _
                 | Composite_reconciliation_required _
                 | Publication_exception _) as other) -> Error other)
@@ -681,7 +704,7 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
                   "keeper manifest rollback failed during cancellation: %s"
                   (error_to_string error)
               | Error (Io_error _) | Ok _ | Error (Revision_conflict _)
-              | Error (Publication_exception _) -> ());
+              | Error (Group_refused _) | Error (Publication_exception _) -> ());
              Printexc.raise_with_backtrace exn backtrace
            | exception exn -> (* cancel-guard-ok: PROVISIONAL, delete with #37372. The arm above matches Eio.Cancel.Cancelled and re-throws it after rollback. The site is correct; the marker exists only because the guard reads three lines back. *)
              let backtrace = Printexc.get_raw_backtrace () in
@@ -698,12 +721,14 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
            match List.find_opt
                (function
                  | Runtime_config_parent_sync_unconfirmed _ -> true
-                 | Lock_release_unconfirmed _ | Runtime_config_lock_release_unconfirmed _ -> false)
+                 | Lock_release_unconfirmed _ | Runtime_config_lock_release_unconfirmed _
+                 | Group_config_lock_release_unconfirmed _ -> false)
                publication_warnings with
            | Some (Runtime_config_parent_sync_unconfirmed detail) ->
              rollback (Io_error ("runtime assignment durability unconfirmed: " ^ detail))
            | None | Some (Lock_release_unconfirmed _)
-           | Some (Runtime_config_lock_release_unconfirmed _) ->
+           | Some (Runtime_config_lock_release_unconfirmed _)
+           | Some (Group_config_lock_release_unconfirmed _) ->
              Keeper_types_profile.invalidate_keeper_profile_snapshots ();
              (* The memory health row lists the Keepers whose manifest is on
                 disk, under the name it declares. *)
@@ -741,9 +766,30 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
       } ->
     Ok { value; warnings = write_warnings @ lock_warnings }
   in
+  (* Lock order: the group config lock, then the manifest lock and the
+     runtime config lock inside [transaction]. The group check inside needs
+     the first; see [Keeper_group_config.with_group_config_lock]. *)
+  let group_locked_transaction () =
+    match Keeper_group_config.with_group_config_lock ~base_path transaction with
+    | Error detail -> Error (Io_error detail)
+    | Ok { Keeper_group_config.value = Error _ as error; release_error } ->
+      Option.iter
+        (fun detail ->
+          Log.Keeper.warn "keeper config commit: group config lock release unconfirmed: %s"
+            detail)
+        release_error;
+      error
+    | Ok { Keeper_group_config.value = Ok receipt; release_error } ->
+      let release_warnings =
+        match release_error with
+        | None -> []
+        | Some detail -> [ Group_config_lock_release_unconfirmed detail ]
+      in
+      Ok { receipt with warnings = receipt.warnings @ release_warnings }
+  in
   match validate_keeper_name keeper_name with
   | Error detail -> Error (Io_error detail)
-  | Ok () -> transaction ()
+  | Ok () -> group_locked_transaction ()
 
 let persist_with_publication_using ?write_manifest ~with_lock ~restore_snapshot
     ~restore_runtime ~read_revision ~expected_revision
@@ -770,9 +816,19 @@ let persist_with_publication_using ?write_manifest ~with_lock ~restore_snapshot
     then Error "keeper instructions are required"
     else Ok ()
   in
+  (* A create writes [full_fields], an update [explicit_edits]; the group
+     either one stores is the one this picks. *)
+  let stored_group ~created =
+    Group_membership_laws.group_to_check
+      (Group_membership_laws.keeper_up_edit
+         parsed.group_present
+         created
+         parsed.group_opt
+         parsed.profile_defaults.group)
+  in
   persist_manifest_with_publication_using ~write_manifest ~with_lock
-    ~restore_snapshot ~restore_runtime ~read_revision ~expected_revision
-    ~base_path:config.base_path
+    ~restore_snapshot ~restore_runtime ~read_revision ~stored_group
+    ~expected_revision ~base_path:config.base_path
     ~keeper_name:meta.name ~instructions_result ~publish ()
 
 let persist_with_publication ~expected_revision ~config ~parsed ~meta ~publish () =
@@ -831,39 +887,28 @@ let commit_declaration_at_base_path
     let path = manifest_path ~base_path ~keeper_name in
     match materialization_defaults_of_content ~path content with
     | Error error -> Error (Invalid_declaration error)
-    | Ok defaults -> (
+    | Ok defaults ->
+      persist_manifest_with_publication_using
+        ~write_manifest:(fun ~created:_ path ->
+          true, Fs_compat.save_file_atomic_strict_staged path content)
+        ~with_lock:with_manifest_lock
+        ~restore_snapshot:restore_snapshot_unlocked
+        ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+        ~read_revision:revision_of_path_unlocked
         (* The declaration is the whole file this commit stores, so its group
-           is a group this commit stores. *)
-        let group_check =
-          match defaults.group with
-          | None -> Ok ()
-          | Some group ->
-              Result.map
-                (fun (_ : Patchbay_first_class.slug) -> ())
-                (Keeper_group_config.resolve_stored_group
-                   ~config_root:
-                     (Config_dir_resolver.config_root_path_for_base_path ~base_path)
-                   group)
-        in
-        match group_check with
-        | Error group_error -> Error (Invalid_group group_error)
-        | Ok () ->
-          persist_manifest_with_publication_using
-            ~write_manifest:(fun ~created:_ path ->
-              true, Fs_compat.save_file_atomic_strict_staged path content)
-            ~with_lock:with_manifest_lock
-            ~restore_snapshot:restore_snapshot_unlocked
-            ~restore_runtime:Runtime.restore_keeper_assignment_transaction
-            ~read_revision:revision_of_path_unlocked
-            ~expected_revision ~base_path ~keeper_name ~instructions_result:(Ok ())
-            ~publish:(fun transaction outcome ->
-              let revision : config_revision =
-                { manifest = outcome.revision
-                ; runtime_assignment = Runtime.keeper_assignment_revision transaction
-                }
-              in
-              Commit_then_publish ([], fun () -> publish outcome revision)) ()
-          |> Result.map_error (fun error -> Configuration_error error))
+           is the group this commit stores, created or not. *)
+        ~stored_group:(fun ~created:_ ->
+          Group_membership_laws.group_to_check
+            (Group_membership_laws.declaration_edit defaults.group))
+        ~expected_revision ~base_path ~keeper_name ~instructions_result:(Ok ())
+        ~publish:(fun transaction outcome ->
+          let revision : config_revision =
+            { manifest = outcome.revision
+            ; runtime_assignment = Runtime.keeper_assignment_revision transaction
+            }
+          in
+          Commit_then_publish ([], fun () -> publish outcome revision)) ()
+      |> Result.map_error (fun error -> Configuration_error error)
 ;;
 
 let commit_declaration ~expected_revision ~(config : Workspace.config) ~keeper_name

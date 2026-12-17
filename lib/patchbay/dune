@@ -48,5 +48,8 @@
   masc.failure_progress_laws
   ; A check names its harness by the rule the blob store uses.
   masc.string_util
+  ; Writes that store a group hold the group config lock from check to write.
+  masc.config_dir_resolver
+  masc.masc_process
   unix
   fs_compat))

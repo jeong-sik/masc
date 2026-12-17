@@ -3070,39 +3070,29 @@ let checks_to_store ~kept checks =
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
       | Error _ as err -> err)
 
-(* The GraphQL group save, delete and assignment hold the lock the dashboard
-   config patch holds ([Config_dir_resolver.config_patch_lock_path]) from
-   their read through their write.
+(* The GraphQL group save, delete and assignment hold the group config lock
+   ([Keeper_group_config.with_group_config_lock]) from their read through their
+   write.
    - A save reads omitted lists inside it, so two saves that set different
      lists cannot write back each other's old list.
-   - A delete holds it from the member check through the unlink, so a save,
-     a config patch or a GraphQL assignment cannot land in between and bring
-     the group file back or join the group unseen.
+   - A delete holds it from the member check through the unlink, so no save,
+     config patch, assignment, keeper_up or declaration commit can land in
+     between and bring the group file back or join the group unseen.
    - An assignment holds it because the config patch writes Keeper files
      under this lock alone.
-   The lock does not make "every Keeper's group has a file" an invariant.
-   keeper_up and the declaration commit check the group without it, and a
-   file can be edited outside the server. Readers resolve a group with no
-   file as [Keeper_group_config.Missing_group].
-   Lock order: this lock, then the Keeper manifest lock and the runtime config
-   lock ([Runtime.with_manifest_config_lock]). No path takes this lock while
-   holding either of those. *)
+   A Keeper file edited outside the server can still name a group with no
+   file. Readers resolve it as [Keeper_group_config.Missing_group].
+   A failed release is logged here; the write it followed stands. *)
 let with_group_config_lock ~base_path f =
-  let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
-  match ensure_dir (Filename.dirname lock_path) with
-  | Error reason -> Error reason
-  | Ok () -> (
-      match File_lock_eio.with_durable_lock_observed ~lock_path f with
-      | File_lock_eio.Lock_not_acquired err ->
-          Error (File_lock_eio.durable_lock_error_to_string err)
-      | File_lock_eio.Body_completed { value; release_error } ->
-          Option.iter
-            (fun err ->
-              Log.Keeper.warn
-                "graphql_patchbay: group lock release warning lock=%s: %s"
-                lock_path (File_lock_eio.durable_lock_error_to_string err))
-            release_error;
-          Ok value)
+  match Keeper_group_config.with_group_config_lock ~base_path f with
+  | Error _ as error -> error
+  | Ok { Keeper_group_config.value; release_error } ->
+      Option.iter
+        (fun detail ->
+          Log.Keeper.warn "graphql_patchbay: group lock release warning: %s"
+            detail)
+        release_error;
+      Ok value
 
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals ~required_identities ~checks : save_group_outcome =

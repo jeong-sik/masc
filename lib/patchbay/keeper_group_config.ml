@@ -683,6 +683,28 @@ let resolve_stored_group ~config_root raw =
       | Ok None -> Error (No_group_file id)
       | Error err -> Error (Unreadable_group_file (id, err)))
 
+type 'a held = { value : 'a; release_error : string option }
+
+let with_group_config_lock ~base_path f : (_ held, string) result =
+  let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
+  let lock_dir = Filename.dirname lock_path in
+  match Fs_compat.mkdir_p lock_dir with
+  | exception Unix.Unix_error (code, _, _) ->
+      Error (Printf.sprintf "mkdir %s: %s" lock_dir (Unix.error_message code))
+  | exception Sys_error msg -> Error msg
+  | () -> (
+      match File_lock_eio.with_durable_lock_observed ~lock_path f with
+      | File_lock_eio.Lock_not_acquired err ->
+          Error (File_lock_eio.durable_lock_error_to_string err)
+      | File_lock_eio.Body_completed { value; release_error } ->
+          Ok
+            {
+              value;
+              release_error =
+                Option.map File_lock_eio.durable_lock_error_to_string
+                  release_error;
+            })
+
 type directory_scan = {
   groups : (FC.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;

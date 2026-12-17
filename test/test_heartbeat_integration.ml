@@ -2700,6 +2700,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
          | Turn_up_update.Update_refused
              { refusal =
                  ( Turn_up_update.Profile_resolution_refused _
+                 | Turn_up_update.Group_refused _
                  | Turn_up_update.Shutdown_preflight_failed _
                  | Turn_up_update.Publication_rolled_back _
                  | Turn_up_update.Manifest_reconciliation_required _
@@ -2736,6 +2737,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
         | Turn_up_update.Update_refused
             { refusal =
                 ( Turn_up_update.Profile_resolution_refused _
+                | Turn_up_update.Group_refused _
                 | Turn_up_update.Shutdown_preflight_failed _
                 | Turn_up_update.Revision_conflict _
                 | Turn_up_update.Publication_rolled_back _

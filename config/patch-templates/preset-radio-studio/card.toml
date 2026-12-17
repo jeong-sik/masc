@@ -1,0 +1,6 @@
+[card]
+order = 12
+category = "pipeline"
+short_label = "비공개 청음실"
+summary = "진행·패널·검토 그룹을 설치된 역할 출력에 연결합니다. 초대를 받은 Keeper가 참여와 인계를 정하고, 방송국 청음 믹서에서 함께 듣습니다."
+output_binding = "chosen_installation"

@@ -362,7 +362,7 @@ class OverStdio(unittest.TestCase):
         self.assertTrue(self.seen("gm", "trpg_resolve", {"round": current["round"]})["narration_pending"])
 
     def test_the_theme_comes_from_the_package_s_list(self):
-        refused = "the theme is one of classic, dungeon, sea, space"
+        refused = f"the theme is one of {', '.join(THEMES)}"
         for tool, arguments in (("trpg_open", {"premise": "두 도적", "language": "ko", "theme": "garden"}),
                                 ("trpg_open", {"premise": "두 도적", "language": "ko", "theme": 7})):
             with self.subTest(arguments=arguments):

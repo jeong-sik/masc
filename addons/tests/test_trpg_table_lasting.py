@@ -20,6 +20,7 @@ from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E4
 from records import LogError  # noqa: E402
 from rules import Ability, Abilities, Check, Effect, Member, character  # noqa: E402
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
+from themes import DEFAULT_THEME  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
@@ -144,12 +145,12 @@ class Lasting(unittest.TestCase):
         self.assertEqual([len(json.loads(line)["events"]) for line in path.read_bytes().split(b"\n") if line],
                          [3, 2, 1])
 
-    def test_a_log_written_before_themes_reads_as_the_classic_look(self):
+    def test_a_log_written_before_themes_reads_as_the_default_theme(self):
         opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (character("brin", "브린", False, SCORES),), 1.0),
                   e.NarrationRequested("narrate-c-1-1-1", 1, 2.0)]
         table = fold(opened)
         assert table is not None
-        self.assertEqual(table.theme, "classic")
+        self.assertEqual(table.theme, DEFAULT_THEME)
         themed = fold((*opened, e.ThemeChosen("dungeon", 3.0)))
         assert themed is not None
         self.assertEqual(themed.theme, "dungeon")

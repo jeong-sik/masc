@@ -57,7 +57,7 @@ A passing model-only test does not prove the shipped path, and an extracted func
 - Only an uncancelled `Prepared` record launches. Every other phase reconciles instead of relaunching.
 - Durable phase transitions preserve container handles and exact exit codes. An exit-code-changing self-transition is rejected.
 - Unfinished `Read_result` returns `Owned_job_result_wait` with the original job id and no backend effect.
-- Completion recovery uses the existing durable event queue and original continuation channel. Enqueue failure, restart, acknowledgement and cleanup are covered at `test/test_keeper_owned_jobs.ml:865-1027`; no proof-only `guarded_resolve` is a production entry point.
+- Completion recovery uses the existing durable event queue and original continuation channel. Enqueue failure, restart, acknowledgement and cleanup are covered by `test_completion_delivery_failure_and_restart` and `test_completion_consumed_before_producer_ack` in `test/test_keeper_owned_jobs.ml`; no proof-only `guarded_resolve` is a production entry point.
 
 ## Opt-In Behavior
 

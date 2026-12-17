@@ -2168,7 +2168,7 @@ let test_start_action_contract () =
     (Store.start_action Store.Prepared ~cancel_requested:true = Store.Reconcile_existing);
   List.iter
     (fun phase ->
-       check bool "terminal phase reconciles without relaunch" true
+       check bool "every phase but uncancelled Prepared reconciles without relaunch" true
          (Store.start_action phase ~cancel_requested:false = Store.Reconcile_existing))
     [ Store.Create_requested
     ; Store.Created "job"

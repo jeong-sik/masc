@@ -436,7 +436,7 @@ describe('Keeper workspace connector timeline', () => {
         case 'TaskSourcesExecutionQuery': return Promise.resolve(updating).then(() => Response.json({ data: { tasks: { __typename: 'TasksSnapshot',
           currentTasks: [{ taskId: 'team:42', title, goalId: 'Q4 Launch', id: btoa('Task:team:42'), description: null,
             createdAt: null, lastTransitionAt: null, priority: 2, lifecycle: { __typename: 'TaskInProgress', assignee: 'art' },
-            unansweredRejection: null, handoff: null }],
+            unansweredRejection: null, flawRejections: [], handoff: null }],
           backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } } }))
       }
       return undefined
@@ -518,7 +518,7 @@ describe('Keeper workspace connector timeline', () => {
         case 'TaskSourcesExecutionQuery': return Response.json({ data: { tasks: { __typename: 'TasksSnapshot',
           currentTasks: [{ taskId: 'team:42', title: '검토', goalId: 'now', id: btoa('Task:team:42'), description: null,
             createdAt: null, lastTransitionAt: null, priority: 2, lifecycle: { __typename: 'TaskInProgress', assignee: 'art' },
-            unansweredRejection: null, handoff: null }],
+            unansweredRejection: null, flawRejections: [], handoff: null }],
           backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } } })
       }
       return undefined

@@ -51,6 +51,7 @@ function gqlTaskRow(id: string, title: string, status: 'todo' | 'in_progress') {
       ? { __typename: 'TaskInProgress', assignee: 'worker' }
       : { __typename: 'TaskTodo', todo: true },
     unansweredRejection: null,
+    flawRejections: [],
     handoff: null,
   }
 }

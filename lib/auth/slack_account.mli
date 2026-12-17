@@ -39,16 +39,15 @@ module Link_codes : sig
   val lifetime : Ptime.Span.t
 
   (** What a live code was issued for: the Keeper whose Slack app received
-      the message, the account that wrote it, and the account's display
-      name, when Slack gave one. The link page shows these before the
-      person confirms (D4). *)
+      the message, and the account that wrote it. The link page shows these
+      before the person confirms (D4). No name of the account is kept: the
+      gateway looks up no writer it turns away. *)
   type pending =
     { keeper : string
     ; account : t
-    ; display_name : string option
     }
 
-  (** [issue store ~now ~keeper ~display_name ~team_id ~slack_user_id] gives
+  (** [issue store ~now ~keeper ~team_id ~slack_user_id] gives
       a new code for the account.
 
       The account must be the sender of a message that the Slack app of
@@ -59,7 +58,6 @@ module Link_codes : sig
     :  store
     -> now:Ptime.t
     -> keeper:string
-    -> display_name:string option
     -> team_id:Authz_types.Slack_team_id.t
     -> slack_user_id:Authz_types.Slack_user_id.t
     -> string

@@ -21,7 +21,6 @@ module Link_codes = struct
   type pending =
     { keeper : string
     ; account : t
-    ; display_name : string option
     }
 
   module Account_map = Map.Make (struct
@@ -81,10 +80,10 @@ module Link_codes = struct
       codes
   ;;
 
-  let issue store ~now ~keeper ~display_name ~team_id ~slack_user_id =
+  let issue store ~now ~keeper ~team_id ~slack_user_id =
     let account = { team_id; slack_user_id } in
     let code = Random_id.hex ~bytes:code_bytes in
-    let entry = { pending = { keeper; account; display_name }; issued_at = now } in
+    let entry = { pending = { keeper; account }; issued_at = now } in
     Mutex.protect store.mutex (fun () ->
       let codes = swept ~now store.codes in
       let by_code =

@@ -30,12 +30,11 @@ let lifetime_s =
   | None -> fail "the lifetime is not a whole number of seconds"
 ;;
 
-let issue ?(now = at 0.) ?(display_name = Some "Vin owner") store ~team_id ~user_id =
+let issue ?(now = at 0.) store ~team_id ~user_id =
   Codes.issue
     store
     ~now
     ~keeper:"leader"
-    ~display_name
     ~team_id:(team team_id)
     ~slack_user_id:(user user_id)
 ;;
@@ -56,8 +55,7 @@ let a_look_shows_the_account_and_leaves_the_code_live () =
    | None -> fail "the code just issued is not live"
    | Some pending ->
      check string "keeper" "leader" pending.keeper;
-     check string "account" "T0WORK1/U0OWNER" (account_text pending.account);
-     check (option string) "display name" (Some "Vin owner") pending.display_name);
+     check string "account" "T0WORK1/U0OWNER" (account_text pending.account));
   check bool "a second look" true (live store ~now:(at 2.) code);
   check (option string) "the redeem after two looks" (Some "T0WORK1/U0OWNER")
     (redeemed store ~now:(at 3.) code)

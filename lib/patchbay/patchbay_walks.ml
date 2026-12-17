@@ -414,7 +414,7 @@ let refusal_to_string (refusal : refusal) =
   | Laws.Review_missing _ ->
       Printf.sprintf "%s names a reviewer the patch does not declare" walk
   | Laws.Reviewer_has_review _ ->
-      Printf.sprintf "%s reviews another walk and names a reviewer of its own" walk
+      Printf.sprintf "%s is named as a reviewer and names a reviewer of its own" walk
   | Laws.Reviewer_sends_outside _ ->
       Printf.sprintf
         "%s reviews another walk and holds a tool that sends text outside masc"

@@ -74,7 +74,8 @@ let queue_stats intervals =
 ;;
 
 type model =
-  { question : int -> F.input -> F.input
+  { source : [ `Loopback | `Fixture ]
+  ; question : int -> F.input -> F.input
   ; compute : base_path:string -> S.row -> (F.draft, R.failure) result
   ; correct : S.row -> F.draft -> bool
   }
@@ -83,7 +84,18 @@ let order trial = match trial mod 3 with
   | 1 -> [1;2;4] | 2 -> [2;4;1] | _ -> [4;1;2]
 ;;
 
-let run ?model env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
+type result_counts =
+  { joined : int
+  ; answered : int
+  ; correct : int
+  ; wrong : int
+  ; failed : int
+  ; input_tokens : int
+  ; output_tokens : int
+  ; missing_usage : int
+  }
+
+let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let directory = Filename.concat dir ".masc" in
@@ -123,22 +135,22 @@ let run ?model env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
       peak := max !peak (List.length !active);
       if !peak > slots then report "slot overrun";
       Fun.protect ~finally:(fun () ->
+        (* The runner also settles raised exceptions as failures. *)
+        Hashtbl.replace durations r.id ((now () -. started) *. 1000.);
         active := List.filter (fun k -> not (F.same_resource key k)) !active) (fun () ->
           let duration =
             if not varied then delay else
               match Int64.to_int (Int64.rem r.ticket 3L) with
               | 1 -> delay *. 2.
               | _ -> delay /. 2. in
-          let plan = match model with
+          match model with
             | None ->
               Eio.Time.sleep clock duration;
               R.Proposal {text=r.id;runtime="latency fixture";input_tokens=None;output_tokens=None}
             | Some m ->
               match m.compute ~base_path:dir r with
               | Ok draft -> R.Proposal draft
-              | Error reason -> R.Failed reason in
-          Hashtbl.add durations r.id ((now () -. started) *. 1000.);
-          plan)
+              | Error reason -> R.Failed reason)
     in
     let deliver (row : S.row) ~receipt =
       if Hashtbl.mem delivered row.id then report "repeated delivery";
@@ -152,12 +164,14 @@ let run ?model env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
           | None -> if answer.text=row.id then incr correct else report "different draft"
           | Some m ->
             if m.correct row answer then incr correct;
-            match answer.input_tokens, answer.output_tokens with
-            | Some a, Some b -> prompt := !prompt + a; output := !output + b
-            | None, _ | Some _, None -> incr unreported);
+            Option.iter (fun n -> prompt := !prompt + n) answer.input_tokens;
+            Option.iter (fun n -> output := !output + n) answer.output_tokens;
+            if Option.is_none answer.input_tokens || Option.is_none answer.output_tokens
+            then incr unreported);
          steps := seq :: !steps
        | Ready (Failed _),Some (seq,_) when Option.is_some model ->
          incr errors;
+         incr unreported;
          steps := seq :: !steps
        | _ -> report "unexpected terminal state");
       Ok receipt in
@@ -221,15 +235,23 @@ let run ?model env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
       | Existing row when Option.is_some row.joined && row.id = F.id request -> ()
       | Existing _ | Created _ -> failwith "replay lost the committed receipt") requests;
     if ok (S.owners db) <> [] then failwith "replay queued another job";
-    Printf.printf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d\n%!"
+    let answered = jobs - !errors in
+    let result = {joined=List.length rows;answered;correct= !correct;wrong=answered - !correct;
+                  failed= !errors;input_tokens= !prompt;output_tokens= !output;missing_usage= !unreported} in
+    let rate n = float n *. 1000. /. elapsed in
+    let workload = match model with
+      | Some {source=`Loopback;_} -> "loopback"
+      | Some {source=`Fixture;_} | None -> "fixture" in
+    emit (Printf.sprintf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%s"
       (name dependencies) slots jobs (delay *. 1000.) elapsed (p95 waits) !peak io_count
       (List.length rows) trial (spacing *. 1000.) varied (p50 waits) depth (area *. 1000.)
-      (area *. 1000. /. elapsed) (float jobs *. 1000. /. elapsed)
+      (area *. 1000. /. elapsed) (rate jobs)
       (p95 !service) (p50 !latency) (p95 !latency) (p95 !lag)
       !overtaken jobs cpu_ms (p95 !end_to_end) (p95 !claimed)
-      !correct !errors !prompt !output !unreported)
+      !correct !errors !prompt !output !unreported answered result.wrong (rate answered) (rate !correct) workload);
+    result)
 ;;
 
 let print_header () =
-  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage\n%!"
+  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage,answered,wrong,answered_s,correct_s,workload\n%!"
 ;;

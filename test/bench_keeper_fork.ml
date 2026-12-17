@@ -27,8 +27,8 @@ let () =
     for trial = 1 to repeats do
       let capacities = order trial in
       List.iter (fun dependencies ->
-        List.iter (fun slots -> run env ~jobs ~delay:(float delay /. 1000.)
-          ~spacing:(float spacing /. 1000.) ~varied ~trial ~slots dependencies)
+        List.iter (fun slots -> ignore (run env ~jobs ~delay:(float delay /. 1000.)
+          ~spacing:(float spacing /. 1000.) ~varied ~trial ~slots dependencies))
           capacities) [Independent;Paired;Serial]
     done)
 ;;

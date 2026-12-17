@@ -70,3 +70,8 @@
  (name test_keeper_fork_transcript)
  (modules test_keeper_fork_transcript)
  (libraries masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws masc.keeper_runtime masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.ag_ui yojson unix))
+
+(test
+ (name test_keeper_fork_workload)
+ (modules test_keeper_fork_workload)
+ (libraries keeper_fork_workload masc.keeper_fork masc.keeper_scheduling_laws eio_main alcotest))

@@ -289,8 +289,8 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
   - 스레드 읽기, 파일 보내기, 출처 다는 법
   - Slack 이 거절하면 거절 문장을 읽고 고쳐 다시 보내는 법
 - Slack 턴은 `[Reply delivery]` 뒤에 `[Slack drawing]` 문단을 듣는다(`config/prompts/keeper.md` 의 `context.slack_drawing`).
-  - 문단은 Slack 이 그리는 블록과 링크를 펼치지 않는다는 사실, 이 스킬 이름을 적는다(609 B).
-  - Slack 에서 온 일을 이어받는 wake 턴도 같은 문단을 듣는다(`Keeper_wake_reply_delivery`).
+  - 문단은 Slack 이 그리는 블록과 링크를 펼치지 않는다는 사실, 이 스킬 이름을 적는다(653 B). 스킬은 쓸 수 있을 때만 읽으라고 적는다.
+  - Slack 에서 온 일을 이어받는 wake 턴은 `context.wake_slack_drawing` 을 듣는다(595 B, `Keeper_wake_reply_delivery`). wake 턴의 최종 글은 Slack 에 가지 않으므로 최종 글 이야기를 뺀 문단이다.
   - 다른 surface 는 듣지 않는다. 연결 이름은 `Keeper_continuation_channel.kind_of_channel_word` 로 읽고 빠짐없이 가른다.
 - 처음에는 다른 내장 스킬처럼 `keeper_capability_search` 로 찾게만 두려 했다. 쟀더니 찾지 않았다(12-17, 연습 앱 DM).
   - 스킬이 없을 때 리더 Keeper 는 Jira 요약에 `section` 목록, `rich_text` 목록을 보냈고, 세 번째 요청에서야 표를 썼다.

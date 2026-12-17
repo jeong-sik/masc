@@ -55,6 +55,7 @@ PACKAGE_FILES = (
     "hub.py",
     "human_bridge.py",
     "inputs.py",
+    "listener_tally.py",
     "listening.py",
     "local_voice.py",
     "media_vault.py",

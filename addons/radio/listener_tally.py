@@ -8,17 +8,24 @@ name.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 import re
 import sqlite3
 
+from models import ListenerLimits
+
 SECONDS_PER_HOUR = 3600
-# Browsers may run a hidden tab's timer late. One late report keeps the tab in
-# the count; a second missed report takes it out.
-REPORTS_MISSED_BEFORE_GONE = 2
+# Chrome may run a hidden, silent tab's repeating timer only once a minute, so
+# a report on a one-minute period can arrive a minute late. A tab leaves the
+# count after three periods without a report.
+PERIODS_BEFORE_GONE = 3
+# The period is at least a minute, so a tab sends at most one timed report a
+# minute. The second allows for Tune In, Stop, visibility and channel changes.
+REPORTS_PER_TAB_PER_MINUTE = 2
 RECEIVER_KEY_RE = re.compile(r"[A-Za-z0-9_-]{22}")
 REPORT_KEYS = frozenset({"receiver", "channel", "listening", "hidden", "apple", "source"})
 
@@ -35,6 +42,12 @@ class ReceiverSource(StrEnum):
     APPLE_MUSIC = "apple_music"
     SOUNDCLOUD = "soundcloud"
     VAULT = "vault"
+
+
+class Admission(Enum):
+    COUNTED = auto()
+    # A new tab arrived while listener_tab_limit tabs were listening. Nothing changed.
+    FULL = auto()
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +83,20 @@ def hour_start(at: float) -> int:
     return int(at // SECONDS_PER_HOUR) * SECONDS_PER_HOUR
 
 
+def hour_spans(start: float, end: float) -> Iterator[tuple[int, float]]:
+    """Split [start, end) at hour boundaries. A clock that moved back yields nothing."""
+    while start < end:
+        hour = hour_start(start)
+        stop = min(end, hour + SECONDS_PER_HOUR)
+        yield hour, stop - start
+        start = stop
+
+
+def reports_per_address_minute(limits: ListenerLimits) -> int:
+    # Every listening tab may share one address behind a proxy or NAT.
+    return limits.tabs * REPORTS_PER_TAB_PER_MINUTE
+
+
 def _flag(body: Mapping[str, object], key: str) -> bool:
     value = body.get(key)
     if type(value) is not bool:
@@ -78,65 +105,87 @@ def _flag(body: Mapping[str, object], key: str) -> bool:
 
 
 def parse_report(body: Mapping[str, object], channel: Callable[[str], str]) -> ListenerReport:
-    """Read one tab report. `channel` resolves an enabled channel or raises ValueError."""
+    """Read one tab report. `channel` resolves an enabled channel or raises ValueError.
+
+    A stop report names no state, so its channel is not resolved: a channel
+    disabled since the last report must not keep the tab counted.
+    """
     if set(body) != REPORT_KEYS:
         raise ValueError("A listener report needs exactly: " + ", ".join(sorted(REPORT_KEYS)))
     receiver = body["receiver"]
     if not isinstance(receiver, str) or not RECEIVER_KEY_RE.fullmatch(receiver):
         raise ValueError("receiver must be 22 URL-safe characters")
     raw_channel = body["channel"]
-    if not isinstance(raw_channel, str):
-        raise ValueError("channel must be a string")
+    if not isinstance(raw_channel, str) or not raw_channel:
+        raise ValueError("channel must be a non-empty string")
     raw_source = body["source"]
     if not isinstance(raw_source, str):
         raise ValueError("source must be a string")
-    state = Listening(
-        channel=channel(raw_channel),
-        hidden=_flag(body, "hidden"),
-        apple=_flag(body, "apple"),
-        source=ReceiverSource(raw_source),
-    )
-    return ListenerReport(receiver, state if _flag(body, "listening") else None)
+    source = ReceiverSource(raw_source)
+    hidden, apple = _flag(body, "hidden"), _flag(body, "apple")
+    if not _flag(body, "listening"):
+        return ListenerReport(receiver, None)
+    return ListenerReport(receiver, Listening(channel(raw_channel), hidden, apple, source))
 
 
 class ListenerTally:
     def __init__(self, db: sqlite3.Connection, transaction: Callable[[], AbstractContextManager[None]]):
         self._db = db
         self._transaction = transaction
-        self._tabs: dict[str, _Heard] = {}
+        # Oldest report first, so silent tabs leave from the front.
+        self._tabs: OrderedDict[str, _Heard] = OrderedDict()
+        self._states: Counter[Listening] = Counter()
 
-    def _audible(self, now: float, period: int) -> dict[str, _Heard]:
+    def _drop(self, key: str) -> None:
+        heard = self._tabs.pop(key)
+        self._states[heard.state] -= 1
+        if not self._states[heard.state]:
+            del self._states[heard.state]
+
+    def _forget_silent(self, now: float, period: int) -> None:
         # A tab that stopped reporting left at an unknown time. Its last
-        # stretch is not added; the count is short by at most that stretch.
-        oldest = now - period * REPORTS_MISSED_BEFORE_GONE
-        return {key: heard for key, heard in self._tabs.items() if heard.at >= oldest}
+        # stretch is not added; the total is short by at most that stretch.
+        oldest = now - period * PERIODS_BEFORE_GONE
+        while self._tabs:
+            key, heard = next(iter(self._tabs.items()))
+            if heard.at >= oldest:
+                break
+            self._drop(key)
 
-    def report(self, report: ListenerReport, *, now: float, period: int) -> None:
+    def _on_channel(self, channel: str) -> int:
+        return sum(n for state, n in self._states.items() if state.channel == channel)
+
+    def report(self, report: ListenerReport, *, now: float, limits: ListenerLimits) -> Admission:
         """Add the time since this tab's previous report to the state it reported then."""
-        tabs = self._audible(now, period)
-        prior = tabs.pop(report.receiver, None)
-        if report.state is not None:
-            tabs[report.receiver] = _Heard(report.state, now)
-        hour = hour_start(now)
+        self._forget_silent(now, limits.period)
+        prior = self._tabs.get(report.receiver)
+        state = report.state
+        if prior is None and state is not None and len(self._tabs) >= limits.tabs:
+            return Admission.FULL
         # Write before keeping the new state, so a failed write leaves the
         # previous report in place and the next report counts the whole stretch.
         with self._transaction():
-            # A wall clock that moved back has no stretch to add.
-            if prior is not None and now > prior.at:
-                self._add_seconds(prior.state, hour, now - prior.at)
-            if report.state is not None:
-                same = sum(1 for heard in tabs.values() if heard.state.channel == report.state.channel)
-                self._raise_peak(report.state.channel, hour, same)
-        self._tabs = tabs
+            if prior is not None:
+                for hour, seconds in hour_spans(prior.at, now):
+                    self._add_seconds(prior.state, hour, seconds)
+            if state is not None:
+                moved = prior is None or prior.state.channel != state.channel
+                self._raise_peak(state.channel, hour_start(now), self._on_channel(state.channel) + int(moved))
+        if prior is not None:
+            self._drop(report.receiver)
+        if state is not None:
+            self._tabs[report.receiver] = _Heard(state, now)
+            self._states[state] += 1
+        return Admission.COUNTED
 
     def counts(self, *, now: float, period: int) -> ListenerCounts:
-        self._tabs = self._audible(now, period)
-        states = [heard.state for heard in self._tabs.values()]
+        self._forget_silent(now, period)
+        states = self._states.items()
         return ListenerCounts(
-            listening=len(states),
-            hidden=sum(1 for s in states if s.hidden),
-            apple=sum(1 for s in states if s.apple),
-            station=sum(1 for s in states if s.source is ReceiverSource.STATION),
+            listening=sum(n for _, n in states),
+            hidden=sum(n for s, n in states if s.hidden),
+            apple=sum(n for s, n in states if s.apple),
+            station=sum(n for s, n in states if s.source is ReceiverSource.STATION),
         )
 
     def _add_seconds(self, state: Listening, hour: int, seconds: float) -> None:

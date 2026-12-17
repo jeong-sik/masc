@@ -357,6 +357,8 @@
     forgetPlayback();
     activeAbort = new AbortController();
     syncUrlChannel(chId);
+    // The tab stays tuned across the switch. Close the old channel's stretch now.
+    reportListening();
     activeDial = null;
     playlistItems = [];
     playlistNextBefore = null;
@@ -1064,13 +1066,14 @@
         if (appleBtn) {
           appleBtn.hidden = !stationCapabilities.apple_music;
         }
-        const period = data.capabilities.listener_report_seconds;
-        setListenerPeriod(Number.isSafeInteger(period) && period > 0 ? period : null);
       }
       $("station-motto").textContent = (data.station && data.station.motto) || "";
       if (!activeChannel && data.selected_channel) {
         syncUrlChannel(data.selected_channel);
       }
+      // After the channel is known, so a tab already listening reports at once.
+      const period = data.capabilities?.listener_report_seconds;
+      setListenerPeriod(Number.isSafeInteger(period) && period > 0 ? period : null);
       renderChannels(data.channels, data.selected_channel);
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
       const schedHead = $("schedule-heading");
@@ -1351,8 +1354,9 @@
     }
   });
 
-  // A lost report costs nothing lasting: the station adds the time since the
-  // last report it received to the state that report carried.
+  // The station adds the time since the last report it received to the state
+  // that report carried. A lost report moves that time to the earlier state;
+  // a lost final report drops the last stretch.
   function reportListening(leaving = false) {
     const state = window.RadioPlayer?.listeningState?.();
     if (!listenerPeriod || !state || !activeChannel) return;
@@ -1381,6 +1385,8 @@
     listenerPeriod = seconds;
     if (listenerTimer !== null) window.clearInterval(listenerTimer);
     listenerTimer = seconds === null ? null : window.setInterval(() => reportListening(), seconds * 1000);
+    // A tab can already be tuned here: a reload or a return to the tab restores listening.
+    reportListening();
   }
 
   // Tune In / Stop toggle with live drift compensation
@@ -1844,6 +1850,8 @@
     window.addEventListener("pageshow", (event) => {
       if (!event.persisted || !pageSuspended) return;
       pageSuspended = false;
+      // The player has already restored listening from the back/forward cache.
+      reportListening();
       refreshAll();
     });
   }

@@ -33,7 +33,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 from inputs import Refusal
 from media_vault import HEX64_RE
-from listener_tally import parse_report
+from listener_tally import Admission, parse_report, reports_per_address_minute
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
 from models import (
     LiveConfig,
@@ -349,7 +349,8 @@ def build_app(
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
-    listening_limiter = RateLimiter(limit=30, window_seconds=60.0)
+    # Sized from listener_tab_limit on each report, so a reload takes effect.
+    listening_limiter = RateLimiter(limit=0, window_seconds=60.0)
     sse_connect_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_sem = asyncio.Semaphore(2)
     media_sem = asyncio.Semaphore(4)
@@ -591,7 +592,7 @@ def build_app(
                 "local_channel": air.local_channel if spotify_active else None,
                 "sse": True,
                 "voice_buffer": voice_buffer.available,
-                "listener_report_seconds": st.listener_report_seconds,
+                "listener_report_seconds": st.listener_counts.period if st.listener_counts else None,
             },
             "selected_channel": selected.id,
             **({"weather": weather} if is_live and (weather := air.weather.catalog(selected.id, now)) else {}),
@@ -1593,16 +1594,22 @@ def build_app(
 
     async def handle_listening(request: web.Request) -> web.Response:
         # Operator-only counts. The reply carries nothing a listener can read back.
-        period = config.station.listener_report_seconds
-        if period is None:
+        nonlocal listening_limiter
+        limits = config.station.listener_counts
+        if limits is None:
             raise web.HTTPNotFound()
         check_write_origin(request)
+        if listening_limiter.limit != (per_minute := reports_per_address_minute(limits)):
+            listening_limiter = RateLimiter(limit=per_minute, window_seconds=60.0)
         if not listening_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
         body = await read_json_body(request)
         report = parse_report(body, lambda raw: resolve_channel_id(raw, require_enabled=True))
-        store.listeners.report(report, now=float(air.clock()), period=period)
-        return web.Response(status=204)
+        match store.listeners.report(report, now=float(air.clock()), limits=limits):
+            case Admission.COUNTED:
+                return web.Response(status=204)
+            case Admission.FULL:
+                return web.json_response({"error": "Listener count is full"}, status=503)
 
     async def handle_voice_buffer(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)

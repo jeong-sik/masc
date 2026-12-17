@@ -112,11 +112,14 @@ class Screen(unittest.TestCase):
                 "성공" if roll.success else "실패")
             self.assertIn(expected, text)
             self.assertEqual(next(line for line in shown if line["text"] == expected)["ink"], "green" if roll.success else "red")
-        # The dice of the round before are facts too, for a screen that draws them.
-        self.assertEqual([(die["seat"], die["round"], die["value"], die["sides"], die["success"])
-                          for die in dice(table)],
-                         [(d.seat, 1, d.roll.die, 20, d.roll.success)
-                          for d in table.declarations if d.round_no == 1])
+        # The dice of the round before are drawn too. Two short lines tell each, in the words and the ink of
+        # the line above.
+        for die, declaration in zip(dice(table), (d for d in table.declarations if d.round_no == 1), strict=True):
+            roll = declaration.roll
+            assert roll is not None
+            self.assertEqual(die, {"sides": 20, "value": roll.die, "round": 1, "seat": declaration.seat, "told": [
+                {"text": f"d20 {roll.die} {roll.modifier:+d} = {roll.total}", "ink": None},
+                {"text": f"난이도 13 {'성공' if roll.success else '실패'}", "ink": "green" if roll.success else "red"}]})
         self.assertEqual(dice(None), [])
         # Nothing is owed and the round is open: no status line, but the seats that still owe one.
         self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))

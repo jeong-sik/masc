@@ -184,10 +184,7 @@ def dice(table: Table | None) -> list[dict[str, object]]:
             if roll is None:
                 continue
             word, ink = came_of(words, roll)
-            out.append({"kind": "die", "sides": DIE, "value": roll.die, "modifier": roll.modifier,
-                        "total": roll.total, "dc": roll.dc, "success": roll.success, "round": round_no,
-                        "seat": declaration.seat,
-                        "ability": None if declaration.ability is None else declaration.ability.value,
+            out.append({"sides": DIE, "value": roll.die, "round": round_no, "seat": declaration.seat,
                         "told": [said(f"d{DIE} {roll.die} {roll.modifier:+d} = {roll.total}"),
                                  said(f"{words.difficulty} {roll.dc} {word}", ink)]})
     return out

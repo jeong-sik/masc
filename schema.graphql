@@ -4893,6 +4893,8 @@ type Mutation {
   registerSharedStorageS3(accessKeyId: String!, bucket: String!, endpoint: String!, name: String!, pathStyle: Boolean, prefix: String, provider: SharedStorageS3Provider!, region: String!, secretAccessKey: String!): SharedStorageS3ConnectResult!
   testSharedStorageS3(storage: String!): SharedStorageS3ProbeResult!
   saveWikiPage(input: SaveWikiPageInput!): SaveWikiPageResult!
+  saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
+  deleteWebPushSubscription(id: String!): Boolean!
 }
 
 interface Node {
@@ -6357,6 +6359,8 @@ type Query {
   laneAddonDeclaration(sourcePath: String!): LaneAddonDeclarationResult!
   laneAddonSlice(laneId: String, runId: String, since: Float, until: Float): LaneAddonSliceResult!
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
+  webPushKey: String!
+  webPushSubscriptions: [WebPushSubscription!]!
 }
 
 type Repository {
@@ -8782,6 +8786,14 @@ type VerificationUncomparedFile {
 type VerificationUnreadableRequest {
   path: String!
   detail: String!
+}
+
+type WebPushSubscription {
+  id: String!
+  origin: String!
+  account: String!
+  savedAt: Float!
+  endpointDigest: String!
 }
 
 type WikiDuplicateTitleCandidate {

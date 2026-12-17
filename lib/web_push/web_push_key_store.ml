@@ -43,23 +43,10 @@ let load_or_create ~dir =
       | Ok key -> Fs_compat.Confirm_existing (Ok key)
       | Error detail -> Fs_compat.Refuse_update (Error (Malformed { path; detail })))
   in
-  let store_failed detail = Error (Store_failed { path; detail }) in
-  (* The reconcile raises when it cannot make the directory or open the file;
-     those are the same failure as the ones it returns. *)
-  match Fs_compat.reconcile_private_file_durable_locked_result path decide with
-  | exception Sys_error detail -> store_failed detail
-  | exception Unix.Unix_error (code, operation, argument) ->
-    store_failed (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message code))
-  | Fs_compat.Private_file_succeeded result -> result
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->
-    (* The decided file is in place; only a descriptor settled late. *)
-    Log.Misc.warn "web_push_key_store: key file %s read; descriptor cleanup failed: %s" path
-      (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
-    value
-  | Fs_compat.Private_file_failed error ->
-    store_failed (Fs_compat.durable_append_error_to_string error)
-  | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
-    store_failed
-      (Fs_compat.durable_append_error_to_string error ^ "; "
-       ^ Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+  match
+    Web_push_file.run ~path (fun () ->
+      Fs_compat.reconcile_private_file_durable_locked_result path decide)
+  with
+  | Ok result -> result
+  | Error detail -> Error (Store_failed { path; detail })
 ;;

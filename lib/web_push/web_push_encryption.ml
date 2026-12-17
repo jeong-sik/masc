@@ -48,6 +48,9 @@ let subscription_keys ~p256dh ~auth =
       else Ok { p256dh; auth }
 ;;
 
+let p256dh_octets keys = keys.p256dh
+let auth_octets keys = keys.auth
+
 let subscription_key_error_to_string = function
   | P256dh_length length ->
     Printf.sprintf "p256dh has %d octets, not the %d of an uncompressed P-256 point" length

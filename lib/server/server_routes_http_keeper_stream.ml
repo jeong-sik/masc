@@ -1844,6 +1844,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?conversation_id
         ?external_message_id
         ?workspace_id
+        ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
         ?passive_quote:operation_passive_quote
         ~extra_mentions:operation_extra_mentions
         ()
@@ -3017,7 +3018,10 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
           ~content:decoded.payload.message ~attachments:decoded.payload.attachments
           ~surface:source.surface ~speaker:(chat_speaker_of_request decoded.payload)
           ?conversation_id:source.conversation_id ?external_message_id:source.external_message_id
-          ?workspace_id:source.workspace_id ~extra_mentions:source.extra_mentions ()
+          ?workspace_id:source.workspace_id
+          ?sender_workspace_id:
+            (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
+          ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))
 ;;

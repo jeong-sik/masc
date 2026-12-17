@@ -2577,9 +2577,18 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~a
                       discord = bound_discord_channels;
                       discord_servers = bound_discord_servers })
            in
+           (* The zone is read once for the page. Each Slack line is then
+              asked in its own channel ([Keeper_surface_read.row_writer]);
+              the place given here is one no channel grant names. *)
+           let facts =
+             Outside_text_writer.read_facts
+               (Runtime_account_access.keeper_access_environment ())
+               ~keeper:meta.name ~place:Slack_sender_access.Direct_message
+           in
            (match
               Keeper_surface_read.respond ?bindings
                 ?passive_replay_error:(match replay with Ok () -> None | Error detail -> Some detail)
+                ~writer:(Keeper_surface_read.row_writer ~facts ~principal)
                 ~surface ~cursor page
             with
             | Ok body -> Keeper_tool_execution.success body

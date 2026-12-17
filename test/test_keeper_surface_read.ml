@@ -23,8 +23,11 @@ let fixture_cursor =
     | Ok { next_cursor = Some cursor; _ } -> cursor
     | Ok _ | Error _ -> fail "fixture must produce a physical cursor")
 
-let respond ?bindings ?passive_replay_error ~surface ~cursor ~next_cursor history_messages =
-  SR.respond ?bindings ?passive_replay_error ~surface ~cursor
+let no_writer (_ : Store.chat_message) = None
+
+let respond ?bindings ?passive_replay_error ?(writer = no_writer) ~surface ~cursor ~next_cursor
+    history_messages =
+  SR.respond ?bindings ?passive_replay_error ~writer ~surface ~cursor
     { Store.history_messages; next_cursor }
 
 let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
@@ -46,6 +49,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     conversation_id = None;
     external_message_id = None;
     workspace_id = None;
+    sender_workspace_id = None;
     speaker;
     audio = None;
     blocks = None;
@@ -120,6 +124,30 @@ let test_replay_failure_keeps_committed_rows () =
   check int "already committed rows remain readable" 4 (to_int (member "returned" json));
   check string "the missing context is visible" "writing receipt failed"
     (to_string_j (member "passive_replay_error" json))
+;;
+
+(* The runtime judges each line ([SR.row_writer]); the read only writes what
+   it hears, next to the speaker fields, and leaves lines it is not told of. *)
+let test_lines_carry_the_writer_they_are_given () =
+  let writer (m : Store.chat_message) =
+    match m.speaker with
+    | Some { speaker_id = Some "55500001111"; _ } -> Some Masc.Outside_text_writer.Principal
+    | Some { speaker_id = Some _; _ } ->
+      Some (Masc.Outside_text_writer.Standing Outside_text_laws.Stranger)
+    | Some { speaker_id = None; _ } | None -> None
+  in
+  let json =
+    answered (respond ~writer ~surface:"discord" ~cursor:None ~next_cursor:None discord_fixture)
+  in
+  let writers =
+    to_list (member "messages" json)
+    |> List.map (fun m ->
+      match member "writer" m with
+      | `String label -> label
+      | `Null -> "-"
+      | other -> failf "writer must be a string, got %s" (Yojson.Safe.to_string other))
+  in
+  check (list string) "each line's writer" [ "stranger"; "-"; "stranger"; "principal" ] writers
 ;;
 
 let test_roster_groups_by_id_latest_name_wins () =
@@ -622,6 +650,8 @@ let () =
       ( "lane filter",
         [
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
+          test_case "lines carry the writer they are given" `Quick
+            test_lines_carry_the_writer_they_are_given;
           test_case "excludes other surfaces and unscoped rows" `Quick
             test_lane_filter_excludes_other_surfaces_and_unscoped;
           test_case "page rows are never hidden from the cursor" `Quick

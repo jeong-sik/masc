@@ -41,6 +41,7 @@ val encode_line :
   ?conversation_id:string ->
   ?external_message_id:string ->
   ?workspace_id:string ->
+  ?sender_workspace_id:string ->
   ?speaker:speaker ->
   ?audio:audio_clip ->
   ?blocks:chat_block list ->

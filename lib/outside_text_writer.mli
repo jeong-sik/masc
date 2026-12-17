@@ -37,6 +37,10 @@ val read_facts :
     turn came from: a grant of a channel admits the writers of that channel
     only. *)
 
+val at_place : facts -> place:Slack_sender_access.place -> facts
+(** The same snapshot for text written in [place]. A read of rows from many
+    places reads the zone once and asks each row at its own place. *)
+
 val account_fact :
   facts -> team:string -> user:string -> person Outside_text_laws.account_fact
 (** What the snapshot says of one Slack account.

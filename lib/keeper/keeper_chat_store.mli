@@ -238,6 +238,12 @@ type chat_message = Keeper_chat_types.chat_message = {
           delivery. Written on connector-intake user lines; [None] on
           workspace-less deliveries (e.g. Discord DM), rows written before
           this field existed, and non-connector lines. *)
+  sender_workspace_id : string option;
+      (** The Slack workspace of the person who wrote the line: the event's
+          [user_team], else its [team] ({!Slack_writer_team.of_message}),
+          as the Slack route carried it. Through Slack Connect it differs
+          from [workspace_id], the channel's. [None] on other surfaces, when
+          the event named none, and on rows written before this field. *)
   speaker : speaker option;
       (** Present on user lines; [None] on lines written before this
           field existed, tool/assistant lines, and lines whose persisted
@@ -654,6 +660,7 @@ val append_user_message_once :
   ?conversation_id:string ->
   ?external_message_id:string ->
   ?workspace_id:string ->
+  ?sender_workspace_id:string ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
   ?disposition:disposition ->

@@ -131,6 +131,7 @@ type identity =
   - `conversations.replies`·`conversations.history` 문서는 메시지에 workspace 칸을 적지 않는다. 두 칸이 다 없으면 `users.info` 의 `team_id` 로 채운다. 글쓴이마다 한 번 묻는다.
   - 주인공이 스레드에 쓴 글도 칸이 없을 수 있다. 채우지 않으면 `team = None` 이 되어 주인공의 글이 `Unknown` 으로 읽힌다. user id 만으로 연결을 찾지 않는다. 연결은 workspace 와 user id 의 쌍이기 때문이다.
   - 물어도 모르면 `team = None` 이다. Slack Connect 채널에서 앱이 설치된 workspace 로 채우면 틀린다. 그 값으로는 채우지 않는다.
+  - 채팅 기록의 Slack 줄은 턴 길이 받은 글쓴이 workspace 를 `sender_workspace_id` 칸에 적는다. 줄의 `workspace_id` 는 채널의 workspace 라서 쓰지 않는다. 칸이 없는 줄은 `team = None` 이다. 이 칸 전에 쓴 줄과, 글쓴이 workspace 를 남기지 않은 attention 기록에서 옮긴 줄이 그렇다.
 - 대시보드 메시지: 턴 길이 보낸 사람의 masc 사람을 확인했으면 `Masc_person`. 계정 없이 도는 설치는 `Operator_console`. 1층에서 대시보드 턴 길이 보낸 사람을 싣는지 확인한다(확인 필요). 싣지 못하면 `Unknown` 이다.
 - 에이전트 세션의 메시지는 `Unknown` 이다. 이름을 아무도 확인하지 않았다.
 - Keeper 가 쓴 글(위임 메시지, 이 Keeper 의 이전 답)은 신원이 아니다. 그 글은 쓴 세션의 기록에서 나왔고, 그 기록을 함께 싣는다(§3.5).
@@ -367,6 +368,8 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 
 - `keeper_surface_read` 스레드 결과의 글마다 `writer` 필드를 더한다. 값은 주인공이면 `principal`, 그 밖은 §3.2 의 처지 이름이다.
 - 채팅 기록 읽기의 줄도 같다. 지금 있는 `speaker_authority` 옆에 둔다.
+  - 사람이 쓴 줄(`user`)에만 둔다. 이 Keeper 의 답, 도구 줄, 호스트 줄에는 두지 않는다.
+  - Slack 줄은 줄이 쓰인 채널에서 손님 허락을 찾는다. 채널 허락은 그 채널의 글쓴이만 손님으로 본다.
 - 모델은 이 표시로 「모르는 사람 글」을 읽는다. 막는 일은 §3.7 이 한다. 표시만으로는 막지 않는다.
 
 ### 3.10 Rocq 증명

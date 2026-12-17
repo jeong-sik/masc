@@ -217,14 +217,21 @@ type user_info_ok = {
   name : string option;         (** Legacy handle. *)
   real_name : string option;    (** [profile.real_name]. *)
   display_name : string option; (** [profile.display_name]. *)
+  team_id : string option;      (** The user's own workspace. *)
+  is_bot : bool option;         (** [None] when Slack left it out. *)
 }
 
 type conversation_info_ok = {
   channel_id : string;
   channel_name : string option;
+  is_im : bool option;  (** A direct message. [None] when Slack left it out. *)
 }
 (** [channel_name] is absent for a direct message and for a blank name, so a
     renderer never prints an empty label where a channel goes. *)
+
+val parse_conversations_info_response :
+  status:int -> body:string -> (conversation_info_ok, error) result
+(** Pure response reader for [conversations.info], exposed for unit tests. *)
 
 val conversations_info :
   ?clock:_ Eio.Time.clock ->
@@ -414,6 +421,24 @@ val conversations_replies :
   (conversations_replies_ok, error) result
 (** One page of [conversations.replies]. Pagination belongs to the caller,
     using [next_cursor]. *)
+
+val build_thread_message_request :
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  string * (string * string) list * string
+(** Pure request builder for {!thread_message_at}. *)
+
+val thread_message_at :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  unit ->
+  (conversations_replies_ok, error) result
+(** The message [ts], whether it starts a thread, sits in one, or has none.
+    Slack may give the thread's root beside it. *)
 
 (** {1 reactions.add}
 

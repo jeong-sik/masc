@@ -1516,7 +1516,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
       ~fetch:(fun ~user_id ->
         let named display_name =
           Ok { Slack_rest_client.user_id; name = None; real_name = None
-             ; display_name = Some display_name } in
+             ; display_name = Some display_name; team_id = None; is_bot = Some false } in
         match user_id with
         | "UBOT" -> named "KinoBot"
         | "U999" -> named "Vincent"

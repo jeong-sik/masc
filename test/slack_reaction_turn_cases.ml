@@ -1,0 +1,212 @@
+(* A person's emoji on a message the app's bot wrote opens a turn of the
+   Keeper (RFC a-keeper-uses-slack-to-the-full §3.3), against a real zone
+   ({!Slack_sender_gate_rig}): what the Keeper is asked, where the answer
+   goes, which reactions are one and which are two, and whose reaction is
+   dropped. The state machine hands over only reactions on the bot's own
+   messages; test_slack_gateway_state covers that. *)
+
+open Alcotest
+open Masc
+module Rig = Slack_sender_gate_rig
+module Gw = Slack_gateway_state
+
+let root_ts = "1710000000.000900"
+let message_ts = "1710000000.000901"
+
+let reaction ?(channel_id = Rig.channel) ?(conversation = Some Gw.Public_channel)
+    ?(user_id = "U0ADMIN1") ?(emoji = "+1") ?(event_ts = "1710000001.000100") () =
+  Gw.Reaction_added
+    { channel_id; message_ts; user_id; reaction = emoji
+    ; message_author_id = Some Rig.own_bot; conversation; event_ts; team_id = Some Rig.team }
+;;
+
+let reply : Slack_rest_client.thread_message =
+  { message =
+      { ts = message_ts; user_id = Some Rig.own_bot; bot_id = None; subtype = None
+      ; thread_ts = Some root_ts; text = "배포할까요?\n지금은 조용해요." }
+  ; files = []
+  ; reactions = []
+  }
+;;
+
+let page messages : Slack_rest_client.conversations_replies_ok =
+  { messages; has_more = false; next_cursor = None }
+;;
+
+(* [read] is the message Slack gives. The channel is asked about only when
+   the event does not say what it is. *)
+let react ?(is_im = None) ?(read = fun () -> Ok (page [ reply ])) (rig : Rig.t) event =
+  let reads : Server_slack_reaction_turn.reads =
+    { channel = (fun ~channel_id -> Ok { channel_id; channel_name = None; is_im })
+    ; message = (fun ~channel_id:_ ~ts:_ -> read ())
+    }
+  in
+  Rig.receipt_label (rig.react ~reads event)
+;;
+
+let not_read () = Error "the message was not to be read"
+
+let the_keeper_is_asked_in_the_message_s_thread () =
+  Rig.with_rig @@ fun rig ->
+  check string "a turn" "durable" (react rig (reaction ()));
+  match !(rig.asked) with
+  | [ { Rig.delivery; content; _ } ] ->
+    check string "which emoji, on which message"
+      "Reacted :+1: to your message (ts 1710000000.000901):\n> 배포할까요?\n> 지금은 조용해요."
+      content;
+    check (option string) "answered in the message's thread" (Some root_ts)
+      (match delivery.continuation_channel with
+       | Keeper_continuation_channel.Slack { thread_ts; _ } -> thread_ts
+       | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+       | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+       | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+       | Keeper_continuation_channel.Unrouted _ -> fail "not a Slack answer");
+    (* A turn mark goes on the message this names, and it is the Keeper's. *)
+    check (option string) "no message to mark" None delivery.external_message_id;
+    check (option string) "the reactor is named" (Some (Rig.display_name "U0ADMIN1"))
+      (rig.remembered "U0ADMIN1")
+  | [] | _ :: _ -> fail "expected one turn"
+;;
+
+(* A thread is joined by a turn received in it, whatever started the turn.
+   The first question about a thread reads the attention log, and later ones
+   a table the gateway adds to. [asked_before] has the first question come
+   before the reaction, so that the second finds it in the table. *)
+let a_reply_after_the_turn_needs_no_mention ~asked_before () =
+  Rig.with_rig @@ fun rig ->
+  let reply_without_a_mention ts =
+    let (_ : Rig.receipt) =
+      rig.thread
+        (Rig.message ~thread_ts:(Some root_ts) ~mentions_bot:false ~user_id:"U0ADMIN1" ~ts ())
+    in
+    List.length !(rig.asked)
+  in
+  if asked_before then
+    check int "ambient before" 0 (reply_without_a_mention "1710000002.000100");
+  check string "a turn" "durable" (react rig (reaction ()));
+  check int "a turn after" 2 (reply_without_a_mention "1710000003.000100")
+;;
+
+(* The shared app finds a direct message's Keeper by its workspace's row, so
+   it has to know that it is one, also when the event does not say. *)
+let a_reaction_in_a_direct_message_finds_its_keeper () =
+  Rig.with_rig @@ fun rig ->
+  (match
+     Channel_gate_slack_state.bind_direct_messages ~team_id:Rig.team ~keeper_name:Rig.keeper
+       ~actor_name:"test"
+   with
+   | Ok (_ : Yojson.Safe.t) -> ()
+   | Error detail -> fail detail);
+  let in_dm ~event_ts conversation = reaction ~channel_id:"D0ADMIN1" ~conversation ~event_ts () in
+  check string "the event says so" "durable"
+    (react rig (in_dm ~event_ts:"1710000001.000100" (Some Gw.Direct_message)));
+  check string "Slack says so" "durable"
+    (react ~is_im:(Some true) rig (in_dm ~event_ts:"1710000002.000100" None));
+  (* [keeper_surface_post] may answer in the DM only when the turn carries
+     its workspace. *)
+  check (list (option string)) "both turns carry the direct message's workspace"
+    [ Some Rig.team; Some Rig.team ]
+    (List.map
+       (fun { Rig.delivery; _ } ->
+          match delivery.continuation_channel with
+          | Keeper_continuation_channel.Slack { direct_messages_team_id; _ } ->
+            direct_messages_team_id
+          | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+          | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+          | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+          | Keeper_continuation_channel.Unrouted _ -> None)
+       !(rig.asked));
+  check string "an unbound channel stays unbound" "unbound_channel"
+    (react ~is_im:(Some false) rig (in_dm ~event_ts:"1710000003.000100" None))
+;;
+
+let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =
+  Rig.with_rig @@ fun rig ->
+  let asked event =
+    check string "accepted" "durable" (react rig event);
+    match !(rig.asked) with
+    | { Rig.operation_id; content; _ } :: _ -> operation_id, content
+    | [] -> fail "expected a turn"
+  in
+  let first = asked (reaction ()) in
+  (* The message was edited before Slack sent the event again. *)
+  let edited = { reply with message = { reply.message with text = "배포했어요." } } in
+  check string "the event sent again is accepted" "durable"
+    (react ~read:(fun () -> Ok (page [ edited ])) rig (reaction ()));
+  (match !(rig.asked) with
+   | { Rig.operation_id; content; _ } :: _ ->
+     check (pair string string) "the same operation and text" first (operation_id, content)
+   | [] -> fail "expected a turn");
+  let others =
+    List.map
+      (fun event -> fst (asked event))
+      [ reaction ~emoji:"wave::skin-tone-2" (); reaction ~event_ts:"1710000009.000100" () ]
+  in
+  let by_someone_else =
+    Server_slack_reaction_turn.operation_id
+      { channel_id = Rig.channel; message_ts; user_id = "U0MEMBER1"; emoji = "+1"
+      ; event_ts = "1710000001.000100" }
+  in
+  let ids = fst first :: by_someone_else :: others in
+  check int "another person, another emoji, and the same one put on again" 4
+    (List.length (List.sort_uniq String.compare ids));
+  List.iter
+    (fun id ->
+       match Keeper_chat_operation.Operation_id.of_string id with
+       | Ok (_ : Keeper_chat_operation.Operation_id.t) -> ()
+       | Error detail -> fail detail)
+    ids
+;;
+
+let only_a_person_the_keeper_answers_opens_a_turn () =
+  Rig.with_rig @@ fun rig ->
+  let dropped what label event =
+    check string what label (react ~read:not_read rig event)
+  in
+  dropped "a bot" "bot_echo" (reaction ~user_id:Rig.robot ());
+  dropped "a reactor of no known workspace" "sender_unjudged"
+    (reaction ~user_id:Rig.of_no_workspace ());
+  dropped "an unlinked person" "sender_not_linked" (reaction ~user_id:"U0STRANGER" ());
+  dropped "a linked person who may not talk" "sender_not_allowed"
+    (reaction ~user_id:"U0MEMBER1" ());
+  check int "no turn" 0 (List.length !(rig.asked));
+  check (pair int int) "nothing is kept" (0, 0) (rig.kept ());
+  check (list string) "nobody is told" [] !(rig.ephemerals);
+  check (option string) "no name on disk" None (rig.remembered "U0STRANGER")
+;;
+
+(* The guest inbox holds what a guest wrote, and an emoji is not that. *)
+let a_guest_s_reaction_is_not_taken () =
+  Rig.with_rig @@ fun rig ->
+  let (_ : string) = Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject in
+  check string "turned away" "sender_not_linked"
+    (react ~read:not_read rig (reaction ~user_id:Slack_guest_gateway_cases.guest ()));
+  check int "no turn" 0 (List.length !(rig.asked));
+  check int "no row in the guest inbox" 0 (List.length (rig.guest_rows ()))
+;;
+
+let a_message_slack_does_not_give_opens_no_turn () =
+  Rig.with_rig @@ fun rig ->
+  check string "a failed read is sent again" "retryable"
+    (react ~read:(fun () -> Error "ratelimited") rig (reaction ()));
+  check string "so is one that takes too long for the ACK" "retryable"
+    (react ~read:Eio.Fiber.await_cancel rig (reaction ()));
+  check string "no such message any more" "observational"
+    (react ~read:(fun () -> Ok (page [])) rig (reaction ()));
+  check int "no turn" 0 (List.length !(rig.asked));
+  check (pair int int) "nothing is kept" (0, 0) (rig.kept ())
+;;
+
+let cases =
+  [ test_case "asked in the message's thread" `Quick the_keeper_is_asked_in_the_message_s_thread
+  ; test_case "joins the thread, from the log" `Quick
+      (a_reply_after_the_turn_needs_no_mention ~asked_before:false)
+  ; test_case "joins the thread, from the table" `Quick
+      (a_reply_after_the_turn_needs_no_mention ~asked_before:true)
+  ; test_case "a direct message" `Quick a_reaction_in_a_direct_message_finds_its_keeper
+  ; test_case "one turn per reaction" `Quick each_reaction_is_its_own_turn_and_a_resent_one_is_not
+  ; test_case "only a person the Keeper answers" `Quick only_a_person_the_keeper_answers_opens_a_turn
+  ; test_case "a guest" `Quick a_guest_s_reaction_is_not_taken
+  ; test_case "a message Slack does not give" `Quick a_message_slack_does_not_give_opens_no_turn
+  ]
+;;

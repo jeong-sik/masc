@@ -275,6 +275,8 @@ type user_info_ok = {
   name : string option;
   real_name : string option;
   display_name : string option;
+  team_id : string option;
+  is_bot : bool option;
 }
 
 let is_form_unreserved = function
@@ -338,6 +340,8 @@ let parse_users_info_response ~status ~body =
                 ; name = non_blank (Gate_rest_json.string_field "name" user)
                 ; real_name = profile_field "real_name"
                 ; display_name = profile_field "display_name"
+                ; team_id = non_blank (Gate_rest_json.string_field "team_id" user)
+                ; is_bot = Gate_rest_json.bool_field "is_bot" user
                 }
             | None -> Error (Other "ok=true but missing user.id"))
          | None -> Error (Other "ok=true but missing 'user'"))
@@ -345,6 +349,7 @@ let parse_users_info_response ~status ~body =
 type conversation_info_ok = {
   channel_id : string;
   channel_name : string option;
+  is_im : bool option;
 }
 
 let build_conversations_info_request ~token ~channel_id =
@@ -378,7 +383,7 @@ let parse_conversations_info_response ~status ~body =
                 | Some name when String.trim name <> "" -> Some name
                 | Some _ | None -> None
               in
-              Ok { channel_id; channel_name }
+              Ok { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel }
             | None -> Error (Other "ok=true but missing channel.id"))
          | None -> Error (Other "ok=true but missing 'channel'"))
 
@@ -679,6 +684,21 @@ let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   let (url, headers, body) =
     build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor ()
   in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_conversations_replies_response ~status ~body
+
+(* [ts] may be any message of a thread, and a message without one comes back
+   alone. [oldest] and [latest] keep the rest of the thread out. *)
+let build_thread_message_request ~token ~channel_id ~ts =
+  let (url, headers, body) =
+    build_conversations_replies_request ~token ~channel_id ~thread_ts:ts ()
+  in
+  let window = form_encode [ ("oldest", ts); ("latest", ts); ("inclusive", "true") ] in
+  (url, headers, body ^ "&" ^ window)
+
+let thread_message_at ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id ~ts () =
+  let (url, headers, body) = build_thread_message_request ~token ~channel_id ~ts in
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_conversations_replies_response ~status ~body

@@ -266,11 +266,13 @@ let test_build_users_info_request_shape () =
 
 let test_parse_users_info_ok_extracts_names () =
   let body =
-    {|{"ok":true,"user":{"id":"U1","name":"vincent",
+    {|{"ok":true,"user":{"id":"U1","team_id":"T1","is_bot":false,"name":"vincent",
        "profile":{"display_name":"Vincent","real_name":"윤정식"}}}|}
   in
   match R.parse_users_info_response ~status:200 ~body with
-  | Ok { user_id; name; real_name; display_name } ->
+  | Ok { user_id; name; real_name; display_name; team_id; is_bot } ->
+      check (option string) "team_id" (Some "T1") team_id;
+      check (option bool) "is_bot" (Some false) is_bot;
       check string "id" "U1" user_id;
       check (option string) "name" (Some "vincent") name;
       check (option string) "real_name" (Some "윤정식") real_name;
@@ -381,6 +383,25 @@ let test_build_conversations_replies_request_omits_unset_optionals () =
       ()
   in
   check string "only channel and ts" "channel=C1&ts=1.2" body
+
+(* The direct message example of docs.slack.dev/reference/methods/conversations.info. *)
+let test_parse_conversations_info_of_a_direct_message () =
+  match
+    R.parse_conversations_info_response ~status:200
+      ~body:{|{"ok":true,"channel":{"id":"C012AB3CD","is_im":true,"user":"U27FFLNF4"}}|}
+  with
+  | Ok { channel_id = _; channel_name; is_im } ->
+    check (option string) "no name" None channel_name;
+    check (option bool) "is_im" (Some true) is_im
+  | Error e -> failf "unexpected error: %a" R.pp_error e
+
+let test_build_thread_message_request () =
+  let url, _headers, body =
+    R.build_thread_message_request ~token:"xoxb-secret" ~channel_id:"C1" ~ts:"1.2"
+  in
+  check string "url" "https://slack.com/api/conversations.replies" url;
+  check string "one message of the thread"
+    "channel=C1&ts=1.2&oldest=1.2&latest=1.2&inclusive=true" body
 
 let replies_page_body =
   {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"root","thread_ts":"1700000000.000100"},{"ts":"1700000001.000200","user":"U2","text":"reply","thread_ts":"1700000000.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
@@ -782,6 +803,9 @@ let () =
             test_build_conversations_replies_request;
           test_case "request omits unset limit and cursor" `Quick
             test_build_conversations_replies_request_omits_unset_optionals;
+          test_case "conversations.info of a direct message" `Quick
+            test_parse_conversations_info_of_a_direct_message;
+          test_case "request for one message" `Quick test_build_thread_message_request;
           test_case "a page keeps thread_ts, author, text and cursor" `Quick
             test_parse_conversations_replies_page;
           test_case "replies follow a usable cursor and preserve history markers" `Quick

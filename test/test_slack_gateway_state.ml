@@ -258,9 +258,10 @@ let test_events_carry_the_senders_own_workspace () =
 (* ---------------------------------------------------------------- *)
 
 let mk_event_reaction ?(channel = "C1") ?(message_ts = "1700000000.000100")
-    ?(user = "U1") ?(reaction = "thumbsup") () =
+    ?(user = "U1") ?(reaction = "thumbsup") ?message_author_id () =
   S.Reaction_added
-    { channel_id = channel; message_ts; user_id = user; reaction }
+    { channel_id = channel; message_ts; user_id = user; reaction; message_author_id
+    ; conversation = None; event_ts = "1700000001.000100"; team_id = None }
 
 let test_non_passing_human_message_emits_ambient () =
   let t =
@@ -313,17 +314,32 @@ let test_human_reaction_emits_ambient () =
     full_connect_config (cfg ~policy:S.Mention_only ~bot_user_id:"UBOT" ())
   in
   let env =
-    env_events_api ~envelope_id:"EA4" (mk_event_reaction ~user:"U1" ())
+    env_events_api ~envelope_id:"EA4"
+      (mk_event_reaction ~user:"U1" ~message_author_id:"U2" ())
   in
   let effects = effects_of t (S.Envelope_received env) in
-  check bool "no emit_event (reactions never turn)" false
+  check bool "no emit_event on someone else's message" false
     (List.mem "emit_event" effects);
   check bool "emit_ambient" true (List.mem "emit_ambient" effects)
+
+let test_reaction_on_the_bots_message_is_a_turn () =
+  let effects policy =
+    let t = full_connect_config (cfg ~policy ~bot_user_id:"UBOT" ()) in
+    effects_of t
+      (S.Envelope_received
+         (env_events_api ~envelope_id:"EA6"
+            (mk_event_reaction ~user:"U1" ~message_author_id:"UBOT" ())))
+  in
+  let turn policy = List.mem "emit_event" (effects policy) in
+  check bool "under the default policy" true (turn S.Mention_or_thread);
+  check bool "only of the user User_only names" false (turn (S.User_only "UOWNER"));
+  check bool "and of that user" true (turn (S.User_only "U1"))
 
 let test_self_reaction_dropped () =
   let t = full_connect_config (cfg ~policy:S.All ~bot_user_id:"UBOT" ()) in
   let env =
-    env_events_api ~envelope_id:"EA5" (mk_event_reaction ~user:"UBOT" ())
+    env_events_api ~envelope_id:"EA5"
+      (mk_event_reaction ~user:"UBOT" ~message_author_id:"UBOT" ())
   in
   let effects = effects_of t (S.Envelope_received env) in
   check bool "acks" true (List.mem "send_ack" effects);
@@ -932,21 +948,35 @@ let test_decode_event_message_reads_mentions_and_thread_parent () =
   | Ok _ -> fail "expected Message_create"
   | Error e -> fail e
 
-let test_decode_event_reaction_ignored_as_turn () =
-  (* decode_event yields the event; admission (not decode) suppresses it. *)
-  let payload =
-    `Assoc
-      [ ("type", `String "reaction_added")
-      ; ("user", `String "U1")
-      ; ("reaction", `String "thumbsup")
-      ; ( "item"
-        , `Assoc [ ("channel", `String "C1"); ("ts", `String "1.1") ] )
-      ]
-  in
-  match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"reaction_added" ~payload with
-  | Ok (S.Reaction_added _) -> ()
-  | Ok _ -> fail "expected Reaction_added"
-  | Error e -> failf "reaction decode error: %s" e
+(* The payload of docs.slack.dev/reference/events/reaction_added. *)
+let decode_reaction item =
+  S.decode_event ~bot_user_id:None ~team_id:(Some "T1") ~event_type:"reaction_added"
+    ~payload:
+      (`Assoc
+         [ ("type", `String "reaction_added")
+         ; ("user", `String "U1")
+         ; ("reaction", `String "thumbsup")
+         ; ("item_user", `String "U2")
+         ; ("item", `Assoc item)
+         ; ("event_ts", `String "2.2")
+         ])
+
+let test_decode_event_reaction () =
+  (match
+     decode_reaction
+       [ ("type", `String "message"); ("channel", `String "C1"); ("ts", `String "1.1")
+       ; ("channel_type", `String "im") ]
+   with
+   | Ok (S.Reaction_added r) ->
+     check (option string) "who wrote the message" (Some "U2") r.message_author_id;
+     check string "when" "2.2" r.event_ts;
+     check bool "a direct message" true (r.conversation = Some S.Direct_message)
+   | Ok _ -> fail "expected Reaction_added"
+   | Error e -> failf "reaction decode error: %s" e);
+  (* An error here would leave the event without its ACK. *)
+  match decode_reaction [ ("type", `String "file"); ("file", `String "F1") ] with
+  | Ok (S.Ignored_event _) -> ()
+  | Ok _ | Error _ -> fail "a reaction on a file is ignored"
 
 let test_decode_event_reaction_missing_item_rejected () =
   let payload =
@@ -1860,6 +1890,8 @@ let () =
             test_bot_message_is_not_ambient
         ; test_case "human reaction emits ambient" `Quick
             test_human_reaction_emits_ambient
+        ; test_case "reaction on the bot's message is a turn" `Quick
+            test_reaction_on_the_bots_message_is_a_turn
         ; test_case "self reaction dropped" `Quick test_self_reaction_dropped
         ]
     ; "direct message"
@@ -1938,8 +1970,7 @@ let () =
             test_decode_event_message_missing_fields
         ; test_case "decode message mentions and thread parent" `Quick
             test_decode_event_message_reads_mentions_and_thread_parent
-        ; test_case "decode reaction_added" `Quick
-            test_decode_event_reaction_ignored_as_turn
+        ; test_case "decode reaction_added" `Quick test_decode_event_reaction
         ; test_case "decode reaction_added missing item rejected" `Quick
             test_decode_event_reaction_missing_item_rejected
         ; test_case "decode unknown -> Ignored_event" `Quick

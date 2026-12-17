@@ -95,6 +95,10 @@ type slack_event =
       ; message_ts : string
       ; user_id : string
       ; reaction : string
+      ; message_author_id : string option
+      ; conversation : conversation_kind option
+      ; event_ts : string
+      ; team_id : string option
       }
   | Agent_session_stopped of
       { channel_id : string
@@ -269,6 +273,12 @@ type admission =
 
 let turn_if condition = if condition then Turn else Not_a_turn
 
+let is_self bot_user_id user_id =
+  match bot_user_id with
+  | Some id -> String.equal id user_id
+  | None -> false
+;;
+
 let admission (cfg : config) = function
   | Message_create m -> (
       match cfg.trigger_policy, m.conversation with
@@ -292,7 +302,17 @@ let admission (cfg : config) = function
           Turn
         | false, None, (Some _ | None) -> Not_a_turn))
   | App_mention _ -> Turn  (* An app_mention is, by definition, a mention. *)
-  | Reaction_added _ -> Not_a_turn  (* Reactions are ambient; not turn-starters yet. *)
+  | Reaction_added { message_author_id; user_id; _ } ->
+    (* A reaction on this app's own message is said to the Keeper (RFC
+       a-keeper-uses-slack-to-the-full §3.3). Of the policies only
+       [User_only] narrows it, as for a direct message. *)
+    let on_own_message =
+      Option.fold ~none:false ~some:(is_self cfg.bot_user_id) message_author_id
+      && not (is_self cfg.bot_user_id user_id)
+    in
+    (match cfg.trigger_policy with
+     | User_only id -> turn_if (on_own_message && String.equal user_id id)
+     | All | Mention_only | Mention_or_thread -> turn_if on_own_message)
   | Agent_session_stopped _ ->
     (* The policy chooses which messages start turns. The stop button is not
        a message: it reaches only work that answers its own thread. *)
@@ -309,12 +329,6 @@ let admission (cfg : config) = function
        immediately ACKed; never start a turn. *)
     Turn
   | Ignored_event _ -> Not_a_turn
-;;
-
-let is_self bot_user_id user_id =
-  match bot_user_id with
-  | Some id -> String.equal id user_id
-  | None -> false
 ;;
 
 let ack_effect (env : envelope) =
@@ -379,8 +393,8 @@ let step t ~now_mono input =
              dropped here (loop guard; the gateway keeps its own defense on
              the turn path). *)
           | Message_create { bot_id = None; _ } -> [ Emit_ambient { envelope_id; event = e } ]
-          (* Reactions are never turn-starters (see [admission]); a human
-             reaction is ambient signal, the bot's own reaction is echo. *)
+          (* A reaction on someone else's message is ambient signal; the
+             bot's own reaction is echo. *)
           | Reaction_added { user_id; _ } when not (is_self t.config.bot_user_id user_id) ->
             [ Emit_ambient { envelope_id; event = e } ]
           | Message_create { bot_id = Some _; _ }
@@ -665,14 +679,33 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   | "reaction_added" ->
     let user_id = string_field "user" payload in
     let reaction = string_field "reaction" payload in
+    let event_ts = string_field "event_ts" payload in
     (match object_field "item" payload with
-     | Error _ -> Error "reaction_added event missing item.channel/ts"
+     | Error _ -> Error "reaction_added event missing item"
      | Ok item ->
-       let channel_id = string_field "channel" item in
-       let message_ts = string_field "ts" item in
-       if String.equal channel_id "" || String.equal message_ts "" then
-         Error "reaction_added event missing item.channel/ts"
-       else Ok (Reaction_added { channel_id; message_ts; user_id; reaction }))
+       (match string_field "type" item with
+        | "message" ->
+          let channel_id = string_field "channel" item in
+          let message_ts = string_field "ts" item in
+          if List.exists (String.equal "") [ channel_id; message_ts; user_id; reaction; event_ts ]
+          then Error "reaction_added event missing user/reaction/event_ts/item.channel/item.ts"
+          else
+            Ok
+              (Reaction_added
+                 { channel_id
+                 ; message_ts
+                 ; user_id
+                 ; reaction
+                 ; message_author_id = non_empty_opt (string_field_opt "item_user" payload)
+                 ; conversation =
+                     Option.bind (string_field_opt "channel_type" item)
+                       conversation_kind_of_channel_type
+                 ; event_ts
+                 ; team_id
+                 })
+        | other ->
+          (* A file or a file comment: no message to answer under. *)
+          Ok (Ignored_event ("reaction_added." ^ other))))
   | "agent_session_stopped" ->
     let channel_id = string_field "channel" payload in
     let thread_ts = string_field "thread_ts" payload in

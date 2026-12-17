@@ -8,7 +8,7 @@ module D = Slack_user_directory
 module R = Slack_rest_client
 
 let info ?name ?real_name ?display_name user_id : R.user_info_ok =
-  { user_id; name; real_name; display_name }
+  { user_id; name; real_name; display_name; team_id = Some "T1"; is_bot = Some false }
 
 let directory ?success_ttl_sec ?failure_ttl_sec ~now_ref responses =
   let calls = ref 0 in
@@ -61,6 +61,27 @@ let test_failure_is_cached_on_its_own_ttl () =
   now_ref := 1000.0 +. D.default_failure_ttl_sec +. 1.0;
   ignore (D.display_label t ~user_id:"U1");
   check int "failure ttl expiry retries" 2 !calls
+
+(* A reaction waits on this answer before its ACK. A failure the name cache
+   remembers must not drop the event Slack sends again. *)
+let test_user_info_shares_names_and_asks_again_after_a_failure () =
+  let now_ref = ref 1000.0 in
+  let answers = ref [ Error (R.Network "timeout"); Ok (info ~display_name:"Vincent" "U1") ] in
+  let t =
+    D.create
+      ~fetch:(fun ~user_id:_ ->
+        match !answers with
+        | answer :: rest -> answers := rest; answer
+        | [] -> fail "asked again for a known user")
+      ~now:(fun () -> !now_ref) ()
+  in
+  check bool "the failure is given" true (Result.is_error (D.user_info t ~user_id:"U1"));
+  check (option string) "asked again at once" (Some "T1")
+    (match D.user_info t ~user_id:"U1" with
+     | Ok user -> user.R.team_id
+     | Error error -> failf "unexpected error: %a" R.pp_error error);
+  check (option string) "the name comes from the same answer" (Some "Vincent")
+    (D.display_label t ~user_id:"U1")
 
 let test_mention_rewrite () =
   let now_ref = ref 0.0 in
@@ -142,6 +163,8 @@ let () =
         [
           test_case "success ttl" `Quick test_success_is_cached_within_ttl;
           test_case "failure ttl" `Quick test_failure_is_cached_on_its_own_ttl;
+          test_case "user info after a failure" `Quick
+            test_user_info_shares_names_and_asks_again_after_a_failure;
         ] );
       ( "mentions",
         [

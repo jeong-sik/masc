@@ -29,7 +29,8 @@ type _ path =
   | Turn : takes_guests path  (** A message or a mention that sends the Keeper a turn. *)
   | Ambient : takes_no_guests path
       (** A message the Keeper sits in on: recorded, kept as a stimulus,
-          and woken on. *)
+          and woken on. Also a reaction on the Keeper's message, which is a
+          turn but takes no guest and tells nothing. *)
   | Home : takes_no_guests path
       (** The opener of the app's Messages tab, offered prompts that name
           the Keeper's work. Nothing is told. *)

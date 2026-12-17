@@ -137,6 +137,8 @@ let test_resolve_event_identity_maps_author_names () =
             ; name = Some "vincent"
             ; real_name = None
             ; display_name = Some "Vincent"
+            ; team_id = None
+            ; is_bot = Some false
             }
         else Error (Slack_rest_client.refusal_of_code "user_not_found"))
       ~now:(fun () -> 0.0)

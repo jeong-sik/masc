@@ -389,7 +389,9 @@ Slack-specific setup (`features.agent_view`):
    `reactions:write`, `users:read`, `files:read`, `files:write` → install →
    `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
    channels it was not invited to; add `im:write` only if the Keeper should open
-   new DMs. `reactions:read` authorizes the `reaction_added` bot event,
+   new DMs. `reactions:read` authorizes the `reaction_added` bot event: a
+   person's emoji on a message the Keeper wrote starts a turn in that
+   message's thread, and one on any other message is only counted.
    `reactions:write` lets the gateway add 👀 after the Keeper's queue accepts a
    message and lets `keeper_surface_react` call `reactions.add`. As the turn
    runs, ⏳ replaces 👀, and the end leaves one of ✅ (answered), ❌ (failed)
@@ -397,7 +399,9 @@ Slack-specific setup (`features.agent_view`):
    counted as `turn_state_reaction_error`; the message stays accepted and
    the turn runs.
    `users:read` lets the gateway call `bots.info` (app ID verification for
-   per-Keeper apps) and `users.info` (`Slack_user_directory`), `files:read`
+   per-Keeper apps) and `users.info` (`Slack_user_directory`), which names a
+   writer and says whether whoever reacted is a person and from which
+   workspace, `files:read`
    authorizes downloading inbound Slack image attachments, and `files:write`
    authorizes uploading outbound media and files via Slack's external upload API.
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`,

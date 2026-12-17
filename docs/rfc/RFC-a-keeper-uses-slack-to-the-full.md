@@ -123,8 +123,8 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 하는 중·끝남·실패 표시 | `reactions.add`/`remove` | 됨. ⏳·✅·❌·⏹️ | E1 |
 | Keeper 가 반응 달기 | `reactions.add` | 됨. `keeper_surface_react` | — |
 | Keeper 가 반응 떼기 | `reactions.remove` | 안 됨 | E1 |
-| 사람 반응을 Keeper 에게 | `reaction_added`/`removed` | 안 됨. 숫자만 센다 | E2 |
-| 워크스페이스 이모지 목록 | `emoji.list` | 안 됨 | E2 |
+| 사람 반응을 Keeper 에게 | `reaction_added`/`removed` | Keeper 글에 단 반응은 턴을 연다. 뗀 반응과 다른 글의 반응은 안 됨 | E2b |
+| 워크스페이스 이모지 목록 | `emoji.list` | 안 됨 | E2b |
 
 ### 2.6 스킬·도구·보안
 
@@ -190,25 +190,45 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 
 ### 3.3 E2 — 사람이 단 반응이 Keeper 입력이 된다
 
-`reaction_added`·`reaction_removed` 를 입력 하나로 만든다.
-입력에는 채널, 메시지 ts, 누가, 어떤 이모지, 달았는지·뗐는지, 그 메시지를 쓴 사람을 담는다.
+PR 둘로 나눈다. 먼저 Keeper 글에 단 반응이 턴을 연다(E2a). 그다음 나머지 반응을 기록한다(E2b).
 
-- **누구 메시지인가**: Slack 은 반응 이벤트에 `item_user` 를 싣는다. webhook 으로 올린 메시지에는 없다(reaction_added 문서). 지금은 이 칸을 읽지 않는다(`slack_gateway_state.ml:710-720`). 읽어서 이 앱 봇이 쓴 메시지인지 가린다.
-- **봇 반응 거르기**: 반응 이벤트에는 `bot_id` 가 없다. 지금은 자기 봇만 거른다(`slack_gateway_state.ml:390`).
-  - 다른 Keeper 앱의 봇은 `Slack_apps.keeper_name_of_bot_user_id` 로 거른다. E1 의 👀⏳✅ 가 다른 Keeper 의 입력이 되면 안 된다.
-  - 그 밖의 봇은 `users.info` 의 `is_bot` 으로 거른다. 지금 `Slack_rest_client.user_info_ok` 에는 이 칸이 없어 더한다.
-- **보낸 사람 판정**: 반응 이벤트에는 `user_team`·`team` 이 없다(reaction_added 문서). 메시지처럼 Slack Connect 워크스페이스를 가릴 수 없다.
-  - `users.info` 의 팀으로 채운다. 이 칸도 지금 없어 더한다.
+| 반응 | 하는 일 | 층 |
+|---|---|---|
+| Keeper 가 쓴 메시지에 사람이 달았다 | 멘션 메시지처럼 턴을 연다(사용자 확인, 12-17) | E2a |
+| Keeper 가 쓴 메시지에서 사람이 뗐다 | 기록만 남긴다 | E2b |
+| 다른 메시지에 사람이 달거나 뗐다 | 기록만 남긴다 | E2b |
+| 봇이 달거나 뗐다 | 버린다 | E2a |
+
+masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분기를 만들지 않는다. 뜻은 Keeper 가 정한다.
+
+**E2a — Keeper 글에 단 반응이 턴을 연다**
+
+- **누구 메시지인가**: 반응 이벤트의 `item_user` 가 이 앱의 봇이면 Keeper 가 쓴 메시지다. 이 칸은 webhook 으로 올린 메시지에는 없다. 없으면 Keeper 글이 아니다.
+- **무엇으로 구별하나**: 반응 하나는 채널, 메시지 ts, 단 사람, 이모지, `event_ts` 로 구별한다.
+  - 메시지 ts 를 그대로 쓰면 두 번째 사람의 반응이 첫 사람의 줄과 부딪혀 거절되고, 같은 사람의 두 번째 이모지는 조용히 사라진다.
+  - 이모지 이름에는 `+1`, `::skin-tone-2` 처럼 operation id 에 못 쓰는 글자가 있어 해시로 바꾼다.
+- **봇 거르기**: 반응 이벤트에는 `bot_id` 가 없다.
+  - 다른 Keeper 앱과 공유 앱의 봇은 `Slack_apps.bot_of_another_app` 으로 거른다. E1 의 👀⏳✅ 가 다른 Keeper 의 입력이 되면 안 된다. 이 앱의 봇은 상태 기계가 먼저 거른다.
+  - 그 밖의 봇은 `users.info` 의 `is_bot` 으로 거른다.
+- **보낸 사람 판정**: 반응 이벤트에는 단 사람의 워크스페이스가 없다. `users.info` 의 `team_id` 로 채워 메시지와 같은 문(`Server_slack_sender_gate`)을 지난다.
   - 팀을 모르면 받지 않는다.
-- **무엇을 뜻하는지**: Keeper 가 정한다. masc 는 이모지 이름을 데이터로 넘기고 「✅ 면 승인」 같은 분기를 만들지 않는다.
-- **깨우기**(사용자 확인, 12-17): 새 규칙을 만들지 않고 있는 두 길에 싣는다.
-  - Keeper 가 쓴 메시지에 단 반응은 사람이 Keeper 에게 보낸 입력이다. 멘션 메시지처럼 턴을 연다.
-  - 다른 메시지에 단 반응은 멘션 없는 채널 메시지처럼 주변 기록(attention)으로만 남는다(`server_slack_in_process_gateway.ml:1991-2047`).
-- **대화 기록**: 지금 반응 줄은 `{emoji; reacted_message_id}` 다(`keeper_chat_types.mli:156-159`).
-  - 달았는지·뗐는지 칸이 없다.
-  - `emoji` 는 「유니코드 이모지 또는 name:id」(Discord) 로만 적혀 있다.
-  - 두 칸을 넓히고 `keeper_surface_read` 설명(`config/tools/keeper_surface_read.toml:13-15`)도 고친다.
-- **앱 설정**: `reaction_removed` 이벤트와 `emoji:read` 권한을 더한다. 지금 Discord 만 되는 `keeper_surface_read mode=emojis` 를 Slack 에도 열어 `emoji.list` 를 읽는다.
+  - 거절해도 단 사람에게 알리지 않는다. 이모지 하나에 안내 글이 붙으면 시끄럽다.
+  - 손님의 반응은 받지 않는다. 손님 길은 글만 다룬다.
+- **답이 갈 곳**: 반응 이벤트에는 스레드가 없고, masc 는 자기가 올린 글의 스레드를 적어 두지 않는다. `conversations.replies` 에 그 메시지 ts 를 주면 스레드 안 어느 메시지든 찾아 준다. 돌아온 메시지의 `thread_ts` 로 답하고, 없으면 그 메시지에 스레드를 단다.
+  - 턴을 연 스레드에는 Keeper 가 들어간 것으로 친다. 메시지로 연 턴과 같다. 그 뒤로는 멘션 없이 답해도 턴이 열린다.
+- **DM 인지 알기**: 공유 앱은 DM 이면 워크스페이스의 DM 줄로 Keeper 를 찾는다. `item.channel_type` 은 Slack 문서의 예시에만 있고 설명이 없다. 이 칸이 없으면 `conversations.info` 의 `is_im` 으로 안다.
+- **Slack 에 묻는 일**은 Keeper 글에 단 반응일 때만 한다. 3초 ack 안에 끝나야 해서 모두 합쳐 2초까지 기다린다. 실패하거나 늦으면 ack 하지 않는다. Slack 이 다시 보낸다.
+  - Slack 이 그 글이 없다고 빈 목록을 주면 답할 곳이 없으니 ack 하고 버린다.
+- **턴 상태 표시는 하지 않는다**: 👀⏳✅ 를 달 사람 메시지가 없다. Keeper 자기 글에 달리지 않게 `external_message_id` 를 비운다(`Server_slack_turn_reactions` 는 비면 아무것도 달지 않는다).
+  - 비용: Slack 의 멈춤 버튼이 이 턴을 찾지 못한다. 대시보드에서는 멈출 수 있다.
+- **Keeper 가 읽는 글**: 누가 어떤 이모지를 어느 메시지에 달았는지 한 문장과, 그 메시지 첫머리를 준다.
+- **여러 개를 달면**: operation 은 이모지마다 하나다. Keeper 가 바쁘면 큐가 같은 사람·같은 스레드의 것을 한 턴으로 묶는다(`Keeper_chat_operation_batch`). 한가하면 첫 이모지가 먼저 턴을 열고 나머지가 다음 턴이 된다. 새 시간 창은 만들지 않는다.
+
+**E2b — 나머지 반응을 기록한다**
+
+- 멘션 없는 채널 메시지와 달리 Keeper 를 깨우지 않는다. Discord 의 반응도 깨우지 않는다.
+- 대화 기록의 반응 줄 `{emoji; reacted_message_id}`(`Keeper_chat_types.reaction`)에 달았는지·뗐는지를 더한다. `emoji` 설명에 Slack 이름을 더한다. `keeper_surface_read` 가 이 줄을 보여 준다.
+- **앱 설정**: `reaction_removed` 이벤트와 `emoji:read` 권한을 더한다. `keeper_surface_read mode=emojis` 를 Slack 에도 열어 `emoji.list` 를 읽는다.
 
 ### 3.4 F1 — 받은 파일을 턴 시작 때 모두 읽는다
 

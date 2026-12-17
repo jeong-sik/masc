@@ -59,9 +59,14 @@ let () =
     let revoke () = Masc.Browser_addon_owner.revoke owner in
     Eio.Switch.on_release sw revoke;
     let stopping = Atomic.make false and wake = Eio.Condition.create () in
+    (* [Eio_unix.set_signal] after [Sys.signal]: the handler [Sys.signal]
+       installs alone can land just before the scheduler blocks on stdin and
+       wait for the next input (ocaml/ocaml#13189). *)
     List.iter (fun signal ->
-      let previous = Sys.signal signal (Sys.Signal_handle (fun _ ->
-        Atomic.set stopping true; Eio.Condition.broadcast wake)) in
+      let stop = Sys.Signal_handle (fun _ ->
+        Atomic.set stopping true; Eio.Condition.broadcast wake) in
+      let previous = Sys.signal signal stop in
+      Eio_unix.set_signal signal stop;
       Eio.Switch.on_release sw (fun () -> Sys.set_signal signal previous)) [Sys.sigint;Sys.sigterm];
     let until_stop () =
       match Eio.Fiber.first

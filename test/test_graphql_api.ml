@@ -12054,7 +12054,7 @@ let test_wiki_page_connection_evicted_cursor_anchor () =
   let gamma_cursor =
     first |> member "edges" |> to_list |> List.hd |> member "cursor" |> to_string
   in
-  Unix.unlink (Filename.concat (Tool_wiki.wiki_root ~base_path) gamma_path);
+  Unix.unlink (Filename.concat (Masc.Tool_wiki.wiki_root ~base_path) gamma_path);
   let after =
     exec_ok ~config
       ~variables_json:(`Assoc [ "cursor", `String gamma_cursor ])
@@ -12239,7 +12239,7 @@ let test_wiki_save_mutation () =
       ~query:operation ()
   in
   Alcotest.(check bool) "GET refuses mutation" true (get_refusal.status = `Bad_request);
-  let root = Tool_wiki.wiki_root ~base_path in
+  let root = Masc.Tool_wiki.wiki_root ~base_path in
   Unix.rename root (root ^ ".bak");
   let descriptor = Unix.openfile root [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
   Unix.close descriptor;

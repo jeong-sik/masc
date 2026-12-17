@@ -183,10 +183,10 @@ buttons = [{ label = "승인", value = "approve", style = "primary" }, { label =
 | 종류 | Keeper 가 주는 값 | 만들어지는 것 |
 |---|---|---|
 | `text` | 문자열 | 문자열. `max_chars` 를 넘으면 거절한다 |
-| `number` | 숫자 | 숫자 |
+| `integer` | 정수 | 정수. `min`~`max` 밖이면 거절한다 |
 | `url` | `https://` 문자열 | 문자열. 아래 `https://` 전용 검증과 시크릿 쿼리 가림을 통과해야 한다 |
 | `image` | `{attachment_id 또는 url, alt}` | `{type:"image", slack_file 또는 image_url, alt_text}`. 이 모양은 이미지 블록, 이미지 요소, 카드 그림 자리에 다 맞는다. `attachment_id` 는 호출 도구의 첨부 정책(§3.2·§3.4)을 따르고, `url` 은 Gate 를 거치는 `keeper_surface_post` 에서만 받는다(§3.4) |
-| `rows` | `[["품목","가격"],["사과",1200]]` | 표 줄. 문자열은 `raw_text`, 숫자는 `raw_number` 칸이 된다. 100줄 × 20칸을 넘으면 거절한다 |
+| `rows` | `[["품목","가격"],["사과",1200]]` | 표 줄. 문자열은 `raw_text`, 숫자는 `value` 와 보이는 `text` 를 함께 단 `raw_number` 칸이 된다. 첫 줄은 머리줄이라 문자열만 받는다. 머리줄을 넣어 2~201줄, 1~20칸을 벗어나거나, 줄마다 칸 수가 다르거나, 빈 칸이 있거나, 모든 칸 글자 합이 20,000자를 넘으면 거절한다(Slack `data_table` 문서 한도) |
 | `fields` | `[{label, value}]` | `{type:"mrkdwn", text:"*label*\nvalue"}` 목록. `label` 의 `*`·`\n` 은 굵기 깨짐·줄 위조를 막도록 이스케이프·치환하고, 합친 각 항목 `text` 가 Slack `section.fields` 상한(2,000자)을 넘으면 거절한다 |
 | `buttons` | `[{label, value 또는 url, style?}]` | 버튼 목록. `action_id` 는 masc 가 메시지 전체에서 단조 증가하는 번호 `n` 으로 정한다(§3.6). 템플릿 `value` 는 줄바꿈·제어문자 없는 128자 이하 불투명 토큰으로 제한한다. `once = true` 는 모든 버튼이 `once` 인 최상위 `actions` 블록 슬롯에만 허용한다(`url` 버튼 혼용 금지) |
 | `chart` | `{kind, series 또는 segments, x_label?, y_label?}` | `data_visualization` 의 `chart`. 조각 수·이름 길이를 문서 한도로 검사한다 |
@@ -219,16 +219,19 @@ Slack 이 실제로 받는지는 층 3 실측 스크립트가 템플릿마다 �
 **처음 넣을 템플릿.** Block Kit Builder 의 분류를 본뜨되 문구와 뼈대는 masc 가 새로 쓴다.
 Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인하지 못했다.
 
-| id | Builder 분류 | 뼈대 |
-|---|---|---|
-| `approval` | Approval | 제목, 설명, 항목, 승인 버튼(한 번만, 운영자 인가) |
-| `notification` | Notification | 한 줄 알림, 설명, 링크 버튼, 꼬리말 |
-| `research_result` | Rich Markdown | 제목, `markdown` 본문, 출처 줄 |
-| `catalog` | Search Results | `cards` 캐러셀 |
-| `poll` | Poll | 질문, 선택지 버튼(여러 번), 꼬리말 |
-| `onboarding` | Onboarding | 제목, 단계 `markdown`, 그림, 버튼 |
-| `data_table` | Lists of Information | 제목, `data_table`(`rows`, `page_size`) |
-| `chart` | (Builder 분류 없음) | 제목, `data_visualization` |
+| id | Builder 분류 | 뼈대 | 들어가는 층 |
+|---|---|---|---|
+| `approval` | Approval | 제목, 설명, 항목, 승인 버튼(한 번만, 운영자 인가) | 6 |
+| `notification` | Notification | 한 줄 알림, 설명, 꼬리말(`context`). 링크 버튼은 층 6 에서 더한다 | 3b |
+| `research_result` | Rich Markdown | 제목, `markdown` 본문, 출처 줄(`context`) | 3b |
+| `catalog` | Search Results | `cards` 캐러셀 | 3d |
+| `poll` | Poll | 질문, 선택지 버튼(여러 번), 꼬리말 | 6 |
+| `onboarding` | Onboarding | 제목, 단계 `markdown`, 그림, 버튼 | 6 |
+| `data_table` | Lists of Information | 제목, 한 줄 설명(`context`), `data_table`(`rows`, `page_size`) | 3b |
+| `chart` | (Builder 분류 없음) | 제목, `data_visualization` | 3d |
+
+seed 는 그 seed 가 쓰는 값 종류가 생기는 층에서 넣는다. 값 종류가 없는 seed 는 읽을 때 거절되기 때문이다.
+`alert` 블록은 문서상 모달과 홈 탭에서만 쓸 수 있어 메시지 seed 에 쓰지 않는다.
 
 **Keeper 가 고르는 법.** 읽기 도구 `keeper_surface_slack_templates` 를 더한다.
 인자가 없으면 id·분류·한 줄 설명 목록을 준다. `id` 를 주면 빈칸 종류와 예시 값을 준다.
@@ -364,10 +367,13 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 0 | 이 RFC. 시험 앱에 `files:read`·`files:write` 를 더해 남은 실측을 한다(§8 앞 세 줄, §6 의 세션 스레드 줄) | §6 표의 「재지 못함」 줄이 채워진다 |
 | 1 | 거절 이유 돌려주기(§3.1) | 일부러 `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
 | 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 템플릿 중첩 `attachment_id` 가 Gate 입력과 50블록 사전 계산에 포함된다. 블록 49개와 이미지 한 개는 보존하고 50개와 이미지 한 개는 업로드 전에 거절한다. 본문 게시 뒤 파일만 거절되면 해당 파일 재시도 후에도 본문은 한 번만 보인다 |
-| 3 | 템플릿 읽기·검사·채우기, 읽기 도구, seed 8개(§3.3) | seed 8개를 예시로 채워 보낸 결과가 모두 `ok` 다. `fields` 2,000자·`*`/`\n` 치환, `value` 128자 제한, `https://` 전용 URL·시크릿 쿼리 가림, `once` 단독 `actions` 제약, 단조 증가 `n` 이 검사된다 |
+| 3a | 템플릿 읽기·검사·채우기(§3.3). 값 종류는 `text`·`integer`·`rows` | 노드 바꾸기, optional 블록 빼기, 값 종류별 거절, 한 번만 훑기가 각각 시험된다 |
+| 3b | 바이너리 안 seed 목록, seed 3개(`data_table`·`research_result`·`notification`) | seed 가 모두 읽히고 예시로 채워진다. 깨진 파일과 이름이 틀린 파일은 목록에서 빠지지 않고 거절 이유와 함께 남는다 |
+| 3c | 읽기 도구 `keeper_surface_slack_templates`, `keeper_surface_post(template=…)` | 3b seed 를 예시로 채워 보낸 결과가 모두 `ok` 다 |
+| 3d | 값 종류 `fields`·`url`·`image`·`chart`·`cards`, seed `catalog`·`chart` | `fields` 2,000자·`*`/`\n` 치환, `https://` 전용 URL·시크릿 쿼리 가림이 검사된다. 새 seed 를 예시로 채워 보낸 결과가 `ok` 다 |
 | 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 출처를 확인할 수 없는 원시 `slack_file` 참조는 거절된다. `cards[].image`에 `Connector_inbound` 첨부를 넣으면 업로드와 게시가 모두 0건이다 |
 | 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 hard cut 전환은 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
-| 6 | 템플릿 버튼(§3.6) | `Mention_or_thread` 연결에서 `approval` 템플릿과 직접 쓴 승인 버튼을 각각 보내면 둘 다 거절되고 업로드·게시가 0건이다. 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |
+| 6 | 템플릿 버튼(§3.6), seed `approval`·`poll`·`onboarding`, `notification` 링크 버튼 | `value` 128자 제한, `once` 단독 `actions` 제약, 단조 증가 `n` 이 검사된다. `Mention_or_thread` 연결에서 `approval` 템플릿과 직접 쓴 승인 버튼을 각각 보내면 둘 다 거절되고 업로드·게시가 0건이다. 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |
 
 층 1 은 혼자 쓸모가 있고 작다. 먼저 낸다.
 

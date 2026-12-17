@@ -74,6 +74,11 @@ let workspace_connection_file = "connection.toml"
    nothing reads it. *)
 let patch_templates_dirname = "patch-templates"
 
+(* Slack Block Kit templates a Keeper fills (RFC
+   a-keeper-answers-slack-with-rich-blocks-and-files 3.3). Read from the binary
+   in place for the same reason as patch templates. *)
+let slack_templates_dirname = "slack-templates"
+
 (* Keeper OAuth provider declarations and shared setup guides are converged on
    server boot by Managed_asset_sync (with SHA-256 manifests and override
    promotion), so fresh-root seeding does not drop unmanaged copies without a
@@ -93,6 +98,7 @@ let seeds_into_fresh_config_root rel =
   && (not (String.equal (Filename.basename rel) "keeper.env"))
   && (not (String.equal rel workspace_connection_file))
   && (not (String.equal first_segment patch_templates_dirname))
+  && (not (String.equal first_segment slack_templates_dirname))
   && (not (String.equal first_segment identity_dirname))
   && (not (String.equal first_segment identity_client_setup_dirname))
   && (not (String.equal first_segment keepers_runtime_dirname))

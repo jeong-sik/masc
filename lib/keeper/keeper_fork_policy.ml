@@ -1,5 +1,6 @@
 type enrollment =
-  { slots : int
+  { uid : Keeper_id.Uid.t
+  ; slots : int
   ; panels : (string * string list) list
   }
 
@@ -41,10 +42,12 @@ let panel installation node =
   else Ok outputs
 ;;
 
-let enrollment keeper node =
+let parse_enrollment keeper node =
   let* _ = Keeper_id.Keeper_name.of_string keeper in
   let* fields = Otoml.find_result node Otoml.get_table [] in
-  let* () = exact_keys ["slots"; "panels"] fields in
+  let* () = exact_keys ["keeper_id"; "slots"; "panels"] fields in
+  let* id = Otoml.find_result node Otoml.get_string ["keeper_id"] in
+  let* uid = Keeper_id.Uid.of_string id |> Result.map_error (fun _ -> "invalid keeper_id") in
   let* slots = Otoml.find_result node Otoml.get_integer ["slots"] in
   if slots < 0 then Error "slots must be nonnegative"
   else
@@ -55,7 +58,7 @@ let enrollment keeper node =
         let* rows = Otoml.find_result bindings Otoml.get_table [] in
         map_entries panel rows
     in
-    { slots; panels }
+    { uid; slots; panels }
 ;;
 
 let parse text =
@@ -66,7 +69,7 @@ let parse text =
   | [] -> Ok []
   | _ :: _ ->
     let* keepers = Otoml.find_result root Otoml.get_table ["keepers"] in
-    map_entries enrollment keepers
+    map_entries parse_enrollment keepers
 ;;
 
 let load ~base_path =
@@ -83,15 +86,32 @@ let load ~base_path =
 
 let is_empty = List.is_empty
 
-let enrolled policy ~keeper = List.mem_assoc keeper policy
-
-let slots policy ~keeper =
-  match List.assoc_opt keeper policy with None -> 0 | Some row -> row.slots
+let binding policy ~keeper ~uid =
+  match List.assoc_opt keeper policy with
+  | None -> Keeper_fork_report.Unconfigured
+  | Some row ->
+    if Keeper_fork_laws.eligible Keeper_id.Uid.equal Private false row.uid uid
+    then Keeper_fork_report.Configured row.slots
+    else Keeper_fork_report.Unbound row.slots
 ;;
 
-let allows_panel policy ~keeper ~installation ~output =
+let observe ~base_path ~keeper ~uid =
+  match load ~base_path with
+  | Error _ -> Keeper_fork_report.Unreadable
+  | Ok p -> binding p ~keeper ~uid
+;;
+
+let slots policy ~keeper ~uid =
+  match binding policy ~keeper ~uid with
+  | Configured n -> n
+  | Unconfigured | Unbound _ | Unreadable -> 0
+;;
+
+let allows_panel policy ~keeper ~uid ~reactive ~installation ~output =
   match List.assoc_opt keeper policy with
   | None -> false
-  | Some { slots; panels } ->
-    slots > 0 && Option.exists (List.mem output) (List.assoc_opt installation panels)
+  | Some row ->
+    row.slots > 0
+    && Keeper_fork_laws.eligible Keeper_id.Uid.equal Scoped reactive row.uid uid
+    && Option.exists (List.mem output) (List.assoc_opt installation row.panels)
 ;;

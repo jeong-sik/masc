@@ -11,25 +11,25 @@ let describe = function
     Keeper_fork_store.describe e
 ;;
 
-let enrollment ~base_path ~keeper =
-  match Policy.load ~base_path with
-  | Error _ -> Report.Unreadable
-  | Ok policy when Policy.enrolled policy ~keeper -> Report.Configured (Policy.slots policy ~keeper)
-  | Ok _ -> Report.Unconfigured
-;;
-
 let inspect base_path keeper_name before limit =
   let ( let* ) = Result.bind in
-  let* keeper = Keeper_id.Keeper_name.of_string keeper_name in
-  let keeper = Keeper_id.Keeper_name.to_string keeper in
+  let* name = Keeper_id.Keeper_name.of_string keeper_name in
+  let keeper = Keeper_id.Keeper_name.to_string name in
   let* workspace =
     Workspace_root.resolve_current ~flag:(Some base_path)
     |> Result.map_error Workspace_root.error_message in
   let base_path = workspace.Workspace_root.root in
   let directory = Common.masc_dir_from_base_path ~base_path in
-  let enrollment = enrollment ~base_path ~keeper in
-  Report.inspect ~directory ~keeper ~enrollment ~before ~limit
-  |> Result.map_error describe
+  let uid = Masc.Keeper_storage.current_uid ~base_path name in
+  let enrollment = Policy.observe ~base_path ~keeper ~uid in
+  let* report = Report.inspect ~directory ~keeper ~enrollment ~before ~limit
+      |> Result.map_error describe in
+  let identity = match uid with
+    | Some uid -> `String (Keeper_id.Uid.to_string uid)
+    | None -> `Null in
+  match report with
+  | `Assoc fields -> Ok (`Assoc (("keeper_id",identity) :: fields))
+  | _ -> Error "invalid fork report"
 ;;
 
 let run base_path keeper_name before limit =

@@ -10,7 +10,12 @@ val one_destination : Keeper_continuation_channel.t option list -> bool
 val parse : string -> (t, string) result
 val load : base_path:string -> (t, string) result
 val is_empty : t -> bool
-val enrolled : t -> keeper:string -> bool
-val slots : t -> keeper:string -> int
-val allows_panel : t -> keeper:string -> installation:string -> output:string -> bool
-(** Exact installation and output. A general fork never grants an effect. *)
+val binding : t -> keeper:string -> uid:Keeper_id.Uid.t option -> Keeper_fork_report.enrollment
+val observe : base_path:string -> keeper:string -> uid:Keeper_id.Uid.t option ->
+  Keeper_fork_report.enrollment
+(** A name match without a matching current UID confers no permission. *)
+val slots : t -> keeper:string -> uid:Keeper_id.Uid.t option -> int
+val allows_panel : t -> keeper:string -> uid:Keeper_id.Uid.t option ->
+  reactive:bool -> installation:string -> output:string -> bool
+(** The registered identity must also have current reaction authority and
+    an explicit grant for this installation and output. *)

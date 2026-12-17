@@ -25,6 +25,9 @@ type scope =
 | Private
 | Scoped
 
+val eligible :
+  ('a1 -> 'a1 -> bool) -> scope -> bool -> 'a1 -> 'a1 option -> bool
+
 type clearance =
 | Authorized
 | Revoked

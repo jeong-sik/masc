@@ -183,13 +183,16 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
 let invitation ~(config : Workspace.config) ~keeper ~event =
   let base_path = config.base_path in
   let* policy = Policy.load ~base_path in
-  if Policy.slots policy ~keeper = 0 then Ok None
+  let uid = Option.bind (Keeper_registry.get ~base_path keeper) (fun entry -> entry.meta.keeper_id) in
+  if Policy.slots policy ~keeper ~uid = 0 then Ok None
   else
     let* found = delivery ~config ~keeper ~event in
     match found with
-    | Some d when Policy.allows_panel policy ~keeper ~installation:d.origin.installation_id
-                    ~output:d.origin.output_id ->
+    | Some d ->
       let* host = Access.capture ~base_path ~keeper in
+      if not (Access.allows_panel host ~installation:d.origin.installation_id
+                ~output:d.origin.output_id) then Ok None
+      else
       (* A named installation can still be starting when Patchbay
          replays its event. Retain only the opaque address. A present
          but disallowed tool surface still refuses the admission. *)
@@ -197,7 +200,7 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
       let source = Keeper_fork.Panel_delivery
           {installation=d.origin.installation_id; output=d.origin.output_id; event} in
       Some (Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source)
-    | None | Some _ -> Ok None
+    | None -> Ok None
 ;;
 
 let live ?reject_replaced ~(config : Workspace.config) (row : Store.row) =

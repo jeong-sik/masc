@@ -122,7 +122,10 @@ let start ~sw ~base_path ~(panel : panel) =
   let io : Runner.io = {run = (fun f -> Systhread_host.run ~label:"keeper-fork-journal" f)} in
   let slots ~keeper =
     match Policy.load ~base_path with
-    | Ok p -> Policy.slots p ~keeper
+    | Ok p ->
+      (match Keeper_registry.get ~base_path keeper with
+       | Some entry -> Policy.slots p ~keeper ~uid:entry.meta.keeper_id
+       | None -> 0)
     | Error why -> error ~keeper:(Some keeper) why; 0
   in
   let active_owner ~keeper =

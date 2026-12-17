@@ -11,7 +11,7 @@
 (test
  (name test_keeper_fork_policy)
  (modules test_keeper_fork_policy)
- (libraries alcotest masc masc.keeper_runtime unix))
+ (libraries alcotest masc masc.keeper_fork masc.keeper_registry masc.keeper_runtime unix))
 
 (test
  (name test_keeper_fork_radio)

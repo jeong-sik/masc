@@ -75,14 +75,20 @@ let current_profile ~base_path ~keeper =
 
 let capture ~base_path ~keeper =
   let* policy = Policy.load ~base_path in
-  if Policy.slots policy ~keeper <= 0 then Error "forks disabled for this Keeper"
+  let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
+  if Policy.slots policy ~keeper ~uid:meta.keeper_id <= 0
+  then Error "forks disabled for this Keeper identity"
   else
-    let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
     let* route = Keeper_isolated_runtime.fork_route ~keeper_name:keeper
       |> Option.to_result ~none:"no assigned model supports isolated work without tools" in
     let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
     if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;policy;basis}
     else Error "lifecycle changed while capturing the Keeper"
+;;
+
+let allows_panel host ~installation ~output =
+  Policy.allows_panel host.policy ~keeper:host.meta.name ~uid:host.meta.keeper_id
+    ~reactive:(Keeper_lifecycle_gate_env.enabled Reactive host.meta) ~installation ~output
 ;;
 
 let recheck ~base_path (snapshot : Keeper_fork.input) =
@@ -94,9 +100,9 @@ let recheck ~base_path (snapshot : Keeper_fork.input) =
   else
     match snapshot.source with
     | Thought _ -> Ok live
-    | Panel p when Policy.allows_panel live.policy ~keeper
+    | Panel p when allows_panel live
                       ~installation:p.installation ~output:p.output -> Ok live
-    | Panel_delivery p when Policy.allows_panel live.policy ~keeper
+    | Panel_delivery p when allows_panel live
                                ~installation:p.installation ~output:p.output -> Ok live
     | Panel _ | Panel_delivery _ -> Error "panel enrollment changed"
 ;;

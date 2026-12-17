@@ -90,6 +90,43 @@ End Admission.
     target, its revision and current authority. An ordinary thought cannot
     begin an effect, even with that witness. *)
 Inductive scope := Private | Scoped.
+(** Names route work. Only the live identity that the operator enrolled
+    may start it. A radio invitation additionally requires reactions.
+    This governs new work, never delivery of an existing receipt. *)
+Section Enrollment.
+Context {uid : Type}.
+Variable equal : uid -> uid -> bool.
+Hypothesis equal_spec : forall a b, equal a b = true <-> a = b.
+
+Definition eligible (mode : scope) (reactive : bool) (expected : uid)
+    (current : option uid) : bool :=
+  match current with
+  | None => false
+  | Some live => equal expected live &&
+      match mode with Private => true | Scoped => reactive end
+  end.
+
+Theorem eligible_iff mode reactive expected current :
+  eligible mode reactive expected current = true <->
+    current = Some expected /\ (mode = Private \/ reactive = true).
+Proof.
+  destruct current as [live|].
+  - unfold eligible. rewrite andb_true_iff, equal_spec.
+    destruct mode; simpl; intuition congruence.
+  - simpl; intuition congruence.
+Qed.
+
+Theorem successor_cannot_start mode reactive expected live :
+  live <> expected -> eligible mode reactive expected (Some live) = false.
+Proof.
+  intros H. apply not_true_is_false. rewrite eligible_iff. intuition congruence.
+Qed.
+
+Theorem reactions_disabled expected current :
+  eligible Scoped false expected current = false.
+Proof. destruct current; simpl; auto. now rewrite andb_false_r. Qed.
+End Enrollment.
+
 Inductive clearance := Authorized | Revoked | Stale | Unreadable.
 Inductive delivery := Accepted | Already_accepted | Not_confirmed.
 Inductive basis := Same_basis | Changed_basis | Missing_basis.

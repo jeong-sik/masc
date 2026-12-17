@@ -1,6 +1,9 @@
 From MascKeeperFork Require Import KeeperForkLaws.
 From MascKeeperFork Require Composition.
 
+Print Assumptions eligible_iff.
+Print Assumptions successor_cannot_start.
+Print Assumptions reactions_disabled.
 Print Assumptions pick_first.
 Print Assumptions within_capacity.
 Print Assumptions no_conflict.

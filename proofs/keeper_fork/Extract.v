@@ -12,5 +12,5 @@ Extract Inlined Constant List.length => "Stdlib.List.length".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "keeper_fork_laws.ml" schedule relevance_of occupied settled transition quarantined replay_delivery issue_allowed reserve prepared may_launch
+Extraction "keeper_fork_laws.ml" schedule eligible relevance_of occupied settled transition quarantined replay_delivery issue_allowed reserve prepared may_launch
   model_admission before_request question_guard next_grace lost_read recovery_committed can_recheck.

@@ -58,6 +58,17 @@ type scope =
 | Private
 | Scoped
 
+(** val eligible :
+    ('a1 -> 'a1 -> bool) -> scope -> bool -> 'a1 -> 'a1 option -> bool **)
+
+let eligible equal mode reactive expected = function
+| Some live ->
+  (&&) (equal expected live)
+    (match mode with
+     | Private -> true
+     | Scoped -> reactive)
+| None -> false
+
 type clearance =
 | Authorized
 | Revoked

@@ -537,11 +537,12 @@ let test_fork_replay_and_delivery () =
             (Config_dir_resolver.base_path_config_root ~cwd:(Sys.getcwd ()) base_path) root;
           Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:(Some Docker)
             ~sandbox_image:"base" keeper;
+          let uid = Keeper_id.Uid.generate () |> Keeper_id.Uid.to_string in
           let enroll slots =
             Out_channel.with_open_bin (Filename.concat root "keeper-forks.toml")
-              (fun oc -> Printf.fprintf oc "[keepers.%s]\nslots = %d\n" keeper slots) in
+              (fun oc -> Printf.fprintf oc "[keepers.%s]\nkeeper_id = %S\nslots = %d\n" keeper uid slots) in
           let meta = require (Masc_test_deps.meta_of_json_fixture
-            (`Assoc ["name", `String keeper; "trace_id", `String "fork-test"])) in
+            (`Assoc ["name", `String keeper; "keeper_id", `String uid; "trace_id", `String "fork-test"])) in
           let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
           let registered = Keeper_registry.For_testing.register ~base_path keeper meta in
           Eio.Switch.on_release sw Keeper_registry.For_testing.clear;

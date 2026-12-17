@@ -22,9 +22,11 @@ can outlast one empty poll over a still screen. It does not establish that Space
 caused the transition or that every transition needs that instruction count.
 
 That worker returned at the first such poll. `masc_dos_press` now waits for
-eight of them since the last new screen, which gets past the game's common pause
-of about 300,000 steps. Pauses of about 1,000,000 steps also occur, and the
-default call still returns in front of what follows them.
+twenty-four of them since the last new screen, which gets past the game's
+pauses of about 300,000 and about 1,000,000 steps. A longer pause can still end
+the default call in front of what follows it. A screen that keeps moving, such
+as a battle animation, can run the call to its 4,000,000-step budget and come
+back with `settled: false`; read that picture before deciding what to send.
 
 When a visible prompt calls for one key and the default call returns too early:
 

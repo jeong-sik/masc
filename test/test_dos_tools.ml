@@ -1741,7 +1741,7 @@ let test_attached_input_can_run_past_a_settling_observation () =
         (number "steps_run" short);
       check bool "a short final reading cannot settle the screen" true
         (member "settled" short = Some (`Bool false));
-      check bool "eight full readings settle the same screen" true
+      check bool "rest_readings full readings settle the same screen" true
         (member "settled" (step minimum) = Some (`Bool true));
       ignore (load ());
       let sequence = call "masc_dos_press" ["keys", `List [`String "a"; `String "b"]] in

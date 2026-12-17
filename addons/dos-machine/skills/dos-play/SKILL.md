@@ -40,12 +40,14 @@ what it says, and `frame_nonblack` only tells that the picture changed.
 ## Pressing and waiting
 
 By default `masc_dos_press`, `masc_dos_type` and `masc_dos_step` return once the
-screen is at rest: the program has polled an empty keyboard in eight
+screen is at rest: the program has polled an empty keyboard in twenty-four
 50,000-step readings since its last new screen. `settled: true` reports that. A
 blinking prompt is at rest. A game that holds a still screen for longer in the
 middle of a timed transition looks the same; this is not proof that its final
-prompt is ready. After `masc_dos_load`, `settled: true` says less: one empty
-poll over an unchanged screen.
+prompt is ready. A `steps` allowance under 1,200,000 cannot reach rest, and a
+screen that keeps moving can spend the whole budget; both come back with
+`settled: false` and the screen as it stands. After `masc_dos_load`,
+`settled: true` says less: one empty poll over an unchanged screen.
 `waiting_for_key` also records an empty-ring observation, not guest acceptance.
 
 For one input followed by an explicit run, pass `until_ready: false` with the

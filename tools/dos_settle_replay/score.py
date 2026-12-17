@@ -133,7 +133,7 @@ def no_new_screen(k: int) -> Rule:
 
 RULES: tuple[tuple[str, Rule], ...] = (
     *((f'unchanged {k}', unchanged(k)) for k in (1, 2, 3, 4)),
-    *((f'no new screen {k}', no_new_screen(k)) for k in (4, 6, 7, 8, 10, 12, 16)),
+    *((f'no new screen {k}', no_new_screen(k)) for k in (6, 8, 16, 20, 22, 24, 28)),
 )
 
 

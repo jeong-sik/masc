@@ -66,6 +66,7 @@ import {
   pushShellToast,
   railExpanded,
   recordIncident,
+  readPendingHitlNow,
   refreshPendingHitl,
   resetShellStateForTests,
   shellToasts,
@@ -846,6 +847,58 @@ describe('Proposal A+ Shell components', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('drops a read that does not answer when a person asks to read now, and reads at once', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const signals: AbortSignal[] = []
+    let hang = true
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (!isKeeperAsksOpenRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+      if (init?.signal) signals.push(init.signal)
+      if (hang) return new Promise<Response>(() => {})
+      return hitlJson({ data: gqlKeeperAsksListData() })
+    })
+    void refreshPendingHitl(fetchImpl)
+    await waitFor(() => expect(signals).toHaveLength(1))
+
+    hang = false
+    await readPendingHitlNow(fetchImpl)
+    expect(signals).toHaveLength(2)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(hitlSourceStatus.value.asks.kind).toBe('ok')
+    expect(hitlLoading.value).toBe(false)
+  })
+
+  it('reads again after a read now when the list changed during the read it dropped', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    let asksRequests = 0
+    let release!: () => void
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (!isKeeperAsksOpenRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+      asksRequests += 1
+      if (asksRequests > 1) return hitlJson({ data: gqlKeeperAsksListData([gqlKeeperAsk({ askId: 'ask-after' })]) })
+      return new Promise<Response>(resolve => {
+        release = () => resolve(hitlJson({ data: gqlKeeperAsksListData([gqlKeeperAsk({ askId: 'ask-before' })]) }))
+      })
+    })
+    // The notification feed and Inbox read the same query with no deadline, so the request the shell
+    // drops stays out, and the shell's next read is answered by it.
+    const held = readOpenKeeperAsks({ fetchImpl })
+    await waitFor(() => expect(asksRequests).toBe(1))
+    void refreshPendingHitl(fetchImpl, { sources: ['asks'] })
+    // The list changes while that request is out.
+    void refreshPendingHitl(fetchImpl, { sources: ['asks'] })
+    const readNow = readPendingHitlNow(fetchImpl)
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    release()
+    await held
+    // The read now settles once the read that follows has answered, as a read coalesced into one does.
+    await readNow
+    expect(pendingAsks.value.map(ask => ask.askId)).toEqual(['ask-after'])
+    expect(asksRequests).toBe(2)
   })
 
   it('leaves an in-flight full refresh intact when a rejected source notifies', async () => {

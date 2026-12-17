@@ -1488,6 +1488,14 @@ function fetchSingleHitlSource(
   })
 }
 
+/** Settles once [read] has ended and the read of [key] that followed it, if one did, has answered. */
+function untilFollowingRead(key: HitlSourceKey, startEpoch: number, read: Promise<void>): Promise<void> {
+  return read.catch(() => undefined).then(() => {
+    const follow = inflightHitlBySource.get(key)
+    return follow && follow.epoch === startEpoch ? follow.promise : undefined
+  })
+}
+
 function runHitlSource(
   key: HitlSourceKey,
   startEpoch: number,
@@ -1497,6 +1505,7 @@ function runHitlSource(
   explicit: boolean,
 ): Promise<void> {
   const existing = inflightHitlBySource.get(key)
+  let owed: Pick<InflightHitlSource, 'dirtyExplicit' | 'dirtyFetchImpl' | 'dirtyTimeoutMs'> | undefined
   if (existing) {
     if (existing.epoch === startEpoch && !existing.controller.signal.aborted) {
       // Coalesce into one trailing pass instead of aborting the in-flight read
@@ -1505,10 +1514,16 @@ function runHitlSource(
       existing.dirtyExplicit = existing.dirtyExplicit || explicit
       existing.dirtyFetchImpl = fetchImpl
       existing.dirtyTimeoutMs = timeoutMs
-      return existing.promise.catch(() => undefined).then(() => {
-        const follow = inflightHitlBySource.get(key)
-        return follow && follow.epoch === startEpoch ? follow.promise : undefined
-      })
+      return untilFollowingRead(key, startEpoch, existing.promise)
+    }
+    // A change announced while the dropped read was out is still owed a read. The read that replaces it
+    // can be answered by the same request when another reader holds it, so it may predate the change.
+    if (existing.epoch === startEpoch && existing.dirty) {
+      owed = {
+        dirtyExplicit: existing.dirtyExplicit,
+        dirtyFetchImpl: existing.dirtyFetchImpl,
+        dirtyTimeoutMs: existing.dirtyTimeoutMs,
+      }
     }
     existing.dirty = false
     existing.dirtyExplicit = false
@@ -1522,10 +1537,10 @@ function runHitlSource(
     controller: ctrl,
     epoch: startEpoch,
     promise: Promise.resolve(),
-    dirty: false,
-    dirtyExplicit: false,
-    dirtyFetchImpl: undefined,
-    dirtyTimeoutMs: undefined,
+    dirty: owed !== undefined,
+    dirtyExplicit: owed?.dirtyExplicit ?? false,
+    dirtyFetchImpl: owed?.dirtyFetchImpl,
+    dirtyTimeoutMs: owed?.dirtyTimeoutMs,
   }
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
@@ -1560,7 +1575,8 @@ function runHitlSource(
     }
   })
   entry.promise = job
-  return job
+  // A caller that replaced a read owing a change is answered by the read that follows, as a coalesced caller is.
+  return owed === undefined ? job : untilFollowingRead(key, startEpoch, job)
 }
 
 /**
@@ -1574,9 +1590,8 @@ export function rereadHitlAfterDecision(keys: readonly HitlSourceKey[], fetchImp
   for (const key of keys) {
     const existing = inflightHitlBySource.get(key)
     if (!existing || existing.epoch !== epoch) continue
-    const { dirtyExplicit } = existing
     existing.controller.abort()
-    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, dirtyExplicit)
+    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, false)
   }
 }
 
@@ -1612,6 +1627,19 @@ export async function refreshPendingHitl(
     jobs.push(runHitlSource(key, startEpoch, workspaceId, fetchImpl, opts?.timeoutMs, explicit))
   }
   await Promise.all(jobs)
+}
+
+/**
+ * A person asked to see the five lists now. A read still out may be the one that does not answer, and
+ * waiting for it would hold the answer until its deadline, so it is dropped and every list is read anew.
+ * A list the server refused is read too.
+ */
+export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
+  const epoch = currentSessionEpoch()
+  for (const entry of inflightHitlBySource.values()) {
+    if (entry.epoch === epoch) entry.controller.abort()
+  }
+  return refreshPendingHitl(fetchImpl)
 }
 
 export async function submitFastToolApproval(

@@ -38,7 +38,7 @@ import {
   pendingGateApprovals,
   pendingGoalConfirmations,
   pushShellToast,
-  refreshPendingHitl,
+  readPendingHitlNow,
   submitFastToolApproval,
   toggleQueueContextOverlay,
   uncheckedHitlStatusLabel,
@@ -234,7 +234,7 @@ export function FastApprovalStrip(): ReactElement | null {
           onRefresh=${() => {
             setCapturedRevision(headApproval.revision)
             setCapturedEpoch(sessionEpoch.peek())
-            void refreshPendingHitl()
+            void readPendingHitlNow()
           }}
         >
           ${(lockState: TargetLockState) => html`

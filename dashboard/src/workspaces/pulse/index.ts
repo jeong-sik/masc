@@ -73,7 +73,7 @@ import {
   pendingGateApprovals,
   pendingGoalConfirmations,
   pendingVerifications,
-  refreshPendingHitl,
+  readPendingHitlNow,
 } from '../../shell/shell-state'
 import {
   attentionDetailLine,
@@ -305,7 +305,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const refreshAll = useCallback(async () => {
     await Promise.all([
       refresh('manual'),
-      refreshPendingHitl(),
+      readPendingHitlNow(),
     ])
   }, [refresh])
 

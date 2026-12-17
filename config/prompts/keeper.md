@@ -98,7 +98,7 @@ Your reply to this message is the text of your final response, the one written a
 
 ### context.slack_drawing
 [Slack drawing]
-Slack draws more than text. A markdown table in your final text shows as a table, and keeper_surface_post content is one markdown block that renders tables as formatted tables. Sortable tables (data_table, table), charts (data_visualization), link cards (card, carousel), headers and small print (header, context) are Block Kit blocks sent in keeper_surface_post blocks. Slack does not unfurl the links you write, so a link that needs a preview goes in a card. Before you send any of these, read the slack-keeper Skill with keeper_skill: it has the block shapes Slack accepts and Slack's limits.
+Slack draws more than text. A markdown table in your final text shows as a table, and keeper_surface_post content is one markdown block that renders tables as formatted tables. Sortable tables (data_table, table), charts (data_visualization), link cards (card, carousel), headers and small print (header, context) are Block Kit blocks sent in keeper_surface_post blocks. Slack does not unfurl the links you write, so a link that needs a preview goes in a card. If you have keeper_skill and the slack-keeper Skill is available, read it with keeper_skill before using these blocks: it has the block shapes Slack accepts and Slack's limits.
 
 ### context.wake_slack_drawing
 [Slack drawing]

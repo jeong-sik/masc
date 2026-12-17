@@ -7,6 +7,7 @@ description: "Answers on Slack with what Slack draws: Block Kit tables (data_tab
 
 Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 미리보기가 필요한 링크가 들어가면 블록으로 답한다.
 블록 표는 Slack 이 쪽 넘김·열 정렬·검색을 붙이고, 숫자만 있는 열은 숫자 순서로 정렬한다.
+마크다운 표도 표로 그려지지만 정렬·검색·쪽 넘김이 없다.
 몇 문장짜리 대화 답은 평소처럼 글로 쓴다.
 
 ## 어느 길이 무엇을 그리나
@@ -14,7 +15,7 @@ Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 
 | 쓰는 곳 | Slack 에 보이는 것 |
 |---|---|
 | 평소 답(도구 없이 턴을 끝내는 글) | 표준 Markdown. 마크다운 표도 표로 그려진다(2026-12-14, Keeper 앱 DM 실측) |
-| `keeper_surface_post` 의 `content` 만 | Slack `markdown` 블록 하나. 이 블록은 표·체크리스트·가로줄·코드 색칠을 그리지 않는다 |
+| `keeper_surface_post` 의 `content` 만 | Slack `markdown` 블록 하나. 표·체크리스트·가로줄·코드 색칠도 그린다(Slack 문서). 그림 문법은 링크 글자가 된다 |
 | `keeper_surface_post` 의 `blocks` | 준 Block Kit 블록 그대로. `content` 는 알림과 미리보기에 쓰인다 |
 
 「Slack 은 표를 못 그린다」는 틀린 말이다. 표를 글로 풀어 쓰거나 코드 블록에 넣지 않는다.
@@ -36,7 +37,7 @@ keeper_surface_post(surface = "slack", content = "기한 지난 작업 2건", bl
 | 보여 줄 것 | 블록 | 한도 |
 |---|---|---|
 | 큰 제목 | `header`, `text` 는 `plain_text` | 150자 |
-| 본문 | `markdown` | 12,000자. 표는 그리지 않는다 |
+| 본문, 작은 표 | `markdown` | 메시지 안 모든 `markdown` 블록 글자 합 12,000자 |
 | 짧은 설명·출처·꼬리말 | `context`, 요소는 `mrkdwn` 글 | 요소 10개, 요소마다 3,000자. 작은 회색 글씨로 보인다 |
 | 정렬·검색이 필요 없는 작은 표 | `table` | 100줄, 20칸. 메시지 안 모든 `table` 칸 글자 합 10,000자 |
 | 줄이 많거나 정렬·검색할 표 | `data_table` | 머리줄 포함 2~201줄, 20칸, `caption` 필수, `page_size` 1~100. 메시지 안 칸 글자 합 20,000자 |
@@ -157,7 +158,7 @@ Slack API error: invalid_blocks
 
 ## 함정
 
-- `keeper_surface_post` 의 `content` 에 마크다운 표를 넣고 `blocks` 없이 보내면 표가 글자로 남는다. 표는 `blocks` 로 보낸다.
+- 줄이 많거나 비교할 표를 마크다운 표로 보내지 않는다. 그려지기는 하지만 정렬·검색·쪽 넘김이 없어 긴 표를 읽기 어렵다. `data_table` 로 보낸다.
 - 블록 메시지를 보내기 전에 글로 길게 설명하지 않는다. 그 글은 도구를 부를 때 지워진다.
 - 숫자 칸 `text` 에는 읽는 모양(`1,250`, `12.5%`)을 쓰고 `value` 에는 숫자만 넣는다.
 - 카드에 `icon`·`hero_image` 를 달지 않는다. Slack 은 그림 주소를 가져가므로, 링크 펼침을 끈 까닭이 그림 주소에도 똑같이 걸린다.

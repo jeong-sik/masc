@@ -349,6 +349,13 @@
  (modules test_completion_repair_delivery)
  (libraries masc_test_deps))
 
+; A Task rejection that names flaws and the Task's chain of such rejections.
+(test
+ (name test_rejection_flaws)
+ (modules test_rejection_flaws)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries masc_test_deps masc.failure_progress_laws))
+
 (test
  (name test_keeper_efficiency)
  (modules test_keeper_efficiency)

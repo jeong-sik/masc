@@ -7,10 +7,6 @@
 
 (** {1 Environment-variable parsing} *)
 
-val int_of_env_default :
-  string -> default:int -> min_v:int -> max_v:int -> int
-(** Parse env var as int and clamp to [\[min_v, max_v\]]. *)
-
 val float_of_env_default :
   string -> default:float -> min_v:float -> max_v:float -> float
 (** Parse env var as float and clamp to [\[min_v, max_v\]]. *)

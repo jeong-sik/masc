@@ -83,9 +83,7 @@ function makeSchema<A>(
     literals,
     _structFields: structFields,
     _decode: decode,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     pipe(...fns: Array<(s: WireSchema<any>) => WireSchema<any>>): WireSchema<any> {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return fns.reduce<WireSchema<any>>((acc, fn) => fn(acc), schema as WireSchema<any>)
     },
   }

@@ -34,8 +34,9 @@ export default defineConfig({
   // default plugins.
   plugins: ['typescript', 'react'],
   categories: { correctness: 'off' },
-  // no-floating-promises and the no-unsafe rules read types (oxlint-tsgolint).
-  options: { typeAware: true },
+  // no-floating-promises and the no-unsafe rules read types (oxlint-tsgolint). A disable comment that
+  // silences nothing fails the lint; oxlint takes this option only here, so it covers every file.
+  options: { typeAware: true, reportUnusedDisableDirectives: 'error' },
   ignorePatterns: ['src/__generated__/**'],
   overrides: [
     {

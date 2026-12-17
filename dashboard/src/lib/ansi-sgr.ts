@@ -207,7 +207,6 @@ function applySgrParams(rawParams: string, state: MutableStyle): void {
 // 3. DCS/SOS/PM/APC sequences terminated by ST (`\x1b\\`)
 // 4. 2-byte ESC sequences
 const ANSI_TOKEN_RE =
-  // eslint-disable-next-line no-control-regex
   /\x1b\[([0-9:;?]*)([ -/]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g
 
 function pushSpan(spans: AnsiSpan[], text: string, style: AnsiStyle): void {

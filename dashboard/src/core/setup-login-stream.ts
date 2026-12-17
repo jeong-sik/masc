@@ -51,7 +51,6 @@ export interface StreamSetupLoginOutcome {
   readonly error: string | null
 }
 
-// eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE_RE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~])/g
 const HTTPS_URL_RE = /https:\/\/[^\s"'<>()[\]]+/gi
 const DEVICE_CODE_CONTEXT_RE = /(?:code|enter|one-time|verify)[^A-Z0-9\n]{0,24}\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b/i
